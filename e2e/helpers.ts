@@ -166,10 +166,23 @@ export async function register(
   name: string,
 ): Promise<void> {
   await page.goto('/register');
-  // Default role is CREATOR — "I'm a Creator" is pre-selected
-  await page.getByPlaceholder('Full Name').fill(name);
-  await page.getByPlaceholder('Email address').fill(email);
-  await page.getByPlaceholder('Password').fill(password);
+  // Default role is CREATOR — "I'm a Creator" is pre-selected.
+  //
+  // ⛳ BOUND TO LABELS, NOT PLACEHOLDERS (2026-09-06). These three were
+  // `getByPlaceholder('Full Name' / 'Email address' / 'Password')`, and the
+  // register form's placeholders were redesigned to 'Your name',
+  // 'you@example.com' and '••••••••'. The LABELS are unchanged
+  // (app/register/page.tsx:423, 433, 444) and are the accessible name a real
+  // user navigates by, so they are both more stable and a better assertion —
+  // a field that loses its label is a defect, whereas a field that changes
+  // placeholder copy is not.
+  //
+  // This was invisible until today: a describe-scope `test.skip` in
+  // e2e/auth.spec.ts was darkening the whole authentication suite, so these
+  // two registration tests had never run locally and the drift went unseen.
+  await page.getByLabel('Full Name').fill(name);
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Continue' }).click();
 }
 

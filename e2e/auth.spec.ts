@@ -23,14 +23,56 @@ test.describe('Authentication', () => {
     await expect(page.getByPlaceholder('000000')).toBeVisible();
   });
 
-  test('register with already-taken email shows warning', async ({ page }) => {
+  test('register with already-taken email bridges to sign-in WITHOUT confirming the account', async ({
+    page,
+  }) => {
     // Use the persistent test user email which should already exist
     await register(page, TEST_USER_EMAIL, TEST_USER_PASSWORD, TEST_USER_NAME);
 
-    // The page shows "This email is already registered." with a "Sign in instead" link
-    await expect(
-      page.getByText('This email is already registered.'),
-    ).toBeVisible({ timeout: 10_000 });
+    /**
+     * ⛔ THIS CASE USED TO ASSERT A SECURITY REGRESSION, AND IT WOULD HAVE BEEN
+     * "FIXED" BY REINTRODUCING ONE (moved to the ruling, 2026-09-06).
+     *
+     * It waited for the literal "This email is already registered." — copy the
+     * product deliberately REMOVED. `app/register/page.tsx:383-416` renders an
+     * anti-enumeration bridge (feature #60) whose comment is explicit: the
+     * wording "must NOT confirm the account exists, NOR reveal its role
+     * (brand / community / staff / admin) NOR whether a creator account is
+     * already enabled". A stranger who types an email must not learn from the
+     * answer whether it has an account.
+     *
+     * Restoring that sentence to make this green would hand back an account
+     * ENUMERATION oracle. So the assertion now pins the property the product
+     * actually guarantees, which is strictly more than the old one checked:
+     * the bridge appears, it is hedged, and it does not confirm.
+     *
+     * This drift went unseen because a describe-scope `test.skip` was darkening
+     * the whole authentication suite — see the note in the rate-limit test.
+     */
+    const bridge = page.getByTestId('existing-email-bridge');
+    await expect(bridge).toBeVisible({ timeout: 10_000 });
+
+    // Hedged, never confirmatory.
+    await expect(bridge).toContainText('may already have an account');
+
+    // ⛳ THE HALF THAT IS THE SECURITY PROPERTY. Any of these would confirm the
+    // account exists, or leak which KIND of account it is.
+    for (const leak of [
+      'is already registered',
+      'already exists',
+      'brand',
+      'community',
+      'admin',
+      'editor',
+    ]) {
+      await expect(bridge).not.toContainText(leak, { ignoreCase: true });
+    }
+
+    // It routes through the NORMAL login machinery with a FIXED callbackUrl —
+    // never the email, never a role-specific login URL.
+    const href = await bridge.getByRole('link').getAttribute('href');
+    expect(href).toBe('/login?callbackUrl=%2Fenable-creator');
+    expect(href).not.toContain(TEST_USER_EMAIL);
   });
 
   test('login with valid credentials — dashboard loads', async ({ page }) => {
@@ -74,13 +116,28 @@ test.describe('Authentication', () => {
     await page.waitForURL(/(\/|\/login)$/, { timeout: 15_000 });
   });
 
-  // Rate limit is relaxed in dev (500 attempts) so this test only runs in CI/production.
-  // The middleware enforces 10 attempts per IP per 15 min in production.
-  test.skip(!process.env.CI, 'Rate limit test only runs in CI (dev allows 500 attempts)');
-
   test('rate limit after too many wrong attempts — returns 429', async ({
     request,
   }) => {
+    // Rate limit is relaxed in dev (500 attempts) so this test only runs in
+    // CI/production. The middleware enforces 10 attempts per IP per 15 min.
+    //
+    // ⛔ THIS CALL USED TO SIT AT DESCRIBE SCOPE, AND IT DARKENED THE WHOLE FILE.
+    // Playwright applies a describe-scope `test.skip()` to EVERY test in the
+    // describe, not to the one that follows it. So `!process.env.CI` — true on
+    // every local and sealed-QA run — skipped register, register-duplicate,
+    // login, wrong-password and logout along with it. Measured 2026-09-06:
+    // 6 of the 163 e2e tests skipped for this reason, and they are the entire
+    // authentication suite. AUTH HAD ZERO LOCAL E2E COVERAGE and the run looked
+    // green, because a skip is not a failure.
+    //
+    // Inside the test body it gates only this test, which is what the comment
+    // above always claimed it did.
+    test.skip(
+      !process.env.CI,
+      'Rate limit test only runs in CI (dev allows 500 attempts)',
+    );
+
     // Use a unique X-Forwarded-For so this test doesn't poison the rate-limit
     // bucket shared by all other tests (they all come from 127.0.0.1).
     const fakeIp = '198.51.100.99';
