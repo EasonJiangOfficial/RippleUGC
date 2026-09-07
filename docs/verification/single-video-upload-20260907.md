@@ -20,6 +20,13 @@ cost on narrow screens.
 - Upload race: both stale-list regressions failed before the fix. Final lifecycle
   coverage passes 8 upload tests and 6 note/send tests, including post switches,
   delayed draft creation, duplicate confirmations, removal and retry.
+- Independent review reproduced a pending HAND_OFF response repainting a
+  newly selected post. The reproduced test failed before the request-owner
+  guard. Six new tests now cover delayed success/refusal, unmount, a new send
+  still pending when the old response arrives, and valid versus unrelated
+  post selection during draft creation. Three focused suites passed 14 tests.
+  Actual successful charges still refresh the global balance; stale local
+  post callbacks, messages and loading-state changes are suppressed.
 - Nine related suites passed 160 tests before the final two additional lifecycle
   regressions; those two were included in the final 14-test run. TypeScript
   completed with exit code 0. No full suite was run in this lane.
