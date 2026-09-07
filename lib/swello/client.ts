@@ -36,7 +36,7 @@ const scheduleInput = z
       .max(10)
       .refine((ids) => new Set(ids).size === ids.length),
     video_url: httpsUrl,
-    caption: z.string(),
+    caption: z.string().refine((value) => value.trim().length > 0),
     scheduled_for: iso,
     client_reference: z.string().refine((value) => value.trim().length > 0),
     title: z.string().optional(),
@@ -85,6 +85,14 @@ function input<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) throw new SwelloError("INVALID_INPUT", "REFUSED");
   return result.data;
+}
+
+/** Pure payload validation for producers before credit authorization. Preserves
+ * caption bytes; validation never trims content or makes a network request. */
+export function validateSwelloScheduleInput(
+  value: unknown,
+): SwelloScheduleInput {
+  return input(scheduleInput, value);
 }
 
 /** Server/worker client. Every method performs exactly one HTTP request except
@@ -286,7 +294,7 @@ export class SwelloClient {
     value: SwelloScheduleInput,
     idempotencyKey: string,
   ): Promise<SwelloSchedule> {
-    const checked = input(scheduleInput, value);
+    const checked = validateSwelloScheduleInput(value);
     // Caller persists both identifiers BEFORE sending, and reuses the same
     // pair only for the same payload within Swello's confirmed 30-day window.
     if (
