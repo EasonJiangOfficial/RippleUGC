@@ -46,12 +46,13 @@ transaction; it must never be called inside a Post-locked or credit-locked one.
 Legacy Post→credit transactions do not acquire User/Campaign row locks. The
 real-DB regression holds their Post lock while this helper waits, then performs
 the existing retarget/refund operations. Standalone credit and mapping import
-concurrency are also exercised. A later refund can legitimately invalidate a
-previously prepared stamp: the dispatcher MUST recheck fresh funding under the
-same locks immediately before claiming a lease. A saved stamp alone is never
-current authority.
+concurrency are also exercised. The integrated central refund guard refuses a
+new legacy refund once Swello owns the post. An administrative ledger repair
+or corruption could still invalidate a previously prepared stamp: the
+dispatcher MUST recheck fresh funding under the same locks immediately before
+claiming a lease. A saved stamp alone is never current authority.
 
-## Required integration barriers (not implemented here)
+## Claim enforcement and remaining integration barriers
 
 `claimAuthorizedSwelloSchedule` now implements the transaction-level claim:
 lock current source, the whole operation group and credit reference; parse the
@@ -113,9 +114,10 @@ Exact next-patch entry points at base `242d1e3c4`:
 - `app/api/tutorial/cleanup/route.ts`: `POST` cleanup/refund and asset removal.
   Its tutorial scope must not permit refunding/deleting a claimed Swello source.
 - `lib/credits/refund.ts`: `refundCredits`/`refundCreditsInTx` are the shared
-  credit-account serialization boundary for SCHEDULED_POST references. Any
-  last-line owned-operation defense must preserve existing lock order; do not
-  acquire User/Campaign/Post locks after already taking the credit lock.
+  credit-account serialization boundary for SCHEDULED_POST references. The
+  integrated guard now takes the credit lock before refund bounds and checks
+  persisted ownership before a new refund, while allowing exact old receipts
+  to replay. It does not acquire User/Campaign/Post locks after the credit lock.
   `lib/editor/requests.ts` refunds an editing reference, not this posting debit.
 - `lib/sheets/handoff-writer.ts`: `writeScheduledPostToHandoffSheet`,
   `appendScheduledPostRow`, `readPostForHandoff`, `confirmHandoffSheetRow`,
@@ -141,11 +143,12 @@ Exact next-patch entry points at base `242d1e3c4`:
   `recoverCapDeferredTargets`. Keep source-changing recovery away from an
   already owned immutable operation.
 
-These are activation blockers, including the interval **after** a dispatcher
-claim commits and **before** its provider response arrives. A claim-time funding
-check alone cannot prevent a legacy cancellation from refunding the charge in
-that interval. Do not expose the producer until those competing mutations
-recognize durable Swello ownership.
+The remaining caller/source barriers are activation blockers, including the
+interval **after** a dispatcher claim commits and **before** its provider
+response arrives. The central refund guard now protects that refund interval;
+it does not prevent an unrelated legacy caller from changing the post, targets,
+media or publishing rail. Do not expose the producer until those competing
+mutations recognize durable Swello ownership.
 
 Do not use `/api/posts/handoff-video`: that capability explicitly requires the
 legacy Sheet handoff marker. Do not refresh a signed URL under an immutable
@@ -194,9 +197,12 @@ credit locks while that HTTP function is in flight, proving the send is outside
 the claim transaction. These are not deployed BullMQ worker or live Swello
 ingestion tests.
 
-The current pre-barrier test deliberately demonstrates that a legacy refund
-can invalidate an already prepared stamp. When the separately owned central
-refund barrier is integrated, that test must assert the refund is refused and
-funding remains intact. A corrupted-funding claim test can still use an explicit
-isolated administrative ledger fixture; it must not claim the guarded legacy
-refund path escaped the barrier.
+After integrating the central refund barrier, the previous successful-refund
+fixture now asserts the legacy refund is refused, funding remains intact and
+the original authorization replays. The corrupted-funding claim case uses an
+explicit isolated administrative ledger fixture; it does not claim the guarded
+legacy refund path escaped the barrier. Concurrent authorization/refund either
+commits the refund first and re-funds the new attempt, or refuses the new refund
+after transport ownership; neither outcome leaves a free authorized operation.
+The combined producer/claim, journal and refund-guard files passed 123 real-DB
+tests with exit 0 on the isolated lane after those expectations were updated.
