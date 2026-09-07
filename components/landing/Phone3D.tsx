@@ -76,17 +76,11 @@
  *                          the checkerboard pins.
  *
  * ═══ THE SCREEN VIDEO ══════════════════════════════════════════════════════
- * `public/landing/devices/phone-screen.mp4`, scrubbed: `currentTime` follows
- * the timeline, the texture updates when a frame lands. The file must be
- * seekable per frame — every frame a keyframe — or scrubbing stalls:
- *
- *   ffmpeg -i in.mov -vf scale=720:-2 -g 1 -c:v libx264 -crf 23 -an \
- *          -movflags +faststart public/landing/devices/phone-screen.mp4
- *
- * The shipped file is a PLACEHOLDER (nine reel stills, 1.2s each) until the
- * owner's recording of a real iPhone (saved grid → home → Instagram → reels)
- * arrives; `SCREEN_CUES` says which second each beat lands on and is the one
- * place to retune when it does.
+ * The owner's phone recording is scrubbed: currentTime follows the timeline.
+ * Keep keyframes at most 0.4 seconds apart so random seeks have little work.
+ * The shipped MP4 uses an eight-frame GOP at 30fps and covers every cue.
+ * Trim only beyond SCREEN_CUES.end; do not change the recorded sequence.
+ * The keyframe test reads the actual MP4 sync-sample table.
  */
 
 import { useEffect, useRef } from "react";

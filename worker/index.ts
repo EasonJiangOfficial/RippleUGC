@@ -270,6 +270,7 @@ import cron from "node-cron";
 import { withCronLock } from "@/lib/cron-lock";
 import { runSwelloAccountSync } from "@/lib/swello/account-sync";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
+import { heartbeatMonitorService, runHeartbeatMonitor } from "@/lib/alerts/heartbeat-monitor";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { parseWorkerRoles, ALL_ROLES, type WorkerRole } from "@/lib/worker/roles";
 import {
@@ -4339,54 +4340,14 @@ if (roles.has("housekeeping")) cron.schedule("20 7 * * *", () => {
 // silent-Redis-disconnect case that the per-worker `failed` + `stalled`
 // events miss.
 
-if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
-  // 5 min TTL — well under the 15-min interval.
-  void safeWithCronLock("heartbeat-staleness", 5 * 60 * 1000, async () => {
-    try {
-      const { checkHeartbeatStaleness } = await import("@/lib/alerts/heartbeat-staleness");
-      const report = await checkHeartbeatStaleness();
-      if (report.staleCount > 0) {
-        console.log(
-          `[cron] Heartbeat-staleness: ${report.staleCount}/${report.scanned} stale (${report.staleServices.join(", ")})`,
-        );
-      }
-      if (report.recoveredServices.length > 0) {
-        console.log(
-          `[cron] Heartbeat-staleness: auto-resolved ${report.recoveredServices.length} recovered alert(s) (${report.recoveredServices.join(", ")})`,
-        );
-      }
-      // ⛳ ABSENCE IS THE ONE STATE THE STALENESS FILTER CANNOT SEE (QA E2/G8/J5).
-      // `checkHeartbeatStaleness` can only flag a service PRESENT in the
-      // heartbeat hash. A cron that has NEVER written one — a role that never
-      // booted, a service whose 48h Redis TTL lapsed while it was down — is
-      // not stale, it is missing, and missing was silent. That covered
-      // `edit-request-timeout-sweep`, which refunds creators' credits.
-      //
-      // ONE AGGREGATE ROW, not one per service: on a fresh environment every
-      // expected service is absent at once, and N CRITICALs for one fact is
-      // the false-positive storm this file's `disabledServiceNames` exists to
-      // avoid. The names are in the message and the context.
-      if (report.absentServices.length > 0) {
-        console.warn(
-          `[cron] Heartbeat-staleness: ${report.absentServices.length} expected service(s) have NEVER written a heartbeat (${report.absentServices.join(", ")})`,
-        );
-        await recordAlert({
-          severity: "ERROR",
-          source: ALERT_SOURCES.INTERNAL_ALERTS,
-          code: ALERT_CODES.WORKER_STALLED,
-          message:
-            `${report.absentServices.length} expected service(s) have never written a heartbeat — ` +
-            `a worker role may never have booted: ${report.absentServices.join(", ")}`,
-          context: { absentServices: report.absentServices },
-          entityType: "ServiceHeartbeat",
-          entityId: "__absent__",
-        });
-      }
-    } catch (err) {
-      console.error("[cron] Heartbeat-staleness check error:", err);
-      // Do NOT recordAlert here — if the alerts pipeline is the thing
-      // that's broken, calling it would loop. Console log is enough.
-    }
+if (roles.has("housekeeping") || roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
+  // Role-specific locks let Inspiration evaluate a stopped Scheduler even
+  // when the Scheduler's last lease has not expired. Replicas of one role
+  // still coalesce; incident fingerprints remain shared across monitors.
+  const service = heartbeatMonitorService(roles);
+  if (!service) return;
+  void safeWithCronLock(service, 5 * 60 * 1000, async () => {
+    await runHeartbeatMonitor(service);
   });
 });
 
