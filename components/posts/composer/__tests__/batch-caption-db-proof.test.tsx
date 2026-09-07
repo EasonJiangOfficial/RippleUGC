@@ -279,24 +279,27 @@ describe.runIf(ENABLED)("the caption lands in the database", () => {
 
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
     await user.click(screen.getByRole("button", { name: /^Many at once/ }));
-    await user.click(advance()); // videos -> clips
+    await user.click(advance()); // videos -> reference
+    await user.click(screen.getByTestId("composer-pick-reference-video-1"));
+    await user.click(screen.getByTestId("stub-pick-reference"));
+    await user.click(advance()); // reference -> clips
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [new File(["x"], "a.mp4", { type: "video/mp4" })] },
     });
     fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
       target: { value: "video-1" },
     });
-    await user.click(advance()); // -> reference
-    await user.click(screen.getByTestId("composer-pick-reference-video-1"));
-    await user.click(screen.getByTestId("stub-pick-reference"));
     await user.click(advance()); // -> caption
-    await user.type(screen.getByLabelText("Caption"), CAPTION);
+    // References now seed each video caption; replace that default as a creator does.
+    await user.clear(screen.getByTestId("composer-caption-video-1"));
+    await user.type(screen.getByTestId("composer-caption-video-1"), CAPTION);
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
 
     uploadEditAssetFile.mockRejectedValueOnce(new Error("network died"));
     await user.click(advance()); // submit
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+    expect(uploadEditAssetFile).toHaveBeenCalledTimes(1);
 
     // ⛳ READ IT BACK OUT OF POSTGRES. Before the fix this is "".
     const rows = await prisma.scheduledPost.findMany({
