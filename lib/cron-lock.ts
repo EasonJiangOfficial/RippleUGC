@@ -1,3 +1,5 @@
+import { observePrimaryCronLock } from "@/lib/worker/cron-observation-context";
+
 /**
  * Redis distributed lock for node-cron jobs (architecture P0-2).
  *
@@ -303,19 +305,22 @@ export async function withCronLock<T>(
   ttlMs: number,
   fn: () => Promise<T>,
 ): Promise<{ ran: boolean; result?: T }> {
+  const observe = observePrimaryCronLock();
   // Validate the TTL up front. An invalid value (NaN / zero / negative /
   // non-finite) makes Redis reject `SET ... PX`, which would silently drop
   // every tick into the fail-closed path and skip the cron on every replica
   // forever — exactly the multi-run this helper exists to prevent.
   // A bad TTL is a programmer config error, so fail loud rather than silent.
   if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+    observe("threw");
     throw new Error(
       `[cron-lock] withCronLock("${name}") called with invalid ttlMs=${ttlMs} — must be a positive finite number of milliseconds`,
     );
   }
 
   const key = `${KEY_PREFIX}${name}`;
-  const redis = getLockClient();
+  let redis: IORedis;
+  try { redis = getLockClient(); } catch (error) { observe("threw"); throw error; }
   // Per-invocation token — see `newLockToken`. Uniqueness per call (not per
   // process) is what makes the release ownership check airtight.
   const token = newLockToken();
@@ -335,6 +340,7 @@ export async function withCronLock<T>(
     console.warn(
       `[cron-lock] acquire error for "${name}" — skipping this tick (fail-closed): ${msg}`,
     );
+    observe("lock-error");
     return { ran: false };
   }
 
@@ -347,6 +353,7 @@ export async function withCronLock<T>(
         `[cron-lock] "${name}" held by another replica — skipping (sampled at most 1/hr per lock)`,
       );
     }
+    observe("lock-held");
     return { ran: false };
   }
 
@@ -363,8 +370,13 @@ export async function withCronLock<T>(
   );
 
   try {
+    observe("started");
     const result = await fn();
+    observe("returned");
     return { ran: true, result };
+  } catch (error) {
+    observe("threw");
+    throw error;
   } finally {
     // Stop the heartbeat before releasing — no point renewing a lock we're
     // about to delete.

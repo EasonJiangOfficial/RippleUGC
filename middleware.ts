@@ -96,6 +96,10 @@ export async function middleware(req: NextRequest) {
 
   const { pathname } = req.nextUrl;
 
+  // Independent scheduled observer has its own fail-closed bearer secret.
+  // Exact GET only: no user session, role redirect or broad /api/cron exemption.
+  if (req.method === "GET" && pathname === "/api/cron/worker-observer") return NextResponse.next();
+
   // ── /api/oauth/** — never hand a DOCUMENT to something that is not mid-flow ─
   //
   // Google Safe Browsing flagged rippleugc.com "Deceptive pages" twice. The

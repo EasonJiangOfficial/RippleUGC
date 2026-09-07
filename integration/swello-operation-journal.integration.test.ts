@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 import { prisma as appDb } from "@/lib/prisma";
 import { claimSwelloOperation, confirmSwelloScheduleReceipt, prepareSwelloOperation, recordSwelloAttempt, prepareSwelloOperationInTx } from "@/lib/swello/operation-journal";
+import { reconcileObservedSwelloReceipts } from "@/lib/swello/receipt-reconciliation";
 import { buildSwelloScheduleSnapshotInTx } from "@/lib/swello/schedule-snapshot";
 import { adminConnectAccountToCampaign } from "@/lib/connected-account/admin-connect";
 import { syncVerifiedSwelloAccounts } from "@/lib/swello/account-mapping";
@@ -357,5 +358,111 @@ describe("Swello locked source snapshots (no dispatch or debit)", () => {
     release();
     await Promise.all([reader, writer]);
     await expect(snapshot()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
+  });
+});
+
+
+describe("Swello observed-receipt reconciliation using actual HTTP client + real DB", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const config = { apiKey: "sealed-test-key" };
+  async function observed() {
+    const operation = await attempted();
+    return recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 991, remotePostId: "remote-post" }, now);
+  }
+  const remotePost = (extra = {}) => ({ object: "post", id: "remote-post", account_id: 7788, content_id: 991, platform: "instagram", account: "fixture", status: "scheduled", url: null, posted_at: null, stats: null, ...extra });
+  const response = (posts: unknown[], more = false, cursor: string | null = null) => new Response(JSON.stringify({ data: { object: "list", total: posts.length, has_more: more, next_cursor: cursor, metrics_as_of: null, posts } }), { status: 200, headers: { "Content-Type": "application/json" } });
+  it("confirms only exact observed identity after all pages, leaving publishing untouched", async () => {
+    const operation = await observed();
+    const ledgerBefore = await db.creditLedgerEntry.count();
+    const fetcher = vi.fn().mockResolvedValueOnce(response([], true, "next")).mockResolvedValueOnce(response([remotePost({ status: "posted" })])); vi.stubGlobal("fetch", fetcher);
+    expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 1, requests: 2, pending: 0 });
+    const [url, opts] = fetcher.mock.calls[0];
+    expect(new URL(String(url)).searchParams.get("client_reference")).toBe(operation.clientReference);
+    expect(opts.method).toBe("GET");
+    expect(new URL(String(fetcher.mock.calls[1][0])).searchParams.get("cursor")).toBe("next");
+    const current = await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } });
+    expect(current.state).toBe("RECEIPT_CONFIRMED");
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).status).toBe("SCHEDULED");
+    expect(current.requestHash).toBe(operation.requestHash);
+    expect(await db.creditLedgerEntry.count()).toBe(ledgerBefore);
+  });
+  it.each([{ account_id: 999 }, { content_id: 992 }, { account_id: undefined }, { content_id: undefined }, { platform: "youtube" }, { client_reference: "wrong-reference" }])("keeps mismatched or absent identity pending: %j", async extra => {
+    const operation = await observed(); vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([remotePost(extra)])));
+    expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 1 });
+    const current = await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } });
+    expect(current.state).toBe("RECEIPT_PENDING");
+    expect(current.firstAttemptAt).toEqual(operation.firstAttemptAt);
+    expect(current.leaseExpiresAt).toEqual(operation.leaseExpiresAt);
+    expect(current.idempotencyKey).toBe(operation.idempotencyKey);
+    expect(current.receiptObservedAt).toEqual(operation.receiptObservedAt);
+    expect(current.version).toBe(operation.version + 1);
+  });
+  it("never looks up unknown commits lacking an observed receipt", async () => {
+    const operation = await attempted();
+    await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "UNKNOWN" }, now);
+    const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+    expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ checked: 0, requests: 0 });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("does not confirm an early match when traversal is capped", async () => {
+    await observed(); vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([remotePost()], true, "next")));
+    expect(await reconcileObservedSwelloReceipts(config, { maxOperations: 10, maxRequests: 1, maxDurationMs: 30000 })).toMatchObject({ confirmed: 0, pending: 1, capped: true });
+  });
+  it("rejects a conflicting duplicate identity on a later page", async () => {
+    await observed(); vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([remotePost()], true, "next")).mockResolvedValueOnce(response([remotePost({ account_id: 999 })])));
+    expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 1 });
+  });
+  it("keeps revoked ownership pending after the provider request", async () => {
+    await observed(); vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => {
+      await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: now } });
+      return response([remotePost()]);
+    }));
+    expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 1 });
+  });
+  it("does not overwrite a changed operation version", async () => {
+    await observed(); vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => {
+      await db.swelloOperation.updateMany({ where: { scheduledPostId: postId }, data: { version: { increment: 1 } } });
+      return response([remotePost()]);
+    }));
+    expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, stale: 1 });
+  });
+  it("concurrent ticks confirm at most once", async () => {
+    await observed(); vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(response([remotePost()]))));
+    const results = await Promise.all([reconcileObservedSwelloReceipts(config), reconcileObservedSwelloReceipts(config)]);
+    expect(results.reduce((n, r) => n + r.confirmed, 0)).toBe(1);
+  });
+  it("rotates a missing receipt so later operations progress on the next bounded tick", async () => {
+    const first = await observed();
+    const secondAccount = "swello-receipt-second-account", secondMapping = "swello-receipt-second-map";
+    await db.connectedAccount.create({ data: { id: secondAccount, userId: uid, campaignId: cid, platform: "YOUTUBE", platformUserId: "partner:swello:7799", username: "fixture-second", provider: "PARTNER", accessToken: "", providerAccountId: "7799" } });
+    await db.swelloAccountMapping.create({ data: { id: secondMapping, creatorMappingId: creatorMapId, connectedAccountId: secondAccount, remoteAccountId: 7799, platform: "YOUTUBE", schedulable: true, observedAt: now } });
+    const operation = await prepareSwelloOperation({ ...input(), accountMappingId: secondMapping, requestBody: { accounts: [7799] } });
+    const attempt = (await claimSwelloOperation(operation.id, uid, now))!;
+    await recordSwelloAttempt({ operationId: operation.id, attemptToken: attempt.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 992, remotePostId: "second-post" }, now);
+    await db.swelloOperation.update({ where: { id: first.id }, data: { updatedAt: new Date(+now - 1000) } });
+    const fetcher = vi.fn().mockImplementation(async (url: string) => new URL(url).searchParams.get("client_reference") === first.clientReference ? response([]) : response([remotePost({ id: "second-post", account_id: 7799, content_id: 992, platform: "youtube" })]));
+    vi.stubGlobal("fetch", fetcher);
+    const budget = { maxOperations: 1, maxRequests: 6, maxDurationMs: 30000 };
+    expect(await reconcileObservedSwelloReceipts(config, budget)).toMatchObject({ pending: 1, confirmed: 0 });
+    expect(await reconcileObservedSwelloReceipts(config, budget)).toMatchObject({ confirmed: 1 });
+    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: first.id } })).firstAttemptAt).toEqual(first.firstAttemptAt);
+  });
+  it("stops repeated cursors without confirming an earlier match", async () => {
+    await observed(); vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(response([remotePost()], true, "same"))));
+    expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 1, requests: 2 });
+  });
+  it("stops at its wall-clock budget without confirming incomplete pages", async () => {
+    await observed();
+    let clock = Date.now();
+    const clockSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => { clock += 30001; return response([remotePost()], true, "next"); }));
+    try {
+      expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 1, requests: 1, capped: true });
+    } finally { clockSpy.mockRestore(); }
+  });
+  it("provider errors leave the journal unchanged and fail the tick", async () => {
+    const operation = await observed(); vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 429 })));
+    await expect(reconcileObservedSwelloReceipts(config)).rejects.toMatchObject({ status: 429, outcome: "READ_FAILED" });
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } })).toMatchObject({ state: "RECEIPT_PENDING", version: operation.version });
   });
 });

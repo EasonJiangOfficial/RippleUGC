@@ -1,3 +1,4 @@
+import { reconcileObservedSwelloReceipts } from "./receipt-reconciliation";
 import { SwelloClient } from "./client";
 import { swelloConfig } from "./config";
 import { syncVerifiedSwelloAccounts } from "./account-mapping";
@@ -9,5 +10,8 @@ export async function runSwelloAccountSync() {
   const config = swelloConfig();
   if (!config) return { skipped: "missing_configuration" as const };
   const remote = await new SwelloClient(config).creators();
-  return syncVerifiedSwelloAccounts(remote);
+  const imported = await syncVerifiedSwelloAccounts(remote);
+  if (process.env.SWELLO_RECEIPT_RECONCILIATION_ENABLED !== "true") return imported;
+  const receipts = await reconcileObservedSwelloReceipts(config);
+  return { ...imported, receipts };
 }

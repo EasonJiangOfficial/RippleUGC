@@ -32,6 +32,7 @@ export type ServiceName =
   | "runtime-capacity-inspiration"
   | "heartbeat-monitor-scheduler"
   | "heartbeat-monitor-inspiration"
+  | "heartbeat-monitor-vercel"
   | "creator-trend-alerts"
   | "editor-trend-alerts"
   | "campaign-pace-alerts"
@@ -90,6 +91,7 @@ export interface AllHeartbeats {
 export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "heartbeat-monitor-scheduler": 45 * 60 * 1000,
   "heartbeat-monitor-inspiration": 45 * 60 * 1000,
+  "heartbeat-monitor-vercel": 45 * 60 * 1000,
   "posting-bot":           6 * 60 * 60 * 1000,  // 6 hours (might not have jobs)
   "engagement-bot":        6 * 60 * 60 * 1000,
   "google-drive-watcher":  10 * 60 * 1000,       // 10 min (polls every 2 min)

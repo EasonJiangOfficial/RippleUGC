@@ -234,7 +234,7 @@ export const SEPARATE_ENTRYPOINT_QUEUES: readonly string[] = [
  */
 import type { ServiceName } from "@/lib/worker-heartbeat";
 
-export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
+export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole | "vercel-cron"> = {
   // publish
   "posting-bot": "publish",
   // warmup
@@ -258,6 +258,7 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "runtime-capacity-inspiration": "enrich",
   "heartbeat-monitor-scheduler": "housekeeping",
   "heartbeat-monitor-inspiration": "enrich",
+  "heartbeat-monitor-vercel": "vercel-cron",
   "creator-trend-alerts": "housekeeping",
   "editor-trend-alerts": "housekeeping",
   "campaign-pace-alerts": "housekeeping",
