@@ -369,7 +369,17 @@ describe('BrandPaymentsPage — Add Payment entry point', () => {
     // The tab strip is production's hand-rolled <button> row — the epic's
     // ui/Tabs migration is not what shipped, so the accessible role here is
     // still `button`.
-    fireEvent.click(await screen.findByRole('button', { name: 'Payments' }));
+    // ⛳ role="tab", NOT role="button" (2026-09-06). The Pay Cycles / Payments
+    // strip was two bare <button>s in a plain <div> — no `role="tablist"`, no
+    // `role="tab"`, no `aria-selected` — so a screen reader could not navigate
+    // it. That was a real accessibility defect, caught by four Playwright cases
+    // failing on `getByRole("tab")`. The strip now uses the shared
+    // `components/ui/Tabs` primitive, whose underline variant already renders
+    // the same bottom rule and 2px active border the markup hand-rolled.
+    //
+    // Querying by the ROLE rather than the tag is the stronger assertion: it
+    // fails if the strip ever regresses to bare buttons again.
+    fireEvent.click(await screen.findByRole('tab', { name: 'Payments' }));
 
     const addButtons = await screen.findAllByRole('button', {
       name: /add payment/i,
