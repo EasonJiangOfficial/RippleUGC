@@ -1,0 +1,184 @@
+import { z } from "zod";
+
+const id = z.number().int().positive();
+const iso = z.string().datetime({ offset: true });
+const platform = z.enum(["instagram", "tiktok", "youtube", "facebook"]);
+const state = z.enum(["scheduled", "queued", "posted", "failed", "cancelled"]);
+const metric = z.number().finite().nonnegative().nullable();
+const record = z.object({}).passthrough();
+
+export const swelloAccountSchema = z
+  .object({
+    id,
+    username: z.string().min(1),
+    platform,
+    schedulable: z.boolean(),
+    unschedulable_reason: z.string().nullable(),
+    facebook_linked: z.boolean(),
+  })
+  .passthrough();
+export const swelloCreatorsSchema = z
+  .object({
+    data: z
+      .object({
+        creators: z.array(
+          z
+            .object({
+              id,
+              name: z.string(),
+              status: z.string().min(1),
+              accounts: z.array(swelloAccountSchema),
+            })
+            .passthrough(),
+        ),
+        unassigned_accounts: z.array(swelloAccountSchema),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+
+export const swelloPostSchema = z
+  .object({
+    object: z.literal("post"),
+    id: z.string().min(1),
+    platform,
+    account: z.string().min(1),
+    account_id: id.optional(),
+    content_id: id.optional(),
+    status: state,
+    url: z.string().url().nullable(),
+    posted_at: iso.nullable(),
+    updated_at: iso.optional(),
+    stats: z
+      .object({
+        views: metric,
+        likes: metric,
+        comments: metric,
+        saves: metric.optional(),
+        reach: metric.optional(),
+      })
+      .passthrough()
+      .nullable(),
+    failure_reason: z.string().nullable().optional(),
+    late: z.boolean().optional(),
+    posted_at_source: z.string().nullable().optional(),
+    facebook: z.unknown().optional(),
+  })
+  .passthrough();
+export const swelloPostsPageSchema = z
+  .object({
+    data: z
+      .object({
+        object: z.literal("list"),
+        total: z.number().int().nonnegative(),
+        has_more: z.boolean(),
+        next_cursor: z.string().nullable(),
+        metrics_as_of: iso.nullable(),
+        posts: z.array(swelloPostSchema),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+
+export const swelloScheduleSchema = z
+  .object({
+    data: z
+      .object({
+        object: z.literal("schedule"),
+        content_id: id,
+        video: z
+          .object({
+            url: z.string().url(),
+            bytes: z.number().int().nonnegative(),
+            source_url: z.string().url().nullable(),
+          })
+          .passthrough(),
+        posts: z
+          .array(
+            z
+              .object({
+                id: z.string().min(1),
+                platform,
+                account: z.string().min(1),
+                account_id: id,
+                status: state,
+                scheduled_for: iso,
+                requested_for: iso,
+                jitter_minutes: z.number().finite(),
+                post_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+              })
+              .passthrough(),
+          )
+          .min(1),
+        warnings: z.array(record),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+
+export const swelloCancellationSchema = z
+  .object({
+    data: z
+      .object({
+        object: z.literal("cancellation"),
+        content_id: id,
+        changed: z.array(
+          z
+            .object({
+              id: z.string().min(1),
+              platform,
+              status: z.literal("cancelled"),
+            })
+            .passthrough(),
+        ),
+        unchanged: z.array(
+          z
+            .object({
+              id: z.string().min(1),
+              platform,
+              status: state,
+              reason: z.string(),
+            })
+            .passthrough(),
+        ),
+        warnings: z.array(record),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+
+export type SwelloCreators = z.infer<typeof swelloCreatorsSchema>;
+export type SwelloPost = z.infer<typeof swelloPostSchema>;
+export type SwelloPostsPage = z.infer<typeof swelloPostsPageSchema>;
+export type SwelloSchedule = z.infer<typeof swelloScheduleSchema>;
+export type SwelloCancellation = z.infer<typeof swelloCancellationSchema>;
+export type SwelloPlatform = z.infer<typeof platform>;
+
+export interface SwelloPostsQuery {
+  platform?: readonly SwelloPlatform[];
+  since?: string;
+  until?: string;
+  limit?: number;
+  cursor?: string;
+  status?: "scheduled" | "posted" | "failed" | "all";
+  updated_since?: string;
+  client_reference?: string;
+}
+export interface SwelloScheduleInput {
+  accounts: readonly number[];
+  video_url: string;
+  caption: string;
+  scheduled_for: string;
+  client_reference: string;
+  title?: string;
+  facebook_crosspost?: boolean;
+  sound_url?: string;
+  source_url?: string;
+  force?: boolean;
+}
+export interface SwelloPatchInput {
+  scheduled_for?: string;
+  caption?: string;
+  title?: string;
+  sound_url?: string;
+}
