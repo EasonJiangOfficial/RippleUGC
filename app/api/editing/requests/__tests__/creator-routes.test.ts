@@ -671,3 +671,9 @@ describe("POST /api/editing/requests — clientKey does not double-charge", () =
     expect(Math.abs(debits[0]!.amountCredits)).toBe(4);
   });
 });
+
+it("validates the optional unlinked-only read filter", async () => {
+  await seedCreator();
+  const response = await BOARD_GET(new NextRequest("http://localhost/api/editing/requests?unlinkedOnly=anything"));
+  expect(response.status).toBe(400);
+});

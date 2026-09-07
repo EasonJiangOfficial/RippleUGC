@@ -35,6 +35,7 @@
  * the unscoped whole-account answer is the right one and every assigned editor
  * appears in the picker. Nothing here may grow a second picker.
  */
+import { UnlinkedEditRequests } from "@/components/editing/UnlinkedEditRequests";
 import { AssignedEditorContact } from "@/components/editing/AssignedEditorContact";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -800,6 +801,8 @@ export function EditingQueueView() {
             </Link>
           </section>
         ) : null}
+
+        <UnlinkedEditRequests />
 
         {rows.length > 0 ? (
           <div className="mt-8">

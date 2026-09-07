@@ -349,9 +349,10 @@ export const MAX_CREATOR_REQUEST_ROWS = 100;
  */
 export async function listCreatorEditRequests(
   creatorUserId: string,
+  options: { unlinkedOnly?: boolean } = {},
 ): Promise<CreatorRequestRow[]> {
   const rows = await prisma.editRequest.findMany({
-    where: { creatorUserId },
+    where: { creatorUserId, ...(options.unlinkedOnly ? { scheduledPostId: null } : {}) },
     select: CREATOR_SELECT,
     orderBy: { createdAt: "desc" },
     take: MAX_CREATOR_REQUEST_ROWS,
@@ -360,6 +361,19 @@ export async function listCreatorEditRequests(
   const plannerByPath = await plannerRowsForDeliveries(creatorUserId, rows);
 
   return Promise.all(rows.map((r) => toCreatorRequestRow(r, plannerByPath)));
+}
+
+/** Read one existing request for its owner, including requests without a post. */
+export async function getCreatorEditRequest(
+  creatorUserId: string,
+  editRequestId: string,
+): Promise<CreatorRequestRow | null> {
+  const row = await prisma.editRequest.findFirst({
+    where: { id: editRequestId, creatorUserId },
+    select: CREATOR_SELECT,
+  });
+  if (!row) return null;
+  return toCreatorRequestRow(row, await plannerRowsForDeliveries(creatorUserId, [row]));
 }
 
 /**
