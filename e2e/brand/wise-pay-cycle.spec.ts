@@ -748,29 +748,65 @@ test(
   },
 );
 
-test.fixme(
-  "Outbox dispatch-pending recovery UI after close (spec §3.2, §4.3, §5, §7.9; phase D, §9)",
-  async () => {
-    // GAP THIS IS BLOCKED ON: the {closed, dispatchPending} API contract, the
-    // PayoutDispatch outbox table, and any UI surfacing "dispatch-pending" do
-    // not exist yet — the close route returns a plain success/failure today
-    // (verified: `grep -rn "dispatchPending" app/ lib/` — zero matches
-    // outside WISE-DESIGN-SPEC.md itself). Deliberately left as a title-only
-    // placeholder (this body never runs under default fixme semantics)
-    // rather than guessing at UI copy/selectors that don't exist anywhere
-    // yet — write the real assertions when phase D lands.
-  },
-);
+test('a committed close shows pending dispatch and cannot be reopened by an old list', async ({ page }) => {
+  await loginAsBrand(page);
+  // Deliberately keep returning OPEN after the close acknowledgement.
+  await mockPayCycleList(page);
+  await mockPayoutMethod(page, { method: 'WISE', hasConnectedWise: true, hasActiveConnectFunding: false }).install();
+  await mockFundingPreview(page, [{ route: 'WISE_BATCH', wiseEligibleTotalCents: 45000,
+    eligibleCount: 3, ineligibleCount: 0, digest: 'pending-close', availableBalanceCents: 60000, balanceState: 'sufficient' }]).install();
+  let closeCalls = 0;
+  await page.route('**/api/brand/pay-cycles/*/close', async route => {
+    closeCalls += 1;
+    await route.fulfill({ json: { closed: true, dispatchPending: true } });
+  });
+  await openCloseCycleModal(page);
+  await page.getByRole('dialog').getByRole('button', { name: 'Close and Pay Cycle' }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByText('Payout dispatch pending', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Payout dispatch has not completed; payment is not confirmed yet/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Close( and Pay)? Cycle$/ })).toHaveCount(0);
+  expect(closeCalls).toBe(1);
+});
 
-test.fixme(
-  "Retry Wise payout button on a closed cycle (spec §4.3, §7.9; phase I, §9)",
-  async () => {
-    // GAP THIS IS BLOCKED ON: retry-wise-batch (app/api/brand/pay-cycles/[id]/
-    // retry-wise-batch) is a correctly-gated API with NO UI caller today
-    // (spec §1a, verbatim: "It has no UI caller today.") — no button exists
-    // to click. Placeholder for the same reason as the outbox test above.
-  },
-);
+for (const lostAcknowledgement of [false, true]) {
+  test(`closed Wise cycle retry ${lostAcknowledgement ? 'requires refresh after an unknown response' : 'queues once without claiming payment'}`, async ({ page }) => {
+    await loginAsBrand(page);
+    let reads = 0;
+    await page.route('**/api/brand/pay-cycles', async route => {
+      reads += 1;
+      await route.fulfill({ json: [{ ...mockOpenCycle(), status: 'CLOSED', closedAt: daysAgoIso(1),
+        payoutRoute: 'WISE_BATCH', dispatchPending: false, canRetryWiseBatch: true }] });
+    });
+    let calls = 0;
+    await page.route('**/api/brand/pay-cycles/*/retry-wise-batch', async route => {
+      calls += 1;
+      if (lostAcknowledgement && calls === 1) return route.abort('failed');
+      await new Promise(resolve => setTimeout(resolve, 150));
+      await route.fulfill({ json: { ok: true, payCycleId: CYCLE_ID, jobId: 'local-queued-retry' } });
+    });
+    await page.goto('/brand/payments');
+    const retry = page.getByRole('button', { name: 'Retry Wise payouts', exact: true });
+    await expect(retry).toBeVisible();
+    await retry.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    if (lostAcknowledgement) {
+      await expect(page.getByText('Wise retry status unknown', { exact: true })).toBeVisible();
+      await expect(retry).toHaveCount(0);
+      expect(calls).toBe(1);
+      const readsBefore = reads;
+      await page.getByRole('button', { name: 'Refresh payout status' }).click();
+      await expect(retry).toBeVisible();
+      expect(reads).toBeGreaterThan(readsBefore);
+      expect(calls).toBe(1);
+      await retry.click();
+    }
+    await expect(page.getByText('Wise retry queued', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Payments are not confirmed yet; check each creator/)).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Close( and Pay)? Cycle$/ })).toHaveCount(0);
+    expect(calls).toBe(lostAcknowledgement ? 2 : 1);
+  });
+}
 
 test.fixme(
   "Payment/cycle audit view + repaired recovery deep links (spec §4.3, §7.9; phase I, §9)",

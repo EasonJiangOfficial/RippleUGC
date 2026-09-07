@@ -40,3 +40,11 @@ Also outstanding: fresh registration through email verification, onboarding, suc
 - Durable continuation: `/private/tmp/ripple-creator-editor-journey-checkpoint.md`
 
 Private authentication state, synthetic identity files and storage credentials are excluded from commits and reports.
+
+## Focused follow-up after the full run
+
+After integrating Wise pending/retry UI `ca423665f`, the actual browser cases passed (4 including setup): committed-close pending notice survives a stale OPEN list, retry queues once without a payment claim, and a lost acknowledgement requires explicit successful refresh before another request. The two corresponding placeholder tests are now active, with an additional unknown-response case.
+
+The Pay Now placeholder was replaced with a synthetic payable-response fixture. Its actual review modal displays the exact recipient/deal/amount and closes without a send (2 cases including setup passed). This is UI review coverage, not a payout transaction. Typecheck exited 0. The earlier full-run counts remain historical; a final combined browser run is still required after the remaining fixtures.
+
+Referral-ON's first focused attempt failed correctly: enabling environment flags alone did not enable the persisted admin toggle. That is a fixture gap, not proof of a broken referral page; its scoped toggle setup remains in progress.
