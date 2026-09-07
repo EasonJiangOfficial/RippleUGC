@@ -86,6 +86,7 @@ import { facebookResourceKind, facebookResourceSelection, type FacebookResourceK
 import { Prisma, type Platform } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { canRebindSwelloAccount } from "@/lib/swello/account-bind-guard";
 import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
 import {
   CAMPAIGN_CONNECT_MODE,
@@ -508,6 +509,7 @@ export async function adminConnectAccountToCampaign(
             id: true,
             userId: true,
             platform: true,
+            platformUserId: true,
             username: true,
             campaignId: true,
             disconnectedAt: true,
@@ -524,6 +526,13 @@ export async function adminConnectAccountToCampaign(
             "ACCOUNT_DISCONNECTED",
             "That account is disconnected. Reconnect it before binding it to a boosted campaign.",
           );
+        }
+
+        if (account.platformUserId?.startsWith("partner:swello:") && !(await canRebindSwelloAccount(tx, {
+          accountId: account.id, platformUserId: account.platformUserId, creatorUserId,
+          campaignId: input.campaignId, platform: String(account.platform),
+        }))) {
+          throw new AdminConnectRefusalError("CONFLICT", "This Swello account is linked to another deal or is no longer verified.");
         }
 
         // ── Platform slot: re-checked FRESH, ON THE ACCOUNT'S OWN RAIL ─────

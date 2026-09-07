@@ -3,6 +3,7 @@ import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 import { prisma as appDb } from "@/lib/prisma";
 import { claimSwelloOperation, confirmSwelloScheduleReceipt, prepareSwelloOperation, recordSwelloAttempt } from "@/lib/swello/operation-journal";
+import { adminConnectAccountToCampaign } from "@/lib/connected-account/admin-connect";
 import { syncVerifiedSwelloAccounts } from "@/lib/swello/account-mapping";
 const db = makeTestPrisma();
 const uid = "swello-journal-creator", admin = "swello-journal-admin", cid = "swello-journal-campaign", postId = "swello-journal-post", mapId = "swello-journal-map", accountId = "swello-journal-account", creatorMapId = "swello-journal-creator-map";
@@ -14,8 +15,9 @@ async function clear() {
   await db.scheduledPost.deleteMany({ where: { id: postId } });
   await db.swelloAccountMapping.deleteMany({ where: { id: mapId } });
   await db.swelloCreatorMapping.deleteMany({ where: { id: creatorMapId } });
-  await db.connectedAccount.deleteMany({ where: { id: accountId } });
-  await db.campaign.deleteMany({ where: { id: cid } });
+  await db.adminAccountConnection.deleteMany({ where: { creatorUserId: uid } });
+  await db.connectedAccount.deleteMany({ where: { userId: uid } });
+  await db.campaign.deleteMany({ where: { userId: { in: [uid, admin] } } });
   await db.user.deleteMany({ where: { id: { in: [uid, admin] } } });
 }
 beforeAll(async () => { await db.$connect(); });
@@ -145,5 +147,32 @@ describe("Swello operation journal, disposable real PostgreSQL", () => {
     try { await expect(prepare()).rejects.toThrow(); expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0); }
     finally { await db.$executeRawUnsafe('DROP TRIGGER swello_journal_reject ON "SwelloOperation"'); await db.$executeRawUnsafe('DROP FUNCTION swello_journal_reject()'); }
     expect((await prepare()).state).toBe("INTENT");
+  });
+});
+
+
+describe("Swello verified identity on the existing admin attach path", () => {
+  it("same-deal attach preserves provider identity and an unmapped normal account stays unchanged", async () => {
+    expect((await adminConnectAccountToCampaign({ adminUserId: admin, campaignId: cid, connectedAccountId: accountId })).ok).toBe(true);
+    expect((await db.connectedAccount.findUniqueOrThrow({ where: { id: accountId } })).providerAccountId).toBe("7788");
+    await db.connectedAccount.create({ data: { id: "swello-journal-normal", userId: uid, platform: "INSTAGRAM", platformUserId: "normal", username: "normal", accessToken: "fixture", provider: "POST_FOR_ME", providerAccountId: "normal-provider" } });
+    expect((await adminConnectAccountToCampaign({ adminUserId: admin, campaignId: cid, connectedAccountId: "swello-journal-normal" })).ok).toBe(true);
+    expect((await db.connectedAccount.findUniqueOrThrow({ where: { id: "swello-journal-normal" } })).providerAccountId).toBe("normal-provider");
+  });
+  it("cannot move a verified account to another deal while sync and revocation race", async () => {
+    await db.campaign.create({ data: { id: cid + "-other", userId: uid, name: "Other fixture", fulfilment: "BOOSTED" } });
+    const remote = { data: { creators: [{ id: 7787, name: "fixture", status: "active", accounts: [{ id: 7788, username: "renamed", platform: "instagram" as const, schedulable: true, unschedulable_reason: null, facebook_linked: false }] }], unassigned_accounts: [] } };
+    const [attach] = await Promise.allSettled([
+      adminConnectAccountToCampaign({ adminUserId: admin, campaignId: cid + "-other", connectedAccountId: accountId }),
+      syncVerifiedSwelloAccounts(remote),
+      db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: now } }),
+    ]);
+    expect(attach.status).toBe("fulfilled"); if (attach.status === "fulfilled") expect(attach.value.ok).toBe(false);
+    const account = await db.connectedAccount.findUniqueOrThrow({ where: { id: accountId } });
+    expect(account.campaignId).toBe(cid); expect(account.providerAccountId).toBe("7788");
+  });
+  it("refuses a forged provider identity even on the same deal", async () => {
+    await db.connectedAccount.update({ where: { id: accountId }, data: { providerAccountId: "wrong" } });
+    expect((await adminConnectAccountToCampaign({ adminUserId: admin, campaignId: cid, connectedAccountId: accountId })).ok).toBe(false);
   });
 });
