@@ -1,7 +1,7 @@
 import type { Queue } from "bullmq";
 import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
-import { getCapacityRedis } from "@/lib/capacity/runtime-redis";
+import { getCapacityRedis, waitForCapacityRedisReady } from "@/lib/capacity/runtime-redis";
 import { readCgroupSnapshot, cgroupMetrics, type CgroupSnapshot } from "@/lib/capacity/cgroup";
 import { boundedRead, collectEditingBacklog, collectPostgresConnections, redisMemoryMetric } from "@/lib/capacity/runtime-collectors";
 import { collectQueuePressure, type QueueObservation } from "@/lib/capacity/queue-pressure";
@@ -25,6 +25,9 @@ export async function runResourceCapacity(options: { workerName: string; houseke
     const deployment = process.env.RAILWAY_DEPLOYMENT_ID || processEpoch;
     const workerScope = `${options.workerName}:${process.env.RAILWAY_SERVICE_ID || "local"}`;
     const redis = getCapacityRedis();
+    // Keep local observations even during an outage. Failed Redis operations
+    // still surface through the existing save error/heartbeat after collection.
+    await waitForCapacityRedisReady(redis).catch(() => undefined);
     const load = async (scope: string): Promise<SavedState> => {
       try {
         const raw = await boundedRead(redis.get(`capacity:runtime:${scope}`));
