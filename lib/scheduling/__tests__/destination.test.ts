@@ -432,8 +432,8 @@ describe("resolvePublishDestination — activation is gated on the Sheet existin
 });
 
 describe("NOT_HANDED_OFF_WHERE — the shared sweep-exclusion fragment", () => {
-  it("is `publishHandoff: null`, frozen, and written down exactly once", () => {
-    expect(NOT_HANDED_OFF_WHERE).toEqual({ publishHandoff: null });
+  it("is null-only for handoff and transport, frozen, and written down once", () => {
+    expect(NOT_HANDED_OFF_WHERE).toEqual({ publishHandoff: null, publishTransport: null });
     expect(Object.isFrozen(NOT_HANDED_OFF_WHERE)).toBe(true);
   });
 });

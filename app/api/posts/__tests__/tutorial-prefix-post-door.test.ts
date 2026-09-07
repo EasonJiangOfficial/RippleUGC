@@ -97,18 +97,25 @@ const PRO_CREDITS = MONTHLY_CREDIT_ALLOTMENT.PRO;
 const PREMIUM = priceCredits("PREMIUM_POST", 1);
 
 const createdIds: string[] = [];
+const createdPosts = new Map<string, Record<string, unknown>>();
 
 const scheduledPost = {
+  findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+    createdPosts.get(where.id) ?? null,
+  ),
   create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
     const id = `post-${createdIds.length + 1}`;
     createdIds.push(id);
-    return {
+    const post = {
+      publishTransport: null,
       id,
       ...data,
       targets: [],
       campaign: { id: CAMPAIGN_ID, paymentPerVideo: null },
       user: { name: "Creator", email: "c@example.com" },
     };
+    createdPosts.set(id, post);
+    return post;
   }),
   update: vi.fn(async () => ({})),
 };
@@ -215,6 +222,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   fp.reset();
   createdIds.length = 0;
+  createdPosts.clear();
   vi.spyOn(Date, "now").mockReturnValue(NOW);
   for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, `test-${name}`);
 

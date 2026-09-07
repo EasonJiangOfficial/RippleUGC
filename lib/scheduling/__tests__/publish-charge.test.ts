@@ -73,7 +73,7 @@ import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 
 const fp = createFakePrisma();
 /** The credit fake plus the ONE non-credit delegate `enqueue.ts` touches. */
-const scheduledPost = { update: vi.fn(async () => ({})) };
+const scheduledPost = { findUnique: vi.fn(async () => ({ publishTransport: null })), updateMany: vi.fn(async () => ({ count: 1 })) };
 /**
  * The row's REAL `PostTarget` count — what the per-platform charge falls back
  * to when an intent carries no explicit `targetCount`. See the
@@ -176,7 +176,7 @@ beforeEach(() => {
   for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, `test-${name}`);
   dest.resolve.mockReturnValue("PUBLISH_QUEUE");
   sheet.write.mockImplementation(async () => ({ ok: true, updatedRange: "A1" }));
-  scheduledPost.update.mockImplementation(async () => ({}));
+  scheduledPost.updateMany.mockImplementation(async () => ({ count: 1 }));
 });
 
 afterEach(() => {
@@ -319,7 +319,7 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent({ plan: null }) }),
     ).rejects.toBeInstanceOf(ScheduleCreditsRefusedError);
 
-    expect(scheduledPost.update).not.toHaveBeenCalled();
+    expect(scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(queue.add).not.toHaveBeenCalled();
     expect(queue.enqueuePostReminder).not.toHaveBeenCalled();
     expect(sheet.write).not.toHaveBeenCalled();
@@ -368,7 +368,7 @@ describe("REFUSAL — nothing is minted, queued or handed off", () => {
     ).rejects.toBeInstanceOf(ScheduleCreditsRefusedError);
 
     expect(sheet.write).not.toHaveBeenCalled();
-    expect(scheduledPost.update).not.toHaveBeenCalled();
+    expect(scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
   it("charges the SHEET rail on success, exactly once", async () => {

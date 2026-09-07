@@ -195,8 +195,18 @@ describe("enqueueScheduledPublish charges before both rails", () => {
     const splitAt = BODY.indexOf("await resolvePublishDestination(");
     expect(splitAt).toBeGreaterThan(-1);
     expect(splitAt).toBeLessThan(chargeAt);
-    // Exactly one resolution in the body — two would be two derivations again.
-    expect([...BODY.matchAll(/resolvePublishDestination\s*\(/g)].length).toBe(1);
+    // A positively deleted post has a separate refund-only terminal branch.
+    // It never reaches the charged delivery path, so each execution resolves once.
+    const missingAt = BODY.indexOf("if (owner === null) {");
+    const liveAt = BODY.indexOf("if (!owner || !isLegacyPublishTransport(owner))");
+    expect(missingAt).toBeGreaterThan(-1);
+    expect(liveAt).toBeGreaterThan(missingAt);
+    const missingPath = BODY.slice(missingAt, liveAt);
+    expect([...missingPath.matchAll(/resolvePublishDestination\s*\(/g)]).toHaveLength(1);
+    expect(missingPath).toContain("await refundUnplaceableScheduledPost(");
+    expect(missingPath).toContain("throw new Error(");
+    expect(missingPath).not.toContain("recordScheduledPostPublishable(");
+    expect([...BODY.slice(liveAt).matchAll(/resolvePublishDestination\s*\(/g)]).toHaveLength(1);
     // ...and its verdict is what the charge is called with.
     expect(BODY).toContain("recordScheduledPostPublishable(intent, postId, destination)");
   });
@@ -213,7 +223,7 @@ describe("enqueueScheduledPublish charges before both rails", () => {
   it("runs before the publishJobId write and the queue add", () => {
     const mintAt = BODY.indexOf("const jobId = `post-${postId}-${Date.now()}`");
     const addAt = BODY.indexOf("postQueue.add(");
-    const updateAt = BODY.indexOf("prisma.scheduledPost.update(");
+    const updateAt = BODY.indexOf("prisma.scheduledPost.updateMany(");
     expect(mintAt).toBeGreaterThan(-1);
     expect(addAt).toBeGreaterThan(-1);
     expect(updateAt).toBeGreaterThan(-1);

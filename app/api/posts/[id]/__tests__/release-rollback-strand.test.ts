@@ -183,6 +183,7 @@ type Row = {
   manualPostUrls: unknown;
   /** Ripple V2 staff-Sheet handoff marker. NULL = ours to publish. */
   publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
+  publishTransport: string | null;
 };
 
 type CampaignRow = {
@@ -271,6 +272,7 @@ function brandHeldRow(over: Partial<Row> = {}): Row {
     // this fixture — an absent property would read as `undefined`, fail the
     // `=== null` test, and make the sweep silently match nothing.
     publishHandoff: null,
+    publishTransport: null,
     ...over,
   };
 }
@@ -365,6 +367,7 @@ beforeEach(() => {
       const { where, data } = a;
       const match =
         where.id === currentRow.id &&
+        (!("publishTransport" in where) || where.publishTransport === currentRow.publishTransport) &&
         (!("status" in where) || where.status === currentRow.status) &&
         (!("publishJobId" in where) ||
           where.publishJobId === currentRow.publishJobId);

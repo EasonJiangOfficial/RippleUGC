@@ -89,6 +89,8 @@ const SLOT = new Date("2026-08-01T14:00:00.000Z");
 const PENDING_ROW = { id: "post-1", scheduledAt: SLOT };
 
 const POST_ROW = {
+  publishTransport: null,
+  publishHandoff: "SHEET_PENDING",
   id: "post-1",
   description: "a caption",
   hashtags: null,
@@ -285,7 +287,7 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
 
     // The marker was corrected, under the SHEET_PENDING CAS.
     expect(db.scheduledPost.updateMany).toHaveBeenCalledWith({
-      where: { id: "post-1", publishHandoff: "SHEET_PENDING" },
+      where: { id: "post-1", publishHandoff: "SHEET_PENDING", publishTransport: null },
       data: { publishHandoff: "SHEET_WRITTEN", publishHandoffAt: new Date(NOW) },
     });
   });

@@ -130,6 +130,7 @@ export interface PublishDestinationIntent
  */
 export const NOT_HANDED_OFF_WHERE = Object.freeze({
   publishHandoff: null,
+  publishTransport: null,
 }) satisfies Prisma.ScheduledPostWhereInput;
 
 /**

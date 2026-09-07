@@ -21,7 +21,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const db = vi.hoisted(() => ({
-  scheduledPost: { findMany: vi.fn() },
+  scheduledPost: { findMany: vi.fn(), findUnique: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -97,6 +97,7 @@ beforeEach(() => {
   recordAlertMock.mockResolvedValue(undefined);
   resolveAlertMock.mockResolvedValue(0);
   db.scheduledPost.findMany.mockResolvedValue([]);
+  db.scheduledPost.findUnique.mockResolvedValue({ publishTransport: null, publishHandoff: "SHEET_WRITTEN" });
 });
 
 afterEach(() => {
@@ -144,6 +145,7 @@ describe("retractArchivedCampaignHandoffs — the partner's half of the archive"
 
   it("no archived deal has a handed-off post ⇒ ZERO Google calls", async () => {
     db.scheduledPost.findMany.mockResolvedValue([]);
+  db.scheduledPost.findUnique.mockResolvedValue({ publishTransport: null, publishHandoff: "SHEET_WRITTEN" });
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 

@@ -112,6 +112,8 @@ const INSTAGRAM_TARGET = {
 function post(overrides: Record<string, unknown> = {}) {
   return {
     id: "post-1",
+    publishTransport: null,
+    publishHandoff: "SHEET_PENDING",
     description: "a caption",
     hashtags: "#a #b",
     firstComment: "Link in bio 👇",

@@ -39,19 +39,22 @@ import path from "node:path";
 /** Repo root — the snap-module tombstone below checks the real tree on disk. */
 const ROOT = path.resolve(__dirname, "..", "..", "..");
 
-const store = vi.hoisted(() => ({ seq: 0, order: [] as string[] }));
+const store = vi.hoisted(() => ({ seq: 0, order: [] as string[], posts: new Map<string, Record<string, unknown>>() }));
 
 const createImpl = vi.hoisted(
   () => async ({ data }: { data: Record<string, unknown> }) => {
     const id = `post-${++store.seq}`;
     store.order.push("create");
-    return {
+    const row = {
       id,
       ...data,
+      publishTransport: null,
       campaign: null,
       user: { name: "C", email: "c@example.com" },
       targets: [],
     };
+    store.posts.set(id, row);
+    return row;
   },
 );
 
@@ -61,7 +64,7 @@ const db = vi.hoisted(() => ({
   // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
   connectedAccount: { findMany: vi.fn(), count: vi.fn() },
   campaign: { findFirst: vi.fn() },
-  scheduledPost: { create: vi.fn(), update: vi.fn() },
+  scheduledPost: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
   /**
    * The credit debit joins the insert's transaction (lib/scheduling/hooks.ts),
    * so the non-managed create path now opens one. Pass the same stub straight
@@ -125,6 +128,10 @@ const rateLimitMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: rateLimitMock }));
 vi.mock("@/lib/storage", () => ({ getPublicUrl: vi.fn(() => "https://x/y") }));
 vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: vi.fn() }));
+// Review-link minting is an independent post-create effect. This suite models
+// publishing writes only; the new ownership read must not accidentally enable
+// a previously unsupported review-link Prisma path in this narrow double.
+vi.mock("@/lib/review-link/auto-mint", () => ({ syncReviewLinkForPostSafe: vi.fn(async () => {}) }));
 
 import { POST } from "@/app/api/posts/route";
 
@@ -158,6 +165,7 @@ function req(over: Record<string, unknown> = {}): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   store.seq = 0;
+  store.posts.clear();
   store.order.length = 0;
   vi.spyOn(Date, "now").mockReturnValue(NOW);
 
@@ -196,9 +204,13 @@ beforeEach(() => {
     brand: { orgType: "BRAND" },
   });
   db.scheduledPost.create.mockImplementation(createImpl);
-  db.scheduledPost.update.mockImplementation(async () => {
+  db.scheduledPost.findUnique.mockImplementation(async ({ where }) => store.posts.get(where.id) ?? null);
+  db.scheduledPost.updateMany.mockImplementation(async ({ where, data }) => {
+    const row = store.posts.get(where.id);
+    if (!row || row.publishTransport !== where.publishTransport) return { count: 0 };
     store.order.push("update");
-    return {};
+    Object.assign(row, data);
+    return { count: 1 };
   });
   queueMocks.postQueueAdd.mockImplementation(async () => {
     store.order.push("queue.add");
@@ -242,9 +254,9 @@ describe("POST /api/posts — publish-enqueue sequence (non-managed)", () => {
 
     const expectedJobId = `post-post-1-${NOW}`;
 
-    expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
-    expect(db.scheduledPost.update.mock.calls[0][0]).toEqual({
-      where: { id: "post-1" },
+    expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.scheduledPost.updateMany.mock.calls[0][0]).toEqual({
+      where: { id: "post-1", publishTransport: null },
       data: { publishJobId: expectedJobId },
     });
 
@@ -356,7 +368,7 @@ describe("POST /api/posts — a HELD post enqueues nothing", () => {
     // The row exists but is deliberately unpublishable: the brand's approve
     // mints the job later (lib/messaging.handleApprovalDecision).
     expect(db.scheduledPost.create).toHaveBeenCalledTimes(1);
-    expect(db.scheduledPost.update).not.toHaveBeenCalled();
+    expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
     expect(queueMocks.enqueuePostReminder).not.toHaveBeenCalled();
     expect(warmupReminderMock).not.toHaveBeenCalled();
