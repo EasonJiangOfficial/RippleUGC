@@ -29,9 +29,9 @@ describe('pinned restoration',()=>{
   const foreign=plan();foreign.videos[0].storageKey=foreign.videos[1].storageKey;expect(()=>validateRestorationPlan(foreign)).toThrow();
   const stale=plan();stale.baseline={changed:true};expect(()=>validateRestorationPlan(stale)).toThrow();
  });
- it.each(['postgresql://postgres:p@127.0.0.1:5435/postgres','postgresql://postgres.other:p@aws-0-us-east-1.pooler.supabase.com/postgres'])( 'rejects unapproved target %s', url=>expect(()=>productionTarget({NODE_ENV:'production',ONBOARDING_RESTORE_DATABASE_URL:url})).toThrow());
+ it.each(['postgresql://postgres:p@127.0.0.1:5435/postgres','postgresql://postgres.other:p@aws-0-us-east-1.pooler.supabase.com/postgres'])( 'rejects unapproved target %s', url=>expect(()=>productionTarget({NODE_ENV:'production',RAILWAY_ENVIRONMENT_NAME:'production',ONBOARDING_RESTORE_DATABASE_URL:url})).toThrow());
  it('requires an explicit production queue namespace even when NODE_ENV is production',()=>{
-  const env={NODE_ENV:'production',ONBOARDING_RESTORE_DATABASE_URL:`postgresql://postgres:p@db.${PRODUCTION_PROJECT}.supabase.co/postgres`,SUPABASE_URL:`https://${PRODUCTION_PROJECT}.supabase.co`,S3_BUCKET_NAME:'reviewed',AWS_REGION:'us-east-1',REDIS_URL:'redis://reviewed.example:6379'};
+  const env:NodeJS.ProcessEnv={NODE_ENV:'production',ONBOARDING_RESTORE_DATABASE_URL:`postgresql://postgres:p@db.${PRODUCTION_PROJECT}.supabase.co/postgres`,SUPABASE_URL:`https://${PRODUCTION_PROJECT}.supabase.co`,S3_BUCKET_NAME:'reviewed',AWS_REGION:'us-east-1',REDIS_URL:'redis://reviewed.example:6379'};
   expect(()=>productionTarget(env)).toThrow('namespace');
   expect(()=>productionTarget({...env,RAILWAY_ENVIRONMENT_NAME:'production'})).not.toThrow();
   expect(()=>productionTarget({...env,VERCEL_ENV:'production'})).not.toThrow();
