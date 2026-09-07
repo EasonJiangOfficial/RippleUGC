@@ -295,9 +295,9 @@ export async function assertTrialEditBudget(
   // ⚠️ `status: { not: CANCELLED }` STAYS. A withdrawn or timed-out request is
   // refunded and never accrued to an editor, so it costs Ripple nothing and
   // must not eat one of the five.
-  const thisTrialStartedAt = user.trialEndsAt
-    ? new Date(user.creatorTrialAcceptedAt?.getTime() ?? (user.trialEndsAt.getTime() - TRIAL_DURATION_MS))
-    : null;
+  const thisTrialStartedAt = user.creatorTrialAcceptedAt ?? (user.trialEndsAt
+    ? new Date(user.trialEndsAt.getTime() - TRIAL_DURATION_MS)
+    : null);
   const used = await client.editRequest.count({
     where: {
       creatorUserId,
