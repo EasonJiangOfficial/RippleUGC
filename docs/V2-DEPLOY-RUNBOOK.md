@@ -1,10 +1,10 @@
 # V2 DEPLOY RUNBOOK
 
-**Current snapshot — 2026-09-07 08:37:16 UTC:** V2 has launched. The
+**Current snapshot — 2026-09-07 09:31:05 UTC:** V2 has launched. The
 onboarding rollout receipt adds one migration after the deployed Facebook rollout. A read-only query through the
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
-records: **151** directories, **150 applied**, **1 pending**, **0 unresolved**.
+records: **153** directories, **152 applied**, **1 pending**, **0 unresolved**.
 The exact pending name and scope are in §1. This is a pre-deploy snapshot;
 read back migration completion and exact application/worker deployments after
 shipping. No migration or account write was performed to produce this snapshot.
@@ -102,7 +102,7 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-07 08:37:16 UTC this tree carries 151 migration
+   both move. **As of 2026-09-07 09:31:05 UTC this tree carries 153 migration
    directories and 1 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
@@ -112,7 +112,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** (1 as of 2026-09-07 08:37:16 UTC).
+2. **The current pending migration in §1** (1 as of 2026-09-07 09:31:05 UTC).
    Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -343,7 +343,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (151 dirs / 1 pending at 2026-09-07 08:37:16 UTC;
+      live query (153 dirs / 1 pending at 2026-09-07 09:31:05 UTC;
       recheck after deployment), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] **BOTH** warmup-drop folders still carry NO DDL (they are
@@ -401,11 +401,11 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-07 08:37:16 UTC
+### Current production snapshot — 2026-09-07 09:31:05 UTC
 
 `prisma/migrations/` has **153** migration directories in this branch. The verified
 main baseline has all 152 of its directories applied successfully.
-**1 are pending**, in Prisma's filesystem/lexical apply order:
+**1 is pending**, in Prisma's filesystem/lexical apply order:
 
 ```
 20260907154000_roadmap_rollout_seen

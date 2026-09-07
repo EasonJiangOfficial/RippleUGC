@@ -482,7 +482,7 @@ describe("docs/V2-DEPLOY-RUNBOOK.md migration list", () => {
       runbook,
       `docs/V2-DEPLOY-RUNBOOK.md §1 does not state ${EXPECTED_PENDING.length} pending ` +
         `migrations. Update the prose, not just the constant.`,
-    ).toContain(`**${EXPECTED_PENDING.length} are pending**`);
+    ).toContain(`**${EXPECTED_PENDING.length} ${EXPECTED_PENDING.length === 1 ? "is" : "are"} pending**`);
 
     // And every name in the list is actually printed in the fenced block.
     for (const name of EXPECTED_PENDING) {

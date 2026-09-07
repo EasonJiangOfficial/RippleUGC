@@ -95,6 +95,7 @@ export function BannerRow({
   icon: Icon,
   testId,
   collapsible = false,
+  centered = false,
   onDismiss,
   dismissLabel,
   action,
@@ -106,6 +107,8 @@ export function BannerRow({
   testId?: string;
   /** Clamp the message to two lines below `sm`, with a Show more toggle. */
   collapsible?: boolean;
+  /** Center announcement content independently of its dismiss control. */
+  centered?: boolean;
   onDismiss?: () => void;
   dismissLabel?: string;
   /** Trailing control (an Exit button, a status pill). */
@@ -136,7 +139,8 @@ export function BannerRow({
           happens to be at the top of the stack. Reserved on EVERY row (not just
           the first) so the rows can appear in any combination without one of
           them sliding under the bell. If the bell moves, move this with it. */}
-      <div className="mx-auto flex max-w-[1600px] items-start gap-2.5 py-2 pl-4 pr-14">
+      <div className={cn("relative mx-auto flex max-w-[1600px] items-start gap-2.5", centered ? "px-4 pb-3 pt-12 sm:px-24 sm:py-2" : "py-2 pl-4 pr-14")}>
+        <div className={centered ? "flex min-w-0 flex-1 items-start justify-center gap-2.5" : "contents"}>
         <Icon
           className="mt-[3px] h-3.5 w-3.5 shrink-0"
           style={{ color: token }}
@@ -149,12 +153,14 @@ export function BannerRow({
              like a copy defect. */
           data-testid={testId ? `${testId}-message` : undefined}
           className={cn(
-            "min-w-0 flex-1 text-caption leading-snug text-themed-body",
+            "min-w-0 text-caption leading-snug text-themed-body",
+            centered ? "text-center" : "flex-1",
             collapsible && !expanded && "line-clamp-2 sm:line-clamp-none",
           )}
         >
           {children}
         </p>
+        </div>
         {collapsible && (
           <button
             type="button"
@@ -170,7 +176,7 @@ export function BannerRow({
             type="button"
             onClick={onDismiss}
             aria-label={dismissLabel}
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:h-6 sm:w-6"
+            className={cn("inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:h-6 sm:w-6", centered && "absolute right-14 top-0 sm:top-1/2 sm:-translate-y-1/2")}
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
