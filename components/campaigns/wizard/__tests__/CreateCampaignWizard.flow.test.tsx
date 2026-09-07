@@ -394,7 +394,7 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect((dailyPatches[0].body as { dailyVideos: number }).dailyVideos).toBe(3);
   });
 
-  it("a rejected create (409 duplicate name) surfaces on the step the user is on and never advances past the boundary", async () => {
+  it("a duplicate-name refusal returns to its retained name field without crossing the persistence boundary", async () => {
     installFetch(undefined, undefined, async () =>
       ({
         ok: false,
@@ -420,9 +420,20 @@ describe("CreateCampaignWizard · driver flow", () => {
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(/already exists/i),
     );
-    // Still on the pay step — the connect step is unreachable without a row.
-    expect(screen.getByText("pay-continue")).toBeInTheDocument();
+    // The error belongs beside its editable field. No row exists, so Connect
+    // remains unreachable; returning to Name must not create or patch anything.
+    expect(screen.getByRole("heading", { name: /create your UGC deal/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("Study");
+    expect(screen.queryByText("pay-continue")).not.toBeInTheDocument();
     expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(0);
+    const draft = JSON.parse(localStorage.getItem("ripple-create-campaign-progress")!);
+    expect(draft).toMatchObject({ campaignId: null, step: 2, basicsDraft: { name: "Study" } });
+    await user.clear(screen.getByLabelText(/UGC Deal name/i));
+    await user.type(screen.getByLabelText(/UGC Deal name/i), "Study revised");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(calls.filter((call) => call.method !== "GET")).toHaveLength(1);
   });
 
   it("ABANDONING a half-filled wizard writes nothing — no row to discard, no confirm dialog", async () => {
