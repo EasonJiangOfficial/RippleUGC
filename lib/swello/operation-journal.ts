@@ -55,13 +55,12 @@ const options = { maxWait: 5_000, timeout: 10_000, isolationLevel: Prisma.Transa
 async function lockTarget(tx: Tx, postId: string, mappingId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`swello-operation:${postId}:${mappingId}`}, 0))`;
 }
-async function assertScope(tx: Tx, postId: string, mappingId: string, userId: string) {
+export async function lockSwelloOperationScopeInTx(tx: Tx, postId: string, mappingId: string, userId: string) {
   // Lock the actual ownership rows through commit; a mapping tombstone never
   // revives an account. These locks contain no HTTP or other external calls.
   const mapping = await tx.swelloAccountMapping.findUnique({ where: { id: mappingId }, include: { creatorMapping: true, connectedAccount: true } });
   if (!mapping) return refuse("SCOPE_CHANGED");
-  // Parent rows before child rows. Account import writes ConnectedAccount then
-  // SwelloAccountMapping; its creator-map rotation occurs after that tx commits.
+  // Parent rows before child rows, matching account import including its cursor write.
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${mapping.creatorMapping.campaignId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${postId} FOR UPDATE`;
@@ -72,36 +71,41 @@ async function assertScope(tx: Tx, postId: string, mappingId: string, userId: st
   const post = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { userId: true, campaignId: true } });
   if (!current || !post || current.creatorMappingId !== mapping.creatorMappingId || current.connectedAccountId !== mapping.connectedAccountId || current.creatorMapping.campaignId !== mapping.creatorMapping.campaignId) return refuse("SCOPE_CHANGED");
   const owner = current.creatorMapping, account = current.connectedAccount;
-  if (owner.revokedAt || owner.creatorUserId !== userId || post.userId !== userId || post.campaignId !== owner.campaignId || owner.campaign.userId !== userId || owner.campaign.archivedAt || owner.campaign.fulfilment !== "BOOSTED" || !isCreatorCapable(owner.creator) || !account || account.disconnectedAt || account.userId !== userId || account.campaignId !== owner.campaignId || account.provider !== "PARTNER" || account.accessToken !== "" || account.providerAccountId !== String(current.remoteAccountId) || account.platform !== current.platform || !current.schedulable) return refuse("SCOPE_CHANGED");
+  if (owner.revokedAt || owner.creatorUserId !== userId || post.userId !== userId || post.campaignId !== owner.campaignId || owner.campaign.userId !== userId || owner.campaign.archivedAt || owner.campaign.fulfilment !== "BOOSTED" || !isCreatorCapable(owner.creator) || !account || account.disconnectedAt || account.userId !== userId || account.campaignId !== owner.campaignId || account.provider !== "PARTNER" || account.accessToken !== "" || account.providerAccountId !== String(current.remoteAccountId) || account.platformUserId !== `partner:swello:${current.remoteAccountId}` || account.platform !== current.platform || !current.schedulable) return refuse("SCOPE_CHANGED");
   return current;
 }
 
-export async function prepareSwelloOperation(input: {
+export type PrepareSwelloOperationInput = {
   userId: string; scheduledPostId: string; accountMappingId: string;
   action: SwelloOperationAction; revision: number; requestBody: Prisma.InputJsonObject;
-}) {
+};
+
+export function prepareSwelloOperation(input: PrepareSwelloOperationInput) {
+  return prisma.$transaction(tx => prepareSwelloOperationInTx(tx, input), options);
+}
+
+/** Caller owns the transaction; acquire User→Campaign→Post before child/credit locks. */
+export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOperationInput) {
   if (!input.userId || !input.scheduledPostId || !input.accountMappingId || !ACTIONS.includes(input.action) || !Number.isSafeInteger(input.revision) || input.revision < 1 || input.revision > 2_147_483_647) return refuse("INVALID_INPUT");
   if (!input.requestBody || Array.isArray(input.requestBody) || typeof input.requestBody !== "object") return refuse("INVALID_INPUT");
   const body = canonicalSwelloRequest(input.requestBody);
   const requestHash = createHash("sha256").update(body).digest("hex");
-  return prisma.$transaction(async tx => {
-    await lockTarget(tx, input.scheduledPostId, input.accountMappingId);
-    const mapping = await assertScope(tx, input.scheduledPostId, input.accountMappingId, input.userId);
-    const scope = { scheduledPostId: input.scheduledPostId, accountMappingId: input.accountMappingId };
-    const previous = await tx.swelloOperation.findUnique({ where: { scheduledPostId_accountMappingId_action_revision: { ...scope, action: input.action, revision: input.revision } } });
-    if (previous) {
-      if (previous.requestHash !== requestHash || previous.remoteAccountId !== mapping.remoteAccountId) return refuse("PAYLOAD_CHANGED");
-      return previous;
-    }
-    const pending = await tx.swelloOperation.findFirst({ where: { ...scope, state: { notIn: ["REFUSED", "RECEIPT_CONFIRMED"] } } });
-    if (pending) return refuse("OPERATION_PENDING");
-    // A fresh revision is not permission to create a second remote publication.
-    // Replacement requires a future verified cancellation workflow. Until that
-    // contract exists, a confirmed schedule permanently blocks another schedule.
-    const accepted = await tx.swelloOperation.findFirst({ where: { ...scope, action: "SCHEDULE", state: "RECEIPT_CONFIRMED" } });
-    if ((input.action === "SCHEDULE" && accepted) || (input.action !== "SCHEDULE" && !accepted)) return refuse("OPERATION_PENDING");
-    return tx.swelloOperation.create({ data: { ...scope, action: input.action, revision: input.revision, requestHash, requestBody: JSON.parse(body), remoteAccountId: mapping.remoteAccountId, ...(input.action !== "SCHEDULE" && accepted ? { remoteContentId: accepted.remoteContentId, remotePostId: accepted.remotePostId } : {}), clientReference: `ripple-${randomUUID()}`, idempotencyKey: randomUUID() } });
-  }, options);
+  const mapping = await lockSwelloOperationScopeInTx(tx, input.scheduledPostId, input.accountMappingId, input.userId);
+  await lockTarget(tx, input.scheduledPostId, input.accountMappingId);
+  const scope = { scheduledPostId: input.scheduledPostId, accountMappingId: input.accountMappingId };
+  const previous = await tx.swelloOperation.findUnique({ where: { scheduledPostId_accountMappingId_action_revision: { ...scope, action: input.action, revision: input.revision } } });
+  if (previous) {
+    if (previous.requestHash !== requestHash || previous.remoteAccountId !== mapping.remoteAccountId) return refuse("PAYLOAD_CHANGED");
+    return previous;
+  }
+  const pending = await tx.swelloOperation.findFirst({ where: { ...scope, state: { notIn: ["REFUSED", "RECEIPT_CONFIRMED"] } } });
+  if (pending) return refuse("OPERATION_PENDING");
+  // A fresh revision is not permission to create a second remote publication.
+  // Replacement requires a future verified cancellation workflow. Until that
+  // contract exists, a confirmed schedule permanently blocks another schedule.
+  const accepted = await tx.swelloOperation.findFirst({ where: { ...scope, action: "SCHEDULE", state: "RECEIPT_CONFIRMED" } });
+  if ((input.action === "SCHEDULE" && accepted) || (input.action !== "SCHEDULE" && !accepted)) return refuse("OPERATION_PENDING");
+  return tx.swelloOperation.create({ data: { ...scope, action: input.action, revision: input.revision, requestHash, requestBody: JSON.parse(body), remoteAccountId: mapping.remoteAccountId, ...(input.action !== "SCHEDULE" && accepted ? { remoteContentId: accepted.remoteContentId, remotePostId: accepted.remotePostId } : {}), clientReference: `ripple-${randomUUID()}`, idempotencyKey: randomUUID() } });
 }
 
 /** A lease can be acquired only once. An expired lease becomes UNKNOWN, never
@@ -111,8 +115,8 @@ export async function claimSwelloOperation(operationId: string, userId: string, 
   if (!Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   return prisma.$transaction(async tx => {
     const first = await tx.swelloOperation.findUniqueOrThrow({ where: { id: operationId } });
+    const mapping = await lockSwelloOperationScopeInTx(tx, first.scheduledPostId, first.accountMappingId, userId);
     await lockTarget(tx, first.scheduledPostId, first.accountMappingId);
-    const mapping = await assertScope(tx, first.scheduledPostId, first.accountMappingId, userId);
     const current = await tx.swelloOperation.findUniqueOrThrow({ where: { id: operationId } });
     if (mapping.remoteAccountId !== current.remoteAccountId) return refuse("SCOPE_CHANGED");
     const policy = swelloRecoveryPolicy(current, now);
