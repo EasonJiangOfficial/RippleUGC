@@ -1,0 +1,163 @@
+import { createHash, randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { createSignedDownloadUrl } from "@/lib/storage";
+import { buildFinalCaption } from "@/lib/posts/final-caption";
+import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
+import { refundableCredits } from "@/lib/credits/refund";
+import { debitCreditsInTx } from "@/lib/credits/debit";
+import { creditSpendRefusal } from "@/lib/credits/kill-switch";
+import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE, premiumPostChargeState, reconcilePremiumPostCharge } from "@/lib/scheduling/hooks";
+import { canonicalSwelloRequest, prepareSwelloOperationInTx } from "./operation-journal";
+import { buildSwelloScheduleSnapshotInTx } from "./schedule-snapshot";
+import { swelloScheduleDispatchConfig } from "./config";
+import { validateSwelloScheduleInput } from "./client";
+
+export const SWELLO_AUTHORIZATION_KIND = "ripple-swello-authorized-v1";
+export const SWELLO_MEDIA_MIN_REMAINING_MS = 60_000;
+const MEDIA_LIFETIME_SECONDS = 3_600;
+const MAX_MEDIA_BYTES = BigInt(512 * 1_024 * 1_024);
+const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
+type Source = Awaited<ReturnType<typeof buildSwelloScheduleSnapshotInTx>> & { caption: string };
+export interface SwelloScheduleAuthorization {
+  kind: typeof SWELLO_AUTHORIZATION_KIND;
+  groupId: string;
+  revision: number;
+  source: Source;
+  sourceHash: string;
+  expectedOperationCount: number;
+  operationIds: string[];
+  operationHashes: Record<string, string>;
+  media: { issuedAt: string; expiresAt: string; sourceHash: string };
+  credit: { accountId: string; required: number; charged: number; refunded: number };
+}
+export class SwelloAuthorizationRefusal extends Error {
+  constructor(readonly reason: "DISABLED" | "INVALID_INPUT" | "SOURCE_CHANGED" | "TRANSPORT_OWNED" | "PRIOR_OPERATION" | "MEDIA_EXPIRED" | "CREDIT_REFUSED" | "FUNDING_CHANGED") {
+    super(`Swello authorization refused: ${reason}`);
+  }
+}
+const refuse = (reason: SwelloAuthorizationRefusal["reason"]): never => { throw new SwelloAuthorizationRefusal(reason); };
+
+const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const authorizationSchema = z.object({
+  kind: z.literal(SWELLO_AUTHORIZATION_KIND), groupId: z.string().uuid(), revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  source: z.custom<Source>(v => !!v && typeof v === "object" && !Array.isArray(v)), sourceHash: digestSchema,
+  expectedOperationCount: z.number().int().positive(), operationIds: z.array(z.string().min(1)).min(1),
+  operationHashes: z.record(digestSchema),
+  media: z.object({ issuedAt: z.string().datetime(), expiresAt: z.string().datetime(), sourceHash: digestSchema }).strict(),
+  credit: z.object({ accountId: z.string().min(1), required: z.number().positive().finite(), charged: z.number().nonnegative().finite(), refunded: z.number().nonnegative().finite() }).strict(),
+}).strict();
+
+/** Untrusted persisted JSON must fail closed, including invalid dates/duplicates.
+ * Shape alone is not authority: callers must also compare the locked source,
+ * complete group, exact request hashes and current reference-specific funding. */
+export function parseSwelloScheduleAuthorization(value: unknown): SwelloScheduleAuthorization | null {
+  const parsed = authorizationSchema.safeParse(value);
+  if (!parsed.success) return null;
+  const stamp = parsed.data;
+  const ids = new Set(stamp.operationIds);
+  const lifetime = Date.parse(stamp.media.expiresAt) - Date.parse(stamp.media.issuedAt);
+  if (ids.size !== stamp.operationIds.length || ids.size !== stamp.expectedOperationCount || Object.keys(stamp.operationHashes).length !== ids.size || [...ids].some(id => !stamp.operationHashes[id]) || !Number.isFinite(lifetime) || lifetime <= 0 || lifetime > MEDIA_LIFETIME_SECONDS * 1_000) return null;
+  try { if (hash(stamp.source) !== stamp.sourceHash || hash(stamp.source.video) !== stamp.media.sourceHash) return null; } catch { return null; }
+  return stamp;
+}
+
+/** Server-only producer foundation. Not callable from an existing transaction:
+ * lock order is User → Campaign → Post → source/mappings → CreditAccount.
+ * No provider request, legacy enqueue, refund-on-error, or live caller is wired.
+ * A dispatcher must independently validate this complete group under locks.
+ */
+export async function authorizeSwelloSchedule(input: {
+  userId: string; scheduledPostId: string; revision: number; transport: "SWELLO";
+}): Promise<{ operationIds: string[]; groupId: string; replayed: boolean }> {
+  if (!swelloScheduleDispatchConfig()) return refuse("DISABLED");
+  if (input.transport !== "SWELLO" || !input.userId || !input.scheduledPostId || !Number.isSafeInteger(input.revision) || input.revision < 1) return refuse("INVALID_INPUT");
+
+  // Signing uses a server-read, owner-bound storage object, never a caller URL.
+  // The signature is prepared outside database locks, then all source identity
+  // is reread inside the transaction. It permits ingestion now, not at post time.
+  const initial = await prisma.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { userId: true, video: { select: { id: true, userId: true, storagePath: true, sizeBytes: true, mimeType: true } } } });
+  if (!initial || initial.userId !== input.userId || !initial.video || initial.video.userId !== input.userId) return refuse("SOURCE_CHANGED");
+  const initialMedia = { id: initial.video.id, storagePath: initial.video.storagePath, sizeBytes: initial.video.sizeBytes.toString(), mimeType: initial.video.mimeType };
+  const issuedAt = new Date();
+  const expiresAt = new Date(+issuedAt + MEDIA_LIFETIME_SECONDS * 1_000);
+  const videoUrl = await createSignedDownloadUrl(initialMedia.storagePath, MEDIA_LIFETIME_SECONDS);
+  try {
+    const url = new URL(videoUrl);
+    if (url.protocol !== "https:" || url.username || url.password) return refuse("INVALID_INPUT");
+  } catch { return refuse("INVALID_INPUT"); }
+
+  return prisma.$transaction(async tx => {
+    const source = await buildSwelloScheduleSnapshotInTx(tx, input);
+    if (hash(source.video) !== hash(initialMedia)) return refuse("SOURCE_CHANGED");
+    const lead = +new Date(source.scheduledAt) - Date.now();
+    if (lead < 2 * 3_600_000 || lead > 120 * 86_400_000) return refuse("INVALID_INPUT");
+    const current = await tx.scheduledPost.findUniqueOrThrow({ where: { id: input.scheduledPostId }, select: { publishTransport: true } });
+    if (current.publishTransport !== null && current.publishTransport !== "SWELLO") return refuse("TRANSPORT_OWNED");
+    const campaign = await tx.campaign.findUniqueOrThrow({ where: { id: source.campaignId }, select: { defaultHashtags: true } });
+    let fullSource: Source = { ...source, caption: buildFinalCaption(source.description, source.hashtags, campaign.defaultHashtags) };
+    if (!fullSource.caption.trim() || BigInt(source.video.sizeBytes) > MAX_MEDIA_BYTES) return refuse("INVALID_INPUT");
+    if (+expiresAt - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
+    // Reuse the exact transport validator BEFORE taking any credits. The
+    // journal will mint its real reference; this internal placeholder is never
+    // persisted or sent and carries no authority.
+    const bodies = new Map<string, Prisma.InputJsonObject>();
+    for (const target of source.targets) {
+      try {
+        const { client_reference: _reference, ...body } = validateSwelloScheduleInput({ accounts: [target.remoteAccountId], caption: fullSource.caption, scheduled_for: source.scheduledAt, video_url: videoUrl, client_reference: "internal-authorization-validation" });
+        bodies.set(target.targetId, body as Prisma.InputJsonObject);
+      } catch { return refuse("INVALID_INPUT"); }
+    }
+    await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${input.scheduledPostId} ORDER BY id FOR UPDATE`;
+    const prior = await tx.swelloOperation.findMany({ where: { scheduledPostId: input.scheduledPostId }, orderBy: { id: "asc" } });
+
+    const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+    if (!account) return refuse("CREDIT_REFUSED");
+    await acquireCreditAccountLock(tx, account.id);
+    const freshAccount = await tx.creditAccount.findUniqueOrThrow({ where: { id: account.id } });
+    if (freshAccount.status === "FROZEN" || (await creditSpendRefusal(tx)).refused) return refuse("CREDIT_REFUSED");
+    const totals = () => refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, input.scheduledPostId);
+    let funding = await totals();
+    const required = PREMIUM_POST_CREDITS * source.targets.length;
+
+    if (prior.length) {
+      const stamp = parseSwelloScheduleAuthorization(prior[0].authorizationSnapshot);
+      if (current.publishTransport !== "SWELLO" || !stamp || stamp.kind !== SWELLO_AUTHORIZATION_KIND || stamp.revision !== input.revision || stamp.expectedOperationCount !== source.targets.length || stamp.operationIds.length !== prior.length || prior.length !== source.targets.length || hash(stamp.source) !== stamp.sourceHash || stamp.sourceHash !== hash(fullSource)) return refuse("PRIOR_OPERATION");
+      if (prior.some(op => op.action !== "SCHEDULE" || op.revision !== input.revision || op.state !== "INTENT" || op.firstAttemptAt || stamp.operationHashes?.[op.id] !== op.requestHash || hash(op.requestBody) !== op.requestHash || !stamp.operationIds.includes(op.id) || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp))) return refuse("PRIOR_OPERATION");
+      if (new Set(prior.map(op => op.accountMappingId)).size !== source.targets.length || source.targets.some(t => !prior.some(op => op.accountMappingId === t.accountMappingId && op.remoteAccountId === t.remoteAccountId))) return refuse("PRIOR_OPERATION");
+      if (stamp.credit.accountId !== account.id || stamp.credit.required !== required || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.refundableCredits !== required) return refuse("FUNDING_CHANGED");
+      if (+new Date(stamp.media.issuedAt) > Date.now() || +new Date(stamp.media.expiresAt) - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
+      return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: true };
+    }
+    if (current.publishTransport !== null) return refuse("PRIOR_OPERATION");
+    if (funding.chargedCredits < funding.alreadyRefundedCredits) return refuse("FUNDING_CHANGED");
+    if (funding.refundableCredits === 0) {
+      const charge = await premiumPostChargeState(input.userId, input.scheduledPostId, tx);
+      const debit = await debitCreditsInTx(tx, { userId: input.userId, plan: source.effectivePlan, action: "PREMIUM_POST", unitCount: source.targets.length, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, idempotencyKey: charge.idempotencyKey, memo: "Swello authorized schedule" });
+      if (!debit.ok || !debit.metered) return refuse("CREDIT_REFUSED");
+    } else {
+      await reconcilePremiumPostCharge({ tx, userId: input.userId, plan: source.effectivePlan, postId: input.scheduledPostId, targetCount: source.targets.length, onPremiumRail: true, origin: "CREATOR_API" });
+    }
+    funding = await totals();
+    if (funding.refundableCredits !== required) return refuse("FUNDING_CHANGED");
+    const updated = await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: "SWELLO" }, select: { updatedAt: true } });
+    fullSource = { ...fullSource, postUpdatedAt: updated.updatedAt.toISOString() };
+    const operations = [];
+    for (const target of source.targets) {
+      operations.push(await prepareSwelloOperationInTx(tx, { ...input, action: "SCHEDULE", accountMappingId: target.accountMappingId, requestBody: bodies.get(target.targetId)! }));
+    }
+    if (operations.length !== source.targets.length || +expiresAt - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
+    const stamp: SwelloScheduleAuthorization = {
+      kind: SWELLO_AUTHORIZATION_KIND, groupId: randomUUID(), revision: input.revision,
+      source: fullSource, sourceHash: hash(fullSource), expectedOperationCount: operations.length,
+      operationIds: operations.map(op => op.id).sort(),
+      operationHashes: Object.fromEntries(operations.map(op => [op.id, op.requestHash])),
+      media: { issuedAt: issuedAt.toISOString(), expiresAt: expiresAt.toISOString(), sourceHash: hash(initialMedia) },
+      credit: { accountId: account.id, required, charged: funding.chargedCredits, refunded: funding.alreadyRefundedCredits },
+    };
+    const stamped = await tx.swelloOperation.updateMany({ where: { id: { in: stamp.operationIds }, state: "INTENT", authorizationSnapshot: { equals: Prisma.DbNull } }, data: { authorizationSnapshot: stamp as unknown as Prisma.InputJsonObject } });
+    if (stamped.count !== source.targets.length) return refuse("PRIOR_OPERATION");
+    return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: false };
+  }, { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+}
