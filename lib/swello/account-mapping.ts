@@ -48,11 +48,15 @@ export type SwelloImportOutcome = "created" | "updated" | "mapping_changed" | "c
 /** One full, validated creator snapshot. Callers must not manufacture a snapshot
  * from partial pages. Missing remote accounts are not a local disconnect signal.
  * Each import rechecks the verified mapping and campaign in its write transaction. */
-export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = new Date()) {
+export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = new Date(), budget = { maxAccounts: 100, maxDurationMs: 120_000 }) {
+  if (!Number.isInteger(budget.maxAccounts) || budget.maxAccounts < 1 || budget.maxAccounts > 100 || !Number.isInteger(budget.maxDurationMs) || budget.maxDurationMs < 1 || budget.maxDurationMs > 120_000) throw new SwelloMappingRefusal("INVALID_REMOTE_ID");
+  const deadline = Date.now() + budget.maxDurationMs;
+  let accountsProcessed = 0;
   const snapshot = swelloCreatorsSchema.parse(remote);
   const mappings = await prisma.swelloCreatorMapping.findMany({ where: { revokedAt: null }, orderBy: [{ lastSyncedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }], take: 50 });
   const counts: Partial<Record<SwelloImportOutcome, number>> = {};
   for (const mapping of mappings) {
+    if (Date.now() >= deadline) return { counts, capped: true };
     const creator = snapshot.data.creators.find(c => c.id === mapping.remoteCreatorId);
     // Refuse oversized creator snapshots without partially importing them.
     // Complete mappings rotate to the end, so reconnect waves cannot starve.
@@ -60,7 +64,11 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
       await prisma.swelloCreatorMapping.updateMany({ where: { id: mapping.id, updatedAt: mapping.updatedAt }, data: { lastSyncedAt: now } });
       continue;
     }
+    // Stop before a whole creator would exceed the per-tick budget. Its
+    // lastSyncedAt is untouched, so it leads the next tick rather than starving.
+    if (accountsProcessed + creator.accounts.length > budget.maxAccounts) return { counts, capped: true };
     for (const account of creator.accounts) {
+      if (Date.now() >= deadline) return { counts, capped: true };
       const outcome = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<SwelloImportOutcome> => {
         if (!validId(account.id)) return "invalid_remote_id";
         const current = await tx.swelloCreatorMapping.findUnique({ where: { id: mapping.id } });
@@ -107,7 +115,8 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
           note: "Imported from an explicitly verified Swello creator mapping.",
         } });
         return "created";
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 1_000, timeout: 3_000 });
+      accountsProcessed += 1;
       counts[outcome] = (counts[outcome] ?? 0) + 1;
     }
     await prisma.swelloCreatorMapping.updateMany({ where: { id: mapping.id, updatedAt: mapping.updatedAt, revokedAt: null }, data: { lastSyncedAt: now } });

@@ -88,3 +88,10 @@ describe("verified account auto-import", () => {
     expect(f.connectCreate).not.toHaveBeenCalled();
   });
 });
+
+it("caps a tick without rotating an unprocessed creator out of the next batch", async () => {
+  f.mappingList.mockResolvedValue([mapping, { ...mapping, id: "m2", remoteCreatorId: 101 }]);
+  const snapshot = remote(); snapshot.data.creators.push({ ...snapshot.data.creators[0], id: 101, accounts: [{ ...account, id: 201 }] });
+  expect(await syncVerifiedSwelloAccounts(snapshot, now, { maxAccounts: 1, maxDurationMs: 120_000 })).toEqual({ counts: { created: 1 }, capped: true });
+  expect(f.connectCreate).toHaveBeenCalledOnce(); expect(f.rotate).toHaveBeenCalledOnce();
+});
