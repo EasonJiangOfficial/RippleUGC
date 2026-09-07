@@ -1887,6 +1887,9 @@ model ConnectedAccount {
   /// boosted handle, once.
   boostedScanCompletedAt DateTime?
 
+  /// Resumable Facebook history/refresh cursor. Committed atomically with each page.
+  boostedFacebookSyncState Json?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

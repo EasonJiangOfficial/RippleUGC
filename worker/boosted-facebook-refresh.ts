@@ -1,0 +1,211 @@
+/** Facebook PARTNER accounts only. Network reads happen outside transactions;
+ * each page, its metrics/history and its resume cursor commit together.
+ * No hard history cutoff: the bounded pass yields its cursor to the next tick.
+ */
+import { isDeepStrictEqual } from "node:util";
+import { Prisma } from "@prisma/client";
+import { differenceInDays, subDays } from "date-fns";
+import { prisma } from "@/lib/prisma";
+import { getSiteSettings } from "@/lib/site-settings";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
+import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
+import { highestTierReached } from "@/lib/milestones/select";
+import { mirrorThumbnails, platformPostThumbnailFields } from "@/lib/inspiration/thumbnail-mirror";
+import { createFacebookScraper, FacebookScraperError, type FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
+
+export interface FacebookSyncState {
+  v: 1;
+  campaignId: string;
+  handle: string;
+  pageId: string;
+  phase: "history" | "refresh";
+  cursor: string | null;
+  previousCursor: string | null;
+  startDate: string | null;
+  completedAt: string | null;
+  nextSyncAt: string;
+  revision: number;
+}
+export const FACEBOOK_PAGES_PER_PASS = 20;
+const REFRESH_INTERVAL_MS = 6 * 60 * 60_000;
+interface Account {
+  id: string; username: string; campaignId: string | null;
+  boostedFacebookSyncState: Prisma.JsonValue | null;
+  campaign: { viewFreezeDays: number | null } | null;
+}
+export function readFacebookSyncState(value: unknown): FacebookSyncState | null {
+  if (value == null) return null;
+  const s = value as FacebookSyncState;
+  if (s.v !== 1 || typeof s.campaignId !== "string" || typeof s.handle !== "string" || typeof s.pageId !== "string" || !["history", "refresh"].includes(s.phase) || !(s.cursor === null || typeof s.cursor === "string") || !(s.previousCursor === null || typeof s.previousCursor === "string") || !(s.startDate === null || /^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) || !(s.completedAt === null || Number.isFinite(Date.parse(s.completedAt))) || !Number.isFinite(Date.parse(s.nextSyncAt)) || !Number.isSafeInteger(s.revision)) throw new FacebookScraperError("payload");
+  return s;
+}
+export function checkpointFacebookPage(state: FacebookSyncState, page: FacebookPostPage, now: Date): FacebookSyncState {
+  if (page.cursor && (page.cursor === state.cursor || page.cursor === state.previousCursor)) throw new FacebookScraperError("payload");
+  const terminal = page.cursor === null;
+  return {
+    ...state, revision: state.revision + 1,
+    previousCursor: terminal ? null : state.cursor, cursor: page.cursor,
+    phase: terminal ? "refresh" : state.phase,
+    completedAt: state.completedAt ?? (terminal ? now.toISOString() : null),
+    startDate: terminal ? null : state.startDate,
+    nextSyncAt: new Date(now.getTime() + (terminal ? REFRESH_INTERVAL_MS : 0)).toISOString(),
+  };
+}
+function jsonState(state: FacebookSyncState): Prisma.InputJsonObject { return { ...state }; }
+function sameState(a: unknown, b: unknown): boolean { return isDeepStrictEqual(a, b); }
+
+/** Re-read and lock the account and campaign AFTER the provider returns. */
+async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Account): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT a."id" FROM "ConnectedAccount" a JOIN "Campaign" c ON c."id" = a."campaignId"
+    WHERE a."id" = ${account.id} AND a."campaignId" = ${account.campaignId}
+      AND a."username" = ${account.username} AND a."platform" = 'FACEBOOK'
+      AND a."provider" = 'PARTNER' AND a."disconnectedAt" IS NULL
+      AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL
+    FOR UPDATE OF a, c`;
+  return rows.length === 1;
+}
+export async function persistFacebookPage(args: {
+  account: Account; expected: Prisma.JsonValue | null; state: FacebookSyncState;
+  page: FacebookPostPage; now: Date; siteFreezeDays: number | null;
+}): Promise<{ saved: boolean; discovered: number; updated: number }> {
+  const { account, expected, state, page, now } = args;
+  const next = checkpointFacebookPage(state, page, now);
+  // Asset fetches never hold a database lock. A failed mirror follows the
+  // existing durable-thumbnail contract and never stalls cursor progress.
+  const thumbnails = await mirrorThumbnails(page.posts.map(p => ({ key: p.id, url: p.thumbnail })));
+  return prisma.$transaction(async tx => {
+    if (!await lockEligibleAccount(tx, account)) return { saved: false, discovered: 0, updated: 0 };
+    const current = await tx.connectedAccount.findUnique({ where: { id: account.id }, select: { boostedFacebookSyncState: true } });
+    if (!current || !sameState(current.boostedFacebookSyncState, expected)) return { saved: false, discovered: 0, updated: 0 };
+    const { campaignViewFreezeDays, ...pay } = await loadCampaignPaySnapshot(account.id, tx);
+    const freezeDays = resolveViewFreezeDays(campaignViewFreezeDays, args.siteFreezeDays);
+    // Once history is complete the provider date filter omits older rows.
+    // Freeze them independently of which posts this page happens to contain.
+    await tx.platformPost.updateMany({
+      where: { connectedAccountId: account.id, viewsFrozen: false,
+        postedAt: { lt: subDays(now, freezeDays + 1) },
+        OR: [{ scheduledPostTarget: { is: null } }, { scheduledPostTarget: { is: { scheduledPost: { premiumRail: true, publishHandoff: { not: null } } } } }],
+      }, data: { viewsFrozen: true },
+    });
+    let discovered = 0, updated = 0;
+    for (const [index, post] of page.posts.entries()) {
+      const matches = await tx.platformPost.findMany({
+        where: { connectedAccountId: account.id, OR: [{ platformPostId: { in: [post.id, post.sourceId] } }, { permalinkUrl: post.url }] },
+        select: { id: true },
+      });
+      if (matches.length > 1) throw new FacebookScraperError("payload");
+      let rowId = matches[0]?.id;
+      const outsideWindow = differenceInDays(now, post.postedAt) > freezeDays;
+      if (!rowId) {
+        const created = await tx.platformPost.createMany({ skipDuplicates: true, data: [{
+          connectedAccountId: account.id, platform: "FACEBOOK", platformPostId: post.id,
+          caption: post.caption, permalinkUrl: post.url, mediaType: post.mediaType,
+          ...platformPostThumbnailFields(thumbnails[index]),
+          postedAt: post.postedAt, viewCount: post.views ?? 0, likeCount: post.likes ?? 0,
+          commentCount: post.comments ?? 0, shareCount: post.shares ?? 0,
+          viewsFrozen: outsideWindow, viewsSyncedAt: post.views === null ? null : now,
+          milestoneEmailedViews: highestTierReached(post.views ?? 0), ...pay,
+        }] });
+        const found = await tx.platformPost.findUnique({ where: { connectedAccountId_platformPostId: { connectedAccountId: account.id, platformPostId: post.id } }, select: { id: true } });
+        if (!found) throw new Error("Facebook post insert did not resolve");
+        rowId = found.id;
+        if (created.count === 1) {
+          discovered++;
+          if (post.views !== null) await appendViewSnapshot(rowId, { views: post.views, likes: post.likes, comments: post.comments }, tx);
+          continue;
+        }
+      }
+      // Serialize with other metric writers before reading every count. GREATEST
+      // alone on views would still let concurrent likes/comments move backwards.
+      await tx.$queryRaw`SELECT "id" FROM "PlatformPost" WHERE "id" = ${rowId} FOR UPDATE`;
+      const row = await tx.platformPost.findUnique({ where: { id: rowId }, select: {
+        id: true, viewCount: true, likeCount: true, commentCount: true, shareCount: true,
+        postedAt: true, viewsFrozen: true, excludeFromEarnings: true, markedIrrelevantAt: true,
+        scheduledPostTarget: { select: { scheduledPost: { select: { premiumRail: true, publishHandoff: true } } } },
+      } });
+      if (!row || row.viewsFrozen || row.excludeFromEarnings || row.markedIrrelevantAt) continue;
+      const origin = row.scheduledPostTarget?.scheduledPost;
+      if (origin && (!origin.premiumRail || origin.publishHandoff == null)) continue;
+      if (differenceInDays(now, row.postedAt) > freezeDays) {
+        await tx.platformPost.update({ where: { id: row.id }, data: { viewsFrozen: true } });
+        continue;
+      }
+      const data = {
+        viewCount: Math.max(row.viewCount, post.views ?? row.viewCount),
+        likeCount: Math.max(row.likeCount, post.likes ?? row.likeCount),
+        commentCount: Math.max(row.commentCount, post.comments ?? row.commentCount),
+        shareCount: Math.max(row.shareCount, post.shares ?? row.shareCount),
+        ...(post.views === null ? {} : { viewsSyncedAt: now }),
+      };
+      await tx.platformPost.update({ where: { id: row.id }, data });
+      if (post.views !== null) await appendViewSnapshot(row.id, { views: data.viewCount, likes: data.likeCount, comments: data.commentCount }, tx);
+      updated++;
+    }
+    await tx.connectedAccount.update({ where: { id: account.id }, data: { boostedFacebookSyncState: jsonState(next) } });
+    return { saved: true, discovered, updated };
+  }, { timeout: 30_000 });
+}
+export async function runBoostedFacebookRefresh(options: {
+  now?: () => Date; scraper?: ReturnType<typeof createFacebookScraper>; maxPages?: number;
+} = {}) {
+  const result = { pages: 0, discovered: 0, updated: 0, errors: 0, status: "ok" };
+  if (!options.scraper && !process.env.RAPIDAPI_KEY) return { ...result, status: "skipped-no-api-key" };
+  const now = options.now ?? (() => new Date());
+  const scraper = options.scraper ?? createFacebookScraper();
+  const maxPages = Math.max(1, Math.min(options.maxPages ?? FACEBOOK_PAGES_PER_PASS, FACEBOOK_PAGES_PER_PASS));
+  let requests = 0;
+  const maxRequests = maxPages + 10; // Resolver failures are bounded too.
+  const accounts = await prisma.connectedAccount.findMany({
+    where: { platform: "FACEBOOK", provider: "PARTNER", disconnectedAt: null, campaign: { is: { fulfilment: "BOOSTED", archivedAt: null } } },
+    select: { id: true, username: true, campaignId: true, boostedFacebookSyncState: true, campaign: { select: { viewFreezeDays: true } } },
+    orderBy: { updatedAt: "asc" }, take: 100,
+  });
+  const siteFreezeDays = (await getSiteSettings()).viewFreezeDays;
+  for (const account of accounts) {
+    if (result.pages >= maxPages || requests >= maxRequests) break;
+    let expected = account.boostedFacebookSyncState;
+    let state: FacebookSyncState | null = null;
+    try {
+      state = readFacebookSyncState(expected);
+      if (state?.campaignId !== account.campaignId || state.handle !== account.username) state = null;
+      if (state && Date.parse(state.nextSyncAt) > now().getTime()) continue;
+      if (!state) {
+        requests++;
+        state = { v: 1, campaignId: account.campaignId!, handle: account.username, pageId: await scraper.resolvePage(account.username), phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: now().toISOString(), revision: 0 };
+      }
+      if (state.phase === "refresh" && !state.cursor) state = { ...state, startDate: subDays(now(), resolveViewFreezeDays(account.campaign?.viewFreezeDays ?? null, siteFreezeDays) + 1).toISOString().slice(0, 10) };
+      const seen = new Set<string>();
+      while (result.pages < maxPages && requests < maxRequests) {
+        requests++;
+        const page = await scraper.posts(state.pageId, state.cursor, state.startDate ?? undefined);
+        result.pages++;
+        if (page.cursor && seen.has(page.cursor)) throw new FacebookScraperError("payload");
+        if (page.cursor) seen.add(page.cursor);
+        const capturedAt = now();
+        const saved = await persistFacebookPage({ account, expected, state, page, now: capturedAt, siteFreezeDays });
+        if (!saved.saved) break;
+        result.discovered += saved.discovered; result.updated += saved.updated;
+        state = checkpointFacebookPage(state, page, capturedAt);
+        expected = jsonState(state) as Prisma.JsonValue;
+        if (!page.cursor) break;
+      }
+    } catch (error) {
+      result.errors++;
+      // No cursor advances on failure. A rate limit stops the whole pass;
+      // the next scheduled pass resumes the same page after Retry-After.
+      if (error instanceof FacebookScraperError && state) {
+        const retry = { ...state, nextSyncAt: new Date(now().getTime() + error.retryAfterMs).toISOString() };
+        await prisma.$transaction(async tx => {
+          if (!await lockEligibleAccount(tx, account)) return;
+          const current = await tx.connectedAccount.findUnique({ where: { id: account.id }, select: { boostedFacebookSyncState: true } });
+          if (current && sameState(current.boostedFacebookSyncState, expected)) await tx.connectedAccount.update({ where: { id: account.id }, data: { boostedFacebookSyncState: jsonState(retry) } });
+        });
+      }
+      console.warn("[boosted-facebook] scan failed", { kind: error instanceof FacebookScraperError ? error.kind : "persistence" });
+      if (error instanceof FacebookScraperError && ["rate-limit", "config"].includes(error.kind)) return { ...result, status: error.kind };
+    }
+  }
+  return result;
+}
