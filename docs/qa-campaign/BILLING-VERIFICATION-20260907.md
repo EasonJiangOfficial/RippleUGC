@@ -20,4 +20,4 @@ An initial unsealed A4 invocation was correctly refused by the QA preload. It wa
 
 Evidence: `/private/tmp/ripple-wave2-money-runtime.log`, `/private/tmp/ripple-wave1-writeback-wave2-final.log` (four named files only; separate writeback failures were fixture issues tracked in the Wave1 report), `/private/tmp/ripple-billing-focused-audit.log`, `/private/tmp/ripple-plan-sync-budget-test.log`.
 
-Separate open signup gap: password and Google account creation still start native trials before Decide acceptance at this audited base. That is assigned its own product/browser repair and is not closed by these billing checks.
+The separate signup gap was reproduced at the audited base and repaired in source462b25875, integrated into this release. Local actual-browser proof covers FREE/zero before acceptance, 30 credits once after acceptance and editor application isolation; see docs/QA-CREATOR-JOURNEY-20260907.md. Production status requires this release deployment, not these billing checks.

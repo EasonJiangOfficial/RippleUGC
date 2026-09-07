@@ -27,10 +27,11 @@ creator selects “Continue free trial”; acceptance does not restart it or top
 up. The rollout uses `creatorTrialOfferAt`, `creatorTrialAcceptedAt`, and
 `creatorTrialCompletedAt`; an explicit paid-plan choice can end the trial early.
 Paid subscriptions remain billed unless separately changed through the billing
-flow. **Open signup gap:** password and Google registration still create a native
-seven-day MAX trial and grant credits before the Decide choice. Offer enrollment
-alone does not override that path. Signup must be verified separately; do not
-claim acceptance-only grants until that repair is deployed.
+flow. This release changes password and Google signup to FREE with no trial
+clock or credit grant. Verification continues through the server's Decide check;
+editor applications remain free. Actual local browser checks cover verification,
+Decide acceptance, one 30-credit grant despite replay, and onboarding. Confirm
+this release's production deployment before claiming the signup repair is live.
 
 Verify the acceptance/continuation route and its persisted markers, the grant's
 idempotency, and expiration independently. A five-video allowance is a credit
