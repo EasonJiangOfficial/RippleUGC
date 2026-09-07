@@ -24,8 +24,8 @@
  *
  * The gate is `staffSheetAnswerForPost`, placed beside the freeze ~1,100 lines
  * above the first write, which is what makes -11 true rather than merely
- * intended. It fails OPEN on an unreadable sheet, and that is asserted here too:
- * a Google outage must not mean nobody can cancel anything.
+ * intended. Unreadable sheet state refuses risky mutations until a fresh retry can
+ * confirm the post is still unpublished; no credits or assets move on unknown.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -365,18 +365,36 @@ describe("boosted-rail-10 — a post the partner already posted cannot be cancel
     expect(fetchRowsMock).not.toHaveBeenCalled();
   });
 
-  it("FAILS OPEN, deliberately: an unreadable sheet must not make cancel impossible", async () => {
-    // A dead refresh token. Refusing here would turn a Google outage into "no
-    // creator can cancel any boosted post", which is a bigger outage than the
-    // hole. The two guards downstream (the writer's ALREADY_PUBLISHED refusal
-    // and the retraction's own 409 for the delete) still stand.
-    tokenMock.mockResolvedValue({ ok: false, kind: "AUTH", error: "invalid_grant" });
-
-    const res = await patch({ status: "CANCELLED" });
-
-    expect(res.status).toBe(200);
-    expect(currentRow.status).toBe("CANCELLED");
+  it.each(["missing-config", "token-failure", "row-failure", "thrown-error"])("unknown %s refuses PATCH and DELETE before any mutation", async (failure) => {
+    if (failure === "missing-config") configMock.mockReturnValue({ configured: false });
+    if (failure === "token-failure") tokenMock.mockResolvedValue({ ok: false, kind: "AUTH" });
+    if (failure === "row-failure") fetchRowsMock.mockResolvedValue({ ok: false, kind: "HTTP" });
+    if (failure === "thrown-error") fetchRowsMock.mockRejectedValue(new Error("temporary outage"));
+    for (const mutate of [() => patch({ status: "CANCELLED" }), () => patch({ scheduledAt: "2026-10-01T12:00:00Z" }), () => patch({ postToAccountIds: ["acct-1"] }), del]) {
+      const response = await mutate();
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ reason: "boosted-publish-state-unknown" });
+    }
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.delete).not.toHaveBeenCalled();
+    expect(prismaMock.postTarget.createMany).not.toHaveBeenCalled();
+    expect(prismaMock.postTarget.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(reconcileMock).not.toHaveBeenCalled();
+    expect(retractRowsMock).not.toHaveBeenCalled();
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+    expect(currentRow.status).toBe("SCHEDULED");
   });
+
+  it("a retry after an unknown read can cancel once the sheet is confirmed unanswered", async () => {
+    fetchRowsMock.mockResolvedValueOnce({ ok: false, kind: "HTTP" });
+    expect((await patch({ status: "CANCELLED" })).status).toBe(503);
+    expect(reconcileMock).not.toHaveBeenCalled();
+    expect((await patch({ status: "CANCELLED" })).status).toBe(200);
+    expect(reconcileMock).toHaveBeenCalledTimes(1);
+  });
+
 });
 
 describe("boosted-rail-11 — a retarget after staff answered is refused BEFORE it is applied and charged", () => {

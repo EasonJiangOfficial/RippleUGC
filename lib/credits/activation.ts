@@ -159,7 +159,7 @@ export interface PlanActivationGrantResult {
  * `billingAnchorDay` to it is the exact upgrade path, and it needs a schema
  * change this unit does not own.
  */
-async function activationCycleKey(
+export async function activationCycleKey(
   tx: PrismaTx,
   userId: string,
   user: BillingAnchorUser,
