@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     user: { findUnique: vi.fn() },
     payCycle: { findMany: vi.fn() },
+    payoutDispatch: { findMany: vi.fn(async () => []) },
     payment: { findMany: vi.fn() },
     payCycleMaturityPayment: { findMany: vi.fn() },
     brandTeamMember: { findMany: vi.fn() },
@@ -31,6 +32,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+vi.mock("@/lib/admin/impersonation", async (original) => ({ ...await original<object>(), guardAdminImpersonation: vi.fn(async () => null) }));
 vi.mock("@/lib/community", () => ({
   blockIfCommunityOrg: vi.fn(async () => null),
 }));
