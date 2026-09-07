@@ -13,6 +13,7 @@ export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
  * rate limit that makes this mandatory rather than an optimisation.
  */
 export const STORAGE_STATE = 'e2e/.auth/user.json';
+export const ADMIN_STORAGE_STATE = 'e2e/.auth/admin.json';
 
 /**
  * The brand and brand-linked-creator equivalents.

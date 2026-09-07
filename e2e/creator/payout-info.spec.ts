@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { loginAsCreator, CREATOR_EMAILS } from "../helpers/auth";
-import { openBrandCampaign, SEEDED_BRAND_NAME } from "../helpers/brand-campaign";
+import { openBrandCampaign, seededBrandCampaign } from "../helpers/brand-campaign";
 
 // Smoke-test the creator-side Payment Info card on the brand campaign page.
 // Sarah is a BrandMembership-linked creator in the seed data, so her UGC
@@ -20,12 +20,13 @@ test.describe("Creator payout info on brand campaign", () => {
       page.getByRole("heading", { name: "UGC Deals", level: 1 }),
     ).toBeVisible({ timeout: 15_000 });
 
+    const campaign = await seededBrandCampaign(page);
     // The seeded brand campaign renders under "Partnered Brands".
     await expect(
       page.getByRole("heading", { name: "Partnered Brands" }),
     ).toBeVisible({ timeout: 10_000 });
     await expect(
-      page.getByRole("button", { name: new RegExp(SEEDED_BRAND_NAME, "i") }).first(),
+      page.getByRole("button").filter({ has: page.getByRole("heading", { name: campaign.name, exact: true }) }),
     ).toBeVisible({ timeout: 10_000 });
   });
 

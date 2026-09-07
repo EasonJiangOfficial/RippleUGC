@@ -116,6 +116,23 @@ async function globalSetup() {
     await seedBrandPlatform(prisma);
     console.log("✅ Brand platform users ready");
 
+    const adminEmail = process.env.TEST_ADMIN_EMAIL?.trim().toLowerCase();
+    const adminPassword = process.env.TEST_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD;
+    if (adminEmail && adminPassword) {
+      const adminData = {
+        passwordHash: await bcrypt.hash(adminPassword, 12),
+        name: "E2E Admin", role: "CREATOR" as const,
+        adminRole: "ADMIN" as const, emailVerified: true,
+      };
+      await prisma.user.upsert({ where: { email: adminEmail },
+        create: { email: adminEmail, ...adminData }, update: adminData });
+      const admin = await prisma.user.findUniqueOrThrow({ where: { email: adminEmail },
+        select: { role: true, adminRole: true, emailVerified: true } });
+      if (admin.role !== "CREATOR" || admin.adminRole !== "ADMIN" || !admin.emailVerified)
+        throw new Error("Local admin fixture readback failed");
+      console.log("✅ Local admin fixture verified");
+    }
+
     // Give the run a clean login budget. Without this a second run inside
     // fifteen minutes is refused as "Invalid email or password" with correct
     // credentials — see e2e/reset-login-rate-limit.ts.
