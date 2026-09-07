@@ -336,6 +336,8 @@ const patchSchema = z.object({
    * ⚠️ VALIDATED below against the EditorAssignment ROW, never trusted.
    */
   handOffEditorUserId: z.string().trim().min(1).max(64).optional(),
+  /** Optional original brief for the pool job; never published as a caption. */
+  handOffNotes: z.string().trim().max(5000).optional(),
   /**
    * REQUEST_REVISION only — what the creator wants changed, in their words.
    *
@@ -2104,6 +2106,7 @@ async function patchHandler(
           brandId: handOffCampaign?.brandId ?? null,
           campaignId: post.campaignId,
           caption: post.description,
+          notes: parsed.data.handOffNotes || null,
           scheduledPostId: post.id,
           // Deterministic per post: pressing send twice on the same row is ONE
           // request and ONE 4-credit debit, forever.

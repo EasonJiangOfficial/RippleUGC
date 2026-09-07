@@ -4382,7 +4382,7 @@ export function NewVideoComposer({
             />
           )}
 
-          {step === "clips" && !batch && !clipsEditing.awaiting && (
+          {step === "clips" && !batch && !clipsEditing.awaiting && assets.length === 0 && !assetsUploading && (
             <UploadArea
               testId="composer-clips-step-area"
               title={RAW_CLIPS_AREA_TITLE}
@@ -4554,7 +4554,10 @@ export function NewVideoComposer({
               `canAdvance("clips", …)` is unaffected: its pairing rule is
               `autoEdit === assetCount > 0`, and in a batch both stay at their
               defaults (false, 0), so it reads true exactly as before. */}
-          {step === "clips" && !batch && !clipsEditing.awaiting && (
+          {/* Keep an already-staged legacy upload on its original submission
+              path. Fresh drafts use only the handoff above; never mount both
+              uploaders or hide a transfer already in progress. */}
+          {step === "clips" && !batch && !clipsEditing.awaiting && (assets.length > 0 || assetsUploading) && (
             <ComposerAssetsStep
               gate={editGate}
               hasReferenceVideo={reference !== null}
