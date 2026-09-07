@@ -28,6 +28,12 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
+  "translation.label": "Translated",
+  "translation.viewOriginal": "View original",
+  "translation.viewTranslation": "View translation",
+  "translation.unavailable": "Showing original. Translation is unavailable.",
+  "translation.retry": "Retry translation",
+
   // ── The board shell ──────────────────────────────────────────────────────
   "board.title": "Editing marketplace",
   "board.loading": "Loading the marketplace",

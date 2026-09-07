@@ -699,3 +699,18 @@ describe("6 — the editor slide-out never fetches video insights at all", () =>
     expect(text).toContain(JOB_CAPTION);
   });
 });
+
+
+describe("dynamic creator notes", () => {
+  it("translates a non-English brief into the selected English UI while retaining its original", async () => {
+    const original = "  शुरुआत तेज़ रखें।\n00:04  ";
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).includes("/api/editor/note-translation")) return Response.json({ original, translatedText: "  Keep the opening quick.\n00:04  ", sourceLanguage: "hi", targetLocale: "en" });
+      return new Response("{}", { status: 500 });
+    }));
+    renderBoard({ queue: queue({ available: [job({ notes: original })] }) });
+    expect(await screen.findByText(/Keep the opening quick/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /View original/i }));
+    expect(screen.getByTestId("editor-pool-notes").textContent).toContain(original);
+  });
+});
