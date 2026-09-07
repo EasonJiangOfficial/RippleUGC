@@ -649,6 +649,14 @@ export function createFakePrisma() {
    * "this row has no targets yet" case, which the charge floors at 1.
    */
   const postTargets = new Map<string, number>();
+  // Refund transport ownership is read under the credit lock. An absent row
+  // models a deleted legacy post; tests can supply actual owner/transport.
+  const scheduledPosts = new Map<string, { userId: string; publishTransport: string | null }>();
+  const scheduledPost = {
+    async findUnique({ where }: { where: { id: string }; select?: unknown }) {
+      return scheduledPosts.get(where.id) ?? null;
+    },
+  };
   const postTarget = {
     async count({ where }: { where: { scheduledPostId: string } }) {
       return postTargets.get(where.scheduledPostId) ?? 0;
@@ -755,6 +763,7 @@ export function createFakePrisma() {
     creditKillSwitch: typeof creditKillSwitch;
     user: typeof user;
     postTarget: typeof postTarget;
+    scheduledPost: typeof scheduledPost;
     campaign: typeof campaign;
     $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
     $executeRaw(...args: unknown[]): Promise<number>;
@@ -767,6 +776,7 @@ export function createFakePrisma() {
     creditKillSwitch,
     user,
     postTarget,
+    scheduledPost,
     campaign,
     async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
       // LOCK SCOPE: a nested $transaction REUSES the enclosing scope, mirroring
@@ -833,6 +843,7 @@ export function createFakePrisma() {
     ledgerEntries,
     /** Per-post `PostTarget` counts — see the `postTarget` delegate above. */
     postTargets,
+    scheduledPosts,
     cycleEvents,
     killSwitchRows,
     users,
@@ -857,6 +868,7 @@ export function createFakePrisma() {
      * `vi.mock("@/lib/prisma", ...)` captured once at module load still sees a
      * freshly-empty store from `beforeEach`. */
     reset() {
+      scheduledPosts.clear();
       accounts.clear();
       accountsByUser.clear();
       ledgerEntries.clear();
