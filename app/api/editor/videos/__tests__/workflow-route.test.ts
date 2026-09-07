@@ -396,3 +396,28 @@ describe("money-free", () => {
     expect(keys).not.toMatch(/pay|earn|payout|amount|money|price|revenue/);
   });
 });
+
+describe("editor work after a creator moves the board card", () => {
+  it("starts the real named job in another column and rechecks the hold in its write", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(post({ creativePhase: "FILMING", editClaimDueAt: new Date(), plannedEditRequests: [] }));
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(200);
+    const write = mockPrisma.scheduledPost.updateMany.mock.calls[0][0];
+    expect(write.data.editorState).toBe("IN_PROGRESS");
+    expect(write.data.creativePhase).toBeUndefined();
+    expect(write.where.AND).toEqual([{
+      OR: [
+        { editClaimDueAt: { not: null } },
+        { editDeliveryDueAt: { not: null } },
+        { creativePhase: "EDITING", plannedEditRequests: { none: {} } },
+      ],
+    }]);
+  });
+
+  it("cannot start a cancelled pool job merely because its card remains Editing", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(post({ plannedEditRequests: [{ status: "CANCELLED" }] }));
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+});

@@ -1147,6 +1147,15 @@ export async function createEditRequest(
         throw err;
       }
 
+      // Set the board default exactly once, in the same transaction as intake.
+      // Duplicate submissions return above and preserve the creator's later move.
+      if (input.scheduledPostId) {
+        await tx.scheduledPost.updateMany({
+          where: { id: input.scheduledPostId, userId: input.creatorUserId },
+          data: { creativePhase: "EDITING" },
+        });
+      }
+
       return { ok: true as const, editRequestId, creditsCharged, duplicate: false };
     },
     CREDIT_TX_OPTIONS,

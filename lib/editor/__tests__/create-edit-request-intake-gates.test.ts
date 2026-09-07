@@ -222,3 +222,22 @@ describe("editing-intake-05 — a duplicate submit carries clips too", () => {
     expect(fake.editRequestAssets.size).toBe(2);
   });
 });
+
+describe("new pool intake defaults its linked post to Editing once", () => {
+  it("moves the owned planner row and leaves a later manual move alone on retry", async () => {
+    fake.seedUser({ id: CREATOR, plan: "PRO" });
+    await fake.seedCredits(CREATOR, 20);
+    const post = fake.seedScheduledPost("post_edit_default", new Date());
+    post.userId = CREATOR;
+    post.creativePhase = "FILMING";
+    const input = { scheduledPostId: post.id, clientKey: "editing-default-retry" };
+    const first = await submit(input);
+    expect(first.ok).toBe(true);
+    expect(post.creativePhase).toBe("EDITING");
+    post.creativePhase = "FEEDBACK";
+    const retry = await submit(input);
+    expect(retry.ok && retry.duplicate).toBe(true);
+    expect(post.creativePhase).toBe("FEEDBACK");
+    expect(fake.editRequests.size).toBe(1);
+  });
+});

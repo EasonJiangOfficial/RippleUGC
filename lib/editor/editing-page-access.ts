@@ -80,7 +80,7 @@ import { EFFECTIVE_PLAN_SELECT, effectivePlan } from "@/lib/plan";
 import { isPoolEligiblePlan } from "@/lib/editor/pool-eligibility";
 import { prisma } from "@/lib/prisma";
 import {
-  EDITOR_HOLD_PHASE,
+  OUT_AT_EDITOR_WHERE,
   hasUnacceptedEdit,
   isOutAtEditor,
 } from "@/lib/posts/editor-hold";
@@ -159,12 +159,12 @@ export async function resolveEditingPageAccess(
       where: {
         userId: creatorUserId,
         OR: [
-          { creativePhase: EDITOR_HOLD_PHASE },
+          OUT_AT_EDITOR_WHERE,
           { editedVideoId: { not: null } },
         ],
       },
       take: 200,
-      select: { creativePhase: true, videoId: true, editedVideoId: true },
+      select: { creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true, videoId: true, editedVideoId: true, plannedEditRequests: { select: { status: true } } },
     }),
     // The EFFECTIVE plan, never `User.plan`: 135 of production's 140 MAX rows
     // are trial-created and a lapsed trial still STORES MAX. A missing row

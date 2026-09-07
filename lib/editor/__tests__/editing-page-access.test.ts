@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * WHO SEES `/editing`.
  *
@@ -218,7 +219,7 @@ describe("resolveEditingPageAccess — the in-flight exception", () => {
     const arg = postFindMany.mock.calls[0][0];
     expect(arg.where.userId).toBe("c1");
     expect(arg.where.OR).toEqual([
-      { creativePhase: "EDITING" },
+      OUT_AT_EDITOR_WHERE,
       { editedVideoId: { not: null } },
     ]);
     expect(arg.take).toBe(200);

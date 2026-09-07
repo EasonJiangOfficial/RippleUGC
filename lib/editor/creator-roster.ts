@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Creator-facing editor transparency — roster of org editors with queue depth,
  * avg edit time, and preferred-editor selection.
@@ -86,7 +87,7 @@ export async function getCreatorEditorRoster(
       }),
       prisma.scheduledPost.findMany({
         where: {
-          creativePhase: "EDITING",
+          ...OUT_AT_EDITOR_WHERE,
           editorState: { not: "DONE" },
           user: { creatorMemberships: { some: { brandId: { in: orgIds } } } },
         },

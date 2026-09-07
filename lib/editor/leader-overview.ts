@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Leader-facing editor overview — org-wide roster + per-editor drill-down.
  * MONEY-FREE: throughput counts and edit durations only.
@@ -58,7 +59,7 @@ export async function getOrgEditorsOverview(
       by: ["userId"],
       where: {
         userId: { in: allCreatorIds },
-        creativePhase: "EDITING",
+        ...OUT_AT_EDITOR_WHERE,
       },
       _count: { _all: true },
     });

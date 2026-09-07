@@ -11,10 +11,10 @@
  * Pure and synchronous on purpose: the route calls it on a row it has already
  * read, and its own test calls it on three fields and nothing else.
  */
-import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+import { isOutAtEditor, type EditorHoldRow } from "@/lib/posts/editor-hold";
 
 /** The reason a row cannot be pulled back, or `null` when it can. */
-export function withdrawRefusal(row: {
+export function withdrawRefusal(row: EditorHoldRow & {
   creativePhase: string;
   editorState: string;
   editedVideoId: string | null;
@@ -22,7 +22,7 @@ export function withdrawRefusal(row: {
   if (row.editedVideoId) {
     return "Your editor already sent a cut back. Use it, ask for changes, or keep your original.";
   }
-  if (row.creativePhase !== EDITOR_HOLD_PHASE) {
+  if (!isOutAtEditor(row)) {
     return "This post is not with your editor.";
   }
   if (row.editorState !== "NOT_STARTED") {

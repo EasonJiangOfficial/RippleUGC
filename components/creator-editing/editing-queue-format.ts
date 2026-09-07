@@ -1,3 +1,4 @@
+import { isOutAtEditor, type EditorHoldRow } from "@/lib/posts/editor-hold";
 /**
  * The `/editing` state vocabulary and its copy. Pure — no React, no transport —
  * so every label the creator reads is testable without a DOM, and the SERVER
@@ -100,7 +101,7 @@ export const CREATOR_EDITING_STATES = [
 export type CreatorEditingState = (typeof CREATOR_EDITING_STATES)[number];
 
 /** The columns the state is derived from. Exactly the editor round trip. */
-export interface EditingStateRow {
+export interface EditingStateRow extends EditorHoldRow {
   readonly creativePhase?: string | null;
   /** How many clips/images/sounds the creator has attached (PostEditAsset). */
   readonly editAssetCount?: number | null;
@@ -204,7 +205,7 @@ export function resolveEditingState(
   const edited = row.editedVideoId ?? null;
   if (edited) return row.videoId === edited ? "IN_USE" : "DELIVERED";
   const open = !SETTLED_STATUSES.has(row.status ?? "");
-  if (row.creativePhase === "EDITING") {
+  if (isOutAtEditor(row)) {
     if (!open && !editorTouched(row)) return null;
     if (row.editorState === "IN_PROGRESS") return "EDITOR_WORKING";
     return (row.editRevisionCount ?? 0) > 0 ? "REVISING" : "AWAITING_EDITOR";

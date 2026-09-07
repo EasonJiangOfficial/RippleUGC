@@ -1,3 +1,4 @@
+import { isOutAtEditor } from "@/lib/posts/editor-hold";
 /**
  * worker/clip-retention-sweep.ts — delete a video's S3 bytes once the post
  * that used it is genuinely published on BOTH rails.
@@ -83,6 +84,8 @@ export interface RetentionPostRow {
   status: string;
   publishHandoff: string | null;
   creativePhase: string | null;
+  editClaimDueAt?: Date | null;
+  editDeliveryDueAt?: Date | null;
   targets: { status: string; publishedAt: Date | null }[];
   plannedEditRequests: { status: string }[];
 }
@@ -120,7 +123,7 @@ export function postBlocksClipDeletion(
 
   // Out at an editor, or a revision round is open — the editor is working from
   // these bytes right now.
-  if (post.creativePhase === "EDITING") return "out-at-editor";
+  if (isOutAtEditor(post)) return "out-at-editor";
   if (
     post.plannedEditRequests.some((r) =>
       (EDIT_IN_FLIGHT as readonly string[]).includes(r.status),
@@ -187,7 +190,7 @@ function tally(reasons: Record<string, number>, reason: string): void {
 const POST_SELECT = {
   status: true,
   publishHandoff: true,
-  creativePhase: true,
+  creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
   targets: { select: { status: true, publishedAt: true } },
   plannedEditRequests: { select: { status: true } },
 } as const;
@@ -196,6 +199,8 @@ function toRow(p: {
   status: string;
   publishHandoff: string | null;
   creativePhase: string | null;
+  editClaimDueAt?: Date | null;
+  editDeliveryDueAt?: Date | null;
   targets: { status: string; publishedAt: Date | null }[];
   plannedEditRequests: { status: string }[];
 }): RetentionPostRow {

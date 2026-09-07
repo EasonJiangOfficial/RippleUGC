@@ -164,6 +164,7 @@ export function rawFootageOnly(post: ReviewLinkEligibilityInput): boolean {
   return (
     editorHoldReason({
       creativePhase: post.creativePhase,
+      editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
       videoId: post.videoId,
       editedVideoId: post.editedVideoId,
       // Reason 3: a paid Ripple-pool edit is still out. Without this the call

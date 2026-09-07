@@ -119,6 +119,8 @@ export interface FakeEditorProfileRow {
  * time" pass while the join was broken.
  */
 export interface FakeScheduledPostRow {
+  userId?: string;
+  creativePhase?: string;
   id: string;
   scheduledAt: Date | null;
   /**
@@ -1109,6 +1111,12 @@ export function createFakeMarketplacePrisma() {
   };
 
   const scheduledPost = {
+    async updateMany({ where, data }: { where: { id: string; userId: string }; data: { creativePhase: string } }) {
+      const row = scheduledPosts.get(where.id);
+      if (!row || row.userId !== where.userId) return { count: 0 };
+      Object.assign(row, data);
+      return { count: 1 };
+    },
     async findUnique({ where }: { where: { id: string } }) {
       const row = scheduledPosts.get(where.id);
       return row ? { ...row } : null;

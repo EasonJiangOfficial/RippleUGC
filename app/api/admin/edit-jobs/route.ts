@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * GET /api/admin/edit-jobs — READ-ONLY admin view of the editing lane.
  *
@@ -40,7 +41,7 @@ import type { AdminEditJobDto } from "@/app/admin/components/AdminEditJobQueue";
 /** Query-string status buckets -> the ScheduledPost columns that define them. */
 const EDIT_JOB_STATUS_FILTERS = {
   /** Handed off, no editor has started it. */
-  UNCLAIMED: { creativePhase: "EDITING", editorState: "NOT_STARTED" },
+  UNCLAIMED: { ...OUT_AT_EDITOR_WHERE, editorState: "NOT_STARTED" },
   /** An editor pressed "Start editing" and has not finished. */
   IN_PROGRESS: { editorState: "IN_PROGRESS" },
   /** The editor pressed "Finish". Acceptance is a separate question — see `held`. */
@@ -60,7 +61,7 @@ const MAX_JOBS = 200;
 /** Every row an editor has, or has had, in hand. */
 const LANE_WHERE = {
   OR: [
-    { creativePhase: "EDITING" as const },
+    OUT_AT_EDITOR_WHERE,
     { editorState: { not: "NOT_STARTED" } },
   ],
 };
@@ -94,7 +95,7 @@ export async function GET(req: NextRequest) {
         description: true,
         scheduledAt: true,
         createdAt: true,
-        creativePhase: true,
+        creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
         // Reason 3 of the hold. Without it this endpoint reported
         // `heldReason: null` for a row the worker refuses to publish.
         plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
