@@ -345,3 +345,26 @@ describe("same-price renewal choice", () => {
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 });
+
+
+describe("Stripe recovery metadata for explicit creator trial choices", () => {
+  it.each([
+    ["offered", new Date("2020-01-01T00:00:00Z"), null, true],
+    ["not offered", null, null, false],
+    ["future offer", new Date("2100-01-01T00:00:00Z"), null, false],
+    ["completed", new Date("2020-01-01T00:00:00Z"), new Date(), false],
+  ])("marks only an unresolved available offer: %s", async (_label, offerAt, completedAt, expected) => {
+    mockUserFindUnique.mockResolvedValue({ ...NATIVE_V2, stripeSubscriptionId: LIVE_SUB.id, creatorTrialOfferAt: offerAt, creatorTrialCompletedAt: completedAt });
+    expect((await POST(makeReq({ interval: "monthly" }))).status).toBe(200);
+    expect(mockSubUpdate.mock.calls[0][1].metadata.creatorTrialChoice).toBe(expected ? "1" : undefined);
+  });
+
+  it("leaves recovery metadata on Stripe when local plan persistence fails", async () => {
+    mockUserFindUnique.mockResolvedValue({ ...NATIVE_V2, stripeSubscriptionId: LIVE_SUB.id, creatorTrialOfferAt: new Date("2020-01-01T00:00:00Z") });
+    mockCompleteTrial.mockRejectedValueOnce(new Error("local plan write unavailable"));
+    const result = await POST(makeReq({ interval: "monthly" }));
+    expect(result.status).toBe(502);
+    expect(mockSubUpdate).toHaveBeenCalledTimes(1);
+    expect(mockSubUpdate.mock.calls[0][1].metadata.creatorTrialChoice).toBe("1");
+  });
+});
