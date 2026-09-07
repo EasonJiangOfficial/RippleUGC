@@ -64,16 +64,23 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
       await prisma.swelloCreatorMapping.updateMany({ where: { id: mapping.id, updatedAt: mapping.updatedAt }, data: { lastSyncedAt: now } });
       continue;
     }
-    // Stop before a whole creator would exceed the per-tick budget. Its
-    // lastSyncedAt is untouched, so it leads the next tick rather than starving.
-    if (accountsProcessed + creator.accounts.length > budget.maxAccounts) return { counts, capped: true };
-    for (const account of creator.accounts) {
-      if (Date.now() >= deadline) return { counts, capped: true };
-      const outcome = await prisma.$transaction(async (tx: Prisma.TransactionClient): Promise<SwelloImportOutcome> => {
-        if (!validId(account.id)) return "invalid_remote_id";
+    let progress = mapping;
+    const remaining = [...creator.accounts].sort((a, b) => a.id - b.id).filter(a => a.id > (progress.lastSyncedAccountId ?? 0));
+    for (const account of remaining) {
+      if (Date.now() >= deadline || accountsProcessed >= budget.maxAccounts) return { counts, capped: true };
+      accountsProcessed += 1;
+      if (!validId(account.id)) { counts.invalid_remote_id = (counts.invalid_remote_id ?? 0) + 1; continue; }
+      const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+        // Parent-before-child order matches the journal. Cursor writes now share
+        // this transaction, so acquire the creator-map lock BEFORE account writes.
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id=${progress.creatorUserId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${progress.campaignId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE id=${progress.id} FOR UPDATE`;
+        const importAccount = async (): Promise<SwelloImportOutcome> => {
         const current = await tx.swelloCreatorMapping.findUnique({ where: { id: mapping.id } });
-        if (!current || current.revokedAt || current.updatedAt.getTime() !== mapping.updatedAt.getTime() ||
-            current.creatorUserId !== mapping.creatorUserId || current.campaignId !== mapping.campaignId ||
+        if (!current || current.revokedAt || current.updatedAt.getTime() !== progress.updatedAt.getTime() ||
+            (current.lastSyncedAccountId ?? null) !== (progress.lastSyncedAccountId ?? null) ||
+            current.creatorUserId !== progress.creatorUserId || current.campaignId !== progress.campaignId ||
             current.remoteCreatorId !== creator.id) return "mapping_changed";
         const campaign = await tx.campaign.findUnique({ where: { id: current.campaignId }, select: {
           id: true, userId: true, fulfilment: true, archivedAt: true,
@@ -115,11 +122,24 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
           note: "Imported from an explicitly verified Swello creator mapping.",
         } });
         return "created";
+        };
+        const outcome = await importAccount();
+        if (outcome === "mapping_changed") return { outcome, progress: null };
+        // Includes slot_taken/disconnected/refused identities: they were handled,
+        // and repeating them must not starve later accounts. No effect commits
+        // unless its cursor commits too; a failed cursor write rolls it all back.
+        const advanced = await tx.swelloCreatorMapping.update({
+          where: { id: progress.id, updatedAt: progress.updatedAt, revokedAt: null, lastSyncedAccountId: progress.lastSyncedAccountId ?? null },
+          data: { lastSyncedAccountId: account.id },
+        });
+        return { outcome, progress: advanced };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 1_000, timeout: 3_000 });
-      accountsProcessed += 1;
-      counts[outcome] = (counts[outcome] ?? 0) + 1;
+      counts[result.outcome] = (counts[result.outcome] ?? 0) + 1;
+      if (!result.progress) return { counts, capped: true };
+      progress = result.progress;
     }
-    await prisma.swelloCreatorMapping.updateMany({ where: { id: mapping.id, updatedAt: mapping.updatedAt, revokedAt: null }, data: { lastSyncedAt: now } });
+    // New remote IDs below the cursor are picked up in the next full cycle.
+    await prisma.swelloCreatorMapping.updateMany({ where: { id: mapping.id, updatedAt: progress.updatedAt, revokedAt: null, lastSyncedAccountId: progress.lastSyncedAccountId ?? null }, data: { lastSyncedAt: now, lastSyncedAccountId: null } });
   }
   return { counts, capped: mappings.length === 50 };
 }

@@ -236,3 +236,27 @@ provider identity. Desktop1440/mobile390 light/dark, unavailable and error state
 were opened using the actual component and compiled product CSS with synthetic
 HTTP fixtures. Browser form submission refreshed the returned persisted mapping.
 This is component proof, not an authenticated Swello or production admin action.
+
+
+### Import progress correction before cron activation
+
+Review reproduced a wall-time starvation bug: two10ms-budget invocations with
+11ms per-account work visited IDs `[200,200]`, never the second account.
+`20260907171000_swello_account_sync_cursor` adds a nullable lastSyncedAccountId
+on the verified creator mapping. Accounts are traversed by sorted stable remote
+ID; each handled outcome, including unavailable/disconnected/slot_taken, advances
+the cursor in the SAME transaction as its effects. A cursor-write failure rolls
+back account creation/attribution. The creator rotates and the cursor clears only
+after that traversal completes. Newly added lower IDs are handled next cycle.
+
+Import now takes parent locks User→Campaign→CreatorMapping before child account
+writes, matching the journal's parent order and avoiding the inversion that an
+in-transaction cursor update would otherwise introduce. Cursor plus updatedAt
+comparison prevents stale concurrent workers from moving progress backward.
+This replaces the earlier whole-creator account-count budget, which did not solve
+mid-creator wall-time exits. Both account-count and wall-time exits now preserve
+forward progress. The cron remains inactive until reviewed integration.
+
+Cursor correction verification:155focused tests in10files and30real PostgreSQL
+tests passed, plus final typecheck exit0. The original wall-time regression failed
+before and passed after. No production migration or worker activation occurred.

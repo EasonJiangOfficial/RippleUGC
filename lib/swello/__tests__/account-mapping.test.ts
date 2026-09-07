@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({
-  tx: vi.fn(), campaign: vi.fn(), mappingList: vi.fn(), mappingGet: vi.fn(), mappingFind: vi.fn(), mappingCreate: vi.fn(), rotate: vi.fn(),
+  tx: vi.fn(), campaign: vi.fn(), mappingList: vi.fn(), mappingGet: vi.fn(), mappingFind: vi.fn(), mappingCreate: vi.fn(), rotate: vi.fn(), cursorUpdate: vi.fn(),
   accountGet: vi.fn(), accountCreate: vi.fn(), accountUpdate: vi.fn(), occupied: vi.fn(), connectCreate: vi.fn(), connectUpdate: vi.fn(), attribution: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
@@ -15,13 +15,15 @@ const connected = { id:"a1",userId:"u1",campaignId:"c1",provider:"PARTNER",acces
 const known = { id:"am1",creatorMappingId:"m1",platform:"INSTAGRAM",connectedAccount:connected };
 beforeEach(() => {
   vi.resetAllMocks();
+  f.cursorUpdate.mockResolvedValue(mapping);
   f.mappingList.mockResolvedValue([mapping]); f.mappingGet.mockResolvedValue(mapping); f.mappingFind.mockResolvedValue(null);
   f.mappingCreate.mockResolvedValue(mapping); f.rotate.mockResolvedValue({count:1});
   f.campaign.mockResolvedValue({id:"c1",userId:"u1",fulfilment:"BOOSTED",archivedAt:null,user:{role:"CREATOR",isCreatorEnabled:false}});
   f.accountGet.mockResolvedValue(null); f.occupied.mockResolvedValue(null); f.connectCreate.mockResolvedValue(connected);
   f.tx.mockImplementation(async callback => callback({
+    $queryRaw: vi.fn().mockResolvedValue([]),
     campaign:{findUnique:f.campaign},
-    swelloCreatorMapping:{findUnique:f.mappingGet,findFirst:f.mappingFind,create:f.mappingCreate},
+    swelloCreatorMapping:{findUnique:f.mappingGet,findFirst:f.mappingFind,create:f.mappingCreate,update:f.cursorUpdate},
     swelloAccountMapping:{findUnique:f.accountGet,create:f.accountCreate,update:f.accountUpdate},
     connectedAccount:{findFirst:f.occupied,create:f.connectCreate,update:f.connectUpdate},
     adminAccountConnection:{create:f.attribution},
@@ -94,4 +96,37 @@ it("caps a tick without rotating an unprocessed creator out of the next batch", 
   const snapshot = remote(); snapshot.data.creators.push({ ...snapshot.data.creators[0], id: 101, accounts: [{ ...account, id: 201 }] });
   expect(await syncVerifiedSwelloAccounts(snapshot, now, { maxAccounts: 1, maxDurationMs: 120_000 })).toEqual({ counts: { created: 1 }, capped: true });
   expect(f.connectCreate).toHaveBeenCalledOnce(); expect(f.rotate).toHaveBeenCalledOnce();
+});
+
+
+it("makes forward progress when every account exceeds a tiny per-tick wall-time budget", async () => {
+  let clock = 0;
+  const clockSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+  let progress = { ...mapping, lastSyncedAccountId: null as number | null };
+  const visited: number[] = [];
+  f.mappingList.mockImplementation(async () => [progress]);
+  f.mappingGet.mockImplementation(async () => progress);
+  f.cursorUpdate.mockImplementation(async args => { progress = { ...progress, ...args.data }; return progress; });
+  f.accountGet.mockImplementation(async args => { visited.push(args.where.remoteAccountId); clock += 11; return null; });
+  const snapshot: Parameters<typeof syncVerifiedSwelloAccounts>[0] = remote();
+  snapshot.data.creators[0].accounts.push({ ...account, id: 201, platform: "youtube" });
+  try {
+    await syncVerifiedSwelloAccounts(snapshot, now, { maxAccounts: 100, maxDurationMs: 10 });
+    await syncVerifiedSwelloAccounts(snapshot, now, { maxAccounts: 100, maxDurationMs: 10 });
+    expect(visited).toEqual([200, 201]);
+  } finally { clockSpy.mockRestore(); }
+});
+
+it("cannot rewind a cursor advanced by another worker even within the same timestamp", async () => {
+  f.mappingList.mockResolvedValue([{ ...mapping, lastSyncedAccountId: 199 }]);
+  f.mappingGet.mockResolvedValue({ ...mapping, lastSyncedAccountId: 200 });
+  expect(await syncVerifiedSwelloAccounts(remote(), now)).toEqual({ counts: { mapping_changed: 1 }, capped: true });
+  expect(f.cursorUpdate).not.toHaveBeenCalled(); expect(f.rotate).not.toHaveBeenCalled();
+});
+
+it("advances past an unavailable campaign without importing or reviving anything", async () => {
+  f.campaign.mockResolvedValue({ userId: "u1", fulfilment: "BOOSTED", archivedAt: now });
+  expect((await syncVerifiedSwelloAccounts(remote(), now)).counts).toEqual({ campaign_unavailable: 1 });
+  expect(f.cursorUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { lastSyncedAccountId: 200 } }));
+  expect(f.connectCreate).not.toHaveBeenCalled(); expect(f.connectUpdate).not.toHaveBeenCalled();
 });

@@ -13,7 +13,7 @@ const prepare = () => prepareSwelloOperation(input());
 async function clear() {
   await db.swelloOperation.deleteMany({ where: { scheduledPostId: postId } });
   await db.scheduledPost.deleteMany({ where: { id: postId } });
-  await db.swelloAccountMapping.deleteMany({ where: { id: mapId } });
+  await db.swelloAccountMapping.deleteMany({ where: { creatorMappingId: creatorMapId } });
   await db.swelloCreatorMapping.deleteMany({ where: { id: creatorMapId } });
   await db.adminAccountConnection.deleteMany({ where: { creatorUserId: uid } });
   await db.connectedAccount.deleteMany({ where: { userId: uid } });
@@ -174,5 +174,51 @@ describe("Swello verified identity on the existing admin attach path", () => {
   it("refuses a forged provider identity even on the same deal", async () => {
     await db.connectedAccount.update({ where: { id: accountId }, data: { providerAccountId: "wrong" } });
     expect((await adminConnectAccountToCampaign({ adminUserId: admin, campaignId: cid, connectedAccountId: accountId })).ok).toBe(false);
+  });
+});
+
+
+describe("Durable account-import progress", () => {
+  const snapshot = () => ({ data: { creators: [{ id: 7787, name: "fixture", status: "active", accounts: [
+    { id: 7788, username: "fixture", platform: "instagram" as const, schedulable: true, unschedulable_reason: null, facebook_linked: false },
+    { id: 7789, username: "fixture-two", platform: "youtube" as const, schedulable: true, unschedulable_reason: null, facebook_linked: false },
+  ] }], unassigned_accounts: [] } });
+  it("resumes across invocations and advances past a disconnected account without reviving it", async () => {
+    await db.connectedAccount.update({ where: { id: accountId }, data: { disconnectedAt: now } });
+    expect((await syncVerifiedSwelloAccounts(snapshot(), now, { maxAccounts: 1, maxDurationMs: 120_000 })).counts).toEqual({ disconnected: 1 });
+    expect((await db.swelloCreatorMapping.findUniqueOrThrow({ where: { id: creatorMapId } })).lastSyncedAccountId).toBe(7788);
+    expect((await syncVerifiedSwelloAccounts(snapshot(), now, { maxAccounts: 1, maxDurationMs: 120_000 })).counts).toEqual({ created: 1 });
+    expect((await db.swelloCreatorMapping.findUniqueOrThrow({ where: { id: creatorMapId } })).lastSyncedAccountId).toBeNull();
+    expect((await db.connectedAccount.findUniqueOrThrow({ where: { id: accountId } })).disconnectedAt).not.toBeNull();
+    expect(await db.swelloAccountMapping.count({ where: { creatorMappingId: creatorMapId } })).toBe(2);
+  });
+  it("concurrent bounded imports cannot duplicate accounts or lose committed progress", async () => {
+    const results = await Promise.allSettled([1, 2].map(() => syncVerifiedSwelloAccounts(snapshot(), now, { maxAccounts: 1, maxDurationMs: 120_000 })));
+    expect(results.some(r => r.status === "fulfilled")).toBe(true);
+    const progress = await db.swelloCreatorMapping.findUniqueOrThrow({ where: { id: creatorMapId } });
+    expect(progress.lastSyncedAccountId === 7788 || progress.lastSyncedAt !== null).toBe(true);
+    await syncVerifiedSwelloAccounts(snapshot(), now, { maxAccounts: 1, maxDurationMs: 120_000 });
+    expect(await db.swelloAccountMapping.count({ where: { creatorMappingId: creatorMapId } })).toBe(2);
+    expect(await db.connectedAccount.count({ where: { userId: uid } })).toBe(2);
+  });
+  it("cursor failure rolls back a just-created account, then retry imports it once", async () => {
+    const remote = snapshot(); remote.data.creators[0].accounts = [remote.data.creators[0].accounts[1]];
+    await db.$executeRawUnsafe(`CREATE FUNCTION swello_cursor_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture cursor failure'; END $$`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER swello_cursor_reject BEFORE UPDATE ON "SwelloCreatorMapping" FOR EACH ROW EXECUTE FUNCTION swello_cursor_reject()`);
+    try {
+      await expect(syncVerifiedSwelloAccounts(remote, now)).rejects.toThrow();
+      expect(await db.swelloAccountMapping.count({ where: { remoteAccountId: 7789 } })).toBe(0);
+      expect(await db.connectedAccount.count({ where: { userId: uid, platform: "YOUTUBE" } })).toBe(0);
+    } finally { await db.$executeRawUnsafe('DROP TRIGGER swello_cursor_reject ON "SwelloCreatorMapping"'); await db.$executeRawUnsafe('DROP FUNCTION swello_cursor_reject()'); }
+    expect((await syncVerifiedSwelloAccounts(remote, now)).counts).toEqual({ created: 1 });
+    expect((await syncVerifiedSwelloAccounts(remote, now)).counts).toEqual({ updated: 1 });
+  });
+  it("a new lower remote ID is visited on the next completed cycle", async () => {
+    await syncVerifiedSwelloAccounts(snapshot(), now, { maxAccounts: 1, maxDurationMs: 120_000 });
+    const remote = snapshot(); remote.data.creators[0].accounts.unshift({ ...remote.data.creators[0].accounts[1], id: 7786 });
+    await syncVerifiedSwelloAccounts(remote, now, { maxAccounts: 1, maxDurationMs: 120_000 });
+    expect((await db.swelloCreatorMapping.findUniqueOrThrow({ where: { id: creatorMapId } })).lastSyncedAccountId).toBeNull();
+    expect((await syncVerifiedSwelloAccounts(remote, now, { maxAccounts: 1, maxDurationMs: 120_000 })).counts).toEqual({ slot_taken: 1 });
+    expect((await db.swelloCreatorMapping.findUniqueOrThrow({ where: { id: creatorMapId } })).lastSyncedAccountId).toBe(7786);
   });
 });
