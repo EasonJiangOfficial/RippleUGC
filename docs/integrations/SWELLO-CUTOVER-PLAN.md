@@ -24,7 +24,7 @@ The partner reports twelve gaps resolved and zero pending sheet jobs. These are 
    - facebook_linked is a crosspost capability, not a standalone Facebook account ID. Do not invent Facebook target identity from it.
 3. Durable submission and credit boundary
    - Add an additive submission/target operation record: local post and target IDs, immutable request revision/body hash, stable client reference/idempotency key, remote content/post IDs, requested and actual times, remote state, last error and confirmed-at time.
-   - Retain existing credit rates and policy. Reserve availability without a DEBIT when submission intent is persisted; perform the ledger debit exactly once only after independently confirmed partner receipt. All other credit spend/expiry paths must respect that reservation. Insufficient available credits creates no remote request.
+   - Retain existing credit rates and policy. Prefer the existing DEBIT engine atomically with a durable outbox intent, using one stable ledger key. Insufficient credits create no intent and no remote request. A local intent is pending delivery, not proof of partner receipt. Unknown outcomes stay pending and charged until reconciled; compensate a confirmed refusal once through the existing refund engine.
    - Call Swello outside a database transaction. Persist remote receipt, then verify by exact reference/ID. Recovery can find a remote success after a crash before local receipt persistence.
    - Never rotate a key on timeout, blindly re-POST after expiry, or refund an unknown outcome. Reconcile first. Definitive rejection releases/refunds once according to the existing ledger policy. User UI distinguishes pending confirmation, accepted and refused.
    - Respect existing approval/editor-final/plan/boosted-rail gates; no raw or unapproved footage goes to Swello.
@@ -114,7 +114,7 @@ External blockers measured this run:
 
 Still incomplete: authenticated schema/readback verification; an admin UI for
 explicit mapping; mounting automatic import worker; durable submission and
-credit reservation integration across all debit/expiry paths; schedule/edit/
+atomic debit/outbox integration; schedule/edit/
 cancel/status reconciliation; Sheets cutover and old backlog check; browser
 proof for those new states; required full gate; approved mapped pilot and exact
 production cutover. No claim of a live Swello integration is supported yet.
@@ -152,23 +152,25 @@ accepted remote target, but their unknown provider readback semantics deliberate
 cannot be marked confirmed by the schedule-confirmation function. No provider
 parser currently manufactures the internal independent-lookup proof.
 
-### Credit boundary: compare the simpler alternative first
+### Credit boundary: corrected attribution and the simplest safe path
 
-Atomic local DEBIT + outbox intent reuses the existing debit/refund engine and is
-simpler than adding reservations. It safely handles retries, and unknown remote
-outcomes would remain charged until reconciliation. However, it deducts before
-actual partner receipt, which contradicts the owner's explicit current ruling.
+The visible owner instruction is to make sure credits are taken out and the post
+actually gets added to the partner system, including working changes/retries.
+The prior plan and delegated task interpreted this as debit ONLY after independent
+remote confirmation. That stricter timing is not supported by a direct owner
+quote in the available context and must not be treated as an owner ruling.
 
-Atomic receipt persistence + DEBIT after independent remote confirmation respects
-that timing, but an HTTP call is outside the database transaction. Other spend or
-cycle expiry can consume the balance while it is pending. Cancellation can be
-locked or unknown, so cancel-on-insufficient-balance is not a sound guarantee.
-Under the existing ruling, a future reservation must share the credit-account
-lock and be respected by ALL negative ledger writers and expiry. This journal
-adds no reservation system and changes no credit policy. Those shared edits are
-explicitly deferred for separate review; missing credentials/contracts still
-prevent live cutover. If the owner later authorizes debit-at-durable-dispatch,
-use existing atomic debit/outbox instead of implementing reservations.
+Prefer atomic local DEBIT + durable outbox intent, reusing the existing debit and
+refund engine. Dispatch begins only after that transaction commits. A local
+intent is not a remote success: expose pending confirmation until an exact remote
+receipt is reconciled. Retried local intent cannot debit twice. Confirmed refusal
+is compensated once; timeout/unknown commit stays pending and charged until
+reconciled, never blindly refunded or replayed. A crash after remote success is
+recovered by the same stored reference/key, without a new charge or submission.
+
+This needs no new reservation layer. It avoids changing every unrelated spend or
+expiry path. Ledger integration remains deferred for root review, alongside the
+actual provider contracts and cutover. The inert journal adds no credit behavior.
 
 ### Missing contracts and remaining implementation
 
