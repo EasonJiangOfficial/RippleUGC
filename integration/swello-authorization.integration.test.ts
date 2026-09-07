@@ -13,6 +13,7 @@ import { acquireCreditAccountLock } from "@/lib/credits/tx";
 import { syncVerifiedSwelloAccounts } from "@/lib/swello/account-mapping";
 import * as journal from "@/lib/swello/operation-journal";
 import { dispatchSwelloSchedule } from "@/lib/swello/dispatcher";
+import { syncReviewLinkForPost } from "@/lib/review-link/auto-mint";
 import { claimAuthorizedSwelloSchedule } from "@/lib/swello/authorized-claim";
 const db = makeTestPrisma();
 const uid = "swello-atomic-creator", admin = "swello-atomic-admin", cid = "swello-atomic-campaign", postId = "swello-atomic-post", videoId = "swello-atomic-video", creatorMapId = "swello-atomic-creator-map";
@@ -59,6 +60,79 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
       return new Response(JSON.stringify({ data: { object: "schedule", content_id: 10001, video: { url: body.video_url, bytes: 1000, source_url: null }, posts: [{ id: `instagram_${body.accounts[0]}`, platform: "instagram", account: "synthetic", account_id: body.accounts[0], status: "queued", scheduled_for: body.scheduled_for, requested_for: body.scheduled_for, jitter_minutes: 0, post_date: body.scheduled_for.slice(0, 10) }], warnings: [] } }), { status: 200 });
     });
   }
+  it("review-link mint changes metadata without invalidating the publishing authorization", async () => {
+    const result = await prepare();
+    const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+    const minted = await syncReviewLinkForPost(postId);
+    expect(minted.outcome).toBe("MINTED");
+    const after = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+    expect(after.reviewPublicId).toBeTruthy();
+    expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
+    expect((await prepare()).replayed).toBe(true);
+    const fetcher = provider();
+    expect((await dispatch(result.operationIds[0], fetcher)).status).toBe("RECEIPT_PENDING");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await balance()).toBe(9);
+  });
+  it("review-link rotation, planner order and a non-holding board move preserve authority", async () => {
+    const result = await prepare();
+    const first = await syncReviewLinkForPost(postId);
+    await db.scheduledPost.update({ where: { id: postId }, data: {
+      reviewLinkExpiresAt: new Date(Date.now() - 1_000), sortOrder: 42,
+      creativePhase: "FEEDBACK", script: "display-only planning notes",
+    } });
+    const rotated = await syncReviewLinkForPost(postId);
+    expect(rotated.outcome).toBe("ROTATED");
+    expect(rotated.token).not.toBe(first.token);
+    expect((await prepare()).replayed).toBe(true);
+    const fetcher = provider();
+    expect((await dispatch(result.operationIds[0], fetcher)).status).toBe("RECEIPT_PENDING");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    "caption", "hashtags", "time", "media", "IG settings", "cover", "comment",
+    "creator approval", "reviewed cut", "editor deadline", "legacy editing hold",
+    "campaign caption", "post owner", "video owner", "account disconnected", "mapping",
+  ])("canonical source refuses %s even if the generic post clock is unchanged", async mode => {
+    const result = await prepare();
+    const original = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+    if (mode === "caption") await db.scheduledPost.update({ where: { id: postId }, data: { description: "different content" } });
+    if (mode === "hashtags") await db.scheduledPost.update({ where: { id: postId }, data: { hashtags: "#new" } });
+    if (mode === "time") await db.scheduledPost.update({ where: { id: postId }, data: { scheduledAt: new Date(+original.scheduledAt + 60_000) } });
+    if (mode === "media") await db.video.update({ where: { id: videoId }, data: { storagePath: "fixtures/replaced.mp4" } });
+    if (mode === "IG settings") await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { igTrialReelType: "manual" } });
+    if (mode === "cover") await db.video.update({ where: { id: videoId }, data: { coverImagePath: "fixtures/cover.jpg" } });
+    if (mode === "comment") await db.scheduledPost.update({ where: { id: postId }, data: { firstComment: "comment" } });
+    if (mode === "creator approval") await db.scheduledPost.update({ where: { id: postId }, data: { creatorRequireApproval: true } });
+    if (mode === "reviewed cut") await db.scheduledPost.update({ where: { id: postId }, data: { reviewDecidedVideoId: "other-cut" } });
+    if (mode === "editor deadline") await db.scheduledPost.update({ where: { id: postId }, data: { editDeliveryDueAt: new Date() } });
+    if (mode === "legacy editing hold") await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "EDITING" } });
+    if (mode === "campaign caption") await db.campaign.update({ where: { id: cid }, data: { defaultHashtags: "#different" } });
+    if (mode === "post owner") await db.scheduledPost.update({ where: { id: postId }, data: { userId: admin } });
+    if (mode === "video owner") await db.video.update({ where: { id: videoId }, data: { userId: admin } });
+    if (mode === "account disconnected") await db.connectedAccount.update({ where: { id: "swello-atomic-8878" }, data: { disconnectedAt: new Date() } });
+    if (mode === "mapping") await db.swelloAccountMapping.update({ where: { id: "swello-atomic-8878-map" }, data: { remoteAccountId: 8880 } });
+    // Prove that the refusal comes from explicit facts/gates, not updatedAt.
+    await db.scheduledPost.update({ where: { id: postId }, data: { updatedAt: original.updatedAt } });
+    const fetcher = provider();
+    expect((await dispatch(result.operationIds[0], fetcher)).status).toBe("SKIPPED");
+    expect(fetcher).not.toHaveBeenCalled();
+    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).state).toBe("INTENT");
+    expect(await balance()).toBe(9);
+  });
+  it("old timestamp-source stamps cannot inherit canonical-source authority", async () => {
+    const result = await prepare();
+    const row = await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } });
+    const stamp = JSON.parse(JSON.stringify(row.authorizationSnapshot));
+    stamp.source.kind = "ripple-swello-source-v1";
+    stamp.source.postUpdatedAt = new Date().toISOString();
+    stamp.sourceHash = (await import("node:crypto")).createHash("sha256").update(journal.canonicalSwelloRequest(stamp.source)).digest("hex");
+    await db.swelloOperation.updateMany({ where: { id: { in: result.operationIds } }, data: { authorizationSnapshot: stamp } });
+    const fetcher = provider();
+    expect((await dispatch(result.operationIds[0], fetcher)).status).toBe("SKIPPED");
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(prepare()).rejects.toMatchObject({ reason: "PRIOR_OPERATION" });
+  });
   it("an unstamped generic journal INTENT cannot dispatch", async () => {
     const scheduled = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
     const op = await journal.prepareSwelloOperation({ userId: uid, scheduledPostId: postId, accountMappingId: "swello-atomic-8878-map", action: "SCHEDULE", revision: 1, requestBody: { accounts: [8878], caption: "fixture", video_url: "https://storage.example.invalid/owned", scheduled_for: scheduled.scheduledAt.toISOString() } });
@@ -167,9 +241,10 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     expect((await sending).status).toBe("SKIPPED"); expect(fetcher).not.toHaveBeenCalled();
     expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).state).toBe("INTENT");
   });
-  it("a trial expiring during a credit-lock wait is re-evaluated before lease", async () => {
+  it("a valid trial schedule expiring during a credit-lock wait is re-evaluated before lease", async () => {
     const initialNow = new Date();
-    await db.user.update({ where: { id: uid }, data: { creatorTrialAcceptedAt: new Date(+initialNow - 7 * 86_400_000 + 300_000), creatorTrialCompletedAt: null } });
+    await db.user.update({ where: { id: uid }, data: { creatorTrialAcceptedAt: new Date(+initialNow - 7 * 86_400_000 + 3 * 3_600_000), creatorTrialCompletedAt: null } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { scheduledAt: new Date(+initialNow + 2.5 * 3_600_000) } });
     const result = await prepare(); let held!: () => void, release!: () => void;
     const locked = new Promise<void>(resolve => { held = resolve; }); const gate = new Promise<void>(resolve => { release = resolve; });
     const holder = db.$transaction(async tx => {
@@ -178,7 +253,7 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     });
     await locked; let now = initialNow; const fetcher = provider();
     const sending = dispatchSwelloSchedule({ operationId: result.operationIds[0], userId: uid }, { fetch: fetcher, now: () => now });
-    await new Promise(resolve => setTimeout(resolve, 30)); now = new Date(+initialNow + 600_000); release(); await holder;
+    await new Promise(resolve => setTimeout(resolve, 30)); now = new Date(+initialNow + 3 * 3_600_000 + 1); release(); await holder;
     expect((await sending).status).toBe("SKIPPED"); expect(fetcher).not.toHaveBeenCalled();
     expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).state).toBe("INTENT");
   });

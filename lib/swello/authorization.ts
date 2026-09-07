@@ -10,7 +10,7 @@ import { debitCreditsInTx } from "@/lib/credits/debit";
 import { creditSpendRefusal } from "@/lib/credits/kill-switch";
 import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE, premiumPostChargeState, reconcilePremiumPostCharge } from "@/lib/scheduling/hooks";
 import { canonicalSwelloRequest, prepareSwelloOperationInTx } from "./operation-journal";
-import { buildSwelloScheduleSnapshotInTx } from "./schedule-snapshot";
+import { buildSwelloScheduleSnapshotInTx, SWELLO_SOURCE_KIND } from "./schedule-snapshot";
 import { swelloScheduleDispatchConfig } from "./config";
 import { validateSwelloScheduleInput } from "./client";
 
@@ -56,6 +56,8 @@ export function parseSwelloScheduleAuthorization(value: unknown): SwelloSchedule
   const parsed = authorizationSchema.safeParse(value);
   if (!parsed.success) return null;
   const stamp = parsed.data;
+  // An older timestamp-based stamp must not gain broader authority on upgrade.
+  if (stamp.source.kind !== SWELLO_SOURCE_KIND) return null;
   const ids = new Set(stamp.operationIds);
   const lifetime = Date.parse(stamp.media.expiresAt) - Date.parse(stamp.media.issuedAt);
   if (ids.size !== stamp.operationIds.length || ids.size !== stamp.expectedOperationCount || Object.keys(stamp.operationHashes).length !== ids.size || [...ids].some(id => !stamp.operationHashes[id]) || !Number.isFinite(lifetime) || lifetime <= 0 || lifetime > MEDIA_LIFETIME_SECONDS * 1_000) return null;
@@ -96,7 +98,7 @@ export async function authorizeSwelloSchedule(input: {
     const current = await tx.scheduledPost.findUniqueOrThrow({ where: { id: input.scheduledPostId }, select: { publishTransport: true } });
     if (current.publishTransport !== null && current.publishTransport !== "SWELLO") return refuse("TRANSPORT_OWNED");
     const campaign = await tx.campaign.findUniqueOrThrow({ where: { id: source.campaignId }, select: { defaultHashtags: true } });
-    let fullSource: Source = { ...source, caption: buildFinalCaption(source.description, source.hashtags, campaign.defaultHashtags) };
+    const fullSource: Source = { ...source, caption: buildFinalCaption(source.description, source.hashtags, campaign.defaultHashtags) };
     if (!fullSource.caption.trim() || BigInt(source.video.sizeBytes) > MAX_MEDIA_BYTES) return refuse("INVALID_INPUT");
     if (+expiresAt - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
     // Reuse the exact transport validator BEFORE taking any credits. The
@@ -141,8 +143,7 @@ export async function authorizeSwelloSchedule(input: {
     }
     funding = await totals();
     if (funding.refundableCredits !== required) return refuse("FUNDING_CHANGED");
-    const updated = await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: "SWELLO" }, select: { updatedAt: true } });
-    fullSource = { ...fullSource, postUpdatedAt: updated.updatedAt.toISOString() };
+    await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: "SWELLO" } });
     const operations = [];
     for (const target of source.targets) {
       operations.push(await prepareSwelloOperationInTx(tx, { ...input, action: "SCHEDULE", accountMappingId: target.accountMappingId, requestBody: bodies.get(target.targetId)! }));
