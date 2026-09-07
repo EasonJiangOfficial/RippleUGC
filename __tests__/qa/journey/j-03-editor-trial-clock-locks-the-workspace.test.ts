@@ -1,3 +1,4 @@
+import { isCreatorPlanGateRoute } from "@/lib/route-classification";
 /**
  * journey-03 — SEVEN DAYS AFTER SIGNING UP, AN EDITOR IS SOLD A CREATOR PLAN
  * INSTEAD OF BEING LET INTO THEIR OWN WORKSPACE.
@@ -62,9 +63,8 @@ const lapsedEditor = {
  * all six routes in the repro and leaves the creator surfaces walled exactly as
  * before.
  *
- * STILL OPEN FOR THE OWNER, and reported as such: should an editor-path signup
- * be given a 7-day MAX creator trial and 27.5 spendable credits at all
- * (journey-21)? That is `app/api/auth/register/route.ts`'s question.
+ * Signup timing is audited separately as journey-14. It must not be fixed by
+ * bypassing creator payment gates for anyone who applies to become an editor.
  */
 describe("journey-03 — an editor's trial clock must not lock the editor workspace", () => {
   it("the account really is trial-gated (the input to TrialGate's redirect)", () => {
@@ -76,12 +76,11 @@ describe("journey-03 — an editor's trial clock must not lock the editor worksp
       path.join(process.cwd(), "components/layout/TrialGate.tsx"),
       "utf8",
     );
-    // The gate must consult the PATH, and the `gated` flag it computes — the
-    // one that drives `router.replace("/pricing/decide")` — must be false
-    // inside /editor.
-    expect(gate).toMatch(/inEditorWorkspace/);
-    expect(gate).toMatch(/pathname\?\.startsWith\("\/editor\/"\)/);
-    expect(gate).toMatch(/const gated =[\s\S]{0,160}!inEditorWorkspace/);
+    expect(gate).toContain('isCreatorPlanGateRoute(pathname ?? "", role)');
+    for (const route of ["/editor", "/editor/jobs", "/editor/earnings", "/editor/withdrawals"]) {
+      expect(isCreatorPlanGateRoute(route, "CREATOR")).toBe(false);
+    }
+    expect(isCreatorPlanGateRoute("/posts/create", "CREATOR")).toBe(true);
   });
 
   it("the creator surfaces are still walled — the fix is a path exemption, not a lifted predicate", () => {
