@@ -53,6 +53,8 @@ export interface BatchResultsProps {
   readonly destinationName?: string | null;
   /** Re-runs ONLY `retryableHandoffRefs(outcomes)`. */
   readonly onRetry: () => void;
+  readonly retryCostLabel?: string;
+  readonly retryDisabled?: boolean;
   readonly onDone: () => void;
   readonly retrying: boolean;
 }
@@ -63,6 +65,8 @@ export function BatchResults({
   handsOff,
   destinationName,
   onRetry,
+  retryCostLabel,
+  retryDisabled = false,
   onDone,
   retrying,
 }: BatchResultsProps) {
@@ -138,7 +142,8 @@ export function BatchResults({
             type="button"
             variant="secondary"
             onClick={onRetry}
-            disabled={retrying}
+            className="h-auto min-h-9 max-w-full whitespace-normal"
+            disabled={retrying || retryDisabled}
             data-testid="batch-results-retry"
           >
             {retrying ? (
@@ -155,7 +160,7 @@ export function BatchResults({
             ) : (
               <span className="inline-flex items-center gap-2">
                 <RotateCcw className="h-4 w-4" aria-hidden />
-                Try the {retryable.length} that failed again
+                Try the {retryable.length} that failed again{retryCostLabel ? ` · ${retryCostLabel}` : ""}
               </span>
             )}
           </Button>

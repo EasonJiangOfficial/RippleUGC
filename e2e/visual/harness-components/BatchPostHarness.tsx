@@ -172,10 +172,12 @@ export function BatchPostHarness({
         </h1>
         <p className="mt-1 text-control text-themed-dim">{w.label}</p>
         <BatchPostPanel
+          creditBalance={{ metered: true, plan: "MAX", balanceCredits: 30, monthlyAllotmentCredits: 190, postCostCredits: 0.5, editCostCredits: 4, accountStatus: "ACTIVE", currentCycleKey: null, lowBalance: false }}
           campaigns={[
             {
               id: "c1",
               name: "Glow Skincare",
+              fulfilment: "BOOSTED",
               defaultHashtags: "#glow #ugc",
               connectedAccounts: ACCOUNTS,
               brandId: w.brandOwned ? "brand-1" : null,
