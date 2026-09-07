@@ -11,8 +11,11 @@
  * implement the seven-day trial thing again"*).
  *
  * What this pins, and why each one is a real failure mode:
- *   · the CREDIT figure comes from the payload, never from a literal — 27.5 is
- *     DERIVED from the rate table and moves with a rate version.
+ *   · the CREDIT figure comes from the payload, never from a literal — the
+ *     grant is DERIVED from the rate table and moves with a rate version.
+ *     The fixture below reads `TRIAL_CREDIT_GRANT` for exactly that reason;
+ *     it was a typed 27.5 until the owner's 2026-09-06 correction (*"5
+ *     boosted posts across 4 platforms"*) made that figure 30.
  *   · the DAY count is rendered, and NEVER negative — `trialEndsAt` is in the
  *     past for every walled account, so "-2 days left" is one expired trial away.
  *   · the POST budget is still shown — dropping it would be the same mistake in
@@ -27,6 +30,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 
 import { SidebarContent } from "@/components/layout/Sidebar";
+import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -101,7 +105,8 @@ function trialPayload(over: Record<string, unknown> = {}) {
       trialPostsLimit: 5,
       postsUsed: Number(over.postsUsed ?? 2),
       postsLimit: 5,
-      creditsRemaining: over.creditsRemaining === undefined ? 27.5 : over.creditsRemaining,
+      creditsRemaining:
+        over.creditsRemaining === undefined ? TRIAL_CREDIT_GRANT : over.creditsRemaining,
     },
   };
 }
@@ -139,19 +144,20 @@ beforeEach(() => {
 
 describe("the trial rail shows credits, days and videos", () => {
   it("shows the CREDIT balance the server sent", async () => {
-    renderTrial({ creditsRemaining: 27.5 });
+    renderTrial({ creditsRemaining: TRIAL_CREDIT_GRANT });
     expect((await screen.findByTestId("sidebar-trial-credits")).textContent).toContain(
-      "27.5",
+      String(TRIAL_CREDIT_GRANT),
     );
   });
 
-  // ⛔ ANTI-LITERAL. If anybody hard-codes 27.5 this fails, and a rate-version
-  // bump would otherwise ship a rail that lies about the grant.
-  it("renders whatever balance the server sends, not a baked-in 27.5", async () => {
+  // ⛔ ANTI-LITERAL. If anybody hard-codes the grant this fails, and a
+  // rate-version bump — or a platform-count correction like the owner's
+  // 2026-09-06 one — would otherwise ship a rail that lies about the grant.
+  it("renders whatever balance the server sends, not a baked-in grant", async () => {
     renderTrial({ creditsRemaining: 12 });
     const el = await screen.findByTestId("sidebar-trial-credits");
     expect(el.textContent).toContain("12");
-    expect(el.textContent).not.toContain("27.5");
+    expect(el.textContent).not.toContain(String(TRIAL_CREDIT_GRANT));
   });
 
   // Fail-quiet, the same rule SidebarCredits documents: a balance that did not
@@ -196,7 +202,7 @@ describe("the trial rail shows credits, days and videos", () => {
   // ⛔ NO `/ N` ANYWHERE NEAR THE BALANCE. Purchased credits stack above the
   // allotment, so a ratio there can exceed 1 and measures nothing.
   it("puts no ratio on the credit figure", async () => {
-    renderTrial({ creditsRemaining: 27.5 });
+    renderTrial({ creditsRemaining: TRIAL_CREDIT_GRANT });
     const el = await screen.findByTestId("sidebar-trial-credits");
     expect(el.textContent).not.toMatch(/\//);
     expect(el.textContent).not.toMatch(/190/);

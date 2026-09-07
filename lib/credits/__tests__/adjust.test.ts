@@ -371,7 +371,7 @@ describe("accounts that cannot hold credits are REFUSED, with the reason", () =>
     // The sneakiest shape in this file, and the one that changed meaning rather
     // than direction. A LITE row with a live `trialEndsAt` resolves to MAX via
     // `resolveEffectivePlan`, so it is not "a LITE account acquiring a balance"
-    // — it is a creator ON the MAX trial, who is funded with 27.5 credits by
+    // — it is a creator ON the MAX trial, who is funded with 30 credits by
     // `grantTrialCredits` like every other trial and spends them like one.
     //
     // ⚠️ WHAT KEEPS LITE SAFE IS THE ABSENCE OF THE TRIAL MARKER, NOT THE PLAN

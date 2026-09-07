@@ -15,7 +15,7 @@
  * This SUPERSEDES 2026-08-13 (*"honestly just dont even do credits for the
  * trial"*), which is what the old version of this file pinned.
  *
- * So a trialing creator is metered exactly like a paying MAX: granted 27.5 at
+ * So a trialing creator is metered exactly like a paying MAX: granted 30 at
  * trial start (`grantTrialCredits`), charged for EDIT and PREMIUM_POST, and
  * shown their balance. What ENDS their trial is the seven-day clock and
  * nothing else.
@@ -86,7 +86,7 @@ describe("⛔ THE CLOCK IS THE ONLY ENDING — credits end nothing", () => {
 
   it("⛔ a spent trial keeps its trial state — zero credits is not an ending", () => {
     // The whole point of the owner's *"Credit running out during the trial is
-    // not a worry for me"*. A creator who has spent all 27.5 credits on day two
+    // not a worry for me"*. A creator who has spent all 30 credits on day two
     // is STILL trialing on day six: they keep MAX's features and keep posting
     // on the free API rail. They simply cannot buy the paid actions.
     //

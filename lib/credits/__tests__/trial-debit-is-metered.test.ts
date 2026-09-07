@@ -42,6 +42,12 @@ const fp = createFakePrisma();
 holder.current = fp.client;
 
 import { debitCredits, quoteCredits } from "@/lib/credits/debit";
+import {
+  TRIAL_CREDIT_GRANT,
+  TRIAL_GRANT_EDITS,
+  TRIAL_GRANT_PLATFORMS_PER_VIDEO,
+  TRIAL_GRANT_VIDEOS,
+} from "@/lib/credits/trial-grant";
 
 beforeEach(() => {
   fp.reset();
@@ -69,8 +75,13 @@ function seedTrialer(id = "u_trial") {
 }
 
 describe("the trial SPENDS — a real balance, really debited", () => {
-  /** Fund a trialer the way `grantTrialCredits` does: one 27.5 GRANT. */
-  async function fund(id: string, credits = 27.5) {
+  /**
+   * Fund a trialer the way `grantTrialCredits` does: one GRANT of the derived
+   * {@link TRIAL_CREDIT_GRANT} (30 at rate table v3, after the owner's
+   * 2026-09-06 *"5 boosted posts across 4 platforms"*). ⛔ Not a literal — a
+   * re-typed 30 rots the same way the 27.5 that used to sit here did.
+   */
+  async function fund(id: string, credits: number = TRIAL_CREDIT_GRANT) {
     await fp.client.creditAccount.create({
       data: { userId: id, balanceCredits: credits, status: "ACTIVE" },
     });
@@ -94,7 +105,7 @@ describe("the trial SPENDS — a real balance, really debited", () => {
       ok: true,
       metered: true,
       chargedCredits: 1.5, // 3 platforms x PREMIUM_POST(0.5)
-      balanceCredits: 26,
+      balanceCredits: TRIAL_CREDIT_GRANT - 1.5, // 28.5
     });
     expect([...fp.ledgerEntries.values()]).toHaveLength(1);
   });
@@ -112,18 +123,24 @@ describe("the trial SPENDS — a real balance, really debited", () => {
       idempotencyKey: "ke1",
     });
 
-    expect(res).toMatchObject({ ok: true, metered: true, chargedCredits: 4, balanceCredits: 23.5 });
+    expect(res).toMatchObject({
+      ok: true,
+      metered: true,
+      chargedCredits: 4,
+      balanceCredits: TRIAL_CREDIT_GRANT - 4, // 26
+    });
   });
 
-  it("spends the whole 27.5 across the shape it was sized for, then stops", async () => {
-    // TRIAL_CREDIT_GRANT is DERIVED as 5 x EDIT(4) + 15 x PREMIUM_POST(0.5).
+  it("spends the whole 30 across the shape it was sized for, then stops", async () => {
+    // TRIAL_CREDIT_GRANT is DERIVED as 5 x EDIT(4) + 20 x PREMIUM_POST(0.5),
+    // per the owner on 2026-09-06: "5 boosted posts across 4 platforms".
     // Spending exactly that shape must land on zero with no refusal, and the
     // NEXT paid action must be refused. Both halves matter: the first proves
     // the grant is the right size, the second proves the meter is real.
     const id = seedTrialer();
     await fund(id);
 
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < TRIAL_GRANT_EDITS; i += 1) {
       const res = await debitCredits({
         userId: id,
         plan: "MAX",
@@ -134,12 +151,12 @@ describe("the trial SPENDS — a real balance, really debited", () => {
       });
       expect(res.ok, `edit ${i}`).toBe(true);
     }
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < TRIAL_GRANT_VIDEOS; i += 1) {
       const res = await debitCredits({
         userId: id,
         plan: "MAX",
         ...POST,
-        unitCount: 3,
+        unitCount: TRIAL_GRANT_PLATFORMS_PER_VIDEO,
         refId: `g${i}`,
         idempotencyKey: `k${i}`,
       });
@@ -197,7 +214,7 @@ describe("the trial SPENDS — a real balance, really debited", () => {
     expect(q).toMatchObject({
       metered: true,
       requiredCredits: 1.5,
-      balanceCredits: 27.5,
+      balanceCredits: TRIAL_CREDIT_GRANT, // 30
       affordable: true,
       shortfallCredits: 0,
     });

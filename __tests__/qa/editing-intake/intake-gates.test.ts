@@ -67,6 +67,7 @@ import { assertTrialEditBudget, remainingTrialEdits } from "@/lib/editor/trial-s
 import { canUseEditing } from "@/lib/editor/editing-access";
 import { isLiteEditingLocked } from "@/lib/editor/lite-editing-lock";
 import { TRIAL_FREE_EDITS } from "@/lib/trial-gate";
+import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 
 const FUTURE = new Date(Date.now() + 3 * 86_400_000);
 const LONG_AGO = new Date(Date.now() - 60 * 86_400_000);
@@ -133,7 +134,10 @@ describe("editing-intake-03 — the trial cap counts only edits raised ON the tr
       trialDecisionMade: false,
       ...({ creatorTrialGrantedAt: new Date(Date.now() - 86_400_000) } as object),
     });
-    await fake.seedCredits(id, 27.5);
+    // The trial's own funding, derived — 30 since the owner's 2026-09-06
+    // "5 boosted posts across 4 platforms". A typed 27.5 here described a
+    // grant no trial receives any more.
+    await fake.seedCredits(id, TRIAL_CREDIT_GRANT);
     for (let i = 0; i < oldEdits; i++) {
       fake.editRequests.set(`old_${id}_${i}`, {
         id: `old_${id}_${i}`,

@@ -30,6 +30,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { grantTrialCredits, grantCreditsOnPlanActivation } from "@/lib/credits/activation";
+import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 
 const UID = "qa-cpb06-user";
@@ -97,7 +98,17 @@ describe("credits-plans-billing-06: recycling a trial must not leave money quiet
       trialEndsAt: user.trialEndsAt,
       balance,
       notificationsAdded: after - before,
-    }).toEqual({ plan: "FREE", trialEndsAt: null, balance: 27.5, notificationsAdded: 1 });
+      // ⚠️ MEASURED at 27.5, the grant while the 2026-08-31 ruling said three
+      // platforms. The owner corrected that on 2026-09-06 ("5 boosted posts
+      // across 4 platforms"), so the grant is 30 — the DEFECT this case pins
+      // is that the balance survives the recycle at all, whatever its size,
+      // so it reads the constant rather than either literal.
+    }).toEqual({
+      plan: "FREE",
+      trialEndsAt: null,
+      balance: TRIAL_CREDIT_GRANT,
+      notificationsAdded: 1,
+    });
   });
 
   it("does not re-notify when the same recycled social is reconnected", async () => {
@@ -118,9 +129,10 @@ describe("credits-plans-billing-06: recycling a trial must not leave money quiet
     const balance = (
       await prisma.creditAccount.findUniqueOrThrow({ where: { userId: UID } })
     ).balanceCredits.toNumber();
-    // 117.5 = the paid 90 + the 27.5 held through the downgrade. Identical to what an
+    // 120 = the paid 90 + the 30 held through the downgrade. Identical to what an
     // ordinary cancel-then-resubscribe produces, and exactly what the held-credits notice
     // promises. Confiscating instead is an owner ruling this lane did not make.
-    expect(balance).toBe(117.5);
+    expect(balance).toBe(90 + TRIAL_CREDIT_GRANT);
+    expect(balance).toBe(120);
   });
 });

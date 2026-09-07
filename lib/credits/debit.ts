@@ -200,7 +200,7 @@ export async function debitCreditsInTx(
   // `isTrialFunded` account before any write — the trial was credit-INVISIBLE.
   // The owner reversed that half: the seven-day clock is still the ONLY thing
   // that ends a trial (`isTrialOver`, lib/trial-gate.ts), and inside that
-  // window the 27.5 credits `grantTrialCredits` issues at trial start are REAL
+  // window the 30 credits `grantTrialCredits` issues at trial start are REAL
   // currency that EDIT and PREMIUM_POST actually deduct.
   //
   // ⛔ DO NOT RE-ADD THE BYPASS, AND DO NOT ADD ANYTHING THAT ENDS A TRIAL ON
@@ -225,7 +225,7 @@ export async function debitCreditsInTx(
   // (./cycle-driver.ts) keeps its own `isTrialFunded` early return, which is a
   // DIFFERENT question: a trialing creator resolves to MAX, and MAX's monthly
   // allotment belongs to a paying subscriber. The trial's funding is one flat
-  // 27.5 grant, never a recurring allotment.
+  // 30 grant, never a recurring allotment.
   // ══════════════════════════════════════════════════════════════════════════
 
   const requiredCredits = priceCredits(input.action, input.unitCount ?? 1);

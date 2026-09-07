@@ -55,7 +55,7 @@
  *
  * ═══ TRIAL → PAID IS NOT AN UPGRADE, AND ITS "OLD ALLOWANCE" IS ZERO ═══════
  * A converting trialist gets the FULL allotment of the plan they just bought —
- * the 27.5-credit trial grant is NOT subtracted. Two independent reasons, both
+ * the 30-credit trial grant is NOT subtracted. Two independent reasons, both
  * structural rather than generous:
  *
  *   - the trial grant is not a cycle grant at all. It carries `refType: "TRIAL"`
@@ -295,7 +295,7 @@ export async function grantCreditsOnPlanActivation(
 }
 
 /**
- * ═══ THE TRIAL GRANT — ONE 27.5-CREDIT GRANT, ONCE PER ACCOUNT, EVER ═══════
+ * ═══ THE TRIAL GRANT — ONE 30-CREDIT GRANT, ONCE PER ACCOUNT, EVER ═══════
  *
  * Owner ruling, 2026-08-31, verbatim: *"trial is run out of time"* / *"but
  * still issue credits"*. So the trial ENDS on the seven-day clock and only the
@@ -327,7 +327,7 @@ export async function grantCreditsOnPlanActivation(
  * deliberate and it is the strict reading of "idempotent": a second trial is
  * reachable through the operator paths (`app/api/admin/route.ts`'s trialDays
  * control, `restoreTrialAndClearFingerprints`), and a per-window key would let
- * an operator mint 27.5 credits per toggle. An operator who genuinely means to
+ * an operator mint 30 credits per toggle. An operator who genuinely means to
  * re-fund an account has `adjustCredits` (./adjust.ts), which is audited.
  *
  * ═══ CALLERS ══════════════════════════════════════════════════════════════
@@ -342,7 +342,7 @@ export async function grantCreditsOnPlanActivation(
  * costs the signup.
  */
 export interface TrialCreditGrantResult {
-  /** 27.5 on the grant that actually fired, 0 on a replay. */
+  /** 30 on the grant that actually fired, 0 on a replay. */
   creditedNow: number;
   /** true when this account had already been granted its trial credits. */
   duplicate: boolean;

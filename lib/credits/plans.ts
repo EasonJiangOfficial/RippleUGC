@@ -199,7 +199,7 @@ export function isCreditMeteredPlan(plan: Plan): plan is CreditMeteredPlan {
  * no balance card, no ledger, no cost on the Schedule button, no debit. The
  * owner reversed that half. A trialing creator now:
  *
- *   · is GRANTED 27.5 credits when the trial starts (`grantTrialCredits`,
+ *   · is GRANTED 30 credits when the trial starts (`grantTrialCredits`,
  *     ./activation.ts — five edits plus fifteen boosted platform-posts,
  *     derived in ./trial-grant.ts, never typed);
  *   · SPENDS them — `debitCreditsInTx` charges EDIT and PREMIUM_POST for real
