@@ -204,11 +204,10 @@ export default function PricingDecidePage() {
    * is typeable. Being told the trial is over and invited to pay is the one
    * sentence that makes somebody stop using access they still hold.
    *
-   * ⛔ THE PREDICATE IS `trial.trialExpired`, NOT A CLIENT CLOCK COMPARISON.
-   * That field is `isTrialOver` (lib/trial-gate.ts), the SAME authority
-   * `needsTrialDecision` uses for the wall itself, so the headline and the
-   * gate cannot disagree — and a skewed browser clock cannot flip the copy.
-   * The date is used for DISPLAY only, and only after that flag has spoken.
+   * Use the server's active entitlement flag, `trial.isTrialing`. Paid users
+   * can retain a historical end date while `trialExpired` is false because
+   * their subscription exempts them from the expiry wall. The date is display
+   * only, after active trial entitlement is confirmed.
    *
    * ⛔ IT IS NOT A WALL either. `needsExpiredPlanDecision` is untouched;
    * nothing about this brings anybody here early.
@@ -352,19 +351,13 @@ export default function PricingDecidePage() {
           return setCohort("community");
         }
         if (data.communityFunded) return setCohort("community");
-        // `trial.trialEndsAt` is the MARKER that this account has a trial. It is
-        // never compared to `now` (lib/plan.ts) — presence is the whole test.
-        //
-        // Which TENSE that cohort is addressed in is a separate question, and
-        // `trial.trialExpired` (server-side `isTrialOver`) is its answer. A
-        // still-running trial keeps its end date for the future-tense copy; an
-        // expired one carries none, so the copy falls back to the ended pair.
-        if (
-          data?.trial?.trialExpired === false &&
-          typeof data?.trial?.trialEndsAt === "string"
-        ) {
-          setTrialEndsAt(data.trial.trialEndsAt);
-        }
+        // Expiry-wall exemption is not active trial entitlement: paid creators
+        // may keep a stale end date and still report trialExpired=false.
+        setTrialEndsAt(
+          data?.trial?.isTrialing === true && typeof data?.trial?.trialEndsAt === "string"
+            ? data.trial.trialEndsAt
+            : null,
+        );
         setCohort(data?.trial?.trialEndsAt != null ? "trial" : "free");
       })
       .catch(() => {
