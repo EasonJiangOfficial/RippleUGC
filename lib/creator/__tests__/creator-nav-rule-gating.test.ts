@@ -66,19 +66,19 @@ describe("an untouched deployment gates exactly what the code gates", () => {
 describe("a gate saved in admin actually blocks, and removing it unblocks", () => {
   it("adds a gate to a route that had none", () => {
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
-      navRules: { "/editing": ["campaign"] },
+      navRules: { "/tools": ["campaign"] },
     });
-    expect(navLockStep("/editing", r.steps, r.navRules)?.id).toBe("campaign");
-    expect(isNavUnlocked("/editing", r.steps, r.navRules)).toBe(false);
+    expect(navLockStep("/tools", r.steps, r.navRules)?.id).toBe("campaign");
+    expect(isNavUnlocked("/tools", r.steps, r.navRules)).toBe(false);
 
     // ...and it opens the moment the step is genuinely satisfied. The predicate
     // is still live state, not anything the admin typed.
     const withCampaign = buildCreatorOnboardingRoadmap(
       { ...newCreator, campaignCount: 1 },
       "FREE",
-      { navRules: { "/editing": ["campaign"] } },
+      { navRules: { "/tools": ["campaign"] } },
     );
-    expect(isNavUnlocked("/editing", withCampaign.steps, withCampaign.navRules)).toBe(true);
+    expect(isNavUnlocked("/tools", withCampaign.steps, withCampaign.navRules)).toBe(true);
   });
 
   it("an EMPTY list removes a gate the code ships", () => {
