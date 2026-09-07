@@ -54,7 +54,7 @@ import {
   refundCreditsInTx,
   refundableCredits,
 } from "@/lib/credits/refund";
-import type { PrismaTx } from "@/lib/credits/tx";
+import { acquireCreditAccountLock, type PrismaTx } from "@/lib/credits/tx";
 import {
   CREDIT_EFFECTIVE_PLAN_SELECT,
   loadEffectivePlan,
@@ -850,6 +850,40 @@ export async function recordScheduledPostsCreated(
   // `unitCount` is resolved PER ROW: with no explicit `targetCount` it is the
   // row's own `PostTarget` count, and two rows in one create need not agree.
   for (const postId of postIds) {
+    // Read refund state while holding the same account lock as ledger writes.
+    // A paid attempt replays its existing debit, retaining the ledger's payload
+    // checks. A fully refunded attempt uses the next refund-aware key.
+    const account = await tx.creditAccount.findUnique({ where: { userId: intent.userId }, select: { id: true } });
+    if (account) await acquireCreditAccountLock(tx, account.id);
+    const charge = await premiumPostChargeState(intent.userId, postId, tx);
+    let chargeKey = charge.idempotencyKey;
+    if (charge.paid) {
+      const baseKey = scheduledPostChargeKey(postId);
+      const entries = account ? await tx.creditLedgerEntry.findMany({
+        where: {
+          creditAccountId: account.id, refType: SCHEDULED_POST_REF_TYPE, refId: postId, type: "DEBIT",
+          OR: [{ idempotencyKey: baseKey }, { idempotencyKey: { startsWith: `${baseKey}@r` } }],
+        },
+        select: { idempotencyKey: true },
+      }) : [];
+      // Retarget adjustments use :sync@ keys and are not posting attempts.
+      // The cumulative refund suffix names the attempt monotonically, unlike
+      // timestamps (which may tie or reflect an earlier transaction start).
+      let paidEntry: { key: string; refunded: number } | undefined;
+      for (const entry of entries) {
+        if (!entry.idempotencyKey.startsWith(baseKey)) continue;
+        const suffix = entry.idempotencyKey.slice(baseKey.length);
+        if (suffix !== "" && !/^@r(?:0|[1-9]\d*)(?:\.5)?$/.test(suffix)) continue;
+        const refunded = suffix === "" ? 0 : Number(suffix.slice(2));
+        if (Number.isFinite(refunded) && (!paidEntry || refunded > paidEntry.refunded)) {
+          paidEntry = { key: entry.idempotencyKey, refunded };
+        }
+      }
+      // Outside-credit users can be "paid" without any debit. For real paid
+      // attempts, reusing their exact key also validates duplicate payloads.
+      if (!paidEntry) continue;
+      chargeKey = paidEntry.key;
+    }
     const unitCount = await premiumPostUnitCount(intent, postId);
     const debit = await debitCreditsInTx(tx, {
       userId: intent.userId,
@@ -858,7 +892,7 @@ export async function recordScheduledPostsCreated(
       unitCount,
       refType: SCHEDULED_POST_REF_TYPE,
       refId: postId,
-      idempotencyKey: scheduledPostChargeKey(postId),
+      idempotencyKey: chargeKey,
       memo: `Premium (partner warmup + post), ${unitCount} platform(s) — ${intent.origin}`,
     });
 

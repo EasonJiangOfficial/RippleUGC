@@ -79,8 +79,10 @@
  * therefore SELF-HEALS instead of skipping a month.
  *
  * ═══ ⛳ THE GRANT-FIRST INVARIANT — WHY CRON ORDERING IS NOT LOAD-BEARING ═══
- * A creator is charged for period K only once their GRANT for period K exists
- * (`CreditCycleEvent` (account, K, GRANT)). Otherwise the sweep DEFERS: it
+ * A creator is charged for period K once its GRANT exists, or activation has
+ * already funded K under the canonical next-anniversary key. That upfront
+ * grant must be the account's current grant, committed during K before this
+ * tick. Charge identity stays K. Otherwise the sweep DEFERS: it
  * writes nothing and counts the user, and the next daily tick picks them up.
  *
  * Without this, the two crons would be coupled by their schedule: bill at 03:00
@@ -117,6 +119,7 @@ import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { billingCycleKey } from "@/lib/credits/billing-cycle";
+import { activationCycleKey } from "@/lib/credits/activation";
 import { debitCreditsInTx } from "@/lib/credits/debit";
 import {
   CREDIT_EFFECTIVE_PLAN_SELECT,
@@ -1592,9 +1595,9 @@ async function sweepOneUser(
   // ══════════════════════════════════════════════════════════════════════════
   const account = await prisma.creditAccount.findUnique({
     where: { userId: user.id },
-    select: { id: true },
+    select: { id: true, currentCycleKey: true },
   });
-  const granted = account
+  let granted = account
     ? await prisma.creditCycleEvent.findUnique({
         where: {
           creditAccountId_cycleKey_kind: {
@@ -1603,9 +1606,26 @@ async function sweepOneUser(
             kind: "GRANT",
           },
         },
-        select: { id: true },
+        select: { id: true, createdAt: true },
       })
     : null;
+  if (!granted && account) {
+    // Activation and the first grant sweep fund credits immediately but label
+    // them with the next anniversary key, preventing a second grant at that
+    // anniversary. Ask the activation writer's canonical resolver, not any
+    // later event. Only its committed, current account grant can fund the stub.
+    const activationKey = await activationCycleKey(prisma, user.id, user, now);
+    if (activationKey !== cycleKey && account.currentCycleKey === activationKey) {
+      const upfront = await prisma.creditCycleEvent.findUnique({
+        where: { creditAccountId_cycleKey_kind: { creditAccountId: account.id, cycleKey: activationKey, kind: "GRANT" } },
+        select: { id: true, createdAt: true },
+      });
+      if (upfront && upfront.createdAt.getTime() <= now.getTime() && billingCycleKey(user, upfront.createdAt) === cycleKey) {
+        granted = upfront;
+      }
+    }
+  }
+
   if (!granted) {
     summary.deferred += 1;
     return;
