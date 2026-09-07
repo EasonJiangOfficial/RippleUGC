@@ -779,11 +779,21 @@ export function CreatorSettingsSections() {
             >
               {profile?.plan ?? "FREE"}
             </Badge>
+            {/* ⚠️ PRO IS SPLIT OUT FROM MAX AND THAT IS THE POINT. PRO used to
+                share MAX's "You have full access to all features." — which is
+                false: /pricing crosses THREE features off the Creator Pro card
+                (research agent, AI video feedback, auto-feedback via Discord &
+                Slack) and Max carries higher limits besides. With the sidebar
+                now offering a PRO creator an upgrade, the old sentence also
+                contradicted it in the same viewport — the app telling them
+                they already have everything next to a button selling more. */}
             <span className="text-sm text-themed-muted">
               {profile?.plan === "ADMIN"
                 ? "Admin: unlimited access to all features."
-                : profile?.plan === "PRO" || profile?.plan === "MAX"
+                : profile?.plan === "MAX"
                 ? "You have full access to all features."
+                : profile?.plan === "PRO"
+                ? "Ripple Max adds the research agent, AI video feedback and higher limits."
                 : "Upgrade to PRO for unlimited features."}
             </span>
           </div>
