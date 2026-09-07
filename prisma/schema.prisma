@@ -11008,6 +11008,7 @@ model EditTask {
 /// Explicit operator-verified identity link. Names and usernames never authorize
 /// an account import. Disabled/revoked mappings are retained for reconciliation.
 model SwelloCreatorMapping {
+  lastSyncedAccountId Int?
   id String @id @default(cuid())
   remoteCreatorId Int @unique
   lastSyncedAt DateTime?
