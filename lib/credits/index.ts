@@ -152,7 +152,7 @@ export {
   type TrialCreditGrantResult,
 } from "./activation";
 
-// ─── THE TRIAL GRANT — 27.5 credits, once per account, at trial start ──────
+// ─── THE TRIAL GRANT — 30 credits, once per account, at trial start ──────
 // Owner, 2026-08-31: "trial is run out of time" / "but still issue credits".
 // The DERIVATION is here (pure, worker-safe); the APPLIER is `grantTrialCredits`
 // above. Read lib/credits/trial-grant.ts before touching the number.

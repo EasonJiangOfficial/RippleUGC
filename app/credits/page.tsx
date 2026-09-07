@@ -577,7 +577,7 @@ function CreditsPageInner() {
                 account NOTHING). This label then re-implied the very refill
                 that route was avoiding, and "Added on top of whatever is left"
                 said it a second time, so a creator budgeted a month on a
-                27.5-credit top-up that never arrives.
+                30-credit top-up that never arrives.
 
                 The trial signal is the packs route's `reason` — `"TRIAL"` is
                 exactly `trialFunded`, and it is the only trial fact this page

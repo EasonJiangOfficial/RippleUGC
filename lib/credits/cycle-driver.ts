@@ -313,7 +313,7 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
   // credits roll over and nothing sweeps them.
   //
   // ⚠️ "ISSUE THEM" MEANT ONE GRANT, NOT AN ALLOWANCE. A trial is funded ONCE,
-  // with `TRIAL_CREDIT_GRANT` (27.5), by `grantTrialCredits`
+  // with `TRIAL_CREDIT_GRANT` (30), by `grantTrialCredits`
   // (lib/credits/activation.ts) at the moment the trial starts. That grant
   // carries NO `cycleKey` and writes NO `CreditCycleEvent`, precisely so it can
   // never be mistaken for this period's allotment or consume a billing period.

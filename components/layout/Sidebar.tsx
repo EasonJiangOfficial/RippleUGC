@@ -1819,7 +1819,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           TWO FACTS, IN THE ORDER THEY MATTER:
             1. CREDITS — what the trial actually gives them to spend. Read from
                `trial.creditsRemaining`, which lib/plan.ts resolves from the
-               real CreditAccount. ⛔ Never a literal 27.5: that figure is
+               real CreditAccount. ⛔ Never a literal 30: that figure is
                DERIVED from the rate table and moves with a rate version.
             2. THE BAR — the days, which are the whole of what ends the trial.
 

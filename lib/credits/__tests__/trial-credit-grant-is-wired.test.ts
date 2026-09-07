@@ -32,7 +32,7 @@
  *
  * ⛔ ALL THREE OR NONE. Turning any ONE of them off alone is the bug the old
  * file guarded and this one still guards from the other side: a granted-but-
- * unspent balance freezes the sidebar bar at 27.5 forever, and a displayed-but-
+ * unspent balance freezes the sidebar bar at 30 forever, and a displayed-but-
  * unspent price puts a real-looking number on a button that debits nothing.
  */
 import { describe, it, expect } from "vitest";
@@ -77,11 +77,12 @@ function read(...parts: string[]): string {
 }
 
 describe("TRIAL_CREDIT_GRANT — derived, and WIRED", () => {
-  it("is still the derived 27.5 — the wiring changed, the arithmetic did not", () => {
-    // 5 x EDIT(4) + 15 x PREMIUM_POST(0.5). ⛔ Do not type this number into
+  it("is still the derived 30 — the wiring changed, the arithmetic did not", () => {
+    // 5 x EDIT(4) + 20 x PREMIUM_POST(0.5), per the owner on 2026-09-06: "5
+    // boosted posts across 4 platforms". ⛔ Do not type this number into
     // lib/credits/trial-grant.ts; it is computed from the rate table on
     // purpose, so it moves with a new table version by construction.
-    expect(TRIAL_CREDIT_GRANT).toBe(27.5);
+    expect(TRIAL_CREDIT_GRANT).toBe(30);
   });
 
   it("HAS a production consumer — the applier lives in lib/credits/activation.ts", () => {
@@ -144,7 +145,7 @@ describe("TRIAL_CREDIT_GRANT — derived, and WIRED", () => {
     const activation = read("lib", "credits", "activation.ts");
     // ⛔ The idempotency key is the credit ACCOUNT id and nothing else. A key
     // carrying a date, a trial window, or a cycle would let an operator mint
-    // 27.5 credits per toggle of the admin trial control.
+    // 30 credits per toggle of the admin trial control.
     expect(activation).toMatch(/idempotencyKey: `credit-trial-grant:\$\{account\.id\}`/);
     // ⛔ AND IT IS NOT A CYCLE GRANT. No cycleKey, no CreditCycleEvent — a
     // cycle grant would claim a billing period the trial has not paid for.
@@ -191,7 +192,7 @@ describe("the three legs are all on — grant, spend, display", () => {
     }
   });
 
-  it("⛔ the nightly cron still grants a trial NOTHING — 27.5 once, not 190 a month", () => {
+  it("⛔ the nightly cron still grants a trial NOTHING — 30 once, not 190 a month", () => {
     // The single most dangerous consequence of metering the trial: a trialing
     // creator resolves to MAX, so without this skip the cycle driver would hand
     // them MAX's full monthly allotment, every month, permanently — credits
