@@ -514,6 +514,7 @@ export default function CheckerFlip({
     <section
       ref={trackRef}
       aria-hidden="true"
+      data-landing-vh-section=""
       className="relative w-full"
       /* ⚠️ THE SECTION IS TRANSPARENT AND THE BLUE IS ON THE FRAME. The negative
          margin makes this box overlap the tail of the ribbon, and this element
