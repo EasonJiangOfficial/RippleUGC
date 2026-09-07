@@ -1569,7 +1569,8 @@ function poseAt(
       rx: 0,
       // Back to the camera at the sticker (180°), a half-turn to the front.
       ry: 180 + 180 * t,
-      rz: lerp(angle, 0, t),
+      // CSS rotates clockwise; the camera-facing XY model rotates counterclockwise.
+      rz: lerp(-angle, 0, t),
       t: WORD_STACK_VIDEO.inspo[0],
       screen: "video",
       interactive: false,

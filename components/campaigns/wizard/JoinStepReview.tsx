@@ -59,6 +59,8 @@ import { useBoostQuote } from "@/components/campaigns/use-boost-quote";
 
 export interface JoinStepReviewProps {
   readonly campaign: WizardCampaign;
+  /** Replica identity after join commits, including an ambiguous boost response. */
+  readonly committedCampaignId?: string;
   /** The replica's current personal notes (from the join-seed GET). */
   readonly initialNotes: string | null;
   /**
@@ -122,11 +124,12 @@ export function JoinStepReview({
   finishError,
   brandControlled,
   fulfilment,
+  committedCampaignId,
   boostError,
   onSkipBoost,
   onNotesChange,
 }: JoinStepReviewProps) {
-  const boost = useBoostQuote(fulfilment === "BOOSTED", undefined, boostError);
+  const boost = useBoostQuote(fulfilment === "BOOSTED", committedCampaignId, boostError);
   const hashtags = summarizeHashtags(campaign);
   const [notes, setNotes] = useState(initialNotes ?? "");
   const [error, setError] = useState<string | null>(null);

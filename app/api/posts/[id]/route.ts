@@ -2146,6 +2146,9 @@ async function patchHandler(
       handOffEditorChoice = handOffEditorUserId ?? null;
     }
     footageWorkflowPatch = { ...(footagePlan.patch as Record<string, unknown>) };
+    if (footageAction === "HAND_OFF" && handOffEditorChoice) {
+      footageWorkflowPatch.editedByUserId = handOffEditorChoice;
+    }
     // ─── THE REMAKE UNHOOK ────────────────────────────────────────────────
     // Leaving `editedVideoId` set publishes the video the creator just asked
     // to be remade. The phase flip to EDITING holds the row (reason 1 of

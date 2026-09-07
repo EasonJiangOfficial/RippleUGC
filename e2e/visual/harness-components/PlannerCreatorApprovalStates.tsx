@@ -52,6 +52,7 @@ const EXISTING_STATES = new Set([
   "existing-off",
   "existing-on",
   "held",
+  "held-editing",
   "draft-off",
   "draft-on",
 ]);
@@ -133,11 +134,14 @@ function heldPost(state: string) {
     script: null,
     hashtags: "#skincare #routine",
     status,
+    approvalReady: state !== "held-editing",
+    creativePhase: state === "held-editing" ? "EDITING" : "FEEDBACK",
+    editClaimDueAt: state === "held-editing" ? new Date(Date.now()+86400000).toISOString() : null,
     rejectionReason: null,
     scheduledAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
     createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
     warmupScheduled: false,
-    video: {
+    video: state === "held-editing" ? null : {
       id: "harness-video-1",
       filename: "serum-routine-final.mp4",
       sizeBytes: "104857600",
@@ -170,7 +174,7 @@ function heldPost(state: string) {
     totalViews: 0,
     revenue: null,
     logs: [],
-    reviewLink: {
+    reviewLink: state === "held-editing" ? null : {
       state: "ACTIVE" as const,
       url: "https://ripple.example.invalid/review/harness-token-abc123",
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),

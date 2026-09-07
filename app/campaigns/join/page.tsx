@@ -195,6 +195,7 @@ export default function JoinCampaignWizardPage() {
   // boosting" navigate to the campaign that already exists without re-running
   // the join commit. Null in the steady state.
   const committedCampaignDestRef = useRef<string | null>(null);
+  const [committedCampaignId, setCommittedCampaignId] = useState<string | undefined>();
   // Platforms the joiner has connected inline so far — the FALLBACK finish-time
   // auto-attach hint. Lowercase; a ref so a connect completion updates it
   // synchronously before the finish body is built.
@@ -606,6 +607,7 @@ export default function JoinCampaignWizardPage() {
           (body as { boundElsewhere?: unknown } | null)?.boundElsewhere,
         );
         committedCampaignDestRef.current = dest;
+        setCommittedCampaignId(outcome.campaignId);
 
         // ⛳ BOOST THE JOINED DEAL, IF THAT IS WHAT THEY PICKED.
         //
@@ -915,6 +917,7 @@ export default function JoinCampaignWizardPage() {
       {step === 7 && (
         <JoinStepReview
           campaign={campaign}
+          committedCampaignId={committedCampaignId}
           initialNotes={notesDraft ?? null}
           onSaveNotes={(notes) => saveCampaign({ notes })}
           onNotesChange={(value) => {

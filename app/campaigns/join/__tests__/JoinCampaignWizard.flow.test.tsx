@@ -1268,6 +1268,52 @@ describe("JoinCampaignWizard · a BOOSTED join books a call, it does not OAuth",
       ).toBe(true),
     );
   });
+
+  it("recovers a lost successful boost response at the trial cap using the committed replica quote", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
+    const originalFetch = globalThis.fetch;
+    let committed = false;
+    let boostPosts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/campaigns/replica-1/boost" && method === "POST") {
+        boostPosts++;
+        if (boostPosts === 1) { committed = true; throw new Error("response lost after commit"); }
+        expect(JSON.parse(String(init?.body))).toEqual({maxChargeCredits:0});
+        return new Response(JSON.stringify({ok:true,alreadyBoosted:true,chargedCredits:0}));
+      }
+      if (url === "/api/campaigns/replica-1/boost" && method === "GET") {
+        return new Response(JSON.stringify({available:true,eligible:true,boosted:committed,chargeCredits:0,recurringCredits:0,blockedReason:null}));
+      }
+      if (url === "/api/campaigns/boost-quote" && committed) {
+        return new Response(JSON.stringify({available:true,eligible:true,boosted:false,chargeCredits:0,blockedReason:"TRIAL_BOOST_CAP"}));
+      }
+      return originalFetch(input, init);
+    }));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await chooseFulfilment(user, "boosted");
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /pay structure/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByTestId("create-step-partner-call");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
+
+    await screen.findByText(/already boosted. No new charge/i);
+    const retry = screen.getByRole("button", {name:/finish setup: included/i});
+    expect(retry).toBeEnabled();
+    await user.click(retry);
+    await waitFor(() => expect(boostPosts).toBe(2));
+  });
 });
 
 describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", () => {

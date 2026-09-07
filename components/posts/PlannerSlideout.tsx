@@ -68,6 +68,7 @@ import {
   PostingPausedNote,
   usePostingPaused,
 } from "@/components/PostingPausedGate";
+import { PostEditorContact } from "@/components/editing/AssignedEditorContact";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { FINAL_VIDEO_AREA_TITLE } from "@/lib/editor/send-clips-copy";
 import { formatContextFor } from "@/lib/planner/format-context";
@@ -2956,6 +2957,7 @@ export function PlannerSlideout({
             repointing it would publish an unreviewed cut on schedule, which is
             the opposite of what the owner asked for. Acceptance is the press,
             and the press is what releases the hold. */}
+        <PostEditorContact postId={existingPost.id} />
         <EditorDeliveryCard
           postId={existingPost.id}
           editedVideo={existingPost.editedVideo}
@@ -4942,6 +4944,7 @@ export function PlannerSlideout({
               not renderExistingPost — so a row whose editor had already
               delivered showed the hand-off control and NO way to accept the
               cut. Same component, same copy, so the surfaces cannot drift. */}
+          {existingPost && <PostEditorContact postId={existingPost.id} />}
           {existingPost && (
             <EditorDeliveryCard
               postId={existingPost.id}

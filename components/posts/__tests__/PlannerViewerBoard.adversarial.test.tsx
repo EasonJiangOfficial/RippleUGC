@@ -322,7 +322,7 @@ describe("Req E — sending the finished video IS the Finish transition", () => 
     ]);
     const fetchMock = vi.fn((url: string) => {
       if (typeof url === "string" && url.startsWith("/api/editor/videos/")) {
-        return Promise.resolve({ ok: false, status: 409, json: async () => finished } as Response);
+        return Promise.resolve({ ok: false, status: 409, json: async () => ({ error: "Job changed" }) } as Response);
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => payloadObj } as Response);
     });
@@ -410,7 +410,7 @@ describe("action failures are visible, and do not delete the board", () => {
         return Promise.resolve({
           ok: false,
           status: 403,
-          json: async () => finished,
+          json: async () => ({ error: "Not your job" }),
         } as Response);
       }
       return Promise.resolve({
