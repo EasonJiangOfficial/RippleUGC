@@ -2,19 +2,21 @@ import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { SwelloClient } from "./client";
 import { swelloScheduleDispatchConfig } from "./config";
-import { canonicalSwelloRequest, claimSwelloOperation, recordSwelloAttempt, SwelloJournalRefusal } from "./operation-journal";
+import { canonicalSwelloRequest, recordSwelloAttempt } from "./operation-journal";
 import type { SwelloScheduleInput } from "./types";
+import { claimAuthorizedSwelloSchedule, SwelloAuthorizedClaimRefusal } from "./authorized-claim";
+import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
 
 export type SwelloDispatchResult =
-  | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" }
+  | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" | "NOT_AUTHORIZED" }
   | { status: "RECEIPT_PENDING" | "UNKNOWN" };
 
 const MIN_LEAD_MS = 2 * 60 * 60 * 1000;
 const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
 /** One committed intent, one bounded attempt. No sweep, routes or workers call
- * this yet. Upstream must atomically establish source authorization and credit
- * lineage before creating dispatchable intents; this is not that integration.
+ * this yet. The claim checks atomic source authorization and credit lineage
+ * under locks; unclaimed generic journal intents cannot dispatch.
  * No HTTP runs inside a database transaction. An uncertain attempt never sends
  * again automatically, refunds money, or changes publication/earnings state. */
 export async function dispatchSwelloSchedule(
@@ -47,9 +49,9 @@ export async function dispatchSwelloSchedule(
   if (!Number.isFinite(lead) || lead < MIN_LEAD_MS || lead > MAX_LEAD_MS) return { status: "SKIPPED", reason: "LEAD_TIME" };
   let claimed;
   try {
-    claimed = await claimSwelloOperation(first.id, input.userId, now, { version: first.version, requestHash: first.requestHash, action: "SCHEDULE" });
+    claimed = await claimAuthorizedSwelloSchedule(first.id, input.userId, clock, { version: first.version, requestHash: first.requestHash, action: "SCHEDULE" });
   } catch (error) {
-    if (error instanceof SwelloJournalRefusal && error.reason === "SCOPE_CHANGED") return { status: "SKIPPED", reason: "SCOPE_CHANGED" };
+    if (error instanceof SwelloAuthorizedClaimRefusal) return { status: "SKIPPED", reason: "NOT_AUTHORIZED" };
     throw error;
   }
   if (!claimed) return { status: "SKIPPED", reason: "NOT_CLAIMED" };
@@ -58,8 +60,10 @@ export async function dispatchSwelloSchedule(
   try {
     // A lock wait may consume the lead window. No network in that case, but
     // keep the claimed attempt uncertain instead of minting a fresh retry.
-    const remaining = scheduled - clock().getTime();
-    if (remaining >= MIN_LEAD_MS && remaining <= MAX_LEAD_MS &&
+    const sendAt = clock().getTime();
+    const remaining = scheduled - sendAt;
+    const authorization = parseSwelloScheduleAuthorization(claimed.authorizationSnapshot);
+    if (authorization && Date.parse(authorization.media.expiresAt) - sendAt > SWELLO_MEDIA_MIN_REMAINING_MS && remaining >= MIN_LEAD_MS && remaining <= MAX_LEAD_MS &&
         canonicalSwelloRequest(claimed.requestBody) === canonicalSwelloRequest(body) &&
         claimed.clientReference === first.clientReference && claimed.idempotencyKey === first.idempotencyKey) {
       const wire = { ...body, client_reference: claimed.clientReference } as unknown as SwelloScheduleInput;

@@ -4,13 +4,21 @@ const mocks=vi.hoisted(()=>({find:vi.fn(),claim:vi.fn(),record:vi.fn()}));
 vi.mock("@/lib/prisma",()=>({prisma:{swelloOperation:{findUnique:mocks.find}}}));
 vi.mock("../operation-journal",async original=>{
  const actual=await original<typeof import("../operation-journal")>();
- return {...actual,claimSwelloOperation:mocks.claim,recordSwelloAttempt:mocks.record};
+ return {...actual,recordSwelloAttempt:mocks.record};
+});
+vi.mock("../authorized-claim",async original=>{
+ const actual=await original<typeof import("../authorized-claim")>();
+ return {...actual,claimAuthorizedSwelloSchedule:mocks.claim};
 });
 import { dispatchSwelloSchedule } from "../dispatcher";
 import { canonicalSwelloRequest } from "../operation-journal";
+import { SwelloAuthorizedClaimRefusal } from "../authorized-claim";
 const now=new Date("2026-09-07T17:00:00Z");
 const body={accounts:[287],video_url:"https://media.example.invalid/final.mp4",caption:"  exact\ncaption  ",scheduled_for:"2026-09-08T17:00:00Z"};
-const make=(requestBody: Record<string,unknown> = body)=>({id:"operation",action:"SCHEDULE",version:0,requestBody,requestHash:createHash("sha256").update(canonicalSwelloRequest(requestBody)).digest("hex"),remoteAccountId:287,clientReference:"reference",idempotencyKey:"immutable-key",accountMapping:{platform:"INSTAGRAM"}});
+const hash=(value:unknown)=>createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
+const source={video:{id:"synthetic-video"}};
+const authorization=(requestBody:Record<string,unknown>)=>({kind:"ripple-swello-authorized-v1",groupId:"625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1",revision:1,source,sourceHash:hash(source),expectedOperationCount:1,operationIds:["operation"],operationHashes:{operation:hash(requestBody)},media:{issuedAt:now.toISOString(),expiresAt:new Date(+now+3_600_000).toISOString(),sourceHash:hash(source.video)},credit:{accountId:"credit",required:0.5,charged:0.5,refunded:0}});
+const make=(requestBody: Record<string,unknown> = body)=>({id:"operation",action:"SCHEDULE",version:0,requestBody,authorizationSnapshot:authorization(requestBody),requestHash:createHash("sha256").update(canonicalSwelloRequest(requestBody)).digest("hex"),remoteAccountId:287,clientReference:"reference",idempotencyKey:"immutable-key",accountMapping:{platform:"INSTAGRAM"}});
 const fetcher=vi.fn<typeof fetch>();
 const run=(clock=()=>now)=>dispatchSwelloSchedule({operationId:"operation",userId:"creator"},{fetch:fetcher,now:clock});
 const response=(over={})=>new Response(JSON.stringify({data:{object:"schedule",content_id:993,video:{url:body.video_url,bytes:100,source_url:null},posts:[{id:"remote",platform:"instagram",account:"fixture",account_id:287,status:"queued",scheduled_for:body.scheduled_for,requested_for:body.scheduled_for,jitter_minutes:0,post_date:"2026-09-08"}],warnings:[],...over}}),{status:200});
@@ -40,9 +48,14 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   expect(await run(clock)).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"UNKNOWN"}),expect.any(Date));
  });
  it("passes exact version/hash/action to locked claim",async()=>{
-  await run();expect(mocks.claim).toHaveBeenCalledWith("operation","creator",now,{version:0,requestHash:make().requestHash,action:"SCHEDULE"});
+  await run();expect(mocks.claim).toHaveBeenCalledWith("operation","creator",expect.any(Function),{version:0,requestHash:make().requestHash,action:"SCHEDULE"});
  });
  it("a lost CAS is a no-op",async()=>{mocks.claim.mockResolvedValue(null);expect(await run()).toEqual({status:"SKIPPED",reason:"NOT_CLAIMED"});expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).not.toHaveBeenCalled();});
+ it("locked authorization refusal makes no provider or receipt write",async()=>{mocks.claim.mockRejectedValue(new SwelloAuthorizedClaimRefusal("FUNDING_CHANGED"));expect(await run()).toEqual({status:"SKIPPED",reason:"NOT_AUTHORIZED"});expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).not.toHaveBeenCalled();});
+ it("media life consumed after lease never sends and remains UNKNOWN",async()=>{
+  const clock=vi.fn().mockReturnValueOnce(now).mockReturnValue(new Date(+now+3_600_000));
+  expect(await run(clock)).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"UNKNOWN"}),expect.any(Date));
+ });
  it("a matching response stores only stable receipt fields",async()=>{
   expect(await run()).toEqual({status:"RECEIPT_PENDING"});expect(mocks.record).toHaveBeenCalledWith({operationId:"operation",attemptToken:"lease-token",outcome:"RECEIPT_PENDING",remoteContentId:993,remotePostId:"remote"},now);
  });
