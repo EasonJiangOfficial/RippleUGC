@@ -951,6 +951,7 @@ export function BatchPlanPanel({
             notes={notes}
             onNotes={setNotes}
             editCostNote={editCostNote}
+            editCostLabel={editOffer.offered && editOffer.creditMetered && editOffer.editCount > 0 ? `${editOffer.totalCredits} ${editOffer.totalCredits === 1 ? "credit" : "credits"}` : !autoEdit ? "Free" : null}
             editBlockedDetail={editBlocked?.detail ?? null}
             onStart={start}
           />
@@ -999,6 +1000,7 @@ function PlanScreen({
   notes,
   onNotes,
   editCostNote,
+  editCostLabel,
   editBlockedDetail,
   onStart,
 }: {
@@ -1034,6 +1036,7 @@ function PlanScreen({
   readonly notes: string;
   readonly onNotes: (v: string) => void;
   readonly editCostNote: string | null;
+  readonly editCostLabel: string | null;
   readonly editBlockedDetail: string | null;
   readonly onStart: () => void;
 }) {
@@ -1248,6 +1251,7 @@ function PlanScreen({
             is incomplete. The server re-proves the batch quote and 402s. */}
         <Button
           onClick={onStart}
+          className="h-auto min-h-10 max-w-full whitespace-normal"
           disabled={
             items.length === 0 ||
             editBlockedDetail !== null
@@ -1255,7 +1259,7 @@ function PlanScreen({
           data-batch-run=""
         >
           <Layers className="mr-1.5 h-4 w-4" aria-hidden />
-          Plan {items.length} video{items.length === 1 ? "" : "s"}
+          Plan {items.length} video{items.length === 1 ? "" : "s"}{editCostLabel ? ` · ${editCostLabel}` : ""}
         </Button>
       </div>
     </div>

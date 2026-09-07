@@ -257,6 +257,7 @@ describe("what the press costs, said before the press", () => {
     // 3 x 7. A component holding today's real rate (4) would read "12 credits"
     // here and fail, which is the entire point of serving 7.
     expect(note.textContent).toContain("21 credits");
+    expect(screen.getByTestId("batch-send-submit")).toHaveTextContent("21 credits");
     expect(note.textContent).toContain("7 credits each");
     expect(note.textContent).toContain(RIPPLE_POOL_LABEL);
 
@@ -279,6 +280,7 @@ describe("what the press costs, said before the press", () => {
 
     const note = await screen.findByTestId("batch-send-cost");
     expect(note.textContent).toContain("14 credits");
+    expect(screen.getByTestId("batch-send-submit")).toHaveTextContent("14 credits");
     expect(note.textContent).not.toContain("21 credits");
   });
 

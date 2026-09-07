@@ -338,7 +338,7 @@ export function BatchSendToEditorPanel({
   // (components/credits/ActionCostNote.tsx makes the argument in full). A `4`
   // typed here would be a second price the rate table cannot move, and this
   // repo has shipped exactly that drift before.
-  const { balance } = useCreditBalance();
+  const { balance, loading: costLoading, failed: costFailed, reload: reloadCost } = useCreditBalance();
   /**
    * ⛳ ONLY VIDEOS WITH CLIPS ARE CHARGED, because only they are SENT. An empty
    * card comes back `handoffSkipped` and never reaches `createEditRequest`, so
@@ -348,6 +348,7 @@ export function BatchSendToEditorPanel({
   const metered = balance?.metered === true;
   const perEditCredits = balance?.metered ? balance.editCostCredits : 0;
   const totalCredits = perEditCredits * sendableCount;
+  const costUnavailable = toPool && (costLoading || costFailed || !balance);
   const balanceCredits = balance?.metered ? balance.balanceCredits : 0;
   const shortfallCredits = Math.max(0, totalCredits - balanceCredits);
   /**
@@ -400,7 +401,7 @@ export function BatchSendToEditorPanel({
 
   const run = useCallback(
     async (only?: readonly string[]) => {
-      if (running) return;
+      if (running || costUnavailable) return;
       setRunning(true);
       setProgress(null);
       try {
@@ -435,7 +436,7 @@ export function BatchSendToEditorPanel({
         setProgress(null);
       }
     },
-    [running, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef],
+    [running, costUnavailable, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef],
   );
 
   // ── Screen ③: what happened to each one ───────────────────────────────────
@@ -450,6 +451,8 @@ export function BatchSendToEditorPanel({
           labels={labels}
           destinationName={toPool ? RIPPLE_POOL_LABEL : access.editorName}
           handsOff
+          retryDisabled={costUnavailable}
+          retryCostLabel={toPool && metered ? `up to ${credits(perEditCredits * retryableHandoffRefs(outcomes).filter(ref => videos.some(v => v.id === ref && v.materialPaths.length > 0)).length)}` : toPool ? undefined : "Free"}
           retrying={running}
           onRetry={() => void run(retryableHandoffRefs(outcomes))}
           onDone={onCancel}
@@ -507,7 +510,8 @@ export function BatchSendToEditorPanel({
     !offer.blocked &&
     !nothingAssigned &&
     referenceReady &&
-    !poorForBatch;
+    !poorForBatch &&
+    !costUnavailable;
 
   return (
     <section className="mt-6" data-testid="batch-send-panel">
@@ -593,6 +597,7 @@ export function BatchSendToEditorPanel({
         <Button
           type="button"
           size="sm"
+          className="h-auto min-h-9 max-w-full whitespace-normal"
           disabled={!canSend}
           onClick={() => void run()}
           data-testid="batch-send-submit"
@@ -601,7 +606,7 @@ export function BatchSendToEditorPanel({
           {batchHandoffLabel(
             videoCount,
             toPool ? RIPPLE_POOL_LABEL : access.editorName,
-          )}
+          )}{toPool && metered && sendableCount > 0 ? ` · ${credits(totalCredits)}` : !toPool ? " · Free" : ""}
         </Button>
         <button
           type="button"
@@ -611,6 +616,7 @@ export function BatchSendToEditorPanel({
           Cancel
         </button>
       </div>
+      {costUnavailable && <p className="mt-2 text-caption text-themed-muted">{costFailed ? <>Could not load the editing cost. <button type="button" className="underline" onClick={() => void reloadCost()}>Retry cost</button></> : "Loading editing cost…"}</p>}
       {/* ⛔ WHAT THE PRESS COSTS, BEFORE THE PRESS, AND ONLY WHERE IT COSTS.
           Rendered for the POOL rail alone (the named rail is free), and only
           for a credit-metered account — a LITE/FREE creator must never be shown

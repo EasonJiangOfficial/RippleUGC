@@ -58,6 +58,7 @@ const CAMPAIGNS = [
   {
     id: "c1",
     name: "Glow",
+    fulfilment: "BOOSTED" as const,
     connectedAccounts: [
       { id: "acc-1", platform: "INSTAGRAM", username: "glow.skin", tokenExpiresAt: null },
     ],
@@ -94,6 +95,7 @@ beforeEach(() => {
 function renderPanel() {
   return render(
     <BatchPostPanel
+      creditBalance={{ metered: true, plan: "MAX", balanceCredits: 30, monthlyAllotmentCredits: 190, postCostCredits: 0.5, editCostCredits: 4, accountStatus: "ACTIVE", currentCycleKey: null, lowBalance: false }}
       campaigns={CAMPAIGNS}
       onBack={vi.fn()}
       onScheduled={vi.fn()}
@@ -112,7 +114,7 @@ async function stageAndRun(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /Continue/ }));
   await user.click(screen.getByRole("button", { name: /Schedule \d+ videos?/ }));
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: /Retry \d+ failure/ })).toBeTruthy(),
+    expect(screen.getByRole("button", { name: /Retry \d+ failure/ })).toHaveTextContent("up to 0.5 credits"),
   );
 }
 

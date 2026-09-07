@@ -62,6 +62,8 @@ import {
 } from "@/components/posts/composer/BatchSourceScreen";
 import { BatchResultsScreen } from "@/components/posts/composer/BatchResultsScreen";
 import { PlatformsStep } from "@/components/posts/composer/ComposerPlatformsStep";
+import { batchPostingCredits } from "@/lib/planner/batch-credit-quote";
+import { credits, useCreditBalance, type CreditBalanceView } from "@/components/credits/use-credit-balance";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
@@ -115,6 +117,7 @@ export interface BatchPostPanelProps {
    * FULL composer campaigns, not `{id,name}` — this panel picks accounts, so it
    * needs each campaign's roster and each account's token expiry.
    */
+  readonly creditBalance?: CreditBalanceView | null;
   readonly campaigns: ReadonlyArray<ComposerCampaign>;
   /** Leave the batch flow, back to the one-or-many question. */
   readonly onBack: () => void;
@@ -172,10 +175,12 @@ export function BatchPostPanel({
   onConnectAccounts,
   onOpenDriveAutoPost,
   allowance: providedAllowance,
+  creditBalance: providedCreditBalance,
   runDeps,
   reviewLinkSleep,
 }: BatchPostPanelProps) {
   const toast = useToast();
+  const creditState = useCreditBalance(providedCreditBalance);
 
   const [screen, setScreen] = useState<Screen>("source");
   const [source, setSource] = useState<BatchSource>("upload");
@@ -343,6 +348,24 @@ export function BatchPostPanel({
     () => (items.length > 0 ? items.map((i) => dealFor(i.ref)) : [campaignId]),
     [items, dealFor, campaignId],
   );
+  const postingQuote = (only?: readonly string[]) => batchPostingCredits({
+    rows: items.map(item => ({ ref: item.ref, campaignId: dealFor(item.ref) })),
+    campaigns, platformCount: new Set(accountIds).size,
+    unitCredits: creditState.balance?.metered ? creditState.balance.postCostCredits : null,
+    only,
+  });
+  const cost = postingQuote();
+  const adminFree = creditState.balance?.plan === "ADMIN";
+  const costUnavailable = cost.boostedRows > 0 && !adminFree &&
+    (creditState.failed || creditState.loading || cost.credits === null);
+  const costError = cost.boostedRows > 0 && creditState.balance && !creditState.balance.metered && !adminFree
+    ? "Boosted posting is not included in your current plan."
+    : creditState.failed ? "Could not load the posting cost. Retry before scheduling."
+    : "Loading posting cost…";
+  const costLabel = cost.boostedRows === 0 || adminFree ? "Free" : costUnavailable ? "Cost unavailable" : credits(cost.credits!);
+  const retryQuote = postingQuote(retryableRefs(outcomes));
+  const retryCostUnavailable = retryQuote.boostedRows > 0 && costUnavailable;
+  const retryCostLabel = retryQuote.boostedRows === 0 || adminFree ? "Free" : retryCostUnavailable ? "Cost unavailable" : `up to ${credits(retryQuote.credits!)}`;
   const anyBrandApprovalManaged = dealsInPlay.some(isBrandOwned);
   const allBrandApprovalManaged = dealsInPlay.every(isBrandOwned);
   /**
@@ -747,6 +770,7 @@ export function BatchPostPanel({
    * is never entered, so no upload starts and no `POST /api/posts` is sent.
    */
   const start = useCallback(() => {
+    if (costUnavailable) { toast.error(costError); return; }
     if (accountIds.length === 0) {
       toast.error("Pick at least one account.");
       return;
@@ -789,6 +813,8 @@ export function BatchPostPanel({
     );
   }, [
     accountIds,
+    costUnavailable,
+    costError,
     dealByRef,
     execute,
     hashtagsFor,
@@ -802,6 +828,7 @@ export function BatchPostPanel({
   const summary = useMemo(() => summarizeBatch(outcomes), [outcomes]);
 
   const retry = useCallback(() => {
+    if (retryCostUnavailable) { toast.error(costError); return; }
     const failedRefs = new Set(retryableRefs(outcomes));
     // ⚠️ THE RESOLVED `videoId` IS CARRIED FORWARD. An item whose POST failed is
     // already a `Video` row; re-uploading would waste the transfer and orphan
@@ -833,7 +860,7 @@ export function BatchPostPanel({
           : {}),
       }));
     void execute(again);
-  }, [dealByRef, execute, hashtagsFor, items, outcomes, startAt, times]);
+  }, [retryCostUnavailable, costError, toast, dealByRef, execute, hashtagsFor, items, outcomes, startAt, times]);
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
@@ -1119,7 +1146,10 @@ export function BatchPostPanel({
               ))}
             </ul>
 
-            <div className="flex items-center justify-end gap-3">
+            <div className="text-caption text-themed-muted" data-testid="batch-post-cost">
+              {costUnavailable ? <>{costError}{creditState.failed && <button type="button" className="ml-2 underline" onClick={() => void creditState.reload()}>Retry cost</button>}</> : cost.boostedRows > 0 && !adminFree ? <>{credits(cost.credits!)} total for {cost.boostedRows} boosted video{cost.boostedRows === 1 ? "" : "s"} across {new Set(accountIds).size} selected platform{accountIds.length === 1 ? "" : "s"} ({credits(creditState.balance!.metered ? creditState.balance!.postCostCredits : 0)} per platform per video). Charged as each video is scheduled or approved.{cost.normalRows > 0 ? ` ${cost.normalRows} normal videos post free without auto-warmup.` : ""}</> : adminFree ? <>No posting charge on your admin account.</> : <>Normal posting is free. Auto-warmup is not included.</>}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-3">
               {/* The reason is rendered inline rather than fired as a toast on
                   press, the same discipline the composer's Continue uses. The
                   invariant is still re-checked in `start`: a disabled attribute
@@ -1133,16 +1163,18 @@ export function BatchPostPanel({
               )}
               <Button
                 onClick={start}
+                className="h-auto min-h-10 max-w-full whitespace-normal"
                 disabled={
                   items.length === 0 ||
                   accountIds.length === 0 ||
                   settingsGap !== null ||
+                  costUnavailable ||
                   running
                 }
                 data-batch-post-run=""
               >
                 <Send className="mr-1.5 h-4 w-4" aria-hidden />
-                Schedule {items.length} video{items.length === 1 ? "" : "s"}
+                Schedule {items.length} video{items.length === 1 ? "" : "s"} · {costLabel}
               </Button>
             </div>
           </div>
@@ -1159,6 +1191,8 @@ export function BatchPostPanel({
             summaryLine={batchPostSummaryLine(summary)}
             retryable={summary.retryable}
             onRetry={retry}
+            retryCostLabel={retryCostLabel}
+            retryDisabled={retryCostUnavailable}
             onStop={stop}
             onDone={onBack}
             // Undefined when no hold is in play — no link block, no fetch.
