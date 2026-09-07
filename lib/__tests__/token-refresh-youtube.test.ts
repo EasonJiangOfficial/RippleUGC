@@ -101,6 +101,7 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     providerPlatformSlug: null,
     boostedScanCompletedAt: null,
     boostedFacebookSyncState: null,
+    boostedFeedSyncState: null,
     ...overrides,
   };
 }

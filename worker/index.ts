@@ -295,6 +295,8 @@ import { runCapacityCheck } from "@/lib/capacity/run";
 import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
 import { runPartnerAnalyticsRefresh } from "./partner-analytics-refresh";
 import { runBoostedYouTubeRefresh } from "./boosted-youtube-refresh";
+import { runBoostedInstagramRefresh } from "./boosted-instagram-refresh";
+import { runBoostedTikTokRefresh } from "./boosted-tiktok-refresh";
 import { runBoostedFacebookRefresh } from "./boosted-facebook-refresh";
 import {
   runStripeConnectFundJob,
@@ -4467,23 +4469,30 @@ if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
   });
 });
 
-// ─── Boosted YOUTUBE view counts (public Data API, no token needed) ─────────
-// The one boosted platform we can serve without the partner API: a channel's
-// uploads and their statistics are public, so the admin-set handle is enough.
-// Offset 30 min from the partner job purely to spread the enrich hour.
-//
-// TWO MODES: a handle's FIRST scan walks the whole uploads history and
-// attributes everything; every scan after it is bounded by the deal's
-// view-freeze window (Campaign.viewFreezeDays → SiteSettings → 14), so a
-// 999-video channel costs the same 4 units as a 20-video one. An old video
-// IS attributed, once, and stamped frozen — DealViewWindowBanner is what
-// discloses that its payout numbers can be off. See the module docblock.
-// Coexists with the partner rail: both write through buildPartnerMetricsUpdate
-// under a keep-higher guard and both apply the SAME resolved window, so
-// running both is order-independent.
-if (roles.has("enrich")) cron.schedule("30 */6 * * *", () => {
+// ─── Boosted YouTube public history and metrics ──────────────────────────
+// Checkpoints resume bounded uploads pages every 15 minutes; a completed
+// history scan refreshes the campaign's resolved view-freeze window every six
+// hours. Old videos remain attributed and frozen. The shared writer locks the
+// account/campaign and post rows before updating metrics and the checkpoint.
+// Keep the 55-minute lock lease: the pass has up to 60 bounded HTTP calls,
+// thumbnail work and database writes, so a 14-minute lease could expire while
+// the pass still runs. The lock releases on completion; TTL is crash recovery,
+// not the cadence. Checkpoint CAS also rejects overlapping stale writes.
+if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
   void safeWithCronLock("boosted-youtube-refresh", 55 * 60 * 1000, async () => {
     await runBoostedYouTubeRefresh();
+  });
+});
+
+// Instagram and TikTok use the same bounded pass and 55-minute crash lease.
+if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
+  void safeWithCronLock("boosted-instagram-refresh", 55 * 60 * 1000, async () => {
+    console.log("[boosted-instagram]", await runBoostedInstagramRefresh());
+  });
+});
+if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
+  void safeWithCronLock("boosted-tiktok-refresh", 55 * 60 * 1000, async () => {
+    console.log("[boosted-tiktok]", await runBoostedTikTokRefresh());
   });
 });
 

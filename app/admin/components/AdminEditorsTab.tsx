@@ -1141,6 +1141,7 @@ interface WithdrawalRow {
    */
   statusLabel: string;
   /** MASKED. The real address only ever went to the owner's notification email. */
+  payoutMethod?: "PAYPAL" | "WISE";
   paypalEmailMasked: string;
   requestedAt: string;
   settledAt: string | null;
@@ -1159,6 +1160,7 @@ interface WithdrawalRow {
  * then marked paid and never actually paid.
  */
 function EditorWithdrawalsSection() {
+  const [liabilities, setLiabilities] = useState<import("@/lib/editor/liabilities").EditorLiabilities | null>(null);
   const [requests, setRequests] = useState<WithdrawalRow[] | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -1174,6 +1176,7 @@ function EditorWithdrawalsSection() {
         // than crashing the whole tab — the same defensiveness the earnings
         // section applies to `trialSubsidy`.
         setRequests((data.requests as WithdrawalRow[] | undefined) ?? []);
+        setLiabilities(data.liabilities ?? null);
       }
     } catch {
       // leave whatever was there (or the loading state) in place
@@ -1238,9 +1241,9 @@ function EditorWithdrawalsSection() {
       <p className="text-sm text-themed-muted -mt-2">
         Editors ask to be paid once they have earned at least 10 credits
         ($10.00). <strong>Ripple sends nothing automatically.</strong> Pay the
-        PayPal address from the notification email by hand, then mark the request
+        Wise or PayPal address from the notification email by hand, then mark the request
         paid here: that records YOUR payment and stops the amount counting
-        against their balance. It does not contact PayPal. Cancelling releases
+        against their balance. It does not send money. Cancelling releases
         the amount so the editor can request it again.
       </p>
 
@@ -1257,6 +1260,15 @@ function EditorWithdrawalsSection() {
         </div>
       )}
 
+      {liabilities && <div className="space-y-3" data-testid="editor-liabilities">
+        <h3 className="font-semibold text-themed">Editor balances</h3>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {([["Total owed", liabilities.totals.outstandingCents], ["Pending requests", liabilities.totals.reservedCents], ["Not requested", liabilities.totals.availableCents], ["Paid", liabilities.totals.paidCents]] as const).map(([label,cents]) => <div key={label} className="rounded-lg border border-themed p-3"><p className="text-xs text-themed-muted">{label}</p><p className="text-xl font-semibold text-themed">${(cents / 100).toFixed(2)}</p></div>)}
+        </div>
+        <p className="text-xs text-themed-muted">All recorded earnings, less payments already settled. Pending requests are included in total owed. Activity limits below do not limit these balances.</p>
+        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-themed-muted"><th className="py-2 pr-4">Editor</th><th className="py-2 pr-4">Owed</th><th className="py-2 pr-4">Pending</th><th className="py-2 pr-4">Not requested</th><th className="py-2">Paid</th></tr></thead><tbody>{liabilities.editors.map(editor => <tr key={editor.editorUserId} className="border-t border-themed"><td className="py-2 pr-4"><span className="block">{editor.name || editor.email}</span>{editor.name && <span className="text-xs text-themed-muted">{editor.email}</span>}</td>{[editor.outstandingCents,editor.reservedCents,editor.availableCents,editor.paidCents].map((cents,index)=><td key={index} className="py-2 pr-4 tabular-nums">${(cents/100).toFixed(2)}</td>)}</tr>)}</tbody></table></div>
+      </div>}
+
       {requests === null ? (
         <div className="flex justify-center py-10">
           <RippleLoader variant="inline" label="Loading withdrawal requests" size={20} />
@@ -1272,7 +1284,7 @@ function EditorWithdrawalsSection() {
               <tr className="border-b border-themed text-left text-micro font-medium uppercase text-themed-dim">
                 <th className="py-2 pr-4">Editor</th>
                 <th className="py-2 pr-4">Amount</th>
-                <th className="py-2 pr-4">PayPal</th>
+                <th className="py-2 pr-4">Payout destination</th>
                 <th className="py-2 pr-4">Status</th>
                 <th className="py-2 pr-4 text-right">Actions</th>
               </tr>
@@ -1301,7 +1313,7 @@ function EditorWithdrawalsSection() {
                       <td className="py-2.5 pr-4 text-xs text-themed-dim">
                         {/* MASKED. The full address is in the notification
                             email, which is the surface the owner pays from. */}
-                        {row.paypalEmailMasked}
+                        {row.payoutMethod === "WISE" ? "Wise" : "PayPal"} · <span>{row.paypalEmailMasked}</span>
                       </td>
                       <td className="py-2.5 pr-4">
                         <span
@@ -1375,7 +1387,7 @@ function EditorWithdrawalsSection() {
                             htmlFor={`withdrawal-note-${row.id}`}
                             className="mb-1 block text-xs font-medium text-themed-muted"
                           >
-                            Your note: a PayPal transaction id, a date, anything.
+                            Your note: a payment transaction id, a date, anything.
                             It is a record of what YOU did, not provider evidence.
                           </label>
                           <input
@@ -1384,7 +1396,7 @@ function EditorWithdrawalsSection() {
                             value={note}
                             onChange={(e) => setNote(e.target.value)}
                             maxLength={500}
-                            placeholder="PayPal 8XY123..."
+                            placeholder="Payment reference"
                             className="h-9 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
                           />
                         </td>

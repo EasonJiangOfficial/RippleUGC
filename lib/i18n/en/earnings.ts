@@ -30,7 +30,7 @@
  * default locale and renders exactly these English strings. The org leader
  * stays English for free; nothing in that component branches on surface.
  *
- * ⛔ NEVER TRANSLATE, and so never a key here: Ripple, PayPal, Stripe, Discord,
+ * ⛔ NEVER TRANSLATE, and so never a key here: Ripple, Wise / PayPal, Stripe, Discord,
  * the IRS, W-9, W-8BEN and W-8BEN-E, currency codes, money amounts, file-format
  * names, every `data-testid` value, and every string the SERVER sends already
  * written (`discord.message`, `discord.actionLabel`, `statusLabel`,
@@ -71,7 +71,7 @@ export const earnings = {
   // ⛔ NEVER "your money is on its way". Requesting emails the owner; a person
   // pays by hand, whenever they get to it.
   "withdraw.notInstant":
-    "Requesting does not send money. Someone pays your PayPal by hand and marks it done.",
+    "Requesting does not send money. Someone pays your Wise / PayPal by hand and marks it done.",
   "withdraw.banner.requested":
     "Requested ${amount}. Ripple has been asked to pay you. You will be paid to {masked} by hand, so it is not instant.",
   "withdraw.error.requestFailed": "Could not send that request",
@@ -104,7 +104,8 @@ export const earnings = {
   // ═══ WHERE THE MONEY GOES (EditorPayoutDestinationCard) ══════════════════
   "payout.title": "Where you get paid",
   "payout.change": "Change",
-  "payout.email.label": "Your PayPal email",
+  "payout.method.label": "Payment method",
+  "payout.email.label": "Your {method} email",
   "payout.save": "Save",
   "payout.saving": "Saving",
   "payout.cancel": "Cancel",
@@ -134,7 +135,7 @@ export const earnings = {
   "tax.why":
     "One signed form must be on file before your first payment, not after. Outside the US that form is a W-8BEN: it certifies you are not a US person, is never sent to the IRS, and Ripple simply keeps it.",
   "tax.needDestination":
-    "Add your PayPal email first: the tax question is part of setting up where you get paid.",
+    "Add your Wise / PayPal email first: the tax question is part of setting up where you get paid.",
   "tax.usPerson.question": "Are you a US person?",
   "tax.usPerson.hint": "(US citizen, US resident, or US company)",
   "tax.usPerson.yes": "US person",
