@@ -13,6 +13,27 @@ Two things are true at once and must not be confused:
 
 ---
 
+## §0. OWNER DECISION — LAUNCH NOW, FIX AFTER
+
+Owner, 2026-09-07, verbatim:
+
+> *"For V2 I just want it launched. You can fix these problems after it's launched."*
+> *"As long as they're in the handoff file, I'll give it to another agent to fix it."*
+> *"Pause all the other stuff and put it in the handoff."*
+
+I raised the eight blockers in §D. **The owner has read them and decided to
+launch anyway.** That is their call to make and it is not to be re-litigated —
+this section exists so the next agent does not "helpfully" reopen it.
+
+**Every open defect is written down in §G and §H with its file, line and fix
+shape, which is the condition the owner attached.** Hand those to the next
+agent as-is.
+
+All five agent lanes were **paused mid-flight**, not finished. Their exact state
+is §F. Nothing was lost; nothing was committed half-done.
+
+---
+
 # PART 1 — PRODUCTION
 
 ## §A. UPLOADS WERE BROKEN — ROOT CAUSE FOUND, FIXED, LIVE
@@ -87,7 +108,7 @@ an empty grep is not proof of absence — and diff against `railway variables`.
 
 ---
 
-## §B. A PRO CREATOR HAS NO WAY TO PAY FOR MAX — PR #1611 OPEN
+## §B. A PRO CREATOR HAD NO WAY TO PAY FOR MAX — FIXED, MERGED
 
 **Reported (owner, verbatim):** *"paying to upgrade optino not showing is a bug
 on production, hes not seeing a place to do it, I think he's on a pro plan"*.
@@ -146,10 +167,13 @@ Forward-merged `origin/main` (head `59568614d`, 0 behind).
 `tsc --noEmit` @10240 → **exit 0**.
 `npx vitest run` → **Test Files 2406 passed | 6 skipped**, **Tests 31114 passed
 | 31 skipped**, no `Errors` line, **exit 0**.
-Pushed; **PR #1611** open against `main`; Vercel check being watched.
+Pushed as **PR #1611**; every check passed (Vercel `pass`, CodeRabbit `pass`,
+mergeable/CLEAN); **squash-merged into `main` at 2026-09-07T02:26:35Z**.
+`main` is now `5280b18a0` and Vercel is building it for production.
 
-Remaining: Vercel green → `gh pr merge 1611 --squash --delete-branch` → confirm
-on production.
+Remaining: confirm on production once that deploy is Ready — sign in as a PRO
+creator and look for "Current plan · PRO" with an "Upgrade" link in the
+sidebar.
 ⚠️ **Never `gh pr merge --auto`** here — no repo-level auto-merge, so it merges
 immediately instead of queueing. That is how #749 landed red.
 
@@ -158,18 +182,24 @@ immediately instead of queueing. That is how #749 landed red.
 ## §C. THE PRODUCTION PATH — IN ORDER
 
 1. **§A:** owner uploads one video on www.rippleugc.com to confirm. *(1 min)*
-2. **§B:** merge PR #1611 once Vercel is green. *(~10 min)*
-3. Then, and only then, the V2 merge.
+2. **§B:** ✅ merged. Confirm the sidebar shows "Upgrade" for a PRO account once
+   the `main` deploy is Ready.
+3. **V2 launch** — the owner's decision, §0.
 
-**§A and §B are independent of V2 and must not wait for it.**
+**§A and §B were independent of V2 and did not wait for it. Both are done bar
+the owner's own eyeball check.**
 
 ---
 
 # PART 2 — V2
 
-## §D. IS V2 READY TO LAUNCH? — NO, AND HERE IS EXACTLY WHY
+## §D. IS V2 READY TO LAUNCH? — NO. THE OWNER IS LAUNCHING ANYWAY (§0)
 
-The unit gate is green and real. That is not the same as ready.
+The unit gate is green and real. That is not the same as ready. This section is
+the risk register the owner accepted, not an argument against shipping.
+
+⚠️ **Two of the eight below were CLOSED by the QA lane before it was paused** —
+blockers 2 and 6. Their rows are struck through and the measurement is in §F.
 
 **What is genuinely done:** 42,954 tests passing with tsc clean; proration
 correct; 57 migrations proven safe; every owner ruling from 2026-09-06 shipped.
@@ -179,11 +209,11 @@ correct; 57 migrations proven safe; every owner ruling from 2026-09-06 shipped.
 | # | Blocker | Why it blocks |
 |---|---|---|
 | 1 | **No flow verified end to end** | The green gate proves no regressions. It does **not** prove a creator can sign up, connect an account, schedule a post and see it publish. |
-| 2 | **Playwright has been dead since 2FA landed** | `3 failed · 160 did not run`. Never green on 17 Aug — it simply last RAN then. A later run measured 80 passed / 19 failed / 64 skipped. |
+| 2 | ~~**Playwright dead since 2FA landed**~~ **CLOSED** | Unblocked by the stub mailbox, 2FA left ON. `3 passed (33.1s)`, exit 0. Commit `68cf41c62`. |
 | 3 | **Editor side has ZERO e2e coverage** | No editor-journey spec exists. The editor rail had two blockers overnight and nothing would have caught them. |
 | 4 | **`cpb-01` — boosted charges defer forever** | We never bill for boosted campaigns. Direct revenue loss on day one. |
 | 5 | **`cpb-04` — double-charge risk** | Any at-least-once webhook redelivery can double-charge on every money path. |
-| 6 | **`__tests__/qa/**` excluded from the gate, not re-measured** | Was 30 red; 12 lanes have landed since; **nobody has re-run it**. |
+| 6 | ~~**`__tests__/qa/**` never re-measured**~~ **CLOSED** | Re-measured: `9 failed | 273 passed` → `4 failed | 278 passed (282)`. The 4 left are exactly cpb-01 (x3) and cpb-04 (x1). Commit `b5a9b4d80`. |
 | 7 | **27 dark tests** | 12 admin (a `TEST_ADMIN_*` naming mismatch), 13 planner-row, 2 hollow specs. Worse than missing tests — the green number is trusted. |
 | 8 | **Nothing watches the watcher** | If Scheduler-Poster dies, publishing, payouts, escrow, digests **and the staleness alarm** stop together. Nothing pages. |
 
@@ -224,31 +254,67 @@ always 0 — and every OOM had been passing as a clean typecheck. Fixed there.
 
 ---
 
-## §F. AGENT LANES — ONE RUNNING, FOUR STOPPED AND SALVAGED
+## §F. AGENT LANES — ALL FIVE PAUSED, STATE RECORDED
 
-### ⛔ The mistake that cost this round
+Owner: *"Pause all the other stuff and put it in the handoff."* Done. Nothing
+was committed half-done. Each lane below can be resumed by a fresh agent from
+the artefacts named.
 
-Five lanes were dispatched. Four were told *"you have your own git worktree"* but
-were **not given one** — the isolation flag was never passed, so all four
-inherited the same checkout and created branches in it, switching the branch out
-from under each other:
+### The QA lane — REAL RESULTS, TWO BLOCKERS CLOSED
 
-```
-19:07:41  v2/catchup     → fix/cpb-01-boosted-charge-gate
-19:08:03  fix/cpb-01-…   → fix/cpb-04-double-charge
-19:08:17  fix/cpb-04-…   → fix/draft-tz-and-2fa-header
-19:08:59  fix/draft-tz-… → fix/dark-test-coverage
-```
+Its finished work is **already merged into `v2/catchup`** (commits `b5a9b4d80`,
+`68cf41c62` — test/infra only, no product code).
 
-All four lanes' edits ended up mixed in one working tree. **Disjoint file
-ownership is not enough — agents collide through the shared git index.** One real
-worktree each, or serialise. Nothing was committed wrong; all four were stopped
-before any commit.
+**TASK 1 — the QA suite was re-measured for the first time in a day.**
+`Tests 9 failed | 273 passed (282)` → **`4 failed | 278 passed (282)`**.
+The 4 remaining are **exactly cpb-01 (x3) and cpb-04 (x1)** — the two money
+defects other lanes own. Crucially: **none of the 5 it fixed was a product
+defect.** All five were shared-database interference between parallel test
+files; `fileParallelism: false` alone took 9 → 6, measured back to back on the
+same tree. So the "30 red" figure that haunted this file was mostly harness
+noise, not broken product.
 
-### Salvaged work — patches on disk
+**TASK 2 — Playwright unblocked the RIGHT way.** It chose route (b), the stub
+mailbox, **not** the `TWO_FACTOR_ENABLED=false` kill switch, so **2FA is still
+exercised**. `3 passed (33.1s)`, exit 0. `scripts/qa/stubs/server.mjs` now
+serves `GET /qa/emails` with untruncated bodies and `e2e/helpers.ts` parses the
+code from the body — deliberately not from `/qa/recorded` (800-char cut) and not
+from the `Idempotency-Key` header that §G removes.
 
-Edits were file-disjoint per lane, captured against `c8aa387b4`. **Partial and
-unverified — review, do not trust:**
+**TASK 3 — the full Playwright suite was at 113/163 when paused. Result NOT
+SEEN.** Do not quote a pass/fail number for it; re-run it.
+
+**TASK 4 — the editor journey was MAPPED but the spec was NOT written.** There
+is confirmed **zero** editor e2e coverage today. The map, which is the expensive
+half of that work:
+- The path is **`/editor/marketplace`**, *not* `/editor/jobs` (a different
+  subsystem). Flow: `editor-claim-button` → `POST /api/editor/requests/{id}/claim`,
+  then `editor-open-deliver` → presign / PUT / `deliver`.
+- ⚠️ **An `EditorProfile` is not a seat.** `sessionIsEditor`
+  (`lib/editor/session.ts:53`) reads `teamMemberships` off the JWT, so the editor
+  needs a `BrandTeamMember` row with an editor role created **before login**, or
+  the storage state carries no editor claim. **The QA seed creates no such row
+  for any `qa-user-editor-*`.**
+- ⚠️ `app/editor/layout.tsx:447` bounces a confirmed-incomplete roadmap to
+  `/editor/onboarding`, and `/editor/marketplace` is **not** exempt — the fixture
+  must satisfy it.
+Both gotchas would have made a naive spec silently wrong.
+
+### The four fix lanes — paused, each in its own worktree
+
+Second dispatch, this time with real isolation (see the mistake below). Each has
+its own worktree and had only just started; none reached a commit.
+
+| Lane | Worktree | Resume from |
+|---|---|---|
+| cpb-01 | `.claude/worktrees/agent-a0bd2e0a8a2109bf9` | salvage patch + §G |
+| cpb-04 | `.claude/worktrees/agent-a2f26be1f6de28855` | salvage patch + §G |
+| draft-tz + 2FA | `.claude/worktrees/agent-abc2a366373415c11` | salvage patch + §G |
+| dark coverage | `.claude/worktrees/agent-a84ff187180f5fc49` | fresh discovery |
+
+### Salvage patches from the FIRST dispatch — review, do not trust
+
+Partial, unverified, uncommitted diffs against `c8aa387b4`:
 
 | Lane | Patch | Size |
 |---|---|---|
@@ -256,31 +322,43 @@ unverified — review, do not trust:**
 | cpb-04 | `<scratchpad>/salvage/cpb-04.patch` | 341 lines, 2 files |
 | draft-tz + 2FA | `<scratchpad>/salvage/draft-tz-2fa.patch` | 549 lines, 5 files |
 
-Scratchpad: `/private/tmp/claude-501/-Users-easonjiangabc-Documents-Local-Dev-Projects-RippleUGC/2e8ca56d-c95c-442c-9a7d-89dfa1eb645c/scratchpad`
+`<scratchpad>` = `/private/tmp/claude-501/-Users-easonjiangabc-Documents-Local-Dev-Projects-RippleUGC/2e8ca56d-c95c-442c-9a7d-89dfa1eb645c/scratchpad`
 
-Signals worth keeping from the stopped lanes:
-- **cpb-04:** *"Now a clean isolated worktree on that commit for honest proof."*
-  It had spotted the collision itself.
-- **draft-tz + 2FA:** *"My new test and the 2FA guards pass. One fake needs the
-  new model."* It wrote `app/api/posts/draft/__tests__/default-slot-timezone.test.ts`.
-- **dark coverage:** *"Discovery has produced a hard conflict."* No files edited
-  — nothing to salvage, and **its finding is unrecorded**. Re-run discovery.
+The draft-tz lane is the furthest along — it reported *"My new test and the 2FA
+guards pass. One fake needs the new model."* and had written
+`app/api/posts/draft/__tests__/default-slot-timezone.test.ts`. Treat that claim
+as its word, not a measurement.
+The dark-coverage lane reported *"Discovery has produced a hard conflict"* and
+then edited nothing, so **what that conflict was is unrecorded.** Redo discovery.
 
-### Still running
+### ⛔ THE DISPATCH MISTAKE — DO NOT REPEAT IT
 
-**The QA lane** (own worktree, `.claude/worktrees/v2-qa`, unaffected). Jobs in
-order: re-measure `__tests__/qa/**`; unblock Playwright; fix the 19 failures;
-write the editor-journey spec. Result **not seen** at time of writing.
+The first dispatch told four lanes *"you have your own git worktree"* but never
+passed the isolation flag, so all four inherited the same checkout and created
+branches in it, switching the branch out from under each other:
 
-⚠️ **`.claude/worktrees/v2-qa` is single-occupancy.** The infra binds fixed ports
-— app `:3100`, stubs `:4100`, Redis `:63801`, DB `ripplev2_qa`. A second lane
+```
+19:07:41  v2/catchup     -> fix/cpb-01-boosted-charge-gate
+19:08:03  fix/cpb-01-... -> fix/cpb-04-double-charge
+19:08:17  fix/cpb-04-... -> fix/draft-tz-and-2fa-header
+19:08:59  fix/draft-tz-. -> fix/dark-test-coverage
+```
+
+All four lanes' edits ended up mixed in one working tree. **Disjoint file
+ownership is not enough — agents collide through the shared git index.** One
+real worktree each, or serialise. Caught before any commit.
+
+### ⚠️ QA worktree rules
+
+`.claude/worktrees/v2-qa` is **single-occupancy** — the infra binds fixed ports
+(app `:3100`, stubs `:4100`, Redis `:63801`, DB `ripplev2_qa`). A second lane
 cannot coexist.
 
-⛔ **Never prefix `NODE_OPTIONS=` on a command in the QA worktree.** The egress
-guard lives *inside* `QA_NODE_OPTIONS`; a prefix replaces it and the sealed lane
-silently starts reaching the real internet. Everything goes through
-`bash scripts/qa/infra/qa.sh …`. A previous run nearly wrote to the owner's live
-Google Sheet this way.
+⛔ **Never prefix `NODE_OPTIONS=` on a command there.** The egress guard lives
+*inside* `QA_NODE_OPTIONS`; a prefix replaces it and the sealed lane silently
+starts reaching the real internet. Everything goes through
+`bash scripts/qa/infra/qa.sh ...`. A previous run nearly wrote to the owner's
+live Google Sheet this way.
 
 ---
 
@@ -327,31 +405,30 @@ bash scripts/qa/infra/qa.sh vitest -c vitest.qa.config.ts __tests__/qa
 
 ---
 
-## §H. PLAYWRIGHT — DEAD SINCE 2FA LANDED
+## §H. PLAYWRIGHT — WAS DEAD SINCE 2FA, NOW UNBLOCKED
 
-```
-3 failed · 160 did not run
-[setup] · [setup-brand] · [setup-creator]
-```
-Login needs a 6-digit email 2FA code, but `e2e/helpers.ts:150` still does
-email+password and waits for `**/dashboard`, so it times out on the "Enter your
+**Was:** `3 failed · 160 did not run` at `[setup]` / `[setup-brand]` /
+`[setup-creator]`. Login needs a 6-digit email 2FA code but `e2e/helpers.ts`
+did email+password and waited for `**/dashboard`, timing out on the "Enter your
 code" screen. **It was never green on 17 August — it last RAN then.**
 
-- **(a) Fast:** `lib/feature-flags.ts:139` is a master kill switch.
-  `echo 'TWO_FACTOR_ENABLED=false' >> .env.qa`, then
-  `bash scripts/qa/infra/down.sh && bash scripts/qa/infra/up.sh` (read at BOOT).
-  Unblocks all 160; 2FA is then not exercised. Lane-only — production has never
-  set it, and unset/`true` keeps 2FA on.
-- **(b) Better, ~40 lines:** capture full emails in `scripts/qa/stubs/server.mjs`,
-  add `GET /qa/emails`, parse the code. Keeps 2FA under test.
+**Now: FIXED, commit `68cf41c62`.** Route (b) was taken — the stub mailbox, not
+the `TWO_FACTOR_ENABLED=false` kill switch — so **2FA is still exercised**.
+`scripts/qa/stubs/server.mjs` serves `GET /qa/emails` with untruncated bodies
+and the helper parses the code from the body. Setup: **`3 passed (33.1s)`,
+exit 0.**
 
-⚠️ `/qa/recorded` will **not** work — it truncates bodies at 800 chars and the
-code sits past the inlined CSS.
-⛔ **Do not read the code from the `Idempotency-Key` header** — §G removes it.
+Deliberately NOT used: `/qa/recorded` (truncates bodies at 800 chars, the code
+sits past the inlined CSS) and the `Idempotency-Key` header (§G removes it).
 
-Also audit the 64 skips: a describe-scope `test.skip()` applies to the **whole
-describe**, and exactly that bug silently darkened the entire authentication
-suite.
+⚠️ **The full suite has NOT been re-run to completion since the unblock** — it
+was at 113/163 when paused. An earlier run measured 80 passed / 19 failed / 64
+skipped, but that was on the OLD broken setup. **Re-run it; quote no old
+number.**
+
+Still to do: audit the skips. A describe-scope `test.skip()` applies to the
+**whole describe**, and exactly that bug silently darkened the entire
+authentication suite once already.
 
 ---
 
