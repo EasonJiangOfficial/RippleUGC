@@ -27,7 +27,7 @@ beforeEach(() => {
   mocks.guard.mockResolvedValue(null);
   mocks.account.mockResolvedValue({ id: "credit-account" });
   mocks.grant.mockResolvedValue({});
-  mocks.user = { id: "creator", plan: "FREE", isCreatorEnabled: true, isCoachingAccount: false,
+  mocks.user = { id: "creator", role: "CREATOR", plan: "FREE", isCreatorEnabled: true, isCoachingAccount: false,
     stripeSubscriptionId: "sub_catalyst", creatorTrialOfferAt: new Date(), creatorTrialAcceptedAt: null,
     trialEndsAt: null, trialDecisionMade: true };
 });
@@ -72,12 +72,16 @@ describe("POST creator trial acceptance", () => {
     expect(mocks.priorGrant.amountCredits).toBe(27.5);
     expect(mocks.user.trialEndsAt).toEqual(endsAt);
   });
+  it.each([{ role: "CREATOR", isCreatorEnabled: false }, { role: "BRAND", isCreatorEnabled: true }])("accepts the canonical creator-capable shape %j", async changes => {
+    Object.assign(mocks.user, changes);
+    expect((await POST()).status).toBe(200);
+  });
   it("refuses tomorrow offer before its start time", async () => {
     mocks.user.creatorTrialOfferAt = new Date(Date.now() + 86400000);
     expect((await POST()).status).toBe(403);
     expect(mocks.grant).not.toHaveBeenCalled();
   });
-  it.each([{ creatorTrialOfferAt: null }, { isCoachingAccount: true }, { isCreatorEnabled: false }, { plan: "ADMIN" }])("refuses ineligible account %j", async (changes) => {
+  it.each([{ creatorTrialOfferAt: null }, { isCoachingAccount: true }, { role: "BRAND", isCreatorEnabled: false }, { role: "VA", isCreatorEnabled: true }, { plan: "ADMIN" }])("refuses ineligible account %j", async (changes) => {
     Object.assign(mocks.user, changes);
     expect((await POST()).status).toBe(403);
     expect(mocks.grant).not.toHaveBeenCalled();
