@@ -207,3 +207,11 @@ describe("S2 — a verified account whose auto sign-in fails is not stranded", (
   await user.click(screen.getByRole("button",{name:/verify & sign in/i}));
   await waitFor(()=>expect(mockPush).toHaveBeenCalledWith(`/auth/continue?next=${encodeURIComponent(callback)}`));
  });
+
+ it("Google editor signup uses the same safe continuation", async () => {
+  window.history.replaceState({}, "", "/register?callbackUrl=%2Fbecome-editor");
+  const user = userEvent.setup();
+  render(<RegisterPage />);
+  await user.click(screen.getByRole("button", { name: /sign up with google/i }));
+  await waitFor(()=>expect(mockSignIn).toHaveBeenCalledWith("google", { callbackUrl: "/auth/continue?next=%2Fbecome-editor" }));
+ });
