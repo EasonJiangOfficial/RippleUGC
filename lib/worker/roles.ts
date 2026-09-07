@@ -255,6 +255,8 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "capacity-check": "housekeeping",
   "runtime-capacity-scheduler": "housekeeping",
   "runtime-capacity-inspiration": "enrich",
+  "heartbeat-monitor-scheduler": "housekeeping",
+  "heartbeat-monitor-inspiration": "enrich",
   "creator-trend-alerts": "housekeeping",
   "editor-trend-alerts": "housekeeping",
   "campaign-pace-alerts": "housekeeping",
