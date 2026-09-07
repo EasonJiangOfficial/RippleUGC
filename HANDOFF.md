@@ -1,355 +1,504 @@
-# V2 LAUNCH HANDOFF — 2026-09-06 (updated after 12 fix lanes landed)
+# V2 LAUNCH HANDOFF — 2026-09-07
 
-Read this top to bottom before doing anything. Everything here is measured
-unless it says otherwise.
+Two things are true at once and must not be confused:
+
+1. **PRODUCTION (`main`) HAD TWO LIVE BUGS.** One is fixed and live, one is a
+   merge away. Neither needs V2. They are §A and §B — the ASAP items.
+2. **V2 (`v2/catchup`) IS NOT LIVE AND IS NOT READY.** ~1859 commits ahead of
+   `main`, serving nobody. What blocks it is §F–§H.
+
+> **Rule for whoever picks this up:** never quote a test number you did not
+> just observe. Stale numbers in earlier versions of this file cost real agent
+> rounds. Where I did not measure, it says **not seen**.
 
 ---
 
-## 0. LIVE PRODUCTION INCIDENT — 2026-09-07, FIXED
+# PART 1 — PRODUCTION
 
-**Symptom (owner, verbatim):** *"multiple people are having problems with
-uploading"*, *"on production"*. Discord: *"uploads wont work for me for some
-reason"*.
+## §A. UPLOADS WERE BROKEN — ROOT CAUSE FOUND, FIXED, LIVE
 
-**Root cause:** Vercel production had **107 env vars and not one storage var**
-— no `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` or
-`S3_BUCKET_NAME`, in *any* Vercel environment. The Railway workers had all
-four. So every Vercel path through `lib/storage.ts` threw
-`StorageNotConfiguredError`. The two deploy targets hold SEPARATE env sets and
-nothing reconciles them.
+**Reported (owner, verbatim):** *"multiple people are having problems with
+uploading"*, *"on production"*. Discord, user Jacob Ismael: *"uploads wont work
+for me for some reason"*.
 
-**Measured** (`get_runtime_errors`, 24h window, before the fix):
+### What was actually wrong
 
-| Route | Failures | Users | First seen |
+Vercel production had **107 environment variables and not one storage
+credential.** No `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` or
+`S3_BUCKET_NAME` — and not in *any* Vercel environment. The Railway workers had
+all four.
+
+Every Vercel path reaching `lib/storage.ts` calls `requireAwsCredentials()`,
+which throws `StorageNotConfiguredError`. Uploads presign through S3, so uploads
+died.
+
+### Measured before the fix (`get_runtime_errors`, 24h)
+
+| Route | Failures | Distinct users | First seen |
 |---|---|---|---|
-| `[resolve-image]` (`/api/campaigns`, community dashboards) | 1581 | 5 | 2026-07-12 |
-| `/api/videos/multipart/create` | 18 | 3 | 2026-09-06 22:19 |
+| `[resolve-image]` — `/api/campaigns`, community dashboards | **1581** | 5 | **2026-07-12** |
+| `/api/videos/multipart/create` | **18** | **3** | 2026-09-06 22:19 |
 | `/api/user/avatar`, `/api/brand/logo` | 2 | 1 | — |
 | `/api/videos/[id]/stream` | 1 | 1 | — |
 | `/api/videos/from-drive` | 1 | 1 | — |
 
-The image-signing half had been broken for ~2 months and was invisible because
-those routes still answered **HTTP 200** — it showed up only in the runtime
-error table, never in a status code.
+`/api/videos/multipart/create` is the upload endpoint. Three distinct users —
+that is the "multiple people".
 
-**Fix applied:** copied the four vars from `.env.local` to Vercel production
-(keys as `Secret`, region/bucket as `Config`) and redeployed the SAME commit
-(`dpl_CiSUtvBR3sfs3ZuraN3fw3f47inZ`, Ready, aliased to `*.rippleugc.com`).
-Before writing, the values were confirmed byte-identical to Railway's by
-sha256 prefix, and proven live with a read-only `ListObjectsV2 MaxKeys=1`
-against `auto-ugc-761095311734-us-east-1-an` (us-east-1).
+### Why it hid for two months
 
-⚠️ **Vercel captures env per deployment** — adding a var does nothing until a
-redeploy. No code change was involved.
+The image-signing half had failed since **2026-07-12** and was invisible because
+**those routes still answered HTTP 200**. It existed only in the runtime error
+table. No status code moved, no alert fired, no user-visible error appeared. A
+monitor watching status codes would have shown a healthy service.
+
+### The fix (config, not code — no commit)
+
+1. Copied the four vars to Vercel **production** (the two keys as `Secret`,
+   region and bucket as `Config`).
+2. Redeployed **the same commit** — Vercel captures env **per deployment**, so
+   adding a variable does nothing to deployments that already exist.
+   `dpl_CiSUtvBR3sfs3ZuraN3fw3f47inZ`, Ready, aliased to `*.rippleugc.com`.
+
+Before writing I confirmed the values **byte-identical to Railway's** by sha256
+prefix, and proved them live with a read-only `ListObjectsV2 MaxKeys=1` against
+`auto-ugc-761095311734-us-east-1-an` (us-east-1). `MEDIA_CDN_URL` is
+`https://media.rippleugc.com`.
+
+### Proven vs not
 
 **Proven:** vars present on production; redeploy Ready and aliased; credentials
-valid against the right bucket; zero storage errors on the new deployment.
-**NOT proven:** an authenticated upload driven end to end. Nobody has uploaded
-a file through the new deployment yet. **Owner: upload one video on
-www.rippleugc.com to close this out.**
+valid against the correct bucket; zero storage errors on the new deployment.
 
-**Env drift audit:** every Railway var name was diffed against Vercel
-production. Only 4 differ and all are correctly worker-only
-(`WORKER_ROLES`, `POSTING_PAUSED`, `NON_ADMIN_PROVIDER`,
-`CLAUDE_CODE_OAUTH_TOKEN`). S3 was the sole real drift.
+**NOT proven — the one open item:** an authenticated upload end to end. My
+probes were unauthenticated and I will not sign into a production account.
+👉 **Owner: upload one video on www.rippleugc.com. That closes §A.**
 
-**Also answered for the Discord reply:** Snapchat is NOT supported — the
-`Platform` enum on `main` is `INSTAGRAM | TIKTOK | YOUTUBE | FACEBOOK` (the
-same four the trial's "5 boosted posts across 4 platforms" ruling prices).
-"Where is the option to upgrade?" — `components/layout/Sidebar.tsx:1264`
-renders "Upgrade to Pro" **only for genuine FREE creators**, so a paying user
-sees no upgrade entry point and must reach `/pricing` directly. V2's
-lite→pro→max upgrade prompts fix this; on today's production it is a real gap.
+### Env drift audit (done, clean)
+
+Every Railway variable name was diffed against Vercel production. Only four
+differ, all correctly worker-only: `WORKER_ROLES`, `POSTING_PAUSED`,
+`NON_ADMIN_PROVIDER`, `CLAUDE_CODE_OAUTH_TOKEN`. **S3 was the sole real drift.**
+
+⚠️ **Standing lesson:** the two deploy targets hold **separate** env sets and
+nothing reconciles them. Railway working is never evidence Vercel is configured.
+When storage or media breaks, enumerate `npx vercel env ls production` in full —
+an empty grep is not proof of absence — and diff against `railway variables`.
 
 ---
 
-## 1. WHERE THE CODE IS
+## §B. A PRO CREATOR HAS NO WAY TO PAY FOR MAX — PR #1611 OPEN
 
-- Launch branch: **`v2/catchup`**, head **`5736b4364`**, pushed.
-- **~1846 commits ahead of `main`.** Production runs `main`; NOTHING here is live.
+**Reported (owner, verbatim):** *"paying to upgrade optino not showing is a bug
+on production, hes not seeing a place to do it, I think he's on a pro plan"*.
+Discord, same user: *"where is the option to upgrade?"*
+
+**This is a revenue block. A customer is trying to give us money and the product
+has no button for it.**
+
+### Confirmed on `main` by reading the source
+
+`components/layout/Sidebar.tsx` renders exactly four plan CTAs:
+
+| Condition | CTA |
+|---|---|
+| `FREE` && not trialing && not expired | Upgrade to Pro |
+| `isTrialUser` | Stay Max |
+| `FREE` && `trialExpired` | Choose your plan |
+| `isExpiring` | Regain Pro |
+
+**A PRO subscriber in good standing matches none of them.** Nothing renders.
+
+Settings is worse: `components/settings/CreatorSettingsSections.tsx:785` tells a
+PRO user *"You have full access to all features."* — false, MAX is above them —
+and offers only "Manage Subscription" (the billing portal). Both places a paying
+customer would look are dead ends. Separately, a **MAX** creator was being shown
+*"Subscribe to Pro"* — the top paying tier offered a downgrade.
+
+### The fix already existed and was never merged
+
+Branch `fix/pro-can-upgrade-to-max`, commit `3124eed8b`, authored **2026-09-05**
+against the owner's request that day (*"make sure a peroson on pro has an upgrade
+button to upgrade to max"* / *"on production and on v2"*). `v2/catchup` was
+already right; `main` was not. It is a **port of the V2 shape**, so after it
+lands the plan-CTA region is identical on both branches and the V2 merge is a
+no-op there.
+
+What it changes (4 files, +430/−10):
+- `UPGRADEABLE_PLANS = FREE, LITE, PRO` drives the sidebar entry: "Current plan
+  · PRO" above a ghost "Upgrade" → `/pricing`. MAX and ADMIN deliberately absent
+  — a dead link on the top tier is worse than no link.
+- `SUBSCRIBED_PLANS = PRO, MAX, ADMIN` drives "Manage Subscription".
+  Deliberately **not** the inverse — PRO is in both.
+- `planLoaded` now required because the block prints the plan name; without it a
+  PRO creator flashes "Current plan · FREE".
+- `!isExpiring` is load-bearing on `main`: unreachable under the old FREE-only
+  gate, and without it an expiring PRO renders **both** blocks at once.
+- `!isTrialUser` on the account menu — a regression the widening would otherwise
+  have shipped. A trial creator's `effectivePlan` resolves to MAX, so
+  `SUBSCRIBED_PLANS` would offer them "Manage Subscription", a button that
+  cannot work with no Stripe subscription.
+  ⚠️ **`v2/catchup` still has this bug — port it back.**
+
+### Status
+
+Forward-merged `origin/main` (head `59568614d`, 0 behind).
+`tsc --noEmit` @10240 → **exit 0**.
+`npx vitest run` → **Test Files 2406 passed | 6 skipped**, **Tests 31114 passed
+| 31 skipped**, no `Errors` line, **exit 0**.
+Pushed; **PR #1611** open against `main`; Vercel check being watched.
+
+Remaining: Vercel green → `gh pr merge 1611 --squash --delete-branch` → confirm
+on production.
+⚠️ **Never `gh pr merge --auto`** here — no repo-level auto-merge, so it merges
+immediately instead of queueing. That is how #749 landed red.
+
+---
+
+## §C. THE PRODUCTION PATH — IN ORDER
+
+1. **§A:** owner uploads one video on www.rippleugc.com to confirm. *(1 min)*
+2. **§B:** merge PR #1611 once Vercel is green. *(~10 min)*
+3. Then, and only then, the V2 merge.
+
+**§A and §B are independent of V2 and must not wait for it.**
+
+---
+
+# PART 2 — V2
+
+## §D. IS V2 READY TO LAUNCH? — NO, AND HERE IS EXACTLY WHY
+
+The unit gate is green and real. That is not the same as ready.
+
+**What is genuinely done:** 42,954 tests passing with tsc clean; proration
+correct; 57 migrations proven safe; every owner ruling from 2026-09-06 shipped.
+
+**What blocks launch:**
+
+| # | Blocker | Why it blocks |
+|---|---|---|
+| 1 | **No flow verified end to end** | The green gate proves no regressions. It does **not** prove a creator can sign up, connect an account, schedule a post and see it publish. |
+| 2 | **Playwright has been dead since 2FA landed** | `3 failed · 160 did not run`. Never green on 17 Aug — it simply last RAN then. A later run measured 80 passed / 19 failed / 64 skipped. |
+| 3 | **Editor side has ZERO e2e coverage** | No editor-journey spec exists. The editor rail had two blockers overnight and nothing would have caught them. |
+| 4 | **`cpb-01` — boosted charges defer forever** | We never bill for boosted campaigns. Direct revenue loss on day one. |
+| 5 | **`cpb-04` — double-charge risk** | Any at-least-once webhook redelivery can double-charge on every money path. |
+| 6 | **`__tests__/qa/**` excluded from the gate, not re-measured** | Was 30 red; 12 lanes have landed since; **nobody has re-run it**. |
+| 7 | **27 dark tests** | 12 admin (a `TEST_ADMIN_*` naming mismatch), 13 planner-row, 2 hollow specs. Worse than missing tests — the green number is trusted. |
+| 8 | **Nothing watches the watcher** | If Scheduler-Poster dies, publishing, payouts, escrow, digests **and the staleness alarm** stop together. Nothing pages. |
+
+Items 4 and 5 are money. Items 1–3 are "we do not know if it works". Neither
+set should ship.
+
+**Honest estimate: the blocking set is small and fully known** — two one-line
+money fixes, one env-var Playwright unblock, one new spec, one QA re-measure.
+None of it is open-ended research.
+
+---
+
+## §E. WHERE THE CODE IS
+
+- Launch branch **`v2/catchup`**, head **`c8aa387b4`**, pushed.
+- **1859 commits ahead of `main`.**
 - Working checkout: `.claude/worktrees/v2-lite-editing-lock`.
-- Sealed QA worktree: `.claude/worktrees/v2-qa` — keep in sync with
+- Sealed QA worktree: `.claude/worktrees/v2-qa` — sync with
   `git -C <v2-qa> merge --ff-only v2/catchup`. Never commit there.
 
-### The gate is green and it is real
+### The gate, as last measured
 ```
-tsc --noEmit    exit 0   (at --max-old-space-size=10240; 5120 OOMs, exit 134)
+tsc --noEmit    exit 0   (at --max-old-space-size=10240; 5120 OOMs with exit 134)
 npx vitest run  exit 0   42,954 passed | 0 failed
 ```
-`test-gate` decides on the child's REAL exit code, so a run with 0 failures can
-still exit 1 (the `#745` teardown class) and refuse a push. Five worker modules
-caused that today and were fixed; if it returns, look for a module-level
-floating promise that `console.log`s after a test finishes.
+`test-gate` decides on the child's **real** exit code, so a run with 0 failures
+can still exit 1 (the `#745` teardown class) and refuse a push. If it returns,
+look for a module-level floating promise that logs after a test finishes.
 
-## 1b. WHAT LANDED TODAY — 12 lanes, all merged and pushed
+⚠️ **tsc needs 10240, not 5120.** At 5120 it dies with `Ineffective mark-compacts
+near heap limit` and **exit 134** — an OOM that reads nothing like a type error.
+The numbers differ on purpose: tsc is one process; vitest forks a worker pool and
+10GB *per worker* would exhaust the box.
 
-Real defects, each measured before and after:
-- **A delete took 18 posts down to 1.** `?? 1` was a FAIL-OPEN default on a
-  delete branch: count missing -> "only this post" -> delete the Video ->
-  cascade took every sibling. Now counted fresh and fail-CLOSED.
-- **The editor onboarding page 403'd its own cards** — five endpoints. An
-  approved editor could not onboard at all.
-- **A deleted lesson walled a creator out of the product, permanently**, with
-  no creator-side remedy. Lessons that do not resolve are now pruned before
-  the roadmap is built.
-- **`/api/oauth/instagram/debug` answered any stranger** with NEXTAUTH_URL, the
-  redirect_uri and the full Meta authorize URL. Admin-gated.
-- **A demoted admin was trapped impersonating somebody forever** — the audit
-  row could never be closed. Exempted that one path.
-- **A credit top-up credited `metadata.credits` and never read what was PAID**
-  ($750 of value for $300). Now refused below the redemption floor, which also
-  gave `lib/credits/pack-floor.ts` its first production call site.
-- **The editor claim cap could be raced past**, and a refusal blamed "another
-  editor" for a job the CREATOR had withdrawn.
-- **UNKNOWN email-outbox rows had no reconciliation path** despite a docblock
-  promising one.
-- **A retained failed job permanently bricked filmstrip/transcribe re-enqueues.**
-- **Creator Catalyst wind-down** — effective-plan override (no plan write, no
-  Stripe change, no migration), reaching the credit engine AND editing.
-- **Trial boundary** — leftover posts PAUSE at trial end (derived, nothing
-  written or deleted; resume by subscribing), and scheduling beyond the trial
-  is refused at the server with both exits named.
-- **Onboarding** — a finished step is never re-locked. PRO went from 14% with
-  `finances` LOCKED to 71% with it done.
+⚠️ **Read tsc's own exit status.** `~/.claude/bin/pre-push-test-gate` was found
+running `if ! tsc … | tail -25`, so the pipeline reported **tail's** status —
+always 0 — and every OOM had been passing as a clean typecheck. Fixed there.
 
-## 2. AGENTS STILL RUNNING
+---
 
-Two, both `isolation: worktree`, both commit on their own branch and do NOT push.
-Integration is: merge ONE branch, run the full gate, then the next. Never merge
-two and gate once — a red one hides behind a green one.
+## §F. AGENT LANES — ONE RUNNING, FOUR STOPPED AND SALVAGED
 
-| Lane | Job |
-|---|---|
-| trial grant 4 platforms | `TRIAL_GRANT_PLATFORMS_PER_VIDEO` 3 -> 4, so the grant derives to **30** credits (was 27.5). ~37 files mention the old figure; the sweep is the work. |
-| Catalyst tail | remaining wind-down surfaces |
+### ⛔ The mistake that cost this round
 
-Find them with `git branch --list 'fix/*'`.
+Five lanes were dispatched. Four were told *"you have your own git worktree"* but
+were **not given one** — the isolation flag was never passed, so all four
+inherited the same checkout and created branches in it, switching the branch out
+from under each other:
 
-## 3. OWNER DECISIONS — ALL ANSWERED TODAY
-
-Recorded so they are not re-litigated:
-
-- **Creator Catalyst** -> *"Force LITE anyway — I want the cost off my books"*.
-  Shipped as an effective-plan override, NOT a plan write (LITE is not in
-  production's `Plan` enum until the migrations land, and `syncPlanFromStripe`
-  would rewrite the column on every page load).
-- **Onboarding** -> *"they shuold only have to complete the new steps"* and, on
-  the follow-up, "never re-lock finished work". Shipped; the deliberate
-  "out-of-order progress does NOT unlock" rule was retired as the stated cost,
-  with its three tests MOVED (not deleted) and the trade written in place.
-- **Trial** -> *"trial is 7 days and 5 posts worth of credits"*,
-  *"5 boosted posts across 4 platforms"*. **7 DAYS ends it — the clock alone.**
-  `isTrialOver` reads `trialEndsAt` and no post count; `TRIAL_FREE_POSTS = 5`
-  is a DESCRIPTION of the grant's size and its own docblock says
-  "⛔ FIVE POSTS ENDS NOTHING".
-  ⚠️ The 2026-08-15 ruling "5 posts, no clock" is SUPERSEDED. It still appears
-  in `docs/V2-DEPLOY-RUNBOOK.md` (~:1377) — correct it before quoting it. It
-  cost a subagent a full round today.
-- **Trial end** -> leftover posts pause, and scheduling beyond the trial is
-  prevented. Both shipped.
-
-### Still owed by the owner
-- **Merge `v2/catchup` -> `main`.** See §10.
-- **Admin -> Portfolio builder -> Settings -> "generation enabled" OFF.**
-  `/portfolio-maker` is public and 200s but its worker was deleted; a
-  submission emails "we're building it" and nothing builds. Measured against
-  production Redis: `waiting 0, active 0, consumers 0`, last completed job
-  2026-06-21. Dormant, not stranded.
-- **Attach the IG/FB scrapers to the boosted campaign** before launch.
-
-## 4. MIGRATIONS — PROVEN, NOT APPLIED
-
-**57 pending.** They apply **automatically** on the V2 merge; there is no
-command to run:
-- Vercel `package.json:11` — `prisma migrate deploy && next build` when `VERCEL_ENV=production`
-- Railway `railway.toml:51` — `releaseCommand = "npx prisma migrate deploy"`
-
-Both build from a fresh git checkout of the pushed commit, not from a laptop.
-
-**Proof it is safe** (`integration/migration-chain-replay.integration.test.ts`):
-builds a scratch Postgres from `origin/main`'s own migration contents, replays
-this branch's pending set on top, checks `migrate diff`. **exit 0, zero drift**,
-re-run is a no-op. Run it with the local lane credentials, not `postgres:postgres`.
-
-### The trap that was defused — do not undo this
-`20260808170000_delete_in_app_warmup_product` and
-`20260826120000_drop_in_app_warmup_product` are now permanent `SELECT 1;`
-no-ops. They used to drop 4 tables, an enum and 3 columns —
-`ConnectedAccount.autoWarmup`, `ScheduledPost.recordWarmup`,
-`ScheduledPost.warmupScheduled`. `origin/main`'s Prisma client still declares
-all three (`schema.prisma` 1244, 1425, 1426), so its generated client names them
-in the SELECT list of **every** `ScheduledPost` read, **including the publish
-worker's queue query**. `migrate deploy` runs BEFORE `next build` on Vercel and
-before the worker boots on Railway — so on the launch push those drops would
-have landed while `main` was still serving. **Publishing would have stopped for
-the length of the build.**
-
-The real teardown is **owed as a follow-up PR** once V2 is live and verified.
-Procedure: `docs/deferred/README.md`. SQL preserved: `docs/deferred/drop-warmup-tables.sql`.
-Pinned by a test so it cannot be quietly re-armed.
-
-**Optional de-risking (my recommendation):** apply them ahead of the merge so
-launch night is code-only. Everything left is additive, so production keeps
-running `main` happily with unused extra columns.
-```bash
-DATABASE_URL="<production URL>" npx prisma migrate status   # expect 57 pending
-DATABASE_URL="<production URL>" npx prisma migrate deploy
 ```
-I never ran this — production is read-only for agents.
+19:07:41  v2/catchup     → fix/cpb-01-boosted-charge-gate
+19:08:03  fix/cpb-01-…   → fix/cpb-04-double-charge
+19:08:17  fix/cpb-04-…   → fix/draft-tz-and-2fa-header
+19:08:59  fix/draft-tz-… → fix/dark-test-coverage
+```
+
+All four lanes' edits ended up mixed in one working tree. **Disjoint file
+ownership is not enough — agents collide through the shared git index.** One real
+worktree each, or serialise. Nothing was committed wrong; all four were stopped
+before any commit.
+
+### Salvaged work — patches on disk
+
+Edits were file-disjoint per lane, captured against `c8aa387b4`. **Partial and
+unverified — review, do not trust:**
+
+| Lane | Patch | Size |
+|---|---|---|
+| cpb-01 | `<scratchpad>/salvage/cpb-01.patch` | 140 lines, 2 files |
+| cpb-04 | `<scratchpad>/salvage/cpb-04.patch` | 341 lines, 2 files |
+| draft-tz + 2FA | `<scratchpad>/salvage/draft-tz-2fa.patch` | 549 lines, 5 files |
+
+Scratchpad: `/private/tmp/claude-501/-Users-easonjiangabc-Documents-Local-Dev-Projects-RippleUGC/2e8ca56d-c95c-442c-9a7d-89dfa1eb645c/scratchpad`
+
+Signals worth keeping from the stopped lanes:
+- **cpb-04:** *"Now a clean isolated worktree on that commit for honest proof."*
+  It had spotted the collision itself.
+- **draft-tz + 2FA:** *"My new test and the 2FA guards pass. One fake needs the
+  new model."* It wrote `app/api/posts/draft/__tests__/default-slot-timezone.test.ts`.
+- **dark coverage:** *"Discovery has produced a hard conflict."* No files edited
+  — nothing to salvage, and **its finding is unrecorded**. Re-run discovery.
+
+### Still running
+
+**The QA lane** (own worktree, `.claude/worktrees/v2-qa`, unaffected). Jobs in
+order: re-measure `__tests__/qa/**`; unblock Playwright; fix the 19 failures;
+write the editor-journey spec. Result **not seen** at time of writing.
+
+⚠️ **`.claude/worktrees/v2-qa` is single-occupancy.** The infra binds fixed ports
+— app `:3100`, stubs `:4100`, Redis `:63801`, DB `ripplev2_qa`. A second lane
+cannot coexist.
+
+⛔ **Never prefix `NODE_OPTIONS=` on a command in the QA worktree.** The egress
+guard lives *inside* `QA_NODE_OPTIONS`; a prefix replaces it and the sealed lane
+silently starts reaching the real internet. Everything goes through
+`bash scripts/qa/infra/qa.sh …`. A previous run nearly wrote to the owner's live
+Google Sheet this way.
 
 ---
 
-## 5. PRORATION — ALREADY CORRECT, NO WORK NEEDED
-
-Owner asked: old MAX/PRO users upgrading to the new plans must be prorated, not
-charged a lot more. **This is already built**, in `lib/stripe/live-plan-change.ts`
-via `applyLivePlanChange`, called from `app/api/stripe/checkout/route.ts:~190`.
-
-- A **live** subscription is changed **in place** with
-  `proration_behavior: "create_prorations"` — Stripe credits the unused part of
-  the old price. It never falls through to a second Checkout, which would
-  double-bill the overlap.
-- A tier **step down** at the same interval is allowed in place (owner ruling
-  2026-08-31), specifically so a MAX subscriber can choose Lite on merge day.
-  A **shorter interval** is still refused — that throws away months already paid.
-- The credit is a **credit, not a refund** (Stripe does not refund a negative
-  proration). Owner: *"On the downgrade credit thing, yeah that's fine."*
-- The update clears **both** `cancel_at_period_end: false` **and**
-  `cancel_at: null` — two independent fields. Without the second, a Creator
-  Catalyst member who buys a V2 plan on 1 September would swap onto the new
-  price and still have Stripe delete it on the 15th.
-
-I verified this by reading the source; I did **not** run a live Stripe
-transaction, and must not.
-
----
-
-## 6. WHAT IS LEFT
+## §G. V2 DEFECTS STILL OPEN
 
 ⚠️ **`__tests__/qa/**` is EXCLUDED from the main `npx vitest run`.** A green full
-suite says nothing about it. Re-measure rather than trusting any number here:
+suite says nothing about it.
 ```bash
 cd .claude/worktrees/v2-qa
 git merge --ff-only v2/catchup
 bash scripts/qa/infra/qa.sh vitest -c vitest.qa.config.ts __tests__/qa
 ```
-Was 30 red at the start of the day. Twelve lanes have landed since and I have
-NOT re-measured — do not quote a number that was not just observed.
 
-### Known open, with the reason
-- **`cpb-01`** — the boosted-charge gate demands a GRANT under the *containing*
-  cycle key, which by construction never exists, so it **defers forever**. The
-  patch is one `where` clause (`cycleKey: { gte: cycleKey }`) in
-  `lib/plan/boosted-campaign-billing.ts:1556-1573`. Its first assertion is ALSO
-  self-contradictory — lines 71 and 74 demand the same array equal
-  `["2026-10-15"]` and contain `"2026-09-15"` — so that case must move to the
+- **`cpb-01` — boosted charges defer forever.** The gate demands a GRANT under
+  the *containing* cycle key, which by construction never exists. Patch is one
+  `where` clause — `cycleKey: { gte: cycleKey }` — at
+  `lib/plan/boosted-campaign-billing.ts:1556-1573`. Its first assertion is also
+  self-contradictory: lines 71 and 74 require the same array to equal
+  `["2026-10-15"]` **and** contain `"2026-09-15"`. That case must move to the
   ruling regardless.
-- **`cpb-04`** — the test pins the fix in the wrong layer. Making it green as
-  written would let any at-least-once webhook redelivery **double-charge on
-  every money path**. The real one-line fix is at
-  `lib/scheduling/hooks.ts:861` (use `premiumPostChargeState`'s key, not the
-  bare one); the test still needs re-pointing at `recordScheduledPostsCreated`.
+- **`cpb-04` — the test pins the fix in the wrong layer.** Making it green *as
+  written* would let any at-least-once webhook redelivery **double-charge on
+  every money path**. Real one-line fix at `lib/scheduling/hooks.ts:861` (use
+  `premiumPostChargeState`'s key, not the bare one); re-point the test at
+  `recordScheduledPostsCreated`.
 - **`app/api/posts/draft/route.ts:97`** has the same `setHours(9)` server-zone
-  bug that was fixed on the editor rail today. Now out of sync.
-- **Nothing watches the watcher.** `checkHeartbeatStaleness()` has one call
-  site, inside the process it monitors. If Scheduler-Poster dies, publishing,
-  payouts, escrow, every digest AND the staleness alarm stop together.
-- **The plaintext 2FA code is in an outbound HTTP header** —
-  `lib/email/two-factor.ts:60` sets `messageKey: \`2fa-code-${to}-${code}\``,
-  which becomes the `Idempotency-Key` to Resend, while the route's docblock
-  claims the code is never logged or returned.
-- **`STRIPE_PRICE_LEGACY_LITE` is empty and that is CORRECT** — it lists
-  RETIRED price ids and Lite has never been sold. It only matters the day a
-  Lite price is rotated. (An audit ranked this HIGH; that was overstated.)
+  bug fixed on the editor rail, so the two rails are out of sync.
+- **Nothing watches the watcher.** `checkHeartbeatStaleness()` has exactly one
+  call site — inside `worker/index.ts`, the process it monitors.
+- **21 of 52 crons write no heartbeat**, so their silence is undetectable.
+- **Five enrich boot registrations run once at module load with no retry**, and
+  `withCronLock` fails **closed** on a Redis error (warns, returns
+  `{ran:false}`, does not throw). A Redis blip at boot leaves the repeatables
+  unregistered until the next deploy, with only a WARN.
+- **Plaintext 2FA code in an outbound HTTP header.** `lib/email/two-factor.ts:60`
+  builds a `messageKey` containing the code, which becomes the
+  `Idempotency-Key` sent to Resend, while the route's docblock claims the code is
+  never logged or returned. Hash it. *(Salvage patch exists — §F.)*
+- **`payFormSeed`** dead remount on brand payments.
+- **Dark coverage:** 12 admin tests (`TEST_ADMIN_*` naming mismatch), 13
+  planner-row tests, 2 structurally hollow specs.
+- **`STRIPE_PRICE_LEGACY_LITE` is empty and that is CORRECT.** It lists retired
+  price ids and Lite has never been sold. An audit ranked this HIGH; overstated.
 
-### Production Stripe config — set today, unverifiable by me
-All are `Secret`/Hidden, so I set values I cannot read back. The write
-succeeded; the stored value is unproven until the V2 build resolves a price.
-| Variable | Now points at |
-|---|---|
-| `STRIPE_CREDIT_PACK_CREATOR/STUDIO/AGENCY_PRICE_ID` | today's $282 / $698 / $1,656 (were the 09-02 prices) |
-| `STRIPE_V2_LOYALTY_COUPON_ID` | `v2-loyalty-30-first-month` (was UNSET — the 30% offer was silently off) |
-| `STRIPE_LITE_PRICE_MONTHLY` / `_YEARLY` | $49 / $528 |
+---
 
-⚠️ **These are STAGING for the V2 merge build, not a hotfix.** Vercel reads env
-at BUILD time and none of this code is on `main`. I earlier called the pack
-mispricing a "live money loss" — **that was wrong**: `/credits` 404s on
-production, there is no purchase path, nobody could buy a pack. Every money
-finding today is gated behind the merge.
-
-## 7. PLAYWRIGHT — BLOCKED, AND THE UNBLOCK IS ONE ENV VAR
+## §H. PLAYWRIGHT — DEAD SINCE 2FA LANDED
 
 ```
 3 failed · 160 did not run
 [setup] · [setup-brand] · [setup-creator]
 ```
-Login requires a 6-digit email 2FA code; `e2e/helpers.ts:150` still does
+Login needs a 6-digit email 2FA code, but `e2e/helpers.ts:150` still does
 email+password and waits for `**/dashboard`, so it times out on the "Enter your
-code" screen. **The suite has been dead since 2FA landed — it was never green
-on 17 August, it simply last RAN then.**
+code" screen. **It was never green on 17 August — it last RAN then.**
 
-`lib/feature-flags.ts:139` has a master kill switch:
+- **(a) Fast:** `lib/feature-flags.ts:139` is a master kill switch.
+  `echo 'TWO_FACTOR_ENABLED=false' >> .env.qa`, then
+  `bash scripts/qa/infra/down.sh && bash scripts/qa/infra/up.sh` (read at BOOT).
+  Unblocks all 160; 2FA is then not exercised. Lane-only — production has never
+  set it, and unset/`true` keeps 2FA on.
+- **(b) Better, ~40 lines:** capture full emails in `scripts/qa/stubs/server.mjs`,
+  add `GET /qa/emails`, parse the code. Keeps 2FA under test.
+
+⚠️ `/qa/recorded` will **not** work — it truncates bodies at 800 chars and the
+code sits past the inlined CSS.
+⛔ **Do not read the code from the `Idempotency-Key` header** — §G removes it.
+
+Also audit the 64 skips: a describe-scope `test.skip()` applies to the **whole
+describe**, and exactly that bug silently darkened the entire authentication
+suite.
+
+---
+
+## §I. MIGRATIONS — PROVEN SAFE, NOT APPLIED
+
+**57 pending.** They apply **automatically** on the V2 merge; there is no command
+for the owner to run:
+- Vercel `package.json:11` — `prisma migrate deploy && next build` when `VERCEL_ENV=production`
+- Railway `railway.toml:51` — `releaseCommand = "npx prisma migrate deploy"`
+
+Both build from a fresh checkout of the pushed commit, not from a laptop.
+
+**Proof** (`integration/migration-chain-replay.integration.test.ts`): builds a
+scratch Postgres from `origin/main`'s own migration contents, replays the pending
+set, checks `migrate diff` → **exit 0, zero drift**, re-run is a no-op. Run with
+the local lane credentials, not `postgres:postgres`.
+
+### ⛔ The trap that was defused — do not undo this
+
+`20260808170000_delete_in_app_warmup_product` and
+`20260826120000_drop_in_app_warmup_product` are now permanent `SELECT 1;` no-ops.
+They used to drop 4 tables, an enum and 3 columns —
+`ConnectedAccount.autoWarmup`, `ScheduledPost.recordWarmup`,
+`ScheduledPost.warmupScheduled`. `origin/main`'s Prisma client still declares all
+three (`schema.prisma` 1244, 1425, 1426), so its generated client names them in
+the SELECT list of **every** `ScheduledPost` read — **including the publish
+worker's queue query**. `migrate deploy` runs BEFORE `next build` on Vercel and
+before the worker boots on Railway, so on the launch push those drops would have
+landed while `main` was still serving. **Publishing would have stopped for the
+length of the build.**
+
+Real teardown is owed as a follow-up PR once V2 is live and verified. Procedure:
+`docs/deferred/README.md`. SQL: `docs/deferred/drop-warmup-tables.sql`. Pinned by
+a test so it cannot be quietly re-armed.
+
+**Optional de-risking (recommended):** apply them ahead of the merge so launch
+night is code-only. Everything left is additive, so production keeps running
+`main` happily with unused extra columns.
 ```bash
-cd .claude/worktrees/v2-qa
-echo 'TWO_FACTOR_ENABLED=false' >> .env.qa
-bash scripts/qa/infra/down.sh && bash scripts/qa/infra/up.sh   # the app reads it at BOOT
-bash scripts/qa/infra/qa.sh playwright test --reporter=line
+DATABASE_URL="<production URL>" npx prisma migrate status   # expect 57 pending
+DATABASE_URL="<production URL>" npx prisma migrate deploy
 ```
-Trade: unblocks all 160, but the 2FA path is then not exercised. Lane-only —
-production has never set it, and unset/`true` keeps 2FA on.
-
-The alternative (keeps 2FA under test, ~40 lines): capture full emails in
-`scripts/qa/stubs/server.mjs` and add `GET /qa/emails`, then parse the code.
-`/qa/recorded` will NOT do — it truncates bodies at 800 chars and the code sits
-past the inlined CSS. **Do not read the code from the `Idempotency-Key`
-header** even though it is there today; see §8.
-
-⚠️ **NO FLOW HAS BEEN VERIFIED END TO END.** The green gate proves no
-regressions. It does NOT prove a creator can sign up, connect an account,
-schedule a post and see it publish. The **editor side has zero e2e coverage**
-and no editor-journey spec exists.
-
-## 8. FINDINGS RAISED BUT NOT FIXED
-
-1. **The plaintext 2FA code is in an outbound HTTP header.**
-   `lib/email/two-factor.ts:60` sets `messageKey: \`2fa-code-${to}-${code}\``,
-   which becomes the `Idempotency-Key` sent to Resend. The route's own docblock
-   says *"The code is never logged or returned"* — that claim is false. Resend
-   already receives the code in the body, so the marginal exposure is to
-   anything that logs outbound headers. Worth hashing.
-2. **Nothing watches the watcher.** `checkHeartbeatStaleness()` has exactly one
-   call site, inside `worker/index.ts` — the very process it monitors. If
-   Scheduler-Poster dies, publishing, payouts, escrow, every alert digest AND
-   the staleness alarm stop together, and nothing pages.
-3. **21 of 52 crons write no heartbeat**, so their silence is undetectable.
-   Agent 1 is on the money-cron half of this.
-4. **The five enrich boot registrations run once at module load with no retry**,
-   and `withCronLock` fails CLOSED on a Redis error (warns, returns
-   `{ran:false}`, does not throw). A Redis blip at boot leaves the repeatables
-   unregistered until the next deploy, with only a WARN and no stale heartbeat.
+Never run by an agent — production is read-only for us.
 
 ---
 
-## 9. HOUSE RULES THAT COST ME TIME TODAY
+## §J. OWNER DECISIONS ALREADY ANSWERED — DO NOT RE-LITIGATE
 
-- `__tests__/qa/**` is excluded from the main suite. Run it separately.
-- The sealed QA lane is up on **:3100**; stubs on **:4100**; lane Redis on
-  **:63801**; lane DB `ripplev2_qa`. Never touch **:3000** (owner's dev server).
-- **Never** prefix `NODE_OPTIONS` inside the `v2-qa` worktree — a caller's
-  prefix REPLACES the variable the egress guard lives in. Use `qa.sh`.
-- `test-gate` decides on the child's real exit code, by design. A suite with
-  **0 failed tests** can still exit 1 (the `#745` teardown class) and refuse a
-  push. I fixed five worker modules that caused it; if it returns, look for a
-  module-level floating promise that `console.log`s after a test finishes.
-- Two agents in one worktree collide through the **git index**, not just files.
-  One worktree each.
-- Agents branched from `main` (~1800 behind) in 5 of 7 earlier dispatches. Every
-  brief must carry a pinned base SHA **and** a self-check.
+- **Creator Catalyst** → *"Force LITE anyway — I want the cost off my books"*.
+  Shipped as an effective-plan **override**, not a plan write (LITE is not in
+  production's `Plan` enum until the migrations land, and `syncPlanFromStripe`
+  would rewrite the column on every page load).
+- **Onboarding** → *"they shuold only have to complete the new steps"*, then
+  "never re-lock finished work". Shipped; the "out-of-order progress does NOT
+  unlock" rule was retired as the stated cost, its three tests **moved, not
+  deleted**.
+- **Trial** → *"trial is 7 days and 5 posts worth of credits"*, *"5 boosted posts
+  across 4 platforms"*. **The 7-day clock alone ends it.** `isTrialOver` reads
+  `trialEndsAt` and no post count; `TRIAL_FREE_POSTS = 5` describes the grant's
+  size and its docblock says "⛔ FIVE POSTS ENDS NOTHING". `TRIAL_CREDIT_GRANT`
+  is derived from the rate table (5 edits + 20 platform-posts = **30** credits at
+  v3), never typed.
+  ⚠️ The 2026-08-15 ruling "5 posts, no clock" is **superseded** but still appears
+  in `docs/V2-DEPLOY-RUNBOOK.md` (~:1377). Correct it before quoting — it cost a
+  subagent a full round.
+- **Trial end** → leftover posts pause; scheduling beyond the trial is prevented.
+- **Proration** → already correct, no work needed. `applyLivePlanChange`
+  (`lib/stripe/live-plan-change.ts`, from `app/api/stripe/checkout/route.ts:~190`)
+  changes a live subscription **in place** with
+  `proration_behavior: "create_prorations"`, so Stripe credits the unused part of
+  the old price and it never falls through to a second Checkout (which would
+  double-bill the overlap). A same-interval step down is allowed (owner,
+  2026-08-31) so a MAX subscriber can pick Lite on merge day; a shorter interval
+  is refused. The credit is a **credit, not a refund**. The update clears **both**
+  `cancel_at_period_end: false` **and** `cancel_at: null` — without the second, a
+  Catalyst member buying a V2 plan on 1 September would swap price and still have
+  Stripe delete it on the 15th.
+  *Verified by reading source; no live Stripe transaction was run, and must not be.*
+
+### Still owed by the owner
+- **§A:** upload one video to confirm the storage fix.
+- **§B:** merge PR #1611 once Vercel is green.
+- **Merge `v2/catchup` → `main`** once §D's blockers clear.
+- **Admin → Portfolio builder → Settings → "generation enabled" OFF.**
+  `/portfolio-maker` is public and 200s but its worker was deleted; a submission
+  emails "we're building it" and nothing builds. Measured against production
+  Redis: `waiting 0, active 0, consumers 0`, last completed job 2026-06-21.
+  Dormant, not stranded.
+- **Attach the IG/FB scrapers to the boosted campaign** before launch.
+
+### Answers for the Discord thread
+- **Snapchat:** not supported. The `Platform` enum on `main` is
+  `INSTAGRAM | TIKTOK | YOUTUBE | FACEBOOK` — the same four the trial's "5
+  boosted posts across 4 platforms" ruling prices.
+- **"Where is the option to upgrade?"** → §B. Real bug, fix in PR #1611.
 
 ---
 
-## 10. IF YOU DO ONE THING
+## §K. PRODUCTION STRIPE CONFIG — SET, UNVERIFIABLE FROM HERE
 
-Merge `v2/catchup` into `main`. Boosted campaigns are not being charged and
-credit cycles are not rolling over, because the crons that do it exist only on
-this branch. Everything else in this file is smaller than that.
+All `Secret`/Hidden, so these were written but cannot be read back. The write
+succeeded; the stored value stays unproven until a V2 build resolves a price.
+
+| Variable | Now points at |
+|---|---|
+| `STRIPE_CREDIT_PACK_CREATOR/STUDIO/AGENCY_PRICE_ID` | today's $282 / $698 / $1,656 |
+| `STRIPE_V2_LOYALTY_COUPON_ID` | `v2-loyalty-30-first-month` (was UNSET — the 30% offer was silently off) |
+| `STRIPE_LITE_PRICE_MONTHLY` / `_YEARLY` | $49 / $528 |
+
+⚠️ **Staging for the V2 merge build, not a hotfix.** Vercel reads env at build
+time and none of that code is on `main`. An earlier claim that the pack
+mispricing was a "live money loss" was **wrong**: `/credits` 404s on production
+and there is no purchase path, so nobody could buy a pack. Every money finding in
+§G is gated behind the merge.
+
+---
+
+## §L. IF YOU DO ONE THING
+
+Close §A and §B first — they are live and independent of V2. Then clear §D's
+eight blockers and **merge `v2/catchup` into `main`.** Boosted campaigns are not
+being charged and credit cycles are not rolling over, because the crons that do
+both exist only on that branch.
+
+---
+
+## §M. HOUSE RULES THAT HAVE EACH COST REAL TIME
+
+- **One real worktree per agent**, or serialise. Disjoint file lists do not
+  prevent an index collision. *(Cost: this round — §F.)*
+- **One full vitest suite at a time on this box** — take
+  `/private/tmp/ripple-fullsuite.lock`. Four parallel gates once drove a 16-core
+  machine to load 270.
+- **Forward-merge `origin/main` before gating.** A stale branch can be green
+  locally while `main` has added a test it breaks.
+- **Read the real summary line**, never a wrapper's exit code. A pipeline's
+  status is the last command's — `tsc | grep; echo $?` reports grep's.
+- **Never truncate an enumeration** when the question is completeness. A grep on
+  an env list once produced a false outage diagnosis.
+- **Never weaken, skip or delete a test.** Move it to the corrected ruling and
+  say so in the commit body.
+- **Never `git add -A`, never stash, never rebase or force-push** a published
+  branch. The stash stack is shared across every worktree and other sessions pop
+  it.
+- **Never `gh pr merge --auto`** — no repo-level auto-merge here, so it merges
+  immediately instead of queueing.
+- **Do not restart the owner's dev server on :3000.** Never sign in as
+  `max@ripple.local`. Production database is read-only for agents. `.env.local`
+  pairs a LOCAL database with LIVE Stripe, PRODUCTION S3 and Redis — verify the
+  credential, never the DB URL.
