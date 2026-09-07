@@ -1,3 +1,4 @@
+import { creatorRolloutTrialEndsAt, isCreatorRolloutTrialActive, needsCreatorTrialOffer } from "@/lib/plan/creator-trial-rollout";
 /**
  * Plan enforcement helpers.
  * Call these in API routes before creating posts, campaigns, uploads, or
@@ -420,6 +421,8 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   }
   if (
     needsExpiredPlanDecision({
+      creatorTrialAcceptedAt: user.creatorTrialAcceptedAt,
+      creatorTrialCompletedAt: user.creatorTrialCompletedAt,
       planExpiresAt: user.planExpiresAt,
       plan: user.plan,
       isCoachingAccount: user.isCoachingAccount,
@@ -1268,6 +1271,7 @@ export async function getPlanStatus(userId: string) {
     where: { id: userId },
     select: {
       ...EFFECTIVE_PLAN_SELECT,
+      creatorTrialOfferAt: true,
       planExpiresAt: true,
       trialEndsAt: true,
       // `trialPostsUsed` is DELIBERATELY NOT SELECTED — the column is a
@@ -1333,7 +1337,7 @@ export async function getPlanStatus(userId: string) {
   // version awaited `countTrialPostsPublished(userId)` here, which was one extra
   // round trip AND a second source of truth for the same number.
   const trialPostsPublished = countTrialPostsPublishedFromRow(user);
-  const hasTrial = user.trialEndsAt !== null;
+  const hasTrial = Boolean(user.creatorTrialAcceptedAt || user.trialEndsAt);
   // ⛳ `isTrialFunded`, NOT A BARE MARKER TEST. Is RIPPLE paying for this
   // account's access right now? A PAYING subscriber holding a stale marker (or
   // a STRIPE-NATIVE trial, which is a different thing) must never light up the
@@ -1347,14 +1351,16 @@ export async function getPlanStatus(userId: string) {
   // scheduled expiry at-or-before the cutoff. That is the same gating this
   // function has always applied to this read — it just now happens earlier,
   // because the TIER depends on it.
-  const windDownPending = communityWindDownPending(user);
+  const windDownPending = !user.creatorTrialAcceptedAt && communityWindDownPending(user);
   const catalystMember = windDownPending
     ? await hasCatalystMembership(userId)
     : false;
-  const communityWoundDown = windDownPending && catalystMember;
+  const communityWoundDown = windDownPending && catalystMember && !isCreatorRolloutTrialActive(user);
 
   const planUser = {
     plan: user.plan,
+    creatorTrialAcceptedAt: user.creatorTrialAcceptedAt,
+    creatorTrialCompletedAt: user.creatorTrialCompletedAt,
     trialEndsAt: user.trialEndsAt,
     stripeSubscriptionId: user.stripeSubscriptionId,
     trialDecisionMade: user.trialDecisionMade,
@@ -1395,7 +1401,7 @@ export async function getPlanStatus(userId: string) {
   const isVaManaged = user.managedByVa !== null;
   const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
   const isMax = plan === "MAX" || isAdmin;
-  const trialUser = isTrialing && !user.stripeSubscriptionId;
+  const trialUser = isTrialing;
   // The trial's credit balance — see `creditsRemaining` on the payload below.
   // Trial accounts only; `null` for everybody else. Dynamic import so the
   // credit module is not pulled into every plan read.
@@ -1486,11 +1492,14 @@ export async function getPlanStatus(userId: string) {
   });
 
   const needsDecision =
+    needsCreatorTrialOffer(user) ||
     needsTrialDecision(
       {
         plan: user.plan,
+        creatorTrialAcceptedAt: user.creatorTrialAcceptedAt,
+        creatorTrialCompletedAt: user.creatorTrialCompletedAt,
         stripeSubscriptionId: user.stripeSubscriptionId,
-        trialEndsAt: user.trialEndsAt,
+        trialEndsAt: creatorRolloutTrialEndsAt(user) ?? user.trialEndsAt,
         trialDecisionMade: user.trialDecisionMade,
         // The trial's ONLY trigger (5 free videos). This status object is what
         // the client TrialGate reads, so passing the count here is what makes
@@ -1529,7 +1538,7 @@ export async function getPlanStatus(userId: string) {
     // Before it, the column was written by four call sites and read by two
     // PRESENTATION surfaces, so a past date walled nobody. That is why setting
     // `cancel_at` in Stripe was not, by itself, enough to wind a cohort down.
-    planExpired;
+    (planExpired && !isCreatorRolloutTrialActive(user));
 
   // ═══ WHICH WALL IS THIS? THE CREATOR CATALYST CASE ═════════════════════════
   // /pricing/decide has to name the reason it is blocking you, and for this
@@ -1589,11 +1598,11 @@ export async function getPlanStatus(userId: string) {
   //
   // ⛳ ONE membership read serves both states. The post-cutoff branch asks for
   // it only when the pre-cutoff branch did not already answer.
-  const communityWindDownMember = windDownPending
+  const communityWindDownMember = !user.creatorTrialAcceptedAt && (windDownPending
     ? catalystMember
     : needsDecision &&
       Date.now() >= COMMUNITY_FUNDING_ENDS_AT.getTime() &&
-      (await hasCatalystMembership(userId));
+      (await hasCatalystMembership(userId)));
 
   const communityFunded = communityWindDownMember && !windDownPending;
 
@@ -1631,6 +1640,8 @@ export async function getPlanStatus(userId: string) {
   // refused). Same predicate the server route guards use, computed once here.
   const entitlementUser = {
     plan: user.plan,
+    creatorTrialAcceptedAt: user.creatorTrialAcceptedAt,
+    creatorTrialCompletedAt: user.creatorTrialCompletedAt,
     trialEndsAt: user.trialEndsAt,
     stripeSubscriptionId: user.stripeSubscriptionId,
     trialDecisionMade: user.trialDecisionMade,
@@ -1755,6 +1766,7 @@ export async function getPlanStatus(userId: string) {
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
     needsDecision,
+    creatorTrialOfferAvailable: needsCreatorTrialOffer(user),
     /**
      * Does this account hold a REAL (`sub_…`) Stripe subscription right now?
      *
@@ -1802,9 +1814,10 @@ export async function getPlanStatus(userId: string) {
       // can never disagree about whether the trial ended.
       trialExpired:
         hasTrial &&
-        !user.stripeSubscriptionId &&
+        !user.creatorTrialCompletedAt &&
+        (!user.stripeSubscriptionId || Boolean(user.creatorTrialAcceptedAt)) &&
         isTrialOver({ ...user, trialPostsPublished }),
-      trialEndsAt: user.trialEndsAt,
+      trialEndsAt: creatorRolloutTrialEndsAt(user) ?? user.trialEndsAt,
       // ⛔ THE FIVE TRIAL POST NUMBERS ARE GONE (2026-08-31): `trialPostsUsed`,
       // `trialPostsLimit`, `postsUsed`, `postsLimit`, `postsRemaining`. They
       // were five names for ONE dead number. The sidebar row that rendered them

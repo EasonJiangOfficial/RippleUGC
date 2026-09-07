@@ -1,3 +1,4 @@
+import { creatorRolloutTrialEndsAt, isCreatorRolloutTrialActive } from "@/lib/plan/creator-trial-rollout";
 /**
  * THE TRIAL RULE — ONE AUTHORITY, ONE BOUND: THE CLOCK.
  *
@@ -313,6 +314,8 @@ export const TRIAL_FREE_EDITS = 5;
 
 /** Minimal user shape needed to evaluate the trial gate. */
 export interface TrialGateUser {
+  creatorTrialAcceptedAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
   plan: string;
   stripeSubscriptionId: string | null;
   /** MARKER that this account HAS a trial. NEVER compared to `now`. */
@@ -367,10 +370,8 @@ export function isTrialOver(
   user: TrialFundedUser,
   now: Date = new Date(),
 ): boolean {
-  // THE CLOCK, AND NOTHING ELSE.
-  return Boolean(
-    user.trialEndsAt && user.trialEndsAt.getTime() <= now.getTime(),
-  );
+  const trialEnd = creatorRolloutTrialEndsAt(user) ?? user.trialEndsAt;
+  return Boolean(trialEnd && trialEnd.getTime() <= now.getTime());
 }
 
 /**
@@ -408,6 +409,9 @@ export function needsTrialDecision(
   user: TrialGateUser,
   now: Date = new Date(),
 ): boolean {
+  if (user.plan !== "ADMIN" && user.creatorTrialAcceptedAt) {
+    return !user.creatorTrialCompletedAt && !isCreatorRolloutTrialActive(user, now);
+  }
   if (user.trialDecisionMade) return false;
 
   // A real paid subscription, or an operator sentinel, means committed.
@@ -439,6 +443,7 @@ export function isTrialFunded(
   user: TrialFundedUser,
   now: Date = new Date(),
 ): boolean {
+  if (user.plan !== "ADMIN" && user.creatorTrialAcceptedAt) return isCreatorRolloutTrialActive(user, now);
   if (user.stripeSubscriptionId) return false;
   if (user.plan === "ADMIN") return false;
   if (!user.trialEndsAt) return false;
@@ -505,6 +510,9 @@ export function isTrialFunded(
  *   `scheduledAt` at schedule time.
  */
 export function unpaidTrialOverAt(user: TrialFundedUser, at: Date): boolean {
+  if (user.plan !== "ADMIN" && user.creatorTrialAcceptedAt) {
+    return !user.creatorTrialCompletedAt && isTrialOver(user, at);
+  }
   if (user.stripeSubscriptionId) return false;
   if (user.plan === "ADMIN") return false;
   if (!user.trialEndsAt) return false;
@@ -606,6 +614,9 @@ export function boostedBeyondTrialReason(): string {
  * PURE, like the rest of this module: `now` is injected, nothing is read.
  */
 export interface TrialFundedUser {
+  trialDecisionMade?: boolean;
+  creatorTrialAcceptedAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
   /** Any truthy value ⇒ committed ⇒ NOT trial-funded. See above. */
   stripeSubscriptionId: string | null;
   /** Marker that this account HAS a trial. NEVER compared to `now`. */

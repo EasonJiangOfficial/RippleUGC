@@ -24,7 +24,8 @@ function seedAnswers() {
     window.localStorage.setItem(
       "ripple.earnings.answers",
       JSON.stringify({
-        v: 1,
+        v: 2,
+        needs: { posted: 150, edited: 0, boosted: 0, deals: 2 },
         answers: {
           videosPerDay: 5,
           basePayPerVideo: 25,
@@ -39,7 +40,7 @@ function seedAnswers() {
 }
 
 let installed = false;
-function installPlanStub(subscribed: boolean) {
+function installPlanStub(subscribed: boolean, offer: boolean, continuing: boolean) {
   if (installed) return;
   installed = true;
   const real = window.fetch.bind(window);
@@ -49,8 +50,9 @@ function installPlanStub(subscribed: boolean) {
       return new Response(
         JSON.stringify({
           needsDecision: true,
+          creatorTrialOfferAvailable: offer,
           hasLiveSubscription: subscribed,
-          trial: { trialEndsAt: "2026-08-01T00:00:00.000Z" },
+          trial: { trialExpired: !continuing, trialEndsAt: continuing ? new Date(Date.now() + 2 * 86400000).toISOString() : "2026-08-01T00:00:00.000Z" },
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -63,7 +65,7 @@ export function PricingDecideLiveSubscriber() {
   const params = useSearchParams();
   if (typeof window !== "undefined") {
     seedAnswers();
-    installPlanStub(params.get("subscribed") !== "0");
+    installPlanStub(params.get("subscribed") !== "0", params.get("offer") === "1", params.get("continuing") === "1");
   }
   return <PricingDecidePage />;
 }

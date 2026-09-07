@@ -110,6 +110,10 @@ model User {
   // `trialDecisionMade`/`trialEndsAt` on purpose: overloading those would
   // corrupt the registration-trial and pricing-decision semantics.
   creatorTrialGrantedAt    DateTime?
+  /// One-time creator rollout offer; accepting starts a fresh seven-day trial.
+  creatorTrialOfferAt      DateTime?
+  creatorTrialAcceptedAt   DateTime?
+  creatorTrialCompletedAt  DateTime?
   emailVerified            Boolean   @default(false)
   onboardingCompleted      Boolean   @default(false)
   // Email-verification ONLY. Password reset uses the dedicated

@@ -296,7 +296,7 @@ export async function assertTrialEditBudget(
   // refunded and never accrued to an editor, so it costs Ripple nothing and
   // must not eat one of the five.
   const thisTrialStartedAt = user.trialEndsAt
-    ? new Date(user.trialEndsAt.getTime() - TRIAL_DURATION_MS)
+    ? new Date(user.creatorTrialAcceptedAt?.getTime() ?? (user.trialEndsAt.getTime() - TRIAL_DURATION_MS))
     : null;
   const used = await client.editRequest.count({
     where: {
@@ -347,7 +347,7 @@ export async function remainingTrialEdits(
 ): Promise<number | null> {
   const user = await client.user.findUnique({
     where: { id: creatorUserId },
-    select: { stripeSubscriptionId: true, trialEndsAt: true, plan: true },
+    select: { stripeSubscriptionId: true, creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true, trialEndsAt: true, plan: true },
   });
   const verdict = await assertTrialEditBudget(client, creatorUserId, user, now);
   return verdict.subsidised ? verdict.remaining : null;
