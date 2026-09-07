@@ -2009,6 +2009,18 @@ async function patchHandler(
           { status: 403 },
         );
       }
+      // Omission is a legacy named-editor request, never an implicit pool
+      // send. A pool-only plan passes `access.allowed`, but without the pool
+      // sentinel it would fall through to EDITING with no job and no debit.
+      if (!handOffEditorUserId && !access.hasAssignedEditor) {
+        return NextResponse.json(
+          {
+            error: "Choose Ripple editors as the destination before sending your clips.",
+            reason: "EDITOR_DESTINATION_REQUIRED",
+          },
+          { status: 400 },
+        );
+      }
       // ── DESTINATION 2 of 2: RIPPLE'S OWN EDITOR POOL ────────────────────
       //
       // Owner, 2026-08-27. The picker sends the shared sentinel
