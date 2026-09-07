@@ -1,3 +1,4 @@
+import { withDiscordIdentityLock } from "@/lib/discord/identity-lock";
 /**
  * /api/discord/link — the USER-FACING read + undo for the Discord identity link.
  *
@@ -337,13 +338,13 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
   }
 
   try {
-    await prisma.user.update({
-      // ALWAYS the session user. No id is read from the request.
-      where: { id: userId as string },
-      // Both columns together: `discordLinkedAt` is null iff `discordUserId` is
-      // null, and leaving a dangling timestamp would make the card say
-      // "Connected on <date>" about a link that is gone.
-      data: { discordUserId: null, discordLinkedAt: null },
+    const current = await prisma.user.findUnique({ where: { id: userId as string }, select: { discordUserId: true } });
+    if (current?.discordUserId) await withDiscordIdentityLock(current.discordUserId, async tx => {
+      // Compare-and-set: a concurrent switch to another Discord identity wins.
+      await tx.user.updateMany({
+        where: { id: userId as string, discordUserId: current.discordUserId },
+        data: { discordUserId: null, discordLinkedAt: null },
+      });
     });
   } catch (err) {
     console.error(

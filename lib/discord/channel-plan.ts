@@ -206,8 +206,9 @@ export function buildChannelName(
   kind: ProvisionedChannelKind,
   displayName: string | null | undefined,
   discordUserId: string,
+  isRippleEditor = false,
 ): string {
-  const prefix = KIND_PREFIX[kind];
+  const prefix = kind === "editing" && isRippleEditor ? "editor" : KIND_PREFIX[kind];
   const suffix = discordUserId.slice(-ID_SUFFIX_LENGTH) || "0000";
   // Budget the middle so prefix + slug + suffix + 2 dashes always fits.
   const budget = MAX_CHANNEL_NAME_LENGTH - prefix.length - suffix.length - 2;
@@ -327,7 +328,7 @@ export function buildChannelCreatePayload(input: {
     editorRoleId, isRippleEditor,
   } = input;
   const payload: CreateGuildChannelPayload = {
-    name: buildChannelName(kind, displayName, discordUserId),
+    name: buildChannelName(kind, displayName, discordUserId, isRippleEditor),
     type: CHANNEL_TYPE_GUILD_TEXT,
     topic: KIND_TOPIC[kind],
     permission_overwrites: buildPrivateChannelOverwrites({

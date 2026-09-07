@@ -40,13 +40,10 @@ describe("Lite client editing channel removal", () => {
   it.each(["ADMIN"])("preserves %s after a stale candidate read", async (plan) => {
     f.user.mockResolvedValue({...user,plan}); expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
   });
-  it("preserves an unlinked member before any Discord reads or deletion", async () => {
-    // No User row means FOR UPDATE cannot serialize a concurrent OAuth link.
-    // A stale sweep candidate must not reach the asynchronous DELETE window.
+  it("removes a positively identified unlinked creator under the shared identity lock", async () => {
     f.user.mockResolvedValue(null);
-    expect(await run()).toEqual({ok:true,value:false});
-    expect(f.member).not.toHaveBeenCalled(); expect(f.fetch).not.toHaveBeenCalled();
-    expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();
+    expect(await run()).toEqual({ok:true,value:true});
+    expect(f.member).toHaveBeenCalled(); expect(f.remove).toHaveBeenCalled(); expect(f.clear).toHaveBeenCalled();
   });
   it("still removes a linked unchosen legacy Lite creator", async () => {
     f.user.mockResolvedValue({...user,trialDecisionMade:false});
@@ -111,6 +108,8 @@ it("skips a missing lock row even if an OAuth link appears before the user read"
   f.lock.mockResolvedValue([]);
   f.user.mockResolvedValue({...user});
   expect(await run()).toEqual({ok:true,value:false});
-  expect(f.user).not.toHaveBeenCalled();
+  expect(f.user).toHaveBeenCalled();
   expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();
 });
+
+vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: () => Promise<unknown>) => fn(), withDiscordRequestDeadline: async (_ms:number, fn:()=>Promise<unknown>)=>fn(), discordIdentitySignal: () => undefined }));

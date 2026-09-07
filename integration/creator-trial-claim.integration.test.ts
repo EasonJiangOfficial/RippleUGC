@@ -10,6 +10,10 @@ vi.mock("@/lib/prisma", async () => {
   const { makeTestPrisma } = await import("./db");
   return { prisma: makeTestPrisma() };
 });
+// Next request lifecycle is collected, never started by this ledger fixture.
+const deferred = vi.hoisted(() => ({tasks: [] as Array<() => Promise<void>>}));
+vi.mock("next/server", async original => ({...await original<typeof import("next/server")>(),after:(task:()=>Promise<void>)=>deferred.tasks.push(task)}));
+vi.mock("@/lib/discord/ensure-user-channels", () => ({ensureUserDiscordChannels:async()=>{throw new Error("Ledger fixture must not run external channel repair");}}));
 import { POST } from "@/app/api/pricing/decision/trial/route";
 import { prisma as handlerDb } from "@/lib/prisma";
 import { postCreditEntryInTx } from "@/lib/credits/ledger";
