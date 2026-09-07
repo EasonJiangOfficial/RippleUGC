@@ -260,9 +260,10 @@ describe("coverage invariant — every heartbeat service has an owner role", () 
     }
   });
 
-  it("every HEARTBEAT_OWNER role is a valid WorkerRole", () => {
-    for (const role of Object.values(HEARTBEAT_OWNER)) {
-      expect(EVERY_ROLE.includes(role)).toBe(true);
+  it("each heartbeat has a worker role, except the explicit independent Vercel observer", () => {
+    for (const [service, role] of Object.entries(HEARTBEAT_OWNER)) {
+      if (service === "heartbeat-monitor-vercel") expect(role).toBe("vercel-cron");
+      else expect(EVERY_ROLE.includes(role as WorkerRole)).toBe(true);
     }
   });
 

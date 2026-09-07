@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({ scan: vi.fn(), write: vi.fn(), record: vi.fn()
 vi.mock("../heartbeat-staleness", () => ({ checkHeartbeatStaleness: mocks.scan }));
 vi.mock("@/lib/worker-heartbeat", () => ({ writeHeartbeat: mocks.write }));
 vi.mock("../record", () => ({ recordAlert: mocks.record, resolveAlert: mocks.resolve }));
+vi.mock("../operational-probes", () => ({ runOperationalProbes: async () => ({ cron: { expected: 59, failed: 0, pending: 0 }, storage: { status: "ok", reason: "readable" } }) }));
 import { heartbeatMonitorService, runHeartbeatMonitor } from "../heartbeat-monitor";
 
 beforeEach(() => {

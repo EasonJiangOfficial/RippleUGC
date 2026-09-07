@@ -3,10 +3,12 @@ import { recordAlert, resolveAlert } from "./record";
 import { ALERT_CODES, ALERT_SOURCES } from "./registry";
 import { writeHeartbeat } from "@/lib/worker-heartbeat";
 import type { WorkerRole } from "@/lib/worker/roles";
+import { runOperationalProbes } from "./operational-probes";
 
 export type HeartbeatMonitorService =
   | "heartbeat-monitor-scheduler"
-  | "heartbeat-monitor-inspiration";
+  | "heartbeat-monitor-inspiration"
+  | "heartbeat-monitor-vercel";
 
 /** Each deployed process observes the other. A single-process ALL role runs once. */
 export function heartbeatMonitorService(roles: ReadonlySet<WorkerRole>): HeartbeatMonitorService | null {
@@ -16,10 +18,14 @@ export function heartbeatMonitorService(roles: ReadonlySet<WorkerRole>): Heartbe
 }
 
 /** No boot/running stamp: only a finished scan is evidence that the monitor works. */
-export async function runHeartbeatMonitor(service: HeartbeatMonitorService): Promise<void> {
+export async function runHeartbeatMonitor(service: HeartbeatMonitorService, signal?: AbortSignal) {
   const started = Date.now();
   try {
-    const report = await checkHeartbeatStaleness();
+    signal?.throwIfAborted();
+    const report = await checkHeartbeatStaleness(signal);
+    signal?.throwIfAborted();
+    const operational = await runOperationalProbes(service);
+    signal?.throwIfAborted();
     if (report.absentServices.length > 0) {
       await recordAlert({
         severity: "ERROR",
@@ -39,11 +45,13 @@ export async function runHeartbeatMonitor(service: HeartbeatMonitorService): Pro
         resolvedBy: "auto/heartbeat-recovery",
       });
     }
+    signal?.throwIfAborted();
     await writeHeartbeat({
       service, status: "ok", lastRunAt: new Date().toISOString(),
       lastDurationMs: Date.now() - started,
       message: `Scanned ${report.scanned}; stale or absent ${report.staleCount}; errors ${report.erroringServices.length}`,
     });
+    return { staleCount: report.staleCount, erroringCount: report.erroringServices.length, ...operational };
   } catch (error) {
     // Redis may itself be broken. Preserve the original rejection for the
     // outer error handler; a failed error stamp must not turn this into success.

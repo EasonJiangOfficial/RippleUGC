@@ -734,6 +734,7 @@ export const ALERT_CODES = {
   EMAIL_PRIMARY_PROVIDER_DEGRADED: "EMAIL_PRIMARY_PROVIDER_DEGRADED",
   // Capacity early-warning (system-health/capacity feature)
   CAPACITY_NEAR_LIMIT: "CAPACITY_NEAR_LIMIT",
+  STORAGE_READ_HEALTH_FAILED: "STORAGE_READ_HEALTH_FAILED",
   // Editor pool: a task sat AVAILABLE past the unclaimed SLA (~2h) — admin
   // visibility that the pool is not being drained.
   EDITOR_POOL_TASK_UNCLAIMED: "EDITOR_POOL_TASK_UNCLAIMED",
