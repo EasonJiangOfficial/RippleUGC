@@ -100,6 +100,16 @@ vi.mock("@/lib/prisma", () => {
         }),
       },
       scheduledPost: {
+        findUnique: vi.fn(async ({ where }: any) =>
+          store.posts.find((post) => post.id === where.id) ?? null,
+        ),
+        updateMany: vi.fn(async ({ where, data }: any) => {
+          const matches = store.posts.filter((post) =>
+            Object.entries(where).every(([key, value]) => post[key] === value),
+          );
+          for (const post of matches) Object.assign(post, data);
+          return { count: matches.length };
+        }),
         create: vi.fn(async ({ data, include }: any) => {
           const id = genId();
           const targets = (data.targets?.create ?? []).map((t: any, i: number) => ({
@@ -110,6 +120,8 @@ vi.mock("@/lib/prisma", () => {
             ? store.campaigns.get(data.campaignId)
             : null;
           const rec = {
+            // Nullable Prisma fields are present on a real freshly created row.
+            publishTransport: null,
             id,
             ...data,
             targets,
