@@ -104,7 +104,7 @@ it("ignores a refusal whose body arrives after the composer was reset", async ()
   expect(s.resetAll).not.toHaveBeenCalled();
 });
 it("does not infer discarded uploads or a credit upsell from an unknown error", () => {
-  expect(editorSubmitRefusal({ error: "An upstream issue" })).toEqual({ message: "An upstream issue", action: null, buyCredits: false, discarded: false });
+  expect(editorSubmitRefusal({ error: "An upstream issue" })).toEqual({ message: "An upstream issue", action: null, buyCredits: false, discarded: false, invalidFiles: false });
 });
 it("keeps a later upload when a frozen retry refuses only its original submitted file", async () => {
   let first = true;
@@ -126,4 +126,22 @@ it("an obsolete request cannot release a new composer's submit lock", async () =
   await pending;
   expect(s.submittingRef.current).toBe(true);
   expect(s.setSubmitting).not.toHaveBeenCalled();
+});
+it.each(["INVALID_ASSET_PATH", "UPLOAD_NOT_FOUND", "UNSUPPORTED_TYPE", "FILE_TOO_LARGE", "REQUEST_TOO_LARGE"])("thaws a confirmed %s response and sends replacement files with a new key", async (reason) => {
+  let attempt = 0;
+  const s = fixture(async () => { attempt += 1; if (attempt === 1) throw new Error("Lost reply"); if (attempt === 2) return new Response(JSON.stringify({ error: "Re-add the file", reason }), { status: 409 }); return new Response("{}"); });
+  await s.finish();
+  const originalKey = s.editSubmitKeyRef.current;
+  s.assets.push({ storagePath: "owned/later" });
+  await s.finish();
+  expect(s.assets).toEqual([{ storagePath: "owned/later" }]);
+  expect(s.refusal.invalidFiles).toBe(true);
+  expect(s.refusal.discarded).toBe(false);
+  expect(s.editorNotes).toBe("  Original notes  ");
+  expect(s.editSubmitKeyRef.current).toBeNull();
+  await s.finish();
+  const bodies = s.fetch.mock.calls.filter(([url]: [string]) => url === "/api/editing/requests").map(([, init]: any[]) => JSON.parse(init.body));
+  expect(bodies[2].storagePaths).toEqual(["owned/later"]);
+  expect(bodies[2].clientKey).not.toBe(originalKey);
+  expect(bodies[2].scheduledPostId).toBe("saved-post");
 });

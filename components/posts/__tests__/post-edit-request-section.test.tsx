@@ -603,3 +603,37 @@ it("keeps a newly uploaded file when only the frozen attempt's original file was
   expect(screen.getByText("later.mp4")).toBeTruthy();
   expect(screen.queryByText("clip.mp4")).toBeNull();
 });
+it.each(["INVALID_ASSET_PATH", "UPLOAD_NOT_FOUND"])("replaces an invalid frozen %s attempt without deleting later uploads or notes", async (reason) => {
+  let attempt = 0; let uploads = 0; const submitted: any[] = [];
+  fetchMock.mockImplementation(async (url, init) => {
+    if (String(url).includes("/upload-url")) {
+      uploads += 1;
+      return respond({ uploadUrl: "https://s3.example/signed", storagePath: `edit-requests/u1/${uploads}/clip.mp4`, filename: uploads === 1 ? "clip.mp4" : "later.mp4", kind: "VIDEO", contentType: "video/mp4" });
+    }
+    if (String(url) === "/api/editing/requests") {
+      attempt += 1; submitted.push(JSON.parse(String(init?.body)));
+      if (attempt === 1) throw new Error("Lost reply");
+      if (attempt === 2) return respond({ error: "Re-add the file", reason }, false);
+      return respond({ ok: true });
+    }
+    return handleFetch(url, init);
+  });
+  renderSection();
+  fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+  await stageOneFile();
+  fireEvent.change(screen.getByLabelText(/Notes for the editor/i), { target: { value: "Keep these notes" } });
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await screen.findByTestId("editor-submit-refusal");
+  fireEvent.change(screen.getByLabelText(/Add images, clips or sound effects/i), { target: { files: [new File(["later"], "later.mp4", { type: "video/mp4" })] } });
+  await screen.findByText("later.mp4");
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await screen.findByText(/Some files could not be verified/);
+  expect(screen.queryByText("clip.mp4")).toBeNull();
+  expect(screen.getByText("later.mp4")).toBeTruthy();
+  expect(screen.getByLabelText(/Notes for the editor/i)).toHaveValue("Keep these notes");
+  expect(screen.queryByText(/was discarded/)).toBeNull();
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await waitFor(() => expect(submitted).toHaveLength(3));
+  expect(submitted[2].clientKey).not.toBe(submitted[0].clientKey);
+  expect(submitted[2].storagePaths).toEqual(["edit-requests/u1/2/clip.mp4"]);
+});
