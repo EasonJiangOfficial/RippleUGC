@@ -3164,7 +3164,14 @@ export default function CampaignDetailPage() {
             </div>
           </div>
         </div>
-        <div className={`h-52 relative ${!hasPosts && !hasGraphData ? "opacity-25 pointer-events-none select-none" : ""}`}>
+        {/* ⚠️ THE DIMMING WRAPS THE CHART, NOT THE EMPTY STATE. Both classes
+            used to sit on this outer box, which also contains the "No posts
+            yet" overlay — so the overlay was rendered at 25% opacity AND its
+            "Schedule your first post →" link inherited `pointer-events: none`
+            and could not be clicked at all. The one call to action on an empty
+            UGC deal was inert. */}
+        <div className="h-52 relative">
+        <div className={`h-full w-full ${!hasPosts && !hasGraphData ? "opacity-25 pointer-events-none select-none" : ""}`}>
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
@@ -3185,6 +3192,7 @@ export default function CampaignDetailPage() {
               {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="var(--chart-tiktok)" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
             </AreaChart>
           </ResponsiveContainer>
+          </div>
           {!hasPosts && !hasGraphData && (
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-center">

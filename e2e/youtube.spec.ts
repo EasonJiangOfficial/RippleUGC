@@ -413,8 +413,11 @@ test.describe("YouTube — calendar icon rendering", () => {
     const tileCount = await postTiles.count();
 
     if (tileCount === 0) {
-      // No posts — just verify the calendar structure is intact
-      await expect(page.getByText("Time")).toBeVisible({ timeout: 5_000 });
+      // No posts — just verify the calendar structure is intact.
+      // `exact: true`: the substring form also matched the TikTok-business
+      // reconnect banner's message and failed strict mode. Same one-line cause
+      // as e2e/calendar.spec.ts:84.
+      await expect(page.getByText("Time", { exact: true })).toBeVisible({ timeout: 5_000 });
     } else {
       // At least one post tile exists — look for any SVG icon (IG/TikTok/YouTube)
       const iconInTile = postTiles.first().locator("svg").first();
