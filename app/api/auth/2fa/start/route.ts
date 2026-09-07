@@ -22,6 +22,8 @@
  * credentials get a generic 401, and a never-registered email simply yields
  * `invalid` too. The code is never logged or returned.
  */
+import { randomUUID } from "node:crypto";
+import { twoFactorMessageKey } from "@/lib/email/two-factor-message-key";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -140,11 +142,12 @@ export async function POST(req: NextRequest) {
 
   // Unrecognized (new device) → email a code.
   const code = generateCode();
+  const challengeId = randomUUID();
   await storeCode(normEmail, deviceId, code);
 
   let delayed = false;
   try {
-    await sendTwoFactorCodeEmail(result.user.email, code);
+    await sendTwoFactorCodeEmail(result.user.email, code, challengeId);
   } catch (err) {
     // Whole provider chain down on the hot path (e.g. the 2026-06-11 quota
     // outage hard-failed every login). Fall back to the OUTBOX: it retries
@@ -160,7 +163,7 @@ export async function POST(req: NextRequest) {
       await enqueueEmail({
         // Same key as the direct path: if the direct send secretly landed,
         // providers honoring idempotency keys dedupe the retry.
-        messageKey: `2fa-code-${result.user.email}-${code}`,
+        messageKey: twoFactorMessageKey(result.user.email, challengeId),
         to: result.user.email,
         subject,
         html,

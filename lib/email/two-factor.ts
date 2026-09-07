@@ -17,6 +17,7 @@
  * Never log the code. The caller passes the raw 6-digit code; it is only ever
  * rendered into the email body here.
  */
+import { twoFactorMessageKey } from "./two-factor-message-key";
 import { sendEmailNow } from "@/lib/email/direct-send";
 import {
   EMAIL_BRAND,
@@ -49,15 +50,16 @@ export function buildTwoFactorCodeEmail(code: string): {
 export async function sendTwoFactorCodeEmail(
   to: string,
   code: string,
+  challengeId: string,
 ): Promise<void> {
   const { subject, html } = buildTwoFactorCodeEmail(code);
   await sendEmailNow({
     to,
     subject,
     html,
-    // Stable per code → a hot-path retry of the SAME code is dedupable by
-    // providers that honor idempotency keys; a NEW code is a new message.
-    messageKey: `2fa-code-${to}-${code}`,
+    // The random issued-challenge identity survives provider/outbox retries;
+    // neither the code nor recipient appears in headers or outbox keys.
+    messageKey: twoFactorMessageKey(to, challengeId),
   });
 }
 
