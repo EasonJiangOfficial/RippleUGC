@@ -170,7 +170,7 @@ describe("lib/email templates contain no em/en dashes", () => {
   });
 
   it("two-factor code email", async () => {
-    await sendTwoFactorCodeEmail("user@example.com", "123456");
+    await sendTwoFactorCodeEmail("user@example.com", "123456", "fd234ea8-3037-42d3-bd92-590c7042c49e");
     const args = sendEmailNow.mock.calls[0][0] as {
       subject: string;
       html: string;
