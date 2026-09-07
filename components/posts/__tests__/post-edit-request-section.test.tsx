@@ -512,3 +512,46 @@ describe("the late choice announces the refund", () => {
     }
   });
 });
+
+describe("late submission refusal recovery", () => {
+  it.each(["INSUFFICIENT_CREDITS", "PLAN_NOT_ELIGIBLE", "TRIAL_EDIT_LIMIT"])("preserves notes and replaces discarded rows with the fresh %s recovery action", async (reason) => {
+    fetchMock.mockImplementation(async (url, init) => String(url) === "/api/editing/requests"
+      ? respond({ error: "Late refusal", reason }, false) : handleFetch(url, init));
+    renderSection();
+    fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+    await stageOneFile();
+    fireEvent.change(screen.getByLabelText(/Notes for the editor/i), { target: { value: "  Keep my notes  " } });
+    fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+    await screen.findByTestId("editor-submit-refusal");
+    expect(screen.getByLabelText(/Notes for the editor/i)).toHaveValue("  Keep my notes  ");
+    expect(screen.queryByText("clip.mp4")).toBeNull();
+    expect(screen.getByText(/add your files again/)).toBeTruthy();
+    expect(toast.success).not.toHaveBeenCalled();
+    if (reason === "INSUFFICIENT_CREDITS") expect(screen.getByRole("button", { name: "Buy credits" })).toBeTruthy();
+    else {
+      expect(screen.getByRole("link", { name: "Choose a plan" }).getAttribute("href")).toBe("/pricing");
+      expect(screen.queryByRole("button", { name: "Buy credits" })).toBeNull();
+    }
+  });
+  it("keeps files and client key for an unconfirmed response and prevents double click", async () => {
+    const bodies: any[] = [];
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === "/api/editing/requests") {
+        bodies.push(JSON.parse(String(init?.body)));
+        throw new Error("Response lost");
+      }
+      return handleFetch(url, init);
+    });
+    renderSection();
+    fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+    await stageOneFile();
+    const send = screen.getByTestId("post-edit-request-submit");
+    fireEvent.click(send); fireEvent.click(send);
+    await screen.findByTestId("editor-submit-refusal");
+    expect(bodies).toHaveLength(1);
+    expect(screen.getByText("clip.mp4")).toBeTruthy();
+    fireEvent.click(send);
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1].clientKey).toBe(bodies[0].clientKey);
+  });
+});
