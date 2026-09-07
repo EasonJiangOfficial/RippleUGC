@@ -49,7 +49,7 @@ export const stripe = new Proxy({} as Stripe, {
 /**
  * Trial duration in milliseconds. It is the SAME constant `isTrialOver`
  * enforces (it lives in `lib/trial-gate.ts`), so the number the gate enforces
- * and the number registration stamps into `trialEndsAt` are one number, not two
+ * and the number acceptance stamps into `trialEndsAt` are one number, not two
  * that agree by luck.
  *
  * ⚠️ MOVED TO `lib/trial-duration.ts` ON 2026-08-31 AND RE-EXPORTED HERE, so
@@ -74,8 +74,8 @@ export const stripe = new Proxy({} as Stripe, {
  *
  * ⚠️ APP-SIDE ONLY (kept from `main` at the v2 merge, 2026-08-31). Nothing here
  * reaches Stripe — we never pass `trial_period_days` on a subscription. This
- * constant's only job is to write `User.trialEndsAt` at registration
- * (`app/api/auth/register/route.ts`), on a creator-trial grant
+ * constant's job is to set `User.trialEndsAt` on explicit Decide acceptance
+ * (`app/api/pricing/decision/trial/route.ts`), on a creator-trial grant
  * (`lib/plan/creator-trial-grant.ts`) and on trial restore
  * (`lib/connected-account/trial-restore.ts`), which is precisely the column
  * `isTrialOver` compares to `now`. So there is no Stripe-side trial window that

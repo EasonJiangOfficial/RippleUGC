@@ -331,15 +331,13 @@ export async function grantCreditsOnPlanActivation(
  * re-fund an account has `adjustCredits` (./adjust.ts), which is audited.
  *
  * ═══ CALLERS ══════════════════════════════════════════════════════════════
- * EVERY path that stamps a fresh `User.trialEndsAt`:
- *   · app/api/auth/register/route.ts     — email registration
- *   · lib/auth.ts                        — Google first sign-in
+ * Legacy/operator paths that start or restore a native trial:
  *   · app/api/admin/route.ts             — the operator trialDays control
  *   · lib/connected-account/trial-restore.ts — admin false-positive restore
  *   · scripts/migrate-pre-v2-users-to-trial.ts — the V1 migration
- * Callers wrap it best-effort, for the same reason `grantCreditsOnPlanActivation`
- * is wrapped: losing the grant costs a support ticket, failing the registration
- * costs the signup.
+ * Signup now only enrolls an offer. The Decide acceptance route writes its
+ * rollout grant with postCreditEntryInTx in the same transaction as acceptance;
+ * it does not use this best-effort legacy wrapper.
  */
 export interface TrialCreditGrantResult {
   /** 30 on the grant that actually fired, 0 on a replay. */

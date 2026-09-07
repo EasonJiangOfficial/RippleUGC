@@ -2,8 +2,8 @@
  * ═══ HOW LONG THE FREE TRIAL RUNS. ONE NUMBER, IN A LEAF MODULE. ═══════════
  *
  * Seven days, in milliseconds. It is what every writer of `User.trialEndsAt`
- * stamps (lib/stripe.ts at registration, lib/auth.ts,
- * lib/plan/creator-trial-grant.ts, lib/connected-account/trial-restore.ts) and
+ * stamps on explicit Decide acceptance or an operator restoration (not
+ * signup), and
  * what `isTrialOver` (lib/trial-gate.ts) compares `now` against.
  *
  * ⚠️ IT IS A DEADLINE AGAIN (owner, 2026-08-31). Overriding his own 2026-08-15

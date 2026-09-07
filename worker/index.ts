@@ -1,3 +1,4 @@
+import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/trial-end-reminder";
 /**
  * BullMQ worker — runs as a separate Node process alongside Next.js.
  * Start with: npm run worker
@@ -2675,66 +2676,30 @@ if (roles.has("housekeeping")) cron.schedule("0 9 * * *", () => {
 
 // ─── Trial-budget notification cron — runs daily at 09:30 ───────────────────
 //
-// IMPORTANT: trial end does NOT auto-downgrade the plan and does NOT charge.
-// When a trial ends the user keeps plan: "MAX" in the DB; the app instead
-// force-redirects them to the pricing decision page (/pricing/decide) where they
-// explicitly choose Free or a paid plan. That decision flips `trialDecisionMade`
-// (see app/api/pricing/decision/*). This cron's ONLY job is to send notification
-// emails — it never mutates a plan.
-//
-// ⚠️ IT NUDGES ON THE CLOCK, WHICH IS THE ONLY THING THAT ENDS A TRIAL (owner,
-// 2026-08-31: *"it should be 7 days, theres no 5 posts and the trial is over,
-// the person can use normal api posting, they have enough credits for 5
-// boosted posts"*). Until then it nudged on a POST BUDGET, at one free video
-// left and at zero — and it carried a filed note admitting the clock arm was
-// missing, so an account whose week ran out with videos to spare was walled
-// and never told why. That gap is closed here: there is one bound now and this
-// watches it.
-//
-// It fires at one day left and at zero. Anything earlier is noise, and
-// `sendTrialEndingEmail` keys its messageKey on the CLAMPED day count, so the
-// standing "ended" state collapses to one key and a re-run cannot double-send.
-//
-// ⚠️ `trialEndsAt` IS READ AS A DATE HERE, WHICH IS SAFE ONLY BECAUSE THE ROW
-// IS ALREADY NARROWED. The `where` below has the marker test (`not: null`), so
-// every row reaching the loop HAS a trial; the arithmetic is then the same
-// question `isTrialOver` asks. It is not a second copy of the rule — the rule
-// is "is it over", and this asks "how close is it", which no predicate exports.
+// Trial end never charges or mutates the stored plan. Fresh signup accounts
+// stay FREE and gain MAX entitlement only during their accepted seven-day trial.
+// Native stored-MAX trials keep their original deadline. Completed choices and
+// billed subscriptions are excluded. The last-day/ended message keys remain
+// idempotent across cron retries; remaining credits do not extend the deadline.
 if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
   void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
     console.log("[cron] Checking trial end dates...");
     try {
       const users = await prisma.user.findMany({
-        where: {
-          // Trial users are plan: "MAX" with no real Stripe subscription.
-          // Once they make a decision (trialDecisionMade) or actually
-          // subscribe, they no longer need a trial nudge. `trialEndsAt` is
-          // read for PRESENCE only — it is the marker that a trial exists.
-          plan: "MAX",
-          stripeSubscriptionId: null,
-          trialDecisionMade: false,
-          trialEndsAt: { not: null },
-        },
+        where: TRIAL_END_REMINDER_WHERE,
         select: {
           email: true,
           creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true, trialDecisionMade: true, trialEndsAt: true,
         },
       });
 
-      const now = Date.now();
+      const now = new Date();
       let sent = 0;
       for (const user of users) {
         if (!user.email || !user.trialEndsAt) continue;
-        // Rounded UP so the last partial day still reads as a day, and clamped
-        // at 0 — the same arithmetic `trialDaysLeft` (app/trial-copy.ts) shows
-        // the creator in the sidebar, so the email and the widget agree.
-        const left = Math.max(
-          0,
-          Math.ceil((user.trialEndsAt.getTime() - now) / (24 * 60 * 60 * 1000)),
-        );
-        // Only nudge on the last day and once it is over.
-        if (left > 1) continue;
+        const left = trialEndReminderDaysLeft(user, now);
+        if (left === null) continue;
 
         await sendTrialEndingEmail(user.email, left).catch((e) =>
           console.error(`[cron] Failed to send trial-ending email to ${user.email}:`, e)
