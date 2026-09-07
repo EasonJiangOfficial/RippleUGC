@@ -47,7 +47,7 @@ saved delivery evidence; it does not manufacture fresh production proof.
 | Production upload/upgrade presentation and config | Remaining exact end-to-end proof, already active | Provider/config/deploy receipts are narrower than a signed-in end-to-end purchase. Use approved test identity and test-mode transactions. |
 | Unserviceable portfolio generation | Disproved as current live promise | `PORTFOLIO_BUILDER_ENABLED=false`; saved old UI/API 404, new profile API auth behavior. Do not reopen the retired generator. |
 | Deferred warmup cleanup preparation | Completed artifact; destructive cleanup remains deferred | Commit `cc18c6fb9`, guarded SQL outside migrations, zero-count saved reads, disposable replay. Backup availability still unverified; no production drops. |
-| Runbook seven-day trial rule | Confirmed omitted documentation, fixed in this branch | Runbook had no-clock/five-video claims; current rules now distinguish acceptance, continuation, 30-credit budget, and expiration. DEPLOYMENT signup claim corrected. |
+| Runbook seven-day trial rule | Confirmed omitted documentation, fixed in this branch | Runbook had no-clock/five-video claims; current rules now distinguish acceptance, continuation, 30-credit budget, and expiration. Signup remains a separate confirmed gap: password/Google registration still starts and grants a native trial before the Decide choice. |
 
 ## Historical QA inventory is not an open-bug total
 
