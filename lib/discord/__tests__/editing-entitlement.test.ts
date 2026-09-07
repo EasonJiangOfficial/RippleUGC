@@ -7,7 +7,7 @@ import { loadEditingEligibleDiscordIds } from "../editing-entitlement";
 const now = new Date("2026-09-07T05:00:00Z");
 const user = (plan: string, extra = {}) => ({
   id: "user-1", role: "CREATOR", isCreatorEnabled: false, discordUserId: "discord-1", plan,
-  trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true,
+  trialEndsAt: null, stripeSubscriptionId: "sub_new", stripePriceId: plan === "PRO" ? "price_1U4ZLzFDeEerKtlLd6oFkqIb" : "price_1U4ZMqFDeEerKtlLg05luAUT", trialDecisionMade: true,
   creatorTrialGrantedAt: null, scheduledPosts: [], planExpiresAt: null,
   isCoachingAccount: false, ...extra,
 });
@@ -28,11 +28,11 @@ describe("client editing room eligibility", () => {
   );
   it("keeps active MAX trial access but refuses an expired trial's stored MAX", async () => {
     db.user.findMany.mockResolvedValue([user("MAX", {
-      trialDecisionMade: false, trialEndsAt: new Date("2026-09-08T00:00:00Z"),
+      trialDecisionMade: false, stripeSubscriptionId: null, creatorTrialAcceptedAt: new Date("2026-09-07T00:00:00Z"), trialEndsAt: new Date("2026-09-08T00:00:00Z"),
     })]);
     expect((await loadEditingEligibleDiscordIds(["discord-1"], now)).has("discord-1")).toBe(true);
     db.user.findMany.mockResolvedValue([user("MAX", {
-      trialDecisionMade: false, trialEndsAt: new Date("2026-09-01T00:00:00Z"),
+      trialDecisionMade: false, stripeSubscriptionId: null, trialEndsAt: new Date("2026-09-01T00:00:00Z"),
     })]);
     expect((await loadEditingEligibleDiscordIds(["discord-1"], now)).size).toBe(0);
   });
@@ -46,7 +46,7 @@ describe("client editing room eligibility", () => {
     expect(db.brandMembership.count).not.toHaveBeenCalled();
   });
   it("does not regrant Catalyst accounts effectively wound down to Lite", async () => {
-    db.user.findMany.mockResolvedValue([user("MAX", { planExpiresAt: new Date("2026-09-15T00:00:00Z") })]);
+    db.user.findMany.mockResolvedValue([user("MAX", { stripePriceId: "price_legacy", planExpiresAt: new Date("2026-09-15T00:00:00Z") })]);
     db.brandMembership.count.mockResolvedValue(1);
     expect((await loadEditingEligibleDiscordIds(["discord-1"], now)).size).toBe(0);
   });

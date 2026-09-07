@@ -84,7 +84,7 @@ beforeEach(() => {
   mocks.prisma.user.findUnique.mockResolvedValue({ discordUserId: DISCORD_USER });
   mocks.prisma.user.findMany.mockResolvedValue([{
     id: USER_ID, discordUserId: DISCORD_USER, role: "CREATOR", isCreatorEnabled: false, plan: "PRO", trialEndsAt: null,
-    stripeSubscriptionId: "sub_paid", trialDecisionMade: true,
+    stripeSubscriptionId: "sub_paid", stripePriceId: "price_1U4ZLzFDeEerKtlLd6oFkqIb", trialDecisionMade: true,
     creatorTrialGrantedAt: null, scheduledPosts: [], planExpiresAt: null, isCoachingAccount: false,
   }]);
   // Default: the sweep ran a minute ago, so "no row yet" genuinely means

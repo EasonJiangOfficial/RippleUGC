@@ -1,15 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ lock: vi.fn(), staff: vi.fn(), user: vi.fn(), row: vi.fn(), clear: vi.fn(), fetch: vi.fn(), remove: vi.fn(), tx: vi.fn() }));
+const f = vi.hoisted(() => ({ guild: vi.fn(), member: vi.fn(), roles: vi.fn(), lock: vi.fn(), staff: vi.fn(), user: vi.fn(), row: vi.fn(), clear: vi.fn(), fetch: vi.fn(), remove: vi.fn(), tx: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: f.tx } }));
-vi.mock("../rest", () => ({ fetchChannel: f.fetch, deleteChannel: f.remove }));
+vi.mock("../rest", () => ({ fetchGuild:f.guild, fetchGuildMember:f.member, fetchGuildRoles:f.roles, fetchChannel: f.fetch, deleteChannel: f.remove }));
 import { removeConfirmedLiteEditingChannel } from "../editing-entitlement";
 const config = { guildId: "111111111111111111", botToken: "test", creatorSupportCategoryId: "222222222222222222", creatorEditorChatCategoryId: "333333333333333333", botUserId: null, staffRoleIds: [] };
 const user = { id: "u1", role: "CREATOR", isCreatorEnabled: false, plan: "LITE", trialDecisionMade: true, trialEndsAt: null, stripeSubscriptionId: "sub", creatorTrialGrantedAt: null };
 const row = { id: "r1", guildId: config.guildId, discordUserId: "d1", supportChannelId: "support", editingChannelId: "editing" };
-const room = { id: "editing", guild_id: config.guildId, parent_id: config.creatorEditorChatCategoryId, type: 0, permission_overwrites: [{id:"d1",type:1,allow:"1024",deny:"0"}] };
+const room = { id: "editing", guild_id: config.guildId, parent_id: config.creatorEditorChatCategoryId, type: 0, name:"editing-creator-d1", permission_overwrites: [{id:"d1",type:1,allow:"1024",deny:"0"}] };
 const run = () => removeConfirmedLiteEditingChannel(config, "d1", "r1", "editing");
 beforeEach(() => {
   vi.resetAllMocks();
+  process.env.DISCORD_CREATOR_ROLE_ID="444444444444444444";
+  f.guild.mockResolvedValue({ok:true,value:{id:config.guildId,owner_id:"owner"}});
+  f.member.mockResolvedValue({ok:true,value:{user:{id:"d1"},roles:["444444444444444444"]}});
+  f.roles.mockResolvedValue({ok:true,value:[]});
   f.tx.mockImplementation((callback) => callback({ $queryRaw: f.lock, brandTeamMember: { findFirst: f.staff }, user: { findFirst: f.user }, discordMemberProvision: { findUnique: f.row, updateMany: f.clear } }));
   f.staff.mockResolvedValue(null);
   f.user.mockResolvedValue({...user}); f.row.mockResolvedValue({...row});
@@ -32,12 +36,12 @@ describe("Lite client editing channel removal", () => {
     f.user.mockResolvedValue({...user,role:"BRAND",isCreatorEnabled:false});
     expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
   });
-  it.each(["PRO", "MAX", "FREE", "ADMIN"])("preserves %s after a stale Lite candidate read", async (plan) => {
+  it.each(["ADMIN"])("preserves %s after a stale candidate read", async (plan) => {
     f.user.mockResolvedValue({...user,plan}); expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
   });
-  it("does not delete for a missing identity or an unchosen Lite plan", async () => {
-    f.user.mockResolvedValue(null); expect(await run()).toEqual({ok:true,value:false});
-    f.user.mockResolvedValue({...user,trialDecisionMade:false}); expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
+  it("deletes positively identified unlinked creators and unchosen legacy Lite", async () => {
+    f.user.mockResolvedValue(null); expect(await run()).toEqual({ok:true,value:true});
+    f.user.mockResolvedValue({...user,trialDecisionMade:false}); expect(await run()).toEqual({ok:true,value:true});
   });
   it.each([{guild_id:"other"},{parent_id:config.creatorSupportCategoryId},{parent_id:"editor-admin"},{type:4},{permission_overwrites:[]}])("refuses wrong guild, support/admin/category or owner mismatch %j", async (patch) => {
     f.fetch.mockResolvedValue({ok:true,value:{...room,...patch}}); expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();
@@ -56,9 +60,9 @@ describe("Lite client editing channel removal", () => {
     f.user.mockResolvedValue({...user,creatorTrialAcceptedAt:new Date(),creatorTrialCompletedAt:null});
     expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
   });
-  it("preserves the room while a rollout offer awaits acceptance", async () => {
+  it("removes the room while a rollout offer remains unaccepted", async () => {
     f.user.mockResolvedValue({...user,creatorTrialOfferAt:new Date(),creatorTrialAcceptedAt:null,creatorTrialCompletedAt:null});
-    expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
+    expect(await run()).toEqual({ok:true,value:true});
   });
   it("removes after an accepted trial is completed with a Lite decision", async () => {
     f.user.mockResolvedValue({...user,creatorTrialAcceptedAt:new Date(Date.now()-86400000),creatorTrialCompletedAt:new Date()});
@@ -71,4 +75,25 @@ describe("Lite client editing channel removal", () => {
     f.clear.mockRejectedValueOnce(new Error("commit unavailable")); expect((await run()).ok).toBe(false);
     f.fetch.mockResolvedValue({ok:false,failure:{kind:"not_found",message:"missing"}}); expect(await run()).toEqual({ok:true,value:true}); expect(f.remove).toHaveBeenCalledOnce();
   });
+});
+
+
+it("preserves a new-price paid purchase even before the completed marker existed", async () => {
+  f.user.mockResolvedValue({...user,plan:"PRO",stripeSubscriptionId:"sub_new",stripePriceId:"price_1U4ZLzFDeEerKtlLd6oFkqIb"});
+  expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
+});
+it("keeps unknown, staff and privileged live Discord members", async () => {
+  f.member.mockResolvedValue({ok:false,failure:{kind:"not_found"}});
+  expect(await run()).toEqual({ok:true,value:false});
+  f.member.mockResolvedValue({ok:true,value:{user:{id:"d1"},roles:["444444444444444444","admin"]}});
+  f.roles.mockResolvedValue({ok:true,value:[{id:"admin",permissions:"8"}]});
+  expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
+});
+it("dry run validates but never deletes or clears", async () => {
+  expect(await removeConfirmedLiteEditingChannel(config,"d1","r1","editing",{dryRun:true})).toEqual({ok:true,value:true});
+  expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();
+});
+it("rechecks a new accepted trial after Discord reads before deletion", async () => {
+  f.user.mockResolvedValueOnce(user).mockResolvedValue({...user,creatorTrialAcceptedAt:new Date()});
+  expect(await run()).toEqual({ok:true,value:false});expect(f.remove).not.toHaveBeenCalled();
 });
