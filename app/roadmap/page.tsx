@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { CreatorRoadmapPageBody } from "@/components/creator/CreatorRoadmapPageBody";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { authOptions } from "@/lib/auth";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
@@ -96,10 +97,12 @@ export default async function CreatorRoadmapPage({
   if (("error" in acting && acting.error) || !acting.actingUserId) redirect("/login");
 
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
+  const suppressRolloutNotice = acting.impersonating || !!(await guardAdminImpersonation());
   // ⛔ NO PUT-AWAY REDIRECT. See the ruling in the docblock above.
   return (
     <CreatorRoadmapPageBody
       roadmap={roadmap}
+      suppressRolloutNotice={suppressRolloutNotice}
       bounceNotice={creatorBounceNotice(from)}
     />
   );

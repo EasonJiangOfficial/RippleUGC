@@ -1,3 +1,17 @@
+import { sessionIsEditor } from "@/lib/editor/session";
+import { sessionIsVa } from "@/lib/va/session";
+import { hasAnyAdminGrant } from "@/lib/admin/surfaces";
+
+/** Same current identity boundary for login and the roadmap payload. */
+export function isRoadmapRolloutCreator(user: {
+  role?: string; plan?: string; adminRole?: string; adminCapabilities?: string[];
+  isCoachingAccount?: boolean; teamMemberships?: {role?: string; orgType?: string}[];
+} | null | undefined): boolean {
+  return !!user && user.role === "CREATOR" && !user.isCoachingAccount &&
+    user.plan !== "ADMIN" && user.adminRole !== "ADMIN" &&
+    !hasAnyAdminGrant(user.adminCapabilities) && !sessionIsEditor(user) && !sessionIsVa(user);
+}
+
 /** Presentation only. Trial/paid choice activates the guide; no achievement resets. */
 export interface RoadmapRolloutUser {
   creatorTrialOfferAt?: Date | null;

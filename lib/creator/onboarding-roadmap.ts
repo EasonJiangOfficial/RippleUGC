@@ -1,4 +1,4 @@
-import { roadmapRolloutPresentation } from "./roadmap-rollout";
+import { isRoadmapRolloutCreator, roadmapRolloutPresentation } from "./roadmap-rollout";
 /**
  * Server-side creator onboarding roadmap loaders.
  */
@@ -261,6 +261,8 @@ export async function loadCreatorOnboardingSignals(userId: string) {
             autoEditingEnabled: true,
             roadmapCelebratedAt: true,
             roadmapDismissedAt: true,
+            role: true, plan: true, adminRole: true, adminCapabilities: true,
+            isCoachingAccount: true, teamMemberships: { select: { role: true } },
             roadmapRolloutSeenOfferAt: true,
             creatorTrialOfferAt: true,
             creatorTrialAcceptedAt: true,
@@ -401,7 +403,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     display: {
       celebrated: roadmapUser?.roadmapCelebratedAt != null,
       dismissed: roadmapUser?.roadmapDismissedAt != null,
-      ...roadmapRolloutPresentation(roadmapUser),
+      ...roadmapRolloutPresentation(isRoadmapRolloutCreator(roadmapUser) ? roadmapUser : null),
     },
   };
 }

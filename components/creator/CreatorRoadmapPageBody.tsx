@@ -87,6 +87,7 @@ async function patchRoadmapDisplay(
 export function CreatorRoadmapPageBody({
   roadmap,
   bounceNotice,
+  suppressRolloutNotice = false,
 }: {
   roadmap: CreatorOnboardingRoadmap;
   /**
@@ -101,6 +102,7 @@ export function CreatorRoadmapPageBody({
    * the explanation that was missing.
    */
   bounceNotice?: string | null;
+  suppressRolloutNotice?: boolean;
 }) {
   const complete = roadmap.done >= roadmap.total;
   const reduceMotion = useReducedMotion();
@@ -153,7 +155,7 @@ export function CreatorRoadmapPageBody({
         description="Your setup checklist for Ripple."
       />
 
-      {roadmap.display?.rolloutPending && roadmap.display.rolloutVersion && (
+      {!suppressRolloutNotice && roadmap.display?.rolloutPending && roadmap.display.rolloutVersion && (
         <RoadmapRolloutNotice version={roadmap.display.rolloutVersion} />
       )}
 

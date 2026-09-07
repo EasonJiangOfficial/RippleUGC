@@ -262,3 +262,11 @@ describe("CreatorRoadmapPageBody — put away hides NOTHING", () => {
    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
    expect(routerReplace).not.toHaveBeenCalled();
  });
+
+it("does not acknowledge another creator's roadmap in a read-only view", () => {
+ const fetcher=vi.fn();vi.stubGlobal("fetch",fetcher);
+ render(<CreatorRoadmapPageBody suppressRolloutNotice roadmap={roadmapFixture({display:{celebrated:true,dismissed:true,rolloutPending:true,rolloutVersion:"2026-09-07T07:00:00.000Z"}})} />);
+ expect(fetcher).not.toHaveBeenCalled();
+ expect(screen.queryByText(/Your completed steps are saved/)).toBeNull();
+ expect(screen.getByTestId("roadmap-card")).toBeInTheDocument();
+});
