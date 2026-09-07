@@ -464,6 +464,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       makeReq({
         footageAction: "HAND_OFF",
         handOffEditorUserId: RIPPLE_POOL_TARGET,
+        handOffNotes: "  Keep the opening shot.\nCut at 00:12.  ",
       }),
       { params },
     );
@@ -477,8 +478,21 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     // ⛔ THE MONEY INVARIANT. The pool rail charges; the row must not ALSO be
     // walked through the free assigned-editor hand-off.
     expect(createEditRequestMock).toHaveBeenCalledTimes(1);
+    expect(createEditRequestMock).toHaveBeenCalledWith(expect.objectContaining({
+      notes: "Keep the opening shot.\nCut at 00:12.",
+    }));
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects an oversized handoff brief before creating a request", async () => {
+    const response = await PATCH(makeReq({
+      footageAction: "HAND_OFF",
+      handOffEditorUserId: RIPPLE_POOL_TARGET,
+      handOffNotes: "x".repeat(5001),
+    }), { params });
+    expect(response.status).toBe(400);
+    expect(createEditRequestMock).not.toHaveBeenCalled();
   });
 
   // FAILS CLOSED. `allowed` can be true on the ASSIGNMENT arm alone, so the

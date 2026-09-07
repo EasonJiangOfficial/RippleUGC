@@ -160,7 +160,10 @@ describe("the raw-clips section locks itself after a send", () => {
     render(section());
 
     const button = await screen.findByRole("button", { name: SEND_LABEL });
+    await userEvent.type(screen.getByLabelText("Notes for your editor"), "Keep the first shot.");
     await userEvent.click(button);
+    const sent = vi.mocked(fetch).mock.calls.find(([, options]) => options?.method === "PATCH");
+    expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ handOffNotes: "Keep the first shot." });
 
     // THE WHOLE SECTION CHANGED, not just the button's disabled attribute.
     expect(await screen.findByTestId("awaiting-final-video")).toBeTruthy();

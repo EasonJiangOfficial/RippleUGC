@@ -126,6 +126,7 @@ export function SendClipsToEditorButton({
   const reasonId = useId();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notes, setNotes] = useState("");
   /**
    * ⚠️ A REF, NOT THE `pending` STATE, AND BOTH ARE KEPT.
    *
@@ -232,6 +233,7 @@ export function SendClipsToEditorButton({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           footageAction: "HAND_OFF",
+          ...(toPool && notes.trim() ? { handOffNotes: notes.trim() } : {}),
           // The server re-checks a NAMED editor against the EditorAssignment
           // row and notifies only them. The `RIPPLE_POOL_TARGET` sentinel is
           // re-checked against the POOL PLAN GATE instead and takes the
@@ -322,6 +324,7 @@ export function SendClipsToEditorButton({
     selected,
     selectedId,
     toPool,
+    notes,
     ensurePostId,
     onUpdated,
     pending,
@@ -464,6 +467,20 @@ export function SendClipsToEditorButton({
     return (
       <div className="mt-3 flex flex-col gap-1">
         {picker}
+        {toPool && (
+          <label className="mb-2 flex flex-col gap-1.5 text-control text-themed-muted">
+            Notes for your editor
+            <textarea
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              disabled={pending}
+              rows={3}
+              maxLength={5000}
+              placeholder="Optional: pacing, shots to keep, or anything to change."
+              className="glass-input w-full resize-y px-3 py-2 text-body-sm"
+            />
+          </label>
+        )}
         <Button
           type="button"
           size="sm"
