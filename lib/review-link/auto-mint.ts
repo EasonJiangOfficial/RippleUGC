@@ -136,7 +136,7 @@ export async function syncReviewLinkForPost(
       videoId: true,
       // The gate needs these to tell a finished cut from raw clips — a post out
       // at an editor, or holding an unaccepted delivery, must NOT mint a link.
-      creativePhase: true,
+      creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
       editedVideoId: true,
       autoFeedbackOverride: true,
       reviewPublicId: true,
@@ -157,6 +157,7 @@ export async function syncReviewLinkForPost(
     autoFeedbackOverride: post.autoFeedbackOverride,
     ownerLinksDisabled,
     creativePhase: post.creativePhase,
+    editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
     editedVideoId: post.editedVideoId,
     plannedEditRequests: post.plannedEditRequests,
   };

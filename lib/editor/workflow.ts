@@ -1,10 +1,10 @@
+import { isOutAtEditor, type EditorHoldRow } from "@/lib/posts/editor-hold";
 /**
  * Editor row workflow — the pure state machine behind the editor's Start /
  * Finish controls, kept side-effect-free so it is exhaustively unit-testable.
  *
- * The workflow is layered ON TOP of the creator's `creativePhase`: an editor
- * only ever acts on a row the creator has in the EDITING phase. Within that
- * phase the editor drives their own sub-state:
+ * The editor drives the job state independently of the creator's board
+ * column. Active named-job clocks preserve the handoff after a board move:
  *
  *   NOT_STARTED  --START-->  IN_PROGRESS  --FINISH-->  DONE
  *
@@ -24,7 +24,7 @@ export type EditorState = (typeof EDITOR_STATES)[number];
 export type EditorAction = "START" | "FINISH";
 
 /** The mutable current state a transition is planned against. */
-export interface EditorRowState {
+export interface EditorRowState extends EditorHoldRow {
   editorState: string;
   creativePhase: string;
   /** When editing started this round — the base for the session net at FINISH. */
@@ -93,7 +93,7 @@ const EDITING = "EDITING";
  *            an idempotent no-op; on DONE it is rejected (already finished).
  *   FINISH — only IN_PROGRESS may finish (you cannot Finish before Start).
  *            Repeat on DONE is an idempotent no-op.
- * Both require the row still be in the EDITING creative phase.
+ * Both require an active named handoff, independent of its board column.
  */
 export function planEditorTransition(
   current: EditorRowState,
@@ -114,11 +114,11 @@ export function planEditorTransition(
       };
     }
     // editorState === NOT_STARTED
-    if (creativePhase !== EDITING) {
+    if (!isOutAtEditor(current)) {
       return {
         ok: false,
         status: 409,
-        message: "Only a video in the Editing phase can be started.",
+        message: "This video is no longer with your editor.",
       };
     }
     return {
@@ -143,11 +143,11 @@ export function planEditorTransition(
       message: "Start editing before finishing.",
     };
   }
-  if (creativePhase !== EDITING) {
+  if (!isOutAtEditor(current)) {
     return {
       ok: false,
       status: 409,
-      message: "Only a video in the Editing phase can be sent to Feedback.",
+      message: "This video is no longer with your editor.",
     };
   }
   // Accumulate this session's NET editing time onto the durable running total.
@@ -170,7 +170,7 @@ export function planEditorTransition(
       editorState: "DONE",
       editDoneAt: ctx.now,
       // The single reused EDITING -> FEEDBACK creative-phase transition.
-      creativePhase: "FEEDBACK",
+      ...(creativePhase === EDITING ? { creativePhase: "FEEDBACK" as const } : {}),
       // A new feedback round invalidates any prior creator approval.
       footageApprovedAt: null,
       editNetMs: priorNetMs + sessionNetMs,

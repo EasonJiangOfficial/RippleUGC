@@ -42,6 +42,9 @@ export interface LockedEditPost {
   id: string;
   editorState: string;
   creativePhase: string;
+  editClaimDueAt?: Date | null;
+  editDeliveryDueAt?: Date | null;
+  plannedEditRequests?: ReadonlyArray<{ status: string }>;
   /** Base for this session's net at FINISH (null after a revision reset). */
   editStartedAt: Date | null;
   /** Preserved on an attach-only race (never overwritten with attach time). */
@@ -81,6 +84,8 @@ export async function lockEditPostRow(
       id: true,
       editorState: true,
       creativePhase: true,
+      editClaimDueAt: true, editDeliveryDueAt: true,
+      plannedEditRequests: { select: { status: true } },
       editStartedAt: true,
       editDoneAt: true,
       editNetMs: true,

@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Daily editor-trend evaluation (cron 05:45 UTC — after creator-trend-alerts).
  *
@@ -100,7 +101,7 @@ async function evaluateOrg(
       by: ["userId"],
       where: {
         userId: { in: allCreatorIds },
-        creativePhase: "EDITING",
+        ...OUT_AT_EDITOR_WHERE,
       },
       _count: { _all: true },
     });

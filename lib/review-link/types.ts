@@ -30,6 +30,8 @@ export interface ReviewLinkEligibilityInput {
    * this field exists to close (see `lib/posts/editor-hold.ts`).
    */
   readonly creativePhase: string | null;
+  readonly editClaimDueAt?: Date | string | null;
+  readonly editDeliveryDueAt?: Date | string | null;
   /**
    * `ScheduledPost.editedVideoId` — the editor's delivered cut. Set and NOT
    * equal to `videoId` means the delivery has not been accepted yet, so

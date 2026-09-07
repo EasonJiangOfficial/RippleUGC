@@ -486,7 +486,8 @@ export async function recoverOverdueScheduledPosts(
       // Only for the in-loop re-check below — the WHERE above already excludes
       // this phase; the column is read again because the window read and the
       // CAS are not one transaction.
-      creativePhase: true,
+      creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
+      plannedEditRequests: { select: { status: true } },
     },
   });
 

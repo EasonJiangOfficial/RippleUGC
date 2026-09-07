@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Tests for `getEditorPlanner` — the editor RESTRICTED planner read path.
  *
@@ -72,7 +73,7 @@ describe("getEditorPlanner", () => {
   it("queries the EDITING + FEEDBACK sections, scoped to the passed creatorUserIds", async () => {
     await getEditorPlanner(["creator-a", "creator-b"]);
     const arg = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    expect(arg.where.creativePhase).toEqual({ in: ["EDITING", "FEEDBACK"] });
+    expect(arg.where.OR).toEqual([OUT_AT_EDITOR_WHERE, { creativePhase: "FEEDBACK", plannedEditRequests: { none: {} } }]);
     expect(arg.where.userId).toEqual({ in: ["creator-a", "creator-b"] });
   });
 

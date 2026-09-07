@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
@@ -85,9 +86,9 @@ describe("getEditorDashboard", () => {
     expect(trendCall.where.editorState).toBe("DONE");
   });
 
-  it("builds editor queue snapshot from EDITING-phase editor states only", async () => {
-    mockPrisma.scheduledPost.findMany.mockImplementation((args: { where?: { creativePhase?: string } }) => {
-      if (args?.where?.creativePhase === "EDITING") {
+  it("builds editor queue snapshot from durable named editor jobs", async () => {
+    mockPrisma.scheduledPost.findMany.mockImplementation((args: { where?: { OR?: unknown } }) => {
+      if (args?.where?.OR === OUT_AT_EDITOR_WHERE.OR) {
         return Promise.resolve([
           { editorState: "NOT_STARTED" },
           { editorState: "IN_PROGRESS" },
