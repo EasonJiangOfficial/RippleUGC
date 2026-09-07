@@ -253,6 +253,8 @@ import {
   dealEdgeStyle,
 } from "@/components/posts/composer/DealOptionRow";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
+import { editorSubmitRefusal, type EditorSubmitRefusal } from "@/lib/editor/submit-refusal";
+import { EditorSubmitRefusalNotice } from "@/components/posts/EditorSubmitRefusalNotice";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import type {
@@ -859,6 +861,12 @@ export function NewVideoComposer({
   // The REF is the real lock — two fast clicks both pass a state-only guard.
   const submittingRef = useRef(false);
   const editSubmitKeyRef = useRef<string | null>(null);
+  const editorAttemptBodyRef = useRef<string | null>(null);
+  const editorContextRef = useRef<{ campaignId: typeof campaignId; reference: typeof reference } | null>(null);
+  const composerGenerationRef = useRef(0);
+  useEffect(() => () => { composerGenerationRef.current += 1; }, []);
+  const [pendingEditorPostId, setPendingEditorPostId] = useState<string | null>(null);
+  const [editorRefusal, setEditorRefusal] = useState<EditorSubmitRefusal | null>(null);
   const draftingRef = useRef(false);
 
   // Per-platform settings, keyed by accountId (same shape PlannerSlideout uses).
@@ -2208,12 +2216,18 @@ export function NewVideoComposer({
   );
 
   const resetAll = useCallback(() => {
+    composerGenerationRef.current += 1;
+    editorAttemptBodyRef.current = null;
+    editorContextRef.current = null;
     setPath(null);
     // All the way out, to Post-or-Plan. A reset is "start again", and landing
     // back on one-or-many would strand a creator who wanted the other path.
     setFork("root");
     setStep("campaign");
     setPostId(null);
+    setPendingEditorPostId(null);
+    setEditorRefusal(null);
+    editSubmitKeyRef.current = null;
     setVideoId(null);
     setVideoName("");
     setCaption("");
@@ -3318,27 +3332,27 @@ export function NewVideoComposer({
    * nothing extra to say.
    */
   const sendToEditor = useCallback(
-    async (scheduledPostId: string): Promise<string> => {
-      const referenceVideoId = reference?.referenceVideoId?.trim();
+    async (scheduledPostId: string): Promise<boolean> => {
+      const generation = composerGenerationRef.current;
+      const source = editorContextRef.current ?? { campaignId, reference };
+      const referenceVideoId = source.reference?.referenceVideoId?.trim();
       if (!referenceVideoId) {
         // Q12.3: the reference video is REQUIRED, and it is NOT NULL in the
         // database — a request without one cannot be persisted at all. The
         // assets step says so before any file is accepted; this is the
         // belt-and-braces for a reference cleared after uploading.
-        return " Your files weren't sent: an editing request needs a reference video.";
+        setEditorRefusal(editorSubmitRefusal({ error: "Choose a reference video before retrying the editing request." }));
+        return false;
       }
       try {
         if (!editSubmitKeyRef.current) {
           editSubmitKeyRef.current = crypto.randomUUID();
         }
-        const res = await fetch("/api/editing/requests", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        if (!editorAttemptBodyRef.current) editorAttemptBodyRef.current = JSON.stringify({
             referenceVideoId,
-            referenceVideoType: reference?.type ?? null,
-            referenceVideoSnapshot: reference?.snapshot ?? null,
-            campaignId: campaignId || null,
+            referenceVideoType: source.reference?.type ?? null,
+            referenceVideoSnapshot: source.reference?.snapshot ?? null,
+            campaignId: source.campaignId || null,
             caption: caption || null,
             // The creator's directions (owner, 2026-08-08). Trimmed to null so
             // an untouched textarea does not store an empty string the editor
@@ -3352,24 +3366,37 @@ export function NewVideoComposer({
             // OFF unless the creator ticked the box on the assets step.
             autoEdit,
             clientKey: editSubmitKeyRef.current,
-          }),
+          });
+        const res = await fetch("/api/editing/requests", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: editorAttemptBodyRef.current,
         });
+        if (generation !== composerGenerationRef.current) { if (res.ok) notifyCreditsChanged(); return false; }
         if (!res.ok) {
-          const body = await safeJson<{ error?: string }>(res);
-          return ` Your post is planned, but the files weren't sent: ${
-            body?.error ?? "the editing request was refused."
-          }`;
+          const refusal = editorSubmitRefusal(await safeJson(res));
+          if (generation !== composerGenerationRef.current) return false;
+          setEditorRefusal(refusal);
+          if (refusal.discarded) {
+            const discarded = new Set(assets.map((asset) => asset.storagePath));
+            setAssets((current) => current.filter((asset) => !discarded.has(asset.storagePath)));
+            editSubmitKeyRef.current = null;
+            editorAttemptBodyRef.current = null;
+            setStep("clips");
+          }
+          return false;
         }
         // ONE sentence now, not two. The old pair said "queued for an
         // automatic first pass" vs "your editor cuts it by hand" — which, in
         // the owner's vocabulary, described the SAME thing in opposite words.
         // Reaching this line at all means the toggle was on.
         editSubmitKeyRef.current = null;
+        editorAttemptBodyRef.current = null;
         // 4 `EDIT` credits, charged inside `createEditRequest`'s transaction.
         notifyCreditsChanged();
-        return " Your material is with the editors.";
+        setEditorRefusal(null);
+        return true;
       } catch {
-        return " Your post is planned, but the files couldn't be sent to an editor.";
+        if (generation === composerGenerationRef.current) setEditorRefusal(editorSubmitRefusal(null));
+        return false;
       }
     },
     [assets, autoEdit, campaignId, caption, editorNotes, reference],
@@ -3377,6 +3404,23 @@ export function NewVideoComposer({
 
   const handleFinish = useCallback(async () => {
     if (submittingRef.current) return;
+    const generation = composerGenerationRef.current;
+
+    // The planner write already committed. Recovery must not schedule or debit it again.
+    if (pendingEditorPostId) {
+      if (!assets.length || !autoEdit) return;
+      submittingRef.current = true;
+      setSubmitting(true);
+      try {
+        if (await sendToEditor(pendingEditorPostId)) {
+          setPendingEditorPostId(null);
+          toast.success("Your material is with the editors.");
+          resetAll();
+          onCreated();
+        }
+      } finally { submittingRef.current = false; setSubmitting(false); }
+      return;
+    }
 
     // BELT AND BRACES. `canAdvance("platforms", …)` should make both of these
     // unreachable — they are re-checked because a client-side gate is not a
@@ -3425,7 +3469,7 @@ export function NewVideoComposer({
     setSubmitting(true);
     try {
       const id = await ensureDraft();
-      if (!id) return;
+      if (!id || generation !== composerGenerationRef.current) return;
 
       const body: Record<string, unknown> = {
         description: caption,
@@ -3467,6 +3511,7 @@ export function NewVideoComposer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      if (generation !== composerGenerationRef.current) { if (res.ok) notifyCreditsChanged(); return; }
       if (!res.ok) {
         const err = await safeJson<{ error?: string }>(res);
         const message = err?.error ?? "Couldn't schedule the post.";
@@ -3493,21 +3538,18 @@ export function NewVideoComposer({
       // handoff that can only be refused is 4 credits of anxiety and a scary
       // toast. This is the client stating the same contract.
       //
-      // ⚠️ AND THE TIER, THIRD. `editingAvailable === false` OMITS the `assets`
-      // step, so a LITE creator can never stage a file or flip the toggle and
-      // the first two terms are already false — this is belt AND braces for the
-      // one case they are not: a plan that changed mid-composer, after material
-      // was staged. Attempting the handoff there would be a guaranteed 403 and a
-      // scary toast on an otherwise successful post. `!== false` rather than
-      // truthiness, because `undefined` (not yet known) must not block a PRO
-      // creator's handoff.
+      // A changed client tier cannot silently drop already-staged material.
+      // Let the server's fresh entitlement check refuse it and keep recovery open.
       if (
         path === "plan" &&
-        editingAvailable !== false &&
         autoEdit &&
         assets.length > 0
       ) {
-        handoffNote = await sendToEditor(id);
+        editorContextRef.current = { campaignId, reference };
+        setPendingEditorPostId(id);
+        if (!await sendToEditor(id)) return;
+        setPendingEditorPostId(null);
+        handoffNote = " Your material is with the editors.";
       }
 
       toast.success(
@@ -3527,6 +3569,8 @@ export function NewVideoComposer({
     }
   }, [
     accountIds,
+    pendingEditorPostId,
+    reference,
     assets.length,
     autoEdit,
     caption,
@@ -3912,6 +3956,11 @@ export function NewVideoComposer({
           it must survive the `goBack` the creator reaches for next. Same
           component, same `planRefusalAction` decision — see
           `components/accounts/AccountsContent.tsx` for the third caller. */}
+      {editorRefusal && <div className="mb-3 space-y-3">
+        <p className="text-body-sm text-themed">Your post is already saved in the planner. Only the editing request needs to be retried.</p>
+        <EditorSubmitRefusalNotice refusal={editorRefusal} onBuyCredits={handleBuyCredits} />
+        {pendingEditorPostId && assets.length > 0 ? <Button variant="secondary" disabled={submitting} onClick={() => void handleFinish()}>Retry editing request</Button> : null}
+      </div>}
       {planRefusal && (
         <PlanRefusalNotice
           testId="composer-plan-refusal"
@@ -4383,7 +4432,7 @@ export function NewVideoComposer({
             />
           )}
 
-          {step === "clips" && !batch && !clipsEditing.awaiting && assets.length === 0 && !assetsUploading && (
+          {step === "clips" && !batch && !clipsEditing.awaiting && assets.length === 0 && !assetsUploading && !pendingEditorPostId && (
             <UploadArea
               testId="composer-clips-step-area"
               title={RAW_CLIPS_AREA_TITLE}
@@ -4566,7 +4615,7 @@ export function NewVideoComposer({
           {/* Keep an already-staged legacy upload on its original submission
               path. Fresh drafts use only the handoff above; never mount both
               uploaders or hide a transfer already in progress. */}
-          {step === "clips" && !batch && !clipsEditing.awaiting && (assets.length > 0 || assetsUploading) && (
+          {step === "clips" && !batch && !clipsEditing.awaiting && (assets.length > 0 || assetsUploading || pendingEditorPostId !== null) && (
             <ComposerAssetsStep
               gate={editGate}
               hasReferenceVideo={reference !== null}
