@@ -2557,6 +2557,8 @@ model ScheduledPost {
   // Non-NULL means "a human publishes this; the queue must never touch it".
   // See the `PublishHandoff` enum docblock above for why marking precedes the
   // Sheet write.
+  /// Null retains legacy routing. SWELLO never falls back to a legacy provider.
+  publishTransport String?
   publishHandoff   PublishHandoff?
   // ═══ WHICH FULFILMENT RAIL THE CREATOR CHOSE FOR THIS POST ═══════════════
   // Owner, 2026-08-08: *"I keep the normal api posting for all plans … then
@@ -11055,6 +11057,8 @@ model SwelloOperation {
   revision Int
   requestHash String
   requestBody Json
+  /// Internal complete-set authorization; never accepted from provider or request JSON.
+  authorizationSnapshot Json?
   clientReference String @unique
   idempotencyKey String @unique
   remoteAccountId Int
