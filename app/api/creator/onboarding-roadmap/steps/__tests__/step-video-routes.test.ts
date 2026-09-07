@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   platformCourseOrgId: vi.fn(),
   createSignedDownloadUrl: vi.fn(),
   prisma: {
+    user: { findUnique: vi.fn() },
     lesson: { findFirst: vi.fn() },
     lessonProgress: { findUnique: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
     creatorOnboardingStepProgress: { upsert: vi.fn(), updateMany: vi.fn() },
@@ -98,6 +99,7 @@ beforeEach(() => {
     impersonating: false,
     error: null,
   });
+  mocks.prisma.user.findUnique.mockResolvedValue({ role: "CREATOR", isCreatorEnabled: false, isCoachingAccount: false });
   mocks.getCreatorOnboardingRoadmap.mockResolvedValue(roadmap());
   mocks.platformCourseOrgId.mockResolvedValue(ORG);
   mocks.prisma.lesson.findFirst.mockResolvedValue({
@@ -522,11 +524,10 @@ describe("the lesson lock inside an open step", () => {
 });
 
 describe("complete — the MANUAL tick", () => {
-  it("a SYSTEM creator is refused 403 — this must never satisfy a nav gate", async () => {
+  it("a SYSTEM creator can check off a step without doing its task", async () => {
     const res = await complete(post(), ctx("second"));
-    expect(res.status).toBe(403);
-    await expect(res.json()).resolves.toMatchObject({ code: "not_manual" });
-    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).toHaveBeenCalled();
   });
 
   it("a MANUAL creator ticks the CURRENT step", async () => {
@@ -543,22 +544,20 @@ describe("complete — the MANUAL tick", () => {
     );
   });
 
-  it("a LOCKED step is refused 403 — ticking ahead is watching ahead", async () => {
+  it("a creator can check off a later step without completing earlier tasks", async () => {
     mocks.getCreatorOnboardingRoadmap.mockResolvedValue(roadmap({ mode: "MANUAL" }));
     const res = await complete(post(), ctx("third"));
-    expect(res.status).toBe(403);
-    await expect(res.json()).resolves.toMatchObject({ code: "step_locked" });
-    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).toHaveBeenCalled();
   });
 
-  it("an unwatched REQUIRED video refuses 409", async () => {
+  it("an unwatched video never blocks manual completion", async () => {
     // `canCheckOff` is false because the video is unwatched; the step is still
     // current, so this is the only remaining reason.
     mocks.getCreatorOnboardingRoadmap.mockResolvedValue(roadmap({ mode: "MANUAL" }));
     const res = await complete(post(), ctx("second"));
-    expect(res.status).toBe(409);
-    await expect(res.json()).resolves.toMatchObject({ code: "video_not_finished" });
-    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).toHaveBeenCalled();
   });
 
   it("an already-done step is an idempotent no-op, not a second stamp", async () => {
@@ -582,6 +581,23 @@ describe("complete — the MANUAL tick", () => {
     const res = await complete(post(), ctx("second"));
     expect(res.status).toBe(403);
     await expect(res.json()).resolves.toMatchObject({ code: "read_only" });
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("creator self-checkoff authorization", () => {
+  it("refuses unknown and hidden steps", async () => {
+    expect((await complete(post(), ctx("not-a-step"))).status).toBe(404);
+    mocks.getCreatorOnboardingRoadmap.mockResolvedValue(roadmap({ skipped: ["second"] }));
+    expect((await complete(post(), ctx("second"))).status).toBe(404);
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).not.toHaveBeenCalled();
+  });
+  it("refuses a VA and an anonymous request", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ role: "VA" });
+    expect((await complete(post(), ctx("second"))).status).toBe(403);
+    mocks.resolveActingUserId.mockResolvedValue({ error: new Response(null, { status: 401 }) });
+    expect((await complete(post(), ctx("second"))).status).toBe(401);
     expect(mocks.prisma.creatorOnboardingStepProgress.upsert).not.toHaveBeenCalled();
   });
 });

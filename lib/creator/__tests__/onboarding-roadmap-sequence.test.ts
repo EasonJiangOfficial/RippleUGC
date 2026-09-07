@@ -420,7 +420,7 @@ describe("a step with TWO lessons: in order, and both required", () => {
     expect(step(r, "credits").state).toBe("current");
   });
 
-  it("`canCheckOff` waits for BOTH lessons, not the first — MANUAL mode", () => {
+  it("manual checkoff does not require either attached lesson", () => {
     // `discord` is ticked by hand, so `credits` is the CURRENT row: in MANUAL
     // mode a live predicate finishes nothing, so without the tick the walk
     // stops one row early and this case would be about the wrong step.
@@ -442,7 +442,7 @@ describe("a step with TWO lessons: in order, and both required", () => {
 
     const half = manualAtCredits(["boosted"]);
     expect(step(half, "credits").state).toBe("current");
-    expect(step(half, "credits").canCheckOff).toBe(false);
+    expect(step(half, "credits").canCheckOff).toBe(true);
 
     const both = manualAtCredits(["boosted", "credits-video"]);
     expect(step(both, "credits").canCheckOff).toBe(true);
@@ -609,20 +609,20 @@ describe("MANUAL mode: the creator ticks their own steps", () => {
     expect(step(r, "credits").canCheckOff).toBe(true);
   });
 
-  it("`canCheckOff` is false while a required video is unwatched", () => {
+  it("manual checkoff is available while a video is unwatched", () => {
     const r = build({ ...manual }, { steps: { discord: { lessonId: "lesson-1" } } });
-    expect(step(r, "discord").canCheckOff).toBe(false);
+    expect(step(r, "discord").canCheckOff).toBe(true);
   });
 
-  it("`canCheckOff` is false on every LOCKED step — ticking ahead is watching ahead", () => {
+  it("later steps can be marked complete without earlier tasks", () => {
     const r = build(manual);
-    expect(step(r, "campaign").canCheckOff).toBe(false);
-    expect(step(r, "accounts").canCheckOff).toBe(false);
+    expect(step(r, "campaign").canCheckOff).toBe(true);
+    expect(step(r, "accounts").canCheckOff).toBe(true);
   });
 
-  it("a SYSTEM creator can never check anything off", () => {
+  it("SYSTEM creators can check off every unfinished applicable step", () => {
     const r = build({ discordJoined: true });
-    expect(r.steps.every((s) => s.canCheckOff === false)).toBe(true);
+    expect(r.steps.filter((s) => !s.skipped && s.state !== "done").every((s) => s.canCheckOff)).toBe(true);
   });
 
   it("`publish` is tickable by hand once the required steps are ticked", () => {
@@ -681,5 +681,20 @@ describe("MANUAL creators are never walled", () => {
   it("absent mode reads as SYSTEM — a fixture cannot hand out an unlocked product", () => {
     const r = build();
     expect(creatorOnboardingBounce("/dashboard", { nextStep: r.nextStep })).toBe("/roadmap");
+  });
+});
+
+
+describe("persisted self-completion", () => {
+  it("restores every checked step without task activity or video watches", () => {
+    const initial = build({}, { steps: { credits: { lessonId: "unwatched" } } });
+    const stepProgress = Object.fromEntries(initial.steps.filter(s => !s.skipped).map(s => [s.id, { manualCompletedAt: new Date("2026-09-07T07:00:00Z") }]));
+    const stored = JSON.parse(JSON.stringify(stepProgress));
+    const restored = build({ stepProgress: stored }, { steps: { credits: { lessonId: "unwatched" } } });
+    expect(restored.steps.filter(s => !s.skipped).every(s => s.state === "done")).toBe(true);
+    expect(restored.done).toBe(restored.total);
+    expect(restored.focusMode).toBe(false);
+    expect(BASE.accountCount).toBe(0);
+    expect(BASE.publishedPostCount).toBe(0);
   });
 });
