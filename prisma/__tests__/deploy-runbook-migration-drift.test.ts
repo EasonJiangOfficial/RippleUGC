@@ -411,11 +411,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // 149 -> 150: verified 2026-09-07 07:21:45 UTC, 149 current names applied;
 // Facebook sync state is the only pending migration, zero unresolved failures.
 // 152 -> 153: rollout receipt after verified payout/feed migration deployment.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 153;
+// 153 -> 156: fresh 2026-09-07 13:48:40 UTC read confirms153 baseline names
+// applied, zero unresolved, three additive Swello migrations pending.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 156;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
-  "20260907154000_roadmap_rollout_seen",
+  "20260907152000_swello_account_mappings",
+  "20260907170000_swello_operation_journal",
+  "20260907171000_swello_account_sync_cursor",
 ];
 
 function migrationDirs(): string[] {
