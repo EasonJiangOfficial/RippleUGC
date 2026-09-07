@@ -1346,6 +1346,46 @@ const TOOLCHAIN_PACKAGES = new Set([
 ]);
 const TOOLCHAIN_SCOPES = new Set(["@esbuild", "@prisma", "@playwright", "@vitest"]);
 
+// The worker probes downloaded media with this optional platform dependency.
+// Permit one installed file, not every executable in the installer scope.
+function isPinnedFfprobe(p) {
+  const fs = require("node:fs"), path = require("node:path");
+  const pkg = `@ffprobe-installer/${process.platform}-${process.arch}`;
+  const dir = path.join(REPO_ROOT, "node_modules", pkg);
+  const expected = path.join(dir, "ffprobe");
+  if (path.resolve(String(p)) !== expected) return false;
+  try {
+    const stat = fs.lstatSync(expected);
+    if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(expected) !== expected) return false;
+    if (process.getuid && stat.uid !== process.getuid()) return false;
+    const installed = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    const lock = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8"));
+    const pinned = lock.packages?.[`node_modules/${pkg}`];
+    return installed.name === pkg && installed.version === pinned?.version && /^sha512-/.test(pinned?.integrity || "");
+  } catch { return false; }
+}
+
+function localFfprobeArgs(file, args, options, effectiveBin = file) {
+  const directProbe = isPinnedFfprobe(resolveBinaryPath(file) ?? file);
+  if (isPinnedFfprobe(resolveBinaryPath(effectiveBin) ?? effectiveBin) && !directProbe) {
+    throw new Error("qa-preflight: wrapped ffprobe invocation is refused; use direct execFile/spawn");
+  }
+  if (!directProbe) return args;
+  const fs = require("node:fs");
+  const expected = ["-v", "error", "-print_format", "json", "-show_format", "-show_streams"];
+  const input = args[expected.length];
+  if (options?.shell || args.length !== expected.length + 1 ||
+      expected.some((value, index) => args[index] !== value) ||
+      typeof input !== "string" || /^[a-z][a-z0-9+.-]*:/i.test(input)) {
+    throw new Error("qa-preflight: ffprobe accepts only the worker's local-file probe arguments");
+  }
+  try { if (!fs.statSync(input).isFile()) throw new Error("not a file"); }
+  catch { throw new Error("qa-preflight: ffprobe input must be an existing local file"); }
+  // Even a local playlist may reference a remote URL. Restrict protocols in
+  // the native process, where a Node socket preload cannot follow it.
+  return ["-protocol_whitelist", "file,pipe", ...args];
+}
+
 /** null when `p` is not a node_modules path at all; otherwise the verdict on
  *  it. `.../node_modules/a/node_modules/@esbuild/x/bin/esbuild` is judged on
  *  the INNERMOST package, and on THIS repo's node_modules as the root. */
@@ -1362,6 +1402,7 @@ function toolchainAllowance(p) {
   if (seg[0] === ".bin") return { ok: true };
   const scope = seg[0].startsWith("@") ? seg[0] : null;
   const pkg = scope ? `${scope}/${seg[1] ?? ""}` : seg[0];
+  if (scope === "@ffprobe-installer" && isPinnedFfprobe(p)) return { ok: true };
   if (TOOLCHAIN_PACKAGES.has(pkg) || (scope && TOOLCHAIN_SCOPES.has(scope))) return { ok: true };
   return {
     ok: false,
@@ -1906,7 +1947,7 @@ function installChildProcessGuard() {
       const { bin, argv } = effectiveCommand(command, args, options);
       assertChildAllowed(bin, argv);
       const opts = { ...options, env: childEnv(bin, options.env) };
-      return original[name](command, args, opts);
+      return original[name](command, localFfprobeArgs(command, args, options, bin), opts);
     };
     fn.__qaGuarded = true;
     cp[name] = fn;
@@ -1922,7 +1963,8 @@ function installChildProcessGuard() {
       const { bin, argv } = effectiveCommand(file, args, options);
       assertChildAllowed(bin, argv);
       const opts = { ...options, env: childEnv(bin, options.env) };
-      return cb ? original[name](file, args, opts, cb) : original[name](file, args, opts);
+      const safeArgs = localFfprobeArgs(file, args, options, bin);
+      return cb ? original[name](file, safeArgs, opts, cb) : original[name](file, safeArgs, opts);
     };
     fn.__qaGuarded = true;
     cp[name] = fn;
@@ -1936,6 +1978,9 @@ function installChildProcessGuard() {
       const cb = typeof rest[rest.length - 1] === "function" ? rest.pop() : undefined;
       const options = rest[0] || {};
       const bin = shellHead(command);
+      if (isPinnedFfprobe(resolveBinaryPath(bin) ?? bin)) {
+        throw new Error("qa-preflight: ffprobe must use execFile/spawn with local-file arguments, not a shell");
+      }
       assertChildAllowed(bin, String(command).trim().split(/\s+/).slice(1));
       const opts = { ...options, env: childEnv(bin, options.env) };
       return cb ? original[name](command, opts, cb) : original[name](command, opts);
