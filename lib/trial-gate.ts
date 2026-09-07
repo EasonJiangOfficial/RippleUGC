@@ -370,8 +370,8 @@ export function isTrialOver(
   user: TrialFundedUser,
   now: Date = new Date(),
 ): boolean {
-  const trialEnd = creatorRolloutTrialEndsAt(user) ?? user.trialEndsAt;
-  return Boolean(trialEnd && trialEnd.getTime() <= now.getTime());
+  const trialEndsAt = creatorRolloutTrialEndsAt(user) ?? user.trialEndsAt;
+  return Boolean(trialEndsAt && trialEndsAt.getTime() <= now.getTime());
 }
 
 /**
