@@ -22,3 +22,16 @@ it("does not repeat linked rows if served an older response", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(view.container.textContent).toBe("");
 });
+
+import { EditorLocaleProvider } from "@/lib/i18n/useEditorLocale";
+import { translatorFor } from "@/lib/i18n/catalogue";
+it.each(["en", "hi", "id", "tl", "ur"] as const)("renders list labels and status in %s without translating the creator's title", async (locale) => {
+  localStorage.setItem("ripple.editor.locale", locale);
+  const t = translatorFor(locale, "marketplace");
+  fetchMock.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ requests: [{ id: "request", title: "  Original title  ", state: "AVAILABLE", scheduledPostId: null }] }))));
+  render(<EditorLocaleProvider persist={false}><UnlinkedEditRequests /></EditorLocaleProvider>);
+  await screen.findByRole("heading", { name: t("creatorRequest.listTitle") });
+  expect(screen.getByText(t("creatorRequest.AVAILABLE"))).toBeTruthy();
+  expect(screen.getByText("Original title").textContent).toBe("  Original title  ");
+  localStorage.removeItem("ripple.editor.locale");
+});
