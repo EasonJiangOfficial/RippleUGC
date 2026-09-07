@@ -220,10 +220,10 @@ describe("boostedFreezeLockReason", () => {
     expect(boostedFreezeLockReason(p(MIN), now)).toBe(BOOSTED_FREEZE_LOCK_COPY);
   });
 
-  it("reads an overdue boosted post as LOCKED, because staff may be posting it now", () => {
+  it("releases an overdue post's clock gate so the server can verify the partner state", () => {
     expect(
       boostedFreezeLockReason({ premiumRail: true, scheduledAt: at(-60 * MIN) }, now),
-    ).toBe(BOOSTED_FREEZE_LOCK_COPY);
+    ).toBeNull();
   });
 
   it("never locks a normal post, however close", () => {

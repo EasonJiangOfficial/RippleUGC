@@ -30,7 +30,7 @@
  *      the moment the editor needed it.
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/toast-context", () => ({
@@ -716,7 +716,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     // all. The exact count is a design decision; "is it clamped" is the
     // invariant, because an unclamped brief on ten pool rows buries ten Claim
     // buttons.
-    expect(screen.getByTestId("editor-pool-notes").className).toMatch(
+    const previewText = within(screen.getByTestId("editor-pool-notes")).getByText(notes, { normalizer: (text) => text });
+    expect(previewText.className).toMatch(
       /\bline-clamp-[1-3]\b/,
     );
     unmount();
