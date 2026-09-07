@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
-import { loadEffectivePlan } from "@/lib/credits/effective-plan";
+import { CREDIT_EFFECTIVE_PLAN_SELECT, loadEffectivePlan } from "@/lib/credits/effective-plan";
+import { unpaidTrialOverAt } from "@/lib/trial-gate";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { isApprovalVideoReady } from "@/lib/posts/approval-ready";
 import { evaluateEditGates, EDIT_GATE_REQUEST_SELECT } from "@/lib/posts/edit-gates";
@@ -7,10 +8,12 @@ import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { lockSwelloOperationScopeInTx } from "./operation-journal";
 
 export class SwelloScheduleRefusal extends Error {
-  constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "POST_NOT_READY" | "PLAN_INELIGIBLE" | "VIDEO_NOT_READY" | "TARGET_NOT_READY" | "UNSUPPORTED_FACEBOOK" | "UNSUPPORTED_SETTINGS") {
+  constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "POST_NOT_READY" | "PLAN_INELIGIBLE" | "BOOSTED_BEYOND_TRIAL" | "VIDEO_NOT_READY" | "TARGET_NOT_READY" | "UNSUPPORTED_FACEBOOK" | "UNSUPPORTED_SETTINGS") {
     super(`Swello schedule refused: ${reason}`);
   }
 }
+export const SWELLO_SOURCE_KIND = "ripple-swello-source-v2";
+
 const refuse = (reason: SwelloScheduleRefusal["reason"]): never => { throw new SwelloScheduleRefusal(reason); };
 
 /** Internal immutable source snapshot, NOT a provider payload or authorization
@@ -31,14 +34,19 @@ export async function buildSwelloScheduleSnapshotInTx(
   const post = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId } });
   if (!post || post.userId !== input.userId || post.campaignId !== initial.campaignId) return refuse("SCOPE_CHANGED");
   if (!post.premiumRail || post.status !== "SCHEDULED" || post.publishHandoff || post.publishJobId || post.scheduledAt <= now) return refuse("POST_NOT_READY");
+  // Match the creator API's boosted scheduling rule, evaluated against the
+  // locked current user at the intended posting time, not just today's plan.
+  const user = await tx.user.findUnique({ where: { id: input.userId }, select: CREDIT_EFFECTIVE_PLAN_SELECT });
+  if (!user) return refuse("SCOPE_CHANGED");
   const plan = await loadEffectivePlan(input.userId, tx, now);
   if (!plan || !isExternalHandoffPlan(plan)) return refuse("PLAN_INELIGIBLE");
+  if (unpaidTrialOverAt(user, post.scheduledAt)) return refuse("BOOSTED_BEYOND_TRIAL");
 
   // Parent row locks block concurrent child insertion through foreign keys;
   // explicit child locks also pin existing targets and active editor requests.
   await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "EditRequest" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
-  const requests = await tx.editRequest.findMany({ where: { scheduledPostId: post.id }, select: { ...EDIT_HOLD_REQUEST_SELECT, ...EDIT_GATE_REQUEST_SELECT } });
+  const requests = await tx.editRequest.findMany({ where: { scheduledPostId: post.id }, select: { ...EDIT_HOLD_REQUEST_SELECT, ...EDIT_GATE_REQUEST_SELECT }, orderBy: { id: "asc" } });
   if (!isApprovalVideoReady({ ...post, plannedEditRequests: requests }) || !evaluateEditGates(post, requests, { now: now.getTime() }).mayPublish) return refuse("VIDEO_NOT_READY");
   await tx.$queryRaw`SELECT id FROM "Video" WHERE id=${post.videoId!} FOR UPDATE`;
   const video = await tx.video.findUnique({ where: { id: post.videoId! } });
@@ -60,10 +68,21 @@ export async function buildSwelloScheduleSnapshotInTx(
     snapshots.push(Object.freeze({ targetId: target.id, connectedAccountId: target.connectedAccountId, accountMappingId: current.id, remoteAccountId: current.remoteAccountId, platform: current.platform }));
   }
   return Object.freeze({
-    kind: "ripple-swello-source-v1" as const,
+    // Canonical publishing facts, not the row's generic edit clock. Link mint/
+    // rotation, planner order, and display-only edits must not revoke a paid
+    // intent. All readiness gates above still run on every locked read, including
+    // creativePhase where the legacy editor fallback gives it operational meaning.
+    kind: SWELLO_SOURCE_KIND,
     userId: input.userId, scheduledPostId: post.id, campaignId: post.campaignId,
-    effectivePlan: plan, postUpdatedAt: post.updatedAt.toISOString(), scheduledAt: post.scheduledAt.toISOString(),
+    effectivePlan: plan, scheduledAt: post.scheduledAt.toISOString(),
     description: post.description, hashtags: post.hashtags,
+    approval: Object.freeze({ creatorRequireApproval: post.creatorRequireApproval, reviewDecidedVideoId: post.reviewDecidedVideoId }),
+    editing: Object.freeze({
+      editedVideoId: post.editedVideoId,
+      editClaimDueAt: post.editClaimDueAt?.toISOString() ?? null,
+      editDeliveryDueAt: post.editDeliveryDueAt?.toISOString() ?? null,
+      requests: Object.freeze(requests.map(request => Object.freeze({ id: request.id, status: request.status, autoEdit: request.autoEdit }))),
+    }),
     video: Object.freeze({ id: video.id, storagePath: video.storagePath, sizeBytes: video.sizeBytes.toString(), mimeType: video.mimeType }),
     targets: Object.freeze(snapshots),
   });
