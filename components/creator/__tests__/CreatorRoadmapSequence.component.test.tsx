@@ -56,6 +56,7 @@ function sequence(opts: {
   currentIndex: number;
   mode?: CreatorRoadmapMode;
   watched?: boolean;
+  selfServe?: boolean;
 }): CreatorOnboardingRoadmap {
   const steps: CreatorOnboardingStep[] = IDS.map((id, i) => {
     const state: CreatorStepState =
@@ -90,7 +91,7 @@ function sequence(opts: {
           resources: [],
         },
       ],
-      canCheckOff: opts.mode === "MANUAL" && state === "current" && opts.watched === true,
+      canCheckOff: opts.selfServe ? state !== "done" : opts.mode === "MANUAL" && state === "current" && opts.watched === true,
     };
   });
   return {
@@ -396,26 +397,26 @@ describe("the \"Not checked\" badge belongs to Discord and to nothing else", () 
 });
 
 describe("MANUAL creators tick their own steps", () => {
-  it("renders no check-off control for a SYSTEM creator", async () => {
+  it("renders check-off for a SYSTEM creator without watched videos", async () => {
     mockHook.mockReturnValue({
-      roadmap: sequence({ currentIndex: 0, mode: "SYSTEM", watched: true }),
+      roadmap: sequence({ currentIndex: 0, mode: "SYSTEM", watched: false, selfServe: true }),
       loading: false,
       reload: vi.fn(),
     });
     render(<CreatorOnboardingRoadmapCard alwaysShow />);
     await waitFor(() => expect(openRows()).toEqual(["campaign"]));
-    expect(screen.queryByTestId("onboarding-step-check-campaign")).toBeNull();
+    expect(screen.getByTestId("onboarding-step-check-campaign")).toBeEnabled();
   });
 
-  it("disables Mark as done until the video is finished", async () => {
+  it("allows marking complete before or after the video", async () => {
     mockHook.mockReturnValue({
-      roadmap: sequence({ currentIndex: 0, mode: "MANUAL", watched: false }),
+      roadmap: sequence({ currentIndex: 0, mode: "MANUAL", watched: false, selfServe: true }),
       loading: false,
       reload: vi.fn(),
     });
     const { rerender } = render(<CreatorOnboardingRoadmapCard alwaysShow />);
 
-    await waitFor(() => expect(screen.getByTestId("onboarding-step-check-campaign")).toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId("onboarding-step-check-campaign")).toBeEnabled());
 
     mockHook.mockReturnValue({
       roadmap: sequence({ currentIndex: 0, mode: "MANUAL", watched: true }),
@@ -466,4 +467,16 @@ describe("MANUAL creators tick their own steps", () => {
     await user.click(screen.getByTestId("onboarding-step-check-campaign"));
     await waitFor(() => expect(reload).toHaveBeenCalled());
   });
+});
+
+
+it("shows Benson's existing booking URL on the credits step", async () => {
+  const roadmap = sequence({ currentIndex: 0, selfServe: true });
+  roadmap.partnerCallBookingUrl = "https://example.com/existing-booking";
+  roadmap.steps[0] = { ...roadmap.steps[0], id: "credits", title: "Boosted UGC deals and credits" };
+  roadmap.nextStep = roadmap.steps[0];
+  mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
+  render(<CreatorOnboardingRoadmapCard alwaysShow />);
+  expect(await screen.findByRole("link", { name: "Book a call with Benson" })).toHaveAttribute("href", roadmap.partnerCallBookingUrl);
+  expect(screen.getByTestId("onboarding-step-check-credits")).toBeEnabled();
 });
