@@ -22,6 +22,7 @@ vi.mock("@/lib/providers/post-for-me", () => ({
 }));
 
 const store = vi.hoisted(() => ({
+  transport: null as string | null | undefined,
   // keyed by PostTarget id
   targets: new Map<string, any>(),
   // keyed by ConnectedAccount id
@@ -47,6 +48,7 @@ const store = vi.hoisted(() => ({
       providerAccountId?: string | null;
     };
     scheduledPost: {
+      publishTransport: string | null;
       status: string;
       updatedAt: Date;
       _count: { targets: number };
@@ -86,10 +88,12 @@ function matchesWhere(row: any, where: any): boolean {
 
 vi.mock("@/lib/prisma", () => {
   const prisma = {
+    scheduledPost: { findUnique: async () => ({ publishTransport: store.transport }) },
     postTarget: {
       updateMany: async ({ where, data }: any) => {
         const t = store.targets.get(where.id);
         if (!t) return { count: 0 };
+        if (where.scheduledPost && store.transport !== where.scheduledPost.publishTransport) return { count: 0 };
         if (where.status !== undefined && t.status !== where.status) {
           return { count: 0 };
         }
@@ -160,6 +164,7 @@ const DAY = 24 * HOUR;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  store.transport = null;
   store.targets = new Map();
   store.accounts = new Map();
   store.postLogs = [];
@@ -315,6 +320,7 @@ describe("recoverStuckPublishingTargetsWithoutProviderId (path #5 — no provide
           providerAccountId: null,
         },
         scheduledPost: {
+          publishTransport: null,
           status: "PUBLISHING",
           updatedAt: parentUpdatedAt,
           _count: { targets: targetCount },
@@ -467,6 +473,7 @@ describe("findStuckPublishingTargetsWithProviderId (the PFM-settlement sweep's s
       // Frozen the moment recovery stopped being able to settle it — the
       // production shape (all 4 stuck targets were outside the old 24h floor).
       scheduledPost: {
+        publishTransport: null,
         status: "PUBLISHING",
         updatedAt: ago(30 * DAY),
         _count: { targets: 1 },
@@ -495,6 +502,7 @@ describe("findStuckPublishingTargetsWithProviderId (the PFM-settlement sweep's s
         // Parent written 10min ago (job start), target claimed 20s ago.
         updatedAt: ago(20 * 1000),
         scheduledPost: {
+          publishTransport: null,
           status: "PUBLISHING",
           updatedAt: ago(10 * 60 * 1000),
           _count: { targets: 3 },
@@ -599,6 +607,7 @@ describe("recoverScheduledTargetsUnderSettledParent", () => {
           providerAccountId: null,
         },
         scheduledPost: {
+          publishTransport: null,
           status: parentStatus,
           updatedAt,
           _count: { targets: 2 },
@@ -663,5 +672,27 @@ describe("recoverScheduledTargetsUnderSettledParent", () => {
 
     expect(touched.size).toBe(0);
     expect(store.targets.get("pt_s")?.status).toBe("SCHEDULED");
+  });
+});
+
+
+describe("PFM recovery is fenced by stored transport, including in-flight GET", () => {
+  const input = { id: "stale-target", providerPostId: "old-pfm-id", providerAccountId: "a", connectedAccountId: "a", scheduledPostId: "p", platform: "TIKTOK", username: "fixture", publishingSince: ago(5 * 60_000) };
+  it.each(["SWELLO", "UNKNOWN", undefined])("does not poll or write for %s", async (transport) => {
+    store.transport = transport;
+    store.targets.set(input.id, { id: input.id, status: "PUBLISHING" });
+    expect(await recoverStuckPublishingTarget(input, NOW)).toBe("error");
+    expect(mockGetPostForMePublishStatus).not.toHaveBeenCalled();
+    expect(store.targets.get(input.id).status).toBe("PUBLISHING");
+    expect(store.postLogs).toEqual([]);
+  });
+  it.each(["published", "failed", "pending"])("cannot settle a %s GET response after ownership changes", async (status) => {
+    store.targets.set(input.id, { id: input.id, status: "PUBLISHING" });
+    mockGetPostForMePublishStatus.mockImplementationOnce(async () => { store.transport = "SWELLO"; return { status, platformPostId: "external", error: "provider error" }; });
+    expect(await recoverStuckPublishingTarget({ ...input, publishingSince: ago(7 * 3600000) }, NOW)).toBe("error");
+    expect(mockGetPostForMePublishStatus).toHaveBeenCalledOnce();
+    expect(store.targets.get(input.id).status).toBe("PUBLISHING");
+    expect(store.postLogs).toEqual([]);
+    expect(store.accounts.size).toBe(0);
   });
 });

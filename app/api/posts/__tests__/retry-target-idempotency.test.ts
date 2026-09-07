@@ -203,6 +203,7 @@ beforeEach(() => {
     disconnectedAt: null,
   };
   store.post = {
+    publishTransport: null,
     id: "sp_1",
     userId: "user-1",
     campaignId: null,

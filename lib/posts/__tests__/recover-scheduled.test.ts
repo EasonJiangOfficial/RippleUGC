@@ -321,6 +321,7 @@ describe("reEnqueueScheduledPublish", () => {
       id: "p1",
       status: "SCHEDULED",
       publishJobId: "old-job-1",
+      publishTransport: null,
     });
     const newJobId = cas.data.publishJobId;
     expect(newJobId).toBe(`post-p1-recover-${NOW}`);

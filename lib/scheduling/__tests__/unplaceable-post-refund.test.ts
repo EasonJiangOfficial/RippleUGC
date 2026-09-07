@@ -116,20 +116,21 @@ const fp = createFakePrisma();
  */
 const row = {
   publishHandoff: null as string | null,
+  publishTransport: null as string | null,
   scheduledAt: new Date("2026-08-01T14:00:00.000Z"),
   /** Set to model a post deleted out from under the handoff. */
   deleted: false,
 };
 
 const scheduledPost = {
-  update: vi.fn(async (args: { data: Record<string, unknown> }) => {
+  updateMany: vi.fn(async (args: { data: Record<string, unknown> }) => {
     Object.assign(row, args.data);
-    return {};
+    return { count: 1 };
   }),
   findUnique: vi.fn(async () =>
     row.deleted
       ? null
-      : { id: POST, publishHandoff: row.publishHandoff, scheduledAt: row.scheduledAt },
+      : { id: POST, publishTransport: row.publishTransport, publishHandoff: row.publishHandoff, scheduledAt: row.scheduledAt },
   ),
   // The recovery sweep's selection set: `publishHandoff = SHEET_PENDING`.
   findMany: vi.fn(async () =>
@@ -236,9 +237,9 @@ beforeEach(() => {
   });
   row.publishHandoff = null;
   row.deleted = false;
-  scheduledPost.update.mockImplementation(async (args: { data: Record<string, unknown> }) => {
+  scheduledPost.updateMany.mockImplementation(async (args: { data: Record<string, unknown> }) => {
     Object.assign(row, args.data);
-    return {};
+    return { count: 1 };
   });
 });
 
@@ -260,7 +261,7 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     // the compensating refund is for.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
-    scheduledPost.update.mockRejectedValue(BOOM);
+    scheduledPost.updateMany.mockRejectedValue(BOOM);
 
     await expect(
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
@@ -311,12 +312,12 @@ describe("a post that reaches NEITHER rail is not billed", () => {
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
     ).rejects.toThrow(BOOM);
 
-    const markerCall = scheduledPost.update.mock.calls.at(-1) as
+    const markerCall = scheduledPost.updateMany.mock.calls.at(-1) as
       | [{ data: Record<string, unknown> }]
       | undefined;
     expect(markerCall?.[0].data).toEqual({ ...SHEET_HANDOFF_CLAIM_DATA });
     // ...and nothing wrote a second time to undo it.
-    expect(scheduledPost.update).toHaveBeenCalledTimes(1);
+    expect(scheduledPost.updateMany).toHaveBeenCalledTimes(1);
   });
 
   // ⛔ REWRITTEN 2026-08-12. This used to read "QUEUE RAIL: a dead
@@ -363,7 +364,7 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     // only rail there is anything to give back on. The MARKER write is what
     // fails, because that is the failure that leaves the post on no rail at all.
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
-    scheduledPost.update.mockRejectedValue(BOOM);
+    scheduledPost.updateMany.mockRejectedValue(BOOM);
 
     await expect(
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
@@ -509,7 +510,7 @@ describe("⛳ a REFUNDED post has net-paid NOTHING — it must never ship premiu
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
     // The marker write fails ⇒ the post reached NO rail ⇒ the refund is correct
     // and fires. This is the RETAINED branch, not the one 2026-08-13 closed.
-    scheduledPost.update.mockRejectedValue(BOOM);
+    scheduledPost.updateMany.mockRejectedValue(BOOM);
 
     await expect(
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
@@ -536,7 +537,7 @@ describe("⛳ a REFUNDED post has net-paid NOTHING — it must never ship premiu
     // charge, exactly as three re-entries after none are.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
-    scheduledPost.update.mockRejectedValue(BOOM);
+    scheduledPost.updateMany.mockRejectedValue(BOOM);
 
     await expect(
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
@@ -591,7 +592,7 @@ describe("the refund cannot mint credits", () => {
     // holds this at parity; without it a flapping queue would pay the creator.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     dest.resolve.mockReturnValue("EXTERNAL_SHEET");
-    scheduledPost.update.mockRejectedValue(BOOM);
+    scheduledPost.updateMany.mockRejectedValue(BOOM);
 
     for (let i = 0; i < 5; i += 1) {
       await expect(

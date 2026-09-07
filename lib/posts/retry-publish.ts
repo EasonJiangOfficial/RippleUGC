@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * Shared core for retrying a single FAILED PostTarget.
  *
@@ -139,6 +140,7 @@ export async function retryPublishTarget(params: {
     },
   });
   if (!post) return { ok: false, status: 404, error: "Post not found" };
+  if (!isLegacyPublishTransport(post)) return { ok: false, status: 409, error: "This post belongs to another publishing transport." };
 
   // ⛔ Ripple V2 (spec Q4) — HANDED OFF TO STAFF, NEVER AUTO-PUBLISH.
   //
@@ -436,7 +438,7 @@ export async function retryPublishTarget(params: {
     // (2) Claim the target FAILED → PUBLISHING (child row lock, now taken AFTER
     // the parent). Predicate unchanged: a lost race → count 0 → claim-lost.
     const claim = await tx.postTarget.updateMany({
-      where: { id: targetId, status: "FAILED" },
+      where: { id: targetId, status: "FAILED", scheduledPost: { publishTransport: null } },
       data: { status: "PUBLISHING" },
     });
     if (claim.count === 0) return { kind: "claim-lost" };

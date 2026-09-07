@@ -25,7 +25,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const scan = vi.hoisted(() => ({ load: vi.fn() }));
 vi.mock("../handoff-scan-state", () => ({ loadHandoffScan: scan.load }));
 const db = vi.hoisted(() => ({
+  $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
   scheduledPost: {
+    findUnique: vi.fn(),
     findMany: vi.fn(),
     count: vi.fn(),
     updateMany: vi.fn(),
@@ -238,6 +241,9 @@ function assertWroteNothing(): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  db.$transaction.mockImplementation(async (fn) => fn(db));
+  db.$queryRaw.mockResolvedValue([]);
+  db.scheduledPost.findUnique.mockResolvedValue({ publishTransport: null, publishHandoff: "SHEET_WRITTEN" });
   scan.load.mockResolvedValue({ state: { afterId: null, rejected: false }, commit: vi.fn(async () => true) });
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
   delete process.env.HANDOFF_SHEET_TAB;
@@ -350,6 +356,7 @@ describe("syncStaffPublishedHandoffs — the empty world (every environment toda
     // hold one of the fifty slots — and be counted under OVERDUE — permanently.
     expect(args.where).toEqual({
       publishHandoff: "SHEET_WRITTEN",
+      publishTransport: null,
       status: { in: ["SCHEDULED", "PUBLISHED", "PARTIALLY_PUBLISHED"] },
     });
     expect(args.orderBy).toEqual({ scheduledAt: "asc" });
@@ -375,7 +382,7 @@ describe("syncStaffPublishedHandoffs — the happy path closes the loop", () => 
     expect(result.settled).toBe(1);
     expect(result.settledIds).toEqual(["post-1"]);
     expect(db.postTarget.updateMany).toHaveBeenCalledWith({
-      where: { id: "target-1", status: "SCHEDULED" },
+      where: { id: "target-1", status: "SCHEDULED", scheduledPost: { publishTransport: null, publishHandoff: "SHEET_WRITTEN" } },
       data: {
         status: "PUBLISHED",
         publishedAt: new Date(NOW),
@@ -432,7 +439,7 @@ describe("syncStaffPublishedHandoffs — the happy path closes the loop", () => 
     await syncStaffPublishedHandoffs(NOW);
 
     expect(db.scheduledPost.updateMany).toHaveBeenCalledWith({
-      where: { id: "post-1", publishHandoff: "SHEET_WRITTEN" },
+      where: { id: "post-1", publishHandoff: "SHEET_WRITTEN", publishTransport: null },
       data: { publishHandoff: "SHEET_PUBLISHED" },
     });
     const markerOrder = db.scheduledPost.updateMany.mock.invocationCallOrder[0];
@@ -868,6 +875,7 @@ describe("the scan set — an unsettleable row can never starve an answered one"
     const second = db.scheduledPost.findMany.mock.calls[1][0];
     expect(second.where).toEqual({
       publishHandoff: "SHEET_WRITTEN",
+      publishTransport: null,
       id: { in: ["post-1", "stuck-3"] },
     });
     // ⛔ NO status filter on THIS query on purpose: a staff member answering a
@@ -920,6 +928,7 @@ describe("the scan set — an unsettleable row can never starve an answered one"
     expect(db.scheduledPost.count).toHaveBeenCalledWith({
       where: {
         publishHandoff: "SHEET_WRITTEN",
+      publishTransport: null,
         status: { in: ["SCHEDULED", "PUBLISHED", "PARTIALLY_PUBLISHED"] },
         scheduledAt: { lte: new Date(NOW - WRITEBACK_OVERDUE_MS) },
       },
@@ -1009,6 +1018,7 @@ describe("the settle is re-entrant END TO END, not only up to the marker", () =>
       .find((a) => a?.where?.scheduledPostId);
     expect(mintQuery.where).toEqual({
       scheduledPostId: "post-1",
+      scheduledPost: { publishTransport: null },
       status: "PUBLISHED",
       platformPostId: { not: null },
       // The same predicate the durable untracked ALERT fires on, so what it
@@ -1157,7 +1167,7 @@ describe("INSTAGRAM is published AND minted — staff-published IG is tracked", 
 
     expect(result.settled).toBe(1);
     expect(db.postTarget.updateMany).toHaveBeenCalledWith({
-      where: { id: "target-ig", status: "SCHEDULED" },
+      where: { id: "target-ig", status: "SCHEDULED", scheduledPost: { publishTransport: null, publishHandoff: "SHEET_WRITTEN" } },
       data: {
         status: "PUBLISHED",
         publishedAt: new Date(NOW),
@@ -1304,7 +1314,7 @@ describe("SHEET_WRITEBACK_PUBLISHED_UNTRACKED — the DURABLE alert lifecycle (C
     const args = db.postTarget.findMany.mock.calls[0][0];
     expect(args.where.status).toBe("PUBLISHED");
     expect(args.where.platformPost).toEqual({ is: null });
-    expect(args.where.scheduledPost).toEqual({ publishHandoff: "SHEET_PUBLISHED" });
+    expect(args.where.scheduledPost).toEqual({ publishHandoff: "SHEET_PUBLISHED", publishTransport: null });
     expect(args.where.connectedAccount.platform.in).toEqual([
       "TIKTOK",
       "YOUTUBE",
@@ -1483,4 +1493,29 @@ it("never skips remaining answers when a lookup contains more than one work batc
   stubToken(); stubRead(rows);
   expect((await syncStaffPublishedHandoffs(NOW + 60_000)).settled).toBe(10);
   expect(pending.size).toBe(0);
+});
+
+
+describe("old Sheet answers cannot settle another transport", () => {
+  it.each(["SWELLO", "UNKNOWN", undefined])("refuses %s from a stale Sheet scan", async (publishTransport) => {
+    configure(FULL_ENV);
+    db.scheduledPost.findMany.mockResolvedValue([writtenPost()]);
+    db.scheduledPost.findUnique.mockResolvedValue({ publishTransport, publishHandoff: "SHEET_WRITTEN" });
+    stubToken(); stubRead([[...HANDOFF_SHEET_HEADER_ROW], sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/1234567890" })]);
+    const result = await syncStaffPublishedHandoffs(NOW);
+    expect(result.settled).toBe(0);
+    expect(db.postTarget.updateMany).not.toHaveBeenCalled();
+    expect(shared.track).not.toHaveBeenCalled();
+    expect(shared.recompute).not.toHaveBeenCalled();
+  });
+  it("rechecks after acquiring the parent lock, before target settlement", async () => {
+    configure(FULL_ENV);
+    db.scheduledPost.findMany.mockResolvedValue([writtenPost()]);
+    db.$queryRaw.mockImplementationOnce(async () => { db.scheduledPost.findUnique.mockResolvedValue({ publishTransport: "SWELLO", publishHandoff: "SHEET_WRITTEN" }); return []; });
+    stubToken(); stubRead([[...HANDOFF_SHEET_HEADER_ROW], sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/1234567890" })]);
+    expect((await syncStaffPublishedHandoffs(NOW)).settled).toBe(0);
+    expect(db.postTarget.updateMany).not.toHaveBeenCalled();
+    expect(shared.track).not.toHaveBeenCalled();
+    expect(shared.recompute).not.toHaveBeenCalled();
+  });
 });

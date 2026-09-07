@@ -213,7 +213,7 @@ describe("enqueueScheduledPublish charges before both rails", () => {
   it("runs before the publishJobId write and the queue add", () => {
     const mintAt = BODY.indexOf("const jobId = `post-${postId}-${Date.now()}`");
     const addAt = BODY.indexOf("postQueue.add(");
-    const updateAt = BODY.indexOf("prisma.scheduledPost.update(");
+    const updateAt = BODY.indexOf("prisma.scheduledPost.updateMany(");
     expect(mintAt).toBeGreaterThan(-1);
     expect(addAt).toBeGreaterThan(-1);
     expect(updateAt).toBeGreaterThan(-1);

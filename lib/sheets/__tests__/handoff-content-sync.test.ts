@@ -73,6 +73,8 @@ function postRow(
 ) {
   return {
     id: "post-1",
+    publishTransport: null,
+    publishHandoff: "SHEET_PENDING",
     description: over.description ?? "the NEW caption",
     hashtags: over.hashtags ?? "#new",
     scheduledAt: over.scheduledAt ?? SLOT,
@@ -637,5 +639,14 @@ describe("a CANCEL removes the row without writing into any staff column", () =>
     expect(recorded.deleteBatches).toEqual([[2]]);
     expect(writtenCells()).toEqual([]);
     expect(sheet.rows).toHaveLength(1);
+  });
+});
+
+
+describe("content sync does not mutate another transport", () => {
+  it.each(["SWELLO", "UNKNOWN", undefined])("refuses %s before any Google read or write", async (publishTransport) => {
+    db.scheduledPost.findUnique.mockResolvedValue({ publishTransport, publishHandoff: "SHEET_WRITTEN" });
+    expect(await syncHandoffSheetRowContent("post-1", NOW)).toMatchObject({ ok: false, kind: "POST_UNAVAILABLE" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
