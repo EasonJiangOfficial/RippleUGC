@@ -5,6 +5,7 @@ import { PINNED_SOURCE_PLAN_SHA256, PRODUCTION_PROJECT, addLessonMappings, rawHa
 const db=makeTestPrisma(); let plan:RestorationPlan;
 beforeAll(async()=>{
  if (new URL(process.env.DATABASE_URL!).pathname !== '/ripple_onboarding_restore_test') throw new Error('Dedicated restoration test DB required');
+ await db.$executeRawUnsafe('TRUNCATE "User", "Course", "SiteSettings" CASCADE');
  await db.user.create({data:{id:'restore-test-platform',email:'restore@example.test',role:'BRAND',orgType:'BRAND',isPlatformOrg:true}});
  await db.siteSettings.create({data:{id:'default',maintenanceMode:true,creatorRoadmapOverrides:{order:['publish','discord'],unknown:'preserve',steps:{discord:{lessonId:'old-lesson',lessonIds:[],subtitle:'keep'}}}}});
  const inventory=await inspectRestoration(db);
