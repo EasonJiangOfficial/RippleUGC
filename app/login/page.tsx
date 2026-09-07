@@ -93,6 +93,11 @@ export default function LoginPage() {
     const sessionRes = await fetch("/api/auth/session");
     const session = await sessionRes.json();
     const role = session?.user?.role;
+    if (!sessionRes.ok || !["CREATOR", "BRAND", "VA"].includes(role)) {
+      setError("We couldn't check your account. Please try again.");
+      setIsLoading(false);
+      return;
+    }
 
     if (role === "BRAND") {
       // The creator login never leaves a BRAND session active.
