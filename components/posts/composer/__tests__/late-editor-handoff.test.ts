@@ -30,7 +30,7 @@ function fixture(reply: () => Promise<Response>) {
     tiktokSelected: [], youtubeSelected: [], instagramSelected: [], assets: [{ storagePath: "owned/clip" }],
     autoEdit: true, editingAvailable: true, reference: { referenceVideoId: "ref" }, editorNotes: "  Original notes  ",
     safeJson: (res: Response) => res.json(), planRefusalAction, editorSubmitRefusal,
-    notifyCreditsChanged: vi.fn(), setSubmitting: vi.fn(), setPlanRefusal: vi.fn(), setStep: vi.fn(),
+    loadEditGate: vi.fn(), notifyCreditsChanged: vi.fn(), setSubmitting: vi.fn(), setPlanRefusal: vi.fn(), setStep: vi.fn(),
     resetAll: vi.fn(), onCreated: vi.fn(), toast: { success: vi.fn(), error: vi.fn() },
     fetch: vi.fn(async (url: string) => url.startsWith("/api/posts/") ? new Response("{}") : reply()),
   };
@@ -53,6 +53,8 @@ it.each(["INSUFFICIENT_CREDITS", "PLAN_NOT_ELIGIBLE", "TRIAL_EDIT_LIMIT"])("keep
   expect(s.assets).toEqual([]);
   expect(s.refusal.discarded).toBe(true);
   expect(s.refusal.buyCredits).toBe(reason === "INSUFFICIENT_CREDITS");
+  expect(s.loadEditGate).toHaveBeenCalledTimes(reason === "INSUFFICIENT_CREDITS" ? 1 : 0);
+  if (reason === "INSUFFICIENT_CREDITS") expect(s.loadEditGate).toHaveBeenCalledWith(true);
   s.campaignId = "changed-deal"; s.reference = { referenceVideoId: "changed-reference" };
   s.assets = [{ storagePath: "owned/reuploaded" }]; refused = false;
   await s.finish();
@@ -103,4 +105,25 @@ it("ignores a refusal whose body arrives after the composer was reset", async ()
 });
 it("does not infer discarded uploads or a credit upsell from an unknown error", () => {
   expect(editorSubmitRefusal({ error: "An upstream issue" })).toEqual({ message: "An upstream issue", action: null, buyCredits: false, discarded: false });
+});
+it("keeps a later upload when a frozen retry refuses only its original submitted file", async () => {
+  let first = true;
+  const s = fixture(async () => { if (first) { first = false; throw new Error("Lost response"); } return new Response(JSON.stringify({ reason: "INSUFFICIENT_CREDITS" }), { status: 402 }); });
+  await s.finish();
+  s.assets.push({ storagePath: "owned/later-upload" });
+  await s.finish();
+  expect(s.assets).toEqual([{ storagePath: "owned/later-upload" }]);
+});
+it("an obsolete request cannot release a new composer's submit lock", async () => {
+  let release!: (value: Response) => void;
+  const s = fixture(() => new Promise((resolve) => { release = resolve; }));
+  const pending = s.finish();
+  while (!release) await Promise.resolve();
+  s.composerGenerationRef.current += 1;
+  s.submittingRef.current = true;
+  s.setSubmitting.mockClear();
+  release(new Response("{}"));
+  await pending;
+  expect(s.submittingRef.current).toBe(true);
+  expect(s.setSubmitting).not.toHaveBeenCalled();
 });

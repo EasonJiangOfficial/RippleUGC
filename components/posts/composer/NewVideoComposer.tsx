@@ -2217,6 +2217,8 @@ export function NewVideoComposer({
 
   const resetAll = useCallback(() => {
     composerGenerationRef.current += 1;
+    submittingRef.current = false;
+    setSubmitting(false);
     editorAttemptBodyRef.current = null;
     editorContextRef.current = null;
     setPath(null);
@@ -3147,14 +3149,15 @@ export function NewVideoComposer({
    * `gateFetchedRef` (not the state) is the lock — two renders in the same tick
    * both see `editGate === null` and would both fetch.
    */
-  const loadEditGate = useCallback(async () => {
-    if (gateFetchedRef.current) return;
+  const loadEditGate = useCallback(async (force = false) => {
+    if (gateFetchedRef.current && !force) return;
+    const generation = composerGenerationRef.current;
     gateFetchedRef.current = true;
     try {
-      const res = await fetch("/api/editing/requests");
+      const res = await fetch("/api/editing/requests", { cache: "no-store" });
       if (!res.ok) return;
       const body = await safeJson<{ gate?: EditRequestGateDto }>(res);
-      if (body?.gate) setEditGate(body.gate);
+      if (body?.gate && generation === composerGenerationRef.current) setEditGate(body.gate);
     } catch {
       // Silent. A missing gate leaves the step in its loading shape, which
       // offers nothing and blocks nothing — the Plan flow stays walkable.
@@ -3375,8 +3378,13 @@ export function NewVideoComposer({
           const refusal = editorSubmitRefusal(await safeJson(res));
           if (generation !== composerGenerationRef.current) return false;
           setEditorRefusal(refusal);
+          if (refusal.buyCredits) {
+            // This is a read invalidation, not a claim that this refused request spent credits.
+            notifyCreditsChanged();
+            void loadEditGate(true);
+          }
           if (refusal.discarded) {
-            const discarded = new Set(assets.map((asset) => asset.storagePath));
+            const discarded = new Set<string>(JSON.parse(editorAttemptBodyRef.current!).storagePaths);
             setAssets((current) => current.filter((asset) => !discarded.has(asset.storagePath)));
             editSubmitKeyRef.current = null;
             editorAttemptBodyRef.current = null;
@@ -3399,7 +3407,7 @@ export function NewVideoComposer({
         return false;
       }
     },
-    [assets, autoEdit, campaignId, caption, editorNotes, reference],
+    [assets, autoEdit, campaignId, caption, editorNotes, reference, loadEditGate],
   );
 
   const handleFinish = useCallback(async () => {
@@ -3418,7 +3426,7 @@ export function NewVideoComposer({
           resetAll();
           onCreated();
         }
-      } finally { submittingRef.current = false; setSubmitting(false); }
+      } finally { if (generation === composerGenerationRef.current) { submittingRef.current = false; setSubmitting(false); } }
       return;
     }
 
@@ -3560,12 +3568,15 @@ export function NewVideoComposer({
       resetAll();
       onCreated();
     } catch (err) {
+      if (generation !== composerGenerationRef.current) return;
       toast.error(
         err instanceof Error ? err.message : "Network error scheduling the post.",
       );
     } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
+      if (generation === composerGenerationRef.current) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     }
   }, [
     accountIds,
