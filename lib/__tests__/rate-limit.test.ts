@@ -1,45 +1,66 @@
 /**
- * Tests for lib/rate-limit.ts — in-memory sliding window rate limiter.
+ * Tests for lib/rate-limit.ts — Redis-backed sliding window rate limiter.
  *
  * The module exports:
  *   - checkRateLimit(key, { maxRequests, windowSec }) → { allowed, remaining, retryAfterSec }
  *   - getClientIp(req) → string
  */
-import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, vi, afterEach, beforeAll } from "vitest";
 
-// We need to isolate module state between tests because `requestCounts` is a
-// module-level Map. We use `vi.resetModules()` + dynamic import.
+// Reset the module-local Redis client between fixtures and mocked siblings.
 
 async function freshImport() {
   vi.resetModules();
-  // Suppress the setInterval from polluting the test runner
-  vi.useFakeTimers();
+  vi.useRealTimers();
   const mod = await import("@/lib/rate-limit");
   return mod;
 }
 
-// checkRateLimit tests require a Redis connection — skip in unit test env
-describe.skip("checkRateLimit", () => {
-  afterEach(() => {
+// Explicit guarded opt-in: the default unit gate needs no Redis server.
+const REAL_REDIS = process.env.QA_REAL_REDIS_TESTS === "1";
+describe.skipIf(!REAL_REDIS)("checkRateLimit (real local Redis)", () => {
+  let client: ReturnType<typeof import("@/lib/rate-limit").sharedRedis> | undefined;
+  let prefix: string;
+  const keys = new Set<string>();
+  const key = (name: string) => { const value = `${prefix}:${name}`; keys.add(`rl:${value}`); return value; };
+  beforeAll(() => {
+    expect(process.env.QA_GUARD, "Requires the unchanged QA safety preload").toBeTruthy();
+    const url = new URL(process.env.REDIS_URL!);
+    expect(["localhost", "127.0.0.1", "[::1]"]).toContain(url.hostname);
+    expect(url.port).toBe(process.env.QA_REDIS_PORT);
+  });
+  beforeEach(() => { prefix = `qa-rate-limit-${crypto.randomUUID()}`; keys.clear(); });
+  async function realImport() {
+    const mod = await freshImport();
+    client = mod.sharedRedis();
+    expect(await client.ping()).toBe("PONG");
+    return mod;
+  }
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (client) {
+      try { if (keys.size) await client.del(...keys); }
+      finally { await client.quit(); client = undefined; }
+    }
     vi.useRealTimers();
     vi.resetModules();
   });
 
   it("allows the first request and reports remaining = maxRequests - 1", async () => {
-    const { checkRateLimit } = await freshImport();
-    const result = await checkRateLimit("ip-1", { maxRequests: 5, windowSec: 60 });
+    const { checkRateLimit } = await realImport();
+    const result = await checkRateLimit(key("ip-1"), { maxRequests: 5, windowSec: 60 });
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(4);
     expect(result.retryAfterSec).toBe(0);
   });
 
   it("allows up to maxRequests in a window", async () => {
-    const { checkRateLimit } = await freshImport();
+    const { checkRateLimit } = await realImport();
     const opts = { maxRequests: 3, windowSec: 60 };
 
-    const r1 = await checkRateLimit("ip-2", opts);
-    const r2 = await checkRateLimit("ip-2", opts);
-    const r3 = await checkRateLimit("ip-2", opts);
+    const r1 = await checkRateLimit(key("ip-2"), opts);
+    const r2 = await checkRateLimit(key("ip-2"), opts);
+    const r3 = await checkRateLimit(key("ip-2"), opts);
 
     expect(r1.allowed).toBe(true);
     expect(r1.remaining).toBe(2);
@@ -50,12 +71,12 @@ describe.skip("checkRateLimit", () => {
   });
 
   it("rejects the N+1 request", async () => {
-    const { checkRateLimit } = await freshImport();
+    const { checkRateLimit } = await realImport();
     const opts = { maxRequests: 2, windowSec: 60 };
 
-    await checkRateLimit("ip-3", opts);
-    await checkRateLimit("ip-3", opts);
-    const r3 = await checkRateLimit("ip-3", opts);
+    await checkRateLimit(key("ip-3"), opts);
+    await checkRateLimit(key("ip-3"), opts);
+    const r3 = await checkRateLimit(key("ip-3"), opts);
 
     expect(r3.allowed).toBe(false);
     expect(r3.remaining).toBe(0);
@@ -63,46 +84,46 @@ describe.skip("checkRateLimit", () => {
   });
 
   it("allows requests again after the window expires", async () => {
-    const { checkRateLimit } = await freshImport();
+    const { checkRateLimit } = await realImport();
     const opts = { maxRequests: 1, windowSec: 10 };
 
-    const r1 = await checkRateLimit("ip-4", opts);
+    const r1 = await checkRateLimit(key("ip-4"), opts);
     expect(r1.allowed).toBe(true);
 
-    const r2 = await checkRateLimit("ip-4", opts);
+    const r2 = await checkRateLimit(key("ip-4"), opts);
     expect(r2.allowed).toBe(false);
 
     // Advance time past the window
-    vi.advanceTimersByTime(11_000);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
 
-    const r3 = await checkRateLimit("ip-4", opts);
+    const r3 = await checkRateLimit(key("ip-4"), opts);
     expect(r3.allowed).toBe(true);
     expect(r3.remaining).toBe(0); // maxRequests - 1 = 0
   });
 
   it("different keys have independent limits", async () => {
-    const { checkRateLimit } = await freshImport();
+    const { checkRateLimit } = await realImport();
     const opts = { maxRequests: 1, windowSec: 60 };
 
-    const rA = await checkRateLimit("ip-a", opts);
-    const rB = await checkRateLimit("ip-b", opts);
+    const rA = await checkRateLimit(key("ip-a"), opts);
+    const rB = await checkRateLimit(key("ip-b"), opts);
 
     expect(rA.allowed).toBe(true);
     expect(rB.allowed).toBe(true);
 
     // Both are now exhausted
-    const rA2 = await checkRateLimit("ip-a", opts);
-    const rB2 = await checkRateLimit("ip-b", opts);
+    const rA2 = await checkRateLimit(key("ip-a"), opts);
+    const rB2 = await checkRateLimit(key("ip-b"), opts);
     expect(rA2.allowed).toBe(false);
     expect(rB2.allowed).toBe(false);
   });
 
   it("retryAfterSec is positive and <= windowSec when limited", async () => {
-    const { checkRateLimit } = await freshImport();
+    const { checkRateLimit } = await realImport();
     const opts = { maxRequests: 1, windowSec: 30 };
 
-    await checkRateLimit("ip-5", opts);
-    const r = await checkRateLimit("ip-5", opts);
+    await checkRateLimit(key("ip-5"), opts);
+    const r = await checkRateLimit(key("ip-5"), opts);
 
     expect(r.retryAfterSec).toBeGreaterThan(0);
     expect(r.retryAfterSec).toBeLessThanOrEqual(30);
