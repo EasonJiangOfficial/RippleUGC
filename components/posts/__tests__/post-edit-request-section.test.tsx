@@ -555,3 +555,51 @@ describe("late submission refusal recovery", () => {
     expect(bodies[1].clientKey).toBe(bodies[0].clientKey);
   });
 });
+it("reconciles a changed wallet and gate after a late credit refusal without pretending it spent credits", async () => {
+  const heard = vi.fn();
+  window.addEventListener("ripple:credits-changed", heard);
+  try {
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === "/api/editing/requests") {
+        readBody = { gate: { ...GATE, balanceCredits: 0 }, request: null };
+        return respond({ error: "Balance changed", reason: "INSUFFICIENT_CREDITS", balanceCredits: 0 }, false);
+      }
+      return handleFetch(url, init);
+    });
+    renderSection();
+    fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+    await stageOneFile();
+    fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+    await screen.findByTestId("editor-submit-refusal");
+    await waitFor(() => expect(calls.filter((call) => call.url.endsWith("/edit-request"))).toHaveLength(2));
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("46 credits left")).toBeNull();
+    expect(toast.success).not.toHaveBeenCalled();
+  } finally { window.removeEventListener("ripple:credits-changed", heard); }
+});
+it("keeps a newly uploaded file when only the frozen attempt's original file was discarded", async () => {
+  let attempts = 0; let uploads = 0;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (String(url).includes("/upload-url")) {
+      uploads += 1;
+      return respond({ uploadUrl: "https://s3.example/signed", storagePath: `edit-requests/u1/${uploads}/clip.mp4`, filename: uploads === 1 ? "clip.mp4" : "later.mp4", kind: "VIDEO", contentType: "video/mp4" });
+    }
+    if (String(url) === "/api/editing/requests") {
+      attempts += 1;
+      if (attempts === 1) throw new Error("Lost response");
+      return respond({ error: "Insufficient credits", reason: "INSUFFICIENT_CREDITS" }, false);
+    }
+    return handleFetch(url, init);
+  });
+  renderSection();
+  fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+  await stageOneFile();
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await screen.findByTestId("editor-submit-refusal");
+  fireEvent.change(screen.getByLabelText(/Add images, clips or sound effects/i), { target: { files: [new File(["later"], "later.mp4", { type: "video/mp4" })] } });
+  await screen.findByText("later.mp4");
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await screen.findByText(/add your files again/);
+  expect(screen.getByText("later.mp4")).toBeTruthy();
+  expect(screen.queryByText("clip.mp4")).toBeNull();
+});

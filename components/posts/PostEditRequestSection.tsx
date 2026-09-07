@@ -135,7 +135,7 @@ function PostEditRequestSectionBody({
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/posts/${postId}/edit-request`);
+      const res = await fetch(`/api/posts/${postId}/edit-request`, { cache: "no-store" });
       if (!res.ok) return;
       const body = await safeJson<EditRequestResponse>(res);
       if (!mounted.current) return;
@@ -232,8 +232,12 @@ function PostEditRequestSectionBody({
         const refusal = editorSubmitRefusal(await safeJson(res));
         if (!mounted.current) return;
         setSubmitRefusal(refusal);
+        if (refusal.buyCredits) {
+          notifyCreditsChanged();
+          void load();
+        }
         if (refusal.discarded) {
-          const discarded = new Set(assets.map((asset) => asset.storagePath));
+          const discarded = new Set<string>(JSON.parse(submitBodyRef.current!).storagePaths);
           setAssets((current) => current.filter((asset) => !discarded.has(asset.storagePath)));
           editSubmitKeyRef.current = null;
           submitBodyRef.current = null;
