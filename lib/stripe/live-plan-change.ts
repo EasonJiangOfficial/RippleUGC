@@ -37,6 +37,7 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 // here and never see a Checkout Session. A discount wired only into Checkout
 // would give the cohort it was built for nothing. See lib/billing/v2-loyalty.ts.
 import {
+  CREATOR_TRIAL_CHOICE_METADATA_KEY,
   V2_LOYALTY_METADATA_KEY,
   V2_LOYALTY_METADATA_VALUE,
   v2LoyaltySubscriptionDiscounts,
@@ -249,6 +250,11 @@ export async function applyLivePlanChange(opts: {
       ...(loyaltyDiscounts ? { discounts: loyaltyDiscounts } : {}),
       metadata: {
         userId: user.id,
+        // Let the webhook finish the same atomic plan/claim write if Stripe
+        // succeeds but the local transaction fails. Ordinary renewals omit it.
+        ...(isCreatorTrialPlanChoice(user)
+          ? { [CREATOR_TRIAL_CHOICE_METADATA_KEY]: "1" }
+          : {}),
         // Records on the Stripe object itself that this subscription bought in
         // with the loyalty coupon — the webhook reads the same key.
         ...(loyaltyDiscounts
