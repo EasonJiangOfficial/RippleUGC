@@ -640,6 +640,18 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
     db.adminUpsert.mockResolvedValue({ id: "aac_p" });
   }
 
+  it("stores explicit profile selection only in the boosted partner rail",async()=>{
+    happyPartner();
+    expect((await adminAttachPartnerHandle({adminUserId:"admin_9",campaignId:"camp_b",platform:"FACEBOOK",handle:"public-handle",facebookResourceKind:"PROFILE"})).ok).toBe(true);
+    expect(db.accountUpsert.mock.calls[0][0].create).toMatchObject({provider:"PARTNER",accessToken:"",boostedFacebookSyncState:{v:0,resourceKind:"PROFILE"}});
+  });
+  it("refuses changing Page/profile identity after history exists",async()=>{
+    happyPartner();db.accountFindUnique.mockResolvedValue({id:"existing",campaignId:"camp_b",username:"public-handle",boostedFacebookSyncState:{v:1,pageId:"123"}});
+    expect(await adminAttachPartnerHandle({adminUserId:"admin_9",campaignId:"camp_b",platform:"FACEBOOK",handle:"public-handle",facebookResourceKind:"PROFILE"})).toMatchObject({ok:false,reason:"CONFLICT"});expect(db.accountUpsert).not.toHaveBeenCalled();
+  });
+  it("rejects a Facebook kind on another platform",async()=>{
+    expect(await adminAttachPartnerHandle({adminUserId:"admin_9",campaignId:"camp_b",platform:"INSTAGRAM",handle:"public-handle",facebookResourceKind:"PROFILE"})).toMatchObject({ok:false,reason:"INVALID_HANDLE"});expect(db.accountUpsert).not.toHaveBeenCalled();
+  });
   it("normalizes a leading @ and builds platformUserId as partner:<lower>", () => {
     expect(normalizePartnerHandle(" @Jamie ")).toBe("Jamie");
     expect(normalizePartnerHandle("has space")).toBeNull();

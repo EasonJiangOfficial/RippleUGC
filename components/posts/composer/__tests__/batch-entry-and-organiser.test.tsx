@@ -575,6 +575,14 @@ describe("the shape of both flows", () => {
  * be a different ugc deal"*.
  */
 describe("the videos step", () => {
+  it("single Plan clips has one handoff, no second editing opt-in or uploader", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Plan", "Just one");
+    await user.click(advance());
+    expect(screen.getByTestId("composer-clips-step-area")).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /Have an editor edit this for me/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add images, clips or sound/i })).toBeNull();
+  });
   it("opens holding one video, grows, and shrinks but never to zero", async () => {
     const user = userEvent.setup();
     await enter(user, "Plan", "Many at once", 3);

@@ -133,7 +133,10 @@ const campaign = {
     fulfilment: CAMPAIGN_FULFILMENT.BOOSTED,
   })),
 };
-const user = { findUnique: vi.fn(async () => ({ id: USER_ID, managedByVa: null })) };
+const user = { findUnique: vi.fn(async () => ({
+  id: USER_ID, managedByVa: null, plan: "PRO",
+  trialEndsAt: null, stripeSubscriptionId: "sub-test-pro", trialDecisionMade: true,
+})) };
 
 // `any`: this merges a hand-rolled model surface (scheduledPost/video/
 // connectedAccount/campaign/user) with the credit engine's fake delegates,
@@ -163,6 +166,9 @@ merged = {
   },
   get postTarget() {
     return fp.client.postTarget;
+  },
+  get $executeRaw() {
+    return fp.client.$executeRaw;
   },
   async $transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
     return fp.client.$transaction(() => fn(merged));

@@ -121,7 +121,12 @@ vi.mock("@/lib/notification-service", () => ({
   createNotification: vi.fn(),
 }));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(), resolveAlert: vi.fn() }));
+// Refund cases below require a successfully read, confirmed-unanswered sheet.
+// Unknown-state refusal is covered by boosted-staff-answered-gate.test.ts.
+vi.mock("@/lib/sheets/handoff-config", () => ({ getHandoffSheetConfig: () => ({ configured: true, value: {} }) }));
+vi.mock("@/lib/sheets/client", () => ({ getHandoffAccessToken: async () => ({ ok: true, value: "test-token" }) }));
 vi.mock("@/lib/sheets/handoff-writer", () => ({
+  fetchHandoffSheetRows: async () => ({ ok: true, value: [] }),
   writeScheduledPostToHandoffSheet: vi.fn(),
   retractHandoffSheetRowsForPost: retractRowsMock,
   syncHandoffSheetRowContent: vi.fn(),

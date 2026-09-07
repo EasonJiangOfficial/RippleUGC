@@ -12,9 +12,12 @@ import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { highestTierReached } from "@/lib/milestones/select";
 import { mirrorThumbnails, platformPostThumbnailFields } from "@/lib/inspiration/thumbnail-mirror";
-import { createFacebookScraper, FacebookScraperError, type FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
+import { createFacebookScraper, createFacebookResourceScraper, FacebookScraperError, type FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
+
+import { facebookResourceKind, type FacebookResourceKind } from "@/lib/partner-analytics/facebook-resource-kind";
 
 export interface FacebookSyncState {
+  resourceKind?: FacebookResourceKind;
   v: 1;
   campaignId: string;
   handle: string;
@@ -36,6 +39,8 @@ interface Account {
 }
 export function readFacebookSyncState(value: unknown): FacebookSyncState | null {
   if (value == null) return null;
+  facebookResourceKind(value);
+  if ((value as { v?: number }).v === 0 && Object.keys(value as object).every(k => ["v", "resourceKind"].includes(k))) return null;
   const s = value as FacebookSyncState;
   if (s.v !== 1 || typeof s.campaignId !== "string" || typeof s.handle !== "string" || typeof s.pageId !== "string" || !["history", "refresh"].includes(s.phase) || !(s.cursor === null || typeof s.cursor === "string") || !(s.previousCursor === null || typeof s.previousCursor === "string") || !(s.startDate === null || /^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) || !(s.completedAt === null || Number.isFinite(Date.parse(s.completedAt))) || !Number.isFinite(Date.parse(s.nextSyncAt)) || !Number.isSafeInteger(s.revision)) throw new FacebookScraperError("payload");
   return s;
@@ -149,12 +154,13 @@ export async function persistFacebookPage(args: {
   }, { timeout: 30_000 });
 }
 export async function runBoostedFacebookRefresh(options: {
-  now?: () => Date; scraper?: ReturnType<typeof createFacebookScraper>; maxPages?: number;
+  now?: () => Date; scraper?: ReturnType<typeof createFacebookScraper>; profileScraper?: ReturnType<typeof createFacebookResourceScraper>; maxPages?: number;
 } = {}) {
   const result = { pages: 0, discovered: 0, updated: 0, errors: 0, status: "ok" };
   if (!options.scraper && !process.env.RAPIDAPI_KEY) return { ...result, status: "skipped-no-api-key" };
   const now = options.now ?? (() => new Date());
   const scraper = options.scraper ?? createFacebookScraper();
+  const profileScraper = options.profileScraper ?? createFacebookResourceScraper("PROFILE");
   const maxPages = Math.max(1, Math.min(options.maxPages ?? FACEBOOK_PAGES_PER_PASS, FACEBOOK_PAGES_PER_PASS));
   let requests = 0;
   const maxRequests = maxPages + 10; // Resolver failures are bounded too.
@@ -172,18 +178,20 @@ export async function runBoostedFacebookRefresh(options: {
       let expected = account.boostedFacebookSyncState;
       let state: FacebookSyncState | null = null;
       try {
+        const resourceKind = facebookResourceKind(expected);
+        const resourceClient = resourceKind === "PROFILE" ? { resolvePage: profileScraper.resolveAccount, posts: profileScraper.posts } : scraper;
         state = readFacebookSyncState(expected);
         if (state?.campaignId !== account.campaignId || state.handle !== account.username) state = null;
         if (state && Date.parse(state.nextSyncAt) > now().getTime()) continue;
         if (!state) {
           requests++;
-          state = { v: 1, campaignId: account.campaignId!, handle: account.username, pageId: await scraper.resolvePage(account.username), phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: now().toISOString(), revision: 0 };
+          state = { v: 1, campaignId: account.campaignId!, handle: account.username, resourceKind, pageId: await resourceClient.resolvePage(account.username), phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: now().toISOString(), revision: 0 };
         }
         if (state.phase === "refresh" && !state.cursor) state = { ...state, startDate: subDays(now(), resolveViewFreezeDays(account.campaign?.viewFreezeDays ?? null, siteFreezeDays) + 1).toISOString().slice(0, 10) };
         const seen = new Set<string>();
         while (result.pages < maxPages && requests < maxRequests) {
           requests++;
-          const page = await scraper.posts(state.pageId, state.cursor, state.startDate ?? undefined);
+          const page = await resourceClient.posts(state.pageId, state.cursor, state.startDate ?? undefined);
           result.pages++;
           if (page.cursor && seen.has(page.cursor)) throw new FacebookScraperError("payload");
           if (page.cursor) seen.add(page.cursor);

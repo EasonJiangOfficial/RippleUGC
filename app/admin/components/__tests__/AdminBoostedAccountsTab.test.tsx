@@ -334,6 +334,14 @@ describe("add the handles the partner manages", () => {
     });
   }
 
+  it("defaults Facebook to Page and submits explicit Public profile selection",async()=>{
+    mockAllAttachesSucceed();await openPartnerMode();
+    expect((screen.getByLabelText("Facebook account type") as HTMLSelectElement).value).toBe("PAGE");
+    fireEvent.change(screen.getByLabelText("Facebook account type"),{target:{value:"PROFILE"}});type("Facebook","public-handle");
+    const button=screen.getByRole("button",{name:/Add.*handle/i});fireEvent.click(button);
+    await waitFor(()=>expect(postBodies()).toContainEqual(expect.objectContaining({platform:"FACEBOOK",handle:"public-handle",facebookResourceKind:"PROFILE"})));
+    expect(screen.getByText(/Private or restricted profiles/)).toBeTruthy();
+  });
   // ⚠️ OWNER RULING, 2026-08-30: *"I mean all 4 out with username fields next
   // to each platform"*. NOT a platform picker feeding one field. All four
   // platforms are on screen at once, each with its OWN handle input, and the

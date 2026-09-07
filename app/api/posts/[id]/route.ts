@@ -336,6 +336,8 @@ const patchSchema = z.object({
    * ⚠️ VALIDATED below against the EditorAssignment ROW, never trusted.
    */
   handOffEditorUserId: z.string().trim().min(1).max(64).optional(),
+  /** Optional original brief for the pool job; never published as a caption. */
+  handOffNotes: z.string().trim().max(5000).optional(),
   /**
    * REQUEST_REVISION only — what the creator wants changed, in their words.
    *
@@ -1274,15 +1276,9 @@ async function retractStaffSheetRow(
  * `handoff == null` short-circuits: an ordinary post has no Sheet row and must
  * not pay a Google round-trip.
  *
- * ⚠️ IT FAILS **OPEN**, AND THAT IS A DECISION WITH A NAMED COST. An
- * unconfigured service, a dead refresh token or an unreachable Google answers
- * `known: false`, and the caller then behaves exactly as it did before this
- * function existed. Failing CLOSED would make a Google outage mean no creator
- * can cancel any boosted post at all — a strictly larger outage than the hole
- * it closes — and the two guards downstream still stand in that state:
- * `appendScheduledPostRow`'s own ALREADY_PUBLISHED check refuses the re-handoff,
- * and a failed retraction 409s the delete and alerts CRITICAL. What is genuinely
- * lost while Google is down is the refund half. Named, not hidden.
+ * An unavailable service, token or sheet is UNKNOWN, never confirmation that
+ * staff have not published. Callers refuse mutations with a retryable response
+ * before cancellation, refunds, account/time changes or asset deletion.
  *
  * ⚠️ AND IT IS A SNAPSHOT. Staff can paste a link in the seconds between this
  * read and the write it guards; `appendScheduledPostRow` re-asks under the write
@@ -1318,7 +1314,7 @@ async function staffSheetAnswerForPost(
   } catch (err) {
     console.error(
       `[posts] could not read the staff Sheet to see whether ${postId} was ` +
-        `already posted; treating it as unanswered:`,
+        `already posted; preserving the post until a retry:`,
       err,
     );
     return { answered: false, known: false };
@@ -1333,6 +1329,16 @@ async function staffSheetAnswerForPost(
  * stays paid for. Saying that out loud is the point — a silent 409 next to a
  * charge the creator can see is what generates the support message.
  */
+function staffPublishStateUnknownResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: "We could not confirm whether our partner has posted this video. Please try again shortly. Your post and credits have not changed.",
+      reason: "boosted-publish-state-unknown",
+    },
+    { status: 503, headers: { "Retry-After": "60" } },
+  );
+}
+
 function staffAlreadyPostedResponse(args: {
   postLink: string;
   /** What the creator was trying to do, as a verb phrase. */
@@ -1834,6 +1840,7 @@ async function patchHandler(
     !isExistingTutorialPost
   ) {
     const staff = await staffSheetAnswerForPost(id, post.publishHandoff);
+    if (!staff.answered && !staff.known) return staffPublishStateUnknownResponse();
     if (staff.answered) {
       return staffAlreadyPostedResponse({
         postLink: staff.postLink,
@@ -2099,6 +2106,7 @@ async function patchHandler(
           brandId: handOffCampaign?.brandId ?? null,
           campaignId: post.campaignId,
           caption: post.description,
+          notes: parsed.data.handOffNotes || null,
           scheduledPostId: post.id,
           // Deterministic per post: pressing send twice on the same row is ONE
           // request and ONE 4-credit debit, forever.
@@ -5978,6 +5986,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // before the refund, before storage.
   if (post.publishHandoff != null) {
     const staff = await staffSheetAnswerForPost(id, post.publishHandoff);
+    if (!staff.answered && !staff.known) return staffPublishStateUnknownResponse();
     if (staff.answered) {
       return staffAlreadyPostedResponse({
         postLink: staff.postLink,

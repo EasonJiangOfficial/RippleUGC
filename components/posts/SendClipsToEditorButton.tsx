@@ -5,7 +5,7 @@
  * post slideout to PATCH /api/posts/[id] { footageAction: "HAND_OFF" }.
  * Owner: copy names the editor; Lite/FREE with no assignment is disabled.
  */
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
@@ -126,6 +126,16 @@ export function SendClipsToEditorButton({
   const reasonId = useId();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState({ postId, text: "" });
+  const notes = noteDraft.postId === null || noteDraft.postId === postId ? noteDraft.text : "";
+  useEffect(() => {
+    setNoteDraft((current) => current.postId === postId ? current : {
+      postId,
+      // Creating this draft's row must not erase its brief. Selecting a
+      // different existing post must not inherit it.
+      text: current.postId === null ? current.text : "",
+    });
+  }, [postId]);
   /**
    * ⚠️ A REF, NOT THE `pending` STATE, AND BOTH ARE KEPT.
    *
@@ -142,6 +152,21 @@ export function SendClipsToEditorButton({
    * two toasts and races two responses for one action.
    */
   const inFlight = useRef(false);
+  const currentPost = useRef(postId);
+  const requestOwner = useRef<{ postId: string | null } | null>(null);
+  useEffect(() => {
+    currentPost.current = postId;
+    const owner = requestOwner.current;
+    if (owner && owner.postId !== null && owner.postId !== postId) {
+      requestOwner.current = null;
+      inFlight.current = false;
+      setPending(false);
+      setError(null);
+    }
+  }, [postId]);
+  useEffect(() => () => {
+    requestOwner.current = null;
+  }, []);
 
   // ── WHICH editor gets these clips ─────────────────────────────────────────
   //
@@ -193,11 +218,17 @@ export function SendClipsToEditorButton({
     // is itself a destination entry.
     if (!access.allowed || pending || inFlight.current) return;
     inFlight.current = true;
+    const owner = { postId };
+    requestOwner.current = owner;
+    const stillOwned = () => requestOwner.current === owner &&
+      (currentPost.current === null || currentPost.current === owner.postId);
     setPending(true);
     setError(null);
     try {
       let id = postId;
       if (!id && ensurePostId) id = await ensurePostId();
+      owner.postId = id;
+      if (!stillOwned()) return;
       if (!id) {
         setError("Couldn't start a post to send.");
         return;
@@ -208,10 +239,12 @@ export function SendClipsToEditorButton({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ videoId: videoIdToAttach }),
         });
+        if (!stillOwned()) return;
         if (!attach.ok) {
           const body = (await attach.json().catch(() => ({}))) as {
             error?: string;
           };
+          if (!stillOwned()) return;
           setError(
             typeof body.error === "string"
               ? body.error
@@ -222,6 +255,7 @@ export function SendClipsToEditorButton({
       }
       if (beforeHandOff) {
         const refused = await beforeHandOff(id, selectedId ?? null);
+        if (!stillOwned()) return;
         if (refused) {
           setError(refused);
           return;
@@ -232,6 +266,7 @@ export function SendClipsToEditorButton({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           footageAction: "HAND_OFF",
+          ...(toPool && notes.trim() ? { handOffNotes: notes.trim() } : {}),
           // The server re-checks a NAMED editor against the EditorAssignment
           // row and notifies only them. The `RIPPLE_POOL_TARGET` sentinel is
           // re-checked against the POOL PLAN GATE instead and takes the
@@ -254,6 +289,7 @@ export function SendClipsToEditorButton({
         duplicate?: boolean;
       };
       if (!res.ok) {
+        if (!stillOwned()) return;
         setError(
           typeof data.error === "string" ? data.error : "Couldn't send clips.",
         );
@@ -265,6 +301,9 @@ export function SendClipsToEditorButton({
       // clientKey collapsing a genuine double press). Firing on those two would
       // repaint a figure that did not move.
       if (toPool && !data.duplicate) notifyCreditsChanged();
+      // A completed send still changed the global balance, but its response
+      // must never repaint whichever post the creator opened in the meantime.
+      if (!stillOwned()) return;
       // A POOL send does NOT move the row: its state is reported by the
       // request, not by `creativePhase` (see the route's HAND_OFF branch), so
       // pushing "EDITING" into the caller here would be a lie the planner then
@@ -310,10 +349,13 @@ export function SendClipsToEditorButton({
       // a job IS out, which is precisely the state the card must show.
       refreshAwaiting();
     } catch {
-      setError("Network error. Try again.");
+      if (stillOwned()) setError("Network error. Try again.");
     } finally {
-      inFlight.current = false;
-      setPending(false);
+      if (requestOwner.current === owner) {
+        requestOwner.current = null;
+        inFlight.current = false;
+        setPending(false);
+      }
     }
   }, [
     access.allowed,
@@ -322,6 +364,7 @@ export function SendClipsToEditorButton({
     selected,
     selectedId,
     toPool,
+    notes,
     ensurePostId,
     onUpdated,
     pending,
@@ -464,10 +507,25 @@ export function SendClipsToEditorButton({
     return (
       <div className="mt-3 flex flex-col gap-1">
         {picker}
+        {toPool && (
+          <label className="mb-2 flex flex-col gap-1.5 text-control text-themed-muted">
+            Notes for your editor
+            <textarea
+              value={notes}
+              onChange={(event) => setNoteDraft({ postId, text: event.target.value })}
+              disabled={pending}
+              rows={3}
+              maxLength={5000}
+              placeholder="Optional: pacing, shots to keep, or anything to change."
+              className="glass-input w-full resize-y px-3 py-2 text-body-sm"
+            />
+          </label>
+        )}
         <Button
           type="button"
           size="sm"
           variant="secondary"
+          className="h-auto min-h-9 whitespace-normal py-2 text-center"
           disabled={disabled}
           title={reason ?? undefined}
           aria-describedby={reason ? reasonId : undefined}

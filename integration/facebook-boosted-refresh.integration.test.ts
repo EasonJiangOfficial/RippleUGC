@@ -100,3 +100,22 @@ describe("Facebook page transaction against disposable Postgres", () => {
     expect((await db.connectedAccount.findUniqueOrThrow({ where: { id: f.account.id } })).boostedFacebookSyncState).toMatchObject({ cursor: null, completedAt: NOW.toISOString() });
   });
 });
+
+describe("public profile identity on the existing boosted rail",()=>{
+ it("commits one profile checkpoint across concurrent retries and rejects changed selection",async()=>{
+  const f=await fixture();const expected={v:0,resourceKind:"PROFILE"};
+  await db.connectedAccount.update({where:{id:f.account.id},data:{boostedFacebookSyncState:expected}});
+  const state={...f.state,resourceKind:"PROFILE" as const};
+  const results=await Promise.all(Array.from({length:4},()=>persistFacebookPage({account:f.account,expected,state,page:page(),now:NOW,siteFreezeDays:14})));
+  expect(results.filter(x=>x.saved)).toHaveLength(1);
+  expect((await db.connectedAccount.findUniqueOrThrow({where:{id:f.account.id}})).boostedFacebookSyncState).toMatchObject({resourceKind:"PROFILE",revision:1});
+  await db.connectedAccount.update({where:{id:f.account.id},data:{boostedFacebookSyncState:{v:0,resourceKind:"PAGE"}}});
+  expect(await persistFacebookPage({account:f.account,expected,state,page:page("200"),now:NOW,siteFreezeDays:14})).toMatchObject({saved:false});
+  expect(await db.platformPost.count({where:{connectedAccountId:f.account.id}})).toBe(1);
+ });
+ it("does not write profile discovery onto authenticated PostForMe accounts",async()=>{
+  const f=await fixture();await db.connectedAccount.update({where:{id:f.account.id},data:{provider:"POST_FOR_ME",accessToken:"synthetic-credential"}});
+  expect(await persistFacebookPage({...f,expected:null,page:page(),now:NOW,siteFreezeDays:14})).toMatchObject({saved:false});
+  expect(await db.platformPost.count({where:{connectedAccountId:f.account.id}})).toBe(0);
+ });
+});

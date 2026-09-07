@@ -48,6 +48,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useId,
   useState,
   type DragEvent,
@@ -143,7 +144,14 @@ export function ClipsHandoffPanel({
   const inputId = useId();
 
   const [resolvedPostId, setResolvedPostId] = useState<string | null>(postId);
-  const [rows, setRows] = useState<AssetRow[]>([]);
+  const [storedRows, setRows] = useState<AssetRow[]>([]);
+  const owner = useRef(postId);
+  const previousProp = useRef(postId);
+  const scope = useRef(0);
+  const removedIds = useRef(new Set<string>());
+  // A new post must never inherit the old post's Send eligibility, even in
+  // the render before its loading effect runs.
+  const rows = postId !== previousProp.current || (postId !== null && postId !== resolvedPostId) ? [] : storedRows;
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -153,8 +161,22 @@ export function ClipsHandoffPanel({
   const [sendToEditor, setSendToEditor] = useState(true);
 
   useEffect(() => {
+    const changed = previousProp.current !== null && previousProp.current !== postId;
+    previousProp.current = postId;
+    if (changed || (postId !== null && owner.current !== null && owner.current !== postId)) {
+      scope.current++;
+      removedIds.current.clear();
+      setRows([]);
+      setError(null);
+    }
+    owner.current = postId;
     setResolvedPostId(postId);
   }, [postId]);
+
+  useEffect(() => () => {
+    scope.current++;
+    owner.current = null;
+  }, []);
 
   // Load what is already attached. A creator who comes back to a row must see
   // the six clips they uploaded on Tuesday, not an empty box.
@@ -174,9 +196,8 @@ export function ClipsHandoffPanel({
             uploadedAt: string | null;
           }[];
         };
-        if (cancelled) return;
-        setRows(
-          (data.assets ?? [])
+        if (cancelled || owner.current !== resolvedPostId) return;
+        const loaded: AssetRow[] = (data.assets ?? [])
             .filter((a) => a.uploadedAt !== null)
             .map((a) => ({
               id: a.id,
@@ -184,8 +205,14 @@ export function ClipsHandoffPanel({
               kind: a.kind,
               sizeBytes: a.sizeBytes,
               progress: null,
-            })),
-        );
+            }));
+        // A list started before presign/confirm is a snapshot, not permission
+        // to discard uploads completed while it was in flight.
+        setRows((current) => {
+          const merged = new Map(loaded.map((row) => [row.id, row]));
+          for (const row of current) merged.set(row.id, row);
+          return [...merged.values()].filter((row) => !removedIds.current.has(row.id));
+        });
       } catch {
         /* a failed list is an empty list, not an error banner */
       }
@@ -204,6 +231,7 @@ export function ClipsHandoffPanel({
   const addFiles = useCallback(
     async (files: readonly File[]) => {
       if (files.length === 0) return;
+      const startedScope = scope.current;
       setError(null);
 
       let id = resolvedPostId;
@@ -214,7 +242,11 @@ export function ClipsHandoffPanel({
         } finally {
           setBusy(false);
         }
-        if (id) setResolvedPostId(id);
+        if (startedScope !== scope.current || (owner.current !== null && owner.current !== id)) return;
+        if (id) {
+          owner.current = id;
+          setResolvedPostId(id);
+        }
       }
       if (!id) {
         setError("Could not start this post, so there is nowhere to put the files yet.");
@@ -256,17 +288,21 @@ export function ClipsHandoffPanel({
       // the post's row lock anyway, and the shared part budget already spreads
       // bandwidth across concurrent parts, so firing twenty presigns at once
       // would only make the refusal order arbitrary.
+      const stillOwned = () => scope.current === startedScope && owner.current === id;
       for (let i = 0; i < queued.length; i++) {
+        if (!stillOwned()) return;
         const { file, tempId } = queued[i];
         try {
           const uploaded = await uploadEditAssetFile(id, file, {
-            onProgress: (pct) =>
-              setRows((prev) =>
+            onProgress: (pct) => {
+              if (stillOwned()) setRows((prev) =>
                 prev.map((r) => (r.id === tempId ? { ...r, progress: pct } : r)),
-              ),
+              );
+            },
           });
+          if (!stillOwned()) return;
           setRows((prev) =>
-            prev.map((r) =>
+            prev.filter((r) => r.id !== uploaded.assetId).map((r) =>
               r.id === tempId
                 ? {
                     id: uploaded.assetId,
@@ -279,6 +315,7 @@ export function ClipsHandoffPanel({
             ),
           );
         } catch (e) {
+          if (!stillOwned()) return;
           if (isUploadCancelled(e)) {
             setRows((prev) => prev.filter((r) => r.id !== tempId));
             continue;
@@ -299,12 +336,16 @@ export function ClipsHandoffPanel({
   const remove = useCallback(
     async (rowId: string) => {
       if (!resolvedPostId) return;
-      const previous = rows;
+      const previous = rows.find((row) => row.id === rowId);
+      const startedScope = scope.current;
+      removedIds.current.add(rowId);
       setRows((prev) => prev.filter((r) => r.id !== rowId));
       try {
         await deleteEditAsset(resolvedPostId, rowId);
       } catch {
-        setRows(previous);
+        if (scope.current !== startedScope || owner.current !== resolvedPostId) return;
+        removedIds.current.delete(rowId);
+        if (previous) setRows((current) => current.some((row) => row.id === rowId) ? current : [...current, previous]);
         setError("Could not remove that file. Try again.");
       }
     },

@@ -144,8 +144,11 @@ vi.mock("@/lib/alerts/record", () => ({
   recordAlert: recordAlertMock,
   resolveAlert: vi.fn(),
 }));
+// These cases reach later Sheet writes after a confirmed-unanswered read.
+vi.mock("@/lib/sheets/client", () => ({ getHandoffAccessToken: async () => ({ ok: true, value: "test-token" }) }));
 vi.mock("@/lib/sheets/handoff-writer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/sheets/handoff-writer")>()),
+  fetchHandoffSheetRows: async () => ({ ok: true, value: [] }),
   writeScheduledPostToHandoffSheet: (id: string) => sheetWriteMock(id),
   retractHandoffSheetRowsForPost: (id: string, reason: string) =>
     sheetRetractMock(id, reason),
