@@ -44,6 +44,7 @@ const { prismaMock, restMock } = vi.hoisted(() => {
   return {
     prismaMock: {
       discordMemberProvision: {
+        findUnique: vi.fn(async ({where}: {where:{id:string}}) => (store.rows as Row[]).find(row => row.id === where.id) ?? null),
         upsert: vi.fn(async ({ where, create, update }: never) => {
           const w = (where as { guildId_discordUserId: { guildId: string; discordUserId: string } })
             .guildId_discordUserId;
@@ -173,6 +174,8 @@ const { prismaMock, restMock } = vi.hoisted(() => {
       // still have room, and `importOriginal` would otherwise send that GET to
       // the live Discord API from this suite.
       listGuildChannels: vi.fn(),
+      fetchChannel: vi.fn(),
+      updateChannelPurpose: vi.fn(),
       createGuildChannel: vi.fn(),
       postChannelMessage: vi.fn(),
       // ⚠️ MUST BE MOCKED. `vi.mock("../rest")` below spreads the REAL module,
@@ -190,6 +193,8 @@ vi.mock("../rest", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../rest")>()),
   listGuildMembers: restMock.listGuildMembers,
   listGuildChannels: restMock.listGuildChannels,
+  fetchChannel: restMock.fetchChannel,
+  updateChannelPurpose: restMock.updateChannelPurpose,
   createGuildChannel: restMock.createGuildChannel,
   postChannelMessage: restMock.postChannelMessage,
   addGuildMemberRole: restMock.addGuildMemberRole,
@@ -270,7 +275,10 @@ function configured() {
 let channelSeq = 0;
 
 beforeEach(() => {
+  restMock.fetchChannel.mockResolvedValue({ok:false,failure:{kind:"forbidden",message:"not visible"}});
+  restMock.updateChannelPurpose.mockResolvedValue({ok:true,value:null});
   vi.clearAllMocks();
+  restMock.fetchChannel.mockResolvedValue({ok:false,failure:{kind:"forbidden",message:"not visible"}});
   store.rows = [];
   store.users = [];
   store.editors = [];
@@ -348,7 +356,7 @@ describe("a first-time member gets exactly two private channels", () => {
 
   it("the sweep refreshes entitlements even after a support-only member was completed", async () => {
     restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
-    prismaMock.user.findMany.mockResolvedValueOnce([]);
+    prismaMock.user.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     await runDiscordMemberProvisioning(NOW);
     expect((store.rows[0] as Row).editingChannelId).toBeNull();
     await runDiscordMemberProvisioning(NOW);
@@ -357,6 +365,7 @@ describe("a first-time member gets exactly two private channels", () => {
   });
 
   it("creates only support for a creator without Pro/Max entitlement", async () => {
+    prismaMock.user.findMany.mockResolvedValueOnce([]);
     await provisionMemberChannels(configured(), member(ALICE), NOW, new Map(), 2, null, new Set());
     expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
     expect((store.rows[0] as Row).supportChannelId).toBeTruthy();
@@ -1120,8 +1129,10 @@ describe("the editor role and the editor category", () => {
     // Somebody joins the Discord in March and is made an editor in August. The
     // provisioning half has nothing left to do for them — and a role granted
     // only during first provisioning would never reach them at all.
+    store.editors = [];
     await provisionMemberChannels(configured(), member(ALICE), NOW, new Map());
     expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+    store.editors = [{userId:"ed_1",discordUserId:ALICE}];
 
     const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
     expect(out).toMatchObject({ status: "already", editorRoleGranted: true });
@@ -1154,7 +1165,7 @@ describe("the editor role and the editor category", () => {
 
     expect(out).toMatchObject({ status: "created", editorRoleGranted: false });
     expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
-    expect(restMock.createGuildChannel.mock.calls[0][2].name).toMatch(/^editing-/);
+    expect(restMock.createGuildChannel.mock.calls[0][2].name).toMatch(/^editor-/);
   });
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -1177,7 +1188,7 @@ describe("the editor role and the editor category", () => {
 
       const names = restMock.createGuildChannel.mock.calls.map((c) => c[2].name);
       expect(names).toHaveLength(1);
-      expect(names[0]).toMatch(/^editing-/);
+      expect(names[0]).toMatch(/^editor-/);
       expect(names.some((n: string) => n.startsWith("support-"))).toBe(false);
 
       // And the row proves it: the support column is never written.
@@ -1227,7 +1238,9 @@ describe("the editor role and the editor category", () => {
       // ⛔ NOTHING IS DELETED. Removing live Discord channels is destructive and
       // out of scope; this change only stops NEW ones being created. Such a row
       // must also read as DONE rather than being re-processed forever.
+      store.editors = [];
       await provisionMemberChannels(configured(), member(ALICE), NOW, new Map());
+      store.editors = [{userId:"ed_1",discordUserId:ALICE}];
       const legacy = (store.rows as Row[])[0];
       expect(legacy.supportChannelId).toBeTruthy();
       expect(legacy.editingChannelId).toBeTruthy();
@@ -1241,7 +1254,7 @@ describe("the editor role and the editor category", () => {
     });
   });
 
-  it("the SWEEP loads the editor set once and reports how many were granted", async () => {
+  it("the SWEEP refreshes staff identity under each member lock and reports grants", async () => {
     restMock.listGuildMembers.mockResolvedValueOnce({
       ok: true,
       value: [member(ALICE), member(BOB)],
@@ -1251,8 +1264,8 @@ describe("the editor role and the editor category", () => {
     const summary = await runDiscordMemberProvisioning(NOW);
     expect(summary.provisioned).toBe(2);
     expect(summary.editorRolesGranted).toBe(1);
-    // ONE query for the whole tick, not one per member.
-    expect(prismaMock.brandTeamMember.findMany).toHaveBeenCalledTimes(1);
+    // Initial snapshot plus fresh identity reads for provisioning and ACL repair.
+    expect(prismaMock.brandTeamMember.findMany).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -1523,6 +1536,17 @@ describe("repairChannelOverwrites — taking staff access back", () => {
       expect(ids).toContain(ALICE);
       expect(ids[0]).toBe(GUILD);
     }
+  });
+
+  it("ignores a stale non-editor snapshot when repairing a promoted editor's private room", async () => {
+    seedRow(1, ALICE, new Date(0)); store.editors=[{userId:"ed_1",discordUserId:ALICE}];
+    await repairChannelOverwrites(configured(),5,NOW,new Map());
+    for(const call of restMock.replaceChannelOverwrites.mock.calls) expect((call[2] as Array<{id:string}>).some(o=>o.id===EDITOR_ROLE)).toBe(false);
+  });
+  it("does not patch a channel mapping removed after the rotation snapshot", async () => {
+    seedRow(1,ALICE,new Date(0));prismaMock.discordMemberProvision.findUnique.mockResolvedValueOnce(null);
+    expect((await repairChannelOverwrites(configured(),5,NOW)).repaired).toBe(0);
+    expect(restMock.replaceChannelOverwrites).not.toHaveBeenCalled();
   });
 
   it("adds nothing when DISCORD_EDITOR_ROLE_ID is unset — the repair is unchanged", async () => {
@@ -1994,3 +2018,12 @@ describe("category overflow", () => {
     expect(summary.stoppedReason).toContain("DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2");
   });
 });
+
+vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: () => Promise<unknown>) => fn(), withDiscordRequestDeadline: async (_ms:number, fn:()=>Promise<unknown>)=>fn(), discordIdentitySignal: () => undefined }));
+
+vi.mock("@/lib/discord/create-owned-channel", () => ({ createOwnedChannel: async (config: {botToken:string;guildId:string}, _id:string, rowId:string, field:string, _editor:boolean, payload:unknown) => {
+  const rest = await import("@/lib/discord/rest"); const {prisma} = await import("@/lib/prisma");
+  const result = await rest.createGuildChannel(config.botToken, config.guildId, payload as never);
+  if(result.ok) await prisma.discordMemberProvision.update({where:{id:rowId},data:{[field]:result.value.id}});
+  return result;
+} }));

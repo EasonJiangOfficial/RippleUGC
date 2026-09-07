@@ -1,5 +1,6 @@
 import { isCreatorCapable } from "@/lib/creator/capability";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { ensureUserDiscordChannels } from "@/lib/discord/ensure-user-channels";
 import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
@@ -69,5 +70,6 @@ export async function POST() {
     });
     return { status: 200, trialEndsAt };
   }, CREDIT_TX_OPTIONS);
+  if (result.status === 200) after(() => ensureUserDiscordChannels(session.userId!));
   return NextResponse.json(result, { status: result.status });
 }

@@ -4,6 +4,7 @@ import { isCreatorEditingEntitled } from "./creator-editing-plan";
 import { deleteChannel, fetchChannel, fetchGuildMember, fetchGuildRoles, fetchGuild, putChannelRoleOverwrite, type DiscordChannel, type DiscordResult } from "./rest";
 import { discordEditorRoleId, discordCreatorRoleId, resolveChannelCategoryIds, type DiscordProvisioningConfig } from "./community-config";
 import { prisma } from "@/lib/prisma";
+import { withDiscordIdentityLock, withDiscordRequestDeadline } from "./identity-lock";
 import {
   CREDIT_EFFECTIVE_PLAN_SELECT,
 } from "@/lib/credits/effective-plan";
@@ -82,9 +83,9 @@ async function confirmedCreatorMember(config: DiscordProvisioningConfig, discord
 
 /** Delete only positively identified creator rooms without new paid/trial access.
  * Historical export name is retained for the existing provisioning contract.
- * The User lock serializes the entitlement check with upgrades and unlinking;
- * the provision lock serializes retries. Unlinked members are preserved because
- * a missing User row cannot lock out an OAuth link during the Discord DELETE.
+ * The shared Discord identity lock also serializes an unlinked member against
+ * a new OAuth link. The User lock protects entitlement changes for linked
+ * members; the provision lock and compare-and-set protect reference retries.
  * A failed Discord request leaves the ID for retry. A delete followed by a DB
  * failure is recovered via Discord 404 on the next attempt. Linked members must
  * also pass live creator-role, category, channel-name and owner-overwrite checks;
@@ -98,14 +99,13 @@ export async function removeConfirmedLiteEditingChannel(
   options: { dryRun?: boolean } = {},
 ): Promise<DiscordResult<boolean>> {
   try {
-    return await prisma.$transaction(async (tx) => {
+    return await withDiscordIdentityLock(discordUserId, () => prisma.$transaction(async (tx) => withDiscordRequestDeadline(10_000, async () => {
       const lockedUsers = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "discordUserId" = ${discordUserId} FOR UPDATE`;
-      if (lockedUsers.length === 0) return { ok: true, value: false };
       const user = await tx.user.findFirst({
         where: { discordUserId },
         select: { id: true, role: true, isCreatorEnabled: true, creatorTrialOfferAt: true, ...CREDIT_EFFECTIVE_PLAN_SELECT, planExpiresAt: true, isCoachingAccount: true, stripePriceId: true },
       });
-      if (!user || !lockedUsers.some(row => row.id === user.id) || !isCreatorCapable(user) || user.plan === "ADMIN" || user.isCoachingAccount || isCreatorEditingEntitled(user)) return { ok: true, value: false };
+      if (user && (!lockedUsers.some(row => row.id === user.id) || !isCreatorCapable(user) || user.plan === "ADMIN" || user.isCoachingAccount || isCreatorEditingEntitled(user))) return { ok: true, value: false };
       if (user) {
         await tx.$queryRaw`SELECT "id" FROM "BrandTeamMember" WHERE "userId" = ${user.id} FOR UPDATE`;
         const staff = await tx.brandTeamMember.findFirst({ where: { userId: user.id, role: { in: [...EDITOR_STAFF_ROLES] } }, select: { id: true } });
@@ -126,7 +126,7 @@ export async function removeConfirmedLiteEditingChannel(
         // Keep a final defensive read before deletion. The linked User row
         // remains locked, so upgrades and unlinking cannot commit mid-DELETE.
         const latest = await tx.user.findFirst({ where: { discordUserId }, select: { role: true, isCreatorEnabled: true, isCoachingAccount: true, stripePriceId: true, planExpiresAt: true, ...CREDIT_EFFECTIVE_PLAN_SELECT } });
-        if (!latest || !isCreatorCapable(latest) || latest.plan === "ADMIN" || latest.isCoachingAccount || isCreatorEditingEntitled(latest)) return { ok: true, value: false };
+        if (latest && (!isCreatorCapable(latest) || latest.plan === "ADMIN" || latest.isCoachingAccount || isCreatorEditingEntitled(latest))) return { ok: true, value: false };
         if (options.dryRun) return { ok: true, value: true };
         const removed = await deleteChannel(config.botToken, channelId);
         if (!removed.ok) return removed;
@@ -137,7 +137,7 @@ export async function removeConfirmedLiteEditingChannel(
         data: { editingChannelId: null },
       });
       return { ok: true, value: true };
-    }, { timeout: 15000, maxWait: 2000 });
+    }), { timeout: 15000, maxWait: 2000 }));
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "unknown";
     console.warn("[discord/provisioning] cleanup failed safely", /^[A-Z][0-9]{4}$/.test(code) ? code : "unknown");
@@ -151,7 +151,7 @@ export async function ensureEligibleEditingRole(config: DiscordProvisioningConfi
   const roleId = discordEditorRoleId();
   if (!roleId || roleId === config.guildId) return { ok: true, value: false };
   try {
-    return await prisma.$transaction(async tx => {
+    return await withDiscordIdentityLock(discordUserId, () => prisma.$transaction(async tx => withDiscordRequestDeadline(10_000, async () => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "discordUserId" = ${discordUserId} FOR UPDATE`;
     await tx.$queryRaw`SELECT "id" FROM "DiscordMemberProvision" WHERE "discordUserId" = ${discordUserId} AND "editingChannelId" = ${channelId} FOR UPDATE`;
     const user = await tx.user.findFirst({ where: { discordUserId }, select: { role: true, isCreatorEnabled: true, stripePriceId: true, planExpiresAt: true, isCoachingAccount: true, ...CREDIT_EFFECTIVE_PLAN_SELECT } });
@@ -166,6 +166,6 @@ export async function ensureEligibleEditingRole(config: DiscordProvisioningConfi
     if (existing && allow.toString() === existing.allow && deny.toString() === existing.deny) return { ok: true, value: false };
     const result = await putChannelRoleOverwrite(config.botToken, channelId, roleId, allow.toString(), deny.toString());
     return result.ok ? { ok: true, value: true } : result;
-    }, { timeout: 15000, maxWait: 2000 });
+    }), { timeout: 15000, maxWait: 2000 }));
   } catch { return { ok: false, failure: { kind: "unavailable", message: "Editor role access could not be confirmed." } }; }
 }

@@ -196,3 +196,5 @@ describe("⛔ the fast path can never cost somebody their link", () => {
     expect(res.headers.get("location")).toContain("discord=linked_join_blocked");
   });
 });
+
+vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: (tx: unknown) => Promise<unknown>) => fn((await import("@/lib/prisma")).prisma), discordIdentitySignal: () => undefined }));

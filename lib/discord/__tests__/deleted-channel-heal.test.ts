@@ -101,6 +101,8 @@ const { prismaMock, restMock } = vi.hoisted(() => {
     restMock: {
       listGuildMembers: vi.fn(),
       listGuildChannels: vi.fn(),
+      fetchChannel: vi.fn(),
+      updateChannelPurpose: vi.fn(),
       createGuildChannel: vi.fn(),
       postChannelMessage: vi.fn(),
       addGuildMemberRole: vi.fn(),
@@ -115,6 +117,8 @@ vi.mock("../rest", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../rest")>()),
   listGuildMembers: restMock.listGuildMembers,
   listGuildChannels: restMock.listGuildChannels,
+  fetchChannel: restMock.fetchChannel,
+  updateChannelPurpose: restMock.updateChannelPurpose,
   createGuildChannel: restMock.createGuildChannel,
   postChannelMessage: restMock.postChannelMessage,
   addGuildMemberRole: restMock.addGuildMemberRole,
@@ -170,6 +174,9 @@ const ENV_KEYS = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.brandTeamMember.findMany.mockResolvedValue([]);
+  restMock.fetchChannel.mockResolvedValue({ok:false,failure:{kind:"not_found",message:"deleted"}});
+  restMock.updateChannelPurpose.mockResolvedValue({ok:true,value:null});
   store.rows = [];
   store.seq = 0;
   channelSeq = 0;
@@ -234,7 +241,7 @@ function provisioned(id: string, support: string | null, editing: string | null)
   });
   return (store.rows as Row[])[0]!;
 }
-const editors = () => new Map([[BOB, "ed_1"]]);
+const editors = () => { prismaMock.brandTeamMember.findMany.mockResolvedValue([{user:{id:"ed_1",discordUserId:BOB}}] as never); return new Map([[BOB, "ed_1"]]); };
 
 describe("a recorded channel that no longer exists is re-created", () => {
   it("clears the support column and creates a new support channel", async () => {
@@ -372,3 +379,12 @@ describe("the common path does not regress, and neither guard is optional", () =
     expect(row.supportChannelId).toBe("invisible-support");
   });
 });
+
+vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: () => Promise<unknown>) => fn(), withDiscordRequestDeadline: async (_ms:number, fn:()=>Promise<unknown>)=>fn(), discordIdentitySignal: () => undefined }));
+
+vi.mock("@/lib/discord/create-owned-channel", () => ({ createOwnedChannel: async (config: {botToken:string;guildId:string}, _id:string, rowId:string, field:string, _editor:boolean, payload:unknown) => {
+  const rest = await import("@/lib/discord/rest"); const {prisma} = await import("@/lib/prisma");
+  const result = await rest.createGuildChannel(config.botToken, config.guildId, payload as never);
+  if(result.ok) await prisma.discordMemberProvision.update({where:{id:rowId},data:{[field]:result.value.id}});
+  return result;
+} }));

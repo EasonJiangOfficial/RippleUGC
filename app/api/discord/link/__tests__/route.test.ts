@@ -31,6 +31,7 @@ vi.mock("@/lib/prisma", () => ({
     user: {
       findUnique: (...a: unknown[]) => findUnique(...a),
       update: (...a: unknown[]) => update(...a),
+      updateMany: (...a: unknown[]) => update(...a),
     },
     discordMemberProvision: {
       findUnique: (...a: unknown[]) => provisionFindUnique(...a),
@@ -192,6 +193,7 @@ describe("/api/discord/link", () => {
   });
 
   describe("DELETE", () => {
+    beforeEach(() => { findUnique.mockResolvedValue({discordUserId:SNOWFLAKE}); });
     it("requires a session", async () => {
       const err = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
       requireSession.mockResolvedValueOnce({ userId: null, error: err });
@@ -217,7 +219,7 @@ describe("/api/discord/link", () => {
       const res = await DELETE(deleteReq({ confirm: "DISCONNECT" }));
       expect(res.status).toBe(200);
       expect(update).toHaveBeenCalledWith({
-        where: { id: "user-42" },
+        where: { id: "user-42", discordUserId: SNOWFLAKE },
         // A dangling discordLinkedAt would make the card say "Connected on
         // <date>" about a link that no longer exists.
         data: { discordUserId: null, discordLinkedAt: null },
@@ -231,7 +233,7 @@ describe("/api/discord/link", () => {
         deleteReq({ confirm: "DISCONNECT", userId: "victim", id: "victim" }),
       );
       expect(update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: "user-me" } }),
+        expect.objectContaining({ where: { id: "user-me", discordUserId: SNOWFLAKE } }),
       );
       expect(JSON.stringify(update.mock.calls)).not.toContain("victim");
     });
@@ -397,3 +399,5 @@ describe("/api/discord/link", () => {
     });
   });
 });
+
+vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: (tx: unknown) => Promise<unknown>) => fn((await import("@/lib/prisma")).prisma), discordIdentitySignal: () => undefined }));
