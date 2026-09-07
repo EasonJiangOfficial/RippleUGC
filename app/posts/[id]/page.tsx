@@ -16,6 +16,7 @@ import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
+import { PendingApprovalNotice } from "@/components/posts/PendingApprovalNotice";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { PostEditorContact } from "@/components/editing/AssignedEditorContact";
@@ -129,6 +130,8 @@ interface MediaInsights {
 }
 
 interface PostData {
+  readonly approvalReady?: boolean;
+  readonly creatorRequireApproval?: boolean | null;
   readonly id: string;
   readonly description: string | null;
   readonly script: string | null;
@@ -1024,6 +1027,7 @@ export default function PostDetailPage() {
           reviewer feedback is precisely the drift that produced three copies of
           the reference-video preview (#1202). Its decider byline is carried
           over inside ReviewOutcomePanel. */}
+      <PendingApprovalNotice post={post} />
       <ReviewOutcomePanel
         post={post}
         brandOwnsApproval={!!post.campaign?.brandId}

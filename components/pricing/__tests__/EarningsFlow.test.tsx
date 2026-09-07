@@ -302,7 +302,7 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     const { container } = render(<EarningsFlow />);
     const active = container.querySelector('[data-flow-screen][data-active="true"]');
     expect(active?.getAttribute("aria-label")).toBe(
-      `Question 1 of ${TOTAL_SCREENS}: How many videos do you make in a day?`,
+      `Question 1 of ${FLOW_SCREENS.length}: How many videos do you make in a day?`,
     );
     // ⛔ `aria-hidden` may never sit on the element that takes focus: it is
     // prohibited, and it focuses "nothing" for a screen reader.
