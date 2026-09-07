@@ -133,3 +133,28 @@ describe("/pricing/decide shows the pre-V2 loyalty discount", () => {
     expect(screen.queryByText(V2_LOYALTY_EYEBROW)).toBeNull();
   });
 });
+
+
+describe("Creator Catalyst discount on the free-trial offer", () => {
+  function stubTrialOffer(percent: number | null | undefined) {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({
+      needsDecision: true, creatorTrialOfferAvailable: true,
+      hasLiveSubscription: false, trial: { trialEndsAt: null },
+      ...(percent === undefined ? {} : { v2LoyaltyPercentOff: percent }),
+    }) })));
+  }
+  it("shows the server-eligible 10% first-month offer beside the free trial", async () => {
+    stubTrialOffer(10);
+    render(<PricingDecidePage />);
+    expect(await screen.findByRole("button", { name: "Start my free trial" })).toBeTruthy();
+    expect(screen.getByText(/Creator Catalyst.*10% off your first month after the trial/)).toBeTruthy();
+    expect(screen.getByText("Applies to monthly plans.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose a paid plan instead" })).toBeTruthy();
+  });
+  it.each([null, undefined])("does not invent a discount when server eligibility is %s", async percent => {
+    stubTrialOffer(percent);
+    render(<PricingDecidePage />);
+    expect(await screen.findByRole("button", { name: "Start my free trial" })).toBeTruthy();
+    expect(screen.queryByText(/off your first month after the trial/)).toBeNull();
+  });
+});

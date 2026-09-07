@@ -107,7 +107,7 @@ describe("LoginPage (redesigned) credential flow", () => {
         password: "hunter2!",
       }),
     );
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/posts/create"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fposts%2Fcreate"));
     expect(mockRefresh).toHaveBeenCalled();
   });
 
@@ -119,7 +119,7 @@ describe("LoginPage (redesigned) credential flow", () => {
     await fillCredentials(user);
     await user.click(screen.getByRole("button", { name: "Sign In" }));
 
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/settings"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fsettings"));
   });
 
   it("shows 'Invalid email or password' when credential signIn fails", async () => {
@@ -186,7 +186,7 @@ describe("LoginPage (redesigned) Google OAuth", () => {
 
     await waitFor(() =>
       expect(mockSignIn).toHaveBeenCalledWith("google", {
-        callbackUrl: "/posts/create",
+        callbackUrl: "/auth/continue",
       }),
     );
     // No credential gate for OAuth.
@@ -204,7 +204,7 @@ describe("LoginPage (redesigned) Google OAuth", () => {
 
     await waitFor(() =>
       expect(mockSignIn).toHaveBeenCalledWith("google", {
-        callbackUrl: "/campaigns",
+        callbackUrl: "/auth/continue?next=%2Fcampaigns",
       }),
     );
   });

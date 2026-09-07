@@ -148,7 +148,7 @@ describe("S3 — the chosen tier is carried through registration", () => {
     await user.click(screen.getByRole("button", { name: /sign up with google/i }));
     await waitFor(() =>
       expect(mockSignIn).toHaveBeenCalledWith("google", {
-        callbackUrl: "/pricing?plan=lite",
+        callbackUrl: "/auth/continue?next=%2Fpricing%3Fplan%3Dlite",
       }),
     );
   });

@@ -165,7 +165,7 @@ describe("RegisterPage (redesigned) Google OAuth and chrome", () => {
 
     await waitFor(() =>
       expect(mockSignIn).toHaveBeenCalledWith("google", {
-        callbackUrl: "/dashboard",
+        callbackUrl: "/auth/continue?next=%2Fdashboard",
       }),
     );
     expect(fetchMock).not.toHaveBeenCalled();
