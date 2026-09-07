@@ -1,11 +1,10 @@
 # V2 DEPLOY RUNBOOK
 
-**Current snapshot — 2026-09-07 06:46:29 UTC:** V2 has launched. The
-creator-trial rollout adds one migration to the deployed main baseline
-`336cf5b763ac3c4ecd48b5aa7c0261efbf3ef686`. A read-only query through the
+**Current snapshot — 2026-09-07 07:21:45 UTC:** V2 has launched. The
+Facebook boosted scraping adds one migration after the deployed creator-trial rollout. A read-only query through the
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
-records: **149** directories, **148 applied**, **1 pending**, **0 unresolved**.
+records: **150** directories, **149 applied**, **1 pending**, **0 unresolved**.
 The exact pending name and scope are in §1. This is a pre-deploy snapshot;
 read back migration completion and exact application/worker deployments after
 shipping. No migration or account write was performed to produce this snapshot.
@@ -103,7 +102,7 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-07 06:46:29 UTC this tree carries 149 migration
+   both move. **As of 2026-09-07 07:21:45 UTC this tree carries 150 migration
    directories and 1 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
@@ -113,7 +112,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** (1 as of 2026-09-07 06:46:29 UTC).
+2. **The current pending migration in §1** (1 as of 2026-09-07 07:21:45 UTC).
    Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -344,7 +343,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (149 dirs / 1 pending at 2026-09-07 06:46:29 UTC;
+      live query (150 dirs / 1 pending at 2026-09-07 07:21:45 UTC;
       recheck after deployment), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] **BOTH** warmup-drop folders still carry NO DDL (they are
@@ -402,24 +401,23 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-07 06:46:29 UTC
+### Current production snapshot — 2026-09-07 07:21:45 UTC
 
-`prisma/migrations/` has **149** migration directories. The verified deployed
-main baseline has all 148 of its current directories applied successfully.
+`prisma/migrations/` has **150** migration directories. The verified deployed
+main baseline has all 149 of its current directories applied successfully.
 **1 are pending**, in Prisma's filesystem/lexical apply order:
 
 ```
-20260907120000_creator_trial_rollout
+20260907140000_boosted_facebook_sync
 ```
 
-This migration adds only three nullable `TIMESTAMP(3)` columns to `User`:
-`creatorTrialOfferAt`, `creatorTrialAcceptedAt`, and `creatorTrialCompletedAt`.
-It contains no backfill, default, drop, or billing mutation. Existing rows keep
-NULL markers until the separately authorized enrollment/acceptance flow writes
-them. Deploy it before serving code that selects these columns. The read-only
-production check found no unresolved migration failures. Re-run §6's comparison
-and confirm this exact name is applied after deployment; older migration names
-remain historical records, not migrations to replay.
+This migration adds one nullable JSONB column, `boostedFacebookSyncState`, to
+`ConnectedAccount`. It contains no backfill, default, drop, or billing mutation.
+The creator-trial migration completed at 2026-09-07 07:04:04 UTC. The read-only
+production comparison found all 149 current main migration names successfully
+applied and no unresolved failures; historical extra ledger entries are not
+counted as current directories. Deploy this column before the Facebook worker,
+then re-run §6's comparison and read back exact worker deployment health.
 
 ### Historical migration repairs and pre-launch snapshots
 

@@ -38,10 +38,11 @@ A first scan has no date limit and no lifetime page cap. Each 15-minute pass is
 bounded to 20 feed pages and 30 total requests; an unfinished scan resumes in a
 later pass. Only an explicit terminal cursor completes history. Completed scans
 refresh every six hours within the campaign's live view-freeze window, using the
-shared site fallback. A bounded pass is not described as a completed history.
+shared site fallback. The roster paginates past accounts waiting for their next
+refresh, so a new handle beyond the first 100 still gets considered. A bounded pass is not described as a completed history.
 
 The worker fetches outside a transaction, then locks and rechecks the account and
-campaign before writing. Detach, rebind, unboost and archive therefore reject a
+campaign before writing. Detach, owner transfer, rebind, unboost and archive reject a
 stale result. Each page's posts, view snapshots and checkpoint share a transaction.
 A crash or failed snapshot rolls the page back; another worker's checkpoint wins
 through an exact state comparison. JSONB key order does not affect that comparison.
@@ -66,3 +67,15 @@ are used; there is no new provider subscription or invented analytics endpoint.
 Observe `boosted-facebook` results and the stored cursor/completion state after
 an authorized account attachment. Verify post identity, stored counts and view
 snapshots against a bounded provider read before calling the integration live.
+
+## Local verification
+
+The provider adapter and worker have focused tests for cursor continuation,
+null metrics, repeated cursors, cooldowns and a ready account after 100 waiting
+accounts. A separate disposable PostgreSQL database applied all 150 migrations
+from empty, then passed six integration tests: eight concurrent retries produce
+one post/snapshot/checkpoint; a failed snapshot rolls back and retries; unboosting
+or detaching rejects stale writes; ownership transfer rejects stale writes;
+existing reel counts do not decrease; a capped pass resumes through completion.
+The provider boundary is mocked in these database tests; they do not publish or
+read production accounts. Production migration/application health is separate.

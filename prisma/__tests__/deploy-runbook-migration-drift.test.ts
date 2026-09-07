@@ -408,11 +408,13 @@ const RUNBOOK_PATH = fileURLToPath(
 // 148 -> 149: read-only production comparison at 2026-09-07 06:46:29 UTC
 // found all 148 current main directories applied, one rollout migration pending,
 // and zero unresolved failures. Earlier comments above are historical snapshots.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 149;
+// 149 -> 150: verified 2026-09-07 07:21:45 UTC, 149 current names applied;
+// Facebook sync state is the only pending migration, zero unresolved failures.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 150;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
-  "20260907120000_creator_trial_rollout",
+  "20260907140000_boosted_facebook_sync",
 ];
 
 function migrationDirs(): string[] {

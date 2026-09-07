@@ -14,7 +14,7 @@ import { checkpointFacebookPage, persistFacebookPage, runBoostedFacebookRefresh,
 import { FacebookScraperError, type FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
 const NOW = new Date("2026-09-07T08:00:00Z");
 const state = (): FacebookSyncState => ({ v: 1, campaignId: "campaign", handle: "sample", pageId: "123", phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: NOW.toISOString(), revision: 0 });
-const account = () => ({ id: "account", username: "sample", campaignId: "campaign", campaign: { viewFreezeDays: null }, boostedFacebookSyncState: null });
+const account = () => ({ id: "account", userId: "owner", username: "sample", campaignId: "campaign", campaign: { viewFreezeDays: null }, boostedFacebookSyncState: null });
 const page = (cursor: string | null = null): FacebookPostPage => ({ cursor, posts: [{ id: "reel", sourceId: "source", url: "https://facebook.com/reel/123/", postedAt: NOW, caption: null, thumbnail: null, mediaType: "VIDEO", views: 150, likes: 10, comments: null, shares: 3 }] });
 const stored = (over = {}) => ({ id: "stored", viewCount: 200, likeCount: 20, commentCount: 5, shareCount: 7, postedAt: NOW, viewsFrozen: false, excludeFromEarnings: false, markedIrrelevantAt: null, scheduledPostTarget: null, ...over });
 beforeEach(() => {
@@ -33,6 +33,15 @@ beforeEach(() => {
 });
 const persist = (over = {}) => persistFacebookPage({ account: account(), expected: null, state: state(), page: page(), now: NOW, siteFreezeDays: 14, ...over });
 describe("durable Facebook pagination", () => {
+  it("reaches newly attached accounts beyond 100 accounts waiting for refresh", async () => {
+    const waiting = Array.from({ length: 100 }, (_, i) => ({ ...account(), id: `waiting-${i}`, boostedFacebookSyncState: { ...state(), nextSyncAt: "2026-09-07T14:00:00Z" } }));
+    mocks.findAccounts.mockResolvedValueOnce(waiting).mockResolvedValueOnce([account()]);
+    const scraper = { resolvePage: vi.fn().mockResolvedValue("123"), posts: vi.fn().mockResolvedValue(page()) };
+    expect(await runBoostedFacebookRefresh({ scraper, now: () => NOW })).toMatchObject({ pages: 1, discovered: 1 });
+    expect(scraper.resolvePage).toHaveBeenCalledTimes(1);
+    expect(mocks.findAccounts).toHaveBeenNthCalledWith(2, expect.objectContaining({ cursor: { id: "waiting-99" }, skip: 1 }));
+  });
+
   it("does not mark history complete at a per-pass page budget", async () => {
     const scraper = { resolvePage: vi.fn().mockResolvedValue("123"), posts: vi.fn().mockResolvedValue(page("next")) };
     expect(await runBoostedFacebookRefresh({ scraper, now: () => NOW, maxPages: 1 })).toMatchObject({ pages: 1, discovered: 1 });

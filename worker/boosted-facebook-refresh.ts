@@ -30,7 +30,7 @@ export interface FacebookSyncState {
 export const FACEBOOK_PAGES_PER_PASS = 20;
 const REFRESH_INTERVAL_MS = 6 * 60 * 60_000;
 interface Account {
-  id: string; username: string; campaignId: string | null;
+  id: string; userId: string; username: string; campaignId: string | null;
   boostedFacebookSyncState: Prisma.JsonValue | null;
   campaign: { viewFreezeDays: number | null } | null;
 }
@@ -60,6 +60,7 @@ async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Accoun
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT a."id" FROM "ConnectedAccount" a JOIN "Campaign" c ON c."id" = a."campaignId"
     WHERE a."id" = ${account.id} AND a."campaignId" = ${account.campaignId}
+      AND a."userId" = ${account.userId}
       AND a."username" = ${account.username} AND a."platform" = 'FACEBOOK'
       AND a."provider" = 'PARTNER' AND a."disconnectedAt" IS NULL
       AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL
@@ -157,55 +158,61 @@ export async function runBoostedFacebookRefresh(options: {
   const maxPages = Math.max(1, Math.min(options.maxPages ?? FACEBOOK_PAGES_PER_PASS, FACEBOOK_PAGES_PER_PASS));
   let requests = 0;
   const maxRequests = maxPages + 10; // Resolver failures are bounded too.
-  const accounts = await prisma.connectedAccount.findMany({
-    where: { platform: "FACEBOOK", provider: "PARTNER", disconnectedAt: null, campaign: { is: { fulfilment: "BOOSTED", archivedAt: null } } },
-    select: { id: true, username: true, campaignId: true, boostedFacebookSyncState: true, campaign: { select: { viewFreezeDays: true } } },
-    orderBy: { updatedAt: "asc" }, take: 100,
-  });
   const siteFreezeDays = (await getSiteSettings()).viewFreezeDays;
-  for (const account of accounts) {
-    if (result.pages >= maxPages || requests >= maxRequests) break;
-    let expected = account.boostedFacebookSyncState;
-    let state: FacebookSyncState | null = null;
-    try {
-      state = readFacebookSyncState(expected);
-      if (state?.campaignId !== account.campaignId || state.handle !== account.username) state = null;
-      if (state && Date.parse(state.nextSyncAt) > now().getTime()) continue;
-      if (!state) {
-        requests++;
-        state = { v: 1, campaignId: account.campaignId!, handle: account.username, pageId: await scraper.resolvePage(account.username), phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: now().toISOString(), revision: 0 };
+  let afterAccountId: string | undefined;
+  while (result.pages < maxPages && requests < maxRequests) {
+    const accounts = await prisma.connectedAccount.findMany({
+      where: { platform: "FACEBOOK", provider: "PARTNER", disconnectedAt: null, campaign: { is: { fulfilment: "BOOSTED", archivedAt: null } } },
+      select: { id: true, userId: true, username: true, campaignId: true, boostedFacebookSyncState: true, campaign: { select: { viewFreezeDays: true } } },
+      orderBy: { id: "asc" }, take: 100,
+      ...(afterAccountId ? { cursor: { id: afterAccountId }, skip: 1 } : {}),
+    });
+    for (const account of accounts) {
+      if (result.pages >= maxPages || requests >= maxRequests) break;
+      let expected = account.boostedFacebookSyncState;
+      let state: FacebookSyncState | null = null;
+      try {
+        state = readFacebookSyncState(expected);
+        if (state?.campaignId !== account.campaignId || state.handle !== account.username) state = null;
+        if (state && Date.parse(state.nextSyncAt) > now().getTime()) continue;
+        if (!state) {
+          requests++;
+          state = { v: 1, campaignId: account.campaignId!, handle: account.username, pageId: await scraper.resolvePage(account.username), phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: now().toISOString(), revision: 0 };
+        }
+        if (state.phase === "refresh" && !state.cursor) state = { ...state, startDate: subDays(now(), resolveViewFreezeDays(account.campaign?.viewFreezeDays ?? null, siteFreezeDays) + 1).toISOString().slice(0, 10) };
+        const seen = new Set<string>();
+        while (result.pages < maxPages && requests < maxRequests) {
+          requests++;
+          const page = await scraper.posts(state.pageId, state.cursor, state.startDate ?? undefined);
+          result.pages++;
+          if (page.cursor && seen.has(page.cursor)) throw new FacebookScraperError("payload");
+          if (page.cursor) seen.add(page.cursor);
+          const capturedAt = now();
+          const saved = await persistFacebookPage({ account, expected, state, page, now: capturedAt, siteFreezeDays });
+          if (!saved.saved) break;
+          result.discovered += saved.discovered; result.updated += saved.updated;
+          state = checkpointFacebookPage(state, page, capturedAt);
+          expected = jsonState(state) as Prisma.JsonValue;
+          if (!page.cursor) break;
+        }
+      } catch (error) {
+        result.errors++;
+        // No cursor advances on failure. A rate limit stops the whole pass;
+        // the next scheduled pass resumes the same page after Retry-After.
+        if (error instanceof FacebookScraperError && state) {
+          const retry = { ...state, nextSyncAt: new Date(now().getTime() + error.retryAfterMs).toISOString() };
+          await prisma.$transaction(async tx => {
+            if (!await lockEligibleAccount(tx, account)) return;
+            const current = await tx.connectedAccount.findUnique({ where: { id: account.id }, select: { boostedFacebookSyncState: true } });
+            if (current && sameState(current.boostedFacebookSyncState, expected)) await tx.connectedAccount.update({ where: { id: account.id }, data: { boostedFacebookSyncState: jsonState(retry) } });
+          });
+        }
+        console.warn("[boosted-facebook] scan failed", { kind: error instanceof FacebookScraperError ? error.kind : "persistence" });
+        if (error instanceof FacebookScraperError && ["rate-limit", "config"].includes(error.kind)) return { ...result, status: error.kind };
       }
-      if (state.phase === "refresh" && !state.cursor) state = { ...state, startDate: subDays(now(), resolveViewFreezeDays(account.campaign?.viewFreezeDays ?? null, siteFreezeDays) + 1).toISOString().slice(0, 10) };
-      const seen = new Set<string>();
-      while (result.pages < maxPages && requests < maxRequests) {
-        requests++;
-        const page = await scraper.posts(state.pageId, state.cursor, state.startDate ?? undefined);
-        result.pages++;
-        if (page.cursor && seen.has(page.cursor)) throw new FacebookScraperError("payload");
-        if (page.cursor) seen.add(page.cursor);
-        const capturedAt = now();
-        const saved = await persistFacebookPage({ account, expected, state, page, now: capturedAt, siteFreezeDays });
-        if (!saved.saved) break;
-        result.discovered += saved.discovered; result.updated += saved.updated;
-        state = checkpointFacebookPage(state, page, capturedAt);
-        expected = jsonState(state) as Prisma.JsonValue;
-        if (!page.cursor) break;
-      }
-    } catch (error) {
-      result.errors++;
-      // No cursor advances on failure. A rate limit stops the whole pass;
-      // the next scheduled pass resumes the same page after Retry-After.
-      if (error instanceof FacebookScraperError && state) {
-        const retry = { ...state, nextSyncAt: new Date(now().getTime() + error.retryAfterMs).toISOString() };
-        await prisma.$transaction(async tx => {
-          if (!await lockEligibleAccount(tx, account)) return;
-          const current = await tx.connectedAccount.findUnique({ where: { id: account.id }, select: { boostedFacebookSyncState: true } });
-          if (current && sameState(current.boostedFacebookSyncState, expected)) await tx.connectedAccount.update({ where: { id: account.id }, data: { boostedFacebookSyncState: jsonState(retry) } });
-        });
-      }
-      console.warn("[boosted-facebook] scan failed", { kind: error instanceof FacebookScraperError ? error.kind : "persistence" });
-      if (error instanceof FacebookScraperError && ["rate-limit", "config"].includes(error.kind)) return { ...result, status: error.kind };
     }
+    if (accounts.length < 100) break;
+    afterAccountId = accounts[accounts.length - 1].id;
   }
   return result;
 }
