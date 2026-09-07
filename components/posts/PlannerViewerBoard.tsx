@@ -768,18 +768,19 @@ export function PlannerViewerBoard({
         setActionError({ postId, message: patchFailure(res.status, t) });
         return;
       }
-      // FINISH flips the creator's phase EDITING → FEEDBACK. The board now shows
-      // BOTH sections (requirement C), so the row MOVES from the EDITING section
-      // into the FEEDBACK section (requirement E — same transition as the button)
-      // rather than disappearing. Re-group happens automatically off the updated
-      // creativePhase/editorState.
+      // Use the authoritative row: the creator may have moved this card while
+      // the editor worked. A successful no-op also must not invent a delivery.
+      const updated = await res.json() as { creativePhase?: string; editorState?: string };
       setData((prev) =>
         prev
           ? {
               ...prev,
               posts: prev.posts.map((p) =>
                 p.id === postId
-                  ? { ...p, editorState: "DONE", creativePhase: "FEEDBACK" }
+                  ? { ...p,
+                      editorState: updated.editorState === "DONE" || updated.editorState === "IN_PROGRESS" || updated.editorState === "NOT_STARTED" ? updated.editorState : p.editorState,
+                      creativePhase: updated.creativePhase ?? p.creativePhase,
+                    }
                   : p,
               ),
             }

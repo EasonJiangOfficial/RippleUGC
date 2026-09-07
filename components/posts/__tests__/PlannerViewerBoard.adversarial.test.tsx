@@ -108,10 +108,10 @@ function payload(posts: ViewerPlannerPost[]) {
   };
 }
 
-function mockFetch(payloadObj: unknown) {
+function mockFetch(payloadObj: unknown, finished = { creativePhase: "FEEDBACK", editorState: "DONE" }) {
   const fetchMock = vi.fn((url: string, _init?: RequestInit) => {
     if (typeof url === "string" && url.startsWith("/api/editor/videos/")) {
-      return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+      return Promise.resolve({ ok: true, json: async () => finished } as Response);
     }
     return Promise.resolve({ ok: true, status: 200, json: async () => payloadObj } as Response);
   });
@@ -322,7 +322,7 @@ describe("Req E — sending the finished video IS the Finish transition", () => 
     ]);
     const fetchMock = vi.fn((url: string) => {
       if (typeof url === "string" && url.startsWith("/api/editor/videos/")) {
-        return Promise.resolve({ ok: false, status: 409, json: async () => ({}) } as Response);
+        return Promise.resolve({ ok: false, status: 409, json: async () => finished } as Response);
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => payloadObj } as Response);
     });
@@ -410,7 +410,7 @@ describe("action failures are visible, and do not delete the board", () => {
         return Promise.resolve({
           ok: false,
           status: 403,
-          json: async () => ({}),
+          json: async () => finished,
         } as Response);
       }
       return Promise.resolve({
@@ -466,4 +466,16 @@ describe("action failures are visible, and do not delete the board", () => {
     // And the failure is attached to the row it happened on, not the other one.
     expect(screen.getAllByTestId("viewer-action-error")).toHaveLength(1);
   });
+});
+
+
+it("keeps the creator's chosen column from the authoritative FINISH response", async () => {
+  uploadVideoFileMock.mockResolvedValue({ videoId: "vid-delivered-1" });
+  mockFetch(payload([makePost({ id: "post-1", creativePhase: "FILMING", editorState: "IN_PROGRESS", description: "Keep my column" })]), { creativePhase: "FILMING", editorState: "DONE" });
+  render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+  await screen.findByTestId("viewer-deliver-edit");
+  dropFile(deliveryInput());
+  await waitFor(() => expect(screen.queryByTestId("viewer-deliver-edit")).toBeNull());
+  expect(document.querySelector('section[aria-labelledby="viewer-phase-FILMING"]')).toHaveTextContent("Keep my column");
+  expect(document.querySelector('section[aria-labelledby="viewer-phase-FEEDBACK"]')).toBeNull();
 });
