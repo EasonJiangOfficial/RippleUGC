@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/Input";
 import { DateField } from "@/components/ui/DateField";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   DollarSign,
@@ -359,6 +360,13 @@ interface PaymentSettings {
 }
 
 type ActiveTab = "cycles" | "payments";
+
+// Module scope, not inline in the JSX: a fresh array literal on every render
+// makes `Tabs`' `items` a new reference each pass for no reason.
+const PAYMENTS_TABS: readonly TabItem<ActiveTab>[] = [
+  { id: "cycles", label: "Pay Cycles" },
+  { id: "payments", label: "Payments" },
+];
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -2000,31 +2008,20 @@ export default function BrandCreatorPaymentsPage() {
         </div>
       )}
 
-      {/* Tab navigation */}
-      <div className="border-b border-themed">
-        <div className="flex gap-6">
-          <button
-            onClick={() => setActiveTab("cycles")}
-            className={`pb-3 text-sm font-medium transition-colors ${
-              activeTab === "cycles"
-                ? "text-themed border-b-2 border-[var(--color-primary)] -mb-px"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            Pay Cycles
-          </button>
-          <button
-            onClick={() => setActiveTab("payments")}
-            className={`pb-3 text-sm font-medium transition-colors ${
-              activeTab === "payments"
-                ? "text-themed border-b-2 border-[var(--color-primary)] -mb-px"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            Payments
-          </button>
-        </div>
-      </div>
+      {/* Tab navigation. `components/ui/Tabs` is THE tab bar (Ripple V2.1) and
+          its own docblock calls a third hand-rolled implementation a failed
+          unit — this page was exactly that: two bare <button>s in a plain
+          <div>, so the strip carried no `role="tablist"`, no `role="tab"` and
+          no `aria-selected`. Assistive tech was handed two unlabelled buttons
+          where the page has a tab set. The primitive's underline variant
+          already renders the bottom rule and the 2px Klein active border this
+          markup hand-rolled, so this is a delete, not a restyle. */}
+      <Tabs<ActiveTab>
+        items={PAYMENTS_TABS}
+        value={activeTab}
+        onChange={setActiveTab}
+        label="Payments view"
+      />
 
       {/* Tab content */}
       {activeTab === "cycles" ? (
