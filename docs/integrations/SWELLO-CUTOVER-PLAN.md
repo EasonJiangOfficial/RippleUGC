@@ -124,3 +124,74 @@ production cutover. No claim of a live Swello integration is supported yet.
 Fresh production Vercel (110 variable names), Scheduler and Inspiration variable-name reads still contain no Swello/partner API key. Root local environment also has no matching name. Three bounded unauthenticated GETs to `/v1/capabilities`, `/v1/creators` and `/v1/posts?limit=1&status=all` each returned HTTP 401 JSON. Authenticated schemas remain unverified; no publishing or configuration mutation occurred.
 
 `scripts/check-swello-readiness.ts` is a read-only probe for an approved server environment supplying `SWELLO_API_KEY`: at most three GETs, ten-second request timeout, no retries or mutation, aggregate-only output, stop on authentication refusal. Missing key exits 2 before any request. Successful reads deliberately do not claim cutover readiness. The key must be installed server-side or its existing configured location identified; do not paste its value into chat or this document.
+
+## Durable journal continuation — September 7, after PR1623
+
+Base forward-merged to `5a83fe494d8f763a2b972a228aec4319b9d67ebe`.
+Migration `20260907170000_swello_operation_journal` is additive and LOCAL ONLY.
+No transport caller, cron, credit mutation, or active Sheets source is changed.
+
+`lib/swello/operation-journal.ts` now persists one immutable request per local
+post/account/action/revision. The request hash uses canonical JSON, with random
+stable client-reference/idempotency identifiers retained across retries. An
+account-target advisory lock plus unique index serializes concurrent intents.
+Fresh ownership rows are locked through commit; disconnected/revoked/normal-rail
+accounts and archived or transferred campaigns cannot obtain a dispatch lease.
+A lease is acquired only once. A crash/timeout is UNKNOWN, even if the process
+may have died before sending; expiry cannot mint a second lease or rotate a key.
+At exactly 30 elapsed days, recovery is marked outside the replay window.
+
+A 2xx receipt remains RECEIPT_PENDING. Only an independent lookup matching the
+stored client reference, remote account, content and post IDs can mark a schedule
+RECEIPT_CONFIRMED. This state means acceptance only: it does not publish a local
+PlatformPost, credit the creator, or assert Facebook posting/earnings. Evidence
+can be retained after local archival without reviving the account. A confirmed
+schedule blocks a second schedule revision; replacement must await a separately
+verified cancellation workflow. PATCH/CANCEL intents bind to the existing
+accepted remote target, but their unknown provider readback semantics deliberately
+cannot be marked confirmed by the schedule-confirmation function. No provider
+parser currently manufactures the internal independent-lookup proof.
+
+### Credit boundary: compare the simpler alternative first
+
+Atomic local DEBIT + outbox intent reuses the existing debit/refund engine and is
+simpler than adding reservations. It safely handles retries, and unknown remote
+outcomes would remain charged until reconciliation. However, it deducts before
+actual partner receipt, which contradicts the owner's explicit current ruling.
+
+Atomic receipt persistence + DEBIT after independent remote confirmation respects
+that timing, but an HTTP call is outside the database transaction. Other spend or
+cycle expiry can consume the balance while it is pending. Cancellation can be
+locked or unknown, so cancel-on-insufficient-balance is not a sound guarantee.
+Under the existing ruling, a future reservation must share the credit-account
+lock and be respected by ALL negative ledger writers and expiry. This journal
+adds no reservation system and changes no credit policy. Those shared edits are
+explicitly deferred for separate review; missing credentials/contracts still
+prevent live cutover. If the owner later authorizes debit-at-durable-dispatch,
+use existing atomic debit/outbox instead of implementing reservations.
+
+### Missing contracts and remaining implementation
+
+The newer 13-answer summary is authoritative about 30-day idempotency,
+client_reference, updated_since, mapping/capabilities, and unconfirmed Facebook.
+There is still no newer wire-schema file or authenticated example in this
+checkpoint. Required before dispatch: exact mapping POST and echoed fields;
+capability schema; exact-reference GET matching/empty/ambiguous behavior; force
+warning/key-conflict replay; PATCH and partial-cancellation readback; changed-post
+pagination/checkpoint semantics. Do not infer these shapes from older docs.
+
+Admin mapping UI, automatic import cron registration, preservation of mapped
+providerAccountId on ordinary admin reattach, shared credit integration, posting
+and mutation entry points, reconciliation worker/UI, no-double-Sheets cutover,
+full gate, authenticated pilot and production migration/deploy remain incomplete.
+The existing providerAccountId:null writes in admin-connect are a known seam;
+that active legacy file was intentionally not changed in this isolated slice.
+
+Verification for this slice: 69 focused client/mapping/readiness/journal tests
+passed in five files. Twenty-three real PostgreSQL journal tests passed on the
+separate disposable localhost5435 `ripple_swello_journal_test` database. This
+includes eight concurrent submissions and lease claims, a minute-long provider
+response after lease expiry, exact receipt recovery after a simulated crash,
+late stale outcomes, immutable payload replay, mapping/import concurrency,
+revocation/ownership/disconnection changes, and transaction rollback. No live
+provider request, production schema change, or credit movement was performed.

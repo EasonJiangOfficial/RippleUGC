@@ -2171,6 +2171,7 @@ enum PublishHandoff {
 }
 
 model ScheduledPost {
+  swelloOperations SwelloOperation[]
   id              String     @id @default(cuid())
   userId          String
   campaignId      String?
@@ -11027,6 +11028,7 @@ model SwelloCreatorMapping {
 /// Stable provider identity survives username changes and local disconnects.
 /// Deleting a ConnectedAccount keeps its mapping tombstone: sync never revives it.
 model SwelloAccountMapping {
+  operations SwelloOperation[]
   id String @id @default(cuid())
   remoteAccountId Int @unique
   creatorMappingId String
@@ -11040,4 +11042,35 @@ model SwelloAccountMapping {
   creatorMapping SwelloCreatorMapping @relation(fields: [creatorMappingId], references: [id], onDelete: Restrict)
   connectedAccount ConnectedAccount? @relation(fields: [connectedAccountId], references: [id], onDelete: SetNull)
   @@index([creatorMappingId])
+}
+
+/// Disabled integration journal. A receipt is not a credit debit or publication.
+/// Request bodies can contain private media URLs; never serialize this model to UI/logs.
+model SwelloOperation {
+  id String @id @default(cuid())
+  scheduledPostId String
+  accountMappingId String
+  action String
+  revision Int
+  requestHash String
+  requestBody Json
+  clientReference String @unique
+  idempotencyKey String @unique
+  remoteAccountId Int
+  state String @default("INTENT")
+  firstAttemptAt DateTime?
+  attemptToken String?
+  leaseExpiresAt DateTime?
+  remoteContentId Int?
+  remotePostId String?
+  receiptObservedAt DateTime?
+  receiptConfirmedAt DateTime?
+  refusalCode String?
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Restrict)
+  accountMapping SwelloAccountMapping @relation(fields: [accountMappingId], references: [id], onDelete: Restrict)
+  @@unique([scheduledPostId, accountMappingId, action, revision])
+  @@index([state, leaseExpiresAt])
 }
