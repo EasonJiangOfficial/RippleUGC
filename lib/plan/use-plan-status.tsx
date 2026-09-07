@@ -24,9 +24,11 @@
  * Retries ONLY non-definitive failures: a thrown fetch (network error or a
  * JSON-parse failure -- mirrors the prior art's catch-all, which treats both
  * as UNKNOWN/transient), a 5xx, or a 429. Any other non-2xx (401/403/404,
- * etc.) is DEFINITIVE and fails immediately with NO retry -- exactly like
- * today's un-retried behavior, which already treats every non-2xx the same
- * (fail closed). A parseable 2xx is also DEFINITIVE and resolves immediately.
+ * etc.) is DEFINITIVE and fails immediately with NO retry on the first load.
+ * A foreground recheck keeps the last verified snapshot on any failed
+ * response, because the authenticated shell owns session expiry and a tab
+ * return must not destroy in-progress work. A parseable 2xx is definitive and
+ * resolves immediately.
  * The paywall stays fail-closed either way: retry exhaustion or a
  * non-retryable failure both land in the "error" phase, which both gates
  * render as the existing "couldn't verify your plan" / "Try again" card.
@@ -178,6 +180,11 @@ export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
           // Definitive non-2xx (401/403/404/etc.) -- no retry, immediate
           // fail-closed error exactly like today's un-retried behavior.
           if (cancelled) return;
+          // A foreground recheck is advisory until it returns a new, valid
+          // plan payload. The authenticated shell owns session expiry, and
+          // API routes still enforce authorization. Do not destroy a mounted
+          // composer because a returning tab saw one stale 401/403 response.
+          if (keepLastGood()) return;
           lastGoodRef.current = null;
           setData(null);
           setPhase("error");

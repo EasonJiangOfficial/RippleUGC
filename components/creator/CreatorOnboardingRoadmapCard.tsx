@@ -436,7 +436,7 @@ export function CreatorOnboardingRoadmapCard({
                               Book a call with Benson
                             </a>
                           )}
-                          {state !== "done" && !(step.id === "discord" && roadmap.discord) && (
+                          {state !== "done" && step.id !== "credits" && !(step.id === "discord" && roadmap.discord) && (
                             <StepActionLink
                               step={step}
                               roadmap={roadmap}
@@ -512,7 +512,11 @@ function StepLessons({
         // is not there — absent reads as open, the fail-open direction this
         // whole module uses.
         const video = videos.find((v) => v.lessonId === lesson.lessonId) ?? null;
-        const locked = stateOf(step) === "locked" || video?.locked === true;
+        const creditsStepCanOpen =
+          step.id === "credits" && step.canCheckOff === true;
+        const locked =
+          (stateOf(step) === "locked" && !creditsStepCanOpen) ||
+          video?.locked === true;
         return (
           <li key={lesson.lessonId} data-testid={`step-lesson-${lesson.lessonId}`}>
             {locked ? (
@@ -524,7 +528,8 @@ function StepLessons({
                 className="flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5 text-sm text-themed-dim"
               >
                 <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {video?.locked === true && stateOf(step) !== "locked"
+                {video?.locked === true &&
+                (stateOf(step) !== "locked" || creditsStepCanOpen)
                   ? "Finish the video above this one first."
                   : "Finish the steps above this one first."}
               </p>

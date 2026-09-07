@@ -11,6 +11,12 @@ vi.mock("@/components/community/RoadmapJourneyTrack", () => ({
   RoadmapJourneyTrack: () => <div data-testid="journey-track" />,
 }));
 
+vi.mock("../CreatorStepVideo", () => ({
+  CreatorStepVideo: ({ video }: { video: { lessonId: string } }) => (
+    <div data-testid={`step-video-${video.lessonId}`} />
+  ),
+}));
+
 import { useCreatorOnboardingRoadmap } from "../useCreatorOnboardingRoadmap";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
@@ -274,6 +280,67 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(screen.queryByTestId("step-media-lesson-2")).toBeNull();
     expect(container.querySelector("video")).toBeNull();
     expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
+  });
+
+  it("opens the first credits video despite earlier locked steps, keeps lesson two gated, and removes Start only here", () => {
+    const credits = {
+      id: "credits",
+      title: "How boosted versus normal UGC deals and credits work",
+      description: "Learn the boosted workflow.",
+      href: "/pricing",
+      completed: false,
+      skipped: false,
+      state: "locked" as const,
+      canCheckOff: true,
+      media: [
+        {
+          lessonId: "campaign-boosted-vs-normal",
+          title: "Boosted vs normal posting, and UGC deals",
+          videoUrl: null,
+          durationSec: 120,
+          pdfUrl: null,
+          textContent: null,
+          links: [],
+          resources: [],
+        },
+        {
+          lessonId: "credits",
+          title: "How credits work",
+          videoUrl: null,
+          durationSec: 90,
+          pdfUrl: null,
+          textContent: null,
+          links: [],
+          resources: [],
+        },
+      ],
+      videos: [
+        { lessonId: "campaign-boosted-vs-normal", required: true, watchedAt: null, locked: false },
+        { lessonId: "credits", required: true, watchedAt: null, locked: true },
+      ],
+    };
+    mockHook.mockReturnValue({
+      roadmap: {
+        ...roadmap,
+        steps: [credits, ...roadmap.steps],
+        nextStep: credits,
+        partnerCallBookingUrl: "https://cal.example/benson",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+
+    render(<CreatorOnboardingRoadmapCard />);
+
+    const row = screen.getByTestId("onboarding-step-credits");
+    expect(within(row).getByTestId("step-video-campaign-boosted-vs-normal")).toBeInTheDocument();
+    expect(within(row).queryByTestId("step-lesson-locked-campaign-boosted-vs-normal")).toBeNull();
+    expect(within(row).getByTestId("step-lesson-locked-credits")).toHaveTextContent(
+      "Finish the video above this one first.",
+    );
+    expect(within(row).getByRole("link", { name: "Book a call with Benson" })).toBeInTheDocument();
+    expect(within(row).queryByRole("link", { name: "Start" })).toBeNull();
+    expect(within(row).getByRole("button", { name: "Mark as completed" })).toBeInTheDocument();
   });
 
   /**

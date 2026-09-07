@@ -251,8 +251,21 @@ function absentExpectedServices(
   all: Awaited<ReturnType<typeof readAllHeartbeats>>,
   disabled: Set<string>,
 ): string[] {
+  const workerStartedAt = all.workerStartedAt
+    ? new Date(all.workerStartedAt).getTime()
+    : Number.NaN;
+  const workerAge = Number.isFinite(workerStartedAt)
+    ? Math.max(0, Date.now() - workerStartedAt)
+    : null;
   return Object.keys(STALE_THRESHOLDS).filter(
-    (name) => !(name in all.services) && !disabled.has(name),
+    (name) =>
+      !(name in all.services) &&
+      !disabled.has(name) &&
+      // A newly deployed worker cannot have produced a once-daily heartbeat
+      // before that cron's first due window. Give every absent service one
+      // full expected cadence; after that, continued absence is actionable.
+      (workerAge === null ||
+        workerAge >= STALE_THRESHOLDS[name as keyof typeof STALE_THRESHOLDS]),
   );
 }
 
