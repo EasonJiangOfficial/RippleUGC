@@ -16,8 +16,12 @@ export async function resolveServerLoginDestination(userId: string, callback: st
   } });
   if (!user) throw new Error("Login account is unavailable.");
   const homeUser = { ...user, teamMemberships: user.teamMemberships.map(m => ({ role: m.role, orgType: m.brand.orgType })) };
+  const destination = safeLoginDestination(callback);
+  // Applying for an editor seat is free and grants no creator entitlement.
+  // Do not broaden this exception to editor/creator workspace destinations.
+  if (destination === "/become-editor") return resolveLoginRedirect(homeUser, destination);
   const creator = isRoadmapRolloutCreator(homeUser);
   if (creator && needsCreatorTrialOffer(user, now)) return "/pricing/decide";
   if (creator && roadmapRolloutPresentation(user, now).rolloutPending) return "/roadmap";
-  return resolveLoginRedirect(homeUser, safeLoginDestination(callback));
+  return resolveLoginRedirect(homeUser, destination);
 }

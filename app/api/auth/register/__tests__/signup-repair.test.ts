@@ -10,7 +10,7 @@
  * S3: the landing cards all link to a bare `/register`, and the route
  * hard-writes `plan: "MAX"`. The route must ACCEPT a tier, VALIDATE it against
  * the real sold-tier list, and echo the validated value back so the client can
- * route to it — while STILL writing the MAX trial, because a query param must
+ * route to it — while leaving the account FREE until acceptance, because a query param must
  * never be able to grant a tier nobody paid for.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -40,6 +40,9 @@ vi.mock("@/lib/referral/cookie", () => ({
   hashIp: () => "hashed-ip",
   readReferralCodeFromRequest: () => null,
 }));
+
+const grantTrialCredits = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/credits", () => ({ grantTrialCredits }));
 
 import { POST } from "@/app/api/auth/register/route";
 
@@ -129,19 +132,19 @@ describe("S3 — the chosen tier is carried and validated, never granted", () =>
     }
   });
 
-  it("the query param CANNOT grant a plan — the row is still the MAX trial", async () => {
+  it("the query param CANNOT grant a plan — the row stays FREE until acceptance", async () => {
     await POST(req({ email: "a@b.com", password: "password123", plan: "max" }));
     const written = mockPrisma.user.create.mock.calls[0][0].data;
-    expect(written.plan).toBe("MAX");
-    expect(written.trialEndsAt).toBeInstanceOf(Date);
+    expect(written.plan).toBe("FREE");
+    expect(written.trialEndsAt).toBeNull();
   });
 
-  it("choosing LITE still writes the MAX trial, not a LITE entitlement", async () => {
+  it("choosing LITE does not grant an unpaid entitlement", async () => {
     await POST(req({ email: "a@b.com", password: "password123", plan: "lite" }));
     const written = mockPrisma.user.create.mock.calls[0][0].data;
     // Honouring the CHOICE must not become honouring an unpaid TIER — and it
-    // must not silently downgrade the trial either.
-    expect(written.plan).toBe("MAX");
+    // must not start a trial before the user chooses it either.
+    expect(written.plan).toBe("FREE");
   });
 
   it("the accepted set is exactly the real sold-tier list", async () => {
@@ -158,13 +161,14 @@ describe("S3 — the chosen tier is carried and validated, never granted", () =>
 describe("new creator Decide offer", () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-09-07T06:55:00.000Z")); });
   afterEach(() => vi.useRealTimers());
-  it("offers every new email creator at midnight Pacific while retaining the native trial", async () => {
+  it("offers every new email creator at midnight Pacific while waiting for trial acceptance", async () => {
     const res = await POST(req({ email: "new@example.com", password: "password123", plan: "pro" }));
     expect(res.status).toBe(200);
     const data = mockPrisma.user.create.mock.calls[0][0].data;
     expect(data.creatorTrialOfferAt).toEqual(new Date("2026-09-07T07:00:00.000Z"));
-    expect(data.plan).toBe("MAX");
-    expect(data.trialEndsAt).toEqual(new Date("2026-09-14T06:55:00.000Z"));
+    expect(data.plan).toBe("FREE");
+    expect(grantTrialCredits).not.toHaveBeenCalled();
+    expect(data.trialEndsAt).toBeNull();
     expect(data.stripeSubscriptionId).toBeUndefined();
     expect(data.creatorTrialAcceptedAt).toBeUndefined();
     expect(data.creatorTrialCompletedAt).toBeUndefined();
@@ -173,6 +177,9 @@ describe("new creator Decide offer", () => {
     mockPrisma.user.findUnique.mockResolvedValue({ id: "existing", emailVerified: false, creatorTrialOfferAt: new Date("2026-09-07T07:00:00Z"), creatorTrialAcceptedAt: new Date("2026-09-08Z"), creatorTrialCompletedAt: new Date("2026-09-09Z") });
     await POST(req({ email: "existing@example.com", password: "password123", plan: "max" }));
     const data = mockPrisma.user.update.mock.calls[0][0].data;
+    expect(data.plan).toBeUndefined();
+    expect(data.trialEndsAt).toBeUndefined();
+    expect(grantTrialCredits).not.toHaveBeenCalled();
     expect(data.creatorTrialOfferAt).toBeUndefined();
     expect(data.creatorTrialAcceptedAt).toBeUndefined();
     expect(data.creatorTrialCompletedAt).toBeUndefined();

@@ -123,7 +123,7 @@ describe("S3 — the chosen tier is carried through registration", () => {
     await user.click(screen.getByRole("button", { name: /verify & sign in/i }));
 
     await waitFor(() =>
-      expect(mockPush).toHaveBeenCalledWith("/pricing?plan=lite"),
+      expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fpricing%3Fplan%3Dlite"),
     );
   });
 
@@ -138,7 +138,7 @@ describe("S3 — the chosen tier is carried through registration", () => {
     await user.type(await screen.findByLabelText(/6-digit code/i), "123456");
     await user.click(screen.getByRole("button", { name: /verify & sign in/i }));
 
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fdashboard"));
   });
 
   it("Google signup from a pricing card also carries the tier", async () => {
@@ -162,7 +162,7 @@ describe("S3 — the chosen tier is carried through registration", () => {
     await user.type(await screen.findByLabelText(/6-digit code/i), "123456");
     await user.click(screen.getByRole("button", { name: /verify & sign in/i }));
 
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fdashboard"));
   });
 });
 
@@ -198,3 +198,12 @@ describe("S2 — a verified account whose auto sign-in fails is not stranded", (
     expect(link).toHaveAttribute("href", "/verify-email?email=a%40b.com");
   });
 });
+
+ it.each(["/become-editor", "/community-view/catalyst"])("checks the server offer after verification before callback %s", async callback => {
+  window.history.replaceState({}, "", `/register?callbackUrl=${encodeURIComponent(callback)}`);
+  fetchMock.mockResolvedValueOnce(jsonResponse(200,{message:"sent"})).mockResolvedValueOnce(jsonResponse(200,{message:"Email verified"}));
+  const user=await fillAndSubmit("password123");
+  await user.type(await screen.findByLabelText(/6-digit code/i),"123456");
+  await user.click(screen.getByRole("button",{name:/verify & sign in/i}));
+  await waitFor(()=>expect(mockPush).toHaveBeenCalledWith(`/auth/continue?next=${encodeURIComponent(callback)}`));
+ });

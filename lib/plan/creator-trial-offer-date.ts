@@ -2,8 +2,8 @@
 export const CREATOR_TRIAL_ROLLOUT_AT = new Date("2026-09-07T07:00:00.000Z");
 
 /** New creators see Decide at rollout, or immediately if they join later.
- * Call only for a newly created User. Native trial clocks and credit grants
- * stay unchanged, and re-registration cannot reset any rollout decision.
+ * Call only for a newly created User. This marker grants no trial
+ * access or credits. Re-registration cannot reset any rollout decision.
  */
 export function newCreatorTrialOfferData(now = new Date()): { creatorTrialOfferAt: Date } {
   return { creatorTrialOfferAt: new Date(Math.max(now.getTime(), CREATOR_TRIAL_ROLLOUT_AT.getTime())) };

@@ -32,3 +32,8 @@ it.each(["creatorTrialAcceptedAt", "creatorTrialCompletedAt"])("opens the roadma
  f.find.mockResolvedValue({...user(), [field]: now});
  expect(await resolveServerLoginDestination("u1", "/community-view/catalyst", now)).toBe("/roadmap");
 });
+
+ it("keeps the free editor application reachable without accepting a creator trial",async()=>{
+ expect(await resolveServerLoginDestination("u1","/become-editor",now)).toBe("/become-editor");
+ expect(await resolveServerLoginDestination("u1","/become-editor/../posts/create",now)).toBe("/pricing/decide");
+ });
