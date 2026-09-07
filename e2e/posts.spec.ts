@@ -1,3 +1,4 @@
+import { seedPlannerFixture, cleanupPlannerFixture } from './helpers/planner-fixture';
 import { test, expect } from '@playwright/test';
 import {
   login,
@@ -22,6 +23,9 @@ import {
  * SCHEDULED / PUBLISHED / FAILED filter row are the Planner tab now.
  */
 
+test.beforeAll(seedPlannerFixture);
+test.afterAll(cleanupPlannerFixture);
+
 test.describe('Post Scheduling', () => {
   test.beforeEach(async ({ page }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
@@ -34,10 +38,7 @@ test.describe('Post Scheduling', () => {
       page.getByRole('heading', { name: 'Auto Poster' }),
     ).toBeVisible({ timeout: 10_000 });
 
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     // Upload mode toggle
     await expect(page.getByRole('button', { name: 'File' })).toBeVisible();
@@ -56,10 +57,7 @@ test.describe('Post Scheduling', () => {
   });
 
   test('description character counter shows correct count', async ({ page }) => {
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     const textarea = page.getByPlaceholder('Write an engaging caption...');
     await textarea.fill('Hello World');
@@ -69,10 +67,7 @@ test.describe('Post Scheduling', () => {
   });
 
   test('hashtag counter tracks hashtag count', async ({ page }) => {
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     const hashtagInput = page.getByPlaceholder('#brand #marketing #ugc');
     await hashtagInput.fill('#test #e2e #playwright');
@@ -82,10 +77,7 @@ test.describe('Post Scheduling', () => {
   });
 
   test('quick schedule presets are visible', async ({ page }) => {
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     // The presets moved INSIDE the DateTimePicker popover
     // (components/ui/DateTimePicker.tsx) — they are no longer a row on the
@@ -137,10 +129,7 @@ test.describe('Post Scheduling', () => {
   });
 
   test('upload mode toggles between File and Drive', async ({ page }) => {
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     // Default is File mode — shows drag area with "Click or drag to upload"
     await expect(page.getByText('Click or drag to upload')).toBeVisible();
@@ -154,7 +143,7 @@ test.describe('Post Scheduling', () => {
     ).toBeVisible();
 
     // Switch back to File
-    await page.getByRole('button', { name: 'File' }).click();
+    await page.getByRole('button', { name: 'File', exact: true }).click();
     await expect(page.getByText('Click or drag to upload')).toBeVisible();
   });
 });

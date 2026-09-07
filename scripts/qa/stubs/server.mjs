@@ -161,7 +161,7 @@ function freshKnobs() {
     rapidapi: { status: 402 },
     /** Supabase is DENIED by default: nothing in QA may touch the service role. */
     supabase: { status: 403 },
-    openai: { status: null },
+    openai: { status: null, responseContent: null },
     groq: { status: null },
     deepgram: { status: null },
   };
@@ -914,7 +914,10 @@ function handleChatCompletion(res, service) {
       {
         index: 0,
         finish_reason: "stop",
-        message: { role: "assistant", content: "{}" },
+        message: {
+          role: "assistant",
+          content: typeof k.responseContent === "string" ? k.responseContent : "{}",
+        },
       },
     ],
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },

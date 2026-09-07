@@ -1,3 +1,4 @@
+import { seedPlannerFixture, cleanupPlannerFixture } from './helpers/planner-fixture';
 import { test, expect } from '@playwright/test';
 import {
   login,
@@ -15,6 +16,9 @@ import {
  * been renamed); they are updated here rather than dropped.
  */
 const PLANNER_URL = '/posts/create?tab=planner';
+
+test.beforeAll(seedPlannerFixture);
+test.afterAll(cleanupPlannerFixture);
 
 test.describe('Auto Poster (/posts/create)', () => {
   test.beforeEach(async ({ page }) => {
@@ -72,10 +76,7 @@ test.describe('Auto Poster (/posts/create)', () => {
   });
 
   test('clicking a planner row opens the slideout panel', async ({ page }) => {
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     // Title is "Post Details" for an EXISTING planner row and "New Post" only
     // for a brand-new one (components/posts/PlannerSlideout.tsx:4967). The old
@@ -92,10 +93,7 @@ test.describe('Auto Poster (/posts/create)', () => {
     // silently skipping — reported as "skipped", never as "broken".
     // `openPlannerSlideout` returns false only when the planner genuinely has
     // no rows, which is a real reason to skip.
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     // Script / Caption textarea
     await expect(
@@ -122,10 +120,7 @@ test.describe('Auto Poster (/posts/create)', () => {
   });
 
   test('slideout closes via the X button', async ({ page }) => {
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     // Click the X close button in the panel header
     // SlideoutPanel renders a button containing the X icon — it is the only
@@ -145,10 +140,7 @@ test.describe('Auto Poster (/posts/create)', () => {
   });
 
   test('slideout closes via backdrop click', async ({ page }) => {
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     // Click on the dark backdrop (fixed inset-0 bg-black/40 element)
     // It sits at z-50 behind the panel, occupying the left portion of screen

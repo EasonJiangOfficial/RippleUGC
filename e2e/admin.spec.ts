@@ -22,7 +22,8 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { ADMIN_PASSWORD, login } from './helpers';
+import { ADMIN_PASSWORD } from './helpers';
+import { assertAdminSession } from './helpers/admin';
 
 const TEST_ADMIN_EMAIL = process.env.TEST_ADMIN_EMAIL || '';
 const TEST_ADMIN_PASSWORD = process.env.TEST_ADMIN_PASSWORD || ADMIN_PASSWORD;
@@ -31,12 +32,7 @@ const canRunAdminTests = !!TEST_ADMIN_EMAIL && !!TEST_ADMIN_PASSWORD;
 
 // Helper: log in as admin user and navigate to /admin
 async function loginAsAdmin(page: import('@playwright/test').Page): Promise<void> {
-  // The suite's default storage state is the seeded CREATOR, so clear it —
-  // otherwise `login()` short-circuits on the already-signed-in check and the
-  // admin never signs in at all.
-  await login(page, TEST_ADMIN_EMAIL, TEST_ADMIN_PASSWORD, '/dashboard', {
-    clearCookies: true,
-  });
+  await assertAdminSession(page);
 }
 
 test.describe('Admin Panel access gate', () => {
@@ -68,7 +64,7 @@ test.describe('Admin Panel access gate', () => {
     await expect(tabs.getByRole('tab', { name: /Stats/ })).toBeVisible();
 
     await tabs.getByRole('tab', { name: /Settings/ }).click();
-    await expect(page.getByRole('button', { name: /Save Settings/ })).toBeVisible({
+    await expect(page.getByRole('button', { name: /Save settings/i })).toBeVisible({
       timeout: 10_000,
     });
   });

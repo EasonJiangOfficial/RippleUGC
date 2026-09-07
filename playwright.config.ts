@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import {
   STORAGE_STATE,
+  ADMIN_STORAGE_STATE,
   BRAND_STORAGE_STATE,
   CREATOR_STORAGE_STATE,
 } from './e2e/helpers';
@@ -102,6 +103,8 @@ if (QA_LANE && process.env.BASE_URL !== QA_ORIGIN) {
   );
 }
 
+const ADMIN_SPECS = /e2e[/\\]admin(?:-panel)?\.spec\.ts$/;
+const HAS_ADMIN = Boolean(process.env.TEST_ADMIN_EMAIL && (process.env.TEST_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD));
 const BRAND_SPECS = /e2e[/\\]brand[/\\].*\.spec\.ts$/;
 const CREATOR_SPECS = /e2e[/\\]creator[/\\].*\.spec\.ts$/;
 
@@ -133,6 +136,7 @@ export default defineConfig({
     // `.spec.ts`, so the default testMatch never picks it up as an ordinary
     // test — only this project runs it.
     { name: 'setup', testMatch: /auth\.setup\.ts$/ },
+    { name: 'setup-admin', testMatch: /auth-admin\.setup\.ts$/ },
     { name: 'setup-brand', testMatch: /auth-brand\.setup\.ts$/ },
     { name: 'setup-creator', testMatch: /auth-creator\.setup\.ts$/ },
     {
@@ -140,12 +144,18 @@ export default defineConfig({
       // The brand and creator directories are their OWN projects below, with
       // their own identities. Without this they would also run here as the
       // suite's creator and fail on every brand page.
-      testIgnore: [BRAND_SPECS, CREATOR_SPECS],
+      testIgnore: [BRAND_SPECS, CREATOR_SPECS, ADMIN_SPECS],
       // Every spec starts already authenticated. Signing in per-spec blew
       // through the 10-per-15-minutes limit in lib/auth/credentials.ts after
       // the tenth test and failed the rest of the run — see e2e/auth.setup.ts.
       use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
       dependencies: ['setup'],
+    },
+    {
+      name: 'admin',
+      testMatch: ADMIN_SPECS,
+      use: { ...devices['Desktop Chrome'], ...(HAS_ADMIN ? { storageState: ADMIN_STORAGE_STATE } : {}) },
+      dependencies: ['setup-admin'],
     },
     {
       name: 'brand',

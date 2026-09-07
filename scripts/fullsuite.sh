@@ -32,12 +32,24 @@ FULLSUITE_NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120"
 # never make an agent wait on a background job.
 FULLSUITE_LOCK_HELD=0
 FULLSUITE_LOCK_WAITED=0
+FULLSUITE_LOCK_RECEIPT=""
+FULLSUITE_LOCK_PID=""
+FULLSUITE_LOCK_SUBSHELL=""
 
 fullsuite_lock_release() {
   if [ "$FULLSUITE_LOCK_HELD" = "1" ]; then
-    rm -f "$FULLSUITE_LOCK.owner" 2>/dev/null
-    rmdir "$FULLSUITE_LOCK" 2>/dev/null
+    # A shell can outlive a manually released/reacquired directory. Its local
+    # HELD flag is not ownership: only its exact acquisition receipt is.
+    # Subshells inherit variables but must not release their parent's lease.
+    if [ "${BASHPID:-$$}" = "$FULLSUITE_LOCK_PID" ] &&
+       [ "${BASH_SUBSHELL:-0}" = "$FULLSUITE_LOCK_SUBSHELL" ] &&
+       [ -n "$FULLSUITE_LOCK_RECEIPT" ] &&
+       [ "$(cat "$FULLSUITE_LOCK.owner" 2>/dev/null)" = "$FULLSUITE_LOCK_RECEIPT" ]; then
+      rm -f "$FULLSUITE_LOCK.owner" 2>/dev/null
+      rmdir "$FULLSUITE_LOCK" 2>/dev/null
+    fi
     FULLSUITE_LOCK_HELD=0
+    FULLSUITE_LOCK_RECEIPT=""
   fi
 }
 
@@ -56,7 +68,17 @@ fullsuite_lock_acquire() {
       # theorised: it happened on the first run of this helper. Agents also take
       # this lock by hand with mkdir/rmdir (HANDOFF.md), so the directory has to
       # stay empty for them too.
-      echo "$$ $(date -u +%FT%TZ) ${FULLSUITE_LOCK_OWNER:-unknown}" > "$FULLSUITE_LOCK.owner" 2>/dev/null
+      FULLSUITE_LOCK_PID="${BASHPID:-$$}"
+      FULLSUITE_LOCK_SUBSHELL="${BASH_SUBSHELL:-0}"
+      FULLSUITE_LOCK_RECEIPT="$FULLSUITE_LOCK_PID $(date -u +%FT%TZ) ${FULLSUITE_LOCK_OWNER:-unknown} token=$RANDOM-$RANDOM-$RANDOM"
+      if ! printf '%s\n' "$FULLSUITE_LOCK_RECEIPT" > "$FULLSUITE_LOCK.owner" 2>/dev/null; then
+        # No receipt means we cannot safely arm cleanup ownership. Fail closed
+        # rather than running a suite with an unverifiable lock.
+        rmdir "$FULLSUITE_LOCK" 2>/dev/null
+        FULLSUITE_LOCK_HELD=0
+        FULLSUITE_LOCK_RECEIPT=""
+        return 1
+      fi
       return 0
     fi
     # ⚠️ A PLAIN FILE HERE IS NEVER A VALID LOCK, AND IT WEDGES EVERY TAKER

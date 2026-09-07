@@ -607,3 +607,14 @@ describe("forged stripe webhooks", () => {
     expect(object.payment_intent).toBe("pi_qa_0001");
   });
 });
+
+describe("OpenAI structured response fixture", () => {
+  it("returns configured translation content and resets to the default empty object", async () => {
+    const content = JSON.stringify({ sourceLanguage: "en", translatedText: "Fixture translation" });
+    await knobs({ openai: { responseContent: content } });
+    const completion = () => fetch(`${base}/openai/v1/chat/completions`, { method: "POST" }).then((res) => res.json());
+    expect((await completion()).choices[0].message.content).toBe(content);
+    await fetch(`${base}/qa/reset`, { method: "POST" });
+    expect((await completion()).choices[0].message.content).toBe("{}");
+  });
+});

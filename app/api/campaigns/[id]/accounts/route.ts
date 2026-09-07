@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
 import {
@@ -31,6 +32,9 @@ type Params = { params: Promise<{ id: string }> };
 async function postHandler(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
 
   const { id: campaignId } = await params;
 

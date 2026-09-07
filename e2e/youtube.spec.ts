@@ -17,6 +17,7 @@
  */
 
 import { test, expect, type Page } from "@playwright/test";
+import { seedYouTubePlannerFixture, cleanupPlannerFixture } from "./helpers/planner-fixture";
 import {
   login,
   openPlannerSlideout,
@@ -280,6 +281,8 @@ test.describe("YouTube — campaign-level connect", () => {
 // ---------------------------------------------------------------------------
 
 test.describe("YouTube — post creation target selection", () => {
+  test.beforeAll(seedYouTubePlannerFixture);
+  test.afterAll(cleanupPlannerFixture);
   test.beforeEach(async ({ page }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
@@ -300,39 +303,11 @@ test.describe("YouTube — post creation target selection", () => {
   test("planner slideout shows YouTube account when one is connected", async ({
     page,
   }) => {
-    // The planner lives behind ?tab=planner (this navigated to the New video
-    // tab, where [data-tutorial="post-planner"] does not exist), and the
-    // "7-day planner" legend it gated on no longer renders anywhere — so the
-    // gate was always false and the test always skipped.
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), "Seeded YouTube draft must exist").toBe(true);
+    const account = page.locator('label[data-testid^="account-checkbox-"]').filter({ hasText: '@qa_youtube_channel' });
+    await expect(account).toBeVisible();
+    await expect(account).toContainText(/youtube/i);
 
-    // If a YouTube account exists, the account checkbox label should contain
-    // a YouTube icon or the channel name — any element mentioning "YouTube"
-    // or rendered by the Youtube lucide icon (svg with red-500 class).
-    const ytAccountLabel = page.locator("text=/YouTube|@.*channel/i");
-    const ytIconInSlideout = page.locator(
-      ".fixed.inset-y-0.right-0 svg.lucide-youtube, .fixed.inset-y-0.right-0 [class*='text-red-500']",
-    );
-
-    const labelVisible = await ytAccountLabel
-      .first()
-      .isVisible({ timeout: 3_000 })
-      .catch(() => false);
-    const iconVisible = await ytIconInSlideout
-      .first()
-      .isVisible({ timeout: 3_000 })
-      .catch(() => false);
-
-    // global-setup does not seed a YouTube ConnectedAccount on the shared
-    // creator (that would leak into every other spec). Skip only for that.
-    if (!labelVisible && !iconVisible) {
-      test.skip(true, "No YouTube ConnectedAccount seeded on the shared creator");
-      return;
-    }
-    expect(labelVisible || iconVisible).toBe(true);
   });
 });
 
@@ -341,43 +316,24 @@ test.describe("YouTube — post creation target selection", () => {
 // ---------------------------------------------------------------------------
 
 test.describe("YouTube — Shorts hint in PlannerSlideout", () => {
+  test.beforeAll(seedYouTubePlannerFixture);
+  test.afterAll(cleanupPlannerFixture);
   test.beforeEach(async ({ page }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
   });
 
-  test("Shorts constraint hint text is present in slideout source", async ({
+  test("selecting YouTube shows the Shorts constraint hint", async ({
     page,
   }) => {
-    // The hint renders only when a YouTube account is selected:
-    // "YouTube Shorts only — video must be 60 seconds or less and vertical (9:16)"
-    // We verify the text exists in the component via direct page inspection.
-    // Same dead gate as above — '7-day planner' no longer renders.
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), "Seeded YouTube draft must exist").toBe(true);
+    const account = page.locator('label[data-testid^="account-checkbox-"]').filter({ hasText: '@qa_youtube_channel' });
+    await expect(account).toBeVisible();
+    const checkbox = account.locator('input[type="checkbox"]');
+    if (!(await checkbox.isChecked())) await account.click();
+    await expect(checkbox).toBeChecked();
+    await expect(page.getByText(/YouTube Shorts only.*60 seconds/i)).toBeVisible();
 
-    // Try to select a YouTube account if present
-    const ytCheckbox = page.locator(
-      'label:has(svg.lucide-youtube), label:has([class*="text-red-500"])',
-    );
-    const ytCheckboxVisible = await ytCheckbox
-      .first()
-      .isVisible({ timeout: 2_000 })
-      .catch(() => false);
-
-    if (!ytCheckboxVisible) {
-      test.skip(true, "No YouTube ConnectedAccount seeded on the shared creator");
-      return;
-    }
-
-    await ytCheckbox.first().click();
-
-    // After selecting a YouTube account the hint should appear
-    await expect(
-      page.getByText(/YouTube Shorts only.*60 seconds/i),
-    ).toBeVisible({ timeout: 5_000 });
   });
 });
 

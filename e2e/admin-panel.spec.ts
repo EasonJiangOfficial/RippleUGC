@@ -23,19 +23,15 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { ADMIN_PASSWORD, login, navigateTo } from './helpers';
+import { ADMIN_PASSWORD } from './helpers';
+import { assertAdminSession } from './helpers/admin';
 
 const TEST_ADMIN_EMAIL = process.env.TEST_ADMIN_EMAIL || '';
 const TEST_ADMIN_PASSWORD = process.env.TEST_ADMIN_PASSWORD || ADMIN_PASSWORD;
 
 // Helper: log in with admin credentials and navigate to /admin
 async function adminLogin(page: import('@playwright/test').Page): Promise<void> {
-  // The suite's default storage state is the seeded CREATOR, so clear it —
-  // otherwise `login()` short-circuits on the already-signed-in check and the
-  // admin never signs in at all.
-  await login(page, TEST_ADMIN_EMAIL, TEST_ADMIN_PASSWORD, '/dashboard', {
-    clearCookies: true,
-  });
+  await assertAdminSession(page);
   await page.goto('/admin');
   // Wait for the panel heading — confirms we are past the middleware guard
   await expect(page.getByText('Admin Panel').first()).toBeVisible({ timeout: 15_000 });
@@ -54,18 +50,17 @@ test.describe('Admin Panel UI', () => {
 
   test('page loads and shows the admin panel heading', async ({ page }) => {
     await expect(page.getByText('Admin Panel').first()).toBeVisible();
-    await expect(page.getByText('Platform overview and site settings')).toBeVisible();
+    await expect(page.getByText('Platform overview, site settings, and operations')).toBeVisible();
   });
 
   test('tab switcher shows Stats / Settings buttons', async ({ page }) => {
-    await expect(page.getByRole('button', { name: /Stats/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Settings/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Stats/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Settings/ })).toBeVisible();
   });
 
   // ── Service & Usage section ────────────────────────────────────────────────
 
   test('Service & API Usage section heading is visible', async ({ page }) => {
-    await page.waitForLoadState('networkidle');
     await expect(page.getByText('Service & API Usage')).toBeVisible({ timeout: 10_000 });
     await expect(
       page.getByText('Infrastructure costs, API calls, and growth metrics'),
@@ -73,15 +68,14 @@ test.describe('Admin Panel UI', () => {
   });
 
   test('service cost cards are rendered after data loads', async ({ page }) => {
-    await page.waitForLoadState('networkidle');
 
     // Wait for at least one cost card to appear (indicates usageData loaded)
     await expect(page.getByText('S3 Storage')).toBeVisible({ timeout: 15_000 });
 
     // Verify all six cards
     await expect(page.getByText('S3 Storage')).toBeVisible();
-    await expect(page.getByText('Stripe Revenue')).toBeVisible();
-    await expect(page.getByText('Database')).toBeVisible();
+    await expect(page.getByText('Stripe Revenue (est.)', { exact: true })).toBeVisible();
+    await expect(page.getByText('Database', { exact: true })).toBeVisible();
     await expect(page.getByText('Redis Queue')).toBeVisible();
     await expect(page.getByText('SMTP / Email')).toBeVisible();
     await expect(page.getByText('Total Monthly Cost')).toBeVisible();
@@ -90,7 +84,6 @@ test.describe('Admin Panel UI', () => {
   // ── Range toggle buttons ───────────────────────────────────────────────────
 
   test('range toggle buttons 7d / 30d / 90d are visible', async ({ page }) => {
-    await page.waitForLoadState('networkidle');
 
     const btn7d = page.getByRole('button', { name: '7d' });
     const btn30d = page.getByRole('button', { name: '30d' });
@@ -102,40 +95,39 @@ test.describe('Admin Panel UI', () => {
   });
 
   test('clicking a range toggle button changes active selection', async ({ page }) => {
-    await page.waitForLoadState('networkidle');
 
     // Default is 30d — switch to 7d
     const btn7d = page.getByRole('button', { name: '7d' });
+    const first = page.waitForResponse(response => response.url().endsWith('/api/admin/usage?range=7') && response.status() === 200);
     await btn7d.click();
-    await expect(btn7d).toHaveClass(/bg-blue-600/, { timeout: 5_000 });
+    await first;
+    await expect(page.getByText('Last 7d', { exact: true })).toBeVisible();
 
     // Switch to 90d
     const btn90d = page.getByRole('button', { name: '90d' });
+    const second = page.waitForResponse(response => response.url().endsWith('/api/admin/usage?range=90') && response.status() === 200);
     await btn90d.click();
-    await expect(btn90d).toHaveClass(/bg-blue-600/, { timeout: 5_000 });
+    await second;
+    await expect(page.getByText('Last 90d', { exact: true })).toBeVisible();
   });
 
   // ── Charts ─────────────────────────────────────────────────────────────────
 
   test('Usage Over Time chart section renders', async ({ page }) => {
-    await page.waitForLoadState('networkidle');
     await expect(page.getByText('Usage Over Time')).toBeVisible({ timeout: 15_000 });
   });
 
   test('Platform Breakdown chart section renders', async ({ page }) => {
-    await page.waitForLoadState('networkidle');
     await expect(page.getByText('Platform Breakdown')).toBeVisible({ timeout: 15_000 });
   });
 
   test('User Growth chart section renders', async ({ page }) => {
-    await page.waitForLoadState('networkidle');
     await expect(page.getByText('User Growth')).toBeVisible({ timeout: 15_000 });
   });
 
   // ── Administration divider ─────────────────────────────────────────────────
 
   test('Platform Analytics divider exists below the usage tracker', async ({ page }) => {
-    await page.waitForLoadState('networkidle');
     // The divider heading reads "Platform Analytics" (h2) and sits below the charts
     await expect(page.getByText('Platform Analytics')).toBeVisible({ timeout: 15_000 });
     await expect(

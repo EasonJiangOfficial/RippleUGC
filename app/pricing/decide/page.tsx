@@ -433,22 +433,26 @@ export default function PricingDecidePage() {
 
   if (trialOffer) {
     return (
-      <div className="mx-auto w-full max-w-[1080px] px-6 py-12 sm:py-16">
-        <h1 className="text-[32px] font-normal leading-tight text-[var(--text-primary)]">{trialEndsAt ? "Continue your free trial" : "Try Ripple free for 7 days"}</h1>
-        <p className="mt-3 max-w-[620px] text-[15px] leading-relaxed text-[var(--text-muted)]">
-          {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}. Keep exploring Max with your remaining trial credits.` : "Explore Max with 30 credits for editing and boosted posting. No card is needed to start. Choose a plan when your trial ends."}
-        </p>
-        {loyaltyPercentOff !== null && loyaltyPercentOff > 0 && (
-          <div className="mt-5 inline-block max-w-full rounded-md border border-[var(--glass-border)] bg-[var(--surface)] px-3 py-2">
-            <p className="text-[13px] font-semibold text-[var(--text-primary)]">Creator Catalyst · {loyaltyPercentOff}% off your first month after the trial</p>
-            <p className="mt-1 text-[13px] text-[var(--text-muted)]">Applies to monthly plans.</p>
-          </div>
-        )}
-        {subscribed && <p className="mt-3 text-sm text-[var(--text-muted)]">Starting this trial does not change your current subscription billing. When you choose a new plan, unused paid time is credited toward it.</p>}
+      <div className="w-full py-12 sm:py-16">
+        <div className="mx-auto w-full max-w-[1080px] px-6">
+          <h1 className="text-[32px] font-normal leading-tight text-[var(--text-primary)]">{trialEndsAt ? "Continue your free trial" : "Try Ripple free for 7 days"}</h1>
+          <p className="mt-3 max-w-[620px] text-[15px] leading-relaxed text-[var(--text-muted)]">
+            {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}. Keep exploring Max with your remaining trial credits.` : "Explore Max with 30 credits for editing and boosted posting. No card is needed to start. Choose a plan when your trial ends."}
+          </p>
+          {loyaltyPercentOff !== null && loyaltyPercentOff > 0 && (
+            <div className="mt-5 inline-block max-w-full rounded-md border border-[var(--glass-border)] bg-[var(--surface)] px-3 py-2">
+              <p className="text-[13px] font-semibold text-[var(--text-primary)]">Creator Catalyst · {loyaltyPercentOff}% off your first month after the trial</p>
+              <p className="mt-1 text-[13px] text-[var(--text-muted)]">Applies to monthly plans.</p>
+            </div>
+          )}
+          {subscribed && <p className="mt-3 text-sm text-[var(--text-muted)]">Starting this trial does not change your current subscription billing. When you choose a new plan, unused paid time is credited toward it.</p>}
+        </div>
         {gate === "form" ? (
-          <EarningsFlow initialAnswers={prefill} initialNeeds={prefillNeeds} onExit={() => setGate("cards")} onComplete={(completed, completedNeeds) => { setAnswers({ v: 2, answers: completed, needs: completedNeeds, answeredAt: new Date().toISOString() }); setGate("cards"); }} />
+          <div className="mt-8 w-full" data-testid="pricing-decide-flow">
+            <EarningsFlow initialAnswers={prefill} initialNeeds={prefillNeeds} onExit={() => setGate("cards")} onComplete={(completed, completedNeeds) => { setAnswers({ v: 2, answers: completed, needs: completedNeeds, answeredAt: new Date().toISOString() }); setGate("cards"); }} />
+          </div>
         ) : (
-          <div className="mt-8 space-y-4">
+          <div className="mx-auto mt-8 w-full max-w-[1080px] space-y-4 px-6">
             <button type="button" disabled={startingTrial} onClick={startTrial} className="rounded-md bg-[var(--accent-fill)] px-6 py-3 text-sm font-semibold text-[var(--accent-fill-label)] disabled:opacity-50">
               {startingTrial ? "Opening your trial…" : trialEndsAt ? "Continue free trial" : "Start my free trial"}
             </button>

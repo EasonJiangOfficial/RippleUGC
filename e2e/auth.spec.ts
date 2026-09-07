@@ -75,15 +75,18 @@ test.describe('Authentication', () => {
     expect(href).not.toContain(TEST_USER_EMAIL);
   });
 
-  test('login with valid credentials — dashboard loads', async ({ page }) => {
+  test('login with valid credentials — authenticated dashboard loads', async ({ page }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
 
     // Successful login redirects to /dashboard
     await page.waitForURL('**/dashboard', { timeout: 15_000 });
-    // Dashboard shows a time-based greeting
-    await expect(
-      page.getByText(/Good (morning|afternoon|evening)/),
-    ).toBeVisible({ timeout: 10_000 });
+    // Incomplete creators see their onboarding checklist here. Authentication
+    // must be proven by the session identity, not a retired greeting.
+    const session = await page.request.get('/api/auth/session');
+    expect(session.ok()).toBe(true);
+    expect((await session.json()).user?.email).toBe(TEST_USER_EMAIL);
+    await expect(page.getByRole('button', { name: 'User menu', exact: true }))
+      .toBeVisible({ timeout: 10_000 });
   });
 
   test('login with wrong password — shows error', async ({ page }) => {
