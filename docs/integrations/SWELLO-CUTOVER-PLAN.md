@@ -118,3 +118,9 @@ credit reservation integration across all debit/expiry paths; schedule/edit/
 cancel/status reconciliation; Sheets cutover and old backlog check; browser
 proof for those new states; required full gate; approved mapped pilot and exact
 production cutover. No claim of a live Swello integration is supported yet.
+
+## Readiness recheck — September 7, 10:24 UTC
+
+Fresh production Vercel (110 variable names), Scheduler and Inspiration variable-name reads still contain no Swello/partner API key. Root local environment also has no matching name. Three bounded unauthenticated GETs to `/v1/capabilities`, `/v1/creators` and `/v1/posts?limit=1&status=all` each returned HTTP 401 JSON. Authenticated schemas remain unverified; no publishing or configuration mutation occurred.
+
+`scripts/check-swello-readiness.ts` is a read-only probe for an approved server environment supplying `SWELLO_API_KEY`: at most three GETs, ten-second request timeout, no retries or mutation, aggregate-only output, stop on authentication refusal. Missing key exits 2 before any request. Successful reads deliberately do not claim cutover readiness. The key must be installed server-side or its existing configured location identified; do not paste its value into chat or this document.
