@@ -5,6 +5,7 @@ export type EditorSubmitRefusal = {
   action: PlanRefusalAction | null;
   buyCredits: boolean;
   discarded: boolean;
+  invalidFiles: boolean;
 };
 
 /** Only these explicit application refusals prove staged bytes were discarded.
@@ -19,5 +20,6 @@ export function editorSubmitRefusal(body: unknown): EditorSubmitRefusal {
     action,
     buyCredits: reason === "INSUFFICIENT_CREDITS" && !action,
     discarded: plan || reason === "INSUFFICIENT_CREDITS",
+    invalidFiles: ["INVALID_ASSET_PATH", "UPLOAD_NOT_FOUND", "UNSUPPORTED_TYPE", "FILE_TOO_LARGE", "REQUEST_TOO_LARGE"].includes(String(reason)),
   };
 }

@@ -236,7 +236,7 @@ function PostEditRequestSectionBody({
           notifyCreditsChanged();
           void load();
         }
-        if (refusal.discarded) {
+        if (refusal.discarded || refusal.invalidFiles) {
           const discarded = new Set<string>(JSON.parse(submitBodyRef.current!).storagePaths);
           setAssets((current) => current.filter((asset) => !discarded.has(asset.storagePath)));
           editSubmitKeyRef.current = null;
