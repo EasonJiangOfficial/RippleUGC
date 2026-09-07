@@ -25,8 +25,11 @@ inspection and provider fixtures. Signup acceptance and unlinked editor request
 recovery shipped in PR #1631. This follow-up adds approval navigation and duplicate
 name recovery; its production status requires its own deployment receipt.
 
-The later-discovered editor replay/cleanup issue is separately being repaired;
-current retry changes must not be released until that server proof passes.
+The later-discovered editor replay/cleanup issue is repaired in this release.
+Ten real-database cases and five independent database/storage cases passed;
+three independent cases use actual local object storage. The release gate and
+production deployment still require their own receipts. See the
+[replay proof and limits](EDITING-SUBMISSION-REPLAY-2026-09-07.md).
 [Browser evidence](../QA-CREATOR-JOURNEY-20260907.md), the
 [view-refresh incident](../incidents/AUTO-REFRESH-2026-09-07.md), and the
 [Swello cutover blockers](../integrations/SWELLO-REMAINING-CUTOVER.md) retain the

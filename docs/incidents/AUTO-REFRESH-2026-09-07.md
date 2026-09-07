@@ -20,3 +20,29 @@ The cron observer previously marked missing completion stale after 3h, before th
 Two regressions failed before this adjustment and passed afterward: a four-hour active observation remains running, and the observation gap covers the lease plus the next hourly tick while remaining below the 30h service threshold. After the six-hour gap, a missing completion still reports stale. Five focused files / 50 tests passed; TypeScript passed. No scheduler, provider retry, entitlement, ledger or production state changed.
 
 Production watch is performed separately through an exact reviewed Redis-host guard, reading only the two named heartbeats, the refresh lock TTL, and the refresh observation timestamps. Readback must state fresh progress separately from full completion.
+
+
+## Deployment protection during the active recovery pass
+
+The normal 16:00 UTC tick acquired the lock on September 7 and began refreshing
+accounts. Read-only checks found continued sync progress through 16:13 UTC,
+but the completion heartbeat was still the previous day's. Progress is not
+proof of complete coverage.
+
+At 16:11:49 UTC, the owner-authorized release temporarily disabled automatic
+deployment for only the production Inspiration service. Readback confirmed
+`enabled: false`, with the existing deployment still running the approved
+PR #1631 SHA and producing progress after the change. Web and Scheduler
+automatic deployments remain enabled. No refresh lock was removed and no
+manual refresh was triggered.
+
+Release owner must observe this pass's completion, restore the service's
+original automatic deployment setting (`enabled: true`), and deploy the exact
+approved release SHA. Read back the new deployment SHA and worker startup
+before marking the worker release live. The private hold receipt contains
+scoped restore/deploy commands. Do not leave the temporary hold enabled.
+
+Shortening the lease alone is unsafe: the current lock helper does not cancel
+its running callback after lost ownership. A permanent shorter-lease design
+would need scoped cancellation across refresh boundaries first. This release
+does not modify shared financial locks or claim that design is implemented.
