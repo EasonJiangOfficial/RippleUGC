@@ -19,6 +19,13 @@
 import type { Namespace } from "../catalogue";
 
 export const workspace = {
+  "editorContact.waiting": "ایڈیٹر کا انتظار ہے",
+  "editorContact.editor": "ایڈیٹر",
+  "editorContact.unavailable": "Discord صارف نام دستیاب نہیں ہے",
+  "editorContact.copyLabel": "ایڈیٹر کا Discord مینشن کاپی کریں",
+  "editorContact.copied": "کاپی ہو گیا",
+  "editorContact.copy": "مینشن کاپی کریں",
+
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "ڈیش بورڈ",
   "shell.nav.jobs": "جابز",

@@ -1,3 +1,5 @@
+import { postEditorContacts } from "@/lib/editor/post-editor-contact";
+import type { AssignedEditorContact } from "@/lib/editor/editor-contact-types";
 /**
  * GET /api/creator/editing-queue — everything this creator has out at an editor,
  * and everything the editor has sent back that still needs a decision.
@@ -23,7 +25,7 @@ import { isCreatorCapable } from "@/lib/creator/capability";
 import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
 import { resolveEditingPageAccess } from "@/lib/editor/editing-page-access";
 import {
-  EDITOR_HOLD_PHASE,
+  OUT_AT_EDITOR_WHERE,
   EDIT_REQUEST_OPEN_STATUSES,
   OPEN_PAID_EDIT_REQUEST_WHERE,
 } from "@/lib/posts/editor-hold";
@@ -44,6 +46,7 @@ import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 const MAX_ROWS = 200;
 
 export interface EditingQueueRow {
+  readonly editorContact?: AssignedEditorContact | null;
   readonly id: string;
   readonly description: string;
   readonly scheduledAt: string;
@@ -162,7 +165,7 @@ export async function GET() {
     where: {
       userId: userId!,
       OR: [
-        { creativePhase: EDITOR_HOLD_PHASE },
+        OUT_AT_EDITOR_WHERE,
         { editedVideoId: { not: null } },
         // Clips staged on a post that has not been sent yet. Without this arm
         // the material a creator drops in on this page is invisible until they
@@ -238,9 +241,7 @@ export async function GET() {
       // editing-intake-09. `take: 1` because the question is boolean — is a
       // paid job still out on this row — not "how many".
       plannedEditRequests: {
-        where: { status: { in: [...EDIT_REQUEST_OPEN_STATUSES] } },
-        select: { id: true },
-        take: 1,
+        select: { id: true, status: true },
       },
       // At most one break is OPEN per post (partial unique index). Taking one
       // row is the whole question: is this post paused right now.
@@ -266,11 +267,14 @@ export async function GET() {
         ).map((u) => [u.id, u.name?.trim() || null] as const),
   );
 
+  const editorContacts = await postEditorContacts(userId!, posts.map((post) => post.id));
+
   const toRow = (
     p: (typeof posts)[number],
     state: CreatorEditingState,
   ): EditingQueueRow => ({
     id: p.id,
+    editorContact: editorContacts.get(p.id) ?? null,
     state,
     status: p.status,
     description: p.description,
@@ -318,7 +322,7 @@ export async function GET() {
       ...p,
       editAssetCount: p._count.editAssets,
       // editing-intake-09 — the one editing fact that is not a post column.
-      hasLivePoolRequest: p.plannedEditRequests.length > 0,
+      hasLivePoolRequest: p.plannedEditRequests.some((r) => EDIT_REQUEST_OPEN_STATUSES.some((status) => status === r.status)),
     });
     if (state) rows.push(toRow(p, state));
   }

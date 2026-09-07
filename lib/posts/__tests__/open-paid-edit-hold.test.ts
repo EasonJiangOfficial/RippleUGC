@@ -179,8 +179,8 @@ describe("editing-assignment-14 — the exact row that published raw clips", () 
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("reason 3 is LAST — reasons 1 and 2 are later phases of the same trip", () => {
-  it("an EDITING row with an open request gets reason 1's sentence", () => {
-    const held = editorHoldReason(poolRow({ creativePhase: "EDITING" }));
+  it("a named handoff with an open request gets reason 1's sentence", () => {
+    const held = editorHoldReason({ ...poolRow({ creativePhase: "EDITING" }), editClaimDueAt: new Date() });
     expect(held).toContain("with your editor");
     expect(held).not.toBe(EDITOR_HOLD_OPEN_REQUEST_REASON);
   });

@@ -60,6 +60,8 @@ export interface ReviewLinkSurfaceInput {
    * post whose only footage is raw clips. The compiler is the enforcement.
    */
   readonly creativePhase: string | null;
+  readonly editClaimDueAt?: Date | string | null;
+  readonly editDeliveryDueAt?: Date | string | null;
   readonly editedVideoId: string | null;
   /**
    * Third gate input, REQUIRED for the reason the two above are. Reason 3 of
@@ -137,6 +139,7 @@ export function buildReviewLinkSurface(
     autoFeedbackOverride: post.autoFeedbackOverride,
     ownerLinksDisabled: post.ownerLinksDisabled,
     creativePhase: post.creativePhase,
+    editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
     editedVideoId: post.editedVideoId,
     plannedEditRequests: post.plannedEditRequests,
   });

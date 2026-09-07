@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * PATCH /api/editor/videos/[id] — the editor's per-row workflow controls on
  * ONE of their assigned students' EDITING-phase videos.
@@ -106,6 +107,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       id: true,
       userId: true,
       creativePhase: true,
+      editClaimDueAt: true, editDeliveryDueAt: true,
+      plannedEditRequests: { select: { status: true } },
       editorState: true,
       editStartedAt: true,
       editDoneAt: true,
@@ -219,7 +222,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // ─── START — no break math; keep the lean single compare-and-set path ──────
   if (action === "START") {
     const plan = planEditorTransition(
-      { editorState: post.editorState, creativePhase: post.creativePhase },
+      post,
       "START",
       { now, editorUserId: userId },
     );
@@ -229,7 +232,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (plan.idempotent) return respondReload(id);
 
     await prisma.scheduledPost.updateMany({
-      where: { id, editorState: post.editorState, creativePhase: post.creativePhase },
+      where: { id, editorState: post.editorState, creativePhase: post.creativePhase, AND: [OUT_AT_EDITOR_WHERE] },
       data: { ...plan.patch, ...startDeadlinePatch(now) },
     });
     return respondReload(id);
@@ -243,7 +246,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // transition — close any OPEN break (its [start, now] interval becomes a
   // counted break), sum the session's closed breaks, and compare-and-set.
   const guard = planEditorTransition(
-    { editorState: post.editorState, creativePhase: post.creativePhase },
+    post,
     "FINISH",
     { now, editorUserId: userId },
   );
@@ -352,6 +355,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       {
         editorState: row.editorState,
         creativePhase: row.creativePhase,
+        editClaimDueAt: row.editClaimDueAt, editDeliveryDueAt: row.editDeliveryDueAt,
+        plannedEditRequests: row.plannedEditRequests,
         editStartedAt: row.editStartedAt,
         editNetMs: row.editNetMs,
         editBreakCount: row.editBreakCount,

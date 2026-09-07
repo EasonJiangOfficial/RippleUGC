@@ -33,7 +33,13 @@ const chargeMock = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
 
 vi.mock("@/lib/prisma", () => {
   const matchWhere = (row: any, where: any) =>
-    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+    Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "plannedEditRequests") {
+        const statuses = (v as any).none.status.in;
+        return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
+      }
+      return row[k] === v;
+    });
   const prisma = {
     scheduledPost: {
       findUnique: vi.fn(async ({ where }: any) => {
@@ -234,6 +240,11 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
       id: "post-2",
       status: "PENDING_APPROVAL",
       videoId: "vid-1",
+      creativePhase: undefined,
+      editedVideoId: undefined,
+      editClaimDueAt: undefined,
+      editDeliveryDueAt: undefined,
+      plannedEditRequests: { none: { status: { in: ["AVAILABLE", "CLAIMED"] } } },
     });
     expect(claim.data).toMatchObject({
       status: "SCHEDULED",
@@ -390,10 +401,12 @@ describe("brand approve — everything Q4 does NOT name is byte-identical", () =
     store.users.set(CREATOR, PAID);
     seedHeldPost("post-v1", { videoId: null });
 
-    await handleApprovalDecision("post-v1", null, "APPROVED", "brand-1", "Acme");
+    const result = await handleApprovalDecision("post-v1", null, "APPROVED", "brand-1", "Acme");
 
+    expect(result.success).toBe(false);
+    expect(store.posts.get("post-v1").status).toBe("PENDING_APPROVAL");
     expect(sheetWrite).not.toHaveBeenCalled();
-    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(queueAdd).not.toHaveBeenCalled();
   });
 
   it("REJECTED never touches the seam at all", async () => {

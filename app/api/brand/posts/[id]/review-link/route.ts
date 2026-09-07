@@ -67,7 +67,7 @@ async function resolvePost(brandId: string, postId: string) {
     select: {
       id: true,
       videoId: true,
-      creativePhase: true,
+      creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
       plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
       editedVideoId: true,
       autoFeedbackOverride: true,
@@ -112,6 +112,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
     autoFeedbackOverride: post.autoFeedbackOverride,
     ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
     creativePhase: post.creativePhase,
+    editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
     editedVideoId: post.editedVideoId,
     plannedEditRequests: post.plannedEditRequests,
   };

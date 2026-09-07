@@ -1,3 +1,4 @@
+vi.mock("@/lib/editor/post-editor-contact", () => ({ postEditorContacts: vi.fn(async () => new Map()) }));
 /**
  * The two things worth guarding on this route: the STATE each row is filed
  * under, and WHO can see the page at all.
@@ -273,14 +274,12 @@ describe("GET /api/creator/editing-queue", () => {
     });
   });
 
-  it("selects the open requests, capped at one - the question is boolean", async () => {
+  it("selects request history so cancelled pool work is not a named handoff", async () => {
     mockPostFindMany.mockResolvedValue([]);
     await GET();
     const select = mockPostFindMany.mock.calls[0][0].select as Record<string, unknown>;
     expect(select.plannedEditRequests).toEqual({
-      where: { status: { in: ["AVAILABLE", "CLAIMED"] } },
-      select: { id: true },
-      take: 1,
+      select: { id: true, status: true },
     });
   });
 
@@ -292,7 +291,7 @@ describe("GET /api/creator/editing-queue", () => {
         id: "pooled",
         creativePhase: "FILMING",
         _count: { editAssets: 1 },
-        plannedEditRequests: [{ id: "er_live" }],
+        plannedEditRequests: [{ id: "er_live", status: "AVAILABLE" }],
       }),
     ]);
 
@@ -310,7 +309,7 @@ describe("GET /api/creator/editing-queue", () => {
         creativePhase: "NOT_STARTED",
         videoId: null,
         _count: { editAssets: 0 },
-        plannedEditRequests: [{ id: "er_batch" }],
+        plannedEditRequests: [{ id: "er_batch", status: "CLAIMED" }],
       }),
     ]);
 

@@ -49,6 +49,8 @@ interface FakeRow {
   script: string | null;
   referenceVideoId: string | null;
   creativePhase: string;
+  editClaimDueAt: Date | null;
+  editDeliveryDueAt: Date | null;
   /**
    * The editing-marketplace requests raised FROM this planner row
    * (`EditRequest.scheduledPostId`). Empty for every row created any other
@@ -131,6 +133,9 @@ const evaluate = vi.hoisted(() => {
 
   const matches = (where: Record<string, unknown>, row: FakeRow): boolean =>
     Object.entries(where).every(([key, cond]) => {
+      if (key === "NOT") {
+        return (Array.isArray(cond) ? cond : [cond]).every((part) => !matches(part as Record<string, unknown>, row));
+      }
       if (key === "AND") {
         return (cond as Record<string, unknown>[]).every((c) => matches(c, row));
       }
@@ -229,6 +234,7 @@ function row(over: Partial<FakeRow> & { id: string }): FakeRow {
     script: null,
     referenceVideoId: null,
     creativePhase: "NOT_STARTED",
+    editClaimDueAt: null, editDeliveryDueAt: null,
     plannedEditRequests: [],
     // A paying subscriber by default — the trial exclusion is inert for them,
     // so every fixture written before it existed behaves exactly as it did.

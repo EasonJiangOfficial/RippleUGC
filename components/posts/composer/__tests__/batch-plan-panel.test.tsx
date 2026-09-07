@@ -270,7 +270,7 @@ describe("⛳ a retry reuses the SAME batchRunId", () => {
 
     stage(2);
     fireEvent.click(screen.getByTestId("batch-continue"));
-    fireEvent.click(screen.getByRole("button", { name: /^Plan 2 videos$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Plan 2 videos · Free$/ }));
 
     const retryButton = await screen.findByTestId("batch-retry");
     expect(retryButton.textContent).toContain("Retry 2 failures");

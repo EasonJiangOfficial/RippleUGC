@@ -207,6 +207,7 @@ function installFetch(
             available: true,
             eligible: true,
             boosted: false,
+            chargeCredits: 0, recurringCredits: 0,
             // ⛳ 2026-08-31: an outstanding call is REPORTED, never blocking.
             blockedReason: null,
             partnerCallRequired: !partnerCallAttested,
@@ -364,7 +365,7 @@ describe("CreateCampaignWizard · driver flow", () => {
     // No fulfilment picker at Review anymore — the choice already happened.
     expect(screen.queryByTestId("fulfilment-choice")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1");
 
     // EXACTLY ONE create, carrying everything the buffered steps collected
@@ -558,7 +559,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     render(<CreateCampaignWizardPage />);
     await walkToReview(user, "boosted");
 
-    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
 
     await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
     const boostCalls = calls.filter(
@@ -589,7 +590,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     await walkToReview(user, "boosted");
 
     expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
     await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
     // The creator surface writes NOTHING to the partner-call API any more.
     expect(
@@ -619,7 +620,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
       calls.filter((c) => c.url === "/api/creator/partner-call" && c.method === "POST"),
     ).toHaveLength(0);
 
-    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
 
     // ⚠️ RE-EXPRESSED TWICE. 2026-08-27 dropped the "Finish without boosting"
     // click that the PARTNER_CALL_REQUIRED refusal used to put on screen;
@@ -649,7 +650,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     const user = userEvent.setup();
     render(<CreateCampaignWizardPage />);
     await walkToReview(user, "boosted");
-    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
 
     await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
     expect(screen.queryByText(/couldn't boost/i)).not.toBeInTheDocument();
@@ -679,7 +680,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     const user = userEvent.setup();
     render(<CreateCampaignWizardPage />);
     await walkToReview(user, "boosted");
-    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
 
     expect(
       await screen.findByText(/you need 50 credits to boost this UGC Deal/i),
@@ -700,7 +701,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     render(<CreateCampaignWizardPage />);
     await walkToReview(user, "boosted");
 
-    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
 
     // Mid-flight: the boost POST hasn't resolved yet — Back must be disabled,
     // never clickable, so a click here cannot race a second Finish and risk

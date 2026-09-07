@@ -94,6 +94,7 @@ function slideoutProps(over: Record<string, unknown> = {}) {
 function makePost(overrides: Record<string, unknown> = {}) {
   return {
     id: "post-1",
+    approvalReady: true,
     description: "Morning routine w/ the new serum",
     script: null,
     hashtags: null,

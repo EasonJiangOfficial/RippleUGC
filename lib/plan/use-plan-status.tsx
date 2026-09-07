@@ -102,6 +102,21 @@ export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
     setRetryNonce((n) => n + 1);
   }, []);
 
+  // Billing may have changed in another tab. Re-enter the existing fail-closed
+  // fetch cycle when this tab becomes active; its cleanup rejects stale replies.
+  useEffect(() => {
+    if (!enabled) return;
+    const revalidate = () => {
+      if (document.visibilityState === "visible") retry();
+    };
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+    return () => {
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, [enabled, retry]);
+
   useEffect(() => {
     if (!enabled) return;
 

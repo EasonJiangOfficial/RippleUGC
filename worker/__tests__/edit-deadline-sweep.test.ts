@@ -214,27 +214,15 @@ describe("runEditDeadlineSweep — idempotency", () => {
   });
 });
 
-/**
- * THE NON-NEGOTIABLE, pinned at the source: `lib/posts/editor-hold.ts` is the
- * SINGLE authority on whether a post is held at an editor, and the deadline
- * columns are not part of that answer. If a fourth hold reason is ever added
- * that reads one of these clocks, the hold gets restated in a second place —
- * which is the exact defect that module exists to prevent.
- */
-describe("lib/posts/editor-hold.ts — the hold never reads a deadline column", () => {
-  it("mentions none of the three deadline columns", async () => {
-    const { readFileSync } = await import("node:fs");
-    const path = await import("node:path");
-    const src = readFileSync(
-      path.resolve(__dirname, "..", "..", "lib", "posts", "editor-hold.ts"),
-      "utf8",
-    );
-    for (const col of [
-      "editClaimDueAt",
-      "editDeliveryDueAt",
-      "editDeadlineMissedAt",
-    ]) {
-      expect(src).not.toContain(col);
+/** Job identity comes from persisted clocks; elapsed time only escalates.
+ * Moving a card cannot release the publish hold, nor can missing a deadline. */
+describe("job clocks hold work until cleared, never until their time elapses", () => {
+  it("overdue and future clocks hold a manually moved row equally", async () => {
+    const { isOutAtEditor } = await import("@/lib/posts/editor-hold");
+    for (const deadline of [new Date(0), new Date("2099-01-01")]) {
+      expect(isOutAtEditor({ creativePhase: "FILMING", editClaimDueAt: deadline })).toBe(true);
+      expect(isOutAtEditor({ creativePhase: "FEEDBACK", editDeliveryDueAt: deadline })).toBe(true);
     }
+    expect(isOutAtEditor({ creativePhase: "FILMING", editClaimDueAt: null, editDeliveryDueAt: null })).toBe(false);
   });
 });

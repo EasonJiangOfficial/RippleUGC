@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * GET /api/editor/jobs — the ONE thing worth guarding here is the SCOPE.
  *
@@ -95,7 +96,7 @@ describe("GET /api/editor/jobs", () => {
     await GET();
     const where = mockPostFindMany.mock.calls[0][0].where;
     expect(where.OR).toEqual([
-      { creativePhase: "EDITING" },
+      OUT_AT_EDITOR_WHERE,
       { editedByUserId: "e1" },
     ]);
   });

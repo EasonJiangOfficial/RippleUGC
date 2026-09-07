@@ -34,6 +34,7 @@
  * (the create seam that POSTs a new campaign) is replaced by the join seed.
  */
 
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
@@ -194,6 +195,7 @@ export default function JoinCampaignWizardPage() {
   // boosting" navigate to the campaign that already exists without re-running
   // the join commit. Null in the steady state.
   const committedCampaignDestRef = useRef<string | null>(null);
+  const [committedCampaignId, setCommittedCampaignId] = useState<string | undefined>();
   // Platforms the joiner has connected inline so far — the FALLBACK finish-time
   // auto-attach hint. Lowercase; a ref so a connect completion updates it
   // synchronously before the finish body is built.
@@ -558,7 +560,7 @@ export default function JoinCampaignWizardPage() {
     [persistState],
   );
 
-  const handleFinish = useCallback(() => {
+  const handleFinish = useCallback((maxChargeCredits?: number) => {
     if (finishing || !campaign || !fulfilment) return;
     const masterId = masterIdRef.current;
     if (!masterId) return;
@@ -605,6 +607,7 @@ export default function JoinCampaignWizardPage() {
           (body as { boundElsewhere?: unknown } | null)?.boundElsewhere,
         );
         committedCampaignDestRef.current = dest;
+        setCommittedCampaignId(outcome.campaignId);
 
         // ⛳ BOOST THE JOINED DEAL, IF THAT IS WHAT THEY PICKED.
         //
@@ -613,17 +616,12 @@ export default function JoinCampaignWizardPage() {
         // UGC Deal is boostable and COUNTS against the plan entitlement like
         // any other (BOOSTED_CAMPAIGN_WHERE no longer excludes replicas).
         //
-        // A refusal here is normal, not exceptional: the partner call gate
-        // sits before the charge and only a partner can satisfy it, so a
-        // brand-new deal is nearly always PARTNER_CALL_REQUIRED. StepReview
-        // already renders that as "Finish without boosting", and the deal page
-        // carries the "Boost this UGC Deal" button, which is exactly the
-        // "upgrade it on the page" route the owner described.
+        // Charge only after the join commits; a failed boost stays retryable.
         if (fulfilmentRef.current === "BOOSTED") {
           try {
             const boostRes = await fetch(
               `/api/campaigns/${outcome.campaignId}/boost`,
-              { method: "POST" },
+              { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ maxChargeCredits }) },
             );
             if (!boostRes.ok) {
               const boostBody = await boostRes.json().catch(() => null);
@@ -643,6 +641,7 @@ export default function JoinCampaignWizardPage() {
           }
         }
 
+        if (fulfilmentRef.current === "BOOSTED") notifyCreditsChanged();
         router.push(dest);
         return;
       }
@@ -918,6 +917,7 @@ export default function JoinCampaignWizardPage() {
       {step === 7 && (
         <JoinStepReview
           campaign={campaign}
+          committedCampaignId={committedCampaignId}
           initialNotes={notesDraft ?? null}
           onSaveNotes={(notes) => saveCampaign({ notes })}
           onNotesChange={(value) => {

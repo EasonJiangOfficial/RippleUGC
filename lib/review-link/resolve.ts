@@ -109,6 +109,7 @@ export async function resolveReviewLink(
     autoFeedbackOverride: row.autoFeedbackOverride,
     ownerLinksDisabled: row.user?.reviewLinksDisabled ?? false,
     creativePhase: row.creativePhase,
+    editClaimDueAt: row.editClaimDueAt, editDeliveryDueAt: row.editDeliveryDueAt,
     editedVideoId: row.editedVideoId,
     plannedEditRequests: row.plannedEditRequests,
   };

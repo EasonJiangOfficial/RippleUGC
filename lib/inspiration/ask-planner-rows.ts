@@ -136,7 +136,7 @@ export async function listRemovableRows(
       campaignId: true,
       campaign: { select: { name: true } },
       // Read only so `editorHoldReason` can judge. Never rendered as an id.
-      creativePhase: true,
+      creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
       videoId: true,
       editedVideoId: true,
       // Reason 3 of the hold: without this the filter below fails open and

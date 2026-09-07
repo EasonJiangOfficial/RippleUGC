@@ -58,6 +58,13 @@
 import type { Namespace } from "../catalogue";
 
 export const workspace = {
+  "editorContact.waiting": "Waiting for an editor",
+  "editorContact.editor": "Editor",
+  "editorContact.unavailable": "Discord username unavailable",
+  "editorContact.copyLabel": "Copy editor Discord mention",
+  "editorContact.copied": "Copied",
+  "editorContact.copy": "Copy mention",
+
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "Dashboard",
   "shell.nav.jobs": "Jobs",

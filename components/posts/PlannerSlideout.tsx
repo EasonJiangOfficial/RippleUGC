@@ -68,6 +68,7 @@ import {
   PostingPausedNote,
   usePostingPaused,
 } from "@/components/PostingPausedGate";
+import { PostEditorContact } from "@/components/editing/AssignedEditorContact";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { FINAL_VIDEO_AREA_TITLE } from "@/lib/editor/send-clips-copy";
 import { formatContextFor } from "@/lib/planner/format-context";
@@ -335,6 +336,8 @@ interface ExistingPost {
    * default-ON state, which is about a post that does not exist yet.
    */
   creatorRequireApproval?: boolean | null;
+  /** Server-derived readiness, including outstanding paid editor jobs. */
+  approvalReady?: boolean;
   /** True when self-approve will debit boosted credits. */
   premiumRail?: boolean;
   targets: Array<{
@@ -2812,7 +2815,7 @@ export function PlannerSlideout({
             queue can't see the row, there is no timeout and no auto-release
             anywhere, and the user transition matrix blocks
             PENDING_APPROVAL → SCHEDULED on the PATCH route. */}
-        {selfHeld && (
+        {selfHeld && existingPost.approvalReady === true && (
           /* Status is TYPOGRAPHIC in V2.1: a 7px square in the status colour
              plus a micro-caps mono label, on a raised card with a status-tinted
              border. No filled amber wash, no pill. */
@@ -2954,6 +2957,7 @@ export function PlannerSlideout({
             repointing it would publish an unreviewed cut on schedule, which is
             the opposite of what the owner asked for. Acceptance is the press,
             and the press is what releases the hold. */}
+        <PostEditorContact postId={existingPost.id} />
         <EditorDeliveryCard
           postId={existingPost.id}
           editedVideo={existingPost.editedVideo}
@@ -4940,6 +4944,7 @@ export function PlannerSlideout({
               not renderExistingPost — so a row whose editor had already
               delivered showed the hand-off control and NO way to accept the
               cut. Same component, same copy, so the surfaces cannot drift. */}
+          {existingPost && <PostEditorContact postId={existingPost.id} />}
           {existingPost && (
             <EditorDeliveryCard
               postId={existingPost.id}

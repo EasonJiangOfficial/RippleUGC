@@ -26,6 +26,8 @@
  * A creator's video is NEVER routed to another creator's channel.
  */
 import { prisma } from "@/lib/prisma";
+import { isApprovalVideoReady, APPROVAL_VIDEO_NOT_READY } from "@/lib/posts/approval-ready";
+import { EDIT_HOLD_REQUEST_SELECT, NO_OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
@@ -508,6 +510,11 @@ export async function handleApprovalDecision(
       userId: true,
       campaignId: true,
       videoId: true,
+      creativePhase: true,
+      editedVideoId: true,
+      editClaimDueAt: true,
+      editDeliveryDueAt: true,
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
       // The creator's per-post fulfilment rail (2026-08-08). Read here because
       // the approval re-resolves the publish destination from this row and has
       // no `ScheduleIntent` to carry the choice — see the
@@ -520,6 +527,9 @@ export async function handleApprovalDecision(
   if (!post) return { success: false, error: "Post not found" };
   if (post.status !== "PENDING_APPROVAL") {
     return { success: false, error: `Post is already ${post.status}` };
+  }
+  if (decision === "APPROVED" && !isApprovalVideoReady(post)) {
+    return { success: false, error: APPROVAL_VIDEO_NOT_READY };
   }
 
   // Channel binding (Codex defense-in-depth). Only enforced for a platform-
@@ -739,7 +749,14 @@ export async function handleApprovalDecision(
         // above and this write makes the claim match 0 rows, so the approval is
         // REFUSED rather than releasing (and anchoring) a video the brand never
         // saw. Mirrors lib/review-link/actions.ts's stamp precondition.
-        where: { id: postId, status: "PENDING_APPROVAL", videoId: post.videoId },
+        where: {
+          id: postId, status: "PENDING_APPROVAL", videoId: post.videoId,
+          creativePhase: post.creativePhase,
+          editedVideoId: post.editedVideoId,
+          editClaimDueAt: post.editClaimDueAt,
+          editDeliveryDueAt: post.editDeliveryDueAt,
+          ...NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+        },
         data: {
           status: "SCHEDULED",
           rejectionReason: null,

@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Editor dashboard data — assigned students + their EDITING-phase videos.
  *
@@ -61,7 +62,7 @@ export async function getEditorStudents(
       // generated enum type; EDITING is an existing CreativePhase value.
       where: {
         userId: { in: creatorUserIds },
-        creativePhase: "EDITING",
+        ...OUT_AT_EDITOR_WHERE,
       },
       select: {
         id: true,
@@ -153,7 +154,7 @@ export async function getEditorStudentVideos(
   const posts = await prisma.scheduledPost.findMany({
     where: {
       userId: creatorId,
-      creativePhase: "EDITING",
+      ...OUT_AT_EDITOR_WHERE,
     },
     select: {
       id: true,

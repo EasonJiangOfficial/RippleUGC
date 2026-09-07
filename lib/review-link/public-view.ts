@@ -94,7 +94,7 @@ export const PUBLIC_REVIEW_SELECT = {
   // cut or the creator's raw clips?" — see `rawFootageOnly` in ./gate.ts. They
   // are read by `resolveReviewLink` to refuse the request outright, so they can
   // never reach `toPublicReviewView` at all.
-  creativePhase: true,
+  creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
   editedVideoId: true,
   // Same class, third column: reason 3 of the hold (a paid Ripple-pool edit is
   // AVAILABLE or CLAIMED) moves NEITHER of the two above, so without this the
@@ -167,6 +167,8 @@ export interface PublicReviewRow {
   referenceVideoSnapshot: unknown;
   videoId: string | null;
   creativePhase: string | null;
+  editClaimDueAt?: Date | null;
+  editDeliveryDueAt?: Date | null;
   editedVideoId: string | null;
   rejectionReason: string | null;
   reviewFeedback: string | null;

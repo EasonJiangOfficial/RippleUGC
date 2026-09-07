@@ -28,6 +28,8 @@ import {
 import { planFootageTransition } from "@/lib/footage/workflow";
 import { planEditorTransition } from "@/lib/editor/workflow";
 
+import { finishDeadlinePatch } from "@/lib/editor/deadlines";
+
 const RAW = "vid-raw-clips";
 const CUT = "vid-editor-cut";
 
@@ -56,6 +58,7 @@ function deliveredRow() {
   return {
     ...handedOff,
     ...(finish.ok ? finish.patch : {}),
+    ...finishDeadlinePatch(),
     editedVideoId: CUT,
   };
 }

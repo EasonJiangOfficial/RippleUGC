@@ -55,7 +55,14 @@ const helpers = vi.hoisted(() => {
 
   const matches = (row: Row, where: Row): boolean =>
     Object.entries(where ?? {}).every(([key, cond]) => {
+      if (key === "OR") return (cond as Row[]).some((part) => matches(row, part));
+      if (key === "AND") return (Array.isArray(cond) ? cond : [cond]).every((part) => matches(row, part));
+      if (key === "plannedEditRequests") {
+        if (!("none" in cond)) throw new Error("unsupported request relation");
+        return !(row.plannedEditRequests ?? []).some((request: Row) => matches(request, cond.none));
+      }
       if (cond && typeof cond === "object" && !(cond instanceof Date)) {
+        if ("not" in cond && cond.not === null) return row[key] != null;
         if (Array.isArray((cond as Row).in)) {
           return (cond as Row).in.includes(row[key]);
         }

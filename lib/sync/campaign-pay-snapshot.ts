@@ -92,8 +92,9 @@ function toJsonSnapshot(
  */
 export async function loadCampaignPaySnapshot(
   connectedAccountId: string,
+  client: typeof prisma | Prisma.TransactionClient = prisma,
 ): Promise<CampaignPaySnapshot> {
-  const account = await prisma.connectedAccount.findUnique({
+  const account = await client.connectedAccount.findUnique({
     where: { id: connectedAccountId },
     select: {
       userId: true,
@@ -140,12 +141,12 @@ export async function loadCampaignPaySnapshot(
         const chainIds = [campaign.id, campaign.masterCampaignId].filter(
           (v): v is string => Boolean(v),
         );
-        const exact = await prisma.creatorPaymentOverride.findFirst({
+        const exact = await client.creatorPaymentOverride.findFirst({
           where: { creatorId: account.userId, campaignId: { in: chainIds } },
           orderBy: { createdAt: "asc" },
         });
         if (exact) return exact;
-        const byName = await prisma.creatorPaymentOverride.findFirst({
+        const byName = await client.creatorPaymentOverride.findFirst({
           where: {
             creatorId: account.userId,
             campaign: {
@@ -157,7 +158,7 @@ export async function loadCampaignPaySnapshot(
           orderBy: { createdAt: "asc" },
         });
         if (byName) return byName;
-        const masterCount = await prisma.campaign.count({
+        const masterCount = await client.campaign.count({
           where: {
             brandId: campaign.brandId,
             userId: campaign.brandId!,
@@ -165,7 +166,7 @@ export async function loadCampaignPaySnapshot(
           },
         });
         if (masterCount > 1) return null;
-        return prisma.creatorPaymentOverride.findFirst({
+        return client.creatorPaymentOverride.findFirst({
           where: {
             creatorId: account.userId,
             campaign: { brandId: campaign.brandId },

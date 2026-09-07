@@ -74,6 +74,7 @@ interface Row {
   videoId: string | null;
   video: null;
   targets: never[];
+  plannedEditRequests: never[];
   description: string;
   trendingFormatId: null;
   autoFeedbackOverride: null;
@@ -98,7 +99,7 @@ function row(
     scheduledAt: new Date(scheduledAtMs),
     videoId: null,
     video: null,
-    targets: [],
+    targets: [], plannedEditRequests: [],
     description: "d",
     trendingFormatId: null,
     autoFeedbackOverride: null,

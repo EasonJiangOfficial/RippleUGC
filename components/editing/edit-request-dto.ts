@@ -1,3 +1,4 @@
+import type { AssignedEditorContact } from "@/lib/editor/editor-contact-types";
 /**
  * The CREATOR-facing edit-request WIRE SHAPES — the JSON
  * `GET /api/editing/requests` and `GET /api/posts/[id]/edit-request` return.
@@ -137,6 +138,7 @@ export interface CreatorRequestDto {
   batchGroupId: string | null;
   /** Who delivered it, once claimed. `null` before a claim. */
   editor: { id: string; name: string | null } | null;
+  editorContact?: AssignedEditorContact | null;
 }
 
 export interface CampaignDto {

@@ -61,10 +61,11 @@ describe("StatementWaves", () => {
   });
 
   it("ships the four stickers it references", () => {
-    for (const file of ["instagram", "phone", "coin", "dollar"]) {
-      expect(component).toContain(`${file}.webp`);
-      expect(existsSync(join(root, `public/landing/stickers/${file}.webp`))).toBe(true);
+    for (const file of ["instagram.webp", "phone-model.png", "coin.webp", "dollar.webp"]) {
+      expect(component).toContain(file);
+      expect(existsSync(join(root, `public/landing/stickers/${file}`))).toBe(true);
     }
+    expect(component).not.toContain('file: "phone.webp"');
   });
 
   it("publishes the hand-off contract for the 3D phone layer", () => {

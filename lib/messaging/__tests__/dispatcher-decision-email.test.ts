@@ -34,8 +34,15 @@ const enqueueEmail = vi.hoisted(() =>
 
 vi.mock("@/lib/prisma", () => {
   const matchWhere = (row: any, where: any) =>
-    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+    Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "plannedEditRequests") {
+        const statuses = (v as any).none.status.in;
+        return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
+      }
+      return row[k] === v;
+    });
   const prisma = {
+    user: { findUnique: vi.fn(async () => ({ plan: "LITE", trialDecisionMade: true })) },
     scheduledPost: {
       findUnique: vi.fn(async ({ where }: any) => {
         const p = store.posts.get(where.id);
@@ -121,6 +128,7 @@ function seedHeldPost(
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",
+    videoId: "finished-video",
     scheduledAt: new Date(Date.now() + 60_000),
     campaignId: "camp-1",
     publishJobId: null,
@@ -152,6 +160,23 @@ beforeEach(() => {
   enqueueEmail.mockReset();
   enqueueEmail.mockResolvedValue({ outboxId: "ob-1", deduped: false });
   process.env.NEXTAUTH_URL = "https://app.rippleugc.test";
+});
+
+describe("unfinished footage cannot be approved through any decision caller", () => {
+  it.each([
+    { videoId: null },
+    { creativePhase: "EDITING" },
+    { videoId: "raw", editedVideoId: "finished" },
+    { plannedEditRequests: [{ status: "AVAILABLE" }] },
+    { creativePhase: "FILMING", plannedEditRequests: [{ status: "CLAIMED" }] },
+  ])("keeps approval pending and enqueues nothing for %j", async (unfinished) => {
+    seedHeldPost("not-ready", unfinished);
+    const result = await handleApprovalDecision("not-ready", null, "APPROVED", "creator-1", "Creator");
+    expect(result).toEqual({ success: false, error: "The final video must be delivered and attached before this post can be approved." });
+    expect(store.posts.get("not-ready").status).toBe("PENDING_APPROVAL");
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(enqueueEmail).not.toHaveBeenCalled();
+  });
 });
 
 describe("REJECTED — reason persistence (atomic claim)", () => {

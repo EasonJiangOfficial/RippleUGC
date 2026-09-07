@@ -32,8 +32,15 @@ const publishEvent = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
   const matchWhere = (row: any, where: any) =>
-    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+    Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "plannedEditRequests") {
+        const statuses = (v as any).none.status.in;
+        return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
+      }
+      return row[k] === v;
+    });
   const prisma = {
+    user: { findUnique: vi.fn(async () => ({ plan: "LITE", trialDecisionMade: true })) },
     scheduledPost: {
       findUnique: vi.fn(async ({ where }: any) => {
         const p = store.posts.get(where.id);
@@ -136,6 +143,7 @@ function seedHeldPost(id: string, scheduledAt: Date) {
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",
+    videoId: "finished-video",
     scheduledAt,
     campaignId: "camp-1",
     publishJobId: null,

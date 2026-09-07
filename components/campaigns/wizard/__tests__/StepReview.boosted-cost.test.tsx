@@ -14,7 +14,7 @@
  * `BoostedDealCostSummary`, so the two can never disagree.
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { BOOSTED_CAMPAIGN_CREDITS_PER_MONTH } from "@/lib/plan/boosted-campaigns";
 import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
@@ -50,7 +50,7 @@ function renderReview(
   vi.spyOn(globalThis, "fetch").mockResolvedValue({
     ok: true,
     status: 200,
-    json: async () => ({ usedIncluded: 0 }),
+    json: async () => ({ entitledCount: (balance as { plan: string }).plan === "MAX" ? 3 : 1, remainingIncluded: 0, usedIncluded: 1, available: true, eligible: true, boosted: false, blockedReason: null, chargeCredits: 30, recurringCredits: 30 }),
   } as Response);
   render(
     <StepReview
@@ -68,7 +68,7 @@ describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () 
     renderReview("BOOSTED");
 
     // The pending note STAYS: nothing has been charged at this point.
-    expect(screen.getByText(PENDING_BOOST_NOTE)).toBeInTheDocument();
+    expect(screen.queryByText(PENDING_BOOST_NOTE)).not.toBeInTheDocument();
 
     const price = await screen.findByTestId("boosted-price");
     // Asserted against the CONSTANTS, never a literal — if the rate table
@@ -116,9 +116,10 @@ describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () 
     renderReview("BOOSTED");
 
     const timing = await screen.findByTestId("boosted-cost-timing");
-    expect(timing.textContent).toMatch(/nothing is charged today/i);
-    expect(timing.textContent).toMatch(/marks your call as done/i);
-    expect(timing.textContent).toMatch(/renews every billing period/i);
+    expect(timing.textContent).toMatch(/30 credits are charged when you finish setup/i);
+    expect(timing.textContent).not.toMatch(/marks your call as done/i);
+    expect(timing.textContent).toMatch(/30 credits each billing period/i);
+    expect(screen.getByRole("button", { name: "Finish setup: 30 credits" })).toBeEnabled();
   });
 
   it("a normal UGC Deal is priced at nothing, so no boosted figure appears", () => {
@@ -131,8 +132,30 @@ describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () 
   // (`isExternalHandoffPlan`), moved with the block rather than re-derived.
   it("a non-boosting, unmetered plan sees no figure, not a zero", () => {
     renderReview("BOOSTED", { metered: false, plan: "LITE" });
-    expect(screen.getByText(PENDING_BOOST_NOTE)).toBeInTheDocument();
+    expect(screen.queryByText(PENDING_BOOST_NOTE)).not.toBeInTheDocument();
     expect(screen.queryByTestId("boosted-price")).not.toBeInTheDocument();
     expect(screen.queryByTestId("boosted-cost-timing")).not.toBeInTheDocument();
   });
+});
+
+it("does not let loading or failed quotes trigger a purchase", async () => {
+  mockUseCreditBalance.mockReturnValue({ balance: { plan: "PRO", metered: true }, loading: false });
+  vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+  const finish = vi.fn();
+  render(<StepReview campaign={CAMPAIGN} onFinish={finish} onBack={() => {}} finishing={false} fulfilment="BOOSTED" />);
+  const button = screen.getByRole("button", { name: /checking boost price/i });
+  fireEvent.click(button);
+  expect(finish).not.toHaveBeenCalled();
+  await screen.findByText(/couldn't check the boost price/i);
+  expect(button).toBeDisabled();
+  expect(screen.getByRole("button", { name: /retry price check/i })).toBeEnabled();
+});
+it("passes the included zero quote only on finish", async () => {
+  mockUseCreditBalance.mockReturnValue({ balance: { plan: "PRO", metered: true }, loading: false });
+  vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, json: async () => ({ available: true, eligible: true, chargeCredits: 0, recurringCredits: 0, blockedReason: null, usedIncluded: 0 }) } as Response);
+  const finish = vi.fn();
+  render(<StepReview campaign={CAMPAIGN} onFinish={finish} onBack={() => {}} finishing={false} fulfilment="BOOSTED" />);
+  expect(finish).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Finish setup: included" }));
+  expect(finish).toHaveBeenCalledWith(0);
 });

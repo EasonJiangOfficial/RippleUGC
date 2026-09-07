@@ -99,6 +99,7 @@ function makeHeldPost(overrides: Record<string, unknown> = {}) {
     videoUrl: null,
     campaign: { id: "camp-1", name: "Personal Brand", color: "#3b82f6" },
     creatorRequireApproval: true,
+    approvalReady: true,
     targets: [
       {
         id: "t-1",
@@ -148,6 +149,18 @@ beforeEach(() => {
 });
 
 describe("PlannerSlideout — a SELF-held post can be released", () => {
+  it.each([
+    { video: null, videoId: null },
+    { videoId: "vid-1", creativePhase: "EDITING" },
+    { videoId: "vid-1", editedVideoId: "final-2" },
+  ])("does not offer approval before the final video is ready: %j", async (unfinished) => {
+    stubFetch(makeHeldPost({ ...unfinished, approvalReady: false }));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    await screen.findByText("Personal Brand");
+    expect(screen.queryByTestId("self-approve-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("self-held-banner")).not.toBeInTheDocument();
+  });
+
   it("shows the waiting-for-approval banner and the release button", async () => {
     stubFetch(makeHeldPost());
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);

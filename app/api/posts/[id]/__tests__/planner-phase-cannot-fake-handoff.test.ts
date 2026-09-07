@@ -263,3 +263,50 @@ describe("/editing lists only real hand-offs", () => {
     expect(canWithdraw(state)).toBe(true);
   });
 });
+
+
+describe("manual columns preserve existing editor work", () => {
+  it.each(["NOT_STARTED", "IN_PROGRESS"])("keeps a legacy %s job when moved out of Editing", async (editorState) => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue({
+      ...selfEditedPost(), creativePhase: "EDITING", editorState,
+      editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: [],
+    });
+    const res = await PATCH(makeReq({ creativePhase: "FILMING" }), { params });
+    expect(res.status).toBe(200);
+    expect(prismaMock.scheduledPost.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({creativePhase: "EDITING", editorState,
+        editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: { none: {} }}),
+      data: expect.objectContaining(editorState === "IN_PROGRESS"
+        ? {creativePhase: "FILMING", editDeliveryDueAt: expect.any(Date), editClaimDueAt: null}
+        : {creativePhase: "FILMING", editClaimDueAt: expect.any(Date), editDeliveryDueAt: null}),
+    }));
+    expect(notifyEditorsMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {editClaimDueAt: new Date(), plannedEditRequests: []},
+    {plannedEditRequests: [{status: "CLAIMED"}]},
+  ])("lets a real job return to Editing", async (job) => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue({...selfEditedPost(), ...job});
+    const res = await PATCH(makeReq({creativePhase: "EDITING"}), {params});
+    expect(res.status).toBe(200);
+  });
+
+  it("does not recreate a cancelled pool job when moving its column", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue({...selfEditedPost(),
+      creativePhase: "EDITING", plannedEditRequests: [{status: "CANCELLED"}]});
+    const res = await PATCH(makeReq({creativePhase: "FILMING"}), {params});
+    expect(res.status).toBe(200);
+    const write = prismaMock.scheduledPost.updateMany.mock.calls[0][0];
+    expect(write.data).not.toHaveProperty("editClaimDueAt");
+    expect(write.data).not.toHaveProperty("editDeliveryDueAt");
+  });
+
+  it("refuses a stale legacy move if the editor finished since the read", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue({...selfEditedPost(),
+      creativePhase: "EDITING", plannedEditRequests: []});
+    prismaMock.scheduledPost.updateMany.mockResolvedValueOnce({count: 0});
+    const res = await PATCH(makeReq({creativePhase: "FILMING"}), {params});
+    expect(res.status).toBe(409);
+  });
+});

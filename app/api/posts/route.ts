@@ -1313,9 +1313,7 @@ export async function GET(req: NextRequest) {
       // depend on a literal that can drift. `EDIT_HOLD_REQUEST_SELECT` carries
       // `status`, which the old `select: { id: true }` did not — without it
       // `hasOpenPaidEditRequest` reads `undefined` and fails open.
-      where: { status: { in: [...EDIT_REQUEST_OPEN_STATUSES] } },
       select: EDIT_HOLD_REQUEST_SELECT,
-      take: 1,
     },
   } satisfies Prisma.ScheduledPostInclude;
 
@@ -1497,7 +1495,7 @@ export async function GET(req: NextRequest) {
        * so before its plan is finished. The relation itself is dropped from
        * the wire: the planner needs the FACT, not the request ids.
        */
-      atEditors: (post.plannedEditRequests?.length ?? 0) > 0,
+      atEditors: post.plannedEditRequests.some((r) => EDIT_REQUEST_OPEN_STATUSES.some((status) => status === r.status)),
       plannedEditRequests: undefined,
       // The planner row's affordance. `null` means "this row may not have a
       // public link at all" (no video, or a kill switch) OR "you are viewing
@@ -1509,6 +1507,7 @@ export async function GET(req: NextRequest) {
             autoFeedbackOverride: post.autoFeedbackOverride,
             ownerLinksDisabled,
             creativePhase: post.creativePhase,
+            editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
             editedVideoId: post.editedVideoId,
             plannedEditRequests: post.plannedEditRequests,
             reviewPublicId: post.reviewPublicId,

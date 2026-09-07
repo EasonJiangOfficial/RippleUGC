@@ -63,6 +63,8 @@ import {
   BOOSTED_BEYOND_TRIAL_CODE,
 } from "@/lib/trial-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { handOffDeadlinePatch, startDeadlinePatch } from "@/lib/editor/deadlines";
+import { isApprovalVideoReady } from "@/lib/posts/approval-ready";
 import {
   isPostingPaused,
   POSTING_PAUSED_STATUS,
@@ -78,6 +80,7 @@ import {
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   editorHoldReason,
+  isOutAtEditor,
   entersEditorHoldWithoutHandOff,
   hasOpenPaidEditRequest,
   EDIT_HOLD_REQUEST_SELECT,
@@ -810,6 +813,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     // column mirroring them is a second source of one truth. See
     // lib/posts/edit-gates.ts for the status-vs-derived argument in full.
     editGate: editGateSurface(post, post.plannedEditRequests ?? []),
+    approvalReady: isApprovalVideoReady(post),
     // The raw relation was selected only to compute the surface above. It is an
     // internal marketplace record, not something a post-detail payload should
     // start shipping.
@@ -825,6 +829,8 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
       creativePhase: post.creativePhase,
       editedVideoId: post.editedVideoId,
+      editClaimDueAt: post.editClaimDueAt,
+      editDeliveryDueAt: post.editDeliveryDueAt,
       plannedEditRequests: post.plannedEditRequests,
       reviewPublicId: post.reviewPublicId,
       reviewLinkExpiresAt: post.reviewLinkExpiresAt,
@@ -1630,11 +1636,7 @@ async function patchHandler(
     // `PATCH /api/posts/[id]` to fail. A query issued at the decision point
     // can, and did.
     include: {
-      plannedEditRequests: {
-        where: { status: { in: [...EDIT_REQUEST_OPEN_STATUSES] } },
-        select: EDIT_HOLD_REQUEST_SELECT,
-        take: 1,
-      },
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -2111,15 +2113,16 @@ async function patchHandler(
             { status: created.status },
           );
         }
+        const currentPost = await prisma.scheduledPost.findUnique({
+          where: { id: post.id },
+          select: { creativePhase: true },
+        });
         return NextResponse.json({
           poolRequest: true,
           editRequestId: created.editRequestId,
           creditsCharged: created.creditsCharged,
           duplicate: created.duplicate,
-          // The row itself does NOT move: its editing state is reported by
-          // `GET /api/posts/[id]/edit-request`, the same way a request raised
-          // from the slideout's own panel is.
-          creativePhase: post.creativePhase,
+          creativePhase: currentPost?.creativePhase ?? post.creativePhase,
         });
       }
       // ── The chosen editor ───────────────────────────────────────────────
@@ -2143,6 +2146,9 @@ async function patchHandler(
       handOffEditorChoice = handOffEditorUserId ?? null;
     }
     footageWorkflowPatch = { ...(footagePlan.patch as Record<string, unknown>) };
+    if (footageAction === "HAND_OFF" && handOffEditorChoice) {
+      footageWorkflowPatch.editedByUserId = handOffEditorChoice;
+    }
     // ─── THE REMAKE UNHOOK ────────────────────────────────────────────────
     // Leaving `editedVideoId` set publishes the video the creator just asked
     // to be remade. The phase flip to EDITING holds the row (reason 1 of
@@ -2191,13 +2197,32 @@ async function patchHandler(
   // is what a planner reorder inside the Editing group sends.
   if (
     footageAction === undefined &&
-    entersEditorHoldWithoutHandOff(creativePhase, post.creativePhase as string)
+    entersEditorHoldWithoutHandOff(creativePhase, post.creativePhase as string) &&
+    !isOutAtEditor(post) &&
+    !hasOpenPaidEditRequest(post)
   ) {
     return NextResponse.json(
       { error: EDITOR_PHASE_IS_NOT_SELF_SERVE },
       { status: 409 },
     );
   }
+
+  // Preserve old named jobs when the creator changes their board column.
+  // New jobs already carry clocks; cancelled pool history is not a named job.
+  const preserveLegacyEditorJob = footageAction === undefined &&
+    creativePhase !== undefined && creativePhase !== "EDITING" &&
+    post.creativePhase === "EDITING" && !post.editClaimDueAt &&
+    !post.editDeliveryDueAt && !post.plannedEditRequests?.length;
+  const legacyEditorJobPatch = preserveLegacyEditorJob
+    ? (post.editorState === "IN_PROGRESS"
+        ? startDeadlinePatch(new Date())
+        : handOffDeadlinePatch(new Date()))
+    : {};
+  const legacyEditorJobWhere: Prisma.ScheduledPostWhereInput = preserveLegacyEditorJob
+    ? { creativePhase: "EDITING", editorState: post.editorState,
+        editClaimDueAt: null, editDeliveryDueAt: null,
+        plannedEditRequests: { none: {} } }
+    : {};
 
   // Durable "iterations per brand" ledger (owner directive 2026-07-10): only
   // REQUEST_REVISION bumps editRevisionCount (HAND_OFF resets it to 0; APPROVE
@@ -3598,6 +3623,7 @@ async function patchHandler(
     // content-creation workflow tag. No transition matrix; any value
     // accepted (zod restricts the literal set). The worker auto-syncs
     // `POSTED` on full publish and `ERROR` on partial publish.
+    ...legacyEditorJobPatch,
     ...(footageWorkflowPatch ?? {}),
     ...(creativePhase !== undefined && footageAction === undefined
       ? {
@@ -3752,7 +3778,7 @@ async function patchHandler(
       }
     } else {
       cas = await prisma.scheduledPost.updateMany({
-        where: { id, status: post.status, publishJobId: post.publishJobId },
+        where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere },
         data: casData,
       });
     }
@@ -4038,6 +4064,9 @@ async function patchHandler(
       if (locked.publishJobId !== post.publishJobId) {
         return { ok: false as const, reason: "job" as const };
       }
+      if (preserveLegacyEditorJob && !(await tx.scheduledPost.count({
+        where: { id, ...legacyEditorJobWhere },
+      }))) return { ok: false as const, reason: "job" as const };
       const liveTargets = await tx.postTarget.findMany({
         where: {
           scheduledPostId: id,
@@ -5773,6 +5802,8 @@ async function patchHandler(
         videoId: true,
         creativePhase: true,
         editedVideoId: true,
+        editClaimDueAt: true,
+        editDeliveryDueAt: true,
         plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
         autoFeedbackOverride: true,
         reviewPublicId: true,
@@ -5794,6 +5825,8 @@ async function patchHandler(
             ownerLinksDisabled: linkRow.user?.reviewLinksDisabled ?? false,
             creativePhase: linkRow.creativePhase,
             editedVideoId: linkRow.editedVideoId,
+            editClaimDueAt: linkRow.editClaimDueAt,
+            editDeliveryDueAt: linkRow.editDeliveryDueAt,
             plannedEditRequests: linkRow.plannedEditRequests,
             reviewPublicId: linkRow.reviewPublicId,
             reviewLinkExpiresAt: linkRow.reviewLinkExpiresAt,

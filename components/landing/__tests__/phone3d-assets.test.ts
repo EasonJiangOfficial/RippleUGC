@@ -35,10 +35,21 @@ describe("the phone asks for each file once", () => {
   it("probes the source it will actually load, not always the mp4", () => {
     // The pick has to come BEFORE the HEAD, or the probe and the load name
     // different files.
-    const pick = SRC.indexOf('canPlayType("video/mp4") ? SCREEN_SRC : SCREEN_WEBM');
+    const pick = SRC.indexOf('avc1.640028');
     const head = SRC.indexOf('fetch(src, { method: "HEAD" })');
     expect(pick).toBeGreaterThan(-1);
     expect(head).toBeGreaterThan(pick);
+  });
+
+  it("uses VP9 when MP4 container support exists but the recording codec is unsupported", () => {
+    const body = SRC.slice(SRC.indexOf("async function pickScreen()"));
+    const expression = body.match(/const src = (.+);/)?.[1];
+    expect(expression).toBeTruthy();
+    const choose = new Function("video", "SCREEN_SRC", "SCREEN_WEBM", `return ${expression}`);
+    const vp9Only = { canPlayType: (type: string) => type === "video/mp4" ? "maybe" : "" };
+    expect(choose(vp9Only, "recording.mp4", "proxy.webm")).toBe("proxy.webm");
+    const h264 = { canPlayType: () => "probably" };
+    expect(choose(h264, "recording.mp4", "proxy.webm")).toBe("recording.mp4");
   });
 
   it("still asks for the bytes early enough to scrub", () => {
@@ -114,10 +125,14 @@ describe("the phone mounts late and hands over cleanly", () => {
     "utf8",
   );
 
-  it("does not mount Phone3D until the statement is near AND the thread is idle", () => {
-    expect(LANDING).toContain("const phoneNear = statementNear && idle;");
+  it("mounts near any phone section after idle, including a jump past the statement", () => {
+    expect(LANDING).toContain("const phoneNear = (statementNear || phoneSectionNear) && idle;");
+    expect(LANDING).toContain('document.querySelectorAll("#word-stack, [data-brand-ribbon]")');
     expect(LANDING).toContain("{phoneNear && <Phone3D />}");
     expect(LANDING).toContain("useNearViewport(statementRef, 1.5)");
+    const downstreamGate = LANDING.slice(LANDING.indexOf("const [phoneSectionNear"), LANDING.indexOf("const [idle"));
+    expect(downstreamGate).toContain('typeof IntersectionObserver === "undefined"');
+    expect(downstreamGate).toContain("setPhoneSectionNear(true)");
   });
 
   it("gives that gate a box with area to observe", () => {

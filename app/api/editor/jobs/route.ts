@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * GET /api/editor/jobs — the EDITOR's half of the editing jobs list.
  *
@@ -45,7 +46,7 @@ export async function GET() {
       userId: { in: creatorUserIds },
       OR: [
         // In their queue right now. Exactly `lib/editor/videos.ts`'s filter.
-        { creativePhase: "EDITING" },
+        OUT_AT_EDITOR_WHERE,
         // Rounds THIS editor personally did, so a delivered or approved job
         // stays visible to the person who cut it and to nobody else.
         { editedByUserId: userId },

@@ -310,7 +310,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1");
     expect(rawDraft()).toBeNull();
   });
@@ -322,7 +322,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
 
-    expect(screen.getByRole("button", { name: /go to UGC deal/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i })).toBeDisabled();
     expect(screen.queryByTestId("fulfilment-choice")).not.toBeInTheDocument();
   });
 
@@ -631,11 +631,12 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
         const method = init?.method ?? "GET";
+        if (url === "/api/campaigns/existing1/boost" && method === "GET") return { ok: true, json: async () => ({ available: true, eligible: true, boosted: true, chargeCredits: 0, recurringCredits: 0, blockedReason: null }) } as Response;
         if (url === "/api/campaigns/existing1/boost" && method === "POST") {
           return {
             ok: true,
             status: 200,
-            json: async () => ({ ok: true, campaignId: "existing1", chargeCredits: 50 }),
+            json: async () => ({ ok: true, campaignId: "existing1", chargedCredits: 30 }),
           } as Response;
         }
         if (url === "/api/campaigns/existing1" && method === "GET") {
@@ -647,7 +648,7 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
-    await userEvent.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /go to UGC deal|finish setup: included/i }));
 
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1"),

@@ -35,6 +35,8 @@ export function BatchResultsScreen({
   summaryLine,
   retryable,
   onRetry,
+  retryCostLabel,
+  retryDisabled = false,
   onStop,
   onDone,
   reviewLinks,
@@ -49,6 +51,8 @@ export function BatchResultsScreen({
   readonly summaryLine: string;
   readonly retryable: number;
   readonly onRetry: () => void;
+  readonly retryCostLabel?: string;
+  readonly retryDisabled?: boolean;
   readonly onStop: () => void;
   readonly onDone: () => void;
   /**
@@ -193,9 +197,11 @@ export function BatchResultsScreen({
               <Button
                 variant="secondary"
                 onClick={onRetry}
+                className="h-auto min-h-9 max-w-full whitespace-normal"
+                disabled={retryDisabled}
                 data-testid="batch-retry"
               >
-                Retry {retryable} failure{retryable === 1 ? "" : "s"}
+                Retry {retryable} failure{retryable === 1 ? "" : "s"}{retryCostLabel ? ` · ${retryCostLabel}` : ""}
               </Button>
             )}
             <Button onClick={onDone}>Done</Button>
