@@ -155,6 +155,8 @@ function freshKnobs() {
      *  www.googleapis.com. */
     googleapis: { status: null },
     stripe: { status: null },
+    // Profile reads require an explicit synthetic fixture. No monetary writes.
+    wise: { status: 403, profiles: [] },
     /** RapidAPI is metered and has already 402'd once for real — 402 is the
      *  DEFAULT here so a lane that forgets to arm anything still cannot pretend
      *  ingest works. */
@@ -781,6 +783,20 @@ function handleResend(req, res, url, body, rest) {
 // subscriptions.retrieve, checkout.sessions.list/retrieve, invoices, customers.
 // The events themselves are forged offline — see stripe-event.mjs.
 
+/** Profile-only Wise fixture. Never confirms a payout or accepts arbitrary tokens. */
+function handleWise(req, res, url, body, rest) {
+  if (req.method !== "GET" || rest !== "/v2/profiles") {
+    return send(res, 403, { error: "Wise QA adapter permits profile reads only" });
+  }
+  if (state.knobs.wise.status !== 200) {
+    return send(res, state.knobs.wise.status ?? 403, { error: "Wise profile fixture is not armed" });
+  }
+  if (req.headers.authorization !== "Bearer qa-wise-profile-token") {
+    return send(res, 401, { error: "Unknown synthetic Wise token" });
+  }
+  return send(res, 200, state.knobs.wise.profiles);
+}
+
 function handleStripe(req, res, url, body, rest) {
   const k = state.knobs.stripe;
   if (k.status) {
@@ -1126,6 +1142,7 @@ const SERVICES = {
   discord: handleDiscord,
   resend: handleResend,
   stripe: handleStripe,
+  wise: handleWise,
   rapidapi: handleRapidapi,
   supabase: handleSupabase,
   openai: (req, res) => handleChatCompletion(res, "openai"),

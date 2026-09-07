@@ -10,7 +10,7 @@ import { creatorRolloutTrialEndsAt, isCreatorRolloutTrialActive } from "@/lib/pl
  *
  * So the trial ends on the clock ALONE:
  *   · SEVEN DAYS — `trialEndsAt <= now` (stamped `now + TRIAL_DURATION_MS`
- *     by lib/stripe.ts at registration and by lib/plan/creator-trial-grant.ts).
+ *     on explicit Decide acceptance or operator trial restoration).
  * ONE predicate says so, {@link isTrialOver}, and every other function in this
  * module and every caller outside it derives from that one — so the rule can
  * never be spelled two ways in two places. That property is why narrowing the
@@ -98,8 +98,7 @@ export const TRIAL_FREE_POSTS = 5;
  * ═══ THE TRIAL'S OTHER NUMBER: HOW LONG IT RUNS ═══════════════════════════
  *
  * Seven days, in milliseconds. It is what every writer of `trialEndsAt` stamps
- * (lib/stripe.ts at registration, lib/auth.ts, lib/plan/creator-trial-grant.ts,
- * lib/connected-account/trial-restore.ts) and what {@link isTrialOver} compares
+ * (explicit Decide acceptance or operator restoration, never signup) and what {@link isTrialOver} compares
  * against.
  *
  * ⚠️ DEFINED IN `lib/trial-duration.ts` AND RE-EXPORTED HERE. It used to sit

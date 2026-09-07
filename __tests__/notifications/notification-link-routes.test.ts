@@ -207,11 +207,11 @@ const UNRESOLVABLE_EXPRESSIONS = [
   "params.linkUrl", // lib/notification-service.ts — caller-supplied pass-through
   "input.linkUrl", // lib/notify-admins.ts — caller-supplied pass-through
   "effect.linkUrl", // lib/payout/wise-webhook.ts — replays an effect built above
-  // lib/editor/notifications.ts — `/posts/create?tab=planner&post=<id>`, or the
-  // planner path when the row has no post. Both are live routes; covered by
-  // lib/editor/__tests__ .
-  "creatorEditRequestLink(row.scheduledPostId)",
-  "creatorEditRequestLink(row?.scheduledPostId)",
+  // lib/editor/notifications.ts — linked requests open the planner, unlinked
+  // requests open their owner-scoped detail route, and deleted rows use planner.
+  // Helper outcome tests live in lib/editor/__tests__; route existence below.
+  "creatorEditRequestLink(row.scheduledPostId, editRequestId)",
+  "creatorEditRequestLink(row?.scheduledPostId, row ? editRequestId : null)",
 ];
 
 /**
@@ -240,6 +240,8 @@ describe("notification linkUrl → real app-router route", () => {
     expect(routeExists("/finances")).toBe(true);
     expect(routeExists("/brand/payments")).toBe(true);
     expect(routeExists("/posts/abc")).toBe(true);
+    expect(routeExists("/editing/requests/request_123")).toBe(true);
+    expect(routeExists("/posts/create?tab=planner&post=post_123")).toBe(true);
     expect(routeExists("/admin?tab=editors")).toBe(true);
     // Route groups are stripped from the URL by Next, so the page inside
     // app/(dashboard)/referrals is reachable at /referrals.

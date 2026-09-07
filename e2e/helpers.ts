@@ -52,10 +52,8 @@ export function uniqueEmail(): string {
 //
 // ⛔ NOT `/qa/recorded` — it truncates bodies at 800 characters and an email
 // opens with ~2KB of inlined CSS, so the code is always past the cut.
-// ⛔ NOT the `Idempotency-Key` header either. `sendTwoFactorCodeEmail` sets
-// `messageKey: 2fa-code-<to>-<code>` (lib/email/two-factor.ts:58) and it rides
-// as that header today — a plaintext secret in a header, which is being
-// removed. Reading it from there would break within the hour. Parse the BODY.
+// ⛔ NOT the `Idempotency-Key` header either. Delivery keys are opaque challenge
+// identifiers. Parse the synthetic provider's email BODY, as a user would.
 
 const QA_STUB_BASE = process.env.QA_STUB_BASE ?? 'http://localhost:4100';
 
@@ -70,13 +68,13 @@ function emailText(html: string): string {
 }
 
 /**
- * The newest 6-digit sign-in code emailed to `email` after `sentAfter`.
+ * The newest matching 6-digit authentication code emailed after `sentAfter`.
  *
  * Polled rather than read once: the code email is sent on the request hot path,
  * so it is normally already in the stub by the time the code screen paints, but
  * the send and the render are not ordered with respect to each other.
  */
-async function fetchTwoFactorCode(email: string, sentAfter: number): Promise<string> {
+async function fetchAuthEmailCode(email: string, sentAfter: number, subjectPattern: RegExp): Promise<string> {
   const deadline = Date.now() + 15_000;
   let seen = 0;
   while (Date.now() < deadline) {
@@ -92,7 +90,7 @@ async function fetchTwoFactorCode(email: string, sentAfter: number): Promise<str
       for (let i = emails.length - 1; i >= 0; i -= 1) {
         const mail = emails[i];
         if (Date.parse(mail.at) < sentAfter) break;
-        if (!/sign-in code/i.test(mail.subject ?? '')) continue;
+        if (!subjectPattern.test(mail.subject ?? '')) continue;
         const match = /\b(\d{6})\b/.exec(emailText(mail.html ?? ''));
         if (match) return match[1];
       }
@@ -100,10 +98,15 @@ async function fetchTwoFactorCode(email: string, sentAfter: number): Promise<str
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error(
-    `2FA: no "sign-in code" email for ${email} at ${QA_STUB_BASE}/qa/emails ` +
+    `Auth: no matching code email for ${email} at ${QA_STUB_BASE}/qa/emails ` +
       `within 15s (${seen} email(s) seen for that address). Is the stub up, and ` +
       `is this lane's QA_STUB_BASE the one the app is sending to?`,
   );
+}
+
+/** Read only the fresh verification code from the sealed email provider fixture. */
+export async function fetchVerificationCode(email: string, sentAfter: number): Promise<string> {
+  return fetchAuthEmailCode(email, sentAfter, /verification code/i);
 }
 
 /**
@@ -118,7 +121,7 @@ async function completeTwoFactor(page: Page, email: string, sentAfter: number): 
   // that is true in every branch, so this one waits and moves on.
   await codeInput.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined);
   if (!(await codeInput.isVisible().catch(() => false))) return;
-  await codeInput.fill(await fetchTwoFactorCode(email, sentAfter));
+  await codeInput.fill(await fetchAuthEmailCode(email, sentAfter, /sign-in code/i));
   await page.getByRole('button', { name: 'Verify and sign in' }).click();
 }
 
@@ -254,8 +257,9 @@ export async function register(
   email: string,
   password: string,
   name: string,
+  callbackUrl?: '/become-editor',
 ): Promise<void> {
-  await page.goto('/register');
+  await page.goto(callbackUrl ? `/register?callbackUrl=${encodeURIComponent(callbackUrl)}` : '/register');
   // Default role is CREATOR — "I'm a Creator" is pre-selected.
   //
   // ⛳ BOUND TO LABELS, NOT PLACEHOLDERS (2026-09-06). These three were

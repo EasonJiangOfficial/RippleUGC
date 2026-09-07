@@ -145,7 +145,7 @@ describe("POST /api/auth/register — email canonicalization", () => {
 });
 
 describe("POST /api/auth/register — re-registration consistency", () => {
-  it("re-applies role/plan/trial when re-registering CREATOR over an unverified BRAND", async () => {
+  it("preserves existing role and entitlements when re-registering an unverified address", async () => {
     // Pre-existing UNVERIFIED account that was a BRAND with seats=5.
     userFindUniqueMock.mockResolvedValue({
       id: "user-1",
@@ -163,15 +163,7 @@ describe("POST /api/auth/register — re-registration consistency", () => {
     expect(userUpdateMock).toHaveBeenCalledTimes(1);
 
     const data = (userUpdateMock.mock.calls[0][0] as { data: Record<string, unknown> }).data;
-    // Role/plan/trial must be reset — not left stale at BRAND/FREE.
-    expect(data.role).toBe("CREATOR");
-    expect(data.plan).toBe("MAX");
-    expect(data.trialEndsAt).toBeInstanceOf(Date);
-    // Brand fields cleared for a CREATOR; seats reset to the non-null default.
-    expect(data.brandName).toBeNull();
-    expect(data.brandRole).toBeNull();
-    expect(data.brandCompanySize).toBeNull();
-    expect(data.brandSeats).toBe(1);
+    expect(Object.keys(data).sort()).toEqual(["verificationCode", "verificationExpiry"]);
     // SECURITY (#18): credentials must NOT be touched by re-registering over
     // an unverified row — an unverified email proves nothing about who is
     // POSTing. The stored hash stays whatever it already was; only the

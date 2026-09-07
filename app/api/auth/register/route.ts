@@ -6,8 +6,6 @@ import { z } from "zod";
 import { sendVerificationEmail } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { randomInt } from "crypto";
-import { TRIAL_DURATION_MS } from "@/lib/stripe";
-import { grantTrialCredits } from "@/lib/credits";
 import { attributeSignup } from "@/lib/referral/attribution";
 import { hashIp, readReferralCodeFromRequest } from "@/lib/referral/cookie";
 import { SOLD_TIERS } from "@/lib/pricing-display";
@@ -123,30 +121,14 @@ export async function POST(req: NextRequest) {
     const verificationCode = randomInt(100000, 1000000).toString();
     const verificationExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 min
 
-    // Role/plan/trial + brand fields that define a fresh (re-)registration.
-    // Shared between the create and unverified-update branches so that
-    // re-registering over an UNVERIFIED account fully re-applies the chosen
-    // role/plan instead of leaving the original ones stale. Previously the
-    // update branch only rewrote passwordHash/name/verificationCode, so e.g.
-    // re-registering CREATOR over an unverified BRAND left role=BRAND and a
-    // stale trial — a deterministic desync independent of any attacker.
-    // (The account is still unverified, so no verified user is affected; the
-    // verification code is only emailed to the real address owner.)
-    // ⚠️ `plan` STAYS "MAX" EVEN WHEN THE VISITOR CLICKED "Choose Lite".
-    // The 7-day trial IS full Max access by product design ("full Max access,
-    // no card required"), so writing the clicked tier here would either
-    // DOWNGRADE the trial (lite/pro) or — read the other way round — let an
-    // unauthenticated `?plan=` query param mint whatever tier it names. The
-    // click is honoured as a DESTINATION instead: `selectedTier` is echoed to
-    // the client, which routes the freshly verified user to that tier on
-    // /pricing. Nothing about it touches entitlement.
+    // Signup enrolls the offer only. The explicit Decide claim starts the
+    // MAX clock and funds credits atomically; selectedTier is only a destination.
     const registrationDefaults = {
       role,
-      plan: "MAX" as const,
-      trialEndsAt: new Date(Date.now() + TRIAL_DURATION_MS),
+      plan: "FREE" as const,
+      trialEndsAt: null,
       // Public registration is creator-only (brand accounts are admin-provisioned),
-      // so brand fields are always cleared — this also resets any stale brand
-      // fields from a prior (now-removed) BRAND attempt on the same unverified email.
+      // so new creator rows have no brand organization fields.
       brandName: null,
       brandRole: null,
       brandCompanySize: null,
@@ -155,22 +137,13 @@ export async function POST(req: NextRequest) {
 
     let userId: string;
     if (existing && !existing.emailVerified) {
-      // SECURITY: do NOT touch passwordHash/name here. An unverified row
-      // proves nothing about who is POSTing this request — anyone who knows
-      // (or guesses) an unverified address could otherwise overwrite its
-      // credentials and hijack the account before the real owner ever
-      // verifies it. The only thing this branch is allowed to do is
-      // re-issue a fresh verification code to the SAME (already-looked-up)
-      // address — a mistyped password is fixed via forgot-password instead,
-      // which requires proving control of the inbox. role/plan/trial/brand
-      // fields are still reset (registrationDefaults) since those aren't
-      // credentials and the account is unusable until verified anyway.
+      // An unverified address proves no ownership. Retry only sends a new
+      // verification code; preserve credentials and any existing entitlements.
       const updated = await prisma.user.update({
         where: { email },
         data: {
           verificationCode,
           verificationExpiry,
-          ...registrationDefaults,
         },
       });
       userId = updated.id;
@@ -187,32 +160,6 @@ export async function POST(req: NextRequest) {
         },
       });
       userId = created.id;
-    }
-
-    // ══════════════════════════════════════════════════════════════════════
-    // FUND THE TRIAL. Owner, 2026-08-31: *"but still issue credits"*.
-    //
-    // `registrationDefaults` above stamps `trialEndsAt` — this IS a trial
-    // starting, so it is one of the five places that must call the grant (see
-    // `grantTrialCredits`, lib/credits/activation.ts, for the full list). It
-    // reverses the 2026-08-13 block that stood here, which removed the grant
-    // because a trialing account was not metered at all. It is metered again.
-    //
-    // IDEMPOTENT ON THE ACCOUNT FOR ITS WHOLE LIFETIME, which is what makes it
-    // safe to call from the unverified-re-register branch above too: hammering
-    // the register endpoint on one unverified address re-stamps the trial
-    // window every time and still grants exactly 27.5 credits, once.
-    //
-    // BEST-EFFORT, like every other caller. The user row has already committed
-    // and the verification email is about to go out; failing the whole signup
-    // over a credit write would cost the account to save a support ticket. An
-    // ungranted trial reads as a zero balance, which fails CLOSED at the debit
-    // path rather than handing out free work.
-    // ══════════════════════════════════════════════════════════════════════
-    try {
-      await grantTrialCredits(userId);
-    } catch (grantErr) {
-      console.error("[register] trial credit grant failed:", grantErr);
     }
 
     const refCode = readReferralCodeFromRequest(req);

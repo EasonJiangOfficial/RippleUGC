@@ -15,6 +15,34 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
+  "creatorRequest.back": "एडिटिंग पर वापस जाएँ",
+  "creatorRequest.title": "एडिटर अनुरोध",
+  "creatorRequest.loading": "आपका अनुरोध लोड हो रहा है…",
+  "creatorRequest.retry": "फिर कोशिश करें",
+  "creatorRequest.notes": "आपके मूल नोट्स",
+  "creatorRequest.reference": "रेफ़रेंस वीडियो",
+  "creatorRequest.referenceMissing": "मूल रेफ़रेंस लिंक उपलब्ध नहीं है।",
+  "creatorRequest.referenceOpen": "रेफ़रेंस वीडियो खोलें",
+  "creatorRequest.finished": "पूरा हुआ एडिट",
+  "creatorRequest.openFinished": "पूरा हुआ वीडियो खोलें",
+  "creatorRequest.deal": "आपके तैयार वीडियो के लिए UGC Deal",
+  "creatorRequest.chooseDeal": "UGC Deal चुनें",
+  "creatorRequest.planner": "प्लानर में खोलें",
+  "creatorRequest.listError": "आपके अन्य एडिटर अनुरोध लोड नहीं हो सके।",
+  "creatorRequest.listTitle": "अन्य एडिटर अनुरोध",
+  "creatorRequest.listHelp": "अपने मूल नोट्स और तैयार एडिट देखने के लिए अनुरोध खोलें।",
+  "creatorRequest.listLimit": "यहाँ आपके 100 नवीनतम अनुरोध दिख रहे हैं। पुराने अनुरोधों के लिंक से उनके विवरण अब भी खुलेंगे।",
+  "creatorRequest.loadError": "यह एडिटर अनुरोध लोड नहीं हो सका।",
+  "creatorRequest.actionError": "यह कार्रवाई पूरी नहीं हो सकी।",
+  "creatorRequest.deliveryError": "तैयार वीडियो नहीं खुल सका।",
+  "creatorRequest.AVAILABLE": "एडिटर का इंतज़ार है",
+  "creatorRequest.CLAIMED": "एडिटर काम कर रहा है",
+  "creatorRequest.DELIVERED": "डिलीवर हो गया",
+  "creatorRequest.TIMED_OUT_UNCLAIMED": "रिफ़ंड हुआ: किसी ने नहीं लिया",
+  "creatorRequest.TIMED_OUT_UNDELIVERED": "रिफ़ंड हुआ: एडिटर ने डिलीवर नहीं किया",
+  "creatorRequest.WITHDRAWN": "वापस लिया गया",
+  "creatorRequest.CANCELLED": "रद्द किया गया",
+
   "translation.label": "अनुवादित",
   "translation.viewOriginal": "मूल देखें",
   "translation.viewTranslation": "अनुवाद देखें",
@@ -87,7 +115,7 @@ export const marketplace = {
   // ── /editor/queue's marketplace section ──────────────────────────────────
   "claimed.heading": "मार्केटप्लेस जॉब",
   "claimed.deadlineNote":
-    "डेडलाइन चूकने पर जॉब वापस पूल में चली जाती है और पैसा रिफंड हो जाता है।",
+    "डेडलाइन चूकने पर क्रिएटर तय करेगा: काम किसी दूसरे एडिटर के लिए फिर से खोले या उसे रद्द करे और अपने क्रेडिट वापस ले। दोनों ही स्थितियों में आपको उस काम का भुगतान नहीं मिलेगा।",
   "claimed.empty": "आपने अभी तक कोई मार्केटप्लेस जॉब क्लेम नहीं की है।",
   "claimed.emptyLink": "ओपन पूल देखें",
   "claimed.handBack": "वापस करें",

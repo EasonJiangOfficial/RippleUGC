@@ -279,13 +279,10 @@ export default function RegisterPage() {
           : null;
       // Open-redirect guarded by safeInternalPath (same-origin in-app path only).
       const safeCb = safeInternalPath(cb, "");
-      // S3 — honour the pricing card that was clicked. The trial is full Max
-      // for everyone (nothing was granted), so the tier is a DESTINATION: land
-      // on its checkout surface with the card preselected. An explicit
-      // callbackUrl still wins; a plain /register signup still goes to
-      // /dashboard exactly as before.
+      // Keep the selected tier as intent; the server checks the trial offer
+      // before honoring any creator/community destination.
       const tierTarget = selectedTier ? pricingHref(selectedTier) : "";
-      router.push(safeCb || tierTarget || "/dashboard");
+      router.push(loginContinuationHref(safeCb || tierTarget || "/dashboard"));
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred");
     } finally {
@@ -358,16 +355,9 @@ export default function RegisterPage() {
                     // the fixed /dashboard target would strand them on the
                     // creator surface with their application never made.
                     await signIn("google", {
-                      // Editor arrivals stay on the apply step. A pricing-card
-                      // click carries the validated sold-tier as a DESTINATION
-                      // (the trial is still Max for everyone — nothing is
-                      // granted here). A bare /register still lands on
-                      // /dashboard, matching the email path.
-                      callbackUrl: isEditorArrival
+                      callbackUrl: loginContinuationHref(isEditorArrival
                         ? "/become-editor"
-                        : loginContinuationHref(requestedTierLabel
-                          ? pricingHref(requestedTier)
-                          : "/dashboard"),
+                        : requestedTierLabel ? pricingHref(requestedTier) : "/dashboard"),
                     });
                   } catch {
                     setError("Failed to start Google sign-up");

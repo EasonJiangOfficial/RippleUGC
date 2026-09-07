@@ -186,6 +186,29 @@ describe("GET /api/user/plan · normal (non-impersonating) path", () => {
     expect(mockRecordAlert).toHaveBeenCalledTimes(1);
   });
 
+  it("returns stored entitlements within the sync budget and handles a late Stripe rejection", async () => {
+    vi.useFakeTimers();
+    try {
+      let rejectSync!: (reason: Error) => void;
+      mockSyncPlanFromStripe.mockReturnValue(new Promise((_resolve, reject) => { rejectSync = reject; }));
+      let finished = false;
+      const response = GET(req()).then((value) => { finished = true; return value; });
+      await vi.advanceTimersByTimeAsync(5_999);
+      expect(finished).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await response;
+      expect(result.status).toBe(200);
+      expect((await result.json()).plan).toBe("FREE");
+      expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+      expect(mockRecordAlert.mock.calls[0][0].message).toContain("budget");
+      // The losing provider promise remains caught after the route returns.
+      rejectSync(new Error("late provider timeout"));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mockGetPlanStatus).toHaveBeenCalledTimes(1);
+      expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("returns 404 when the user has no plan status row", async () => {
     mockGetPlanStatus.mockResolvedValue(null);
 

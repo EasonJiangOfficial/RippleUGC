@@ -35,6 +35,9 @@ vi.mock("@/lib/email/outbox", () => ({
   normaliseEmail: (email: string) => email.trim().toLowerCase(),
 }));
 
+const grantTrialCredits = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/credits", () => ({ grantTrialCredits }));
+
 import { authOptions } from "@/lib/auth";
 
 type SignInCallback = NonNullable<NonNullable<typeof authOptions.callbacks>["signIn"]>;
@@ -100,14 +103,15 @@ describe("signIn (google) — email normalization (#17)", () => {
 describe("new Google creator Decide offer", () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-09-07T07:05:00.000Z")); });
   afterEach(() => vi.useRealTimers());
-  it("offers new Google creators immediately after rollout, retaining their native trial", async () => {
+  it("offers new Google creators immediately after rollout, waiting for acceptance", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue(null);
     const { result } = await callSignIn({ email: "new@example.com", name: "New" });
     expect(result).toBe(true);
     const data = mocks.prisma.user.create.mock.calls[0][0].data;
     expect(data.creatorTrialOfferAt).toEqual(new Date("2026-09-07T07:05:00.000Z"));
-    expect(data.trialEndsAt).toEqual(new Date("2026-09-14T07:05:00.000Z"));
-    expect(data.plan).toBe("MAX");
+    expect(data.trialEndsAt).toBeNull();
+    expect(data.plan).toBe("FREE");
+    expect(grantTrialCredits).not.toHaveBeenCalled();
     expect(data.creatorTrialAcceptedAt).toBeUndefined();
     expect(data.creatorTrialCompletedAt).toBeUndefined();
   });
@@ -115,6 +119,7 @@ describe("new Google creator Decide offer", () => {
     mocks.prisma.user.findUnique.mockResolvedValue({ id: "existing", role: "CREATOR", accounts: [{ provider: "google" }], name: "Existing" });
     await callSignIn({ email: "existing@example.com", name: "Existing" });
     const data = mocks.prisma.user.update.mock.calls[0][0].data;
+    expect(grantTrialCredits).not.toHaveBeenCalled();
     expect(data.creatorTrialOfferAt).toBeUndefined();
     expect(data.creatorTrialAcceptedAt).toBeUndefined();
     expect(data.creatorTrialCompletedAt).toBeUndefined();

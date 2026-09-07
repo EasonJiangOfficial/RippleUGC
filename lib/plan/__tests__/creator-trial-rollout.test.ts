@@ -19,6 +19,15 @@ describe("creator rollout entitlement", () => {
     expect(needsCreatorTrialOffer({ creatorTrialOfferAt: start }, new Date(start.getTime() - 1))).toBe(false);
     expect(needsCreatorTrialOffer({ creatorTrialOfferAt: start, creatorTrialAcceptedAt: start })).toBe(false);
   });
+  it("a fresh FREE signup has no MAX entitlement until acceptance", () => {
+    vi.useFakeTimers(); vi.setSystemTime(start);
+    const fresh = { plan: "FREE" as const, stripeSubscriptionId: null, trialEndsAt: null,
+      creatorTrialOfferAt: start, creatorTrialAcceptedAt: null, trialDecisionMade: false };
+    expect(effectivePlan(fresh)).toBe("FREE");
+    expect(isTrialFunded(fresh, start)).toBe(false);
+    expect(needsCreatorTrialOffer(fresh, start)).toBe(true);
+    expect(effectivePlan({ ...fresh, creatorTrialAcceptedAt: start })).toBe("MAX");
+  });
   it("keeps seven exact days through legacy subscription and expiry state", () => {
     expect(creatorRolloutTrialEndsAt(user)).toEqual(end);
     expect(isTrialFunded(user, start)).toBe(true);

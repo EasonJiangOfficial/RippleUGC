@@ -119,14 +119,8 @@ test.describe('Dashboard', () => {
     }
   });
 
-  // The tutorial system is now server-driven: AppLayout checks user.onboardingCompleted
-  // and whether the user has any campaigns. The old test that removed a localStorage key
-  // to trigger the tutorial no longer works because the test user already has
-  // onboardingCompleted=true and existing campaigns in the database.
-  test.skip('tutorial overlay starts for first-time users (server-driven)', async () => {
-    // This test would require a fresh user with onboardingCompleted=false
-    // and zero campaigns — not feasible in the shared E2E test user.
-  });
+  // Fresh first-time onboarding now runs with a real new registration in
+  // creator-signup-trial.spec.ts, without resetting this shared user's progress.
 
   test('tutorial overlay does not appear when already completed', async ({ page }) => {
     // Mark the tutorial as completed before navigating

@@ -3,7 +3,6 @@ import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
-import { grantTrialCredits } from "@/lib/credits";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { verifyCredentials, type VerifiedUser } from "@/lib/auth/credentials";
@@ -250,30 +249,18 @@ export const authOptions: NextAuthOptions = {
           return true;
         }
 
-        // No existing user — create new one with MAX trial
+        // New creators choose their trial before any MAX clock or credits start.
         const newUser = await prisma.user.create({
           data: {
             email: googleEmail,
             name: profile.name ?? null,
             image: (profile as { picture?: string }).picture ?? null,
             emailVerified: true,
-            plan: "MAX",
-            trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            plan: "FREE",
+            trialEndsAt: null,
             ...newCreatorTrialOfferData(),
           },
         });
-
-        // FUND THE TRIAL (owner, 2026-08-31: *"but still issue credits"*). The
-        // create above stamps `trialEndsAt`, so this is a trial starting and it
-        // owes the same 27.5 credits registration grants — a Google signup and
-        // an email signup must not be worth different money. Idempotent on the
-        // account for its lifetime, and best-effort: an ungranted trial is a
-        // support ticket, a thrown sign-in callback is a lost account.
-        try {
-          await grantTrialCredits(newUser.id);
-        } catch (grantErr) {
-          console.error("[auth] google signup trial credit grant failed:", grantErr);
-        }
 
         await prisma.account.create({
           data: {

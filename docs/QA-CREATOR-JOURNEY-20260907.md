@@ -48,3 +48,21 @@ After integrating Wise pending/retry UI `ca423665f`, the actual browser cases pa
 The Pay Now placeholder was replaced with a synthetic payable-response fixture. Its actual review modal displays the exact recipient/deal/amount and closes without a send (2 cases including setup passed). This is UI review coverage, not a payout transaction. Typecheck exited 0. The earlier full-run counts remain historical; a final combined browser run is still required after the remaining fixtures.
 
 Referral-ON's first focused attempt failed correctly: enabling environment flags alone did not enable the persisted admin toggle. That is a fixture gap, not proof of a broken referral page; its scoped toggle setup remains in progress.
+
+## Supported Wise adapter and referral toggle proof
+
+The Wise profile flow now uses the real authenticated local route and database. Its provider GET is redirected by the existing sealed guard to a profile-only fixture. Only exact `api.wise.com` and `api.sandbox.transferwise.tech` hosts are added; lookalikes remain denied. The fixture defaults to refusal, accepts only an explicit synthetic token, and refuses every monetary write. Before implementation, five new guard/stub assertions failed; afterward all 239 focused guard/stub/service-agreement tests passed (exit 0).
+
+The browser received a real 409 profile-selection response with no stored integration. Selecting the second profile and confirming returned 200 and persisted that profile's ID/type/status. Cleanup removed only this initially absent local brand integration and reset the provider fixture. Two browser cases including setup passed; no real Wise call or payout occurred. The first attempts exposed a test helper's Response.ok misuse and an over-strict disabled-button assumption; the final test proves explicit confirmation of the non-default choice instead of inventing a requirement to disable a preselected choice.
+
+Referral-ON now passes through a real local-admin settings PATCH, verifies the page, then restores the prior enabled value through the same API. Two cases passed, with the mutually exclusive OFF case skipped. The app was then restarted with both referral flags OFF; the earlier full run already covered OFF. This resolves the ON verification gap without changing production flags or rewards. Typecheck exited 0.
+
+Still unverified from the initial skip inventory: production-threshold rate limiting, fresh first-time roadmap/signup chain, and payment audit/recovery deep links. A final combined browser run remains pending.
+
+## Fresh signup and explicit trial acceptance
+
+Actual registration first reproduced the premature grant for both creator and editor applicants: MAX and 30 credits before any trial choice. After product fix `462b25875`, the sealed browser proves fresh FREE/no trial clock/no grant before and after real email verification. Pre-acceptance authenticated APIs refuse editor jobs (403), report editing as FREE/ineligible, and return a non-metered FREE balance.
+
+The creator walks the actual questionnaire, clicks Start my free trial, receives exactly one 30-credit grant and a seven-day clock, then reaches Onboarding. Replaying the trial request returns 200 without another grant. The editor callback reaches the application without claiming a trial; entering the creator workspace still redirects to Decide. Three cases including setup passed (exit 0, 16.0 seconds; `/private/tmp/journey-signup-after-final.log`). The former first-time dashboard placeholder is replaced by this real fresh-user case.
+
+Desktop and mobile Decide captures were opened and clean. Initial roadmap captures caught the authenticated shell refresh loader and were rejected; the settled retakes were opened and show the actual checklist and trial state. These checks use local authentication, database and email-provider boundaries, with no production activity. Google signup has focused product coverage, not a real Google OAuth browser proof. Normal account OAuth, scheduling and isolated worker publication remain pending.

@@ -12,21 +12,8 @@
  * Remaining fixme entries are explicitly unverified and never count as proof.
  */
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { loginAsBrand } from "../helpers/auth";
-import {
-  FakeWiseServer,
-  businessProfile,
-} from "../fixtures/wise-fake-server";
-
-/**
- * Fixed (not random) port for the fixme-only connect journey below, so a
- * separately-started dev server (`NODE_OPTIONS="--require .../wise-fetch-intercept.cjs"
- * E2E_FAKE_WISE_PORT=41999 npm run dev`) and this test process agree on where
- * the fake Wise server lives without any runtime coordination channel between
- * the two OS processes. Matches the example in wise-fetch-intercept.cjs's header.
- */
-const FIXED_FAKE_WISE_PORT = 41_999;
-
+import { loginAsBrand, BRAND_EMAIL } from "../helpers/auth";
+import { withPrisma } from "../helpers/db";
 const WISE_E2E = process.env.WISE_E2E === "1";
 
 test.skip(
@@ -618,66 +605,53 @@ test.describe("Payment Integrations server gate", () => {
 // visible in `playwright test --list`, not executed, with a real body ready
 // to go once the gap it cites is closed (just delete `.fixme`).
 
-test.fixme(
-  "Connect Wise: a multi-BUSINESS token forces the explicit profile-selection 409 step (spec §4.2, §7.9; phase G, §9)",
-  async ({ page }) => {
-    // GAP THIS IS BLOCKED ON: components/brand/PaymentIntegrationsCard.tsx
-    // hardcodes `PAYOUT_INTEGRATIONS_ENABLED = false` (client-only) and never
-    // fetches/reads the server-resolved gate GET /api/brand/integrations
-    // already returns — the card unconditionally renders its inert "Coming
-    // soon" state (see the confirmatory, non-fixme test above), so there is
-    // no "Connect Wise" button to click yet. The SERVER side is already
-    // correct: POST /api/brand/integrations/wise + wiseResolveProfileSelection
-    // (lib/payout/wise-client.ts) return 409 { needsProfileSelection: true,
-    // profiles } for a multi-BUSINESS token and persist nothing until an
-    // explicit re-POST with wiseProfileId.
-    //
-    // Deliberately NOT mocked via page.route() here — the whole point of this
-    // journey is proving the REAL profile-resolution round-trip, so it uses
-    // the actual fake Wise HTTP server + the process-level fetch redirect
-    // (wise-fetch-intercept.cjs). That means the Next.js dev server THIS test
-    // runs against must have been started with:
-    //   E2E_FAKE_WISE_PORT=41999 NODE_OPTIONS="--require $(pwd)/e2e/fixtures/wise-fetch-intercept.cjs" npm run dev
-    // — a prerequisite this test cannot arrange for itself (a Playwright test
-    // process and the app's dev server are separate OS processes; see
-    // wise-fetch-intercept.cjs's header for why).
-    const wise = new FakeWiseServer();
-    await wise.listen(FIXED_FAKE_WISE_PORT);
-    try {
-      const token = "multi-biz-token-e2e";
-      wise.setProfiles(token, [
-        businessProfile(201, "Acme Creators LLC"),
-        businessProfile(202, "Acme Studio Inc"),
-      ]);
-
-      await loginAsBrand(page);
-      await page.goto("/brand/payments");
-      // Same row-scoping convention as e2e/brand/payment-integrations.spec.ts's
-      // PayPal-row lookup, applied to the Wise row.
-      const wiseRow = page
-        .locator('div:has(> div:has-text("Wise"))')
-        .filter({ hasText: "Not connected" })
-        .first();
-      await wiseRow.getByRole("button", { name: /connect/i }).click();
-
-      await page.getByLabel(/API Token/i).fill(token);
-      await page.getByRole("button", { name: "Test & Connect" }).click();
-
-      // The 409 needsProfileSelection step: both business profiles listed,
-      // no silent auto-pick (G13's whole point).
-      await expect(page.getByText("Acme Creators LLC")).toBeVisible({ timeout: 10_000 });
-      await expect(page.getByText("Acme Studio Inc")).toBeVisible();
-
-      await page.getByText("Acme Creators LLC").click();
-      await page.getByRole("button", { name: /Confirm|Use this profile/i }).click();
-
-      await expect(page.getByText("Connected")).toBeVisible({ timeout: 10_000 });
-      await expect(page.getByText("Acme Creators LLC")).toBeVisible();
-    } finally {
-      await wise.close();
-    }
-  },
-);
+test('Connect Wise requires explicit profile selection through actual local API and storage', async ({ page }) => {
+  const brand = await withPrisma(async prisma => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: BRAND_EMAIL }, select: { id: true } });
+    expect(await prisma.paymentIntegration.count({ where: { brandId: user.id, provider: 'WISE' } }), 'Fixture must not overwrite an existing integration').toBe(0);
+    return user;
+  });
+  const stub = process.env.QA_STUB_BASE!;
+  expect(stub).toMatch(/^http:\/\/(localhost|127\.0\.0\.1):\d+$/);
+  const knob = async (status: number, profiles: unknown[]) => {
+    const response = await fetch(`${stub}/qa/knobs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wise: { status, profiles } }) });
+    expect(response.ok).toBe(true);
+  };
+  await knob(200, [{ id: 201, type: 'BUSINESS', details: { name: 'Local profile A' } }, { id: 202, type: 'BUSINESS', details: { name: 'Local profile B' } }]);
+  try {
+    await loginAsBrand(page);
+    const initial = await page.request.get('/api/brand/integrations');
+    expect(initial.ok()).toBe(true);
+    expect((await initial.json()).gate?.wiseAllowed).toBe(true);
+    await page.goto('/brand/payments');
+    await page.getByRole('button', { name: 'Connect Wise', exact: true }).click();
+    const modal = page.getByRole('dialog');
+    await modal.getByLabel('API Token', { exact: true }).fill('qa-wise-profile-token');
+    const [selection] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/brand/integrations/wise') && response.request().method() === 'POST'),
+      modal.getByRole('button', { name: 'Test & Connect', exact: true }).click(),
+    ]);
+    expect(selection.status()).toBe(409);
+    expect((await selection.json()).needsProfileSelection).toBe(true);
+    await expect(modal.getByRole('radiogroup', { name: 'Wise business profile' })).toBeVisible();
+    expect(await withPrisma(prisma => prisma.paymentIntegration.count({ where: { brandId: brand.id, provider: 'WISE' } }))).toBe(0);
+    await modal.getByRole('radio', { name: /Local profile B/ }).check();
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/brand/integrations/wise') && response.request().method() === 'POST'),
+      modal.getByRole('button', { name: 'Use this profile' }).click(),
+    ]);
+    expect(saved.status()).toBe(200);
+    await expect(modal).toBeHidden();
+    await expect(page.getByText('Local profile B').first()).toBeVisible();
+    const row = await withPrisma(prisma => prisma.paymentIntegration.findUniqueOrThrow({
+      where: { brandId_provider: { brandId: brand.id, provider: 'WISE' } }, select: { status: true, wiseProfileId: true, wiseProfileType: true },
+    }));
+    expect(row).toEqual({ status: 'CONNECTED', wiseProfileId: 202, wiseProfileType: 'BUSINESS' });
+  } finally {
+    await knob(403, []);
+    await withPrisma(prisma => prisma.paymentIntegration.deleteMany({ where: { brandId: brand.id, provider: 'WISE' } }));
+  }
+});
 
 test(
   "WISE_BATCH insufficient balance blocks close and offers refresh",
