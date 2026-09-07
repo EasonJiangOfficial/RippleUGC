@@ -109,6 +109,7 @@ const partnerHandleSchema = z
   .object({
     platform: z.enum(PARTNER_HANDLE_PLATFORMS),
     handle: z.string().min(1).max(80),
+    facebookResourceKind: z.enum(["PAGE", "PROFILE"]).optional(),
     note: z.string().max(500).optional(),
   })
   .strict();
@@ -252,6 +253,7 @@ async function postHandler(req: Request, { params }: Params) {
       campaignId,
       platform: parsed.data.platform,
       handle: parsed.data.handle,
+      facebookResourceKind: parsed.data.facebookResourceKind,
       note: parsed.data.note ?? null,
     });
     if (!result.ok) {

@@ -3,7 +3,7 @@ const cooldown = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
 vi.mock("@/lib/redis-pubsub", () => ({ getPublisher: () => cooldown }));
 vi.mock("@/lib/capacity/instrument", () => ({ meterRapidApiRequest: vi.fn(), captureRapidApiHeaders: vi.fn() }));
 vi.mock("@/lib/usage/meter", () => ({ meterUsage: vi.fn().mockResolvedValue({ ok: true }) }));
-import { createFacebookScraper, parseFacebookPostPage, facebookRetryDelay } from "../facebook-scraper3";
+import { createFacebookScraper, createFacebookResourceScraper, parseFacebookPostPage, facebookRetryDelay } from "../facebook-scraper3";
 import { meterUsage } from "@/lib/usage/meter";
 const post = (over = {}) => ({ post_id: "900", url: "https://www.facebook.com/reel/100/", timestamp: 1788548524, author: { id: "123" }, video: "https://www.facebook.com/reel/100/", video_view_count: 150, reactions_count: 10, comments_count: 2, reshare_count: 1, ...over });
 beforeEach(() => { vi.clearAllMocks(); cooldown.get.mockResolvedValue(null); cooldown.set.mockResolvedValue("OK"); });
@@ -63,4 +63,25 @@ describe("documented requests and retries", () => {
     expect(meterUsage).not.toHaveBeenCalled();
   });
   it("supports HTTP-date Retry-After", () => expect(facebookRetryDelay("Mon, 07 Sep 2026 08:02:00 GMT", new Date("2026-09-07T08:00:00Z"))).toBe(120000));
+});
+
+describe("public profile provider contract", () => {
+  it("uses verified profile resolver and cursor endpoint without page fallback", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ profile_id: "4" }))).mockResolvedValueOnce(new Response(JSON.stringify({ results: [post({author:{id:"4"},video_view_count:null})], cursor:"opaque-next" })));
+    const client=createFacebookResourceScraper("PROFILE",{apiKey:"synthetic",fetch});
+    expect(await client.resolveAccount("public-handle")).toBe("4");
+    const result=await client.posts("4","opaque+/=","2026-09-01");
+    const resolver=new URL(fetch.mock.calls[0][0]);const feed=new URL(fetch.mock.calls[1][0]);
+    expect(resolver.pathname).toBe("/profile/profile_id");expect(resolver.searchParams.get("url")).toBe("https://facebook.com/public-handle");
+    expect(feed.pathname).toBe("/profile/posts");expect(feed.searchParams.get("profile_id")).toBe("4");expect(feed.searchParams.get("cursor")).toBe("opaque+/=");expect(feed.searchParams.get("start_date")).toBe("2026-09-01");
+    expect(result.posts[0].views).toBeNull();expect(result.cursor).toBe("opaque-next");
+  });
+  it.each([undefined,{id:"another"}])("refuses unverified profile authors",async author=>{
+    const fetch=vi.fn().mockResolvedValue(new Response(JSON.stringify({results:[post({author})],cursor:null})));
+    await expect(createFacebookResourceScraper("PROFILE",{apiKey:"synthetic",fetch}).posts("4",null)).rejects.toMatchObject({kind:"payload"});
+  });
+  it("keeps numeric source identity for unstable pfbid links",()=>{
+    const p=parseFacebookPostPage({results:[post({url:"https://facebook.com/user/posts/pfbidABC",post_id:"321"})],cursor:null},"123",true);
+    expect(p.posts[0].id).toBe("321");
+  });
 });
