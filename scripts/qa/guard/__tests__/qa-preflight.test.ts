@@ -339,12 +339,19 @@ describe("classify()", () => {
   });
 
   it("rewrites a known host to the stub, preserving path and query", () => {
-    const d = classify("https://sheets.googleapis.com/v4/spreadsheets/abc/values/Untitled!A1?valueInputOption=RAW");
-    expect(d).toEqual({
-      kind: "rewrite",
-      service: "sheets",
-      url: "http://localhost:4100/sheets/v4/spreadsheets/abc/values/Untitled!A1?valueInputOption=RAW",
-    });
+    const previous = process.env.QA_STUB_BASE;
+    try {
+      process.env.QA_STUB_BASE = "http://localhost:4100";
+      const d = classify("https://sheets.googleapis.com/v4/spreadsheets/abc/values/Untitled!A1?valueInputOption=RAW");
+      expect(d).toEqual({
+        kind: "rewrite",
+        service: "sheets",
+        url: "http://localhost:4100/sheets/v4/spreadsheets/abc/values/Untitled!A1?valueInputOption=RAW",
+      });
+    } finally {
+      if (previous === undefined) delete process.env.QA_STUB_BASE;
+      else process.env.QA_STUB_BASE = previous;
+    }
   });
 
   it("honours a QA_STUB_BASE with its own path prefix", () => {
@@ -1900,5 +1907,79 @@ describe("round 5 — the lane DB scripts key off the FACT, not QA_GUARD's prese
       expect(src, f).not.toMatch(/if \[ -z "\$\{QA_GUARD:-\}" \]/);
       expect(src, f).toMatch(/^\. "\$HERE\/env\.sh"$/m);
     }
+  });
+});
+
+
+describe("HTTPS provider rewrite socket lifecycle", () => {
+  it("completes the installed Stripe SDK first connection without replaying secureConnect on reuse", () => {
+    const child = spawnSync(process.execPath, ["--require", GUARD, "-e", `
+      const assert = require("node:assert/strict");
+      assert.equal(globalThis.__qaPreflightInstalled, true);
+      const http = require("node:http");
+      const https = require("node:https");
+      const Stripe = require("stripe");
+      const paths = [];
+      const sockets = new Set();
+      const server = http.createServer((req, res) => {
+        paths.push(req.url);
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({object:"list", data:[], has_more:false}));
+      });
+      server.on("connection", socket => sockets.add(socket));
+      let secureEvents = 0;
+      const observed = new WeakSet();
+      const guardedRequest = https.request;
+      https.request = function (...args) {
+        const req = guardedRequest(...args);
+        req.on("socket", socket => {
+          if (!observed.has(socket)) {
+            observed.add(socket);
+            socket.on("secureConnect", () => secureEvents++);
+          }
+        });
+        return req;
+      };
+      server.listen(0, "127.0.0.1", async () => {
+        process.env.QA_STUB_BASE = "http://127.0.0.1:" + server.address().port;
+        try {
+          const stripe = new Stripe("sk_test_qa_socket_fixture", {timeout:500, maxNetworkRetries:0});
+          assert.deepEqual((await stripe.subscriptions.list({status:"active",limit:100})).data, []);
+          assert.deepEqual((await stripe.subscriptions.list({status:"active",limit:100})).data, []);
+          assert.equal(paths.length, 2);
+          assert(paths.every(path => path.startsWith("/stripe/v1/subscriptions?")));
+          assert.equal(sockets.size, 1);
+          assert.equal(secureEvents, 1);
+          // Allowed local HTTPS is not a provider rewrite. It must still do
+          // real TLS and fail against this plain HTTP server, without a fake
+          // handshake event or an HTTP response.
+          let nativeSecureEvents = 0;
+          const nativeError = await new Promise((resolve, reject) => {
+            const req = https.get("https://127.0.0.1:" + server.address().port + "/native-tls", () => reject(new Error("TLS was downgraded")));
+            req.on("socket", socket => socket.on("secureConnect", () => nativeSecureEvents++));
+            req.on("error", resolve);
+            req.setTimeout(500, () => req.destroy(new Error("Native TLS test timed out")));
+          });
+          assert(["EPROTO", "ECONNRESET"].includes(nativeError.code));
+          assert.equal(nativeSecureEvents, 0);
+          assert.throws(() => https.request("https://not-a-provider.invalid/"), /egress .* is not allowed/);
+          console.log("PASS first connect, reused socket, exact local provider path and deny floor");
+        } catch (error) {
+          console.error(error.name + ": " + error.message);
+          process.exitCode = 1;
+        } finally {
+          https.request = guardedRequest;
+          server.closeAllConnections();
+          server.close();
+        }
+      });
+    `], {
+      encoding: "utf8", timeout: 5_000,
+      env: { ...SEALED, NODE_ENV: "test", PATH: process.env.PATH ?? "", QA_PREFLIGHT_QUIET: "1" },
+    });
+    expect(child.error).toBeUndefined();
+    expect(child.signal).toBeNull();
+    expect(child.status, child.stderr).toBe(0);
+    expect(child.stdout).toContain("PASS first connect, reused socket, exact local provider path and deny floor");
   });
 });

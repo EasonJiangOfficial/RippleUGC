@@ -597,7 +597,20 @@ function installNodeHttpGuard() {
       for (const k of ["protocol", "host", "hostname", "port", "path", "href", "agent"]) delete options[k];
       const rebuilt = [decision.url, options];
       if (callback) rebuilt.push(callback);
-      return originals["http:"].request.apply(http, rebuilt);
+      const req = originals["http:"].request.apply(http, rebuilt);
+      if (url.protocol === "https:") {
+        // SDKs such as stripe-node wait for secureConnect before ending an
+        // HTTPS request. This classified provider target is now plain HTTP
+        // on the approved loopback stub, so relay its first TCP connection.
+        // Reused sockets are already connected: real TLS does not repeat the
+        // handshake event there, and neither should this adapter.
+        req.once("socket", (socket) => {
+          if (socket.connecting) {
+            socket.once("connect", () => socket.emit("secureConnect"));
+          }
+        });
+      }
+      return req;
     };
 
     // node's `get` is `request` + `end()`; keep that contract on the patch.
