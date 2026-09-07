@@ -63,3 +63,25 @@ ALTER TABLE "SwelloAccountMapping" ADD CONSTRAINT "SwelloAccountMapping_creatorM
 -- AddForeignKey
 ALTER TABLE "SwelloAccountMapping" ADD CONSTRAINT "SwelloAccountMapping_connectedAccountId_fkey" FOREIGN KEY ("connectedAccountId") REFERENCES "ConnectedAccount"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
+
+-- Server-only partner identities and request data (docs/SECURITY.md).
+-- No policies: access stays with the application owner/bypassrls role.
+DO $$
+DECLARE
+  has_anon boolean;
+  has_auth boolean;
+  t text;
+BEGIN
+  SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') INTO has_anon;
+  SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') INTO has_auth;
+
+  FOREACH t IN ARRAY ARRAY['SwelloCreatorMapping', 'SwelloAccountMapping'] LOOP
+    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', t);
+    IF has_anon THEN
+      EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM anon', 'public', t);
+    END IF;
+    IF has_auth THEN
+      EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM authenticated', 'public', t);
+    END IF;
+  END LOOP;
+END $$;

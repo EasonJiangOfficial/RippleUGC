@@ -48,3 +48,25 @@ ALTER TABLE "SwelloOperation" ADD CONSTRAINT "SwelloOperation_accountMappingId_f
 ALTER TABLE "SwelloOperation" ADD CONSTRAINT "SwelloOperation_action_check" CHECK ("action" IN ('SCHEDULE', 'PATCH', 'CANCEL'));
 ALTER TABLE "SwelloOperation" ADD CONSTRAINT "SwelloOperation_state_check" CHECK ("state" IN ('INTENT', 'ATTEMPTING', 'UNKNOWN', 'RECEIPT_PENDING', 'RECEIPT_CONFIRMED', 'REFUSED'));
 ALTER TABLE "SwelloOperation" ADD CONSTRAINT "SwelloOperation_revision_check" CHECK ("revision" > 0 AND "remoteAccountId" > 0 AND "version" >= 0);
+
+-- Server-only partner identities and request data (docs/SECURITY.md).
+-- No policies: access stays with the application owner/bypassrls role.
+DO $$
+DECLARE
+  has_anon boolean;
+  has_auth boolean;
+  t text;
+BEGIN
+  SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') INTO has_anon;
+  SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') INTO has_auth;
+
+  FOREACH t IN ARRAY ARRAY['SwelloOperation'] LOOP
+    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', t);
+    IF has_anon THEN
+      EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM anon', 'public', t);
+    END IF;
+    IF has_auth THEN
+      EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM authenticated', 'public', t);
+    END IF;
+  END LOOP;
+END $$;
