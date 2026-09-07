@@ -16,7 +16,28 @@
  *                         the mint loop never mints for the claimed target
  *                         (:639-665 claim, :690-728 mint only over `claimed`).
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+// This DB integration exercises the persistent sheet cursor too. The global
+// unit-test publisher stub has no duplicate(), so it cannot stand in for Redis.
+// Keep the QA preload, use only the lane Redis, and close both owned clients.
+vi.mock("@/lib/redis-pubsub", async () => {
+  const { default: Redis } = await import("ioredis");
+  const url = new URL(process.env.REDIS_URL ?? "redis://invalid");
+  if (!["localhost", "127.0.0.1"].includes(url.hostname) ||
+      url.port !== process.env.QA_REDIS_PORT ||
+      !(process.env.DATABASE_URL ?? "").includes("ripplev2_qa")) {
+    throw new Error("Writeback integration requires the sealed QA lane Redis");
+  }
+  const publisher = new Redis(url.toString(), { lazyConnect: true, maxRetriesPerRequest: 1 });
+  publisher.on("error", () => {});
+  return { getPublisher: () => publisher, publishPostEvent: vi.fn() };
+});
+import { getPublisher } from "@/lib/redis-pubsub";
+import { getCapacityRedis } from "@/lib/capacity/runtime-redis";
+afterAll(async () => {
+  await getCapacityRedis().quit();
+  getPublisher().disconnect();
+});
 import { prisma } from "@/lib/prisma";
 import { appendScheduledPostRow } from "@/lib/sheets/handoff-writer";
 import { getHandoffSheetConfig } from "@/lib/sheets/handoff-config";
