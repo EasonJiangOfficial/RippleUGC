@@ -313,6 +313,8 @@ describe("the third-party host map", () => {
     ["cdn.discordapp.com", "discord"],
     ["api.resend.com", "resend"],
     ["api.stripe.com", "stripe"],
+    ["api.wise.com", "wise"],
+    ["api.sandbox.transferwise.tech", "wise"],
     ["instagram-looter2.p.rapidapi.com", "rapidapi"],
     ["tiktok-api23.p.rapidapi.com", "rapidapi"],
     ["abcdefgh.supabase.co", "supabase"],
@@ -326,7 +328,7 @@ describe("the third-party host map", () => {
   });
 
   it("does NOT claim hosts it has no stub for", () => {
-    for (const h of ["graph.instagram.com", "open.tiktokapis.com", "api.wise.com", "ripple-videos.s3.us-east-1.amazonaws.com"]) {
+    for (const h of ["graph.instagram.com", "open.tiktokapis.com", "api.wise.com.evil.example", "not-api.wise.com", "sandbox.transferwise.tech", "ripple-videos.s3.us-east-1.amazonaws.com"]) {
       expect({ h, service: stubServiceFor(h) }).toEqual({ h, service: null });
     }
   });
