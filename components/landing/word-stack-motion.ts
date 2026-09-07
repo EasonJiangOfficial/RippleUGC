@@ -1032,12 +1032,12 @@ export function floodEdgePhase(advance: number): number {
  * at `x`) and sweeps left. The statement section above settles its own wave
  * to this same shape, so its last frame and this section's first frame are
  * one picture. Below `md` the panels stack and the seam is horizontal at
- * `yMobile` of the stage (the white panel is `40svh` of a `100svh - nav`
+ * `yMobile` of the stage (the white panel is `50svh` of a `100svh - nav`
  * stage). The crest band is `2 × amplitude` wide, centred on the seam.
  */
 export const WORD_STACK_SEAM = {
   x: 0.5,
-  yMobile: 0.426,
+  yMobile: 0.5,
   phase: 0.35,
   /**
    * Half the crest band, as a fraction of the stage: the crest peaks reach
