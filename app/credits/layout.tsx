@@ -16,6 +16,11 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { markCreditsVisited } from "@/lib/creator/credits-visit";
 
+// Reaches Postgres per request (`@/lib/auth` -> session lookup, and the
+// credits-visit write); never prerendered.
+// See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Credits",
   robots: { index: false, follow: false },

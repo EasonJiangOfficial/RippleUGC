@@ -4,6 +4,10 @@ import { authOptions } from "@/lib/auth";
 import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
 import { markFinancesVisited } from "@/lib/creator/finances-visit";
 
+// Reaches Postgres per request (nav lock -> onboarding roadmap); never
+// prerendered. See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Finances",
   robots: { index: false, follow: false },

@@ -47,6 +47,11 @@ import {
  *      re-checks the same thing on every read and check-off, so the page is a
  *      convenience and never the boundary.
  */
+// Reaches Postgres per request (`requireEditor` -> editor session and
+// course access); never prerendered.
+// See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 export default async function EditorRoadmapPage() {
   // `requireEditor` (not the raw session) so an admin "Log in as <editor>"
   // resolves the editor, exactly like every other /editor API.

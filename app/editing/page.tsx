@@ -20,6 +20,11 @@ import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
 import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 
+// `requireEditingAccess` reads the signed-in creator's row from Postgres, so
+// this page is per-request and must never be prerendered into `next build`.
+// See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Editing",
   robots: { index: false, follow: false },

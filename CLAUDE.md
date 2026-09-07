@@ -52,6 +52,44 @@ You can do every job here. What good work looks like is a method, and this is th
   database with LIVE Stripe, PRODUCTION S3 and Redis: never a purchase path, never delete S3
   objects, never write the staff sheet, never print secrets.
 
+## The post-merge canary (`scripts/main-canary.sh`)
+- **The local gate has a hole and this closes it.** Only ONE full suite may run at a time on
+  this box, so under load agents correctly run SCOPED suites — and a scoped run by definition
+  never contains the file a change breaks somewhere else. Nothing ran the full suite on the
+  MERGED head, so a red `main` sat for hours, and every agent that touched main afterwards had
+  to first disprove that the red was theirs. That cost two full agent runs in one night.
+- A launchd timer (`com.rippleugc.main-canary`, every 600s) ticks `scripts/main-canary.sh`.
+  A tick where `origin/main` has not moved costs one `git fetch`. Install or replace it with
+  `scripts/main-canary.sh install`; `scripts/main-canary.sh status` prints the last verdict,
+  which **always names the commit it tested**.
+- It takes `/private/tmp/ripple-fullsuite.lock` **non-blocking**, and only after its `npm ci`,
+  so it can never make a working agent queue behind a background job. Losing that race defers
+  the SHA to the next tick; it is never dropped.
+- **It does not conflate itself with ship-agent.** ship-agent gates a branch BEFORE merge;
+  this watches `main` AFTER.
+- Four verdicts, and only two of them are a red main: `pass`, `teardown` (0 failed tests but a
+  non-zero exit — the #745 unhandled-rejection class; never pages anyone), `flaky` (failed in
+  the full run, but every named file passes when re-run ALONE, i.e. CPU starvation), `fail` /
+  `crash` / `typecheck`.
+- ⚠️ **Tests run at PUSH time, not per turn (2026-09-05).** The per-turn Stop hook
+  (`enforce-tests.sh`) is no longer registered — owner: "just run the tests in the pre-push
+  test gate." `.git/hooks/pre-push` → `~/.claude/bin/pre-push-test-gate` runs `tsc --noEmit`
+  then `test-gate run` and REFUSES a red push (`SKIP_TEST_GATE=1 git push` to override). It
+  skips the run when test-gate already holds a green receipt for the exact tree, and it takes
+  the same `/private/tmp/ripple-fullsuite.lock` mutex (via `scripts/fullsuite.sh`) so it
+  queues behind a running suite instead of manufacturing a false red under load — the
+  2026-08-24 lesson (`Tests 1 failed | 28097 passed` at load 47 for a file that passed alone).
+  The hook lives in the common git dir, so every worktree is covered.
+- ⚠️ **A LaunchAgent cannot read `~/Documents`.** macOS TCC lets it `stat` a path in there
+  but refuses to ENUMERATE the directory, so every git call against the developer checkout
+  dies with `fatal: Unable to read current working directory: Operation not permitted` — an
+  error that names the cwd and not the real cause. That is why the canary clones the repo
+  itself under `/private/tmp` instead of reusing a worktree. Anything else scheduled with
+  launchd on this machine has the same constraint.
+- ⚠️ **Say which tree and which commit.** The main checkout sits on `design/v2-visual-language`
+  with uncommitted changes, so its suite is neither `main`'s nor any agent's. Differing test
+  counts between the Stop hook and an agent's gate are two different trees, not a regression.
+
 ## Merging (agents)
 - Canonical Vercel project: `ripple-ugc`. GitHub Actions is OFF for PRs; do not wait for a `test`
   check. Wait for the `Vercel` check, then squash-merge.

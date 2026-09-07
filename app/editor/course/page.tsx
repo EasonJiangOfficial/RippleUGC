@@ -34,6 +34,11 @@ import {
  * ⚠️ NO NAV ENTRY. The editor sidebar is owned elsewhere; this route works when
  * navigated to directly and still needs a link adding to EDITOR_NAV.
  */
+// Reaches Postgres per request (`requireEditor` -> editor session and
+// course access); never prerendered.
+// See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 export default async function EditorCoursePage() {
   // `requireEditor` (not the raw session) so an admin "Log in as <editor>"
   // resolves the editor, exactly like every other /editor API.

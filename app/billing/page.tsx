@@ -64,6 +64,11 @@ import { readAdminCreditView } from "@/lib/credits/adjust";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import { BillingView } from "./BillingView";
 
+// Reads the creator's plan and Stripe state from Postgres per request
+// (`@/lib/prisma` directly); never prerendered.
+// See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Billing",
   description: "Your plan, what it costs, and how to change it.",

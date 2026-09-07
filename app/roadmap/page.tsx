@@ -8,6 +8,11 @@ import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
 import { creatorBounceNotice } from "@/lib/creator/onboarding-roadmap-shared";
 
 
+// Reaches Postgres per request (`@/lib/auth` session, then the creator
+// onboarding roadmap); never prerendered.
+// See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Onboarding",
   description: "Everything to set up on Ripple, in order.",

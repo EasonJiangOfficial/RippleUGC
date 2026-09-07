@@ -76,13 +76,35 @@ vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
 }));
 
 /** The shape GET /api/user/plan returns, as far as the sidebar reads it. */
-function planPayload(plan: string) {
+function planPayload(plan: string, trialUser = false) {
   return {
     plan,
-    trial: { isTrialing: false, trialExpired: false, trialEndsAt: null },
-    trialUser: false,
+    trial: { isTrialing: trialUser, trialExpired: false, trialEndsAt: null },
+    trialUser,
     planExpiresAt: null,
   };
+}
+
+/**
+ * A creator on an ACTIVE trial. `effectivePlan` resolves an active trial to
+ * MAX, so `/api/user/plan` reports plan MAX — which is precisely why the
+ * account menu cannot decide "can they manage a subscription?" from the plan
+ * alone.
+ */
+function renderTrialUser() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve(
+            String(url).includes("/api/user/plan") ? planPayload("MAX", true) : {},
+          ),
+      }),
+    ),
+  );
+  render(<SidebarContent />);
 }
 
 function renderWithPlan(plan: string) {
@@ -130,6 +152,26 @@ describe("the account menu never sells a paying creator a plan they are on or ab
     renderWithPlan("ADMIN");
     fireEvent.click(await screen.findByRole("button", { name: "User menu" }));
     expect(screen.queryByText(/subscribe to pro/i)).toBeNull();
+  });
+
+  /**
+   * ⚠️ THE REGRESSION `SUBSCRIBED_PLANS` ALMOST CAUSED. A trial creator reads
+   * as plan MAX (effectivePlan resolves an active trial to MAX), so widening
+   * the menu test from `PRO || ADMIN` to a list CONTAINING MAX sweeps them in
+   * and offers them the billing portal. They have no Stripe customer by
+   * definition — `trialUser` means trialing AND no subscription — so
+   * POST /api/stripe/portal answers 404 "No billing account found". The menu
+   * must keep agreeing with the sidebar's "Stay Max" instead.
+   */
+  it("a TRIAL creator is not offered a billing portal they have no account for", async () => {
+    renderTrialUser();
+    fireEvent.click(await screen.findByRole("button", { name: "User menu" }));
+    expect(screen.queryByRole("button", { name: /manage subscription/i })).toBeNull();
+    // TWO "Stay Max" — the sidebar trial block and the account menu — and that
+    // is the point: one coherent message, not two CTAs contradicting.
+    const stayMax = await screen.findAllByText(/stay max/i);
+    expect(stayMax.length).toBeGreaterThanOrEqual(2);
+    expect(stayMax.every((el) => el.closest("a")?.getAttribute("href") === "/pricing")).toBe(true);
   });
 
   it("the guard is not vacuous: a FREE creator IS still offered a plan", async () => {

@@ -28,6 +28,10 @@ import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
 import { isMemberBlockHidden } from "@/lib/org/member-blocks";
+
+// Per-viewer org page backed by Postgres; never prerendered. See
+// __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
 import {
   isStudentNavTab,
   visibleStudentNavTabs,

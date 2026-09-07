@@ -1776,6 +1776,12 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           non-paying account to LITE, so a FREE-only gate renders this for
           almost nobody the day V2 ships.
 
+          AND it showed a PRO creator NOTHING — no upgrade control anywhere in
+          the app chrome, even though PRO -> MAX is a real, purchasable upgrade
+          (app/api/stripe/checkout/route.ts: "PRO can still upgrade to MAX").
+          Owner, 2026-09-05: "make sure a peroson on pro has an upgrade button
+          to upgrade to max"; reported again by a live user 2026-09-07.
+
           VISIBILITY IS {@link UPGRADEABLE_PLANS} — FREE, LITE, PRO. MAX and
           ADMIN are deliberately absent: a permanent dead "Upgrade" link on a
           top-tier account is worse than no link. `planLoaded` is required
@@ -2015,7 +2021,19 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   )}
                 </Link>
               )}
-              {isBrand ? null : SUBSCRIBED_PLANS.includes(userPlan) && !isExpiring ? (
+              {/* ⚠️ `!isTrialUser` IS LOAD-BEARING, AND IT IS NEW HERE. The old
+                  inline test was `userPlan === "PRO" || userPlan === "ADMIN"`,
+                  and a trial creator's `effectivePlan` resolves to MAX — so
+                  they never matched it and correctly fell through to "Stay
+                  Max". Widening the test to {@link SUBSCRIBED_PLANS} (which
+                  contains MAX) would have swept them in and offered them
+                  "Manage Subscription", a button that CANNOT work for them:
+                  `trialUser` is defined as trialing AND no Stripe subscription,
+                  so POST /api/stripe/portal answers 404 "No billing account
+                  found" and the click ends in an alert. `trialUser` is exactly
+                  the "has nothing to manage" signal, which is why it is the
+                  right guard rather than a plan test. */}
+              {isBrand ? null : SUBSCRIBED_PLANS.includes(userPlan) && !isTrialUser && !isExpiring ? (
                 <button
                   onClick={async () => {
                     setMenuOpen(false);

@@ -68,6 +68,11 @@ import {
 } from "@/lib/discord/community-config";
 import { userHoldsEditorSeat } from "@/lib/editor/auth";
 
+// Reads the signed-in creator's support context from Postgres per request
+// (`@/lib/prisma` directly); never prerendered.
+// See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Support",
   description: "Answers to the common questions, and a way into your private Discord channel.",

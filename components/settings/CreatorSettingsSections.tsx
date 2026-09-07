@@ -914,11 +914,23 @@ export function CreatorSettingsSections() {
                     // both is the only honest sentence — "full access" would
                     // over-promise boosted campaigns and editing it cannot buy.
                     "Lite: every feature except boosted campaigns. Upgrade for credits to run editing and premium posting."
-                  : softwareFeaturesAvailable
-                    ? "You have full access to all features."
-                    : planIsTrial
-                      ? "Free trial: auto-posting, auto-warmup and auto-editing. Choose a plan to unlock the paid features."
-                      : "Choose a plan to unlock every feature."}
+                  : shownPlan === "PRO" && softwareFeaturesAvailable
+                    ? // ⚠️ PRO IS SPLIT OUT FROM MAX ON PURPOSE. PRO used to
+                      // share MAX's "You have full access to all features.",
+                      // which is false — the Inspiration research agent is
+                      // `lite: false, pro: false, max: true`
+                      // (lib/plan/upgrade-offer.ts:133), and Max carries higher
+                      // limits besides. It also contradicted the sidebar, which
+                      // now offers a PRO creator an upgrade in the same
+                      // viewport: the app telling them they have everything
+                      // next to a button selling more. Reported by a live user
+                      // 2026-09-07.
+                      "Ripple Max adds the Inspiration research agent, AI video feedback and higher limits."
+                    : softwareFeaturesAvailable
+                      ? "You have full access to all features."
+                      : planIsTrial
+                        ? "Free trial: auto-posting, auto-warmup and auto-editing. Choose a plan to unlock the paid features."
+                        : "Choose a plan to unlock every feature."}
             </span>
           </div>
           {/* ⛳ GATED ON A REAL STRIPE CUSTOMER, not on the plan.
