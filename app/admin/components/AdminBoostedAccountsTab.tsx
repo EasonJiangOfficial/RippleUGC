@@ -174,6 +174,7 @@ export default function AdminBoostedAccountsTab() {
   // to each platform"*): every platform is on screen at once with its OWN
   // handle input. There is no "pick a platform" step any more — the admin
   // fills in whichever handles the partner actually runs and submits once.
+  const [facebookResourceKind, setFacebookResourceKind] = useState<"PAGE" | "PROFILE">("PAGE");
   const [partnerHandles, setPartnerHandles] = useState<Record<string, string>>({});
   /** Per-platform outcome of the last submit. One entry per row, never blended. */
   const [partnerRowMsg, setPartnerRowMsg] = useState<
@@ -290,6 +291,7 @@ export default function AdminBoostedAccountsTab() {
       const result = await postAttach(selectedCampaignId, {
         platform: row.platform,
         handle: row.raw,
+        ...(row.platform === "FACEBOOK" ? { facebookResourceKind } : {}),
         note,
       });
       rowMsgs[row.platform] = { text: result.text, ok: result.ok };
@@ -316,6 +318,7 @@ export default function AdminBoostedAccountsTab() {
     attaching,
     canSubmitPartner,
     filledPartnerRows,
+    facebookResourceKind,
     attachNote,
     loadDetail,
     postAttach,
@@ -653,6 +656,16 @@ export default function AdminBoostedAccountsTab() {
                               className={inputCls("disabled:opacity-40")}
                             />
                           </div>
+                          {row.platform === "FACEBOOK" && (
+                            <div className="basis-full ps-[6.5rem]">
+                              <label htmlFor="facebook-resource-kind" className="mb-1 block text-xs text-themed-muted">Facebook account type</label>
+                              <select id="facebook-resource-kind" value={facebookResourceKind} onChange={e => setFacebookResourceKind(e.target.value as "PAGE" | "PROFILE")} disabled={!canAttach || attaching} className={inputCls("w-full disabled:opacity-40")}>
+                                <option value="PAGE">Page</option>
+                                <option value="PROFILE">Public profile</option>
+                              </select>
+                              <p className="mt-1 text-xs text-themed-muted">Only public posts can be tracked. Private or restricted profiles may have no available posts.</p>
+                            </div>
+                          )}
                           {(msg || row.raw !== "") && (
                             <p
                               role="status"

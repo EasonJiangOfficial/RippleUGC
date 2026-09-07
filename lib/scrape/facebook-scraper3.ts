@@ -41,7 +41,7 @@ function publicUrl(value: unknown): string | null {
     return url.protocol === "https:" && /^(www\.|m\.)?facebook\.com$/.test(url.hostname) && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }
-export function parseFacebookPostPage(value: unknown, pageId: string): FacebookPostPage {
+export function parseFacebookPostPage(value: unknown, pageId: string, requireAuthor = false): FacebookPostPage {
   const body = record(value);
   if (!Array.isArray(body.results) || !("cursor" in body) || !(body.cursor === null || typeof body.cursor === "string")) throw new FacebookScraperError("payload");
   const posts = new Map<string, FacebookPublicPost>();
@@ -52,6 +52,7 @@ export function parseFacebookPostPage(value: unknown, pageId: string): FacebookP
     if (typeof row.post_id !== "string" || !row.post_id || !url || !Number.isFinite(timestamp) || timestamp <= 0 || !Number.isFinite(new Date(timestamp).getTime())) throw new FacebookScraperError("payload");
     // A successful page from the wrong account must never attribute its posts.
     const author = row.author == null ? null : record(row.author);
+    if (requireAuthor && author?.id == null) throw new FacebookScraperError("payload");
     if (author?.id != null && String(author.id) !== pageId) throw new FacebookScraperError("payload");
     const id = extractPostIdFromPermalink(url, "FACEBOOK") ?? row.post_id;
     const post: FacebookPublicPost = {
@@ -78,7 +79,10 @@ async function boundedRedis<T>(work: Promise<T>): Promise<T> {
   try { return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new FacebookScraperError("transient")), 2000); })]); }
   finally { if (timer) clearTimeout(timer); }
 }
-export function createFacebookScraper(options: { apiKey?: string; fetch?: typeof fetch; now?: () => Date } = {}) {
+export type FacebookScraperOptions = { apiKey?: string; fetch?: typeof fetch; now?: () => Date };
+export function createFacebookResourceScraper(kind: "PAGE" | "PROFILE", options: FacebookScraperOptions = {}) {
+  const resource = kind === "PROFILE" ? "profile" : "page";
+  const idField = `${resource}_id`;
   const now = options.now ?? (() => new Date());
   const request = async (path: string, params: Record<string, string>): Promise<unknown> => {
     const key = options.apiKey ?? process.env.RAPIDAPI_KEY;
@@ -115,20 +119,26 @@ export function createFacebookScraper(options: { apiKey?: string; fetch?: typeof
     }
   };
   return {
-    async resolvePage(handle: string): Promise<string> {
+    async resolveAccount(handle: string): Promise<string> {
       // Handles come from adminAttachPartnerHandle; construct a fixed-host URL.
       if (!/^[A-Za-z0-9._-]+$/.test(handle)) throw new FacebookScraperError("payload");
-      const body = record(await request("/page/page_id", { url: `https://facebook.com/${handle}` }));
-      if (typeof body.page_id !== "string" || !/^\d+$/.test(body.page_id)) throw new FacebookScraperError("payload");
-      return body.page_id;
+      const body = record(await request(`/${resource}/${idField}`, { url: `https://facebook.com/${handle}` }));
+      if (typeof body[idField] !== "string" || !/^\d+$/.test(body[idField] as string)) throw new FacebookScraperError("payload");
+      return body[idField] as string;
     },
     async posts(pageId: string, cursor: string | null, startDate?: string): Promise<FacebookPostPage> {
-      const params: Record<string, string> = { page_id: pageId };
+      const params: Record<string, string> = { [idField]: pageId };
       if (cursor) params.cursor = cursor;
       if (startDate) params.start_date = startDate;
-      const page = parseFacebookPostPage(await request("/page/posts", params), pageId);
+      const page = parseFacebookPostPage(await request(`/${resource}/posts`, params), pageId, kind === "PROFILE");
       if (cursor && page.cursor === cursor) throw new FacebookScraperError("payload");
       return page;
     },
   };
+}
+
+/** Existing Page callers retain their contract and publishing remains elsewhere. */
+export function createFacebookScraper(options: FacebookScraperOptions = {}) {
+  const client = createFacebookResourceScraper("PAGE", options);
+  return { resolvePage: client.resolveAccount, posts: client.posts };
 }
