@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({ user: { findMany: vi.fn() }, brandMembership: { count: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
-import { loadEditingEligibleDiscordIds } from "../editing-entitlement";
+import { loadEditingEligibleDiscordIds, loadConfirmedLiteDiscordIds } from "../editing-entitlement";
 
 const now = new Date("2026-09-07T05:00:00Z");
 const user = (plan: string, extra = {}) => ({
@@ -55,5 +55,18 @@ describe("client editing room eligibility", () => {
     expect((await loadEditingEligibleDiscordIds(["discord-1"], now)).size).toBe(0);
     db.user.findMany.mockRejectedValue(new Error("unavailable"));
     expect((await loadEditingEligibleDiscordIds(["discord-1"], now)).size).toBe(0);
+  });
+});
+
+
+describe("editing room removal candidates", () => {
+  it("excludes unlinked members while retaining linked legacy candidates", async () => {
+    db.user.findMany.mockResolvedValue([user("LITE"), user("PRO", { discordUserId: "paid" })]);
+    expect(await loadConfirmedLiteDiscordIds(["discord-1", "unlinked", "paid"]))
+      .toEqual(new Set(["discord-1"]));
+  });
+  it("does not select unlinked members when no accounts match", async () => {
+    db.user.findMany.mockResolvedValue([]);
+    expect(await loadConfirmedLiteDiscordIds(["unlinked"])).toEqual(new Set());
   });
 });

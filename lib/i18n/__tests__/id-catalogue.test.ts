@@ -68,7 +68,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // in lib/editor/application.ts), the "rejected" state the fork had and the
   // card did not, and the three server-refusal sentences the page now maps by
   // `state` instead of by the route's English text.
-  workspace: 345,
+  // 345 -> 351 (2026-09-07): six assigned-editor contact strings,
+  // translated in every supported locale. No new pending gap.
+  workspace: 351,
   // 117 -> 119 (2026-08-28): "brief.round" and "brief.revisionNote", the two
   // keys that let an editor see a job came BACK and why.
   marketplace: 119,

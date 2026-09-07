@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { Copy, Check } from "lucide-react";
 import type { AssignedEditorContact as Contact } from "@/lib/editor/editor-contact-types";
 
@@ -9,6 +10,7 @@ export function AssignedEditorContact({
 }: {
   contact: Contact | null | undefined;
 }) {
+  const t = useEditorT("workspace");
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     setCopied(false);
@@ -20,7 +22,7 @@ export function AssignedEditorContact({
         className="text-xs text-themed-muted"
         data-testid="assigned-editor-waiting"
       >
-        Waiting for an editor
+        {t("editorContact.waiting")}
       </p>
     );
   return (
@@ -28,19 +30,19 @@ export function AssignedEditorContact({
       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-themed-muted"
       data-testid="assigned-editor-contact"
     >
-      <span>Editor{contact.name ? ` · ${contact.name}` : ""}</span>
+      <span>{t("editorContact.editor")}{contact.name ? ` · ${contact.name}` : ""}</span>
       {contact.discordUsername ? (
         <span className="break-all font-medium text-themed">
           @{contact.discordUsername}
         </span>
       ) : (
-        <span>Discord username unavailable</span>
+        <span>{t("editorContact.unavailable")}</span>
       )}
       {contact.discordMention && contact.discordUsername ? (
         <button
           type="button"
           className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-themed-muted hover:text-themed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-          aria-label="Copy editor Discord mention"
+          aria-label={t("editorContact.copyLabel")}
           onClick={async (event) => {
             event.stopPropagation();
             try {
@@ -56,7 +58,7 @@ export function AssignedEditorContact({
           ) : (
             <Copy className="h-3 w-3" />
           )}
-          <span>{copied ? "Copied" : "Copy mention"}</span>
+          <span>{copied ? t("editorContact.copied") : t("editorContact.copy")}</span>
         </button>
       ) : null}
     </div>

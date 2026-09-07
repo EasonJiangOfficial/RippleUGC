@@ -100,7 +100,7 @@ function dismissedEditingRow(withLiveRequest: boolean) {
     reviewPublicId: null,
     reviewLinkExpiresAt: null,
     reviewLinkRevokedAt: null,
-    plannedEditRequests: withLiveRequest ? [{ id: "er-1" }] : [],
+    plannedEditRequests: withLiveRequest ? [{ id: "er-1", status: "AVAILABLE" }] : [],
   };
 }
 
@@ -150,13 +150,12 @@ describe("GET /api/posts vs an abandoned Plan flow that already paid an editor",
     });
   });
 
-  it("asks Postgres for the row's LIVE edit requests only", async () => {
+  it("asks Postgres for request history so cancelled pool jobs do not become named jobs", async () => {
     await callGet([]);
 
     const include = mocks.prisma.scheduledPost.findMany.mock.calls[0]![0]!.include;
     expect(include.plannedEditRequests).toMatchObject({
-      where: { status: { in: ["AVAILABLE", "CLAIMED"] } },
-      take: 1,
+      select: { id: true, status: true },
     });
   });
 

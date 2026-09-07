@@ -43,8 +43,8 @@ export async function loadEditingEligibleDiscordIds(
   }
 }
 
-/** Historical export name kept for callers. Candidates now include all legacy
- * and unlinked creators; deletion independently proves identity and entitlement. */
+/** Historical export name kept for callers. Only linked legacy creators are
+ * candidates; deletion independently locks and checks their current entitlement. */
 export async function loadConfirmedLiteDiscordIds(discordUserIds: readonly string[]): Promise<ReadonlySet<string>> {
   if (!discordUserIds.length) return new Set();
   try {
@@ -54,7 +54,7 @@ export async function loadConfirmedLiteDiscordIds(discordUserIds: readonly strin
     });
     return new Set(discordUserIds.filter(id => {
       const u = users.find(user => user.discordUserId === id);
-      return !u || (u.plan !== "ADMIN" && !u.isCoachingAccount && isCreatorCapable(u) && !isCreatorEditingEntitled(u));
+      return Boolean(u && u.plan !== "ADMIN" && !u.isCoachingAccount && isCreatorCapable(u) && !isCreatorEditingEntitled(u));
     }));
   } catch { return new Set(); }
 }
@@ -82,11 +82,13 @@ async function confirmedCreatorMember(config: DiscordProvisioningConfig, discord
 
 /** Delete only positively identified creator rooms without new paid/trial access.
  * Historical export name is retained for the existing provisioning contract.
- * The User lock serializes
- * the entitlement check with upgrades; the provision lock serializes retries.
+ * The User lock serializes the entitlement check with upgrades and unlinking;
+ * the provision lock serializes retries. Unlinked members are preserved because
+ * a missing User row cannot lock out an OAuth link during the Discord DELETE.
  * A failed Discord request leaves the ID for retry. A delete followed by a DB
- * failure is recovered via Discord 404 on the next attempt. An unlinked member must still pass live creator-role, category, channel-name
- * and owner-overwrite checks; missing or failed Discord identity means keep.
+ * failure is recovered via Discord 404 on the next attempt. Linked members must
+ * also pass live creator-role, category, channel-name and owner-overwrite checks;
+ * missing or failed Discord identity means keep.
  */
 export async function removeConfirmedLiteEditingChannel(
   config: DiscordProvisioningConfig,
@@ -97,12 +99,13 @@ export async function removeConfirmedLiteEditingChannel(
 ): Promise<DiscordResult<boolean>> {
   try {
     return await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "discordUserId" = ${discordUserId} FOR UPDATE`;
+      const lockedUsers = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "discordUserId" = ${discordUserId} FOR UPDATE`;
+      if (lockedUsers.length === 0) return { ok: true, value: false };
       const user = await tx.user.findFirst({
         where: { discordUserId },
         select: { id: true, role: true, isCreatorEnabled: true, creatorTrialOfferAt: true, ...CREDIT_EFFECTIVE_PLAN_SELECT, planExpiresAt: true, isCoachingAccount: true, stripePriceId: true },
       });
-      if (user && (!isCreatorCapable(user) || user.plan === "ADMIN" || user.isCoachingAccount || isCreatorEditingEntitled(user))) return { ok: true, value: false };
+      if (!user || !lockedUsers.some(row => row.id === user.id) || !isCreatorCapable(user) || user.plan === "ADMIN" || user.isCoachingAccount || isCreatorEditingEntitled(user)) return { ok: true, value: false };
       if (user) {
         await tx.$queryRaw`SELECT "id" FROM "BrandTeamMember" WHERE "userId" = ${user.id} FOR UPDATE`;
         const staff = await tx.brandTeamMember.findFirst({ where: { userId: user.id, role: { in: [...EDITOR_STAFF_ROLES] } }, select: { id: true } });
@@ -120,10 +123,10 @@ export async function removeConfirmedLiteEditingChannel(
       if (channel.ok) {
         const room = channel.value;
         if (!ownedCreatorRoom(config, room, discordUserId, channelId)) return { ok: true, value: false };
-        // The account may have linked while Discord identity was read. Recheck
-        // immediately before deletion; existing User rows remain locked above.
+        // Keep a final defensive read before deletion. The linked User row
+        // remains locked, so upgrades and unlinking cannot commit mid-DELETE.
         const latest = await tx.user.findFirst({ where: { discordUserId }, select: { role: true, isCreatorEnabled: true, isCoachingAccount: true, stripePriceId: true, planExpiresAt: true, ...CREDIT_EFFECTIVE_PLAN_SELECT } });
-        if (latest && (!isCreatorCapable(latest) || latest.plan === "ADMIN" || latest.isCoachingAccount || isCreatorEditingEntitled(latest))) return { ok: true, value: false };
+        if (!latest || !isCreatorCapable(latest) || latest.plan === "ADMIN" || latest.isCoachingAccount || isCreatorEditingEntitled(latest)) return { ok: true, value: false };
         if (options.dryRun) return { ok: true, value: true };
         const removed = await deleteChannel(config.botToken, channelId);
         if (!removed.ok) return removed;

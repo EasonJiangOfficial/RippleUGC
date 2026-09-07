@@ -15,6 +15,13 @@
 import type { Namespace } from "../catalogue";
 
 export const workspace = {
+  "editorContact.waiting": "Naghihintay ng editor",
+  "editorContact.editor": "Editor",
+  "editorContact.unavailable": "Hindi available ang Discord username",
+  "editorContact.copyLabel": "Kopyahin ang Discord mention ng editor",
+  "editorContact.copied": "Nakopya",
+  "editorContact.copy": "Kopyahin ang mention",
+
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "Buod",
   "shell.nav.jobs": "Mga job",

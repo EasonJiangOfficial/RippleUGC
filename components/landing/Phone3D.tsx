@@ -1014,7 +1014,9 @@ async function pickScreen(): Promise<{ texture?: THREE.Texture; video?: HTMLVide
     // ⚠️ THE PICK COMES BEFORE THE PROBE. It used to `HEAD` the mp4 whatever
     // the browser could play, so a VP9-only browser touched a 5.5 MB file it
     // would never decode; now the probe and the load name the same URL.
-    const src = video.canPlayType("video/mp4") ? SCREEN_SRC : SCREEN_WEBM;
+    // Probe the actual H.264 High 4.0 recording, not just its container:
+    // Chromium can report MP4 "maybe" while lacking an H.264 decoder.
+    const src = video.canPlayType('video/mp4; codecs="avc1.640028"') ? SCREEN_SRC : SCREEN_WEBM;
     const head = await fetch(src, { method: "HEAD" });
     if (head.ok && /video/.test(head.headers.get("content-type") ?? "")) {
       video.muted = true;

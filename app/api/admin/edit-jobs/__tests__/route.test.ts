@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * GET /api/admin/edit-jobs — the read-only editing-lane list.
  *
@@ -86,7 +87,7 @@ describe("GET /api/admin/edit-jobs", () => {
 
     const where = (postFindManyMock.mock.calls[0][0] as { where: { OR: unknown[] } }).where;
     expect(where.OR).toEqual([
-      { creativePhase: "EDITING" },
+      OUT_AT_EDITOR_WHERE,
       { editorState: { not: "NOT_STARTED" } },
     ]);
   });
@@ -95,9 +96,9 @@ describe("GET /api/admin/edit-jobs", () => {
     await GET(makeReq("?status=UNCLAIMED"));
 
     const where = postFindManyMock.mock.calls[0][0] as {
-      where: { creativePhase?: string; editorState?: unknown; OR?: unknown };
+      where: { creativePhase?: string; editorState?: unknown; OR?: unknown; AND?: unknown };
     };
-    expect(where.where.creativePhase).toBe("EDITING");
+    expect(where.where.OR).toEqual(OUT_AT_EDITOR_WHERE.OR);
     expect(where.where.editorState).toBe("NOT_STARTED");
     // The lane still bounds the query — the filter narrows it, never replaces it.
     expect(where.where.OR).toBeDefined();

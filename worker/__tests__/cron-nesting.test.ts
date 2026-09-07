@@ -199,6 +199,8 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // serve without the partner analytics API. It scans a channel to MATCH,
     // never to CLAIM: a view count only lands on a post Ripple actually handed
     // off. Owner: *"also use the YouTube API for boosted posts"*.
-    expect(sites.length).toBe(52);
+    // 52 -> 53: boosted Facebook reconciliation, every15minutes under enrich.
+    // Bounded history passes resume; completed scans refresh every6hours.
+    expect(sites.length).toBe(53);
   });
 });

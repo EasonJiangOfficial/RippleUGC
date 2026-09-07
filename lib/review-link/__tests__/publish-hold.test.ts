@@ -30,8 +30,16 @@ const queueAdd = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
 
 vi.mock("@/lib/prisma", () => {
   const matchWhere = (row: any, where: any) =>
-    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+    Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "plannedEditRequests") {
+        const relation = v as { none: { status: { in: string[] } } };
+        if (!relation.none?.status?.in) throw new Error("Unmodelled request filter");
+        return !row.plannedEditRequests.some((request: { status: string }) => relation.none.status.in.includes(request.status));
+      }
+      return row[k] === v;
+    });
   const prisma = {
+    user: { findUnique: vi.fn(async () => ({ plan: "MAX", stripeSubscriptionId: "sub_test", trialEndsAt: null })) },
     scheduledPost: {
       findUnique: vi.fn(async ({ where }: any) => {
         const p = store.posts.get(where.id);
@@ -93,6 +101,9 @@ function seedHeldPost(id: string, scheduledInMs: number) {
     scheduledAt: new Date(Date.now() + scheduledInMs),
     campaignId: "camp-1",
     publishJobId: null,
+    premiumRail: false,
+    videoId: "final-cut", editedVideoId: null, creativePhase: "FEEDBACK",
+    editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: [],
     rejectionReason: null,
     reviewFeedback: null,
     description: "caption",

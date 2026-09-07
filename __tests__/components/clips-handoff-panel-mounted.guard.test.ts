@@ -1,3 +1,4 @@
+import { isOutAtEditor, hasUnacceptedEdit } from "@/lib/posts/editor-hold";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect } from "vitest";
@@ -124,12 +125,10 @@ describe("the delivered cut fills the final-video slot without releasing the hol
     );
   });
 
-  it("the hold predicate itself is untouched", () => {
-    const t = src("lib/posts/editor-hold.ts");
-    expect(t).toContain(
-      "return Boolean(row.editedVideoId) && row.videoId !== row.editedVideoId;",
-    );
-    expect(t).toContain('return row.creativePhase === EDITOR_HOLD_PHASE;');
+  it("acceptance still compares video pointers while active jobs remain held", () => {
+    expect(isOutAtEditor({ creativePhase: "FILMING", editClaimDueAt: new Date(0) })).toBe(true);
+    expect(hasUnacceptedEdit({ videoId: "raw", editedVideoId: "cut" })).toBe(true);
+    expect(hasUnacceptedEdit({ videoId: "cut", editedVideoId: "cut" })).toBe(false);
   });
 
   it("accepting surfaces the review link instead of leaving it to be hunted", () => {

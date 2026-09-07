@@ -22,6 +22,13 @@
 import type { Namespace } from "../catalogue";
 
 export const workspace = {
+  "editorContact.waiting": "Menunggu editor",
+  "editorContact.editor": "Editor",
+  "editorContact.unavailable": "Nama pengguna Discord tidak tersedia",
+  "editorContact.copyLabel": "Salin sebutan Discord editor",
+  "editorContact.copied": "Disalin",
+  "editorContact.copy": "Salin sebutan",
+
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "Dasbor",
   "shell.nav.jobs": "Pekerjaan",

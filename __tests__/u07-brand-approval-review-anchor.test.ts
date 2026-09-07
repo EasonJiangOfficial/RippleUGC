@@ -48,8 +48,14 @@ const store = vi.hoisted(() => ({
 const queueAdd = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
 
 vi.mock("@/lib/prisma", () => {
-  const matchWhere = (row: any, where: any) =>
-    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+  const matchWhere = (row: any, where: any): boolean =>
+    Object.entries(where ?? {}).every(([k, v]: [string, any]) => {
+      if (k === "plannedEditRequests") {
+        if (!v.none?.status?.in) throw new Error("Unmodelled edit request predicate");
+        return !(row.plannedEditRequests ?? []).some((r: any) => v.none.status.in.includes(r.status));
+      }
+      return row[k] === v;
+    });
   const prisma = {
     scheduledPost: {
       findUnique: vi.fn(async ({ where }: any) => {
@@ -151,6 +157,8 @@ function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
     videoId: APPROVED_CUT,
     premiumRail: false,
     publishJobId: null,
+    creativePhase: "FEEDBACK", editedVideoId: null,
+    editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: [],
     rejectionReason: null,
     reviewDecidedVideoId: null,
     description: "caption",

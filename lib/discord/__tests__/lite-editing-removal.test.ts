@@ -15,6 +15,7 @@ beforeEach(() => {
   f.member.mockResolvedValue({ok:true,value:{user:{id:"d1"},roles:["444444444444444444"]}});
   f.roles.mockResolvedValue({ok:true,value:[]});
   f.tx.mockImplementation((callback) => callback({ $queryRaw: f.lock, brandTeamMember: { findFirst: f.staff }, user: { findFirst: f.user }, discordMemberProvision: { findUnique: f.row, updateMany: f.clear } }));
+  f.lock.mockResolvedValue([{id:"u1"}]);
   f.staff.mockResolvedValue(null);
   f.user.mockResolvedValue({...user}); f.row.mockResolvedValue({...row});
   f.fetch.mockResolvedValue({ok:true,value:{...room}}); f.remove.mockResolvedValue({ok:true,value:true}); f.clear.mockResolvedValue({count:1});
@@ -39,9 +40,17 @@ describe("Lite client editing channel removal", () => {
   it.each(["ADMIN"])("preserves %s after a stale candidate read", async (plan) => {
     f.user.mockResolvedValue({...user,plan}); expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
   });
-  it("deletes positively identified unlinked creators and unchosen legacy Lite", async () => {
-    f.user.mockResolvedValue(null); expect(await run()).toEqual({ok:true,value:true});
-    f.user.mockResolvedValue({...user,trialDecisionMade:false}); expect(await run()).toEqual({ok:true,value:true});
+  it("preserves an unlinked member before any Discord reads or deletion", async () => {
+    // No User row means FOR UPDATE cannot serialize a concurrent OAuth link.
+    // A stale sweep candidate must not reach the asynchronous DELETE window.
+    f.user.mockResolvedValue(null);
+    expect(await run()).toEqual({ok:true,value:false});
+    expect(f.member).not.toHaveBeenCalled(); expect(f.fetch).not.toHaveBeenCalled();
+    expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();
+  });
+  it("still removes a linked unchosen legacy Lite creator", async () => {
+    f.user.mockResolvedValue({...user,trialDecisionMade:false});
+    expect(await run()).toEqual({ok:true,value:true});
   });
   it.each([{guild_id:"other"},{parent_id:config.creatorSupportCategoryId},{parent_id:"editor-admin"},{type:4},{permission_overwrites:[]}])("refuses wrong guild, support/admin/category or owner mismatch %j", async (patch) => {
     f.fetch.mockResolvedValue({ok:true,value:{...room,...patch}}); expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();
@@ -96,4 +105,12 @@ it("dry run validates but never deletes or clears", async () => {
 it("rechecks a new accepted trial after Discord reads before deletion", async () => {
   f.user.mockResolvedValueOnce(user).mockResolvedValue({...user,creatorTrialAcceptedAt:new Date()});
   expect(await run()).toEqual({ok:true,value:false});expect(f.remove).not.toHaveBeenCalled();
+});
+
+it("skips a missing lock row even if an OAuth link appears before the user read", async () => {
+  f.lock.mockResolvedValue([]);
+  f.user.mockResolvedValue({...user});
+  expect(await run()).toEqual({ok:true,value:false});
+  expect(f.user).not.toHaveBeenCalled();
+  expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();
 });
