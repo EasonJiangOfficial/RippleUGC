@@ -85,8 +85,9 @@ describe("the water fills the phone, not the viewport", () => {
     // water IS the picture — the navy read as pale grey-lavender.
     expect(phone).toContain("SCREEN_ROUGHNESS = { dry: 0.3, wet: 0.98 }");
     expect(phone).toContain("roughness: SCREEN_ROUGHNESS.dry");
+    expect(phone).toContain("mat.specularIntensity = compact ? 0 : 1;");
     // Ramped by the water's own cover: a pure map of scroll, reversible.
-    expect(phone).toMatch(/const wet = inInterlude \? interludeWater\(p\.interludeQ \?\? 0\) : 0;/);
+    expect(phone).toMatch(/const wet = compact \? 1 : inInterlude \? interludeWater\(p\.interludeQ \?\? 0\) : 0;/);
   });
 
   it("rises with the flood's own crest — imported, not copied — turned to run horizontally", () => {

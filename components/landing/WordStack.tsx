@@ -272,7 +272,7 @@ const WORD_ON_BLUE = PAPER;
 // screen" — at the old 11rem cap the four lines filled the whole panel and no
 // longer read as a bottom-left block. 22cqw keeps "warmup" inside the box at
 // every width (bound is 26.9cqw), and 8.5rem is the ceiling on wide screens.
-const WORD_TYPE_CLASS = "text-[clamp(2.4rem,22cqw,8.5rem)]";
+const WORD_TYPE_CLASS = "text-[clamp(2.4rem,min(22cqw,10svh),8.5rem)] md:text-[clamp(2.4rem,22cqw,8.5rem)]";
 /**
  * Owner: line spacing around 0.9. This is the LINE SPACING, not the box the
  * word is clipped to — `StackedWord` explains why those are two numbers now.
@@ -333,7 +333,7 @@ export function WordStack() {
         width,
         height,
         seamX: stacked ? width : width / 2,
-        seamY: stacked ? height * 0.4 : height,
+        seamY: stacked ? height * WORD_STACK_SEAM.yMobile : height,
         stacked,
         dpr: window.devicePixelRatio || 1,
       });
@@ -501,7 +501,7 @@ export function WordStack() {
           style={{ height: "calc(100svh - var(--nav-height))" }}
         >
           <div
-            className="relative h-[40vh] supports-[height:1svh]:h-[40svh] w-full shrink-0 md:h-full md:supports-[height:1svh]:h-full md:w-1/2"
+            className="relative h-[50vh] supports-[height:1svh]:h-[50svh] w-full shrink-0 md:h-full md:supports-[height:1svh]:h-full md:w-1/2"
             style={{ background: PAPER }}
           >
             {/* A frozen MotionValue: the scenes take one, and at a fixed value
@@ -679,7 +679,7 @@ export function WordStack() {
                  left section with the animations and stuff"* — so this half
                  alone is allowed an inset, which `SceneLayer` carries. ── */}
           <motion.div
-            className="relative z-0 h-[40vh] supports-[height:1svh]:h-[40svh] w-full shrink-0 md:h-full md:supports-[height:1svh]:h-full md:w-[var(--seam-white)]"
+            className="relative z-0 h-[50vh] supports-[height:1svh]:h-[50svh] w-full shrink-0 md:h-full md:supports-[height:1svh]:h-full md:w-[var(--seam-white)]"
             /* The white runs to `x + amplitude`, UNDER the crest band, so the
                crest's troughs show white and never a strip of nothing. Owner:
                *"it looks like just two bumps… the trough is filled in"*. */
@@ -702,7 +702,7 @@ export function WordStack() {
                   centred) — with the owner's screen recording scrubbed by
                   scroll (`videoTimeForProgress`). This box is empty on
                   purpose: it is the rect the 3D phone measures and lands on. */}
-              <div className="flex h-full w-full items-center justify-center">
+              <div className="flex h-full w-full items-center justify-center pt-20 md:pt-0">
                 <div className="flex h-[82%] max-h-full w-full items-center justify-center">
                   <div data-scene-phone="" className="h-full max-h-full">
                     <div
@@ -904,6 +904,7 @@ export function WordStack() {
                   index={i}
                   text={word.text}
                   progress={contentScroll}
+                  compact={geometry?.stacked ?? false}
                 />
               ))}
             </motion.ol>
@@ -996,11 +997,15 @@ function StackedWord({
   index,
   text,
   progress,
+  compact,
 }: {
   index: number;
   text: string;
   progress: MotionValue<number>;
+  compact: boolean;
 }) {
+  // A phone screen occupies the whole width on mobile. Name the first feature
+  // immediately so its separate blue panel never opens as a blank screen.
   const y = useTransform(progress, (p) => `${wordOffsetPercent(p, index)}%`);
   const opacity = useTransform(progress, (p) => wordOpacity(p, index));
   const strike = useTransform(progress, (p) => wordStrike(p, index));
@@ -1063,8 +1068,8 @@ function StackedWord({
         style={{
           letterSpacing: "-0.035em",
           color: WORD_ON_BLUE,
-          y,
-          opacity,
+          y: compact && index === 0 ? 0 : y,
+          opacity: compact && index === 0 ? 1 : opacity,
           willChange: "transform, opacity",
         }}
       >

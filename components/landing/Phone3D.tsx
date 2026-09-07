@@ -2177,8 +2177,12 @@ export default function Phone3D() {
         // sweep instead of mirroring it. Ramped by the water's own cover, so
         // it is a pure map of scroll and reverses with everything else.
         if (frontMesh) {
-          const wet = inInterlude ? interludeWater(p.interludeQ ?? 0) : 0;
+          // A front-facing display on narrow screens must remain readable.
+          // Keep the studio reflections on the body, not over the video.
+          const compact = W < 768;
+          const wet = compact ? 1 : inInterlude ? interludeWater(p.interludeQ ?? 0) : 0;
           const mat = frontMesh.material as THREE.MeshPhysicalMaterial;
+          mat.specularIntensity = compact ? 0 : 1;
           const want = SCREEN_ROUGHNESS.dry + (SCREEN_ROUGHNESS.wet - SCREEN_ROUGHNESS.dry) * wet;
           if (Math.abs(mat.roughness - want) > 0.002) {
             mat.roughness = want;
