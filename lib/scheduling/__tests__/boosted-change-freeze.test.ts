@@ -99,12 +99,8 @@ describe("the edges that must not crash or silently allow", () => {
     expect(boostedChangeFrozenFrom(boosted(live), nowAt(live, 90 * MIN))).not.toBeNull();
   });
 
-  it("a post whose time has PASSED but has not published is FROZEN, not open", () => {
-    // Staff are overdue on that row and may be posting it right now. Negative
-    // remaining time is inside the window by arithmetic — no special case.
-    const frozenFrom = boostedChangeFrozenFrom(boosted(live), nowAt(live, -6 * 60 * MIN));
-    expect(frozenFrom).not.toBeNull();
-    expect(frozenFrom?.toISOString()).toBe("2026-08-02T15:00:00.000Z");
+  it("a missed slot releases the clock gate; server Sheet checks remain required", () => {
+    expect(boostedChangeFrozenFrom(boosted(live), nowAt(live, -6 * 60 * MIN))).toBeNull();
   });
 
   /**
@@ -133,19 +129,12 @@ describe("the edges that must not crash or silently allow", () => {
     ).toBeNull();
   });
 
-  it("the floor is exact: at the grace it is still frozen, one ms past it is not", () => {
-    // Strictly GREATER, so `now == scheduledAt + grace` is still frozen — which
-    // is what makes it agree with `findFrozenBoostedPost`'s prefilter, whose
-    // `scheduledAt >= now - grace` INCLUDES that same instant.
-    expect(
-      boostedChangeFrozenFrom(boosted(live), nowAt(live, -BOOSTED_FREEZE_GRACE_MS)),
-    ).not.toBeNull();
-    expect(
-      boostedChangeFrozenFrom(boosted(live), nowAt(live, -BOOSTED_FREEZE_GRACE_MS - 1)),
-    ).toBeNull();
+  it("the slot itself is frozen, one millisecond after is open to a checked request", () => {
+    expect(boostedChangeFrozenFrom(boosted(live), live)).not.toBeNull();
+    expect(boostedChangeFrozenFrom(boosted(live), new Date(live.getTime() + 1))).toBeNull();
   });
 
-  it("and it is ONE constant, not two: the un-boost grace IS this floor", () => {
+  it("campaign-wide unboost retains its separate grace", () => {
     // The two rules answer the same question, and while they were two literals
     // they gave two answers: an admin could un-boost a campaign 25h past a slot
     // that its own creator still could not cancel, move or delete.
@@ -225,5 +214,14 @@ describe("DST — the window is real time, not wall-clock time", () => {
       const frozenFrom = boostedChangeFrozenFrom(boosted(live), nowAt(live, MIN));
       expect(live.getTime() - frozenFrom!.getTime()).toBe(BOOSTED_CHANGE_FREEZE_MS);
     }
+  });
+});
+
+
+describe("missed manual posting slots", () => {
+  it.each([7, 23])("releases a slot %i hours overdue for a fresh server-side Sheet check", hours => {
+    const slot = new Date("2026-09-07T00:00:00Z");
+    const now = new Date(slot.getTime() + hours * 60 * 60 * 1000);
+    expect(boostedChangeFrozenFrom({ premiumRail: true, scheduledAt: slot }, now)).toBeNull();
   });
 });

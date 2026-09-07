@@ -22,6 +22,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+const scan = vi.hoisted(() => ({ load: vi.fn() }));
+vi.mock("../handoff-scan-state", () => ({ loadHandoffScan: scan.load }));
 const db = vi.hoisted(() => ({
   scheduledPost: {
     findMany: vi.fn(),
@@ -185,12 +187,13 @@ function stubUntrackedQuery(rows: unknown[]): void {
  * mint set selects.
  */
 function stubMintSet(
-  rows: { id: string; connectedAccountId: string; platformPostId: string; platform: string }[],
+  rows: { id: string; connectedAccountId: string; platformPostId: string; platform: string; publishedAt?: Date }[],
 ): void {
   mintSetRows = rows.map((r) => ({
     id: r.id,
     connectedAccountId: r.connectedAccountId,
     platformPostId: r.platformPostId,
+    publishedAt: r.publishedAt,
     connectedAccount: { platform: r.platform },
   }));
 }
@@ -235,6 +238,7 @@ function assertWroteNothing(): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  scan.load.mockResolvedValue({ state: { afterId: null, rejected: false }, commit: vi.fn(async () => true) });
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
   delete process.env.HANDOFF_SHEET_TAB;
   fetchMock = vi.fn();
@@ -845,7 +849,7 @@ describe("the scan set — an unsettleable row can never starve an answered one"
     expect(result.settledIds).toEqual(["post-1"]);
   });
 
-  it("asks for the answered rows BY ID, with NO status filter and nothing already scanned", async () => {
+  it("asks for the answered rows BY ID, with NO status filter and de-duplicates processing", async () => {
     db.scheduledPost.findMany
       .mockResolvedValueOnce(starvingBatch())
       .mockResolvedValueOnce([writtenPost()]);
@@ -864,7 +868,7 @@ describe("the scan set — an unsettleable row can never starve an answered one"
     const second = db.scheduledPost.findMany.mock.calls[1][0];
     expect(second.where).toEqual({
       publishHandoff: "SHEET_WRITTEN",
-      id: { in: ["post-1"] },
+      id: { in: ["post-1", "stuck-3"] },
     });
     // ⛔ NO status filter on THIS query on purpose: a staff member answering a
     // row for a post the creator CANCELLED is a real incident, and this is the
@@ -961,6 +965,7 @@ describe("the settle is re-entrant END TO END, not only up to the marker", () =>
         connectedAccountId: "acct-1",
         platformPostId: "7412345678901234567",
         platform: "TIKTOK",
+        publishedAt: new Date(NOW - 3_600_000),
       },
     ]);
     stubToken();
@@ -976,6 +981,7 @@ describe("the settle is re-entrant END TO END, not only up to the marker", () =>
     expect(shared.track).toHaveBeenCalledWith(
       expect.objectContaining({
         postTargetId: "target-1",
+        postedAt: new Date(NOW - 3_600_000),
         platformPostId: "7412345678901234567",
         // The permalink survives the crash because `assigned` is rebuilt from
         // EVERY target on the row, not only the claimable ones.
@@ -984,7 +990,8 @@ describe("the settle is re-entrant END TO END, not only up to the marker", () =>
       }),
     );
     // …and the repair is on the record, even though THIS pass published nothing.
-    expect(db.postLog.create).toHaveBeenCalled();
+    expect(db.postLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ message: expect.stringContaining("Tracking repaired") }) }));
+    expect(db.postLog.create.mock.calls[0][0].data.message).not.toContain("Published at");
   });
 
   it("asks the DATABASE which targets need minting, not the in-memory claim list", async () => {
@@ -1401,4 +1408,79 @@ describe("a permalink is OPTIONAL — a bare post_link still closes the loop", (
       "providerPostId",
     );
   });
+});
+
+
+describe("cancelled answered rows remain incidents", () => {
+  it("reads staff answers even when there are no settleable posts", async () => {
+    configure(FULL_ENV);
+    db.scheduledPost.count.mockResolvedValue(1);
+    db.scheduledPost.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([writtenPost({ status: "CANCELLED" })]);
+    stubToken(); stubRead([HEADER_ROW, sheetRow({ postLink: "posted" })]);
+    const result = await syncStaffPublishedHandoffs(NOW);
+    expect(result.rejected).toHaveLength(1);
+    expect(resolved().some(a => a.code === ALERT_CODES.SHEET_WRITEBACK_ROW_REJECTED)).toBe(false);
+    expect(db.postTarget.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("bounded answered traversal across restarts", () => {
+  it("passes 500 permanently settled Sheet rows and settles the fresh answer next tick", async () => {
+    configure(FULL_ENV);
+    let saved = { afterId: null as string | null, rejected: false };
+    scan.load.mockImplementation(async () => ({ state: { ...saved }, commit: async (next: typeof saved) => { saved = next; return true; } }));
+    const fresh = writtenPost({ id: "z-fresh" });
+    db.scheduledPost.findMany.mockImplementation(async args => {
+      const ids = args.where.id?.in;
+      return ids ? (ids.includes("z-fresh") ? [fresh] : []) : [writtenPost({ id: "quiet" })];
+    });
+    const rows = [HEADER_ROW, ...Array.from({ length: 500 }, (_, i) => sheetRow({ postId: `old-${String(i).padStart(4, "0")}`, postLink: "posted" })), sheetRow({ postId: "z-fresh", postLink: "posted" })];
+    stubToken(); stubRead(rows);
+    expect((await syncStaffPublishedHandoffs(NOW)).settled).toBe(0);
+    expect(saved.afterId).toBe("old-0499");
+    expect(resolved().some(a => a.code === ALERT_CODES.SHEET_WRITEBACK_ROW_REJECTED)).toBe(false);
+    // The second load is a new receipt, as after a worker restart.
+    stubToken(); stubRead(rows);
+    expect((await syncStaffPublishedHandoffs(NOW + 60_000)).settled).toBe(1);
+    expect(saved.afterId).toBeNull();
+    expect(db.scheduledPost.findMany.mock.calls.filter(([arg]) => arg.where.id).every(([arg]) => arg.where.id.in.length <= 500)).toBe(true);
+  });
+  it("does not clear a prior-page incident or one whose checkpoint failed", async () => {
+    configure(FULL_ENV);
+    for (const [rejected, committed] of [[true, true], [false, false]]) {
+      alerts.resolve.mockClear();
+      scan.load.mockResolvedValue({ state: { afterId: null, rejected }, commit: async () => committed });
+      db.scheduledPost.findMany.mockResolvedValue([writtenPost()]);
+      stubToken(); stubRead([HEADER_ROW, sheetRow()]);
+      await syncStaffPublishedHandoffs(NOW);
+      expect(resolved().some(a => a.code === ALERT_CODES.SHEET_WRITEBACK_ROW_REJECTED)).toBe(false);
+    }
+  });
+  it("fails closed before settlement when progress storage is unavailable", async () => {
+    configure(FULL_ENV); db.scheduledPost.findMany.mockResolvedValue([writtenPost()]);
+    scan.load.mockRejectedValue(new Error("offline"));
+    stubToken(); stubRead([HEADER_ROW, sheetRow({ postLink: "posted" })]);
+    expect((await syncStaffPublishedHandoffs(NOW)).blocked?.kind).toBe("TRANSIENT");
+    expect(db.postTarget.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+
+it("never skips remaining answers when a lookup contains more than one work batch", async () => {
+  configure(FULL_ENV);
+  let saved = { afterId: null as string | null, rejected: false };
+  const pending = new Set(Array.from({ length: 60 }, (_, i) => `batch-${String(i).padStart(3, "0")}`));
+  const originalIds = [...pending];
+  scan.load.mockImplementation(async () => ({ state: { ...saved }, commit: async (next: typeof saved) => { saved = next; return true; } }));
+  db.scheduledPost.findMany.mockImplementation(async args => args.where.id
+    ? [...pending].filter(id => args.where.id.in.includes(id)).reverse().map(id => writtenPost({ id }))
+    : [writtenPost({ id: "quiet" })]);
+  db.scheduledPost.updateMany.mockImplementation(async args => { pending.delete(args.where.id); return { count: 1 }; });
+  const rows = [HEADER_ROW, ...originalIds.map(postId => sheetRow({ postId, postLink: "posted" }))];
+  stubToken(); stubRead(rows);
+  expect((await syncStaffPublishedHandoffs(NOW)).settled).toBe(50);
+  expect(saved.afterId).toBe("batch-049");
+  stubToken(); stubRead(rows);
+  expect((await syncStaffPublishedHandoffs(NOW + 60_000)).settled).toBe(10);
+  expect(pending.size).toBe(0);
 });
