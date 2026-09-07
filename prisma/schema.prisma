@@ -1894,6 +1894,9 @@ model ConnectedAccount {
   /// Resumable Facebook history/refresh cursor. Committed atomically with each page.
   boostedFacebookSyncState Json?
 
+  /// Resumable Instagram, TikTok and YouTube PARTNER discovery checkpoint.
+  boostedFeedSyncState Json?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
