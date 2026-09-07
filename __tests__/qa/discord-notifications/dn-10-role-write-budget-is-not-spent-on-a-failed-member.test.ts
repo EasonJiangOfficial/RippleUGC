@@ -58,19 +58,23 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
 const source = readFileSync(
   path.join(process.cwd(), "lib/discord/provisioning.ts"),
   "utf8",
 );
 
-/** The body of `provisionMemberChannels`, up to the next top-level export. */
+/** The public entry now takes an identity lock; inspect the actual worker body. */
 function provisionMemberChannelsBody(): string {
-  const start = source.indexOf("export async function provisionMemberChannels");
-  expect(start).toBeGreaterThan(-1);
-  const rest = source.slice(start + 1);
-  const end = rest.indexOf("\nexport ");
-  return end === -1 ? rest : rest.slice(0, end);
+  const parsed = ts.createSourceFile("provisioning.ts", source, ts.ScriptTarget.Latest, true);
+  const declarations = parsed.statements.filter(ts.isFunctionDeclaration);
+  const entry = declarations.find((node) => node.name?.text === "provisionMemberChannels");
+  const locked = declarations.find((node) => node.name?.text === "provisionMemberChannelsLocked");
+  expect(entry?.body?.getText(parsed)).toContain("withDiscordIdentityLock");
+  expect(entry?.body?.getText(parsed)).toContain("provisionMemberChannelsLocked");
+  expect(locked?.body).toBeDefined();
+  return locked!.body!.getText(parsed);
 }
 
 describe("discord-notifications-10 — the role-write budget", () => {
@@ -80,7 +84,9 @@ describe("discord-notifications-10 — the role-write budget", () => {
     // Precondition: the role writes really do happen before the create loop,
     // so a create failure can strand them.
     const roleAt = body.indexOf("reconcileMemberRole");
-    const createAt = body.indexOf("createGuildChannel");
+    const createAt = body.indexOf("createOwnedChannel");
+    // The owned-room helper now performs the provider create under identity guards.
+    expect(readFileSync(path.join(process.cwd(), "lib/discord/create-owned-channel.ts"), "utf8")).toContain("createGuildChannel");
     expect(roleAt).toBeGreaterThan(-1);
     expect(createAt).toBeGreaterThan(roleAt);
   });
@@ -88,15 +94,22 @@ describe("discord-notifications-10 — the role-write budget", () => {
   it("reports roleWrites on every exit that can follow a role write", () => {
     // Only the exits AFTER `reconcileMemberRole` can strand a spent write; the
     // two before it (no user id, member is a bot) genuinely cost nothing.
-    const afterRole = body.slice(body.indexOf("reconcileMemberRole"));
-    const exits = [...afterRole.matchAll(/return \{\s*status: "(\w+)"[\s\S]*?\};/g)].map(
-      (m) => ({ status: m[1], text: m[0] }),
-    );
+    const parsed = ts.createSourceFile("body.ts", body, ts.ScriptTarget.Latest, true);
+    const roleAt = body.indexOf("reconcileMemberRole");
+    const exits: ts.ObjectLiteralExpression[] = [];
+    function visit(node: ts.Node) {
+      if (ts.isReturnStatement(node) && node.getStart(parsed) > roleAt && node.expression && ts.isObjectLiteralExpression(node.expression)
+        && node.expression.properties.some((property) => property.name?.getText(parsed) === "status")) {
+        exits.push(node.expression);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(parsed);
     expect(exits.length).toBeGreaterThan(3);
-
-    const silent = exits
-      .filter((e) => !/roleWrites/.test(e.text))
-      .map((e) => `${e.status}: ${e.text.replace(/\s+/g, " ").slice(0, 90)}`);
+    // AST properties include compact returns too, rather than silently skipping
+    // a newly formatted return such as {status:"failed",...}.
+    const silent = exits.filter((exit) => !exit.properties.some((property) => property.name?.getText(parsed) === "roleWrites"))
+      .map((exit) => exit.getText(parsed));
 
     expect(silent).toEqual([]);
   });
