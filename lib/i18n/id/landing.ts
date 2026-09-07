@@ -95,7 +95,7 @@ export const landing = {
   "pricing.trialCtaMax": "Mulai uji coba gratismu",
   "pricing.trialNoCard": "Tanpa perlu kartu.",
   "pricing.trialFinePrint":
-    "Gratis selama {days} hari. Batalkan kapan saja.",
+    "Gratis selama {days} hari. Termasuk 5 video beserta pengeditan, pemanasan akun, dan posting.",
   "pricing.badgeMostPopular": "PALING POPULER",
   "pricing.badgePowerCreator": "KREATOR SERIUS",
   "pricing.perMonthUnit": "/bln",

@@ -301,7 +301,7 @@ export const landingPage = {
   //
   // ⚠️ NO TOKEN LEFT, AND THAT IS DELIBERATE, NOT A LOST NUMBER. The caption
   // directly under the button is `pricing.trialNoCard` + `pricing.trialFinePrint`
-  // — "No card required. Free for {days} days. Cancel anytime." — so the
+  // — "No card required. {days} days free. 5 videos with editing, account warm-up and posting included." — so the
   // button was printing the duration immediately above a line that prints it.
   // The 7 is stated ONCE now, in the place that also carries "no card".
   //
@@ -314,7 +314,7 @@ export const landingPage = {
   // takes no payment method. It was step 1 of the deleted card ("Sign up, no
   // card.") and it now sits under the Max button.
   "pricing.trialNoCard": "No card required.",
-  "pricing.trialFinePrint": "Free for {days} days. Cancel anytime.",
+  "pricing.trialFinePrint": "{days} days free. 5 videos with editing, account warm-up and posting included.",
   "pricing.badgeMostPopular": "MOST POPULAR",
   "pricing.badgePowerCreator": "POWER CREATOR",
   /* ═══ TOMBSTONE: EIGHT KEYS DELETED 2026-09-04, WHEN THE CARDS GOT SIMPLE ═══
