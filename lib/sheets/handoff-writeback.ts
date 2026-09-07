@@ -87,6 +87,7 @@
  * and never by the Next app.
  */
 import type { Platform } from "@prisma/client";
+import { loadHandoffScan } from "./handoff-scan-state";
 import { prisma } from "@/lib/prisma";
 import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -483,13 +484,9 @@ export async function syncStaffPublishedHandoffs(
     select: WRITEBACK_POST_SELECT,
   });
 
-  if (written.length === 0) {
-    // Nothing is waiting on staff anywhere: close these two incidents so a
-    // later recurrence reopens fresh instead of deduping into a stale row.
-    // NOT SHEET_WRITEBACK_PUBLISHED_UNTRACKED — that one is governed
-    // entirely by `checkUntrackedPublishedPosts` above, which already ran
-    // and already decided. Zero rows SHEET_WRITTEN says nothing about
-    // whether an EARLIER tick's untracked post has since been fixed.
+  // A cancelled post still has SHEET_WRITTEN. Only a status-independent
+  // empty database check proves there can be no answered incident to inspect.
+  if (written.length === 0 && await prisma.scheduledPost.count({ where: writtenWhere }) === 0) {
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_ROW_REJECTED);
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_SWEEP_BLOCKED);
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_OVERDUE);
@@ -558,29 +555,28 @@ export async function syncStaffPublishedHandoffs(
   // ⛔ NO STATUS FILTER HERE, ON PURPOSE. A row a staff member answered for a
   // CANCELLED post is a real incident, and this is the pass that still finds
   // it and refuses it loudly (SHEET_WRITEBACK_ROW_REJECTED).
-  const scannedIds = new Set(written.map((p) => p.id));
-  const answeredIds = [
-    ...new Set(
-      [...staffRows.value.values()]
-        .filter((row) => row.postLink.length > 0)
-        .map((row) => row.postId),
-    ),
-  ]
-    .filter((id) => !scannedIds.has(id))
-    // ponytail: bounded so a sheet with thousands of stale answered rows
-    // cannot build an unbounded `IN` list. Progress is still guaranteed —
-    // every row this pass settles leaves SHEET_WRITTEN permanently.
-    .slice(0, ANSWERED_LOOKUP_LIMIT);
-
-  const answered =
-    answeredIds.length === 0
-      ? []
-      : await prisma.scheduledPost.findMany({
-          where: { ...writtenWhere, id: { in: answeredIds } },
-          orderBy: { scheduledAt: "asc" },
-          take: WRITEBACK_BATCH,
-          select: WRITEBACK_POST_SELECT,
-        });
+  let checkpoint: Awaited<ReturnType<typeof loadHandoffScan>>;
+  try { checkpoint = await loadHandoffScan(config.value.spreadsheetId, config.value.tab); }
+  catch {
+    result.blocked = { kind: "TRANSIENT", error: "Handoff scan checkpoint is unavailable; retrying without changing posts.", missing: [] };
+    await alertWritebackBlocked(result, written, now);
+    return result;
+  }
+  const allAnsweredIds = [...new Set([...staffRows.value.values()]
+    .filter(row => row.postLink.trim().length > 0).map(row => row.postId))].sort();
+  const remaining = allAnsweredIds.filter(id => checkpoint.state.afterId === null || id > checkpoint.state.afterId);
+  const answeredIds = remaining.slice(0, ANSWERED_LOOKUP_LIMIT);
+  const foundAnswers = answeredIds.length === 0 ? [] : await prisma.scheduledPost.findMany({
+    where: { ...writtenWhere, id: { in: answeredIds } },
+    take: ANSWERED_LOOKUP_LIMIT, select: WRITEBACK_POST_SELECT,
+  });
+  // Use the same comparison as the Sheet cursor, independent of database
+  // collation. All matches in this bounded lookup fit before slicing work.
+  const answered = foundAnswers.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).slice(0, WRITEBACK_BATCH);
+  // A full DB page may have more unsettled matches behind it. Stop at the last
+  // returned ID instead of skipping the rest of this lookup window.
+  const lastId = answered.length >= WRITEBACK_BATCH ? answered[answered.length - 1].id : answeredIds.at(-1) ?? null;
+  const scanComplete = lastId === null || !remaining.some(id => id > lastId);
 
   // De-duplicated: a mocked or racing `findMany` must never hand the same post
   // to the settle twice in one tick.
@@ -653,9 +649,18 @@ export async function syncStaffPublishedHandoffs(
     },
   });
 
-  await alertWritebackRejections(result, now);
+  const rejectedInScan = checkpoint.state.rejected || result.rejected.length > 0;
+  let committed = false;
+  try { committed = await checkpoint.commit({ afterId: scanComplete ? null : lastId, rejected: scanComplete ? false : rejectedInScan }); }
+  catch { /* Preserve the open incident and retry the same cursor next tick. */ }
+  await alertWritebackRejections(result, now, committed && scanComplete && !rejectedInScan);
   await alertWritebackOverdue(result, now);
-  await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_SWEEP_BLOCKED);
+  if (committed) {
+    await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_SWEEP_BLOCKED);
+  } else {
+    result.blocked = { kind: "TRANSIENT", error: "Writeback processed this batch but could not save scan progress. The batch will retry idempotently.", missing: [] };
+    await alertWritebackBlocked(result, written, now);
+  }
   return result;
 }
 
@@ -805,6 +810,7 @@ async function settleOneStaffPublishedPost(
       id: true,
       connectedAccountId: true,
       platformPostId: true,
+      publishedAt: true,
       connectedAccount: { select: { platform: true } },
     },
   });
@@ -826,7 +832,7 @@ async function settleOneStaffPublishedPost(
         // built from every target, not only the claimable ones); if it somehow
         // is not, a null permalink is honest — the id is what earnings join on.
         permalinkUrl: assigned.get(target.id)?.url ?? null,
-        postedAt: publishedAt,
+        postedAt: target.publishedAt ?? publishedAt,
       });
       minted += 1;
     } catch (err) {
@@ -865,8 +871,9 @@ async function settleOneStaffPublishedPost(
           scheduledPostId: post.id,
           level: "INFO",
           message:
-            `Published at ${publishedAt.toISOString()} — confirmed from the ` +
-            `scheduling queue and recorded against ${claimed.length} account(s)` +
+            (claimed.length > 0
+              ? `Publication confirmed at ${publishedAt.toISOString()} from the scheduling queue and recorded against ${claimed.length} account(s)`
+              : `Tracking repaired at ${new Date(now).toISOString()} for previously published accounts`) +
             (minted > 0 ? `, ${minted} now tracked for views and earnings` : "") +
             (excludedPlatforms.size > 0
               ? `, ${excludedPlatforms.size} on ${[...excludedPlatforms].join("/")} not tracked (excluded by design)`
@@ -966,9 +973,10 @@ async function alertWritebackBlocked(
 async function alertWritebackRejections(
   result: HandoffWritebackResult,
   now: number,
+  mayResolve: boolean,
 ): Promise<void> {
   if (result.rejected.length === 0) {
-    await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_ROW_REJECTED);
+    if (mayResolve) await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_ROW_REJECTED);
     return;
   }
   const sample = result.rejected.slice(0, ALERT_SAMPLE_IDS);

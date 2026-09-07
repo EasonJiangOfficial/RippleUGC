@@ -485,3 +485,43 @@ describe("boosted-rail-11 — a retarget after staff answered is refused BEFORE 
     expect(fetchRowsMock).not.toHaveBeenCalled();
   });
 });
+
+describe.each([7, 23])("manual reschedule %i hours after a missed slot", hours => {
+  beforeEach(() => { currentRow.scheduledAt = new Date(Date.now() - hours * 3_600_000); });
+  it.each(["missing-config", "token-failure", "row-failure", "thrown-error"])("keeps unknown %s blocked before money or post changes", async failure => {
+    if (failure === "missing-config") configMock.mockReturnValue({ configured: false });
+    if (failure === "token-failure") tokenMock.mockResolvedValue({ ok: false, kind: "AUTH" });
+    if (failure === "row-failure") fetchRowsMock.mockResolvedValue({ ok: false, kind: "HTTP" });
+    if (failure === "thrown-error") fetchRowsMock.mockRejectedValue(new Error("temporary outage"));
+    const original = currentRow.scheduledAt;
+    const response = await patch({ scheduledAt: new Date(Date.now() + 6 * 3_600_000).toISOString() });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ reason: "boosted-publish-state-unknown" });
+    expect(currentRow.scheduledAt).toBe(original);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(reconcileMock).not.toHaveBeenCalled();
+    expect(retractRowsMock).not.toHaveBeenCalled();
+  });
+  it("refuses an answered row instead of refunding or rescheduling it", async () => {
+    fetchRowsMock.mockResolvedValue({ ok: true, value: [sheetRow(LIVE_LINK)] });
+    const response = await patch({ scheduledAt: new Date(Date.now() + 6 * 3_600_000).toISOString() });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ reason: "boosted-already-posted" });
+    expect(reconcileMock).not.toHaveBeenCalled();
+    expect(retractRowsMock).not.toHaveBeenCalled();
+  });
+  it("still refuses a replacement slot less than three hours away", async () => {
+    const original = currentRow.scheduledAt;
+    const response = await patch({ scheduledAt: new Date(Date.now() + 2 * 3_600_000).toISOString() });
+    expect(response.status).toBe(400);
+    expect(currentRow.scheduledAt).toBe(original);
+    expect(reconcileMock).not.toHaveBeenCalled();
+  });
+  it("allows the creator to reschedule a confirmed unanswered row with fresh lead time", async () => {
+    const next = new Date(Date.now() + 6 * 3_600_000);
+    const response = await patch({ scheduledAt: next.toISOString() });
+    expect(response.status).toBe(200);
+    expect(new Date(currentRow.scheduledAt as Date).getTime()).toBe(next.getTime());
+    expect(fetchRowsMock).toHaveBeenCalled();
+  });
+});

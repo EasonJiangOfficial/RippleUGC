@@ -14,6 +14,12 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
+  "translation.label": "Isinalin",
+  "translation.viewOriginal": "Tingnan ang orihinal",
+  "translation.viewTranslation": "Tingnan ang salin",
+  "translation.unavailable": "Orihinal ang ipinapakita. Hindi available ang salin.",
+  "translation.retry": "Subukang isalin muli",
+
   // ── The board shell ──────────────────────────────────────────────────────
   "board.title": "Pamilihan ng pag-edit",
   "board.description":
