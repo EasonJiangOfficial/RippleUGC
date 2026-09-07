@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { Button } from "@/components/ui/Button";
 import type { CreatorRequestDto } from "@/components/editing/edit-request-dto";
-import { CREATOR_REQUEST_STATE_META } from "@/lib/editor/creator-request-state-meta";
 
 export function UnlinkedEditRequests() {
+  const t = useEditorT("marketplace");
   const [requests, setRequests] = useState<CreatorRequestDto[]>([]);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -24,21 +25,21 @@ export function UnlinkedEditRequests() {
     return () => controller.abort();
   }, [retry]);
   if (error) return <section className="mt-6 space-y-2 text-body-sm text-themed-muted" role="alert">
-    <p>We couldn&apos;t load your other editor requests.</p>
-    <Button variant="secondary" size="sm" onClick={() => setRetry((value) => value + 1)}>Try again</Button>
+    <p>{t("creatorRequest.listError")}</p>
+    <Button variant="secondary" size="sm" onClick={() => setRetry((value) => value + 1)}>{t("creatorRequest.retry")}</Button>
   </section>;
   if (!requests.length) return null;
   return <section className="mt-6 space-y-3" aria-labelledby="unlinked-edit-requests-heading">
-    <h2 id="unlinked-edit-requests-heading" className="text-lg font-semibold text-themed">More editor requests</h2>
-    <p className="text-body-sm text-themed-muted">Open a request to see your original notes and finished edit.</p>
+    <h2 id="unlinked-edit-requests-heading" className="text-lg font-semibold text-themed">{t("creatorRequest.listTitle")}</h2>
+    <p className="text-body-sm text-themed-muted">{t("creatorRequest.listHelp")}</p>
     <ul className="divide-y divide-themed border border-themed">
       {requests.map((request) => <li key={request.id}>
         <Link href={`/editing/requests/${encodeURIComponent(request.id)}`} className="flex min-h-11 flex-col items-start gap-1 p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 text-body-sm text-themed hover:bg-[var(--surface)]">
-          <span className="min-w-0 break-words">{request.title || request.caption || "Editor request"}</span>
-          <span className="shrink-0 text-caption text-themed-muted">{CREATOR_REQUEST_STATE_META[request.state].label}</span>
+          <span className="min-w-0 break-words">{request.title || request.caption || t("creatorRequest.title")}</span>
+          <span className="shrink-0 text-caption text-themed-muted">{t(`creatorRequest.${request.state}`)}</span>
         </Link>
       </li>)}
     </ul>
-    {requests.length >= 100 ? <p className="text-caption text-themed-muted">Showing your 100 latest requests here. Links to older requests still open their details.</p> : null}
+    {requests.length >= 100 ? <p className="text-caption text-themed-muted">{t("creatorRequest.listLimit")}</p> : null}
   </section>;
 }
