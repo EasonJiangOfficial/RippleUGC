@@ -131,6 +131,7 @@ export function addLessonMappings(baseline: unknown, videos: readonly PlannedVid
 /** No localhost escape hatch, no project substring check, no implicit credentials. */
 export function productionTarget(env: NodeJS.ProcessEnv): { databaseUrl: string; bucket: string; region: string; redisHost: string } {
   if (env.NODE_ENV !== "production") throw new Error("Production restoration requires explicit NODE_ENV=production");
+  if (env.VERCEL_ENV !== "production" && env.RAILWAY_ENVIRONMENT_NAME !== "production") throw new Error("Production BullMQ namespace marker is required");
   const raw = env.ONBOARDING_RESTORE_DATABASE_URL;
   if (!raw) throw new Error("Explicit ONBOARDING_RESTORE_DATABASE_URL is required");
   const db = new URL(raw);
