@@ -111,9 +111,18 @@ export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOpe
 /** A lease can be acquired only once. An expired lease becomes UNKNOWN, never
  * INTENT; a crash just before HTTP is intentionally indistinguishable from one
  * just after remote commit. Reconciliation, not an automatic POST, resolves it. */
-export async function claimSwelloOperation(operationId: string, userId: string, now = new Date(), expected?: { version: number; requestHash: string; action: "SCHEDULE" }) {
+export type SwelloExpectedClaim = { version: number; requestHash: string; action: "SCHEDULE" };
+export async function claimSwelloOperation(operationId: string, userId: string, now = new Date(), expected?: SwelloExpectedClaim) {
   if (!Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
-  return prisma.$transaction(async tx => {
+  return prisma.$transaction(tx => claimSwelloOperationInTx(tx, operationId, userId, now, expected), options);
+}
+
+/** Low-level lease primitive. Transport callers must establish current source,
+ * funding and complete authorization in this SAME transaction before using it.
+ * The standalone wrapper remains for journal recovery/tests, not dispatch authority. */
+export async function claimSwelloOperationInTx(tx: Tx, operationId: string, userId: string, now = new Date(), expected?: SwelloExpectedClaim) {
+  if (!Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
+
     const first = await tx.swelloOperation.findUniqueOrThrow({ where: { id: operationId } });
     const mapping = await lockSwelloOperationScopeInTx(tx, first.scheduledPostId, first.accountMappingId, userId);
     await lockTarget(tx, first.scheduledPostId, first.accountMappingId);
@@ -126,7 +135,6 @@ export async function claimSwelloOperation(operationId: string, userId: string, 
       return null;
     }
     return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "ATTEMPTING", firstAttemptAt: now, attemptToken: randomUUID(), leaseExpiresAt: new Date(now.getTime() + LEASE_MS), version: { increment: 1 } } });
-  }, options);
 }
 
 /** An observed 2xx is NOT confirmed. This intentionally stores only stable

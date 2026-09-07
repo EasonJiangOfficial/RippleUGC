@@ -294,6 +294,9 @@ describe("SOURCE GUARD — exactly ONE debit path for a post", () => {
 
   /** Files allowed to name the posting action. Each entry is a claim. */
   const ALLOWED: Record<string, string> = {
+    "lib/swello/authorization.ts":
+      "Disabled Swello authorization reuses the scheduling rate/key and credit lock; " +
+      "its atomic source/funding/intent contract is proved by swello-authorization.integration.test.ts.",
     "lib/credits/rates.ts": "IS the rate table — the only place a price is written.",
     "lib/scheduling/hooks.ts":
       "IS the single charge seam. Owns the debit, the refund and the key.",
