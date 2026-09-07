@@ -53,12 +53,24 @@ current authority.
 
 ## Required integration barriers (not implemented here)
 
-Root owns the transaction-level authorized claim: lock current source, the
-whole operation group and credit reference; parse the stamp; compare exact
-request hash map, complete membership, current source and funding; check media
-expiry/lead; then acquire the existing operation lease in that transaction.
-Generic unstamped journal INTENTs must never pass that claim. Provider HTTP
-remains outside all database transactions.
+`claimAuthorizedSwelloSchedule` now implements the transaction-level claim:
+lock current source, the whole operation group and credit reference; parse the
+stamp; compare exact request hash map, complete membership, current source and
+funding; check media expiry/lead; then acquire the existing operation lease in
+that transaction. It rebuilds time-sensitive source gates after lock waits.
+The dispatcher uses this claim and refuses generic unstamped journal INTENTs.
+Provider HTTP remains outside all database transactions. The low-level
+`claimSwelloOperationInTx` exists for composition; the old standalone journal
+wrapper remains compatible but is not the transport's dispatch entry point.
+
+An already authorized sibling target may be ATTEMPTING, UNKNOWN,
+RECEIPT_PENDING or RECEIPT_CONFIRMED without blocking a different unattempted
+target. This does not imply batch success, refund authority or permission to
+resend the attempted target. The current operation only receives its first
+lease once; an expired lease becomes UNKNOWN. The dispatcher rechecks media
+life and lead time immediately before HTTP as well, without refreshing the
+immutable URL. A consumed window produces no HTTP and stays uncertain after
+the already committed lease.
 
 Before any live producer is wired, these existing paths must consume the
 persisted transport and fail closed for nonlegacy rows even if the rollout flag
@@ -170,3 +182,21 @@ producer blocker within this disabled scope. The transport/client unit subset
 passed 45 tests; the generated Prisma client and TypeScript check passed. An
 aggregate local readback found 157 applied migrations, zero unresolved, and
 zero remaining synthetic actors from this test file.
+
+The authorized-claim follow-up first reproduced five real-DB failures: generic
+unstamped intents and changed source/funding/plan/expired-media still dispatched.
+After the claim was added, the combined producer/claim and unchanged journal
+files passed 112 tests with exit 0; the focused dispatcher/client/transport
+subset passed 70 tests, and TypeScript passed. The dispatcher tests use actual
+database transactions with a synthetic HTTP function. Two competing dispatcher
+invocations result in one POST; a separate DB connection acquires Post and
+credit locks while that HTTP function is in flight, proving the send is outside
+the claim transaction. These are not deployed BullMQ worker or live Swello
+ingestion tests.
+
+The current pre-barrier test deliberately demonstrates that a legacy refund
+can invalidate an already prepared stamp. When the separately owned central
+refund barrier is integrated, that test must assert the refund is refused and
+funding remains intact. A corrupted-funding claim test can still use an explicit
+isolated administrative ledger fixture; it must not claim the guarded legacy
+refund path escaped the barrier.
