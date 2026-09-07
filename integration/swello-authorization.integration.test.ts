@@ -65,10 +65,16 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     const fetcher = provider(); expect((await dispatch(op.id, fetcher)).status).toBe("SKIPPED");
     expect(fetcher).not.toHaveBeenCalled(); expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: op.id } })).state).toBe("INTENT");
   });
-  it.each(["source", "refund", "plan", "expired media"])("%s changed before claim cannot dispatch or refund", async mode => {
+  it.each(["source", "administrative funding corruption", "plan", "expired media"])("%s changed before claim cannot dispatch or refund", async mode => {
     const result = await prepare();
     if (mode === "source") await db.scheduledPost.update({ where: { id: postId }, data: { description: "changed" } });
-    if (mode === "refund") await refund(0.5);
+    if (mode === "administrative funding corruption") {
+      // Deliberately alter the ledger through its low-level administrative
+      // fixture seam. The normal refund API now refuses owned Swello posts;
+      // this is corruption defense, not a claim that the legacy guard escaped.
+      const account = await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } });
+      await db.$transaction(tx => postCreditEntryInTx(tx, { creditAccountId: account.id, type: "REFUND", amountCredits: 0.5, refType: "SCHEDULED_POST", refId: postId, idempotencyKey: `${postId}:admin-corruption-fixture` }));
+    }
     if (mode === "plan") await db.user.update({ where: { id: uid }, data: { plan: "FREE" } });
     if (mode === "expired media") {
       const op = await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } });
@@ -223,9 +229,11 @@ describe("Atomic Swello authorization, real disposable PostgreSQL", () => {
     expect(await balance()).toBe(9);
     expect(await db.creditLedgerEntry.findUnique({ where: { idempotencyKey: `${scheduledPostChargeKey(postId)}@r1` } })).toMatchObject({ type: "DEBIT" });
   });
-  it("refund after preparation invalidates replay without recharging", async () => {
-    await prepare(); await refund(0.5);
-    await expect(prepare()).rejects.toMatchObject({ reason: "FUNDING_CHANGED" }); expect(await balance()).toBe(9.5);
+  it("legacy refund after preparation refuses, preserving funding and the exact replay", async () => {
+    const first = await prepare();
+    await expect(refund(0.5)).rejects.toMatchObject({ reason: "TRANSPORT_OWNED" });
+    expect((await prepare()).groupId).toBe(first.groupId); expect(await balance()).toBe(9);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND" } })).toBe(0);
   });
   it("concurrent standalone debit shares the same canonical credit lock and does not double charge", async () => {
     await Promise.all([prepare(), debit()]); expect(await balance()).toBe(9);
@@ -311,17 +319,17 @@ describe("Atomic Swello authorization, real disposable PostgreSQL", () => {
     expect(result.operationIds).toHaveLength(1); expect(await balance()).toBe(9.5);
     expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).authorizationSnapshot).toMatchObject({ expectedOperationCount: 1, credit: { required: 0.5, charged: 1, refunded: 0.5 } });
   });
-  it("concurrent legacy Post→credit refund never double charges and fresh replay detects a later refund", async () => {
+  it("concurrent legacy Post→credit refund either precedes authorization or refuses owned transport", async () => {
     await debit();
-    await Promise.all([prepare(), db.$transaction(async tx => {
+    const outcomes = await Promise.allSettled([prepare(), db.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${postId} FOR UPDATE`;
       const account = await tx.creditAccount.findUniqueOrThrow({ where: { userId: uid } });
       await acquireCreditAccountLock(tx, account.id);
       await refundCreditsInTx(tx, { userId: uid, refType: "SCHEDULED_POST", refId: postId, credits: 1, idempotencyKey: `${postId}:concurrent-refund` });
     })]);
-    const remaining = await balance(); expect([9, 10]).toContain(remaining);
-    if (remaining === 10) await expect(prepare()).rejects.toMatchObject({ reason: "FUNDING_CHANGED" });
-    else expect((await prepare()).replayed).toBe(true);
+    expect(outcomes[0].status).toBe("fulfilled");
+    if (outcomes[1].status === "rejected") expect(outcomes[1].reason).toMatchObject({ reason: "TRANSPORT_OWNED" });
+    expect(await balance()).toBe(9); expect((await prepare()).replayed).toBe(true);
   });
   it.each(["FACEBOOK", "PFM", "FREE"])("%s cannot become authorized through this IG-only service", async mode => {
     if (mode === "FACEBOOK") await db.connectedAccount.updateMany({ where: { userId: uid }, data: { platform: "FACEBOOK" } });
