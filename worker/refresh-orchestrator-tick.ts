@@ -970,7 +970,9 @@ export async function runAutoRefreshViewsTick(options?: {
         });
 
         const base = `${result.totalUsers} users, ${result.totalSynced} posts synced, ${result.totalErrors} errors`;
-        const syncFailed = result.totalSynced === 0 && result.totalErrors > 0;
+        // Completion proves the pass finished, not that every account synced.
+        // Keep the daily completion timestamp even for partial failures.
+        const syncFailed = result.totalErrors > 0;
         const budgetMin = Math.round(result.deadlineMs / 60000);
         const eligible = result.totalUsers + result.usersRemaining;
         const coverageDays = worstCaseCoverageDays(result.totalUsers, eligible);
@@ -988,7 +990,7 @@ export async function runAutoRefreshViewsTick(options?: {
           lastRunAt: new Date().toISOString(),
           lastDurationMs: Date.now() - start,
           message: !result.truncated
-            ? base
+            ? `${syncFailed ? "Completed with errors: " : ""}${base}`
             : coverageDegraded
               ? `TRUNCATED at ${budgetMin}m budget — ${base}; ` +
                 `${result.usersRemaining} of ${eligible} user(s) not refreshed, and the ` +

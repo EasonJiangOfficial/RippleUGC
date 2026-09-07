@@ -47,6 +47,7 @@ vi.mock("ioredis", () => {
 
 import {
   readAllHeartbeats,
+  readHeartbeat,
   writeHeartbeat,
   shouldWriteIdleHeartbeat,
   IDLE_HEARTBEAT_INTERVAL_MS,
@@ -293,3 +294,30 @@ describe("idle-alive heartbeat — end-to-end main-loop simulation (health-sweep
     }
   });
 });
+
+
+describe("legacy partial auto refresh is normalized on read only", () => {
+  it("shows existing7613/37 as error to both monitor and admin without rewriting Redis", async () => {
+    const legacy=hb({service:"auto-refresh-views",message:"76 users, 7613 posts synced, 37 errors"});
+    const raw=JSON.stringify(legacy);mockStore.set(legacy.service,raw);mockHgetall.mockResolvedValue({[legacy.service]:raw});
+    expect(await readHeartbeat("auto-refresh-views")).toEqual({...legacy,status:"error"});
+    expect((await readAllHeartbeats()).services[legacy.service]).toMatchObject({...legacy,status:"error"});
+    expect(mockStore.get(legacy.service)).toBe(raw);
+  });
+  it.each([
+    ["auto-refresh-views","76 users, 7613 posts synced, 0 errors"],
+    ["auto-refresh-views","unrelated 37 errors in old log"],
+    ["inspiration-scraper","76 users, 7613 posts synced, 37 errors"],
+  ] as const)("does not reinterpret other messages/services %s %s",async(service,message)=>{
+    const value=hb({service,message});mockStore.set(service,JSON.stringify(value));
+    expect(await readHeartbeat(service)).toEqual(value);
+  });
+});
+
+ it("normalization requires the matching hash key and preserves running",async()=>{
+   const partial=hb({service:"auto-refresh-views",message:"76 users, 7613 posts synced, 37 errors"});
+   mockStore.set("inspiration-scraper",JSON.stringify(partial));
+   expect((await readHeartbeat("inspiration-scraper"))?.status).toBe("ok");
+   mockStore.set("auto-refresh-views",JSON.stringify({...partial,status:"running"}));
+   expect((await readHeartbeat("auto-refresh-views"))?.status).toBe("running");
+ });

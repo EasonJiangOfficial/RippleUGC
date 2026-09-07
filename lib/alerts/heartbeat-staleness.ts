@@ -169,6 +169,9 @@ export async function checkHeartbeatStaleness(signal?: AbortSignal): Promise<Sta
         service: serviceName,
         lastRunAt: heartbeat.lastRunAt,
         lastMessage: heartbeat.message,
+        ...(serviceName === "auto-refresh-views"
+          ? { heartbeatFailure: "auto-refresh-views" }
+          : {}),
       },
       entityType: "ServiceHeartbeat",
       entityId: serviceName,
@@ -176,6 +179,7 @@ export async function checkHeartbeatStaleness(signal?: AbortSignal): Promise<Sta
   }
 
   signal?.throwIfAborted();
+  await resolveCleanAutoRefresh(all, disabled, signal);
   const recoveredServices = await autoResolveRecoveredHeartbeats(all, signal);
   const absent = absentExpectedServices(all, disabled);
 
@@ -188,6 +192,36 @@ export async function checkHeartbeatStaleness(signal?: AbortSignal): Promise<Sta
     skippedDisabled,
     recoveredServices,
   };
+}
+
+/** A full, newer clean pass may close this monitor's own failure incident.
+ * Bounded/deferred passes and arbitrary process errors are not recovery proof.
+ * All ownership and freshness predicates stay in the UPDATE, so a concurrent
+ * newer failure or changed error context cannot be cleared by an older read. */
+async function resolveCleanAutoRefresh(
+  all: Awaited<ReturnType<typeof readAllHeartbeats>>,
+  disabled: Set<string>,
+  signal?: AbortSignal,
+): Promise<void> {
+  const hb = all.services["auto-refresh-views"];
+  if (!hb || hb.service !== "auto-refresh-views" || hb.stale || hb.status !== "ok" ||
+      disabled.has(hb.service) || typeof hb.message !== "string" ||
+      !/^\d+ users, \d+ posts synced, 0 errors$/.test(hb.message)) return;
+  const completedAt = new Date(hb.lastRunAt);
+  if (!Number.isFinite(completedAt.getTime()) || completedAt.getTime() > Date.now()) return;
+  signal?.throwIfAborted();
+  await prisma.systemAlert.updateMany({
+    where: {
+      source: ALERT_SOURCES.INTERNAL_ALERTS,
+      code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+      entityType: "ServiceHeartbeat",
+      entityId: "auto-refresh-views",
+      resolvedAt: null,
+      lastSeenAt: { lt: completedAt },
+      context: { path: ["heartbeatFailure"], equals: "auto-refresh-views" },
+    },
+    data: { resolvedAt: new Date(), resolvedBy: "auto/auto-refresh-clean-completion" },
+  });
 }
 
 /**
