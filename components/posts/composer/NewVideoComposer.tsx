@@ -158,6 +158,7 @@ import {
   canSeeAutoEditingUi,
   FINAL_VIDEO_AREA_TITLE,
   RAW_CLIPS_AREA_TITLE,
+  RIPPLE_POOL_TARGET,
 } from "@/lib/editor/send-clips-copy";
 import {
   BatchOrganiseScreen,
@@ -4407,6 +4408,14 @@ export function NewVideoComposer({
                     ensurePostId={ensureDraft}
                     creativePhase="NOT_STARTED"
                     hasVideo={false}
+                    beforeHandOff={async (_id, recipient) => {
+                      if (recipient !== RIPPLE_POOL_TARGET || reference?.referenceVideoId)
+                        return null;
+                      // Open in place: changing steps would unmount the clips
+                      // panel and lose the creator's upload list and brief.
+                      setPickerOpen(true);
+                      return "Choose a reference video before sending clips to Ripple editors.";
+                    }}
                     size="panel"
                   />
                 </AwaitingEditorRefreshProvider>
@@ -5445,7 +5454,8 @@ function ReferenceStep({
         </span>
       </button>
       <p className="text-center text-xs text-themed-dim">
-        Not sure yet? Skip this. You can add one from the row later.
+        Optional when posting yourself or using an assigned editor. Choose one
+        before sending clips to Ripple editors.
       </p>
     </div>
   );
