@@ -119,47 +119,27 @@ test.describe('Authentication', () => {
     await page.waitForURL(/(\/|\/login)$/, { timeout: 15_000 });
   });
 
-  test('rate limit after too many wrong attempts — returns 429', async ({
-    request,
-  }) => {
-    // Rate limit is relaxed in dev (500 attempts) so this test only runs in
-    // CI/production. The middleware enforces 10 attempts per IP per 15 min.
-    //
-    // ⛔ THIS CALL USED TO SIT AT DESCRIBE SCOPE, AND IT DARKENED THE WHOLE FILE.
-    // Playwright applies a describe-scope `test.skip()` to EVERY test in the
-    // describe, not to the one that follows it. So `!process.env.CI` — true on
-    // every local and sealed-QA run — skipped register, register-duplicate,
-    // login, wrong-password and logout along with it. Measured 2026-09-06:
-    // 6 of the 163 e2e tests skipped for this reason, and they are the entire
-    // authentication suite. AUTH HAD ZERO LOCAL E2E COVERAGE and the run looked
-    // green, because a skip is not a failure.
-    //
-    // Inside the test body it gates only this test, which is what the comment
-    // above always claimed it did.
-    test.skip(
-      !process.env.CI,
-      'Rate limit test only runs in CI (dev allows 500 attempts)',
-    );
-
-    // Use a unique X-Forwarded-For so this test doesn't poison the rate-limit
-    // bucket shared by all other tests (they all come from 127.0.0.1).
-    const fakeIp = '198.51.100.99';
+  test('production login rate limit rejects the eleventh credential attempt', async ({ request }) => {
+    test.skip(process.env.QA_PRODUCTION_AUTH !== '1',
+      'Requires the separately owned sealed production-mode app; development limits are not production evidence');
+    expect(process.env.QA_GUARD).toBeTruthy();
+    const csrf = await request.get('/api/auth/csrf');
+    expect(csrf.status()).toBe(200);
+    const { csrfToken } = await csrf.json();
+    expect(typeof csrfToken).toBe('string');
+    expect(csrfToken.length).toBeGreaterThan(20);
+    const email = uniqueEmail();
     const responses: number[] = [];
-
+    // Exercise the actual password oracle used by the login page. NextAuth's
+    // continuation only peeks at this budget and is not the consuming route.
     for (let i = 0; i < 11; i++) {
-      const res = await request.post('/api/auth/callback/credentials', {
-        headers: { 'X-Forwarded-For': fakeIp },
-        form: {
-          email: 'ratelimit-test@example.com',
-          password: 'wrong',
-          csrfToken: 'fake',
-          json: 'true',
-        },
+      const response = await request.post('/api/auth/2fa/start', {
+        headers: { Origin: process.env.BASE_URL!, 'X-CSRF-Token': csrfToken },
+        data: { email, password: 'invalid-local-fixture-password' },
       });
-      responses.push(res.status());
+      responses.push(response.status());
     }
-
-    // At least the last response should be 429
-    expect(responses).toContain(429);
+    expect(responses.slice(0, 10)).toEqual(Array(10).fill(401));
+    expect(responses[10]).toBe(429);
   });
 });

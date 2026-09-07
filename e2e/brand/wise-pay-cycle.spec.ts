@@ -9,7 +9,7 @@
  * The owner-removed PayoutMethodSelector has no mounted app caller, so its
  * three obsolete browser tests were retired; component and API tests retain
  * their contracts. Do not recreate that removed product surface for a test.
- * Remaining fixme entries are explicitly unverified and never count as proof.
+ * Provider-side settlement remains outside these local browser contracts.
  */
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { loginAsBrand, BRAND_EMAIL } from "../helpers/auth";
@@ -595,15 +595,7 @@ test.describe("Payment Integrations server gate", () => {
   });
 });
 
-// ─── wave-2 / not-yet-wired journeys ────────────────────────────────────────
-//
-// `test.fixme(title, body)` — NOT `test.fixme(condition, description)` (that
-// overload annotates tests declared AFTER it in the same scope; called bare
-// at module scope with nothing following it, it would silently do nothing).
-// `test.fixme(title, body)` declares a real, independently-listed test entry
-// that Playwright SKIPS by default — exactly what "activate later" needs:
-// visible in `playwright test --list`, not executed, with a real body ready
-// to go once the gap it cites is closed (just delete `.fixme`).
+// Actual connection, dispatch recovery and notification navigation.
 
 test('Connect Wise requires explicit profile selection through actual local API and storage', async ({ page }) => {
   const brand = await withPrisma(async prisma => {
@@ -782,11 +774,30 @@ for (const lostAcknowledgement of [false, true]) {
   });
 }
 
-test.fixme(
-  "Payment/cycle audit view + repaired recovery deep links (spec §4.3, §7.9; phase I, §9)",
-  async () => {
-    // GAP THIS IS BLOCKED ON: /brand/payments/[paymentId] does not exist yet
-    // (spec §1b, G7, verbatim: "the route doesn't exist") — nothing to
-    // navigate to or assert on. Placeholder for the same reason as above.
-  },
-);
+test('a saved Wise failure notification opens the current payments page and persists read state', async ({ page }) => {
+  await loginAsBrand(page);
+  // Seed only the notification boundary. No payout or provider request is
+  // generated; the real inbox GET, read PATCH and mounted navigation run.
+  const notification = await withPrisma(async prisma => {
+    const brand = await prisma.user.findUniqueOrThrow({ where: { email: BRAND_EMAIL }, select: { id: true } });
+    return prisma.notification.create({ data: {
+      userId: brand.id, type: 'PAYMENT_FAILED',
+      title: 'Wise payout needs attention — local browser fixture',
+      body: 'Review this synthetic payout notification.', linkUrl: '/brand/payments',
+    }, select: { id: true, userId: true, title: true } });
+  });
+  try {
+    await page.goto('/brand/dashboard');
+    await page.getByRole('button', { name: 'Notifications', exact: true }).click();
+    await page.getByText(notification.title, { exact: true }).click();
+    await expect(page).toHaveURL(/\/brand\/payments$/);
+    await expect(page.getByRole('heading', { name: 'Creator payments', exact: true })).toBeVisible();
+    expect(await withPrisma(prisma => prisma.notification.findUniqueOrThrow({
+      where: { id: notification.id }, select: { read: true },
+    }))).toEqual({ read: true });
+  } finally {
+    await withPrisma(prisma => prisma.notification.deleteMany({ where: {
+      id: notification.id, userId: notification.userId,
+    } }));
+  }
+});
