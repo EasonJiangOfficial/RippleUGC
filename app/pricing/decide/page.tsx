@@ -443,7 +443,7 @@ export default function PricingDecidePage() {
           <EarningsFlow initialAnswers={prefill} initialNeeds={prefillNeeds} onExit={() => setGate("cards")} onComplete={(completed, completedNeeds) => { setAnswers({ v: 2, answers: completed, needs: completedNeeds, answeredAt: new Date().toISOString() }); setGate("cards"); }} />
         ) : (
           <div className="mt-8 space-y-4">
-            <button type="button" disabled={startingTrial} onClick={startTrial} className="rounded-md bg-[var(--accent-fill)] px-6 py-3 text-sm font-medium text-white disabled:opacity-50">
+            <button type="button" disabled={startingTrial} onClick={startTrial} className="rounded-md bg-[var(--accent-fill)] px-6 py-3 text-sm font-medium text-[var(--accent-fill-label)] disabled:opacity-50">
               {startingTrial ? "Opening your trial…" : trialEndsAt ? "Continue free trial" : "Start my free trial"}
             </button>
             <button type="button" onClick={() => setTrialOffer(false)} className="block text-sm text-[var(--text-muted)] underline">Choose a paid plan instead</button>
