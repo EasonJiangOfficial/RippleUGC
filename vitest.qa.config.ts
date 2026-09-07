@@ -34,7 +34,35 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     pool: 'forks',
-    fileParallelism: true,
+    /**
+     * ⛔ FALSE, AND IT IS NOT A PERFORMANCE OVERSIGHT — MEASURED 2026-09-06.
+     *
+     * Every hunt file runs against ONE shared database (`ripplev2_qa`), and a
+     * large minority of them drive GLOBAL sweeps: `drainOutbox()` takes every
+     * PENDING row in the table, `runDailyDiscordDigest()` mails every eligible
+     * member, the escrow and outbox crons walk whole tables. A global sweep
+     * cannot be scoped to "my rows" from the outside, so while a sibling file
+     * is inserting, the sweep under test picks the sibling's rows up and counts
+     * them as its own. That is not a product defect and no amount of per-file
+     * cleanup fixes it — the rows exist DURING the sweep, not after it.
+     *
+     * Measured on the same tree, same commit, back to back:
+     *   fileParallelism: true   ->  Tests  9 failed | 273 passed (282)
+     *   fileParallelism: false  ->  Tests  6 failed | 276 passed (282)
+     * The three that changed verdict — dn-04, dn-09, dn-11 — were reading
+     * OTHER files' digest sends and outbox rows (dn-11 asserted `unknown === 1`
+     * and got 5; dn-09 asserted 3 deliveries and got 6). All three pass ALONE.
+     *
+     * The cost is the whole reason to state it here: 15.6s -> 88.5s. That is
+     * the correct trade for a suite whose entire job is to be believed — a
+     * hunt suite that reports a red nobody can reproduce costs an agent run,
+     * which is worth far more than 73 seconds.
+     *
+     * ⚠️ Do NOT set this back to `true` to speed the suite up. The way to get
+     * the parallelism back is a database PER FILE (or per lane, as
+     * `QA_LANE`/`env.sh` already does for the app), not a shared one.
+     */
+    fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 30_000,
     include: [

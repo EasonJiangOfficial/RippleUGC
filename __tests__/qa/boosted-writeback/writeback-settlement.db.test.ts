@@ -62,6 +62,13 @@ describe("staff-sheet write-back settlement (lane DB + stub)", () => {
     const ids = posts.map((p) => p.id);
     await prisma.platformPost.deleteMany({ where: { connectedAccountId: { in: [TT, YT, FB] } } });
     await prisma.postLog.deleteMany({ where: { scheduledPostId: { in: ids } } });
+    // Settlement mints `post-success:<postId>` EmailOutbox rows and leaves them
+    // PENDING. This file used to leak them into the shared hunt database, where
+    // the next test to call the GLOBAL `drainOutbox()` sent them and counted
+    // them as its own — measured as dn-01 receiving
+    // ['qa-dn01:double-send', 'post-success:bw-p3-…', 'post-success:bw-crash-…',
+    // 'post-success:bw-fresh-…'] instead of its one key. Own rows, own cleanup.
+    await prisma.emailOutbox.deleteMany({ where: { messageKey: { contains: RUN } } });
     await prisma.postTarget.deleteMany({ where: { scheduledPostId: { in: ids } } });
     await prisma.scheduledPost.deleteMany({ where: { id: { in: ids } } });
     await prisma.connectedAccount.deleteMany({ where: { id: { in: [TT, YT, FB] } } });

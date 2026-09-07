@@ -51,7 +51,19 @@ import { prisma } from "@/lib/prisma";
 import { startAdminImpersonation } from "@/lib/admin/impersonation";
 
 const ADMIN = "qa-user-admin";
-const TARGET = "qa-ts-plain";
+// ⚠️ NOT `qa-ts-plain`. The docblock above claims this file "reuses the seed's
+// own accounts (qa-user-admin, qa-ts-plain)" — measured 2026-09-06, that is
+// false: `qa-ts-plain` is a user the hunter created BY HAND in their own lane
+// and it is in no seed, so against the shared hunt database every
+// `startAdminImpersonation` returned its 404 "User not found" branch. That
+// branch resolves (it returns `{error: NextResponse}` rather than throwing), so
+// three "successful" starts wrote ZERO rows and the test read `live = 0` — an
+// assertion failure that looks exactly like the over-closing bug it is meant to
+// catch, while never reaching the transaction it is testing at all.
+// `qa-user-creator-tenancy` is in the seed and is role CREATOR / adminRole USER,
+// so it passes the "target exists" and "not another admin" guards and the
+// concurrency assertion below is actually exercised.
+const TARGET = "qa-user-creator-tenancy";
 
 const closeAll = () =>
   prisma.adminImpersonationSession.updateMany({
