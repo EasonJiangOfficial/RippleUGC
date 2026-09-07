@@ -4232,7 +4232,7 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       throw error;
     }
   });
-});
+}, { name: "swello-account-sync" });
 
 // Each deployed service samples its own cgroup. Shared queue/database pressure
 // is sampled only by housekeeping; the stable service lock spans rolling deploys.

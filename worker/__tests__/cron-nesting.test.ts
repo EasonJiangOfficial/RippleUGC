@@ -204,6 +204,7 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // 53 -> 55: Instagram and TikTok public PARTNER history, every 15 minutes
     // under enrich. YouTube now also resumes on this cadence.
     // 55 -> 56: service-scoped runtime capacity, every five minutes.
-    expect(sites.length).toBe(56);
+    // 56 -> 57: guarded Swello account import, every five minutes under housekeeping.
+    expect(sites.length).toBe(57);
   });
 });
