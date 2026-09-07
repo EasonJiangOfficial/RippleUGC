@@ -15,6 +15,7 @@ import {
   fetchGuildMember,
   listGuildMembers,
   createGuildChannel,
+  deleteChannel,
   postChannelMessage,
   addGuildMember,
   addGuildMemberRole,
@@ -426,5 +427,23 @@ describe("addGuildMember — the automatic join", () => {
     expect(out.ok).toBe(false);
     if (out.ok) throw new Error("unreachable");
     expect(out.failure.kind).toBe("unavailable");
+  });
+});
+
+describe("deleteChannel", () => {
+  it("deletes exactly the encoded channel with a bounded request", async () => {
+    fetchMock.mockResolvedValue(res({},200));
+    expect(await deleteChannel("test-token", "channel/id")).toEqual({ok:true,value:true});
+    expect(fetchMock).toHaveBeenCalledWith(`${DISCORD_API}/channels/channel%2Fid`, expect.objectContaining({method:"DELETE",signal:expect.any(AbortSignal)}));
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+  it("treats a deleted channel's 404 as complete", async () => {
+    fetchMock.mockResolvedValue(res({code:10003,message:"Unknown Channel"},404));
+    expect(await deleteChannel("test-token", "old")).toEqual({ok:true,value:true});
+  });
+  it("surfaces 429 and does not retry inside the transport", async () => {
+    fetchMock.mockResolvedValue(res({retry_after:2,global:true},429));
+    expect(await deleteChannel("test-token", "room")).toMatchObject({ok:false,failure:{kind:"rate_limited",retryAfterMs:2000,global:true}});
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
