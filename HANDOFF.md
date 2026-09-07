@@ -5,6 +5,64 @@ unless it says otherwise.
 
 ---
 
+## 0. LIVE PRODUCTION INCIDENT — 2026-09-07, FIXED
+
+**Symptom (owner, verbatim):** *"multiple people are having problems with
+uploading"*, *"on production"*. Discord: *"uploads wont work for me for some
+reason"*.
+
+**Root cause:** Vercel production had **107 env vars and not one storage var**
+— no `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` or
+`S3_BUCKET_NAME`, in *any* Vercel environment. The Railway workers had all
+four. So every Vercel path through `lib/storage.ts` threw
+`StorageNotConfiguredError`. The two deploy targets hold SEPARATE env sets and
+nothing reconciles them.
+
+**Measured** (`get_runtime_errors`, 24h window, before the fix):
+
+| Route | Failures | Users | First seen |
+|---|---|---|---|
+| `[resolve-image]` (`/api/campaigns`, community dashboards) | 1581 | 5 | 2026-07-12 |
+| `/api/videos/multipart/create` | 18 | 3 | 2026-09-06 22:19 |
+| `/api/user/avatar`, `/api/brand/logo` | 2 | 1 | — |
+| `/api/videos/[id]/stream` | 1 | 1 | — |
+| `/api/videos/from-drive` | 1 | 1 | — |
+
+The image-signing half had been broken for ~2 months and was invisible because
+those routes still answered **HTTP 200** — it showed up only in the runtime
+error table, never in a status code.
+
+**Fix applied:** copied the four vars from `.env.local` to Vercel production
+(keys as `Secret`, region/bucket as `Config`) and redeployed the SAME commit
+(`dpl_CiSUtvBR3sfs3ZuraN3fw3f47inZ`, Ready, aliased to `*.rippleugc.com`).
+Before writing, the values were confirmed byte-identical to Railway's by
+sha256 prefix, and proven live with a read-only `ListObjectsV2 MaxKeys=1`
+against `auto-ugc-761095311734-us-east-1-an` (us-east-1).
+
+⚠️ **Vercel captures env per deployment** — adding a var does nothing until a
+redeploy. No code change was involved.
+
+**Proven:** vars present on production; redeploy Ready and aliased; credentials
+valid against the right bucket; zero storage errors on the new deployment.
+**NOT proven:** an authenticated upload driven end to end. Nobody has uploaded
+a file through the new deployment yet. **Owner: upload one video on
+www.rippleugc.com to close this out.**
+
+**Env drift audit:** every Railway var name was diffed against Vercel
+production. Only 4 differ and all are correctly worker-only
+(`WORKER_ROLES`, `POSTING_PAUSED`, `NON_ADMIN_PROVIDER`,
+`CLAUDE_CODE_OAUTH_TOKEN`). S3 was the sole real drift.
+
+**Also answered for the Discord reply:** Snapchat is NOT supported — the
+`Platform` enum on `main` is `INSTAGRAM | TIKTOK | YOUTUBE | FACEBOOK` (the
+same four the trial's "5 boosted posts across 4 platforms" ruling prices).
+"Where is the option to upgrade?" — `components/layout/Sidebar.tsx:1264`
+renders "Upgrade to Pro" **only for genuine FREE creators**, so a paying user
+sees no upgrade entry point and must reach `/pricing` directly. V2's
+lite→pro→max upgrade prompts fix this; on today's production it is a real gap.
+
+---
+
 ## 1. WHERE THE CODE IS
 
 - Launch branch: **`v2/catchup`**, head **`5736b4364`**, pushed.
