@@ -24,7 +24,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const store = vi.hoisted(() => ({ seq: 0 }));
+const store = vi.hoisted(() => ({ seq: 0, posts: new Map<string, Record<string, unknown>>() }));
 
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
@@ -34,7 +34,7 @@ const db = vi.hoisted(() => ({
   // defaults to "satisfied" in beforeEach below.
   connectedAccount: { findMany: vi.fn(), count: vi.fn() },
   campaign: { findFirst: vi.fn() },
-  scheduledPost: { create: vi.fn(), update: vi.fn() },
+  scheduledPost: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
   $transaction: async (fn: (tx: unknown) => unknown) => fn(db),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -214,6 +214,7 @@ function req(): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   store.seq = 0;
+  store.posts.clear();
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
   process.env.GOOGLE_CLIENT_ID = "cid";
   process.env.GOOGLE_CLIENT_SECRET = "csec";
@@ -244,16 +245,18 @@ beforeEach(() => {
     brand: null,
     fulfilment: "BOOSTED",
   });
-  db.scheduledPost.create.mockImplementation(
-    async ({ data }: { data: Record<string, unknown> }) => ({
-      id: `post-${++store.seq}`,
-      ...data,
-      campaign: null,
-      user: { name: "C", email: "c@example.com" },
-      targets: [],
-    }),
-  );
-  db.scheduledPost.update.mockResolvedValue({});
+  db.scheduledPost.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+    const row = { id: `post-${++store.seq}`, ...data, publishTransport: null, campaign: null, user: { name: "C", email: "c@example.com" }, targets: [] };
+    store.posts.set(row.id, row);
+    return row;
+  });
+  db.scheduledPost.findUnique.mockImplementation(async ({ where }) => store.posts.get(where.id) ?? null);
+  db.scheduledPost.updateMany.mockImplementation(async ({ where, data }) => {
+    const row = store.posts.get(where.id);
+    if (!row || row.publishTransport !== where.publishTransport) return { count: 0 };
+    Object.assign(row, data);
+    return { count: 1 };
+  });
   queueMocks.postQueueAdd.mockResolvedValue({});
   queueMocks.enqueuePostReminder.mockResolvedValue(undefined);
   sheetWriteMock.mockResolvedValue({ ok: true, updatedRange: "Scheduled!A7:J7" });
