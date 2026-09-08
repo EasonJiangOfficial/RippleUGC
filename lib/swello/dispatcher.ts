@@ -57,6 +57,7 @@ export async function dispatchSwelloSchedule(
   if (!claimed) return { status: "SKIPPED", reason: "NOT_CLAIMED" };
   let outcome: "UNKNOWN" | "RECEIPT_PENDING" = "UNKNOWN";
   let remoteContentId: number | undefined, remotePostId: string | undefined;
+  let remoteScheduledFor: Date | undefined;
   try {
     // A lock wait may consume the lead window. No network in that case, but
     // keep the claimed attempt uncertain instead of minting a fresh retry.
@@ -81,6 +82,7 @@ export async function dispatchSwelloSchedule(
         outcome = "RECEIPT_PENDING";
         remoteContentId = response.data.content_id;
         remotePostId = post.id;
+        remoteScheduledFor = new Date(post.scheduled_for);
       }
     }
   } catch {
@@ -89,6 +91,6 @@ export async function dispatchSwelloSchedule(
   }
   // Do not catch persistence failure and invent success. The durable lease
   // survives; a later invocation makes it UNKNOWN and never re-POSTs it.
-  await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId }, clock());
+  await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(remoteScheduledFor ? { remoteScheduledFor } : {}) }, clock());
   return { status: outcome };
 }

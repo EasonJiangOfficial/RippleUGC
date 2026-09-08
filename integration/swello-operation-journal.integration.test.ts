@@ -39,6 +39,36 @@ const proof = (operation: { id: string; clientReference: string }) => ({ operati
 async function attempted() { const operation = await prepare(); return (await claimSwelloOperation(operation.id, uid, now))!; }
 
 describe("Swello operation journal, disposable real PostgreSQL", () => {
+  it("keeps distinct sibling provider times without changing requested time or source", async () => {
+    const first = await attempted();
+    await db.connectedAccount.create({ data: { id: `${accountId}-second`, userId: uid, campaignId: cid, platform: "TIKTOK", platformUserId: "partner:swello:7789", username: "fixture2", provider: "PARTNER", accessToken: "", providerAccountId: "7789" } });
+    await db.swelloAccountMapping.create({ data: { id: `${mapId}-second`, creatorMappingId: creatorMapId, connectedAccountId: `${accountId}-second`, remoteAccountId: 7789, platform: "TIKTOK", schedulable: true, observedAt: now } });
+    const sibling = await prepareSwelloOperation({ ...input(), accountMappingId: `${mapId}-second`, requestBody: { ...input().requestBody, accounts: [7789] } });
+    const second = (await claimSwelloOperation(sibling.id, uid, now))!;
+    const times = [new Date("2026-09-08T12:17:00Z"), new Date("2026-09-08T11:41:00Z")];
+    for (const [i, operation] of [first, second].entries()) {
+      const saved = await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 991 + i, remotePostId: `remote-${i}`, remoteScheduledFor: times[i] }, now);
+      expect(saved.remoteScheduledFor).toEqual(times[i]);
+      expect(saved.requestHash).toBe(operation.requestHash); expect(saved.requestBody).toEqual(operation.requestBody);
+    }
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).scheduledAt).toEqual(now);
+  });
+  it("stale attempts and mismatched receipts cannot overwrite a recorded provider time", async () => {
+    const operation = await attempted();
+    const time = new Date("2026-09-08T12:17:00Z");
+    const receipt = { operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING" as const, remoteContentId: 991, remotePostId: "remote", remoteScheduledFor: time };
+    await recordSwelloAttempt(receipt, now);
+    await expect(recordSwelloAttempt({ ...receipt, attemptToken: "stale", remoteScheduledFor: now })).rejects.toMatchObject({ reason: "STALE_ATTEMPT" });
+    await expect(recordSwelloAttempt({ ...receipt, remotePostId: "foreign", remoteScheduledFor: now })).rejects.toMatchObject({ reason: "RECEIPT_MISMATCH" });
+    await expect(recordSwelloAttempt({ ...receipt, remoteScheduledFor: now })).rejects.toMatchObject({ reason: "RECEIPT_MISMATCH" });
+    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } })).remoteScheduledFor).toEqual(time);
+    expect((await recordSwelloAttempt({ ...receipt, remoteScheduledFor: undefined })).remoteScheduledFor).toEqual(time);
+  });
+  it("invalid provider time is refused before any receipt is written", async () => {
+    const operation = await attempted();
+    await expect(recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 991, remotePostId: "remote", remoteScheduledFor: new Date("invalid") })).rejects.toMatchObject({ reason: "INVALID_INPUT" });
+    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } })).state).toBe("ATTEMPTING");
+  });
   it("eight concurrent submissions share one immutable operation/reference/key and only one lease", async () => {
     const operations = await Promise.all(Array.from({ length: 8 }, prepare));
     expect(new Set(operations.map(o => o.id)).size).toBe(1);
