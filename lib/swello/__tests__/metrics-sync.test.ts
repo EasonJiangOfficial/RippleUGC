@@ -44,6 +44,12 @@ it("persists rate limit cooldown and stops later candidates", async () => {
   const before = Date.now(); const result = await syncSwelloMetrics({ importMetrics: vi.fn() }, budget);
   expect(result).toMatchObject({ requests: 1, checked: 1, capped: true }); expect(m.read).toHaveBeenCalledTimes(1);
   expect(m.updateMany.mock.calls[0][0].data.statusCheckedAt.getTime()).toBeGreaterThanOrEqual(before + 60000);
+  expect(m.updateMany.mock.calls[0][0].where).not.toHaveProperty("version");
+});
+it("reports non-rate-limit provider failures without rotating them as successful polls", async () => {
+  const error = new SwelloError("HTTP", "READ_FAILED", 500); m.read.mockRejectedValue(error);
+  await expect(syncSwelloMetrics({ importMetrics: vi.fn() }, budget)).rejects.toBe(error);
+  expect(m.updateMany).not.toHaveBeenCalled();
 });
 it("never exceeds remaining HTTP budget across candidates", async () => {
   m.findMany.mockResolvedValue([candidate, { ...candidate, id: "other" }]);

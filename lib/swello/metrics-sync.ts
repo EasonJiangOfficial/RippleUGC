@@ -30,7 +30,7 @@ export async function syncSwelloMetrics(
   result.capped = candidates.length > budget.maxOperations;
   for (const candidate of candidates.slice(0, budget.maxOperations)) {
     if (!enabled() || Date.now() >= deadline || result.requests >= budget.maxRequests || await cooldown()) { result.capped = true; break; }
-    let checkedAt = new Date(), stop = false;
+    const checkedAt = new Date();
     let observation: SwelloPost | null = null, metricsAsOf: string | null = null;
     try {
       const config = swelloConfig();
@@ -47,8 +47,14 @@ export async function syncSwelloMetrics(
       if (!(error instanceof SwelloError)) throw error;
       if (error.status === 429 || error.retryAfterMs !== null) {
         const delay = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) ? Math.max(0, error.retryAfterMs) : 300000;
-        checkedAt = new Date(Math.min(8640000000000000, Date.now() + delay)); stop = true;
+        const until = new Date(Math.min(8640000000000000, Date.now() + delay));
+        // Backoff is provider-wide, not an observation of this version. A
+        // concurrent link/status update must not erase the rate-limit signal.
+        await prisma.swelloOperation.updateMany({ where: { id: candidate.id, action: "SCHEDULE", OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: until } }] }, data: { statusCheckedAt: until, version: { increment: 1 } } });
+        result.checked++; result.capped = true;
+        return result;
       }
+      throw error;
     }
     if (observation && enabled() && Date.now() < deadline) {
       const imported = await dependencies.importMetrics({ operationId: candidate.id, userId: candidate.scheduledPost.userId, expectedVersion: candidate.version, observation, metricsAsOf });
@@ -58,7 +64,6 @@ export async function syncSwelloMetrics(
     // after metric commit only retries the writer's deterministic receipt.
     await prisma.swelloOperation.updateMany({ where: { id: candidate.id, version: candidate.version, OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: checkedAt } }] }, data: { statusCheckedAt: checkedAt, version: { increment: 1 } } });
     result.checked++;
-    if (stop) { result.capped = true; break; }
   }
   return result;
 }
