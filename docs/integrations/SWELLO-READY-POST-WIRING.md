@@ -51,13 +51,13 @@ Do not enable a rollout that would leave blocked selected posts without that
 operational recovery path. Approval and post-PATCH release paths still require
 the coordinated selector/transition work in item 3.
 
-Additional activation audit: an unbound selection releases its Post lock before
-legacy handoff. Mapping import locks User/Campaign/CreatorMapping, not that Post;
-a concurrent new binding has no proven shared serialization with the legacy
-decision. Resolve that boundary with a durable per-post routing decision or a
-shared binding/handoff invariant before enabling selection. A repeated unlocked
-mapping read alone is not proof. Creation selection follows its existing debit;
-it does not acquire User or Campaign locks after the Post lock.
+Transport crossover audit: mapping import creates a new ConnectedAccount and
+mapping atomically, refusing occupied legacy slots; it does not retrofit an
+existing target account. Even concurrent selection is serialized against legacy
+claims: a committed publishJobId/handoff refuses selection; a committed pending
+transport refuses the legacy NULL-only claim. Binding does not retroactively
+migrate an already handed-off legacy post. Creation selection follows its
+existing debit; it does not acquire User or Campaign locks after the Post lock.
 
 `afterEnqueue` has no production caller (only scheduling tests pass it). The
 Swello branch deliberately skips legacy queue/VA reminders and Sheet effects;

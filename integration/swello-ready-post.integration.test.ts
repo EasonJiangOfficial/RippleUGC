@@ -71,6 +71,27 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
     postId, scheduledAt: (await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).scheduledAt,
     intent: { origin: "CREATOR_API", userId: uid, campaignId: cid, hasVideo: true, hasTargets: true, willPublish: true, premiumRail: true, plan: "PRO" },
   });
+  it.each(["legacy", "swello"])("serializes %s-first transport claims without crossover", async (first) => {
+    let release!: () => void;
+    let entered!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const claimed = new Promise<void>(resolve => { entered = resolve; });
+    const legacyClaim = (tx: typeof db) => tx.scheduledPost.updateMany({ where: { id: postId, publishTransport: null }, data: { publishJobId: "synthetic-legacy-job" } });
+    const winner = db.$transaction(async tx => {
+      const result = first === "legacy"
+        ? (await legacyClaim(tx as typeof db)).count === 1
+        : await selectSwelloTransportInTx(tx, { userId: uid, scheduledPostId: postId });
+      entered(); await barrier; return result;
+    });
+    await claimed;
+    const loser = first === "legacy" ? select() : legacyClaim(appDb as typeof db).then(result => result.count === 1);
+    release();
+    expect(await winner).toBe(true);
+    expect(await loser).toBe(false);
+    const row = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+    expect(row.publishTransport).toBe(first === "legacy" ? null : SWELLO_PENDING_TRANSPORT);
+    expect(row.publishJobId).toBe(first === "legacy" ? "synthetic-legacy-job" : null);
+  });
   it("actual enqueue selects mapped targets, dispatches and never touches legacy delivery", async () => {
     const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
     expect(await enqueue()).toMatchObject({ destination: "SWELLO", jobId: null, swello: { status: "RECEIPT_PENDING" } });
