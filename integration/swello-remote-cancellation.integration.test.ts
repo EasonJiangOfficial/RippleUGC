@@ -88,6 +88,24 @@ const cancel = (fetcher: typeof fetch, userId = uid) => cancelRemoteSwelloPost({
 async function balance() { return (await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber(); }
 afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); });
 describe("remote cancellation with real journal and bounded refunds", () => {
+  it("cancels confirmed targets beside a proven confirmation-required sibling without refunding or retrying it", async () => {
+    const sibling = await partial("UNKNOWN"); const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
+    await recordSwelloAttempt({ operationId: sibling.id, attemptToken: sibling.attemptToken!, outcome: "CONFIRMATION_REQUIRED" });
+    const res = await deleteRoute(); expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "SWELLO_CANCEL_PARTIAL", cancelled: false, cancelledCount: 1 });
+    await cancel(fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: sibling.id } })).toMatchObject({ state: "CONFIRMATION_REQUIRED", refusalCode: "NEEDS_CONFIRMATION", remoteContentId: null, remotePostId: null });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(1);
+  });
+  it.each(["code", "observed", "time", "token"])("rejects malformed confirmation-required evidence: %s", async field => {
+    const sibling = await partial("UNKNOWN"); const fetcher = provider();
+    await recordSwelloAttempt({ operationId: sibling.id, attemptToken: sibling.attemptToken!, outcome: "CONFIRMATION_REQUIRED" });
+    await db.swelloOperation.update({ where: { id: sibling.id }, data: field === "code" ? { refusalCode: null } : field === "observed" ? { receiptObservedAt: new Date() } : field === "time" ? { remoteScheduledFor: new Date() } : { attemptToken: null } });
+    await expect(cancel(fetcher)).rejects.toMatchObject({ reason: "INVALID_GROUP" });
+    expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(9);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(0);
+  });
   it.each(["UNKNOWN", "ATTEMPTING", "RECEIPT_PENDING"] as const)("cancels only confirmed siblings while %s retains its debit and identity", async state => {
     const sibling = await partial(state); const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
     const res = await deleteRoute(); expect(res.status).toBe(409);

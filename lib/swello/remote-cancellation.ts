@@ -50,7 +50,10 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   for (const op of group) {
     const hasIds = Number.isInteger(op.remoteContentId) && op.remoteContentId! > 0 && !!op.remotePostId?.trim();
     const noIds = op.remoteContentId === null && op.remotePostId === null;
-    if (!["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(op.state) || (!hasIds && !noIds)) return refuse("INVALID_GROUP");
+    if (!["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED", "CONFIRMATION_REQUIRED"].includes(op.state) || (!hasIds && !noIds)) return refuse("INVALID_GROUP");
+    // A proven no-write warning is a valid paid sibling, not cancellation or
+    // retry authority. Recheck its evidence: the DB constrains only action/state.
+    if (op.state === "CONFIRMATION_REQUIRED" && (!noIds || op.remoteScheduledFor !== null || op.receiptObservedAt !== null || op.receiptConfirmedAt !== null || op.refusalCode !== "NEEDS_CONFIRMATION")) return refuse("INVALID_GROUP");
     if (op.state === "INTENT" ? (op.firstAttemptAt || op.attemptToken || op.leaseExpiresAt || !noIds || op.receiptConfirmedAt) : (!op.firstAttemptAt || !op.attemptToken)) return refuse("INVALID_GROUP");
     if (["RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(op.state) && !hasIds) return refuse("INVALID_GROUP");
     if (op.state === "RECEIPT_CONFIRMED" ? !op.receiptConfirmedAt : op.receiptConfirmedAt !== null) return refuse("INVALID_GROUP");
