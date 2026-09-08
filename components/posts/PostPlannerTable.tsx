@@ -138,8 +138,6 @@ import {
 } from "@/lib/planner/group-mode";
 import type { PlannerView } from "@/lib/planner/view-control";
 import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
-import { PlannerPropertiesWorkspace } from "@/components/posts/PlannerPropertiesWorkspace";
-import { usePlannerProperties } from "@/lib/hooks/usePlannerProperties";
 import { derivePostTitle } from "@/lib/planner/post-title";
 import {
   buildOptimisticDraft,
@@ -181,7 +179,6 @@ export interface PostPlannerTableProps {
     slotIndex?: number,
   ) => void;
   refreshKey?: number;
-  view?: PlannerView;
   /**
    * Lets the page swap this table for `<PostCalendar />`.
    *
@@ -420,7 +417,6 @@ function unanimousCampaignId(
 export function PostPlannerTable({
   onRowClick,
   refreshKey,
-  view = "list",
   // No-op default: viewer-only/harness call sites (see the prop's own doc)
   // never pass this, and the menu component below requires the callback.
   onViewChange = () => {},
@@ -428,7 +424,6 @@ export function PostPlannerTable({
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
   const [posts, setPosts] = useState<ApiPost[]>([]);
-  const properties = usePlannerProperties(posts.map(post => post.id).filter(id => !isPlaceholderRow(id)));
   // A FAILED LOAD IS NOT AN EMPTY PLANNER. The poll used to `return` silently
   // on a non-ok response, leaving `posts` at [] — so a 500 from /api/posts
   // rendered "Nothing planned yet" over a planner holding thousands of rows.
@@ -896,10 +891,6 @@ export function PostPlannerTable({
     // `today` re-runs this at local midnight so "Up next" doesn't go stale on
     // a tab left open overnight.
   }, [filtered, sortMode, today]);
-
-  const propertyPostsById = useMemo(() => new Map(
-    dateSections.flatMap(section => section.posts).map(post => [post.id, post as ApiPost]),
-  ), [dateSections]);
 
   /**
    * Campaign accent colour for a flat row. In phase mode the colour rides on
@@ -2522,14 +2513,14 @@ export function PostPlannerTable({
             `groupMode === "none"` flat discriminator the drag-order code
             branches on behave exactly as before. */}
         <div className="flex min-w-0 items-center sm:ml-auto">
-          {!properties.ready && <PlannerViewMenu
-            view={view}
+          <PlannerViewMenu
+            view="list"
             onViewChange={onViewChange}
             groupMode={groupMode}
             onGroupModeChange={handleGroupModeChange}
             sortMode={sortMode}
             onSortModeChange={handleSortModeChange}
-          />}
+          />
         </div>
         {/* Figure readout — the data voice: mono, micro caps, tabular. */}
         <div className="text-micro font-mono uppercase nums text-themed-dim whitespace-nowrap">
@@ -2545,51 +2536,6 @@ export function PostPlannerTable({
         </div>
       </div>
 
-      {!properties.ready && properties.error && <div role="alert" className="rounded-lg border border-themed p-3 text-sm">{properties.error}<button type="button" className="ml-2 underline" onClick={() => void properties.reload()}>Retry properties</button></div>}
-      {properties.ready && !loadFailed ? <PlannerPropertiesWorkspace
-        state={properties}
-        view={view}
-        onViewChange={onViewChange}
-        rows={dateSections.flatMap(section => section.posts).map(post => ({
-          id: post.id,
-          status: coerceCreativePhase(post.creativePhase),
-          scheduledAt: post.scheduledAt,
-          description: post.description ?? "",
-          editorStatus: (post as ApiPost).atEditors || post.creativePhase === "EDITING" ? ((post as ApiPost).editorState || "WITH_EDITORS") : null,
-          sortOrder: post.sortOrder,
-          title: rowTitle(post as ApiPost),
-          thumbnail: (post as ApiPost).video?.thumbnailUrl,
-          placeholder: isPlaceholderRow(post.id),
-          pending: pendingPhase.has(post.id),
-        }))}
-        onRowClick={id => {
-          const post = dateSections.flatMap(section => section.posts).find(post => post.id === id);
-          if (post) handleRowClick(post as ApiPost);
-        }}
-        onAdd={() => handleAddToPhase("NOT_STARTED")}
-        onStatusChange={(id, phase) => handlePhaseChange(id, phase)}
-        renderWorkflowCell={(row, propertyCell) => {
-          const post = propertyPostsById.get(row.id);
-          if (!post) return null;
-          return <Row
-            post={post}
-            propertyCell={propertyCell}
-            onClick={() => handleRowClick(post)}
-            isPending={pendingPhase.has(post.id)}
-            onPhaseChange={next => handlePhaseChange(post.id, next)}
-            onScheduleChange={next => handleInlineReschedule(post.id, next)}
-            onFootageUpdate={patch => handleFootageUpdate(post.id, patch)}
-            brandColor={campaignColorFor(post.campaignId)}
-            campaignName={campaignNameFor(post.campaignId)}
-            rowBoosted={rowBoostedFor(post)}
-            brandId={campaignBrandIdFor(post.campaignId)}
-            isPlaceholder={isPlaceholderRow(post.id)}
-            onDeleteRequest={() => handleRowDeleteRequest(post)}
-            dragAttrs={null} dragListeners={null} dragRef={null}
-            isDragging={false} dragEnabled={false}
-          />;
-        }}
-      /> : <>
       {query.trim() && sections.length === 0 && (
         <EmptyState
           icon={Inbox}
@@ -2882,7 +2828,6 @@ export function PostPlannerTable({
           </PhaseSection>
         );
       })}
-      </>}
     </div>
 
     {/* FIX 4 — DragOverlay: faded clone follows the cursor while the
@@ -3358,7 +3303,6 @@ function SortableRowInner(props: RowProps) {
 }
 
 interface RowRenderProps extends RowProps {
-  readonly propertyCell?: "identity" | "date" | "workflow";
   readonly dragAttrs: Record<string, unknown> | null;
   readonly dragListeners: Record<string, unknown> | null;
   readonly dragRef: ((node: HTMLElement | null) => void) | null;
@@ -3384,7 +3328,6 @@ function Row({
   dragListeners,
   isDragging,
   dragEnabled,
-  propertyCell,
 }: RowRenderProps) {
   const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
   const phasePill = PHASE_PILL_STYLES[phase];
@@ -3455,12 +3398,12 @@ function Row({
 
   return (
     <div
-      role={propertyCell ? undefined : "row"}
+      role="row"
       data-placeholder={isPlaceholder ? "true" : undefined}
       data-testid="planner-row"
-      onClick={!propertyCell || propertyCell === "identity" ? onClick : undefined}
+      onClick={onClick}
       {...rowDragProps}
-      className={propertyCell ? `group relative flex min-w-0 items-center gap-2 text-xs ${propertyCell === "identity" ? "py-2 pr-7" : ""} ${rowBoosted && !isPlaceholder ? "rounded-md bg-[color-mix(in_srgb,var(--color-primary)_6%,var(--surface))]" : ""}` : `group relative grid grid-cols-[28px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-1 sm:grid-cols-[28px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-2.5 py-2 text-xs items-center transition-colors border-b ${
+      className={`group relative grid grid-cols-[28px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-1 sm:grid-cols-[28px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-2.5 py-2 text-xs items-center transition-colors border-b ${
         isPlaceholder
           ? "border-dashed border-themed bg-transparent text-themed-muted hover:bg-[var(--surface-hover)] cursor-pointer"
           : `border-themed ${
@@ -3477,7 +3420,6 @@ function Row({
             } ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
       } ${isDragging ? "overlay-shadow rounded-md border-b-0" : ""}`}
     >
-      {(!propertyCell || propertyCell === "identity") && <>
       {/* Drag-handle visual cue. The actual drag listeners live on the
           row container (above) — this icon is a discoverability + keyboard
           affordance only. */}
@@ -3556,7 +3498,7 @@ function Row({
           `shrink-0` so a long title can never squeeze it out. One shared mark
           — see components/posts/BoostedMark.tsx. */}
       <div
-        role={propertyCell ? undefined : "cell"}
+        role="cell"
         className="col-span-2 sm:col-span-1 flex min-w-0 items-center gap-1.5"
       >
         <div className="min-w-0 flex-1">
@@ -3657,8 +3599,6 @@ function Row({
         )}
       </div>
 
-      </>}
-      {(!propertyCell || propertyCell === "workflow") &&
       <div
         // The row action used to sit in a BLOCK stack under the status chip,
         // which pushed those rows from 50px to ~78px — the planner's own
@@ -3675,7 +3615,7 @@ function Row({
           }
         }}
       >
-        {!propertyCell && <StatusPicker
+        <StatusPicker
           current={phase}
           onSelect={onPhaseChange}
           disabled={phaseLocked}
@@ -3703,7 +3643,7 @@ function Row({
               />
             )}
           </span>
-        </StatusPicker>}
+        </StatusPicker>
         {!isPlaceholder ? (
           <>
             {/* The row STATES the hold; it takes no footage decision. The
@@ -3743,7 +3683,6 @@ function Row({
           </>
         ) : null}
       </div>
-      }
 
       {/* ─── DATE — the row's second changeable-in-place cell ───────────────
           Owner 2026-08-02: "same with the date and time, use the calendar
@@ -3764,7 +3703,7 @@ function Row({
           opens the slide-out) — same guard the phase cell uses. It also covers
           the portaled popover, because React events bubble through the
           component tree, not the DOM tree. */}
-      {(!propertyCell || propertyCell === "date") && <div
+      <div
         // Addressable on its own. The row spreads dnd-kit's `attributes`, which
         // include `role="button"` — that OVERRIDES the row's `role="row"`, so
         // the row computes an accessible name from its contents and therefore
@@ -3810,7 +3749,7 @@ function Row({
             {scheduledLabel}
           </span>
         )}
-      </div>}
+      </div>
     </div>
   );
 }

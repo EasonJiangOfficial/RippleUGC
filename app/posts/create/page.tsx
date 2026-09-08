@@ -582,7 +582,6 @@ function AutoPosterPageInner() {
         lost: PostPlannerTable watches `refreshKey` and calls `fetchData()`.
       */}
       <PostPlannerTable
-        view={plannerView}
         refreshKey={plannerKey}
         onViewChange={setPlannerView}
         onRowClick={(campaignId, date, postId, slotIndex) => {

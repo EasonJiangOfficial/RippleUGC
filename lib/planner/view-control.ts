@@ -66,14 +66,13 @@ export function plannerViewControlLabel(
  * grid) rather than reordering rows within one, which is why it is a sibling
  * type here rather than a third value folded into either existing mode.
  */
-export type PlannerView = "list" | "calendar" | "board";
+export type PlannerView = "list" | "calendar";
 
-export const PLANNER_VIEWS: readonly PlannerView[] = ["list", "calendar", "board"];
+export const PLANNER_VIEWS: readonly PlannerView[] = ["list", "calendar"];
 
 export const PLANNER_VIEW_LABELS: Record<PlannerView, string> = {
   list: "List",
   calendar: "Calendar",
-  board: "Boards",
 };
 
 /**
