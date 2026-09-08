@@ -1,0 +1,159 @@
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { SwelloClient } from "./client";
+import { swelloConfig } from "./config";
+import { SwelloError } from "./errors";
+import { parseSwelloScheduleAuthorization } from "./authorization";
+import { canonicalSwelloRequest } from "./operation-journal";
+import type { SwelloPost } from "./types";
+import { createHash } from "node:crypto";
+
+const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
+const MIN_POLL_MS = 60_000;
+const DEFAULT_BUDGET = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_000 };
+type Budget = typeof DEFAULT_BUDGET;
+const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
+
+/** Only public post paths. Never retain userinfo, fragments, arbitrary paths,
+ * redirects, or query credentials from a provider envelope. */
+export function safeSwelloPostUrl(raw: string | null, platform: string): string | null {
+  if (!raw || raw.length > 2048) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
+    const host = url.hostname.toLowerCase();
+    const allowed = platform === "instagram" ? /^(www\.)?instagram\.com$/.test(host) && /^\/(p|reel|tv)\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)
+      : platform === "tiktok" ? /^(www\.)?tiktok\.com$/.test(host) && /^\/@[A-Za-z0-9._-]+\/video\/\d+\/?$/.test(url.pathname)
+      : platform === "youtube" ? /^(www\.)?youtube\.com$/.test(host) && (/^\/shorts\/[A-Za-z0-9_-]{11}\/?$/.test(url.pathname) || (url.pathname === "/watch" && /^[A-Za-z0-9_-]{11}$/.test(url.searchParams.get("v") ?? "")))
+      : false;
+    if (!allowed) return null;
+    const video = platform === "youtube" && url.pathname === "/watch" ? url.searchParams.get("v") : null;
+    url.search = ""; url.hash = "";
+    if (video) url.searchParams.set("v", video);
+    return url.toString();
+  } catch { return null; }
+}
+
+const candidateSelect = {
+  id: true, version: true, scheduledPostId: true, accountMappingId: true, clientReference: true,
+  remoteAccountId: true, remoteContentId: true, remotePostId: true,
+  scheduledPost: { select: { userId: true, campaignId: true } },
+  accountMapping: { select: { platform: true, creatorMappingId: true, connectedAccountId: true } },
+} as const;
+type Candidate = Prisma.SwelloOperationGetPayload<{ select: typeof candidateSelect }>;
+
+async function persistObservation(candidate: Candidate, observation: SwelloPost | null, checkedAt: Date, observedAt: Date) {
+  return prisma.$transaction(async tx => {
+    const uid = candidate.scheduledPost.userId, cid = candidate.scheduledPost.campaignId;
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id=${uid} FOR UPDATE`;
+    if (cid) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${cid} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${candidate.scheduledPostId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${candidate.scheduledPostId} ORDER BY id FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${candidate.scheduledPostId} ORDER BY id FOR UPDATE`;
+    const op = await tx.swelloOperation.findUnique({ where: { id: candidate.id } });
+    if (!op || op.scheduledPostId !== candidate.scheduledPostId || op.accountMappingId !== candidate.accountMappingId || op.version !== candidate.version || op.state !== "RECEIPT_CONFIRMED" || op.action !== "SCHEDULE" || op.remoteAccountId !== candidate.remoteAccountId || op.remoteContentId !== candidate.remoteContentId || op.remotePostId !== candidate.remotePostId || op.clientReference !== candidate.clientReference) return "stale" as const;
+    // Rotation is local bookkeeping, not a provider updated_since watermark.
+    // It also rotates invalid/unavailable rows so they cannot starve siblings.
+    const rotate = async () => {
+      await tx.swelloOperation.update({ where: { id: op.id }, data: { statusCheckedAt: checkedAt, version: { increment: 1 } } });
+      return "unresolved" as const;
+    };
+    if (!observation) return rotate();
+    const post = await tx.scheduledPost.findUnique({ where: { id: candidate.scheduledPostId } });
+    const campaign = cid ? await tx.campaign.findUnique({ where: { id: cid }, select: { userId: true } }) : null;
+    if (!post || post.userId !== uid || post.campaignId !== cid || campaign?.userId !== uid || post.publishTransport !== "SWELLO" || post.publishJobId || post.publishHandoff || ["CANCELLED", "REJECTED"].includes(post.status)) return rotate();
+    const stamp = parseSwelloScheduleAuthorization(op.authorizationSnapshot);
+    if (!stamp || stamp.source.userId !== uid || stamp.source.campaignId !== cid || stamp.source.scheduledPostId !== post.id || !stamp.operationIds.includes(op.id) || stamp.operationHashes[op.id] !== op.requestHash || digest(op.requestBody) !== op.requestHash) return rotate();
+    const source = stamp.source.targets.find(row => row.accountMappingId === op.accountMappingId);
+    const targets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id } });
+    if (!source || targets.length !== stamp.source.targets.length || targets.some(target => !stamp.source.targets.some(row => row.targetId === target.id && row.connectedAccountId === target.connectedAccountId))) return rotate();
+    const target = targets.find(row => row.id === source.targetId)!;
+    if (source.connectedAccountId !== candidate.accountMapping.connectedAccountId || source.remoteAccountId !== op.remoteAccountId || source.platform !== candidate.accountMapping.platform) return rotate();
+    await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE id=${candidate.accountMapping.creatorMappingId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${source.connectedAccountId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "SwelloAccountMapping" WHERE id=${op.accountMappingId} FOR UPDATE`;
+    const mapping = await tx.swelloAccountMapping.findUnique({ where: { id: op.accountMappingId }, include: { creatorMapping: true, connectedAccount: true } });
+    if (!mapping || mapping.creatorMappingId !== candidate.accountMapping.creatorMappingId || mapping.connectedAccountId !== source.connectedAccountId || mapping.remoteAccountId !== op.remoteAccountId || mapping.platform !== source.platform || mapping.creatorMapping.creatorUserId !== uid || mapping.creatorMapping.campaignId !== cid || mapping.connectedAccount?.userId !== uid || mapping.connectedAccount.campaignId !== cid || mapping.connectedAccount.platform !== source.platform || mapping.connectedAccount.provider !== "PARTNER" || mapping.connectedAccount.providerAccountId !== String(op.remoteAccountId) || mapping.connectedAccount.platformUserId !== `partner:swello:${op.remoteAccountId}`) return rotate();
+    const cancels = await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id, accountMappingId: op.accountMappingId, action: { not: "SCHEDULE" } } });
+    if (cancels.some(row => row.action !== "CANCEL" || !["CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(row.state))) return rotate();
+    // A terminal local result is stronger than an older remote read. Pending
+    // cancellation likewise never becomes publication or a money decision.
+    if (target.status === "CANCELLED" || (target.status === "PUBLISHED" && observation.status !== "posted") || (op.remoteStatus === "posted" && observation.status !== "posted")) return rotate();
+    if (observation.status === "posted" && !observation.posted_at) return rotate();
+    const publishedAt = observation.posted_at ? new Date(observation.posted_at) : null;
+    if (publishedAt && (publishedAt > observedAt || (op.remotePostedAt && op.remotePostedAt.getTime() !== publishedAt.getTime()) || (target.publishedAt && target.publishedAt.getTime() !== publishedAt.getTime()))) return rotate();
+    const url = safeSwelloPostUrl(observation.url, observation.platform);
+    await tx.swelloOperation.update({ where: { id: op.id }, data: {
+      remoteStatus: observation.status, ...(url ? { remoteUrl: url } : {}),
+      ...(publishedAt ? { remotePostedAt: publishedAt } : {}), remoteObservedAt: observedAt,
+      statusCheckedAt: checkedAt, version: { increment: 1 },
+    } });
+    if (["SCHEDULED", "PUBLISHING", "FAILED"].includes(target.status) && observation.status === "posted") {
+      if (target.providerPostId && target.providerPostId !== op.remotePostId) throw new Error("Swello target provider identity changed");
+      await tx.postTarget.update({ where: { id: target.id }, data: { status: "PUBLISHED", publishedAt, providerPostId: op.remotePostId } });
+    } else if (["SCHEDULED", "PUBLISHING"].includes(target.status) && observation.status === "failed") {
+      await tx.postTarget.update({ where: { id: target.id }, data: { status: "FAILED" } });
+    }
+    const freshTargets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, select: { status: true } });
+    const terminal = freshTargets.every(row => ["PUBLISHED", "FAILED", "CANCELLED"].includes(row.status));
+    if (terminal && post.status !== "PUBLISHED") {
+      const published = freshTargets.filter(row => row.status === "PUBLISHED").length;
+      const status = published === freshTargets.length ? "PUBLISHED" : published > 0 ? "PARTIALLY_PUBLISHED" : "FAILED";
+      // All-cancelled is owned exclusively by the cancellation/refund flow.
+      if (freshTargets.some(row => row.status !== "CANCELLED")) await tx.scheduledPost.update({ where: { id: post.id }, data: { status } });
+    }
+    return "applied" as const;
+  }, TX);
+}
+
+/** Bounded exact-reference polling; no shared changed-feed watermark needed.
+ * No remote writes, notification, credit, PlatformPost or earnings mutation. */
+export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch } = {}, budget: Budget = DEFAULT_BUDGET) {
+  const result = { checked: 0, applied: 0, unresolved: 0, stale: 0, requests: 0, capped: false };
+  if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true") return result;
+  const config = swelloConfig();
+  if (!config) return result;
+  if (!Number.isInteger(budget.maxOperations) || budget.maxOperations < 1 || budget.maxOperations > 10 || !Number.isInteger(budget.maxRequests) || budget.maxRequests < 1 || budget.maxRequests > 6 || !Number.isInteger(budget.maxDurationMs) || budget.maxDurationMs < 1 || budget.maxDurationMs > 30_000) throw new Error("Invalid status sync budget");
+  const deadline = Date.now() + budget.maxDurationMs;
+  const candidates = await prisma.$transaction(tx => tx.swelloOperation.findMany({ where: {
+    action: "SCHEDULE", state: "RECEIPT_CONFIRMED", firstAttemptAt: { not: null }, remoteContentId: { not: null }, remotePostId: { not: null },
+    OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: new Date(Date.now() - MIN_POLL_MS) } }],
+  }, select: candidateSelect, orderBy: [{ statusCheckedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }], take: budget.maxOperations + 1 }), TX);
+  result.capped = candidates.length > budget.maxOperations;
+  for (const candidate of candidates.slice(0, budget.maxOperations)) {
+    if (Date.now() >= deadline || result.requests >= budget.maxRequests || process.env.SWELLO_STATUS_SYNC_ENABLED !== "true") { result.capped = true; break; }
+    let match: SwelloPost | null = null, complete = false, invalid = false, stop = false;
+    let cursor: string | undefined;
+    const cursors = new Set<string>(), ids = new Set<string>();
+    let checkedAt = new Date();
+    try {
+      while (Date.now() < deadline && result.requests < budget.maxRequests) {
+        const client = new SwelloClient({ ...config, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) }, dependencies);
+        result.requests++;
+        const page = await client.posts({ client_reference: candidate.clientReference, status: "all", limit: 500, ...(cursor ? { cursor } : {}) });
+        for (const row of page.data.posts) {
+          if (ids.has(row.id)) invalid = true;
+          ids.add(row.id);
+          if (row.id !== candidate.remotePostId || row.account_id !== candidate.remoteAccountId || row.content_id !== candidate.remoteContentId || row.platform.toUpperCase() !== candidate.accountMapping.platform || ("client_reference" in row && row.client_reference !== candidate.clientReference)) invalid = true;
+          else match = row;
+        }
+        if (!page.data.has_more) { complete = true; break; }
+        const next = page.data.next_cursor;
+        if (!next || cursors.has(next)) { invalid = true; break; }
+        cursors.add(next); cursor = next;
+      }
+    } catch (error) {
+      invalid = true;
+      if (error instanceof SwelloError && (error.status === 429 || error.retryAfterMs !== null)) {
+        const delay = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) ? Math.max(0, error.retryAfterMs) : 300_000;
+        checkedAt = new Date(Math.min(8_640_000_000_000_000, Date.now() + delay));
+        stop = true;
+      }
+    }
+    result.checked++;
+    result[await persistObservation(candidate, complete && !invalid ? match : null, checkedAt, new Date())]++;
+    if (!complete && !invalid) result.capped = true;
+    if (stop) { result.capped = true; break; }
+  }
+  return result;
+}

@@ -11070,6 +11070,12 @@ model SwelloOperation {
   remotePostId String?
   /// Provider-chosen per-account time, distinct from the immutable requested time.
   remoteScheduledFor DateTime?
+  /// Exact-reference observations; never a metrics or earnings source.
+  remoteStatus String?
+  remoteUrl String? @db.Text
+  remotePostedAt DateTime?
+  remoteObservedAt DateTime?
+  statusCheckedAt DateTime?
   receiptObservedAt DateTime?
   receiptConfirmedAt DateTime?
   refusalCode String?
@@ -11079,5 +11085,6 @@ model SwelloOperation {
   scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Restrict)
   accountMapping SwelloAccountMapping @relation(fields: [accountMappingId], references: [id], onDelete: Restrict)
   @@unique([scheduledPostId, accountMappingId, action, revision])
+  @@index([action, state, statusCheckedAt, id])
   @@index([state, leaseExpiresAt])
 }
