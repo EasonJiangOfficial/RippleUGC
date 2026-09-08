@@ -1,4 +1,7 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { canonicalSwelloRequest } from "@/lib/swello/operation-journal";
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({
   prisma: (await import("./db")).makeTestPrisma(),
@@ -247,6 +250,49 @@ async function link() {
     linkSwelloPlatformPostInTx(tx, op.id, op.version),
   );
 }
+// Synthetic historical receipts exercise read-side identity support, not new
+// scheduling authority: the producer remains Instagram-only.
+async function platformReceipt(platform: "TIKTOK" | "YOUTUBE" | "FACEBOOK", url: string) {
+  await db.connectedAccount.updateMany({ where: { campaignId: cid }, data: { platform } });
+  await db.swelloAccountMapping.updateMany({ where: { creatorMappingId: cmid }, data: { platform } });
+  for (const op of await db.swelloOperation.findMany({ where: { scheduledPostId: pid } })) {
+    const stamp = op.authorizationSnapshot as Prisma.JsonObject;
+    const source = stamp.source as Prisma.JsonObject;
+    const nextSource = { ...source, targets: (source.targets as Prisma.JsonObject[]).map(target => ({ ...target, platform })) };
+    await db.swelloOperation.update({ where: { id: op.id }, data: {
+      authorizationSnapshot: { ...stamp, source: nextSource, sourceHash: createHash("sha256").update(canonicalSwelloRequest(nextSource)).digest("hex") },
+      remotePostId: `${platform.toLowerCase()}_${op.remoteAccountId}`, remoteStatus: "posted", remoteUrl: url, remotePostedAt: new Date(posted),
+    } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: `swello-link-account-${op.remoteAccountId}` }, data: { status: "PUBLISHED", providerPostId: `${platform.toLowerCase()}_${op.remoteAccountId}`, publishedAt: new Date(posted) } });
+  }
+}
+it.each([
+  ["TIKTOK", "7669020955728989458", "https://www.tiktok.com/@fixture/video/7669020955728989458", "https://tiktok.com/@fixture/video/7669020955728989458/"],
+  ["YOUTUBE", "AbCdEf123_-", "https://www.youtube.com/watch?v=AbCdEf123_-", "https://youtube.com/shorts/AbCdEf123_-/"],
+] as const)("links %s aliases and preserves native identity and measured facts", async (platform, nativeId, remoteUrl, permalinkUrl) => {
+  await platformReceipt(platform, remoteUrl);
+  const row = await tracked(nativeId, { platform, permalinkUrl });
+  expect(await link()).toBe(true);
+  expect(await db.$transaction(tx => isVerifiedSwelloMetricsOriginInTx(tx, row.id))).toBe(true);
+  expect(await db.platformPost.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ platformPostId: nativeId, viewCount: 321, postedAt: new Date(posted) });
+  expect(await link()).toBe(true);
+  expect(await db.postViewSnapshot.count({ where: { platformPostId: row.id } })).toBe(0);
+});
+it.each(["wrong-platform", "wrong-account", "collision", "disconnected", "cancelled"])("refuses YouTube %s binding", async kind => {
+  const url = "https://youtube.com/watch?v=AbCdEf123_-";
+  await platformReceipt("YOUTUBE", url);
+  await tracked("AbCdEf123_-", { platform: kind === "wrong-platform" ? "TIKTOK" : "YOUTUBE", permalinkUrl: url, ...(kind === "wrong-account" ? { connectedAccountId: "swello-link-account-8102" } : {}) });
+  if (kind === "collision") await tracked("other-native-id", { platform: "YOUTUBE", permalinkUrl: url });
+  if (kind === "disconnected") await db.connectedAccount.update({ where: { id: "swello-link-account-8101" }, data: { disconnectedAt: new Date() } });
+  if (kind === "cancelled") await db.scheduledPost.update({ where: { id: pid }, data: { status: "CANCELLED" } });
+  expect(await link()).toBe(false);
+});
+it("refuses Facebook without a verified page binding", async () => {
+  await platformReceipt("FACEBOOK", "https://facebook.com/reel/123");
+  const row = await tracked("123", { platform: "FACEBOOK", permalinkUrl: "https://facebook.com/reel/123" });
+  expect(await link()).toBe(false);
+  expect(await db.$transaction(tx => isVerifiedSwelloMetricsOriginInTx(tx, row.id))).toBe(false);
+});
 it("links the unique existing video without changing any metrics, original date, pay or manual flags", async () => {
   const row = await tracked("998877", {
     viewsFrozen: true,
