@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { parseSwelloScheduleAuthorization } from "./authorization";
+import { safeSwelloPostUrl } from "./status-sync";
 
 type VisiblePost = {
   id: string; userId: string; campaignId: string | null; publishTransport?: string | null;
@@ -7,17 +8,23 @@ type VisiblePost = {
   visibleAccountIds?: readonly string[];
 };
 export type SwelloTargetTimes = Map<string, Map<string, string>>;
+export type SwelloTargetDetail = {
+  remoteScheduledFor: string | null;
+  providerStatus: string | null;
+  providerPermalink: string | null;
+  providerPostedAt: string | null;
+  providerObservedAt: string | null;
+};
 
 /** Read only after the caller's post/role scope. Recheck current ownership and
  * target membership in the same DB query; never serialize journal rows. */
-export async function loadSwelloTargetTimes(posts: readonly VisiblePost[]): Promise<SwelloTargetTimes> {
+export async function loadSwelloTargetDetails(posts: readonly VisiblePost[]): Promise<Map<string, Map<string, SwelloTargetDetail>>> {
   const scopes = posts.filter(p => p.publishTransport === "SWELLO" && p.campaignId && p.visibleAccountIds?.length !== 0);
-  const result: SwelloTargetTimes = new Map();
+  const result = new Map<string, Map<string, SwelloTargetDetail>>();
   if (!scopes.length) return result;
   const rows = await prisma.swelloOperation.findMany({
     where: {
       action: "SCHEDULE", state: { in: ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"] },
-      remoteScheduledFor: { not: null },
       OR: scopes.map(p => ({
         scheduledPostId: p.id,
         scheduledPost: { userId: p.userId, campaignId: p.campaignId, publishTransport: "SWELLO" },
@@ -29,15 +36,15 @@ export async function loadSwelloTargetTimes(posts: readonly VisiblePost[]): Prom
       })),
     },
     select: {
-      id: true, revision: true, requestHash: true, authorizationSnapshot: true, remoteAccountId: true,
-      scheduledPostId: true, remoteScheduledFor: true,
-      accountMapping: { select: { id: true, remoteAccountId: true, connectedAccountId: true, connectedAccount: { select: { scheduledPosts: { where: { scheduledPostId: { in: scopes.map(p => p.id) } }, select: { id: true, scheduledPostId: true } } } } } },
+      id: true, state: true, revision: true, requestHash: true, authorizationSnapshot: true, remoteAccountId: true, remotePostId: true,
+      scheduledPostId: true, remoteScheduledFor: true, remoteStatus: true, remoteUrl: true, remotePostedAt: true, remoteObservedAt: true,
+      accountMapping: { select: { id: true, platform: true, remoteAccountId: true, connectedAccountId: true, connectedAccount: { select: { platform: true, provider: true, providerAccountId: true, platformUserId: true, scheduledPosts: { where: { scheduledPostId: { in: scopes.map(p => p.id) } }, select: { id: true, scheduledPostId: true, status: true, publishedAt: true, providerPostId: true } } } } } },
     },
     orderBy: [{ revision: "desc" }, { createdAt: "desc" }, { id: "desc" }],
   });
   for (const row of rows) {
     const accountId = row.accountMapping.connectedAccountId;
-    if (!accountId || !row.remoteScheduledFor) continue;
+    if (!accountId) continue;
     const scope = scopes.find(p => p.id === row.scheduledPostId);
     const stamp = parseSwelloScheduleAuthorization(row.authorizationSnapshot);
     if (!scope || !stamp || stamp.revision !== row.revision || stamp.operationHashes[row.id] !== row.requestHash ||
@@ -48,9 +55,38 @@ export async function loadSwelloTargetTimes(posts: readonly VisiblePost[]): Prom
           target.accountMappingId === row.accountMapping.id && target.remoteAccountId === row.remoteAccountId &&
           target.connectedAccountId === accountId && row.accountMapping.connectedAccount?.scheduledPosts.some(current =>
             current.scheduledPostId === row.scheduledPostId && current.id === target.targetId))) continue;
-    const times = result.get(row.scheduledPostId) ?? new Map<string, string>();
-    if (!times.has(accountId)) times.set(accountId, row.remoteScheduledFor.toISOString());
+    const binding = stamp.source.targets.find(target => target?.accountMappingId === row.accountMapping.id && target.connectedAccountId === accountId);
+    const account = row.accountMapping.connectedAccount;
+    if (!binding || !account || binding.platform !== row.accountMapping.platform || account.platform !== binding.platform ||
+        account.provider !== "PARTNER" || account.providerAccountId !== String(row.remoteAccountId) || account.platformUserId !== `partner:swello:${row.remoteAccountId}`) continue;
+    const target = account.scheduledPosts.find(target => target.id === binding.targetId && target.scheduledPostId === row.scheduledPostId)!;
+    let status = row.state === "RECEIPT_CONFIRMED" && row.remoteObservedAt && Number.isFinite(row.remoteObservedAt.getTime()) &&
+      ["scheduled", "queued", "assigned", "in progress", "posted", "failed", "cancelled"].includes(row.remoteStatus ?? "") ? row.remoteStatus : null;
+    if (target.status === "CANCELLED" || (target.status === "FAILED" && status !== "failed") || (target.status === "PUBLISHED" && status !== "posted")) status = null;
+    if (status === "posted" && (target.status !== "PUBLISHED" || !row.remotePostedAt || !target.publishedAt ||
+        row.remotePostedAt.getTime() !== target.publishedAt.getTime() || row.remotePostedAt > row.remoteObservedAt! ||
+        !row.remotePostId || target.providerPostId !== row.remotePostId)) status = null;
+    const times = result.get(row.scheduledPostId) ?? new Map<string, SwelloTargetDetail>();
+    if (!times.has(accountId)) times.set(accountId, {
+      remoteScheduledFor: row.remoteScheduledFor?.toISOString() ?? null,
+      providerStatus: status,
+      providerPermalink: status === "posted" ? safeSwelloPostUrl(row.remoteUrl, binding.platform.toLowerCase()) : null,
+      providerPostedAt: status === "posted" ? row.remotePostedAt!.toISOString() : null,
+      providerObservedAt: status ? row.remoteObservedAt!.toISOString() : null,
+    });
     result.set(row.scheduledPostId, times);
+  }
+  return result;
+}
+
+/** Existing restricted consumers keep a time-only shape, without links/handles. */
+export async function loadSwelloTargetTimes(posts: readonly VisiblePost[]): Promise<SwelloTargetTimes> {
+  const details = await loadSwelloTargetDetails(posts);
+  const result: SwelloTargetTimes = new Map();
+  for (const [postId, targets] of details) for (const [accountId, detail] of targets) {
+    if (!detail.remoteScheduledFor) continue;
+    const times = result.get(postId) ?? new Map<string, string>();
+    times.set(accountId, detail.remoteScheduledFor); result.set(postId, times);
   }
   return result;
 }

@@ -7,7 +7,7 @@ import { reconcileObservedSwelloReceipts } from "@/lib/swello/receipt-reconcilia
 import { buildSwelloScheduleSnapshotInTx } from "@/lib/swello/schedule-snapshot";
 import { adminConnectAccountToCampaign } from "@/lib/connected-account/admin-connect";
 import { syncVerifiedSwelloAccounts } from "@/lib/swello/account-mapping";
-import { loadSwelloTargetTimes, providerTimesForPost } from "@/lib/swello/target-schedule";
+import { loadSwelloTargetTimes, loadSwelloTargetDetails, providerTimesForPost } from "@/lib/swello/target-schedule";
 import { createHash } from "node:crypto";
 import { canonicalSwelloRequest } from "@/lib/swello/operation-journal";
 const db = makeTestPrisma();
@@ -48,7 +48,7 @@ describe("Swello operation journal, disposable real PostgreSQL", () => {
     await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 991, remotePostId: "remote", remoteScheduledFor: time });
     const target = await db.postTarget.create({ data: { scheduledPostId: postId, connectedAccountId: accountId } });
     const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
-    const source = { kind: "ripple-swello-source-v2", userId: uid, scheduledPostId: postId, campaignId: cid, video: { id: "fixture" }, targets: [{ targetId: target.id, connectedAccountId: accountId, accountMappingId: mapId, remoteAccountId: 7788 }] };
+    const source = { kind: "ripple-swello-source-v2", userId: uid, scheduledPostId: postId, campaignId: cid, video: { id: "fixture" }, targets: [{ targetId: target.id, connectedAccountId: accountId, accountMappingId: mapId, remoteAccountId: 7788, platform: "INSTAGRAM" }] };
     await db.swelloOperation.update({ where: { id: operation.id }, data: { authorizationSnapshot: {
       kind: "ripple-swello-authorized-v1", groupId: "625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1", revision: 1, source, sourceHash: hash(source), expectedOperationCount: 1, operationIds: [operation.id], operationHashes: { [operation.id]: operation.requestHash }, media: { issuedAt: now.toISOString(), expiresAt: new Date(+now + 3_600_000).toISOString(), sourceHash: hash(source.video) }, credit: { accountId: "fixture", required: 0.5, charged: 0.5, refunded: 0 },
     } } });
@@ -57,6 +57,13 @@ describe("Swello operation journal, disposable real PostgreSQL", () => {
     const visible = await loadSwelloTargetTimes([scope]);
     expect(visible.get(postId)?.get(accountId)).toBe(time.toISOString());
     expect(providerTimesForPost(visible, postId)).toEqual([time.toISOString()]);
+    await db.swelloOperation.update({ where: { id: operation.id }, data: { state: "RECEIPT_CONFIRMED", remoteStatus: "posted", remoteUrl: "https://www.instagram.com/reel/verified/?token=secret", remotePostedAt: time, remoteObservedAt: new Date(+time + 60_000) } });
+    await db.postTarget.update({ where: { id: target.id }, data: { status: "PUBLISHED", publishedAt: time, providerPostId: "remote" } });
+    expect((await loadSwelloTargetDetails([scope])).get(postId)?.get(accountId)).toMatchObject({ providerStatus: "posted", providerPermalink: "https://www.instagram.com/reel/verified/" });
+    await db.postTarget.update({ where: { id: target.id }, data: { providerPostId: "foreign-native-id" } });
+    expect((await loadSwelloTargetDetails([scope])).get(postId)?.get(accountId)?.providerPermalink).toBeNull();
+    await db.postTarget.update({ where: { id: target.id }, data: { providerPostId: "remote", status: "CANCELLED" } });
+    expect((await loadSwelloTargetDetails([scope])).get(postId)?.get(accountId)?.providerStatus).toBeNull();
     expect(await loadSwelloTargetTimes([{ ...scope, userId: admin }])).toEqual(new Map());
     expect(await loadSwelloTargetTimes([{ ...scope, visibleAccountIds: [] }])).toEqual(new Map());
     expect(await loadSwelloTargetTimes([{ ...scope, visibleAccountIds: ["hidden"] }])).toEqual(new Map());
