@@ -5,6 +5,7 @@ vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPr
 import { prisma as appDb } from "@/lib/prisma";
 import { canonicalSwelloRequest } from "@/lib/swello/operation-journal";
 import { importSwelloPostMetrics } from "@/lib/swello/metrics-import";
+import { syncSwelloMetrics } from "@/lib/swello/metrics-sync";
 import * as snapshots from "@/lib/analytics/view-snapshots";
 import type { SwelloPost } from "@/lib/swello/types";
 const db = makeTestPrisma(), prefix = "swello-metrics-fixture";
@@ -32,6 +33,30 @@ beforeEach(async()=>{
  await db.platformPost.create({data:{id:ids.row,connectedAccountId:ids.account,platformPostId:"fixture",platform:"INSTAGRAM",postedAt:posted,permalinkUrl:observation().url,scheduledPostTargetId:ids.target,viewCount:20,likeCount:1,paymentPerVideoSnapshot:"2.50"}});
 });
 afterAll(async()=>{await clear();await Promise.all([db.$disconnect(),appDb.$disconnect()]);});
+it("runs the real candidate query, provider parser and atomic importer together",async()=>{
+ vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED","true");vi.stubEnv("SWELLO_API_KEY","synthetic");
+ try {
+  const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({data:{object:"list",total:1,has_more:false,next_cursor:null,metrics_as_of:measured,posts:[observation()]}}),{status:200}));
+  const result=await syncSwelloMetrics({fetch:fetcher,importMetrics:input=>importSwelloPostMetrics(input,{now:()=>now})},{maxOperations:1,maxRequests:1,maxDurationMs:10000});
+  expect(result).toMatchObject({checked:1,applied:1,requests:1});expect((await current()).viewCount).toBe(100);
+  expect(await db.postViewSnapshot.count({where:{platformPostId:ids.row}})).toBe(1);
+  expect((await syncSwelloMetrics({fetch:fetcher,importMetrics:input=>importSwelloPostMetrics(input,{now:()=>now})},{maxOperations:1,maxRequests:1,maxDurationMs:10000})).requests).toBe(0);
+ } finally {vi.unstubAllEnvs();}
+});
+it.each([false,true])("retains real shared429 cooldown despite concurrent version changes (longer=%s)",async longer=>{
+ vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED","true");vi.stubEnv("SWELLO_API_KEY","synthetic");
+ try {
+  const floor=Date.now()+60000;
+  const fetcher=vi.fn<typeof fetch>().mockImplementation(async()=>{
+   await db.swelloOperation.update({where:{id:ids.op},data:{version:{increment:1},...(longer?{statusCheckedAt:new Date(floor+60000)}:{})}});
+   return new Response("{}",{status:429,headers:{"retry-after":"60"}});
+  });
+  const importer=vi.fn();await syncSwelloMetrics({fetch:fetcher,importMetrics:importer},{maxOperations:1,maxRequests:1,maxDurationMs:10000});
+  expect((await db.swelloOperation.findUniqueOrThrow({where:{id:ids.op}})).statusCheckedAt!.getTime()).toBeGreaterThanOrEqual(floor+(longer?60000:0));
+  expect((await syncSwelloMetrics({fetch:fetcher,importMetrics:importer},{maxOperations:1,maxRequests:1,maxDurationMs:10000})).requests).toBe(0);
+  expect(fetcher).toHaveBeenCalledTimes(1);expect(importer).not.toHaveBeenCalled();
+ } finally {vi.unstubAllEnvs();}
+});
 it("atomically writes counters, provider freshness and one deterministic history point",async()=>{
  const before=await current();expect(await run()).toEqual({status:"APPLIED"});const after=await current();
  expect(after).toMatchObject({viewCount:100,likeCount:5,commentCount:2,swelloMetricsAsOf:new Date(measured),viewsSyncedAt:new Date(measured)});
