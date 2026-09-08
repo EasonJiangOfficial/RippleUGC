@@ -29,6 +29,10 @@ import { DEFAULT_PARTNER_CALL_BOOKING_URL } from "@/lib/site-settings";
 import { stripComments } from "@/__tests__/design/strip-comments";
 
 const ROOT = process.cwd();
+const EXPECTED_PARTNER_CALL_BOOKING_URL =
+  "https://calendly.com/swello-ai/onboarding";
+const RETIRED_PARTNER_CALL_BOOKING_URL =
+  "https://calendar.app.google/qxYquvptmbEYugkJA";
 
 const schema = stripComments(
   readFileSync(path.join(ROOT, "prisma", "schema.prisma"), "utf8"),
@@ -42,8 +46,10 @@ const migrationSql = readdirSync(MIG_ROOT, { withFileTypes: true })
   .join("\n");
 
 describe("the seeded booking URL agrees everywhere", () => {
-  it("is a plain https URL (it is rendered as an href a creator clicks)", () => {
-    expect(DEFAULT_PARTNER_CALL_BOOKING_URL.startsWith("https://")).toBe(true);
+  it("uses the Swello onboarding calendar everywhere by default", () => {
+    expect(DEFAULT_PARTNER_CALL_BOOKING_URL).toBe(
+      EXPECTED_PARTNER_CALL_BOOKING_URL,
+    );
   });
 
   it("the schema default matches lib/site-settings.ts", () => {
@@ -54,10 +60,10 @@ describe("the seeded booking URL agrees everywhere", () => {
     expect(m![1]).toBe(DEFAULT_PARTNER_CALL_BOOKING_URL);
   });
 
-  it("a migration adds the column with the SAME default", () => {
+  it("a migration advances the database default to the SAME URL", () => {
     expect(migrationSql).toMatch(
       new RegExp(
-        `ADD COLUMN "partnerCallBookingUrl" TEXT DEFAULT '${DEFAULT_PARTNER_CALL_BOOKING_URL.replace(
+        `ALTER COLUMN\\s+"partnerCallBookingUrl"\\s+SET DEFAULT '${DEFAULT_PARTNER_CALL_BOOKING_URL.replace(
           /[.*+?^${}()|[\]\\]/g,
           "\\$&",
         )}'`,
@@ -65,13 +71,14 @@ describe("the seeded booking URL agrees everywhere", () => {
     );
   });
 
-  it("the migration ALSO backfills the already-seeded singleton row", () => {
-    // ADD COLUMN ... DEFAULT backfills on modern Postgres, but the settings
-    // singleton is the one row whose NULL would silently disable the feature,
-    // so the UPDATE is explicit — and IS NULL-guarded so a re-run cannot
-    // clobber a value an operator has since changed.
+  it("repoints only rows still using the retired default", () => {
     expect(migrationSql).toMatch(/UPDATE\s+"SiteSettings"/);
-    expect(migrationSql).toMatch(/WHERE\s+"partnerCallBookingUrl"\s+IS\s+NULL/);
+    expect(migrationSql).toContain(
+      `SET "partnerCallBookingUrl" = '${EXPECTED_PARTNER_CALL_BOOKING_URL}'`,
+    );
+    expect(migrationSql).toContain(
+      `WHERE "partnerCallBookingUrl" = '${RETIRED_PARTNER_CALL_BOOKING_URL}'`,
+    );
   });
 
   it("the self-attested marker column exists on User with no default", () => {

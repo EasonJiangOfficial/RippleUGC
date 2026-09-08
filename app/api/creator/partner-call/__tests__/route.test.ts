@@ -57,7 +57,7 @@ import { GET, POST, DELETE } from "@/app/api/creator/partner-call/route";
 import { PARTNER_CALL_SELF_ATTESTED_NOTE } from "@/lib/creator/partner-call";
 
 const USER_ID = "creator-1";
-const BOOKING_URL = "https://calendar.app.google/qxYquvptmbEYugkJA";
+const BOOKING_URL = "https://calendly.com/swello-ai/onboarding";
 
 function seed(over: {
   /** Live BOOSTED campaigns. Defaults to 1 — the "this creator is gate-eligible" posture, so the pre-existing self-attestation/accounts-escape-hatch tests keep exercising a `required: true` world unless a case says otherwise. */

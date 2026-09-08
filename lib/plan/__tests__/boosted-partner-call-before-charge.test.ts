@@ -44,7 +44,7 @@ vi.mock("@/lib/alerts/record", () => ({
 }));
 
 const bookingUrl = vi.hoisted(() => ({
-  current: "https://calendar.app.google/qxYquvptmbEYugkJA" as string | null,
+  current: "https://calendly.com/swello-ai/onboarding" as string | null,
 }));
 vi.mock("@/lib/site-settings", () => ({
   getPartnerCallBookingUrl: async () => bookingUrl.current,
@@ -79,7 +79,7 @@ async function fundCreator(id: string) {
 
 beforeEach(() => {
   fp.reset();
-  bookingUrl.current = "https://calendar.app.google/qxYquvptmbEYugkJA";
+  bookingUrl.current = "https://calendly.com/swello-ai/onboarding";
 });
 
 afterEach(() => {
@@ -152,7 +152,7 @@ describe("the partner call does NOT sit before the charge any more", () => {
     fp.seedCampaign({ id: "c1", userId: "u1" });
     await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
 
-    bookingUrl.current = "https://calendar.app.google/qxYquvptmbEYugkJA";
+    bookingUrl.current = "https://calendly.com/swello-ai/onboarding";
     const before = await balanceOf("u1");
     const res = await boostCampaign({
       userId: "u1",
@@ -183,7 +183,7 @@ describe("the quote blocks the same way, before the creator confirms", () => {
     expect(preview.partnerCallRequired).toBe(true);
     expect(preview.blockedReason).toBeNull();
     expect(preview.partnerCallBookingUrl).toBe(
-      "https://calendar.app.google/qxYquvptmbEYugkJA",
+      "https://calendly.com/swello-ai/onboarding",
     );
   });
 

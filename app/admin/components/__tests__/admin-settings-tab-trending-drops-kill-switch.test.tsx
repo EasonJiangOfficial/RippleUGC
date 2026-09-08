@@ -61,7 +61,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     opsAlertEmails: null,
     brandSeatPriceUsd: 49,
     brandCalendlyUrl: null,
-    partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+    partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
     ...overrides,
   };
 }

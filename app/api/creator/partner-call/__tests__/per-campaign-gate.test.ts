@@ -57,7 +57,7 @@ vi.mock("@/lib/site-settings", () => ({
 import { GET, POST } from "@/app/api/creator/partner-call/route";
 
 const USER_ID = "creator-1";
-const BOOKING_URL = "https://calendar.app.google/qxYquvptmbEYugkJA";
+const BOOKING_URL = "https://calendly.com/swello-ai/onboarding";
 
 /** One row of the fixture world the where-aware fake answers from. */
 interface FixtureCampaign {

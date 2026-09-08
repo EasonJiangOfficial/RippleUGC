@@ -26,8 +26,8 @@ describe("absent / blank values are all 'not configured'", () => {
 });
 
 describe("only http(s) survives", () => {
-  it("accepts the owner's Google appointment schedule", () => {
-    const url = "https://calendar.app.google/qxYquvptmbEYugkJA";
+  it("accepts the Swello onboarding calendar", () => {
+    const url = "https://calendly.com/swello-ai/onboarding";
     expect(normalisePartnerCallBookingUrl(url)).toBe(url);
   });
 

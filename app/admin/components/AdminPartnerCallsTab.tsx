@@ -8,9 +8,9 @@
  * boosted campaigns"*.
  *
  * ═══ WHY A QUEUE IS PART OF THE FEATURE, NOT AN EXTRA ══════════════════════
- * The partner-call marker is SELF-ATTESTED and always will be — Google
- * appointment schedules publish no webhook, so "did they book?" is
- * unobservable (lib/creator/partner-call.ts's module header makes the full
+ * The partner-call marker is SELF-ATTESTED — Ripple does not consume a booking
+ * webhook, so "did they book?" is unobservable
+ * (lib/creator/partner-call.ts's module header makes the full
  * argument for choosing self-attestation over a staff-set flag). The stated
  * defence there is that the product never pretends the marker is verified.
  * That defence was only half-built: nothing anywhere showed staff who was

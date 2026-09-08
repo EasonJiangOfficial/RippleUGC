@@ -89,7 +89,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     brandCalendlyUrl: "https://calendly.com/old-link",
     // Sibling of brandCalendlyUrl, seeded not null: the creator PARTNER CALL
     // booking link (owner 2026-08-08). Different meeting, different audience.
-    partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+    partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
     ...overrides,
   };
 }

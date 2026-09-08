@@ -25,7 +25,7 @@
  *     paypalAllSendsEnabled, trendingDropsEnabled, payoutLaunchAllowlist,
  *     creatorRoadmapOverrides, brandSeatPriceUsd, brandCalendlyUrl,
  *     partnerCallBookingUrl, opsAlertEmails
- *   e.g. partnerCallBookingUrl = "https://calendar.app.google/qxYquvptmbEYugkJA"
+ *   e.g. partnerCallBookingUrl = "https://calendly.com/swello-ai/onboarding"
  *        (a `settings.security` field: "creators hand over accounts here").
  *
  * SOURCE guard — the PATCH response must pass through the same read-side twin.

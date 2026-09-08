@@ -52,7 +52,7 @@ vi.mock("@/lib/alerts/record", () => ({
 // the exact condition that used to make `boostCampaign` refuse. Every boost
 // below therefore happens with the call gate's old trigger fully armed.
 vi.mock("@/lib/site-settings", () => ({
-  getPartnerCallBookingUrl: async () => "https://calendar.app.google/qxYquvptmbEYugkJA",
+  getPartnerCallBookingUrl: async () => "https://calendly.com/swello-ai/onboarding",
 }));
 
 import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";

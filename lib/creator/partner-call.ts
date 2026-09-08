@@ -64,9 +64,8 @@
  * boolean.
  *
  * ═══ "BOOKED" IS SELF-ATTESTED, AND SAYS SO ════════════════════════════════
- * The owner's link is a GOOGLE APPOINTMENT SCHEDULE. Google exposes no booking
- * webhook for those at all (Calendly at least has one), so "did they book?" is
- * not merely uninstrumented here — it is UNOBSERVABLE from the link. Two
+ * Ripple does not consume a booking webhook, so "did they book?" is
+ * UNOBSERVABLE from the link. Two
  * honest options existed:
  *
  *   (a) the creator TELLS us they booked, and staff confirm by the call
@@ -124,9 +123,8 @@ import type { PlanTier } from "@/lib/plan-tiers";
  *      with a paying creator. One field for both means the owner cannot change
  *      one without moving the other, and the day they point the brand link at
  *      a sales funnel, every PRO/MAX creator gets sent to it.
- *   2. THE NAME WOULD LIE. The owner's link is a GOOGLE APPOINTMENT SCHEDULE,
- *      not Calendly. Storing it in a column called `brandCalendlyUrl` makes
- *      both halves of the name false.
+ *   2. THE NAME WOULD LIE. `brandCalendlyUrl` describes the brand sales/demo
+ *      calendar, not the boosted creator onboarding calendar.
  *
  * The usual objection to a sibling column — "it ships empty, so the feature is
  * 0% reachable on day one" — is answered by SEEDING it: the schema default and

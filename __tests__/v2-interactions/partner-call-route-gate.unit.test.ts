@@ -31,7 +31,7 @@ vi.mock("@/lib/alerts/record", () => ({
 }));
 
 const bookingUrl = vi.hoisted(() => ({
-  current: "https://calendar.app.google/qxYquvptmbEYugkJA" as string | null,
+  current: "https://calendly.com/swello-ai/onboarding" as string | null,
 }));
 vi.mock("@/lib/site-settings", () => ({
   getPartnerCallBookingUrl: async () => bookingUrl.current,
@@ -81,7 +81,7 @@ const params = (id: string) => ({ params: Promise.resolve({ id }) });
 
 beforeEach(() => {
   fp.reset();
-  bookingUrl.current = "https://calendar.app.google/qxYquvptmbEYugkJA";
+  bookingUrl.current = "https://calendly.com/swello-ai/onboarding";
   mockRequireCreatorWithPlan.mockResolvedValue({
     userId: "u1",
     plan: "PRO",

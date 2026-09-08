@@ -51,7 +51,7 @@ vi.mock("framer-motion", () => {
   };
 });
 
-const BOOKING_URL = "https://calendar.app.google/qxYquvptmbEYugkJA";
+const BOOKING_URL = "https://calendly.com/swello-ai/onboarding";
 const campaign = { id: "new1", name: "Study" } as WizardCampaign;
 
 function gatedPreview() {

@@ -413,13 +413,16 @@ const RUNBOOK_PATH = fileURLToPath(
 // 152 -> 153: rollout receipt after verified payout/feed migration deployment.
 // 153 -> 156: fresh 2026-09-07 13:48:40 UTC read confirms153 baseline names
 // applied, zero unresolved, three additive Swello migrations pending.
-// 156 -> 157: read-only comparison 2026-09-07 18:15 UTC confirms156 applied,
+// 156 -> 157: read-only comparison 2026-09-07 18:15 UTC confirmed 156 applied,
 // one additive authorization migration pending and zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 157;
+// 157 -> 158: read-only comparison 2026-09-08 01:29 UTC confirms all 157
+// baseline migrations applied, the guarded partner-call URL migration pending,
+// and zero unresolved failures.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 158;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
-  "20260907203000_swello_schedule_authorization",
+  "20260907214000_partner_call_booking_to_swello",
 ];
 
 function migrationDirs(): string[] {

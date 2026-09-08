@@ -14,7 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma, type SiteSettings } from "@prisma/client";
 
 /**
- * The seeded partner-call booking link (owner-supplied 2026-08-08).
+ * The seeded partner-call booking link.
  *
  * Kept in lock-step with the schema `@default(...)` on
  * `SiteSettings.partnerCallBookingUrl` and with the migration's UPDATE; a test
@@ -22,11 +22,11 @@ import { Prisma, type SiteSettings } from "@prisma/client";
  * product reads: every consumer goes through `getPartnerCallBookingUrl()`, so
  * the owner can repoint it from the admin panel without a deploy.
  *
- * ⚠️ A Google appointment schedule, not Calendly. It exposes no webhook, which
- * is why the booking marker is self-attested — see `User.partnerCallBookedAt`.
+ * The booking marker remains self-attested because Ripple does not consume a
+ * booking webhook — see `User.partnerCallBookedAt`.
  */
 export const DEFAULT_PARTNER_CALL_BOOKING_URL =
-  "https://calendar.app.google/qxYquvptmbEYugkJA";
+  "https://calendly.com/swello-ai/onboarding";
 
 /**
  * Live `SiteSettings` is a singleton: `id TEXT PRIMARY KEY DEFAULT 'default'`.
@@ -137,7 +137,7 @@ function defaultSiteSettings(): SiteSettings {
     // optional string here: an absent partner-call booking URL makes the whole
     // onboarding gate skip itself (lib/creator/partner-call.ts), so defaulting
     // it to null would mean an unseeded database silently ships the feature
-    // switched off. Seeded value = the owner's Google appointment schedule.
+    // switched off. Seeded value = the Swello onboarding calendar.
     partnerCallBookingUrl: DEFAULT_PARTNER_CALL_BOOKING_URL,
     opsAlertEmails: null,
     updatedAt: new Date(),

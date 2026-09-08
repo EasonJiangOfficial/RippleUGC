@@ -28,7 +28,7 @@ vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }),
 }));
 
-const BOOKING_URL = "https://calendar.app.google/qxYquvptmbEYugkJA";
+const BOOKING_URL = "https://calendly.com/swello-ai/onboarding";
 
 function status(over: Partial<PartnerCallStatus> = {}): PartnerCallStatus {
   return {
