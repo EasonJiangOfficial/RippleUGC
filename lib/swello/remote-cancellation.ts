@@ -24,7 +24,7 @@ const options = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolat
 
 /** Cancellation checks identity, not current scheduling entitlement. Revoked,
  * inactive and unschedulable accounts must still be cancellable. */
-async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend = false) {
+async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend = false, pristineOnly = false) {
   const initial = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { userId: true, campaignId: true } });
   if (!initial || initial.userId !== input.userId || !initial.campaignId) return refuse("NOT_FOUND");
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${input.userId} FOR UPDATE`;
@@ -47,6 +47,7 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   const all = await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id }, orderBy: { id: "asc" } });
   const group = all.filter(op => op.action === "SCHEDULE");
   if (!group.length) return refuse("GROUP_NOT_CONFIRMED");
+  if (pristineOnly && (all.length !== group.length || group.some(op => op.state !== "INTENT" || op.firstAttemptAt || op.attemptToken || op.leaseExpiresAt || op.remoteContentId !== null || op.remotePostId !== null || op.remoteScheduledFor !== null || op.remoteStatus !== null || op.remoteUrl !== null || op.remotePostedAt !== null || op.remoteObservedAt !== null || op.receiptObservedAt !== null || op.receiptConfirmedAt !== null || op.refusalCode !== null))) return refuse("INVALID_GROUP");
   for (const op of group) {
     const hasIds = Number.isInteger(op.remoteContentId) && op.remoteContentId! > 0 && !!op.remotePostId?.trim();
     const noIds = op.remoteContentId === null && op.remotePostId === null;
@@ -59,7 +60,7 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
     if (op.state === "RECEIPT_CONFIRMED" ? !op.receiptConfirmedAt : op.receiptConfirmedAt !== null) return refuse("INVALID_GROUP");
   }
   const confirmed = group.filter(op => op.state === "RECEIPT_CONFIRMED");
-  if (!confirmed.length) return refuse("GROUP_NOT_CONFIRMED");
+  if (!confirmed.length && !pristineOnly) return refuse("GROUP_NOT_CONFIRMED");
   if (all.some(op => op.action !== "SCHEDULE" && op.action !== "CANCEL")) return refuse("MUTATION_PENDING");
   const stamp = parseSwelloScheduleAuthorization(group[0].authorizationSnapshot);
   const identified = group.filter(op => op.remoteContentId !== null);
@@ -84,6 +85,33 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   if (all.some(op => op.action === "CANCEL" && !group.some(schedule => schedule.accountMappingId === op.accountMappingId))) return refuse("INVALID_GROUP");
   if (!isHalfCreditMultiple(unitRefund) || unitRefund <= 0 || stamp.credit.charged - stamp.credit.refunded !== stamp.credit.required) return refuse("INVALID_GROUP");
   return { post, group, confirmed, all, targets, stamp, unitRefund };
+}
+
+/** Entire paid group never attempted HTTP. Preserve its immutable journal;
+ * terminal post/targets block every authorized dispatcher under the same locks.
+ * No configuration/key needed, no remote cancellation or legacy fallback. */
+export async function cancelPristineSwelloPost(input: Scope) {
+  return prisma.$transaction(async tx => {
+    const scope = await scopeInTx(tx, input, true, true);
+    const duplicate = scope.post.status === "CANCELLED";
+    if ((!duplicate && scope.post.status !== "SCHEDULED") || scope.targets.some(target => target.status !== (duplicate ? "CANCELLED" : "SCHEDULED") || target.publishedAt || target.providerPostId || target.platformPostId)) return refuse("TARGET_CHANGED");
+    const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+    if (!account || account.id !== scope.stamp.credit.accountId) return refuse("FUNDING_CHANGED");
+    await acquireCreditAccountLock(tx, account.id);
+    const funding = await refundableCredits(tx, account.id, "SCHEDULED_POST", input.scheduledPostId);
+    const credits = scope.stamp.credit.required;
+    if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + (duplicate ? credits : 0) || (!duplicate && funding.refundableCredits !== credits)) return refuse("FUNDING_CHANGED");
+    // NULL exists only inside this locked transaction for the existing refund
+    // guard. Failure rolls it back; committed ownership remains SWELLO.
+    if (!duplicate) await tx.scheduledPost.update({ where: { id: scope.post.id }, data: { publishTransport: null } });
+    const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: scope.post.id, credits, idempotencyKey: `swello:pristine-cancel:${scope.post.id}`, memo: "Cancelled before any Swello attempt" });
+    if (!refund.ok || !!refund.duplicate !== duplicate) return refuse("FUNDING_CHANGED");
+    if (!duplicate) {
+      await tx.postTarget.updateMany({ where: { scheduledPostId: scope.post.id }, data: { status: "CANCELLED" } });
+      await tx.scheduledPost.update({ where: { id: scope.post.id }, data: { status: "CANCELLED", publishTransport: "SWELLO" } });
+    }
+    return { cancelled: true as const, cancelledCount: scope.targets.length, duplicate, refundedCredits: duplicate ? 0 : refund.refundedCredits };
+  }, options);
 }
 
 /** Proof-only recovery: tenant checked, no dispatch flag/key or provider call. */

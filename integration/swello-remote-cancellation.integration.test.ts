@@ -53,7 +53,7 @@ beforeEach(async () => {
 
 
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
-import { cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation } from "@/lib/swello/remote-cancellation";
+import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation } from "@/lib/swello/remote-cancellation";
 import * as refunds from "@/lib/credits/refund";
 import { claimAuthorizedSwelloSchedule } from "@/lib/swello/authorized-claim";
 import { recordSwelloAttempt, confirmSwelloScheduleReceiptInTx } from "@/lib/swello/operation-journal";
@@ -86,8 +86,105 @@ function provider(outcome: (id: number) => string = () => "cancelled") {
 }
 const cancel = (fetcher: typeof fetch, userId = uid) => cancelRemoteSwelloPost({ userId, scheduledPostId: postId }, { fetch: fetcher });
 async function balance() { return (await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber(); }
+const pristine = () => authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" });
+const localCancel = (userId = uid) => cancelPristineSwelloPost({ userId, scheduledPostId: postId });
 afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); });
 describe("remote cancellation with real journal and bounded refunds", () => {
+  it("DELETE locally cancels pristine authorized intent and refunds once while dispatch is disabled", async () => {
+    await authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" });
+    const journal = await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } });
+    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false"); vi.stubEnv("SWELLO_API_KEY", "");
+    const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
+    expect((await deleteRoute()).status).toBe(200); expect((await deleteRoute()).status).toBe(200);
+    expect(await balance()).toBe(10); expect(fetcher).not.toHaveBeenCalled();
+    expect(await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } })).toEqual(journal);
+    expect(await db.video.count({ where: { id: videoId } })).toBe(1);
+    expect(await db.postTarget.count({ where: { scheduledPostId: postId, status: "CANCELLED" } })).toBe(2);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND", refId: postId } })).toBe(1);
+    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "synthetic");
+    await expect(claimAuthorizedSwelloSchedule(journal[0].id, uid)).rejects.toThrow();
+  });
+  it("serializes duplicate pristine DELETEs without duplicate refunds", async () => {
+    await pristine(); const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
+    const results = await Promise.all([deleteRoute(), deleteRoute()]);
+    expect(results.map(result => result.status)).toEqual([200, 200]); expect(await balance()).toBe(10);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND", refId: postId } })).toBe(1); expect(fetcher).not.toHaveBeenCalled();
+  });
+  it.each(["UNKNOWN", "ATTEMPTING", "RECEIPT_PENDING", "CONFIRMATION_REQUIRED"])("never locally refunds a %s group", async state => {
+    await pristine();
+    await db.swelloOperation.updateMany({ where: { scheduledPostId: postId }, data: { state, firstAttemptAt: new Date(), attemptToken: "synthetic", ...(state === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION" } : {}) } });
+    await expect(localCancel()).rejects.toMatchObject({ reason: "INVALID_GROUP" }); expect(await balance()).toBe(9);
+  });
+  it.each(["attemptToken", "remoteScheduledFor", "receiptObservedAt", "remoteObservedAt", "remotePostedAt", "remoteStatus", "remoteUrl"])("rejects hidden prior evidence in INTENT: %s", async field => {
+    await pristine(); await db.swelloOperation.updateMany({ where: { scheduledPostId: postId }, data: { [field]: field === "attemptToken" ? "synthetic" : field === "remoteStatus" ? "posted" : field === "remoteUrl" ? "https://instagram.com/p/fixture/" : new Date() } });
+    await expect(localCancel()).rejects.toMatchObject({ reason: "INVALID_GROUP" }); expect(await balance()).toBe(9);
+  });
+  it.each(["tenant", "group", "mapping", "account-owner", "campaign-owner", "creator-owner"])("rejects pristine %s mismatch", async kind => {
+    await pristine();
+    if (kind === "group") { const op = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId } }); await db.swelloOperation.delete({ where: { id: op.id } }); }
+    if (kind === "mapping") await db.swelloAccountMapping.update({ where: { id: "swello-remote-cancel-8878-map" }, data: { remoteAccountId: 9999 } });
+    if (kind === "account-owner") await db.connectedAccount.update({ where: { id: "swello-remote-cancel-8878" }, data: { userId: admin } });
+    if (kind === "campaign-owner") await db.campaign.update({ where: { id: cid }, data: { userId: admin } });
+    if (kind === "creator-owner") await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { creatorUserId: admin } });
+    await expect(localCancel(kind === "tenant" ? admin : uid)).rejects.toThrow(); expect(await balance()).toBe(9);
+    if (kind === "account-owner") await db.connectedAccount.update({ where: { id: "swello-remote-cancel-8878" }, data: { userId: uid } });
+  });
+  it.each(["PUBLISHED", "FAILED", "CANCELLED"])("refuses a terminal target %s inside a pristine scheduled group", async status => {
+    await pristine(); await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { status: status as "PUBLISHED" | "FAILED" | "CANCELLED" } });
+    await expect(localCancel()).rejects.toMatchObject({ reason: "TARGET_CHANGED" }); expect(await balance()).toBe(9);
+  });
+  it("rejects changed posting funding without cancelling or refunding", async () => {
+    await pristine(); const account = await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } });
+    await db.$transaction(tx => postCreditEntryInTx(tx, { creditAccountId: account.id, type: "DEBIT", amountCredits: -0.5, refType: "SCHEDULED_POST", refId: postId, idempotencyKey: "synthetic-changed-post-debit" }));
+    await expect(localCancel()).rejects.toMatchObject({ reason: "FUNDING_CHANGED" }); expect(await balance()).toBe(8.5);
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).status).toBe("SCHEDULED");
+  });
+  it("pristine refund failure rolls back transport, targets and cancellation", async () => {
+    await pristine(); const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+    vi.spyOn(refunds, "refundCreditsInTx").mockRejectedValueOnce(new Error("synthetic local refund rollback"));
+    await expect(localCancel()).rejects.toThrow("synthetic local refund rollback");
+    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toEqual(before); expect(await balance()).toBe(9);
+    expect(await db.postTarget.count({ where: { scheduledPostId: postId, status: "SCHEDULED" } })).toBe(2);
+    await localCancel(); expect(await balance()).toBe(10);
+  });
+  it("pristine empty-only DELETE preserves footage without refund", async () => {
+    await pristine(); expect((await deleteRoute("?emptyOnly=1")).status).toBe(403); expect(await balance()).toBe(9);
+    expect(await db.video.count({ where: { id: videoId } })).toBe(1);
+  });
+  it("pristine cancellation refuses an active editor without touching its request", async () => {
+    await pristine();
+    const request = await db.editRequest.create({ data: { creatorUserId: uid, scheduledPostId: postId, referenceVideoId: "synthetic-reference", claimDeadlineAt: new Date(Date.now() + 86_400_000), status: "CLAIMED", editorUserId: admin, claimedAt: new Date(), creditsCharged: 4 } });
+    await expect(localCancel()).rejects.toMatchObject({ reason: "EDITOR_ACTIVE" }); expect(await balance()).toBe(9);
+    expect(await db.editRequest.findUniqueOrThrow({ where: { id: request.id } })).toEqual(request);
+  });
+  it("refunds only posting debit while preserving unrelated EDIT debit and media", async () => {
+    await pristine(); const account = await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } });
+    await db.$transaction(tx => postCreditEntryInTx(tx, { creditAccountId: account.id, type: "DEBIT", amountCredits: -2, refType: "EDIT_REQUEST", refId: "synthetic-completed-edit", idempotencyKey: "synthetic-edit-debit" }));
+    await localCancel(); expect(await balance()).toBe(8);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND", refType: "EDIT_REQUEST" } })).toBe(0);
+    expect(await db.video.count({ where: { id: videoId } })).toBe(1);
+  });
+  it("a winning claim prevents local refund", async () => {
+    await pristine(); const op = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId } });
+    await claimAuthorizedSwelloSchedule(op.id, uid);
+    await expect(localCancel()).rejects.toMatchObject({ reason: "INVALID_GROUP" }); expect(await balance()).toBe(9);
+  });
+  it("concurrent claim waits for committed cancellation then refuses without HTTP authority", async () => {
+    await pristine(); const op = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId } });
+    let entered!: () => void, release!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; }), hold = new Promise<void>(resolve => { release = resolve; });
+    const original = refunds.refundCreditsInTx;
+    vi.spyOn(refunds, "refundCreditsInTx").mockImplementationOnce(async (...args) => { entered(); await hold; return original(...args); });
+    const cancellation = localCancel(); await started;
+    const claim = claimAuthorizedSwelloSchedule(op.id, uid); const rejected = expect(claim).rejects.toThrow();
+    try {
+      let waiting = false;
+      for (let i = 0; i < 60; i++) { const rows = await db.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(*) AS count FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%User%'`; if (rows[0].count > BigInt(0)) { waiting = true; break; } await new Promise(resolve => setTimeout(resolve, 10)); }
+      expect(waiting).toBe(true);
+    } finally { release(); }
+    await cancellation; await rejected; expect(await balance()).toBe(10);
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: op.id } })).toMatchObject({ state: "INTENT", firstAttemptAt: null, attemptToken: null });
+  });
   it("cancels confirmed targets beside a proven confirmation-required sibling without refunding or retrying it", async () => {
     const sibling = await partial("UNKNOWN"); const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
     await recordSwelloAttempt({ operationId: sibling.id, attemptToken: sibling.attemptToken!, outcome: "CONFIRMATION_REQUIRED" });
@@ -278,7 +375,10 @@ describe("remote cancellation with real journal and bounded refunds", () => {
   });
   it("stale local publication blocks refund even after a valid remote cancellation", async () => {
     await accepted();
-    const target = await db.postTarget.findFirstOrThrow({ where: { scheduledPostId: postId } });
+    // Block the first dispatched target, not an arbitrary database row: a
+    // different valid sibling is allowed its own independent refund.
+    const first = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, action: "SCHEDULE" }, orderBy: { id: "asc" }, include: { accountMapping: true } });
+    const target = await db.postTarget.findFirstOrThrow({ where: { scheduledPostId: postId, connectedAccountId: first.accountMapping.connectedAccountId! } });
     await db.postTarget.update({ where: { id: target.id }, data: { publishedAt: new Date() } });
     await expect(cancel(provider())).rejects.toMatchObject({ reason: "TARGET_CHANGED" });
     expect(await balance()).toBe(9);
