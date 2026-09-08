@@ -144,6 +144,7 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     "stripe-connect-payouts",
     "wise-batch-payouts",
     "drive-watch",
+    "failed-account-refresh",
     "post-reminder",
     // scrape.ts
     "scrape-creator",
@@ -208,8 +209,9 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // 23 → 24 (2026-09-01): "cover-still", registered by worker/cover-still.ts —
   // the boosted handoff Sheet's `cover_url` needs a real image, and a boosted
   // post never reaches the publish worker where the crop render already runs.
-  it("index.ts registers exactly 24 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(24);
+  // 24 → 25: bounded delayed retries for failed PFM account feeds only.
+  it("index.ts registers exactly 25 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(25);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {

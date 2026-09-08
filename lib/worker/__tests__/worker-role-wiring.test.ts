@@ -43,6 +43,11 @@ const WORKER_INDEX_PATH = path.resolve(
 const src = readFileSync(WORKER_INDEX_PATH, "utf8");
 const lines = src.split("\n");
 
+it("registers delayed failed-account retries only on the scrape replica", () => {
+  expect(src).toContain('if (roles.has("scrape")) startAccountRefreshRetryWorker();');
+  expect(ROLE_QUEUES.scrape).toContain("failed-account-refresh");
+});
+
 // Derived from roles.ts (the actual source of truth), NOT re-hardcoded here —
 // this file's job is to check index.ts against roles.ts, not to maintain a
 // third independent list of role names.
