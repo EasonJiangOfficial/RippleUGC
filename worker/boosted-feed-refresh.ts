@@ -11,6 +11,7 @@ import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { highestTierReached } from "@/lib/milestones/select";
+import { isVerifiedSwelloMetricsOriginInTx } from "@/lib/swello/boosted-metrics-origin";
 import {
   mirrorThumbnails,
   platformPostThumbnailFields,
@@ -35,6 +36,8 @@ export interface BoostedFeedSyncState {
   completedAt: string | null;
   nextSyncAt: string;
   revision: number;
+  /** Independent bounded old-row freeze scan; absent on older checkpoints. */
+  swelloFreezeAfterId?: string | null;
 }
 export const BOOSTED_FEED_PAGES_PER_PASS = 20;
 export const BOOSTED_FEED_PAGES_PER_ACCOUNT = 4;
@@ -65,7 +68,8 @@ export function readBoostedFeedSyncState(
     !(s.startDate === null || /^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) ||
     !(s.completedAt === null || Number.isFinite(Date.parse(s.completedAt))) ||
     !Number.isFinite(Date.parse(s.nextSyncAt)) ||
-    !Number.isSafeInteger(s.revision)
+    !Number.isSafeInteger(s.revision) ||
+    !(s.swelloFreezeAfterId === undefined || s.swelloFreezeAfterId === null || (typeof s.swelloFreezeAfterId === "string" && s.swelloFreezeAfterId.length > 0))
   )
     throw new BoostedFeedScraperError("payload");
   return s;
@@ -123,7 +127,7 @@ export async function persistBoostedFeedPage(args: {
   page: BoostedFeedPostPage;
   now: Date;
   siteFreezeDays: number | null;
-}): Promise<{ saved: boolean; discovered: number; updated: number }> {
+}): Promise<{ saved: boolean; discovered: number; updated: number; checkpoint?: BoostedFeedSyncState }> {
   const { account, expected, state, page, now } = args;
   const next = checkpointBoostedFeedPage(state, page, now);
   // Asset fetches never hold a database lock. A failed mirror follows the
@@ -172,6 +176,21 @@ export async function persistBoostedFeedPage(args: {
         },
         data: { viewsFrozen: true },
       });
+      // The bounded tail advances as rows freeze. Swello has no sheet marker;
+      // authenticate its linked origin before applying the SAME old-row rule.
+      if (account.platform === "INSTAGRAM") {
+      const expiredSwello = await tx.platformPost.findMany({ where: {
+        connectedAccountId: account.id, viewsFrozen: false,
+        ...(state.swelloFreezeAfterId ? { id: { gt: state.swelloFreezeAfterId } } : {}),
+        postedAt: { lt: subDays(now, freezeDays + 1) },
+        scheduledPostTarget: { is: { scheduledPost: { publishTransport: "SWELLO" } } },
+      }, select: { id: true }, orderBy: { id: "asc" }, take: 21 });
+      next.swelloFreezeAfterId = expiredSwello.length > 20 ? expiredSwello[19].id : null;
+      for (const expired of expiredSwello.slice(0, 20)) {
+        await tx.$queryRaw`SELECT id FROM "PlatformPost" WHERE id=${expired.id} FOR UPDATE`;
+        if (await isVerifiedSwelloMetricsOriginInTx(tx, expired.id)) await tx.platformPost.updateMany({ where: { id: expired.id, viewsFrozen: false, postedAt: { lt: subDays(now, freezeDays + 1) } }, data: { viewsFrozen: true } });
+      }
+      }
       let discovered = 0,
         updated = 0;
       for (const [index, post] of page.posts.entries()) {
@@ -271,7 +290,7 @@ export async function persistBoostedFeedPage(args: {
         )
           continue;
         const origin = row.scheduledPostTarget?.scheduledPost;
-        if (origin && (!origin.premiumRail || origin.publishHandoff == null))
+        if (origin && (!origin.premiumRail || origin.publishHandoff == null) && !(await isVerifiedSwelloMetricsOriginInTx(tx, row.id)))
           continue;
         if (differenceInDays(now, row.postedAt) > freezeDays) {
           await tx.platformPost.update({
@@ -312,7 +331,7 @@ export async function persistBoostedFeedPage(args: {
             : {}),
         },
       });
-      return { saved: true, discovered, updated };
+      return { saved: true, discovered, updated, checkpoint: next };
     },
     { timeout: 30_000 },
   );
@@ -436,7 +455,9 @@ export async function runBoostedFeedRefresh(options: {
           if (!saved.saved) break;
           result.discovered += saved.discovered;
           result.updated += saved.updated;
-          state = checkpointBoostedFeedPage(state, page, capturedAt);
+          // Use the exact committed state, including the independent freeze
+          // cursor; rebuilding only the feed cursor breaks the next page CAS.
+          state = saved.checkpoint!;
           expected = jsonState(state) as Prisma.JsonValue;
           if (!page.cursor) break;
         }
