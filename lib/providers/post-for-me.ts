@@ -1417,9 +1417,11 @@ export const postForMeProvider: PostingProvider = {
             scheduledPostTargetId: true,
             viewCount: true,
             viewsSyncedAt: true,
+            ...(options.recovery ? { viewsFrozen: true } : {}),
           },
         });
         if (!twin || twin.id === phantom.id) continue;
+        if (options.recovery && (twin.viewsFrozen || (twin.viewsSyncedAt && twin.viewsSyncedAt > observedAt))) continue;
         const refusal = vettedPhantomMergeRefusal({
           timeDeltaMs: bestDiff,
           phantomPostedAt: phantom.postedAt,
@@ -1476,10 +1478,16 @@ export const postForMeProvider: PostingProvider = {
             if (options.recovery) {
               await tx.$queryRaw`SELECT id FROM "PlatformPost" WHERE id=${c.phantom.id} FOR UPDATE`;
               const fresh = await tx.platformPost.findUnique({ where: { id: c.phantom.id } });
-              if (!fresh || fresh.viewsFrozen || fresh.manualEarningsOverride?.toString() !== c.phantom.manualEarningsOverride?.toString() ||
+              if (!fresh || fresh.connectedAccountId !== account.id || fresh.viewsFrozen || fresh.manualEarningsOverride?.toString() !== c.phantom.manualEarningsOverride?.toString() ||
                 JSON.stringify(inheritedPaySnapshot(fresh)) !== JSON.stringify(inheritedPaySnapshot(c.phantom))) {
                 throw new Error(PHANTOM_MERGE_PHANTOM_CHANGED);
               }
+              // Finalization moves pay basis, not just a link. Never reprice a
+              // destination finalized or refreshed after this observation.
+              await tx.$queryRaw`SELECT id FROM "PlatformPost" WHERE id=${c.twinId} FOR UPDATE`;
+              const freshTwin = await tx.platformPost.findUnique({ where: { id: c.twinId }, select: { connectedAccountId: true, viewsFrozen: true, viewsSyncedAt: true } });
+              if (!freshTwin || freshTwin.connectedAccountId !== account.id || freshTwin.viewsFrozen ||
+                (freshTwin.viewsSyncedAt && freshTwin.viewsSyncedAt > observedAt)) return;
             }
             // ⚠️ COMPARE-AND-SWAP, exactly like the twin's link write below.
             // Every field named here is one the pre-flight guards read
