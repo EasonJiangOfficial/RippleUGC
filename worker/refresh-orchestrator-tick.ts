@@ -66,6 +66,8 @@
 import type { Prisma, SiteSettings } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { syncPostsForAccount } from "@/lib/providers";
+import { PfmFeedRetryDeferred } from "@/lib/providers/pfm-feed-retry";
+import { deferFailedAccount } from "@/lib/refresh/account-retry";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
@@ -423,6 +425,13 @@ async function runAutoRefreshViewsJob(
           await sleep(2000);
         } catch (err) {
           totalErrors++;
+          if (err instanceof PfmFeedRetryDeferred) {
+            try {
+              await deferFailedAccount(account, err.notBefore, now.toISOString().slice(0, 10));
+            } catch (enqueueError) {
+              console.error("[auto-refresh-views] Failed to persist account retry:", enqueueError);
+            }
+          }
           console.error(`[auto-refresh-views] Error syncing ${label}:`, err);
         }
       }

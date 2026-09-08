@@ -15,6 +15,9 @@ import { CRON_REGISTRY } from "@/lib/worker/cron-registry";
  * Every test below fails if the lanes are re-coupled in any of those ways.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { PfmFeedRetryDeferred } from "@/lib/providers/pfm-feed-retry";
+const deferAccountMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/refresh/account-retry", () => ({ deferFailedAccount: deferAccountMock }));
 import type { SiteSettings } from "@prisma/client";
 import type { ServiceHeartbeat } from "@/lib/worker-heartbeat";
 
@@ -762,6 +765,14 @@ describe("view-sync lane — settings-load failure can retry the same day", () =
 
 
 describe("partial view refresh remains a completed daily run", () => {
+  it("queues only the deferred failed account, not the successful sibling", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("mixed", 2)]);
+    providersMock.syncPostsForAccount.mockResolvedValueOnce({ synced: 8, errors: 0 }).mockRejectedValueOnce(new PfmFeedRetryDeferred(Date.now() + 60_000));
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(deferAccountMock).toHaveBeenCalledTimes(1);
+    expect(deferAccountMock.mock.calls[0][0].id).toBe("mixed-acc-1");
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(2);
+  });
   it("7613 successful posts and37 errors are not Healthy and do not replay the fleet", async () => {
     prismaMock.user.findMany.mockResolvedValue([user("mixed", 2)]);
     providersMock.syncPostsForAccount.mockResolvedValueOnce({ synced: 7613, errors: 0 }).mockResolvedValueOnce({ synced: 0, errors: 37 });

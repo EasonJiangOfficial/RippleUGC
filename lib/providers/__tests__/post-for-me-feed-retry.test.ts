@@ -10,7 +10,7 @@
  * fetchPfmSocialAccountsWithRetry shape in pfm-reconcile.ts):
  *
  *  - a transient per-page error (429 / retryable 5xx) gets EXACTLY ONE bounded
- *    retry, honoring `Retry-After` capped at 5s (default 1s when absent);
+ *    retry if Retry-After fits the 5s inline budget (default1s); otherwise defer;
  *  - a second failure on the SAME page propagates → the account sync aborts
  *    exactly as before (no unbounded loop);
  *  - non-retryable errors (plain 4xx) propagate immediately, no retry;
@@ -181,7 +181,7 @@ describe("POST_FOR_ME syncPosts — per-page 429 retry", () => {
 
     await expect(
       postForMeProvider.syncPosts(makeAccount()),
-    ).rejects.toMatchObject({ response: { status: 429 } });
+    ).rejects.toMatchObject({ notBefore: expect.any(Number) });
 
     // Exactly two attempts for the one page — never a third.
     expect(mockAxiosGet).toHaveBeenCalledTimes(2);
@@ -189,29 +189,19 @@ describe("POST_FOR_ME syncPosts — per-page 429 retry", () => {
     warnSpy.mockRestore();
   });
 
-  it("caps a huge Retry-After at 5s — the retry wait is never unbounded", async () => {
-    // Fake timers: if the cap regressed to honoring the raw Retry-After
-    // (3600s), the retry would still be sleeping after the 5s advance and the
-    // drain below could never resolve — the test would time out red.
+  it("defers a huge Retry-After without making an early second request", async () => {
+    // No hour-long request sleep, and no request before the server's deadline.
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockAxiosGet
-      .mockRejectedValueOnce(axiosError(429, "3600"))
-      .mockResolvedValueOnce(page([feedItem("p1-a")], null, false));
+    mockAxiosGet.mockRejectedValueOnce(axiosError(429, "3600"));
     const { postForMeProvider } = await import("../post-for-me");
     try {
-      const pending = postForMeProvider.syncPosts(makeAccount());
+      const pending = postForMeProvider.syncPosts(makeAccount()).catch(error => error);
       await vi.advanceTimersByTimeAsync(5_000);
       const result = await pending;
-
-      expect(result.synced).toBe(1);
-      expect(mockAxiosGet).toHaveBeenCalledTimes(2);
-      const logged = warnSpy.mock.calls.find((args) =>
-        args.some(
-          (a) => typeof a === "string" && a.includes("one bounded retry"),
-        ),
-      );
-      expect(logged?.[1]).toMatchObject({ waitMs: 5_000 });
+      expect(result).toMatchObject({ notBefore: expect.any(Number) });
+      expect(result.notBefore).toBeGreaterThan(Date.now() + 3_500_000);
+      expect(mockAxiosGet).toHaveBeenCalledTimes(1);
     } finally {
       warnSpy.mockRestore();
       vi.useRealTimers();

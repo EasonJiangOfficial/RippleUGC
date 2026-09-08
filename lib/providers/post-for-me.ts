@@ -66,6 +66,7 @@ import {
   type RailEvidenceAccount,
 } from "@/lib/connected-account/rails";
 import { pfmRequest } from "./pfm-request";
+import { PfmFeedRetryDeferred } from "./pfm-feed-retry";
 import {
   mirrorThumbnails,
   platformPostThumbnailFields,
@@ -1798,9 +1799,8 @@ async function fetchAllPostForMeResults(
   return (res.data?.data ?? []).filter((r) => r.post_id === socialPostId);
 }
 
-/** Hard ceiling on the extra wait a single feed-page retry can add — bounds
- * the total added latency of a full drain (one retry per page, ≤5s each) even
- * if PFM sends a large `Retry-After`. Mirrors the reconcile-path bound. */
+/** Inline wait budget. Longer server deadlines defer to the durable account
+ * retry lane, never an early request that ignores Retry-After. */
 const MAX_FEED_PAGE_RETRY_WAIT_MS = 5_000;
 /** Fallback wait when PFM 429s/5xxs with no (or unparseable) `Retry-After`. */
 const DEFAULT_FEED_PAGE_RETRY_WAIT_MS = 1_000;
@@ -1886,7 +1886,8 @@ async function fetchSocialAccountFeed(
     // brand "Refresh views" path and the nightly worker. Honors `Retry-After`
     // capped at {@link MAX_FEED_PAGE_RETRY_WAIT_MS}; a second failure on the
     // SAME page propagates and aborts the account sync exactly as before
-    // (same shape as fetchPfmSocialAccountsWithRetry in pfm-reconcile.ts).
+    // The daily worker persists long waits or a second transient failure into
+    // a failed-account-only delayed queue. Other callers receive the refusal.
     let res: Awaited<ReturnType<typeof getPage>>;
     try {
       res = await getPage();
@@ -1896,6 +1897,9 @@ async function fetchSocialAccountFeed(
       const retryAfterMs = isAxiosError(err)
         ? parseRetryAfterMs(err.response?.headers?.["retry-after"], Date.now())
         : null;
+      if (retryAfterMs !== null && retryAfterMs > MAX_FEED_PAGE_RETRY_WAIT_MS) {
+        throw new PfmFeedRetryDeferred(Date.now() + retryAfterMs);
+      }
       const waitMs = Math.min(
         MAX_FEED_PAGE_RETRY_WAIT_MS,
         retryAfterMs ?? DEFAULT_FEED_PAGE_RETRY_WAIT_MS,
@@ -1908,7 +1912,14 @@ async function fetchSocialAccountFeed(
         },
       );
       await sleep(waitMs);
-      res = await getPage();
+      try {
+        res = await getPage();
+      } catch (retryError) {
+        if (!isPfm429(retryError) && !isRetryablePfmError(retryError)) throw retryError;
+        const advised = isAxiosError(retryError)
+          ? parseRetryAfterMs(retryError.response?.headers?.["retry-after"], Date.now()) : null;
+        throw new PfmFeedRetryDeferred(Date.now() + Math.max(15 * 60_000, advised ?? 0));
+      }
     }
     const pageItems = res.data?.data ?? [];
 
