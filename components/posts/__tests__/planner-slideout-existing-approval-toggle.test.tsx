@@ -181,7 +181,13 @@ describe("Swello cancellation is not deletion", () => {
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
     await screen.findByText("@iggy");
     const link = screen.queryByRole("link", { name: /iggy/ });
-    if (providerPermalink) expect(link).toHaveAttribute("href", providerPermalink);
+    if (providerPermalink) {
+      expect(link).toHaveAttribute("href", providerPermalink);
+      // The anchor must fit its flex column; truncate the handle, not the icon.
+      expect(link).toHaveClass("flex", "min-w-0", "max-w-full");
+      expect(link?.querySelector("span")).toHaveClass("min-w-0", "truncate");
+      expect(link?.querySelector("svg")).toHaveClass("shrink-0");
+    }
     else expect(link).toBeNull();
   });
   it.each([true, false])("refreshes authoritative state after cancellation outcome success=%s", async success => {
