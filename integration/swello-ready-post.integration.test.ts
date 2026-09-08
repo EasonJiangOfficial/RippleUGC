@@ -5,6 +5,8 @@ vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "ht
 const legacy = vi.hoisted(() => ({ queue: vi.fn(), sheet: vi.fn(), reminder: vi.fn() }));
 vi.mock("@/lib/queue", () => ({ postQueue: { add: legacy.queue }, enqueuePostReminder: legacy.reminder }));
 vi.mock("@/lib/sheets/handoff-writer", () => ({ writeScheduledPostToHandoffSheet: legacy.sheet }));
+vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
+vi.mock("@/lib/email/approval-decision", () => ({ sendApprovalDecisionEmail: vi.fn() }));
 import { prisma as appDb } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { postCreditEntryInTx } from "@/lib/credits/ledger";
@@ -46,6 +48,7 @@ beforeEach(async () => {
 
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
+import { handleApprovalDecision } from "@/lib/messaging";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { debitCreditsInTx } from "@/lib/credits/debit";
@@ -70,6 +73,20 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
   const enqueue = async () => enqueueScheduledPublish({
     postId, scheduledAt: (await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).scheduledAt,
     intent: { origin: "CREATOR_API", userId: uid, campaignId: cid, hasVideo: true, hasTargets: true, willPublish: true, premiumRail: true, plan: "PRO" },
+  });
+  it("concurrent approvals commit one funded selected group, not legacy transport", async () => {
+    await db.scheduledPost.update({ where: { id: postId }, data: { status: "PENDING_APPROVAL" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { status: "PENDING_APPROVAL" } });
+    const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
+    const approve = () => handleApprovalDecision(postId, null, "APPROVED", admin, "Fixture admin");
+    const results = await Promise.all([approve(), approve()]);
+    expect(results.filter(result => result.success)).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(await balance()).toBe(9);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+    const row = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+    expect(row.publishTransport).toBe("SWELLO"); expect(row.publishJobId).toBeNull(); expect(row.publishHandoff).toBeNull();
+    for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
   });
   it.each(["legacy", "swello"])("serializes %s-first transport claims without crossover", async (first) => {
     let release!: () => void;
