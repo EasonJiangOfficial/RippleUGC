@@ -3,7 +3,9 @@ const mocks = vi.hoisted(() => ({ find: vi.fn(), sync: vi.fn(), enqueue: vi.fn()
 vi.mock("@/lib/prisma", () => ({ prisma: { connectedAccount: { findUnique: mocks.find } } }));
 vi.mock("@/lib/providers", () => ({ syncPostsForAccount: mocks.sync }));
 vi.mock("@/lib/refresh/account-retry", () => ({ ACCOUNT_RETRY_QUEUE: "failed-account-refresh", MAX_ACCOUNT_RETRIES: 3, enqueueAccountRetry: mocks.enqueue }));
-import { processAccountRefreshRetry } from "../account-refresh-retry";
+import { processAccountRefreshRetry, processAccountRetryJob } from "../account-refresh-retry";
+import { SyncCancelledBeforeMetrics } from "@/lib/providers/sync-cancellation";
+import type { Job } from "bullmq";
 import { PfmFeedRetryDeferred } from "@/lib/providers/pfm-feed-retry";
 const data = () => ({ accountId: "account", userId: "owner", providerAccountId: "provider", platformUserId: "native", campaignId: "campaign", cycle: "2026-09-07", attempt: 1, notBefore: 0 });
 beforeEach(() => {
@@ -39,4 +41,23 @@ it("does not retry permanent failures or conceal a failed durable enqueue", asyn
   mocks.sync.mockRejectedValueOnce(new PfmFeedRetryDeferred(Date.now() + 60_000));
   mocks.enqueue.mockRejectedValueOnce(new Error("queue unavailable"));
   await expect(processAccountRefreshRetry(data())).rejects.toThrow("queue unavailable");
+});
+it("never blindly replays a stalled writing-phase job", async () => {
+  await expect(processAccountRefreshRetry({ ...data(), phase: "writing" })).rejects.toThrow("explicit recovery");
+  expect(mocks.sync).not.toHaveBeenCalled();
+});
+it("revalidates ownership after feed preparation, before allowing writes", async () => {
+  const write = vi.fn();
+  mocks.sync.mockImplementation(async (_account, options) => { await options.beforeMetricsWrite(); write(); return { synced: 1, errors: 0 }; });
+  mocks.find.mockResolvedValueOnce(await mocks.find()).mockResolvedValueOnce({ userId: "new-owner" });
+  await expect(processAccountRefreshRetry(data())).rejects.toThrow("changed during refresh");
+  expect(write).not.toHaveBeenCalled();
+});
+it("durably delays the same prewrite job on shutdown without spending another attempt", async () => {
+  mocks.sync.mockRejectedValue(new SyncCancelledBeforeMetrics());
+  const job = { data: data(), updateData: vi.fn(), moveToDelayed: vi.fn() };
+  await expect(processAccountRetryJob(job as unknown as Job, "lock-token", new AbortController().signal)).rejects.toThrow("bullmq:movedToDelayed");
+  expect(job.updateData).toHaveBeenCalledWith(expect.objectContaining({ attempt: 1, notBefore: expect.any(Number) }));
+  expect(job.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "lock-token");
+  expect(mocks.enqueue).not.toHaveBeenCalled();
 });

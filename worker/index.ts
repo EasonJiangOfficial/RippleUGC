@@ -343,7 +343,10 @@ const roles: Set<WorkerRole> = (() => {
 })();
 
 // Only the scrape replica consumes delayed retries. Successes never enter it.
-if (roles.has("scrape")) installRetryShutdown(startAccountRefreshRetryWorker());
+if (roles.has("scrape")) {
+  const retryWorker = startAccountRefreshRetryWorker();
+  installRetryShutdown({ close: () => retryWorker.shutdown() });
+}
 
 const rolesFromEnv =
   process.env.WORKER_ROLES !== undefined &&

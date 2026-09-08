@@ -167,6 +167,10 @@ export interface PublishResult {
 export interface SyncOptions {
   viewFreezeDays?: number;
   force?: boolean;
+  /** PFM preparation only: once metric writes begin they must drain. */
+  signal?: AbortSignal;
+  /** PFM durable ownership/checkpoint fence before the first post mutation. */
+  beforeMetricsWrite?: () => Promise<void>;
 }
 
 export interface SyncResult {
