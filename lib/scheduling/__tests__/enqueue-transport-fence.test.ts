@@ -9,10 +9,16 @@ import { enqueueScheduledPublish } from "../enqueue";
 const input = { postId: "post-1", scheduledAt: new Date(Date.now() + 3600000), intent: { origin: "CREATOR_API" as const, userId: "u1", campaignId: "c1", hasVideo: true, hasTargets: true, willPublish: true, plan: "PRO" as const } };
 beforeEach(() => { vi.resetAllMocks(); m.read.mockResolvedValue({ publishTransport: null }); m.claim.mockResolvedValue({ count: 1 }); m.resolve.mockResolvedValue("PUBLISH_QUEUE"); m.sheet.mockResolvedValue({ ok: true }); });
 describe("enqueue stored ownership before financial and delivery effects", () => {
-  it.each(["SWELLO", "UNKNOWN", undefined])("refuses %s before debit, refund or either legacy rail", async (publishTransport) => {
+  it.each(["UNKNOWN", undefined])("refuses %s before debit, refund or either legacy rail", async (publishTransport) => {
     m.read.mockResolvedValue({ publishTransport });
     await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);
     for (const fn of [m.charge, m.refund, m.claim, m.resolve, m.queue, m.reminder, m.sheet]) expect(fn).not.toHaveBeenCalled();
+  });
+  it.each(["SWELLO", "SWELLO_PENDING"])("keeps %s owned when dispatch is disabled, without legacy fallback", async publishTransport => {
+    m.read.mockResolvedValue({ publishTransport });
+    const result = await enqueueScheduledPublish(input);
+    expect(result).toMatchObject({ destination: "SWELLO", swello: { status: "DISABLED" }, jobId: null });
+    for (const fn of [m.charge, m.refund, m.claim, m.resolve, m.queue, m.sheet]) expect(fn).not.toHaveBeenCalled();
   });
   it.each(["PUBLISH_QUEUE", "EXTERNAL_SHEET"])("lost %s marker CAS sends nothing and never refunds the new owner", async (destination) => {
     m.resolve.mockResolvedValue(destination); m.claim.mockResolvedValue({ count: 0 });
