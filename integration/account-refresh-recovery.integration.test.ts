@@ -34,8 +34,12 @@ function job(): Job<AccountRetryData> {
   } } as unknown as Job<AccountRetryData>;
 }
 const checkpoint = async (current: Job<AccountRetryData>, _token: string | undefined, patch: Partial<AccountRetryData>) => { current.data = { ...current.data, ...patch }; };
-async function run(current: Job<AccountRetryData>, afterCommit = checkpoint, rollback = false, signal = new AbortController().signal) {
+async function run(current: Job<AccountRetryData>, afterCommit = checkpoint, rollback = false, signal = new AbortController().signal, beforeFinal?: () => Promise<void>) {
   const recovery = accountRecovery(current, signal, "lease", afterCommit);
+  if (beforeFinal) {
+    const original = recovery.runFinal!;
+    recovery.runFinal = async persist => { await beforeFinal(); await original(persist); };
+  }
   if (rollback) {
     const original = recovery.runItem;
     recovery.runItem = (index, key, observed, persist) => original(index, key, observed, async (tx, receipt) => {
@@ -129,7 +133,7 @@ it("does not promote or replace a frozen phantom using an older prepared observa
   expect(await db.platformPost.findUnique({ where: { id: source.id } })).toMatchObject({ viewsFrozen: true, viewCount: 0, platformPostId: "v_pub_file_phantom" });
   expect(await db.platformPost.count({ where: { connectedAccountId: aid } })).toBe(1);
 });
-it.each(["disconnect", "shutdown", "pay-basis", "frozen", "unchanged"])("fences the tail merge after %s between metric commit and finalization", async mode => {
+it.each(["disconnect", "shutdown", "pay-basis", "frozen", "twin-frozen", "twin-newer", "twin-frozen-at-lock", "twin-newer-at-lock", "unchanged"])("fences the tail merge after %s between metric commit and finalization", async mode => {
   const date = new Date(observedAt.getTime() - 8 * 86400_000);
   await db.connectedAccount.update({ where: { id: aid }, data: { platform: "TIKTOK" } });
   await db.platformPost.update({ where: { id: `${uid}-post` }, data: { platform: "TIKTOK", postedAt: date, caption: "synthetic" } });
@@ -138,13 +142,18 @@ it.each(["disconnect", "shutdown", "pay-basis", "frozen", "unchanged"])("fences 
   prepared.feed[0].platform = "TIKTOK"; prepared.feed[0].posted_at = date.toISOString(); prepared.feed[0].metrics = { view_count: 100 };
   current.data.prepared = JSON.stringify(prepared);
   const controller = new AbortController();
+  const changeTwin = async () => { await db.platformPost.update({ where: { id: `${uid}-post` }, data: {
+    paymentPerVideoSnapshot: 9, viewCount: 200,
+    ...(mode.includes("frozen") ? { viewsFrozen: true } : { viewsSyncedAt: new Date(observedAt.getTime() + 60_000) }),
+  } }); };
   const pending = run(current, async (...args) => {
     await checkpoint(...args);
     if (mode === "disconnect") await db.connectedAccount.update({ where: { id: aid }, data: { disconnectedAt: new Date() } });
     else if (mode === "shutdown") controller.abort();
     else if (mode === "pay-basis") await db.platformPost.update({ where: { id: source.id }, data: { paymentPerVideoSnapshot: 10 } });
     else if (mode === "frozen") await db.platformPost.update({ where: { id: source.id }, data: { viewsFrozen: true } });
-  }, false, controller.signal);
+    else if (mode === "twin-frozen" || mode === "twin-newer") await changeTwin();
+  }, false, controller.signal, mode.endsWith("at-lock") ? changeTwin : undefined);
   if (mode === "disconnect" || mode === "shutdown") await expect(pending).rejects.toThrow();
   else await pending;
   if (mode === "unchanged") {
@@ -154,4 +163,8 @@ it.each(["disconnect", "shutdown", "pay-basis", "frozen", "unchanged"])("fences 
   }
   expect(await db.platformPost.findUnique({ where: { id: source.id } })).not.toBeNull();
   expect((await db.platformPost.findUniqueOrThrow({ where: { id: `${uid}-post` } })).scheduledPostTargetId).toBeNull();
+  if (mode.startsWith("twin-")) {
+    const twin = await db.platformPost.findUniqueOrThrow({ where: { id: `${uid}-post` } });
+    expect(twin.viewCount).toBe(200); expect(twin.paymentPerVideoSnapshot?.toString()).toBe("9");
+  }
 });
