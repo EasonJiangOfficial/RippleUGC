@@ -62,6 +62,7 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[]): Pr
     const target = account.scheduledPosts.find(target => target.id === binding.targetId && target.scheduledPostId === row.scheduledPostId)!;
     let status = row.state === "RECEIPT_CONFIRMED" && row.remoteObservedAt && Number.isFinite(row.remoteObservedAt.getTime()) &&
       ["scheduled", "queued", "assigned", "in progress", "posted", "failed", "cancelled"].includes(row.remoteStatus ?? "") ? row.remoteStatus : null;
+    if (target.providerPostId && target.providerPostId !== row.remotePostId) status = null;
     if (target.status === "CANCELLED" || (target.status === "FAILED" && status !== "failed") || (target.status === "PUBLISHED" && status !== "posted")) status = null;
     if (status === "posted" && (target.status !== "PUBLISHED" || !row.remotePostedAt || !target.publishedAt ||
         row.remotePostedAt.getTime() !== target.publishedAt.getTime() || row.remotePostedAt > row.remoteObservedAt! ||

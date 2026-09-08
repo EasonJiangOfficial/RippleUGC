@@ -29,6 +29,7 @@ import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
+import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
 import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   isTargetlessIncomplete,
@@ -81,6 +82,9 @@ interface TargetMetrics {
 
 interface PostTarget {
   readonly id: string;
+  readonly remoteScheduledFor?: string | null;
+  readonly providerStatus?: string | null;
+  readonly providerPermalink?: string | null;
   readonly platformPostId: string | null;
   readonly status: string;
   readonly publishedAt: string | null;
@@ -170,6 +174,7 @@ interface PostData {
     readonly decidedAt: string | null;
   } | null;
   readonly scheduledAt: string;
+  readonly publishTransport?: string | null;
   /** The row's RESOLVED rail. GET /api/posts/[id] uses `include:`, so the
    *  column already rides the wire. Drives the boosted change freeze below. */
   readonly premiumRail?: boolean;
@@ -1238,7 +1243,7 @@ export default function PostDetailPage() {
               <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
                   <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
-                  <span>Scheduled: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
+                  <span>{post.targets.some(target => target.remoteScheduledFor) ? "Requested" : "Scheduled"}: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
                   <Clock className="w-4 h-4 text-themed-dim" />
@@ -1257,6 +1262,8 @@ export default function PostDetailPage() {
                   </button>
                 )}
               </div>
+
+              <ProviderScheduleTimes times={post.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, status: target.providerStatus, permalink: target.providerPermalink }] : [])} />
 
               {/* Reschedule panel */}
               {showReschedule && canReschedule && (
@@ -1600,7 +1607,9 @@ export default function PostDetailPage() {
                     // permalink (sync-time canonical URL) wins when present —
                     // IG's numeric Graph id can't construct a working URL (B3).
                     const postUrl =
-                      target.status === "PUBLISHED" && target.platformPostId
+                      post.publishTransport === "SWELLO" || post.publishTransport === "SWELLO_PENDING"
+                        ? (target.status === "PUBLISHED" && target.providerStatus === "posted" ? target.providerPermalink : null)
+                        : target.status === "PUBLISHED" && target.platformPostId
                         ? getPlatformPostUrl(
                             platform,
                             target.platformPostId,
