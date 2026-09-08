@@ -584,7 +584,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //          the same number printed twice on one screen.
   // ⬅️ MERGED 2026-09-05: v2/qa's -3 (the money hero) and v2/catchup's
   //   +1 (`flow.jump.asked`) landed on the same base of 479.
-  landing: 477,
+  // 477 -> 478 (2026-09-07): the particle portraits' visible, unaffiliated
+  // Hall of Fame label (`hallOfFame.fieldTag`), translated in all five locales.
+  landing: 478,
 };
 
 describe("the Indonesian catalogue", () => {

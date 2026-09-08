@@ -72,6 +72,7 @@ export const landing = {
   "hallOfFame.body":
     "Yo, aku Eason. Aku sudah 4 bulan jadi kreator UGC, dan di awal aku harus berjuang keras untuk mengunggah video secara konsisten dan membuat video yang bagus. Aku tahu rasanya bergulat dengan alur kerja dan menghadapi semua masalah itu. Kalau di sebelah kiri kamu melihat gambarmu, itu sekadar penghormatan. Aku ingin menghormati kreator UGC yang berani menampilkan diri dan membuat video rage-bait yang liar itu lol.\n\nSampai sekarang aku mungkin sudah menghabiskan ribuan jam menyempurnakan alat ini supaya semudah dan seintuitif mungkin bagi kreator UGC untuk mengoptimalkan setiap bagian alur kerjanya. Banyak sekali hal yang kupikirkan untuk produk ini, dan aku ingin ini menjadi produk alur kerja kreator terbaik yang ada. Kalau kamu punya masukan apa pun, aku sangat menghargainya. Produk ini untukmu. Ini dedikasi dari semangatku untuk membantu kreator UGC. Silakan coba.",
   "hallOfFame.fieldLabel": "Potret kreator Ripple yang digambar dengan partikel",
+  "hallOfFame.fieldTag": "UGC Hall of Fame · Tidak berafiliasi",
 
   // ─── The word stack's phone screens ─────────────────────────────────────
   "wordStack.scene.newPost": "Postingan baru",
