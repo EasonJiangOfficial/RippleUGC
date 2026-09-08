@@ -2,6 +2,8 @@ import type { WorkerRole } from './roles';
 
 /** Finite active fleet roster; each schedule/name pair is checked against actual registrations. */
 export const CRON_REGISTRY = {
+  // Two-minute cadence plus the ten-minute grace used by fast publish sweeps.
+  "swello-intent-recovery": { schedule: "*/2 * * * *", role: "publish", maxGapMs: 720000 },
   "swello-account-sync": { schedule: "*/5 * * * *", role: "housekeeping", maxGapMs: 900000 },
   "publish-stuck-recovery": {
     "schedule": "* * * * *",
