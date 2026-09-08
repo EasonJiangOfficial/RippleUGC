@@ -67,6 +67,7 @@ import {
 } from "@/lib/connected-account/rails";
 import { pfmRequest } from "./pfm-request";
 import { PfmFeedRetryDeferred } from "./pfm-feed-retry";
+import { assertSyncNotCancelled, syncPreparation } from "./sync-cancellation";
 import {
   mirrorThumbnails,
   platformPostThumbnailFields,
@@ -640,6 +641,8 @@ export const postForMeProvider: PostingProvider = {
     account: ConnectedAccount,
     options: SyncOptions = {},
   ): Promise<SyncResult> {
+    assertSyncNotCancelled(options.signal);
+    const prepare = <T>(read: () => Promise<T>) => syncPreparation(read, options.signal);
     const providerAccountId = account.providerAccountId;
     if (!providerAccountId) {
       console.warn(
@@ -660,22 +663,23 @@ export const postForMeProvider: PostingProvider = {
     // upsert + write quota for already-synced old rows.
     let incrementalSync: IncrementalSyncOptions | undefined;
     if (!options.force) {
-      const knownRows = await prisma.platformPost.findMany({
+      const knownRows = await prepare(() => prisma.platformPost.findMany({
         where: { connectedAccountId: account.id },
         select: { platformPostId: true },
-      });
+      }));
       const knownPlatformPostIds = new Set(
         knownRows.map((r) => r.platformPostId),
       );
       incrementalSync = { knownPlatformPostIds };
     }
 
-    const { items: feed, seenPostIds } = await fetchSocialAccountFeed(
+    const { items: feed, seenPostIds } = await prepare(() => fetchSocialAccountFeed(
       providerAccountId,
       account.platform,
       account.platformUserId,
       incrementalSync,
-    );
+      options.signal,
+    ));
     let synced = 0;
     let errors = 0;
 
@@ -690,7 +694,7 @@ export const postForMeProvider: PostingProvider = {
     // column — destructured off so the spread writes only real Prisma
     // columns, then fed to resolveViewFreezeDays below.
     const { campaignViewFreezeDays, ...paySnapshot } =
-      (await loadCampaignPaySnapshot(account.id)) ?? {};
+      (await prepare(() => loadCampaignPaySnapshot(account.id))) ?? {};
     // Effective counting window (stack 2): campaign override → the caller's
     // site value → the shared DEFAULT_VIEW_FREEZE_DAYS, which
     // resolveViewFreezeDays already terminates at (do NOT add a local `??`
@@ -710,7 +714,7 @@ export const postForMeProvider: PostingProvider = {
     // nothing. `getSiteSettings` is cached 30s, not a per-sync query.
     const viewFreezeDays = resolveViewFreezeDays(
       campaignViewFreezeDays ?? null,
-      options.viewFreezeDays ?? (await getSiteSettings()).viewFreezeDays,
+      options.viewFreezeDays ?? (await prepare(() => getSiteSettings())).viewFreezeDays,
     );
 
     // ── Ripple-published de-duplication ──────────────────────────────────
@@ -774,7 +778,7 @@ export const postForMeProvider: PostingProvider = {
     // ordinary UGC behaviour. The 24h window put 47% of its own in-window
     // candidates at risk.
     const ripplePhantoms = (
-      await prisma.platformPost.findMany({
+      await prepare(() => prisma.platformPost.findMany({
         where: {
           connectedAccountId: account.id,
           scheduledPostTargetId: { not: null },
@@ -812,7 +816,7 @@ export const postForMeProvider: PostingProvider = {
           // passes below use it as a REFUSAL — see `causalIdRefusesPair`.
           scheduledPostTarget: { select: { providerPostId: true } },
         },
-      })
+      }))
     ).filter((p) => !seenPostIds.has(p.platformPostId));
     const consumedPhantomIds = new Set<string>();
     const normCaption = (c: string | null | undefined): string =>
@@ -836,10 +840,10 @@ export const postForMeProvider: PostingProvider = {
     //      producers): the incoming feed url is a fresh ephemeral CDN url on
     //      every single sync, so `mirrorThumbnails`' own
     //      isDurableThumbnailUrl guard can never short-circuit on the INPUT.
-    const storedThumbnails = await prisma.platformPost.findMany({
+    const storedThumbnails = await prepare(() => prisma.platformPost.findMany({
       where: { connectedAccountId: account.id },
       select: { platformPostId: true, mediaUrl: true },
-    });
+    }));
     const alreadyDurableIds = new Set(
       storedThumbnails
         .filter((p) => isDurableThumbnailUrl(p.mediaUrl))
@@ -848,7 +852,7 @@ export const postForMeProvider: PostingProvider = {
     const feedThumbnailIds = feed.map((item) =>
       pfmCanonicalPostId(item, account.platform, account.platformUserId),
     );
-    const mirroredFeedThumbnails = await mirrorThumbnails(
+    const mirroredFeedThumbnails = await prepare(() => mirrorThumbnails(
       feed.map((item, i) => {
         const id = feedThumbnailIds[i];
         // Skip (null url ⇒ no network call) when there is no id, or when the
@@ -860,7 +864,7 @@ export const postForMeProvider: PostingProvider = {
           url: pfmFeedThumbnailUrl(account.platform, mediaPrimary, id),
         };
       }),
-    );
+    ));
     const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>();
     feedThumbnailIds.forEach((id, i) => {
       // An already-durable row is intentionally ABSENT from the map, so the
@@ -878,6 +882,10 @@ export const postForMeProvider: PostingProvider = {
       return result ? platformPostThumbnailFields(result) : {};
     };
 
+    assertSyncNotCancelled(options.signal);
+    await options.beforeMetricsWrite?.();
+    // No cancellation after the durable write fence: the persistence phase
+    // must finish or remain explicitly incomplete, never be blindly replayed.
     for (const item of feed) {
       try {
         const rawPlatformPostId = item.platform_post_id;
@@ -1824,6 +1832,7 @@ async function fetchSocialAccountFeed(
   platform: string,
   platformUserId: string | null,
   incremental?: IncrementalSyncOptions,
+  signal?: AbortSignal,
 ): Promise<PfmFeedDrain> {
   const items: PfmFeedItem[] = [];
   const seenPostIds = new Set<string>();
@@ -1864,6 +1873,7 @@ async function fetchSocialAccountFeed(
   let page = 0;
 
   for (; page < MAX_PAGES; page++) {
+    assertSyncNotCancelled(signal);
     const params: Record<string, string> = {
       expand: "metrics",
       limit: String(PAGE_LIMIT),
@@ -1875,6 +1885,7 @@ async function fetchSocialAccountFeed(
         {
           headers: pfmHeaders(),
           timeout: REQUEST_TIMEOUT_MS,
+          signal,
           params,
         },
       );
@@ -1892,6 +1903,7 @@ async function fetchSocialAccountFeed(
     try {
       res = await getPage();
     } catch (err) {
+      assertSyncNotCancelled(signal);
       if (!isPfm429(err) && !isRetryablePfmError(err)) throw err;
 
       const retryAfterMs = isAxiosError(err)
@@ -1911,10 +1923,11 @@ async function fetchSocialAccountFeed(
           waitMs,
         },
       );
-      await sleep(waitMs);
+      await syncPreparation(() => sleep(waitMs), signal);
       try {
         res = await getPage();
       } catch (retryError) {
+        assertSyncNotCancelled(signal);
         if (!isPfm429(retryError) && !isRetryablePfmError(retryError)) throw retryError;
         const advised = isAxiosError(retryError)
           ? parseRetryAfterMs(retryError.response?.headers?.["retry-after"], Date.now()) : null;

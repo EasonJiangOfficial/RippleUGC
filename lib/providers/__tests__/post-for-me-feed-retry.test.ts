@@ -129,6 +129,7 @@ function axiosError(status: number, retryAfter?: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockAxiosGet.mockReset();
   vi.resetModules();
   process.env = { ...ORIGINAL_ENV };
   process.env.POST_FOR_ME_API_KEY = "pfm_test_key";
@@ -142,6 +143,35 @@ afterEach(() => {
 });
 
 describe("POST_FOR_ME syncPosts — per-page 429 retry", () => {
+  it("refuses all writes when shutdown arrives before sync starts", async () => {
+    mockAxiosGet.mockResolvedValueOnce(page([feedItem("cancelled")], null, false));
+    const { postForMeProvider } = await import("../post-for-me");
+    const controller = new AbortController(); controller.abort();
+    await expect(postForMeProvider.syncPosts(makeAccount(), { signal: controller.signal })).rejects.toThrow("before metrics");
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
+  it("requires the durable write fence before any post mutation", async () => {
+    mockAxiosGet.mockResolvedValueOnce(page([feedItem("fenced")], null, false));
+    const { postForMeProvider } = await import("../post-for-me");
+    const beforeMetricsWrite = vi.fn().mockRejectedValue(new Error("account changed"));
+    await expect(postForMeProvider.syncPosts(makeAccount(), { beforeMetricsWrite })).rejects.toThrow("account changed");
+    expect(beforeMetricsWrite).toHaveBeenCalledTimes(1);
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
+  it("cancels an in-flight feed and never writes when the old response arrives later", async () => {
+    let respond!: (value: unknown) => void;
+    mockAxiosGet.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+    const { postForMeProvider } = await import("../post-for-me");
+    const controller = new AbortController();
+    const pending = postForMeProvider.syncPosts(makeAccount(), { signal: controller.signal });
+    await vi.waitFor(() => expect(mockAxiosGet).toHaveBeenCalledTimes(1));
+    controller.abort();
+    await expect(pending).rejects.toThrow("before metrics");
+    respond(page([feedItem("late")], null, false));
+    await Promise.resolve(); await Promise.resolve();
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
   it("429-once-then-success on a page completes the drain (retry is per page, honoring Retry-After)", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     mockAxiosGet
