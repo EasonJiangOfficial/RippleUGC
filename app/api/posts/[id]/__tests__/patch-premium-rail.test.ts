@@ -48,12 +48,16 @@ const {
   postQueueGetJobMock,
   enqueuePostReminderMock,
   sheetWriteMock,
+  cancelSwelloMock,
+  finalizeSwelloMock,
 } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
   postQueueAddMock: vi.fn(),
   postQueueGetJobMock: vi.fn(),
   enqueuePostReminderMock: vi.fn(),
   sheetWriteMock: vi.fn(),
+  cancelSwelloMock: vi.fn(),
+  finalizeSwelloMock: vi.fn(),
   prismaMock: {
     scheduledPost: {
       findFirst: vi.fn(),
@@ -64,6 +68,7 @@ const {
       updateMany: vi.fn(),
     },
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+    swelloOperation: { findMany: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     postTarget: {
       findMany: vi.fn(),
@@ -90,6 +95,11 @@ const {
 vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
 vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/swello/remote-cancellation", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/swello/remote-cancellation")>(),
+  cancelRemoteSwelloPost: cancelSwelloMock,
+  finalizeRemoteSwelloCancellation: finalizeSwelloMock,
+}));
 vi.mock("@/lib/queue", () => ({
   postQueue: { add: postQueueAddMock, getJob: postQueueGetJobMock },
   engagementQueue: { add: vi.fn(), getJob: vi.fn() },
@@ -273,6 +283,8 @@ function writtenData(): Record<string, unknown> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.swelloOperation.findMany.mockResolvedValue([]);
+  cancelSwelloMock.mockResolvedValue({ status: "DISABLED", results: [] });
   chargeCalls.intents = [];
   chargeCalls.destinations = [];
   chargeCalls.postIds = [];
@@ -1048,7 +1060,7 @@ describe("stored transport mutation ownership", () => {
     expect(sheetWriteMock).not.toHaveBeenCalled();
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
-  it.each(["SWELLO", "FUTURE_TRANSPORT", undefined])("refuses delete for non-null/missing ownership %s before cleanup", async transport => {
+  it.each(["FUTURE_TRANSPORT", undefined])("refuses delete for non-null/missing ownership %s before cleanup", async transport => {
     currentRow.publishTransport = transport;
     const req = new NextRequest(`http://localhost/api/posts/${POST_ID}`, { method: "DELETE" });
     const res = await DELETE(req, { params });
@@ -1056,6 +1068,25 @@ describe("stored transport mutation ownership", () => {
     expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED" });
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(postQueueGetJobMock).not.toHaveBeenCalled();
+    expect(cancelSwelloMock).not.toHaveBeenCalled();
+    expect(finalizeSwelloMock).not.toHaveBeenCalled();
+  });
+  it("routes Swello delete through disabled cancellation without legacy cleanup or charges", async () => {
+    currentRow.publishTransport = "SWELLO";
+    const res = await DELETE(new NextRequest(`http://localhost/api/posts/${POST_ID}`, { method: "DELETE" }), { params });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "SWELLO_CANCEL_DISABLED", refreshRequired: true });
+    expect(cancelSwelloMock).toHaveBeenCalledExactlyOnceWith({ userId: USER_ID, scheduledPostId: POST_ID, emptyOnly: false });
+    expect(prismaMock.creditAccount.findUnique).not.toHaveBeenCalled();
+    expect(finalizeSwelloMock).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(postQueueGetJobMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(chargeCalls.intents).toEqual([]);
+    expect((await import("@/lib/storage")).deleteStorageObject).not.toHaveBeenCalled();
+    expect((await import("@/lib/review-link/token")).revokeReviewLinksForVideo).not.toHaveBeenCalled();
   });
   it("saves only planner metadata without changing schedule, approval or rails", async () => {
     currentRow.publishTransport = "SWELLO";
