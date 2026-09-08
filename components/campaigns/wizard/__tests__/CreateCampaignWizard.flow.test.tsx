@@ -211,7 +211,7 @@ function installFetch(
             // ⛳ 2026-08-31: an outstanding call is REPORTED, never blocking.
             blockedReason: null,
             partnerCallRequired: !partnerCallAttested,
-            partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+            partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
           }),
         } as Response;
       }

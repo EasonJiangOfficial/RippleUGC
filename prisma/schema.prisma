@@ -861,8 +861,8 @@ model User {
   /// SELF-ATTESTED marker for the partner onboarding call (owner 2026-08-08).
   ///
   /// ⚠️ THIS IS NOT A CONFIRMED BOOKING AND MUST NEVER BE RENDERED AS ONE.
-  /// The booking link is a Google appointment schedule, which exposes NO
-  /// webhook, so the product genuinely cannot observe whether a meeting was
+  /// Ripple does not consume a booking webhook, so the product genuinely
+  /// cannot observe whether a meeting was
   /// booked. This column records one thing only: the creator pressed a button
   /// that says "I've booked my call". Every surface that reads it carries
   /// `PARTNER_CALL_SELF_ATTESTED_NOTE` (lib/creator/partner-call.ts) saying so.
@@ -1489,8 +1489,8 @@ model Campaign {
   // work is. `User.partnerCallBookedAt` is now a tombstone — see its own doc.
   //
   // ⚠️ SELF-ATTESTED, exactly like its user-level predecessor and for the same
-  // unavoidable reason: the booking link is a Google appointment schedule,
-  // which publishes NO webhook, so "did they book?" is UNOBSERVABLE from the
+  // unavoidable reason: Ripple does not consume a booking webhook, so "did
+  // they book?" is UNOBSERVABLE from the
   // link. This records one thing only — the creator pressed a button saying
   // "I've booked my call" for THIS campaign. Staff confirm on the call itself.
   // Every surface that renders it carries `PARTNER_CALL_SELF_ATTESTED_NOTE`
@@ -2995,13 +2995,13 @@ model SiteSettings {
   /// booking URL makes the whole partner-call gate skip itself silently
   /// (lib/creator/partner-call.ts), so a column that ships empty ships a
   /// feature that is 0% reachable until somebody remembers to fill it in. The
-  /// default is the owner's own Google appointment schedule; it is admin
+  /// default is the Swello onboarding calendar; it is admin
   /// editable so it never needs a deploy to change.
   ///
-  /// NOTE: a Google appointment schedule, NOT Calendly — there is no webhook to
-  /// consume, so "did they book?" is unknowable from the link. See
+  /// Ripple does not consume a booking webhook, so "did they book?" remains
+  /// unknowable from the link. See
   /// `User.partnerCallBookedAt` for how that is handled honestly.
-  partnerCallBookingUrl String? @default("https://calendar.app.google/qxYquvptmbEYugkJA")
+  partnerCallBookingUrl String? @default("https://calendly.com/swello-ai/onboarding")
 
   // Ops-alert recipients — admin-managed override for who receives ops /
   // system-health alert emails (digest, CRITICAL, capacity, anomaly). Stored as

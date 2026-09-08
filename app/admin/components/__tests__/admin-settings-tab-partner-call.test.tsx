@@ -66,7 +66,7 @@ vi.mock("@/components/alerts/DiscordTrendingFeedSettings", () => ({
 
 import AdminSettingsTab from "@/app/admin/components/AdminSettingsTab";
 
-const SEEDED = "https://calendar.app.google/qxYquvptmbEYugkJA";
+const SEEDED = "https://calendly.com/swello-ai/onboarding";
 
 function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
   return {

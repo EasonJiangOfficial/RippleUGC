@@ -351,7 +351,7 @@ describe("boosting is ONE-WAY for a creator", () => {
 // boosting until it is asked to" below still proves it. What is always
 // reachable is the plain calendar link, which makes no boosted claim.
 describe("the booking calendar is always reachable", () => {
-  const BOOKING = "https://calendar.app.google/qxYquvptmbEYugkJA";
+  const BOOKING = "https://calendly.com/swello-ai/onboarding";
 
   /**
    * ⛳ EVERY STATE STILL REACHES THE CALENDAR. What changed on 2026-09-01 is
@@ -495,7 +495,7 @@ describe("⛔ the silences", () => {
       ok: true,
       json: async () => preview({
         partnerCallRequired: true,
-        partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+        partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
       }),
     }));
     render(<BoostCampaignPanel campaignId="c1" />);
@@ -527,13 +527,13 @@ describe("⛔ the silences", () => {
       preview({
         boosted: true,
         partnerCallRequired: true,
-        partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+        partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
       }),
     );
 
     expect(await screen.findByTestId("boost-partner-call")).toBeTruthy();
     expect(screen.getByTestId("boost-partner-call-book").getAttribute("href")).toBe(
-      "https://calendar.app.google/qxYquvptmbEYugkJA",
+      "https://calendly.com/swello-ai/onboarding",
     );
     // ⛔ No creator-side tick since 2026-08-26. The booking link stays; the
     // copy names the partner as the one who marks it.
@@ -570,7 +570,7 @@ describe("⛔ the silences", () => {
    * where the call is the only way forward.
    */
   describe("the ONE booking control, in the states that broke", () => {
-    const BOOKING = "https://calendar.app.google/qxYquvptmbEYugkJA";
+    const BOOKING = "https://calendly.com/swello-ai/onboarding";
     const OWNER_DEAL = {
       boosted: true,
       eligible: true,
@@ -643,7 +643,7 @@ describe("⛔ the silences", () => {
       preview({
         boosted: true,
         partnerCallRequired: true,
-        partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+        partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
       }),
     );
     await screen.findByTestId("boost-partner-call");

@@ -221,7 +221,7 @@ export const HARNESS_POSTS = [
 ];
 
 /** The real production calendar, so the CTA is not a dead link in the harness. */
-export const HARNESS_BOOKING_URL = "https://calendar.app.google/qxYquvptmbEYugkJA";
+export const HARNESS_BOOKING_URL = "https://calendly.com/swello-ai/onboarding";
 
 /** `GET /api/campaigns/:id/boost` — the BoostCampaignPanel preview wire. */
 export function boostPreview(over: Record<string, unknown> = {}) {

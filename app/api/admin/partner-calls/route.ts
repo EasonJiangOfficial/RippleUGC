@@ -2,8 +2,8 @@
  * /api/admin/partner-calls — WHO IS WAITING FOR A PARTNER CALL, AND SINCE WHEN.
  *
  * ═══ WHY THIS EXISTS ═══════════════════════════════════════════════════════
- * The partner-call attestation is SELF-ATTESTED by design: Google appointment
- * schedules publish no webhook, so the creator telling us is the only signal
+ * The partner-call attestation is SELF-ATTESTED by design: Ripple does not
+ * consume a booking webhook, so the creator telling us is the only signal
  * that exists (lib/creator/partner-call.ts's module header argues the full
  * case). The honest defence against a self-attestation is not to pretend it is
  * verified — it is to make it VISIBLE, so a booking nobody honours shows up

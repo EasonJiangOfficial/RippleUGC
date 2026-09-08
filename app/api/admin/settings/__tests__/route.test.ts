@@ -672,9 +672,9 @@ describe("PATCH partnerCallBookingUrl — the creator partner-call link", () => 
    * as an href a creator clicks, and `z.string().url()` alone happily accepts
    * `javascript:` — zod only asks whether `new URL()` parses.
    */
-  it("accepts the owner's Google appointment schedule", async () => {
+  it("accepts the Swello onboarding calendar", async () => {
     asAdmin();
-    const url = "https://calendar.app.google/qxYquvptmbEYugkJA";
+    const url = "https://calendly.com/swello-ai/onboarding";
     const res = await PATCH(patchReq({ partnerCallBookingUrl: url }), undefined);
     expect(res.status).toBe(200);
     expect(upsert.mock.calls[0][0].update.partnerCallBookingUrl).toBe(url);

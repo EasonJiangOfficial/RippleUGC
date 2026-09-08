@@ -30,9 +30,8 @@
  *
  * ═══ WHAT IT WILL NOT DO ═══════════════════════════════════════════════════
  * It does NOT mark the call booked when the creator opens the calendar. The
- * booking link is a Google appointment schedule with no webhook, so a booking
- * is unobservable; inferring one from a click would be the product lying to
- * itself.
+ * product does not consume a booking webhook, so a booking is unobservable;
+ * inferring one from a click would be the product lying to itself.
  *
  * ⛔ AND SINCE 2026-08-26 IT DOES NOT LET THE CREATOR TICK IT OFF EITHER.
  * Owner, verbatim: *"on the creator side you cant mark the call as booked from

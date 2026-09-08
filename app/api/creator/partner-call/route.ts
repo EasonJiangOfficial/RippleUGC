@@ -3,9 +3,9 @@
  * the partner onboarding call (owner directive 2026-08-08).
  *
  * ═══ WHY THIS ROUTE EXISTS AT ALL ══════════════════════════════════════════
- * The booking destination is a GOOGLE APPOINTMENT SCHEDULE. Google publishes
- * no webhook for those, so nothing outside the creator's own head knows whether
- * a meeting was booked. The product therefore has exactly two honest choices:
+ * Ripple does not consume a booking webhook, so nothing outside the creator's
+ * own head knows whether a meeting was booked. The product therefore has
+ * exactly two honest choices:
  * ask the creator, or ask a staff member. This route implements the first.
  *
  *   GET    — "which of my boosted campaigns still need a call, and where do I
