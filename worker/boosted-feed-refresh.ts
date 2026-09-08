@@ -110,6 +110,11 @@ async function lockEligibleAccount(
   tx: Prisma.TransactionClient,
   account: Account,
 ): Promise<boolean> {
+  // Publication/linking locks campaign before account. PostgreSQL's joined
+  // FOR UPDATE OF a,c locks a first and deadlocks against that order.
+  // Pin the campaign explicitly, then revalidate both rows while locking a.
+  if (!account.campaignId) return false;
+  await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${account.campaignId} FOR UPDATE`;
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT a."id" FROM "ConnectedAccount" a JOIN "Campaign" c ON c."id" = a."campaignId"
     WHERE a."id" = ${account.id} AND a."campaignId" = ${account.campaignId}
@@ -117,7 +122,7 @@ async function lockEligibleAccount(
       AND a."username" = ${account.username} AND a."platform" = ${account.platform}::"Platform"
       AND a."provider" = 'PARTNER' AND a."disconnectedAt" IS NULL
       AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL
-    FOR UPDATE OF a, c`;
+    FOR UPDATE OF a`;
   return rows.length === 1;
 }
 export async function persistBoostedFeedPage(args: {
