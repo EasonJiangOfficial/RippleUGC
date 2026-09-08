@@ -206,6 +206,7 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // 55 -> 56: service-scoped runtime capacity, every five minutes.
     // 56 -> 57: guarded Swello account import, every five minutes under housekeeping.
     // 57 -> 58: bounded authorized-intent recovery under publish role.
-    expect(sites.length).toBe(58);
+    // 58 -> 59: bounded default-off Swello status observer under housekeeping.
+    expect(sites.length).toBe(59);
   });
 });
