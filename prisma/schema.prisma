@@ -11068,6 +11068,8 @@ model SwelloOperation {
   leaseExpiresAt DateTime?
   remoteContentId Int?
   remotePostId String?
+  /// Provider-chosen per-account time, distinct from the immutable requested time.
+  remoteScheduledFor DateTime?
   receiptObservedAt DateTime?
   receiptConfirmedAt DateTime?
   refusalCode String?

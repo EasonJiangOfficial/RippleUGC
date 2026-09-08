@@ -141,9 +141,10 @@ export async function claimSwelloOperationInTx(tx: Tx, operationId: string, user
  * identifiers; no raw provider envelope, signed media URL, or caption in errors. */
 export async function recordSwelloAttempt(input: {
   operationId: string; attemptToken: string; outcome: "UNKNOWN" | "REFUSED" | "RECEIPT_PENDING";
-  remoteContentId?: number; remotePostId?: string;
+  remoteContentId?: number; remotePostId?: string; remoteScheduledFor?: Date;
 }, now = new Date()) {
   if (!["UNKNOWN", "REFUSED", "RECEIPT_PENDING"].includes(input.outcome) || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
+  if (input.remoteScheduledFor !== undefined && (input.outcome !== "RECEIPT_PENDING" || !(input.remoteScheduledFor instanceof Date) || !Number.isFinite(input.remoteScheduledFor.getTime()))) return refuse("INVALID_INPUT");
   if (input.outcome === "RECEIPT_PENDING" && (!Number.isInteger(input.remoteContentId) || input.remoteContentId! < 1 || input.remoteContentId! > 2_147_483_647 || !input.remotePostId?.trim())) return refuse("INVALID_INPUT");
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${input.operationId} FOR UPDATE`;
@@ -152,7 +153,8 @@ export async function recordSwelloAttempt(input: {
     if (current.state === "RECEIPT_CONFIRMED" || current.state === "REFUSED") return current;
     if (current.state === "RECEIPT_PENDING" && input.outcome !== "RECEIPT_PENDING") return current;
     if (input.outcome === "RECEIPT_PENDING" && current.remoteContentId !== null && (input.remoteContentId !== current.remoteContentId || input.remotePostId !== current.remotePostId)) return refuse("RECEIPT_MISMATCH");
-    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now } : {}), version: { increment: 1 } } });
+    if (input.outcome === "RECEIPT_PENDING" && current.remoteScheduledFor && input.remoteScheduledFor && current.remoteScheduledFor.getTime() !== input.remoteScheduledFor.getTime()) return refuse("RECEIPT_MISMATCH");
+    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
   }, options);
 }
 

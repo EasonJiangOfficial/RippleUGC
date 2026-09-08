@@ -58,7 +58,11 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
  });
  it.each(["scheduled", "queued", "assigned", "in progress"])("a matching %s response stores acceptance only",async status=>{
   fetcher.mockImplementation(async()=>{const payload=await response().json();payload.data.posts[0].status=status;return response({posts:payload.data.posts});});
-  expect(await run()).toEqual({status:"RECEIPT_PENDING"});expect(mocks.record).toHaveBeenCalledWith({operationId:"operation",attemptToken:"lease-token",outcome:"RECEIPT_PENDING",remoteContentId:993,remotePostId:"remote"},now);
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});expect(mocks.record).toHaveBeenCalledWith({operationId:"operation",attemptToken:"lease-token",outcome:"RECEIPT_PENDING",remoteContentId:993,remotePostId:"remote",remoteScheduledFor:new Date(body.scheduled_for)},now);
+ });
+ it("persists the returned jittered time, not the requested time",async()=>{
+  fetcher.mockImplementation(async()=>{const payload=await response().json();return response({posts:[{...payload.data.posts[0],scheduled_for:"2026-09-08T17:17:00Z",jitter_minutes:17}]});});
+  await run();expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({remoteScheduledFor:new Date("2026-09-08T17:17:00Z")}),now);
  });
  it.each([
   {account_id:288}, {platform:"tiktok"}, {requested_for:"2026-09-08T18:00:00Z"},
