@@ -55,6 +55,8 @@ beforeEach(async () => {
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation } from "@/lib/swello/remote-cancellation";
 import * as refunds from "@/lib/credits/refund";
+import { claimAuthorizedSwelloSchedule } from "@/lib/swello/authorized-claim";
+import { recordSwelloAttempt, confirmSwelloScheduleReceiptInTx } from "@/lib/swello/operation-journal";
 import { DELETE } from "@/app/api/posts/[id]/route";
 import { NextRequest } from "next/server";
 const deleteRoute = (suffix = "") => DELETE(new NextRequest(`http://localhost/api/posts/${postId}${suffix}`, { method: "DELETE" }), { params: Promise.resolve({ id: postId }) });
@@ -62,6 +64,14 @@ async function accepted() {
   await authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" });
   const operations = await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } });
   for (const [index, op] of operations.entries()) await db.swelloOperation.update({ where: { id: op.id }, data: { state: "RECEIPT_CONFIRMED", remoteContentId: 9100 + index, remotePostId: `instagram_${9100 + index}`, firstAttemptAt: new Date(), attemptToken: `synthetic-${index}`, receiptConfirmedAt: new Date() } });
+}
+async function partial(state: "INTENT" | "UNKNOWN" | "ATTEMPTING" | "RECEIPT_PENDING") {
+  await accepted();
+  const sibling = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, remoteContentId: 9101 } });
+  return db.swelloOperation.update({ where: { id: sibling.id }, data: {
+    state, receiptConfirmedAt: null, ...(state === "RECEIPT_PENDING" ? {} : { remoteContentId: null, remotePostId: null }),
+    ...(state === "INTENT" ? { firstAttemptAt: null, attemptToken: null, leaseExpiresAt: null } : {}),
+  } });
 }
 function response(contentId: number, outcome = "cancelled") {
   const row = { id: `instagram_${contentId}`, platform: "instagram", status: outcome };
@@ -78,6 +88,92 @@ const cancel = (fetcher: typeof fetch, userId = uid) => cancelRemoteSwelloPost({
 async function balance() { return (await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber(); }
 afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); });
 describe("remote cancellation with real journal and bounded refunds", () => {
+  it("cancels confirmed targets beside a proven confirmation-required sibling without refunding or retrying it", async () => {
+    const sibling = await partial("UNKNOWN"); const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
+    await recordSwelloAttempt({ operationId: sibling.id, attemptToken: sibling.attemptToken!, outcome: "CONFIRMATION_REQUIRED" });
+    const res = await deleteRoute(); expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "SWELLO_CANCEL_PARTIAL", cancelled: false, cancelledCount: 1 });
+    await cancel(fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: sibling.id } })).toMatchObject({ state: "CONFIRMATION_REQUIRED", refusalCode: "NEEDS_CONFIRMATION", remoteContentId: null, remotePostId: null });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(1);
+  });
+  it.each(["code", "observed", "time", "token"])("rejects malformed confirmation-required evidence: %s", async field => {
+    const sibling = await partial("UNKNOWN"); const fetcher = provider();
+    await recordSwelloAttempt({ operationId: sibling.id, attemptToken: sibling.attemptToken!, outcome: "CONFIRMATION_REQUIRED" });
+    await db.swelloOperation.update({ where: { id: sibling.id }, data: field === "code" ? { refusalCode: null } : field === "observed" ? { receiptObservedAt: new Date() } : field === "time" ? { remoteScheduledFor: new Date() } : { attemptToken: null } });
+    await expect(cancel(fetcher)).rejects.toMatchObject({ reason: "INVALID_GROUP" });
+    expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(9);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(0);
+  });
+  it.each(["UNKNOWN", "ATTEMPTING", "RECEIPT_PENDING"] as const)("cancels only confirmed siblings while %s retains its debit and identity", async state => {
+    const sibling = await partial(state); const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
+    const res = await deleteRoute(); expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "SWELLO_CANCEL_PARTIAL", cancelledCount: 1, cancelled: false });
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: sibling.id } })).toMatchObject({ state, remoteContentId: sibling.remoteContentId, remotePostId: sibling.remotePostId });
+    await cancel(fetcher); expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
+  });
+  it("durable cancellation intent blocks an unattempted sibling before DELETE completes", async () => {
+    const sibling = await partial("INTENT");
+    let entered!: () => void; let finish!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => { entered(); await held; return response(Number(String(url).split("/").at(-1))); });
+    const cancellation = cancel(fetcher);
+    await Promise.race([started, cancellation]);
+    try {
+      await expect(claimAuthorizedSwelloSchedule(sibling.id, uid)).rejects.toMatchObject({ reason: "CANCELLATION_REQUESTED" });
+      expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: sibling.id } })).state).toBe("INTENT");
+    } finally { finish(); }
+    await cancellation;
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(1);
+  });
+  it.each(["missing-token", "unpaired-id", "unconfirmed-receipt"])("malformed sibling %s cannot authorize partial cancellation", async kind => {
+    const sibling = await partial("UNKNOWN"); const fetcher = provider();
+    await db.swelloOperation.update({ where: { id: sibling.id }, data: kind === "missing-token" ? { attemptToken: null } : kind === "unpaired-id" ? { remoteContentId: 9101 } : { receiptConfirmedAt: new Date() } });
+    await expect(cancel(fetcher)).rejects.toMatchObject({ reason: "INVALID_GROUP" });
+    expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(9);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(0);
+  });
+  it("a late in-flight receipt can be confirmed then cancelled without replaying its schedule", async () => {
+    const intent = await partial("INTENT"); const fetcher = provider();
+    const sibling = (await claimAuthorizedSwelloSchedule(intent.id, uid))!;
+    expect(sibling.state).toBe("ATTEMPTING");
+    await cancel(fetcher); expect(await balance()).toBe(9.5);
+    await recordSwelloAttempt({ operationId: sibling.id, attemptToken: sibling.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 9101, remotePostId: "instagram_9101" });
+    await db.$transaction(tx => confirmSwelloScheduleReceiptInTx(tx, { operationId: sibling.id, clientReference: sibling.clientReference, remoteAccountId: sibling.remoteAccountId, remoteContentId: 9101, remotePostId: "instagram_9101" }));
+    await cancel(fetcher); await cancel(fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(10);
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).status).toBe("CANCELLED");
+  });
+  it("partial cancellation proof recovers while disabled after refund rollback without touching unknown sibling", async () => {
+    const sibling = await partial("UNKNOWN"); const fetcher = provider();
+    const original = refunds.refundCreditsInTx;
+    vi.spyOn(refunds, "refundCreditsInTx").mockImplementationOnce(async () => { throw new Error("synthetic refund rollback"); }).mockImplementation(original);
+    await expect(cancel(fetcher)).rejects.toThrow("synthetic refund rollback");
+    expect(await balance()).toBe(9);
+    const proof = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, state: "CANCEL_OBSERVED" } });
+    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false"); vi.stubEnv("SWELLO_API_KEY", "");
+    await finalizeRemoteSwelloCancellation({ userId: uid, scheduledPostId: postId }, proof.id);
+    await finalizeRemoteSwelloCancellation({ userId: uid, scheduledPostId: postId }, proof.id);
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: sibling.id } })).toMatchObject({ state: "UNKNOWN", remoteContentId: null, remotePostId: null });
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: proof.id } })).toMatchObject({ action: "CANCEL", state: "CANCEL_CONFIRMED" });
+  });
+  it("stop-marker batch failure rolls back every marker before any HTTP", async () => {
+    await accepted(); const fetcher = provider();
+    await db.$executeRawUnsafe(`CREATE FUNCTION swello_partial_cancel_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."scheduledPostId" = 'swello-remote-cancel-post' AND NEW.action = 'CANCEL' AND EXISTS (SELECT 1 FROM "SwelloOperation" WHERE "scheduledPostId" = NEW."scheduledPostId" AND action = 'CANCEL') THEN RAISE EXCEPTION 'synthetic marker failure'; END IF; RETURN NEW; END $$`);
+    try {
+      await db.$executeRawUnsafe('CREATE TRIGGER swello_partial_cancel_fail BEFORE INSERT ON "SwelloOperation" FOR EACH ROW EXECUTE FUNCTION swello_partial_cancel_fail()');
+      await expect(cancel(fetcher)).rejects.toThrow("synthetic marker failure");
+      expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(0);
+      expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(9);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS swello_partial_cancel_fail ON "SwelloOperation"');
+      await db.$executeRawUnsafe('DROP FUNCTION swello_partial_cancel_fail()');
+    }
+  });
   it("DELETE mounts real coordinator outside transactions and duplicate calls do not resend", async () => {
     await accepted();
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
@@ -161,7 +257,11 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     });
     expect((await cancel(fetcher)).status).toBe("DISABLED");
     expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
-    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(1);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(2);
+    expect(await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, action: "CANCEL", state: "INTENT" } })).toMatchObject({ firstAttemptAt: null, attemptToken: null, leaseExpiresAt: null, refusalCode: "CANCELLATION_REQUESTED" });
+    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+    const resumed = provider(); await cancel(resumed); await cancel(resumed);
+    expect(resumed).toHaveBeenCalledTimes(1); expect(await balance()).toBe(10);
   });
   it("migration preserves schedule states but rejects cross-action cancellation states", async () => {
     await accepted();
@@ -190,7 +290,7 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     await expect(cancel(provider())).rejects.toMatchObject({ reason: "FUNDING_CHANGED" });
     expect(await balance()).toBe(9.5);
   });
-  it("requires a fully confirmed original group and the correct tenant", async () => {
+  it("requires at least one confirmed original target and the correct tenant", async () => {
     const fetcher = provider();
     await authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" });
     await expect(cancel(fetcher)).rejects.toMatchObject({ reason: "GROUP_NOT_CONFIRMED" });

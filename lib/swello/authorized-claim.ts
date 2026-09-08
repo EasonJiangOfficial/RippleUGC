@@ -15,7 +15,7 @@ import { swelloScheduleDispatchConfig } from "./config";
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const PROGRESS_STATES = new Set(["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED"]);
 export class SwelloAuthorizedClaimRefusal extends Error {
-  constructor(readonly reason: "DISABLED" | "INVALID_AUTHORIZATION" | "SOURCE_CHANGED" | "FUNDING_CHANGED" | "MEDIA_EXPIRED" | "LEAD_TIME") {
+  constructor(readonly reason: "DISABLED" | "INVALID_AUTHORIZATION" | "SOURCE_CHANGED" | "FUNDING_CHANGED" | "MEDIA_EXPIRED" | "LEAD_TIME" | "CANCELLATION_REQUESTED") {
     super(`Swello authorized claim refused: ${reason}`);
   }
 }
@@ -41,6 +41,9 @@ export async function claimAuthorizedSwelloSchedule(
       if (post.publishTransport !== "SWELLO") return refuse("INVALID_AUTHORIZATION");
       await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${initial.scheduledPostId} ORDER BY id FOR UPDATE`;
       const group = await tx.swelloOperation.findMany({ where: { scheduledPostId: initial.scheduledPostId }, orderBy: { id: "asc" } });
+      // Cancellation intents are permanent stop markers, including pristine
+      // unsent ones. A cancelled target must never start another group sibling.
+      if (group.some(op => op.action === "CANCEL")) return refuse("CANCELLATION_REQUESTED");
       const current = group.find(op => op.id === operationId);
       if (!current || current.action !== "SCHEDULE") return refuse("INVALID_AUTHORIZATION");
       const stamp = parseSwelloScheduleAuthorization(current.authorizationSnapshot);

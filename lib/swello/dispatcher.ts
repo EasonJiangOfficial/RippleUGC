@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { SwelloClient } from "./client";
+import { SwelloError } from "./errors";
 import { swelloScheduleDispatchConfig } from "./config";
 import { canonicalSwelloRequest, recordSwelloAttempt } from "./operation-journal";
 import type { SwelloScheduleInput } from "./types";
@@ -9,7 +10,24 @@ import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from 
 
 export type SwelloDispatchResult =
   | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" | "NOT_AUTHORIZED" }
-  | { status: "RECEIPT_PENDING" | "UNKNOWN" };
+  | { status: "RECEIPT_PENDING" | "UNKNOWN" | "CONFIRMATION_REQUIRED" };
+
+const WARNING_CODES = new Set(["posts_too_close", "outside_posting_window", "drive_url", "facebook_not_linked", "duplicate_video"]);
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+/** The reference guarantees no writes for needs_confirmation, but does not
+ * specify every envelope layout. Accept only this conservative shape; extra
+ * fields (including foreign binding/receipt data) and future layouts stay
+ * UNKNOWN. Never retain or return the provider's free-text warning content. */
+function isConfirmationRequired(error: unknown): boolean {
+  if (!(error instanceof SwelloError) || error.kind !== "HTTP" || error.status !== 409) return false;
+  const envelope = error.response;
+  if (!record(envelope) || Object.keys(envelope).some(key => !["error", "warnings"].includes(key))) return false;
+  const detail = envelope.error;
+  if (!record(detail) || detail.code !== "needs_confirmation" || Object.keys(detail).some(key => !["code", "message"].includes(key)) || (detail.message !== undefined && typeof detail.message !== "string")) return false;
+  return Array.isArray(envelope.warnings) && envelope.warnings.length > 0 && envelope.warnings.length <= 32 && envelope.warnings.every(warning =>
+    record(warning) && typeof warning.code === "string" && WARNING_CODES.has(warning.code) &&
+    Object.keys(warning).every(key => ["code", "message"].includes(key)) && (warning.message === undefined || typeof warning.message === "string"));
+}
 
 const MIN_LEAD_MS = 2 * 60 * 60 * 1000;
 const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
@@ -55,7 +73,7 @@ export async function dispatchSwelloSchedule(
     throw error;
   }
   if (!claimed) return { status: "SKIPPED", reason: "NOT_CLAIMED" };
-  let outcome: "UNKNOWN" | "RECEIPT_PENDING" = "UNKNOWN";
+  let outcome: "UNKNOWN" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED" = "UNKNOWN";
   let remoteContentId: number | undefined, remotePostId: string | undefined;
   let remoteScheduledFor: Date | undefined;
   try {
@@ -85,12 +103,15 @@ export async function dispatchSwelloSchedule(
         remoteScheduledFor = new Date(post.scheduled_for);
       }
     }
-  } catch {
-    // Includes all 4xx, 429, local validation, transport failures and malformed
-    // 2xx. No provider error envelope is logged; REFUSED isn't inferred here.
+  } catch (error) {
+    if (isConfirmationRequired(error)) outcome = "CONFIRMATION_REQUIRED";
+    // All other errors remain uncertain. No raw envelope, force or refund.
   }
   // Do not catch persistence failure and invent success. The durable lease
   // survives; a later invocation makes it UNKNOWN and never re-POSTs it.
-  await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(remoteScheduledFor ? { remoteScheduledFor } : {}) }, clock());
+  const saved = await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(remoteScheduledFor ? { remoteScheduledFor } : {}) }, clock());
+  // A concurrent receipt wins over a late warning; never claim no remote write
+  // when the journal retained stronger acceptance evidence.
+  if (outcome === "CONFIRMATION_REQUIRED" && saved.state !== "CONFIRMATION_REQUIRED") return { status: ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(saved.state) ? "RECEIPT_PENDING" : "UNKNOWN" };
   return { status: outcome };
 }

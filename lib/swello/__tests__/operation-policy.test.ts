@@ -28,7 +28,7 @@ describe("attempt certainty and the exact 30-day boundary", () => {
     expect(swelloRecoveryPolicy(operation, new Date(+now + SWELLO_REPLAY_WINDOW_MS))).toBe("RECONCILE_EXPIRED");
     expect(swelloRecoveryPolicy({ ...operation, firstAttemptAt: null }, now)).toBe("RECONCILE_EXPIRED");
   });
-  it.each(["REFUSED", "RECEIPT_CONFIRMED"])("keeps %s terminal", state => {
+  it.each(["REFUSED", "RECEIPT_CONFIRMED", "CONFIRMATION_REQUIRED"])("keeps %s terminal", state => {
     expect(swelloRecoveryPolicy({ state, firstAttemptAt: now, leaseExpiresAt: now }, now)).toBe("TERMINAL");
   });
 });
