@@ -105,3 +105,31 @@ it("concurrent reschedules select one owner without a competing legacy claim", a
   expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
   expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
 });
+it.each(["video", "staged clip"])("emptyOnly DELETE rechecks concurrent %s attachment under its locks", async kind => {
+  await db.scheduledPost.update({ where: { id: pid }, data: { publishTransport: "SWELLO_PENDING", videoId: null } });
+  let writerEntered!: () => void, finishWriter!: () => void, initialRead!: () => void;
+  const entered = new Promise<void>(resolve => { writerEntered = resolve; });
+  const finish = new Promise<void>(resolve => { finishWriter = resolve; });
+  const read = new Promise<void>(resolve => { initialRead = resolve; });
+  const originalRead = appDb.scheduledPost.findFirst.bind(appDb.scheduledPost);
+  const spy = vi.spyOn(appDb.scheduledPost, "findFirst").mockImplementationOnce((...args) => {
+    const result = originalRead(...args);
+    void result.then(() => initialRead());
+    return result;
+  });
+  const writer = db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id=${uid} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${pid} FOR UPDATE`;
+    if (kind === "video") await tx.scheduledPost.update({ where: { id: pid }, data: { videoId: vid } });
+    else await tx.postEditAsset.create({ data: { scheduledPostId: pid, kind: "VIDEO", storagePath: "fixtures/new-clip.mp4", filename: "new-clip.mp4", contentType: "video/mp4", sizeBytes: 1000 } });
+    writerEntered(); await finish;
+  });
+  await entered;
+  const deletion = DELETE(request({}, "?emptyOnly=1"), { params });
+  try { await read; } finally { finishWriter(); }
+  await writer;
+  try {
+    expect((await deletion).status).toBe(403);
+    expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ status: "SCHEDULED", videoId: kind === "video" ? vid : null, publishTransport: "SWELLO_PENDING" });
+  } finally { spy.mockRestore(); }
+});

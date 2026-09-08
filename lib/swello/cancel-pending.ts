@@ -5,11 +5,11 @@ import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
 
 export type CancelPendingSwelloResult =
   | { status: "CANCELLED"; duplicate: boolean; refundedCredits: number }
-  | { status: "BLOCKED"; reason: "NOT_FOUND" | "NOT_PENDING" | "OPERATIONS_EXIST" | "EDITOR_ACTIVE" | "STATE_CHANGED" };
+  | { status: "BLOCKED"; reason: "NOT_FOUND" | "NOT_PENDING" | "OPERATIONS_EXIST" | "EDITOR_ACTIVE" | "STATE_CHANGED" | "HAS_FOOTAGE" };
 
 /** Local-only cancellation of selected posts that never obtained a journal.
  * No provider call and no release to legacy transport, even while disabled. */
-export async function cancelPendingSwelloPost(input: { userId: string; scheduledPostId: string }): Promise<CancelPendingSwelloResult> {
+export async function cancelPendingSwelloPost(input: { userId: string; scheduledPostId: string; emptyOnly?: boolean }): Promise<CancelPendingSwelloResult> {
   return prisma.$transaction(async tx => {
     const initial = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { userId: true, campaignId: true } });
     if (!initial || initial.userId !== input.userId) return { status: "BLOCKED", reason: "NOT_FOUND" };
@@ -19,6 +19,11 @@ export async function cancelPendingSwelloPost(input: { userId: string; scheduled
     const post = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId } });
     if (!post || post.userId !== input.userId || post.campaignId !== initial.campaignId) return { status: "BLOCKED", reason: "STATE_CHANGED" };
     if (post.publishTransport !== SWELLO_PENDING_TRANSPORT || post.publishJobId || post.publishHandoff) return { status: "BLOCKED", reason: "NOT_PENDING" };
+    // Attachment writers take this same parent lock. The route's initial read
+    // cannot authorize an empty-only cancellation after a concurrent upload.
+    if (input.emptyOnly && (post.videoId || await tx.postEditAsset.count({ where: { scheduledPostId: post.id } }) > 0)) {
+      return { status: "BLOCKED", reason: "HAS_FOOTAGE" };
+    }
     if (await tx.swelloOperation.count({ where: { scheduledPostId: post.id } })) return { status: "BLOCKED", reason: "OPERATIONS_EXIST" };
     if (post.status === "CANCELLED") return { status: "CANCELLED", duplicate: true, refundedCredits: 0 };
     if (post.status !== "SCHEDULED") return { status: "BLOCKED", reason: "STATE_CHANGED" };

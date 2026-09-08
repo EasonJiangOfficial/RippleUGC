@@ -6059,7 +6059,12 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     }
     // Keep the durable owner and stored footage. Only the local empty-journal
     // helper may cancel; any remote attempt needs its own confirmed protocol.
-    const cancelled = await cancelPendingSwelloPost({ userId: userId!, scheduledPostId: id });
+    const cancelled = await cancelPendingSwelloPost({ userId: userId!, scheduledPostId: id,
+      ...(_req.nextUrl.searchParams.get("emptyOnly") === "1" ? { emptyOnly: true } : {}),
+    });
+    if (cancelled.status === "BLOCKED" && cancelled.reason === "HAS_FOOTAGE") {
+      return NextResponse.json({ error: "This row has footage now, so it was left alone." }, { status: 403 });
+    }
     if (cancelled.status !== "CANCELLED") return postTransportConflictResponse();
     publishPostEvent(id, { status: "CANCELLED" });
     return NextResponse.json({ success: true, cancelled: true, ...cancelled });
