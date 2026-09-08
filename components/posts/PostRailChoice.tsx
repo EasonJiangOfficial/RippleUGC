@@ -25,24 +25,8 @@
  *                  dead segment advertises a product the person cannot buy
  *                  from this screen.
  *
- * ═══ ⚠️ 2026-09-01 — THAT RULE WAS REVERSED ON THE DEAL PAGE, AND NOT HERE ══
- * Owner, 2026-09-01: *"if a campaign is normal and they switch to boosted tab
- * it should show a preview of it, and to buy it"*.
- *
- * The UGC Deal page (app/campaigns/[id]/page.tsx) now DOES give a normal deal
- * both segments: its Boosted tab renders a greyed preview of the partner-run
- * cards with `BoostCampaignPanel` above them. The rule above is not wrong
- * there any more, because its premise stopped being true — the clause was "a
- * product the person cannot buy FROM THIS SCREEN", and on that screen they
- * now can: the panel carries the offer, the quote, the confirm and every
- * refusal.
- *
- * ⛔ IT IS DELIBERATELY NOT REVERSED HERE, AND THE DIFFERENCE IS THE POINT.
- * This control picks the rail for ONE POST. There is nothing to sell on a
- * compose surface, no panel beside it, and a creator part-way through
- * scheduling a video is not the person to interrupt with a purchase. A dead
- * segment here would still be a dead segment. If a later change wants to sell
- * boosting from the composer, it needs the OFFER too, not just the segment.
+ * The deal page follows the same rule: normal deals keep the separate boost
+ * purchase panel, but do not render an unusable Boosted rail or preview.
  *
  * ═══ THE SECOND OWNER REQUEST IS THE SAME STORY, NOT A SECOND NOTICE ═══════
  * *"add in the ui somewhere for normal campaigns auto posting only should be

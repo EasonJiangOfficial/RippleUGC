@@ -1477,17 +1477,16 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     },
   ];
 
-  it("NOTHING is claimed as attached on a brand-new campaign, even with four accounts listed", async () => {
+  it("only free accounts are listed on a brand-new campaign", async () => {
     installFetch();
     currentAccounts = [...FOUR_HANDLES];
     const props = baseProps();
     render(<JoinStepConnect {...props} />);
 
-    // All four are visible — the creator needs to see what they own …
     await screen.findByText("@ripple_ugc");
-    expect(screen.getByText("@easonjiang_official")).toBeInTheDocument();
-    expect(screen.getByText("@eason.lifts")).toBeInTheDocument();
-    expect(screen.getByText("@writingwitheason")).toBeInTheDocument();
+    expect(screen.queryByText("@easonjiang_official")).not.toBeInTheDocument();
+    expect(screen.queryByText("@eason.lifts")).not.toBeInTheDocument();
+    expect(screen.queryByText("@writingwitheason")).not.toBeInTheDocument();
 
     // … but nothing is promised. The old card rendered a green "Connected"
     // chip here purely because the list was non-empty.
@@ -1496,17 +1495,18 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     expect(props.onSelectedAccountIdsChange).not.toHaveBeenCalled();
   });
 
-  it("an account posting for ANOTHER campaign names that campaign and is NOT selectable", async () => {
+  it("an account posting for another deal is counted instead of rendered as an unusable row", async () => {
     installFetch();
     currentAccounts = [...FOUR_HANDLES];
     render(<JoinStepConnect {...baseProps()} />);
 
-    await screen.findByText("@easonjiang_official");
-    // Named, so the creator understands WHY it is unavailable …
-    expect(screen.getByText("On Lifting Run")).toBeInTheDocument();
-    expect(screen.getByText("On Writing Run")).toBeInTheDocument();
-    // … and a bound row with no campaign name still says it is spoken for.
-    expect(screen.getByText("On another deal")).toBeInTheDocument();
+    await screen.findByText("@ripple_ugc");
+    expect(screen.getByTestId("accounts-elsewhere-instagram")).toHaveTextContent(
+      "3 of your Instagram accounts are posting for other deals.",
+    );
+    expect(screen.queryByText("@easonjiang_official")).not.toBeInTheDocument();
+    expect(screen.queryByText("@eason.lifts")).not.toBeInTheDocument();
+    expect(screen.queryByText("@writingwitheason")).not.toBeInTheDocument();
 
     // The commit refuses to steal an in-use account, so it must not be
     // offerable: only the FREE handle is a checkbox.
@@ -1598,14 +1598,16 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     const props = { ...baseProps(), initialSelectedAccountIds: ["ig-taken"] };
     render(<JoinStepConnect {...props} />);
 
-    await screen.findByText("On Somewhere Else");
+    await screen.findByText(
+      "One of your Instagram accounts is posting for another deal.",
+    );
     await waitFor(() =>
       expect(props.onSelectedAccountIdsChange).toHaveBeenCalledWith([]),
     );
     expect(screen.queryByText("Attaches on finish")).not.toBeInTheDocument();
   });
 
-  it("all accounts on a platform in use elsewhere → says so instead of pretending", async () => {
+  it("all accounts on a platform in use elsewhere render as one count line", async () => {
     installFetch();
     currentAccounts = [
       {
@@ -1619,9 +1621,39 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     render(<JoinStepConnect {...baseProps()} />);
     expect(
       await screen.findByText(
-        /Every TikTok account you have is already posting for another deal/i,
+        "One of your TikTok accounts is posting for another deal.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText("@taken_tt")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  });
+
+  it("five bound accounts render as one count line, not five unusable rows", async () => {
+    installFetch();
+    currentAccounts = [
+      { id: "ig-1", platform: "INSTAGRAM", username: "max_voice_cursor", campaignId: "c1", campaign: { id: "c1", name: "Voice Cursor" } },
+      { id: "ig-2", platform: "INSTAGRAM", username: "max_motion", campaignId: "c2", campaign: { id: "c2", name: "Motion" } },
+      { id: "ig-3", platform: "INSTAGRAM", username: "easonjiangabc", campaignId: "c3", campaign: { id: "c3", name: "Meshy Ai" } },
+      { id: "ig-4", platform: "INSTAGRAM", username: "seed_onboarding_max", campaignId: "c4", campaign: { id: "c4", name: "seed:onboarding deal" } },
+      { id: "ig-5", platform: "INSTAGRAM", username: "eason.trades", campaignId: "c5", campaign: { id: "c5", name: "Nook" } },
+    ];
+    render(<JoinStepConnect {...baseProps()} />);
+
+    expect(
+      await screen.findByTestId("accounts-elsewhere-instagram"),
+    ).toHaveTextContent(
+      "5 of your Instagram accounts are posting for other deals.",
+    );
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    for (const handle of [
+      "@max_voice_cursor",
+      "@max_motion",
+      "@easonjiangabc",
+      "@seed_onboarding_max",
+      "@eason.trades",
+    ]) {
+      expect(screen.queryByText(handle)).not.toBeInTheDocument();
+    }
   });
 });
 

@@ -23,25 +23,14 @@
  * from other campaigns for some reason" — four Instagram handles listed under a
  * green "Connected" chip on a campaign that did not exist yet).
  *
- * The list IS the creator's whole /api/accounts list, and that is correct: a
- * creator genuinely needs to choose which of their existing accounts a new
- * campaign posts from, and scoping the list to "already attached to THIS
- * campaign" would render it empty and useless on the only path that matters (a
- * brand-new replica has no accounts). What was wrong was the LABELLING and the
- * silence: the card implied attachment that had not happened and offered no way
- * to choose, while the finish-commit quietly attached whatever orphan its
- * platform heuristic happened to land on.
- *
- * So the list is now an explicit PICK, with three visually distinct states:
+ * The picker lists only free accounts that the finish commit can attach:
  *   - picked          → "Attaches on finish"; its id rides in the finish body
  *                       as `connectedAccountIds` and the server attaches THAT
  *                       account (re-fetched under a `userId` fence).
  *   - free, unpicked  → "Use here". Owned by the creator, posting for
  *                       nothing, one click from being picked.
- *   - bound elsewhere → "On <campaign>". NOT selectable, because
- *                       attachWizardConnectedAccounts refuses to steal an
- *                       account off another campaign — so offering it would be
- *                       a promise the commit cannot keep.
+ * Bound accounts are never rendered as unusable rows. One count line explains
+ * that they remain on other deals, matching the server's never-steal guard.
  * A brand-new campaign therefore starts with NOTHING ticked, which is the
  * truth, and one account per platform can be ticked, matching the server's
  * one-active-account-per-platform-per-campaign rule.
@@ -890,14 +879,14 @@ export function JoinStepConnect({
     const { title, icon, buttonClass } = CARD_META[platform];
     const linked = byPlatform(platform);
     const busy = connecting === platform;
-    // THE DISTINCTION THIS CARD EXISTS TO MAKE (owner report 2026-08). Three
-    // states, never conflated again:
+    // Only accounts that the finish commit can attach are rows:
     //   picked   — ticked here → the finish-commit attaches it to THIS campaign
     //   free     — the creator owns it, nothing is posting from it, one click
     //              away from being picked
-    //   inUse    — already posting for ANOTHER campaign; the commit refuses to
-    //              move it (never-steal), so it is shown and NOT selectable
+    //   inUse    — already posting for another deal; counted below but not
+    //              rendered as an unusable picker row
     const picked = linked.filter((a) => selectedIds.has(a.id));
+    const free = linked.filter((a) => a.campaignId === null);
     const inUse = linked.filter((a) => a.campaignId !== null);
     return (
       <motion.div key={platform} variants={stepItemVariants}>
@@ -920,26 +909,8 @@ export function JoinStepConnect({
             )}
           </div>
           <div className="flex-1 space-y-2">
-            {linked.map((a) => {
-              const boundElsewhere = a.campaignId !== null;
+            {free.map((a) => {
               const isPicked = selectedIds.has(a.id);
-              if (boundElsewhere) {
-                return (
-                  <div
-                    key={a.id}
-                    data-testid={`account-in-use-${a.id}`}
-                    className="p-3 rounded-xl surface-secondary border border-themed flex flex-wrap items-center gap-x-2 gap-y-1 opacity-70"
-                  >
-                    <div className="w-1.5 h-1.5 rounded-full bg-[var(--glass-text-dim)]" />
-                    <span className="text-sm text-themed-muted">
-                      {formatHandle(a.username)}
-                    </span>
-                    <span className="ml-auto text-xs text-themed-dim">
-                      On {a.campaignName ?? "another deal"}
-                    </span>
-                  </div>
-                );
-              }
               return (
                 <button
                   key={a.id}
@@ -979,10 +950,14 @@ export function JoinStepConnect({
                 Connect the {title} account this UGC deal posts from.
               </p>
             )}
-            {linked.length > 0 && inUse.length === linked.length && !busy && (
-              <p className="text-sm text-themed-dim">
-                Every {title} account you have is already posting for another
-                deal. Connect another one to use it here.
+            {inUse.length > 0 && !busy && (
+              <p
+                data-testid={`accounts-elsewhere-${platform}`}
+                className="text-sm text-themed-dim"
+              >
+                {inUse.length === 1
+                  ? `One of your ${title} accounts is posting for another deal.`
+                  : `${inUse.length} of your ${title} accounts are posting for other deals.`}
               </p>
             )}
             {busy && (
