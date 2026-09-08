@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { parseSwelloScheduleAuthorization } from "./authorization";
-import { instagramLinkIdentity } from "./platform-post-link";
+import { swelloNativePostIdentity } from "./native-post-identity";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { createHash } from "node:crypto";
 
@@ -40,7 +40,7 @@ export async function isVerifiedSwelloMetricsOriginInTx(
     !target ||
     !post ||
     !account ||
-    row.platform !== "INSTAGRAM" ||
+    !["INSTAGRAM", "TIKTOK", "YOUTUBE"].includes(row.platform) ||
     target.connectedAccountId !== account.id ||
     target.platformPostId !== row.platformPostId ||
     target.status !== "PUBLISHED" ||
@@ -56,7 +56,7 @@ export async function isVerifiedSwelloMetricsOriginInTx(
   )
     return false;
   if (
-    account.platform !== "INSTAGRAM" ||
+    account.platform !== row.platform ||
     ["CANCELLED", "REJECTED"].includes(post.status)
   )
     return false;
@@ -82,13 +82,13 @@ export async function isVerifiedSwelloMetricsOriginInTx(
     return false;
   const op = scheduled[0],
     mapping = op.accountMapping,
-    code = instagramLinkIdentity(op.remoteUrl);
+    code = swelloNativePostIdentity(op.remoteUrl, row.platform);
   if (
     !code ||
     (row.platformPostId !== code &&
-      instagramLinkIdentity(row.permalinkUrl) !== code) ||
-    (row.permalinkUrl && instagramLinkIdentity(row.permalinkUrl) !== code) ||
-    mapping.platform !== "INSTAGRAM" ||
+      swelloNativePostIdentity(row.permalinkUrl, row.platform) !== code) ||
+    (row.permalinkUrl && swelloNativePostIdentity(row.permalinkUrl, row.platform) !== code) ||
+    mapping.platform !== row.platform ||
     mapping.remoteAccountId !== op.remoteAccountId ||
     mapping.creatorMapping.creatorUserId !== account.userId ||
     mapping.creatorMapping.campaignId !== account.campaignId ||

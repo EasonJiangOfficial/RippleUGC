@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { safeSwelloPostUrl } from "./status-sync";
+import { swelloNativePostIdentity, swelloNativePostUrlAliases } from "./native-post-identity";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { createHash } from "node:crypto";
@@ -10,11 +10,9 @@ const TX = {
   timeout: 3_000,
   isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
 };
-/** Instagram is the only currently authorized scheduling platform. A shortcode
- * is the public-feed identity, not Swello's opaque provider post ID. */
+/** Compatibility export for existing Instagram callers. */
 export function instagramLinkIdentity(raw: string | null): string | null {
-  const safe = safeSwelloPostUrl(raw, "instagram");
-  return safe ? new URL(safe).pathname.split("/")[2] : null;
+  return swelloNativePostIdentity(raw, "INSTAGRAM");
 }
 
 /** Lock order matches publication/cancellation. Only the relation and native
@@ -64,7 +62,8 @@ export async function linkSwelloPlatformPostInTx(
     ["CANCELLED", "REJECTED"].includes(post.status)
   )
     return false;
-  const code = instagramLinkIdentity(op.remoteUrl);
+  const platform = initial.accountMapping.platform;
+  const code = swelloNativePostIdentity(op.remoteUrl, platform);
   if (!code) return false;
   const stamp = parseSwelloScheduleAuthorization(op.authorizationSnapshot);
   if (
@@ -87,7 +86,7 @@ export async function linkSwelloPlatformPostInTx(
   });
   if (
     !source ||
-    source.platform !== "INSTAGRAM" ||
+    source.platform !== platform ||
     source.remoteAccountId !== op.remoteAccountId ||
     targets.length !== stamp.source.targets.length ||
     targets.some(
@@ -148,16 +147,11 @@ export async function linkSwelloPlatformPostInTx(
       `partner:swello:${op.remoteAccountId}`
   )
     return false;
-  const urls = ["instagram.com", "www.instagram.com"].flatMap((host) =>
-    ["reel", "p", "tv"].flatMap((kind) => [
-      `https://${host}/${kind}/${code}`,
-      `https://${host}/${kind}/${code}/`,
-    ]),
-  );
+  const urls = swelloNativePostUrlAliases(op.remoteUrl, platform);
   const matches = await tx.platformPost.findMany({
     where: {
       connectedAccountId: source.connectedAccountId,
-      platform: "INSTAGRAM",
+      platform,
       OR: [{ platformPostId: code }, { permalinkUrl: { in: urls } }],
     },
     take: 2,
@@ -170,10 +164,10 @@ export async function linkSwelloPlatformPostInTx(
   if (
     !row ||
     row.connectedAccountId !== source.connectedAccountId ||
-    row.platform !== "INSTAGRAM" ||
+    row.platform !== platform ||
     (row.platformPostId !== code &&
-      instagramLinkIdentity(row.permalinkUrl) !== code) ||
-    (row.permalinkUrl && instagramLinkIdentity(row.permalinkUrl) !== code) ||
+      swelloNativePostIdentity(row.permalinkUrl, platform) !== code) ||
+    (row.permalinkUrl && swelloNativePostIdentity(row.permalinkUrl, platform) !== code) ||
     (row.scheduledPostTargetId && row.scheduledPostTargetId !== target.id) ||
     (target.platformPostId && target.platformPostId !== row.platformPostId)
   )
@@ -218,7 +212,7 @@ export async function reconcileSwelloPlatformPostLinks(input: {
     JOIN "PostTarget" t ON t."scheduledPostId"=o."scheduledPostId" AND t."connectedAccountId"=m."connectedAccountId"
     LEFT JOIN "PlatformPost" p ON p."scheduledPostTargetId"=t.id
     WHERE o.action='SCHEDULE' AND o.state='RECEIPT_CONFIRMED' AND o."remoteStatus"='posted'
-      AND o."remoteUrl" IS NOT NULL AND o."remotePostedAt" IS NOT NULL AND m.platform='INSTAGRAM'
+      AND o."remoteUrl" IS NOT NULL AND o."remotePostedAt" IS NOT NULL AND m.platform IN ('INSTAGRAM', 'TIKTOK', 'YOUTUBE')
       AND t.status='PUBLISHED' AND p.id IS NULL AND (o."statusCheckedAt" IS NULL OR o."statusCheckedAt" <= ${now})
     ORDER BY o."statusCheckedAt" ASC NULLS FIRST, o.id ASC LIMIT ${limit}`,
     TX,
