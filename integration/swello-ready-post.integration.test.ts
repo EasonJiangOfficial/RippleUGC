@@ -2,6 +2,9 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "https://storage.example.invalid/owned-video?signature=synthetic") }));
+const legacy = vi.hoisted(() => ({ queue: vi.fn(), sheet: vi.fn(), reminder: vi.fn() }));
+vi.mock("@/lib/queue", () => ({ postQueue: { add: legacy.queue }, enqueuePostReminder: legacy.reminder }));
+vi.mock("@/lib/sheets/handoff-writer", () => ({ writeScheduledPostToHandoffSheet: legacy.sheet }));
 import { prisma as appDb } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { postCreditEntryInTx } from "@/lib/credits/ledger";
@@ -20,7 +23,7 @@ async function clear() {
   await db.user.deleteMany({ where: { id: { in: [uid, admin] } } });
 }
 beforeEach(async () => {
-  vi.restoreAllMocks(); vi.unstubAllEnvs();
+  vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals();
   vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "sw_test_synthetic");
   vi.mocked(createSignedDownloadUrl).mockResolvedValue("https://storage.example.invalid/owned-video?signature=synthetic");
   await clear();
@@ -42,6 +45,12 @@ beforeEach(async () => {
 
 
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
+import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
+import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
+import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
+import { debitCreditsInTx } from "@/lib/credits/debit";
+import { scheduledPostChargeKey } from "@/lib/scheduling/hooks";
+import * as journal from "@/lib/swello/operation-journal";
 const send = (fetcher: typeof fetch, userId = uid) => submitReadySwelloPost({ userId, scheduledPostId: postId }, { fetch: fetcher });
 async function balance() { return (await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber(); }
 function provider() {
@@ -55,8 +64,53 @@ function provider() {
     } }), { status: 200 });
   });
 }
-afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); });
+afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe("ready-post coordinator with actual authorization, ledger and dispatcher", () => {
+  const select = () => db.$transaction(tx => selectSwelloTransportInTx(tx, { userId: uid, scheduledPostId: postId }));
+  const enqueue = async () => enqueueScheduledPublish({
+    postId, scheduledAt: (await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).scheduledAt,
+    intent: { origin: "CREATOR_API", userId: uid, campaignId: cid, hasVideo: true, hasTargets: true, willPublish: true, premiumRail: true, plan: "PRO" },
+  });
+  it("actual enqueue selects mapped targets, dispatches and never touches legacy delivery", async () => {
+    const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
+    expect(await enqueue()).toMatchObject({ destination: "SWELLO", jobId: null, swello: { status: "RECEIPT_PENDING" } });
+    expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(9);
+    for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
+  });
+  it("reuses an existing creation debit without charging twice", async () => {
+    await db.$transaction(tx => debitCreditsInTx(tx, { userId: uid, plan: "PRO", action: "PREMIUM_POST", unitCount: 2, refType: "SCHEDULED_POST", refId: postId, idempotencyKey: scheduledPostChargeKey(postId) }));
+    vi.stubGlobal("fetch", provider());
+    expect((await enqueue()).destination).toBe("SWELLO"); expect(await balance()).toBe(9);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+  });
+  it("failed authorization retains durable selection and disabling cannot fall back", async () => {
+    expect(await select()).toBe(true);
+    await db.creditAccount.update({ where: { userId: uid }, data: { status: "FROZEN" } });
+    await expect(authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" })).rejects.toMatchObject({ reason: "CREDIT_REFUSED" });
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBe(SWELLO_PENDING_TRANSPORT);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+    expect(await enqueue()).toMatchObject({ destination: "SWELLO", swello: { status: "DISABLED" } });
+    for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
+  });
+  it("an untouched normal account set is not selected by the Swello rollout", async () => {
+    await db.swelloAccountMapping.deleteMany({ where: { creatorMappingId: creatorMapId } });
+    expect(await select()).toBe(false);
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBeNull();
+  });
+  it("mid-authorization failure exposes no temporary NULL or debit and rolls back to selection", async () => {
+    await select();
+    vi.spyOn(journal, "prepareSwelloOperationInTx").mockImplementationOnce(async () => {
+      // Separate connection observes only the committed selection, never the
+      // temporary NULL used by the internal credit transaction or its debit.
+      expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBe(SWELLO_PENDING_TRANSPORT);
+      expect(await balance()).toBe(10);
+      throw new Error("synthetic mid-group failure");
+    });
+    await expect(authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" })).rejects.toThrow("synthetic mid-group");
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBe(SWELLO_PENDING_TRANSPORT);
+    expect(await balance()).toBe(10); expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+  });
   it("disabled leaves balance, transport and journal untouched", async () => {
     vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
     const fetcher = provider(); expect(await send(fetcher)).toEqual({ status: "DISABLED" });

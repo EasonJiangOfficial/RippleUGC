@@ -18,7 +18,8 @@ export type SwelloReadyPostResult =
  * Authorization atomically debits and persists the complete group BEFORE HTTP.
  * That is pending delivery, NOT credit-on-provider-acceptance or posted success.
  * Never catch a blocked/uncertain result by falling back to Sheets/PFM or refunding.
- * Keep this unmounted until caller selection/recovery/UI have been integrated.
+ * Shared create/enqueue select it behind the default-off flag. Keep rollout off
+ * until the remaining approval/mutation, recovery and status UI are integrated.
  */
 export async function submitReadySwelloPost(
   input: { userId: string; scheduledPostId: string },
