@@ -7,6 +7,9 @@ import { reconcileObservedSwelloReceipts } from "@/lib/swello/receipt-reconcilia
 import { buildSwelloScheduleSnapshotInTx } from "@/lib/swello/schedule-snapshot";
 import { adminConnectAccountToCampaign } from "@/lib/connected-account/admin-connect";
 import { syncVerifiedSwelloAccounts } from "@/lib/swello/account-mapping";
+import { loadSwelloTargetTimes, providerTimesForPost } from "@/lib/swello/target-schedule";
+import { createHash } from "node:crypto";
+import { canonicalSwelloRequest } from "@/lib/swello/operation-journal";
 const db = makeTestPrisma();
 const uid = "swello-journal-creator", admin = "swello-journal-admin", cid = "swello-journal-campaign", postId = "swello-journal-post", mapId = "swello-journal-map", accountId = "swello-journal-account", creatorMapId = "swello-journal-creator-map";
 const now = new Date("2026-09-07T12:00:00Z");
@@ -39,6 +42,37 @@ const proof = (operation: { id: string; clientReference: string }) => ({ operati
 async function attempted() { const operation = await prepare(); return (await claimSwelloOperation(operation.id, uid, now))!; }
 
 describe("Swello operation journal, disposable real PostgreSQL", () => {
+  it("chosen-time projection excludes foreign owners, hidden targets and reassigned accounts", async () => {
+    const operation = await attempted();
+    const time = new Date("2026-09-08T12:17:00Z");
+    await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 991, remotePostId: "remote", remoteScheduledFor: time });
+    const target = await db.postTarget.create({ data: { scheduledPostId: postId, connectedAccountId: accountId } });
+    const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
+    const source = { kind: "ripple-swello-source-v2", userId: uid, scheduledPostId: postId, campaignId: cid, video: { id: "fixture" }, targets: [{ targetId: target.id, connectedAccountId: accountId, accountMappingId: mapId, remoteAccountId: 7788 }] };
+    await db.swelloOperation.update({ where: { id: operation.id }, data: { authorizationSnapshot: {
+      kind: "ripple-swello-authorized-v1", groupId: "625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1", revision: 1, source, sourceHash: hash(source), expectedOperationCount: 1, operationIds: [operation.id], operationHashes: { [operation.id]: operation.requestHash }, media: { issuedAt: now.toISOString(), expiresAt: new Date(+now + 3_600_000).toISOString(), sourceHash: hash(source.video) }, credit: { accountId: "fixture", required: 0.5, charged: 0.5, refunded: 0 },
+    } } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { publishTransport: "SWELLO" } });
+    const scope = { id: postId, userId: uid, campaignId: cid, publishTransport: "SWELLO", visibleAccountIds: [accountId] };
+    const visible = await loadSwelloTargetTimes([scope]);
+    expect(visible.get(postId)?.get(accountId)).toBe(time.toISOString());
+    expect(providerTimesForPost(visible, postId)).toEqual([time.toISOString()]);
+    expect(await loadSwelloTargetTimes([{ ...scope, userId: admin }])).toEqual(new Map());
+    expect(await loadSwelloTargetTimes([{ ...scope, visibleAccountIds: [] }])).toEqual(new Map());
+    expect(await loadSwelloTargetTimes([{ ...scope, visibleAccountIds: ["hidden"] }])).toEqual(new Map());
+    await db.swelloAccountMapping.update({ where: { id: mapId }, data: { remoteAccountId: 7790 } });
+    expect(await loadSwelloTargetTimes([scope])).toEqual(new Map());
+    await db.swelloAccountMapping.update({ where: { id: mapId }, data: { remoteAccountId: 7788 } });
+    await db.postTarget.delete({ where: { id: target.id } });
+    const replacement = await db.postTarget.create({ data: { scheduledPostId: postId, connectedAccountId: accountId } });
+    expect(await loadSwelloTargetTimes([scope])).toEqual(new Map());
+    await db.postTarget.delete({ where: { id: replacement.id } });
+    await db.postTarget.create({ data: { id: target.id, scheduledPostId: postId, connectedAccountId: accountId } });
+    await db.connectedAccount.update({ where: { id: accountId }, data: { userId: admin } });
+    expect(await loadSwelloTargetTimes([scope])).toEqual(new Map());
+    // The restricted viewer uses the same fresh owner fence without identity output.
+    expect(providerTimesForPost(await loadSwelloTargetTimes([{ ...scope, visibleAccountIds: undefined }]), postId)).toEqual([]);
+  });
   it("keeps distinct sibling provider times without changing requested time or source", async () => {
     const first = await attempted();
     await db.connectedAccount.create({ data: { id: `${accountId}-second`, userId: uid, campaignId: cid, platform: "TIKTOK", platformUserId: "partner:swello:7789", username: "fixture2", provider: "PARTNER", accessToken: "", providerAccountId: "7789" } });

@@ -20,6 +20,7 @@
  * assessed as too money-coupled to safely reuse in read-only mode.
  */
 import { useEffect, useMemo, useState } from "react";
+import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
 import { CalendarDays, FileText, Film, Clock } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
@@ -251,7 +252,7 @@ export function ReadOnlyPostDetail({
           </span>
           <span className="inline-flex items-center gap-1 text-[11px] text-themed-dim">
             <CalendarDays className="h-3 w-3" />
-            {formatScheduled(rendered.scheduledAt)}
+            {rendered.providerTimes?.length ? "Requested: " : ""}{formatScheduled(rendered.scheduledAt)}
           </span>
           {editTime && (
             <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
@@ -268,6 +269,8 @@ export function ReadOnlyPostDetail({
             {rendered.description?.trim() || "No caption."}
           </p>
         </div>
+
+        <ProviderScheduleTimes times={(rendered.providerTimes ?? []).map(time => ({ time }))} />
 
         {/* Script (read-only). Moved here from the row per requirement A. */}
         <div>

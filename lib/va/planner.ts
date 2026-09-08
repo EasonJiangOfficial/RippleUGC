@@ -39,5 +39,8 @@ export async function getVaPlanner(
     orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],
   })) as unknown as ProjectableScheduledPost[];
 
-  return buildViewerPlanner(rows, /* includeVideoUrl */ false);
+  const planner = buildViewerPlanner(rows, /* includeVideoUrl */ false);
+  const providerTimes = await loadSwelloTargetTimes(rows);
+  return { ...planner, posts: planner.posts.map(post => ({ ...post, providerTimes: providerTimesForPost(providerTimes, post.id) })) };
 }
+import { loadSwelloTargetTimes, providerTimesForPost } from "@/lib/swello/target-schedule";

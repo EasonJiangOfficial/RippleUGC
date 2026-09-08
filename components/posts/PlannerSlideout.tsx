@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
 import dynamic from "next/dynamic";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { ReferenceVideoViewer } from "@/components/posts/ReferenceVideoViewer";
@@ -342,6 +343,7 @@ interface ExistingPost {
   premiumRail?: boolean;
   targets: Array<{
     id: string;
+    remoteScheduledFor?: string | null;
     status: string;
     publishedAt: string | null;
     viewCount: number | null;
@@ -3540,7 +3542,7 @@ export function PlannerSlideout({
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-sm text-themed-muted">
             <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
-            <span>{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
+            <span>{existingPost.targets.some(t => t.remoteScheduledFor) ? "Requested: " : ""}{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
           </div>
           {existingPost.createdAt && (
             <div className="flex items-center gap-2 text-xs text-themed-dim">
@@ -3560,6 +3562,8 @@ export function PlannerSlideout({
             </button>
           )}
         </div>
+
+        <ProviderScheduleTimes times={existingPost.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}` }] : [])} />
 
         {/* Reschedule panel */}
         {showReschedule && canReschedule && (
