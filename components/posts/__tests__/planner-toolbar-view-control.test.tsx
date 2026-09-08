@@ -21,7 +21,7 @@ import {
   DEFAULT_PLANNER_SORT_MODE,
   PLANNER_SORT_LABELS,
 } from "@/lib/planner/post-sort";
-import { plannerControlLabel, summarizePlannerView, type PlannerView } from "@/lib/planner/view-control";
+import { plannerControlLabel, summarizePlannerView } from "@/lib/planner/view-control";
 
 const { toastMock } = vi.hoisted(() => ({
   toastMock: {
@@ -132,7 +132,7 @@ beforeEach(() => {
   global.fetch = fetchMock as unknown as typeof fetch;
 });
 
-async function renderTable(onViewChange: (next: PlannerView) => void = vi.fn()) {
+async function renderTable(onViewChange: (next: "list" | "calendar") => void = vi.fn()) {
   render(<PostPlannerTable onRowClick={vi.fn()} onViewChange={onViewChange} />);
   await waitFor(() => {
     expect(screen.getAllByTestId("planner-row").length).toBeGreaterThan(0);
