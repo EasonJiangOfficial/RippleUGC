@@ -1,5 +1,5 @@
 /**
- * THE FIVE TESTIMONIALS, AND THE FIVE BLUES THEY ARE PAINTED IN.
+ * THE CREATOR TESTIMONIALS, AND THE FIVE BLUES THEY ARE PAINTED IN.
  *
  * Owner, 2026-09-04: *"Create a testimonial section after the pixel field...
  * Instead of the images have cards with the quotes of these people, along with
@@ -8,7 +8,7 @@
  * ═══ WHY THE QUOTES ARE NOT IN THE i18n CATALOGUE ═════════════════════════
  * A testimonial is a QUOTATION. Translating one puts words a real creator did
  * not say inside their quotation marks, under their real name, on a marketing
- * page. So the five quotes and the five names live here, are rendered with an
+ * page. So the quotes and names live here, are rendered with an
  * explicit `lang="en"` (so a screen reader in an Urdu page switches voice for
  * them rather than reading English through an Urdu phoneme table), and the
  * only strings that DO go through `useEditorT("landing")` are the section's
@@ -127,6 +127,16 @@ export const TESTIMONIALS: readonly Testimonial[] = [
     dark: false,
   },
   {
+    id: "thanush",
+    name: "Thanush",
+    quote:
+      "Absolute Gem of a Tool. Genuinely saved me so much time and effort in the UGC space, it lowkey became addicting. One of the best features was the google drive link where you can drop all your videos for a particular campaign, and Ripple would automatically have the caption, hashtags, and timing scheduled and ready for you within seconds. The process of it all is so seamless it almost feels unreal and unfair. Eason is genuinely the GOAT. Ripple is fire, well worth it.",
+    ground: "var(--landing-blue)",
+    ink: "#FFFFFF",
+    dark: true,
+    wide: true,
+  },
+  {
     id: "hayden",
     name: "Hayden Chen",
     quote:
@@ -138,7 +148,7 @@ export const TESTIMONIALS: readonly Testimonial[] = [
 ] as const;
 
 /**
- * The second row shows the same five, rotated, so the two rows never carry the
+ * The second row shows the same creators, rotated, so the two rows never carry the
  * same card at the same x while they travel in opposite directions. Rotating
  * rather than reversing keeps Ryan's wide card away from the row's own seam.
  */
@@ -148,9 +158,10 @@ export const ROW_TWO_ORDER: readonly string[] = [
   "bucketsonly",
   "ryan",
   "kamil",
+  "thanush",
 ];
 
-/** The five, in row-two order. Throws at module load if an id ever drifts. */
+/** The quotes, in row-two order. Throws at module load if an id ever drifts. */
 export const TESTIMONIALS_ROW_TWO: readonly Testimonial[] = ROW_TWO_ORDER.map(
   (id) => {
     const found = TESTIMONIALS.find((tst) => tst.id === id);

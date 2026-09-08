@@ -382,10 +382,14 @@ describe("scroll -> row translate", () => {
   });
 });
 
-describe("the five testimonials", () => {
-  it("is five cards, one per creator, with stable ids", () => {
-    expect(TESTIMONIALS).toHaveLength(5);
-    expect(new Set(TESTIMONIALS.map((c) => c.id)).size).toBe(5);
+describe("the creator testimonials", () => {
+  it("is six cards, one per creator, with stable ids", () => {
+    expect(TESTIMONIALS).toHaveLength(6);
+    expect(new Set(TESTIMONIALS.map((c) => c.id)).size).toBe(6);
+    expect(TESTIMONIALS.find((c) => c.id === "thanush")).toMatchObject({
+      name: "Thanush", wide: true,
+      quote: "Absolute Gem of a Tool. Genuinely saved me so much time and effort in the UGC space, it lowkey became addicting. One of the best features was the google drive link where you can drop all your videos for a particular campaign, and Ripple would automatically have the caption, hashtags, and timing scheduled and ready for you within seconds. The process of it all is so seamless it almost feels unreal and unfair. Eason is genuinely the GOAT. Ripple is fire, well worth it.",
+    });
   });
 
   it("paints five different blues", () => {
@@ -410,11 +414,11 @@ describe("the five testimonials", () => {
       if (card.quote.length > QUOTE_CLAMP_CHARS) expect(card.wide).toBe(true);
       if (!card.wide) expect(needsExpansion(card.quote, card.wide)).toBe(false);
     }
-    expect(TESTIMONIALS.filter((c) => c.wide)).toHaveLength(2);
+    expect(TESTIMONIALS.filter((c) => c.wide)).toHaveLength(3);
   });
 
-  it("shows the second row in a different order, from the same five", () => {
-    expect(TESTIMONIALS_ROW_TWO).toHaveLength(5);
+  it("shows the second row in a different order, from the same six", () => {
+    expect(TESTIMONIALS_ROW_TWO).toHaveLength(6);
     expect(ROW_TWO_ORDER).not.toEqual(TESTIMONIALS.map((c) => c.id));
     expect([...ROW_TWO_ORDER].sort()).toEqual([...TESTIMONIALS.map((c) => c.id)].sort());
     // No card faces itself across the two rows at the same index.
