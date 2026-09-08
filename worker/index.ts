@@ -12,6 +12,7 @@ import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/t
  */
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
+import { startAccountRefreshRetryWorker } from "./account-refresh-retry";
 import { prisma } from "@/lib/prisma";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
@@ -338,6 +339,9 @@ const roles: Set<WorkerRole> = (() => {
     process.exit(1);
   }
 })();
+
+// Only the scrape replica consumes delayed retries. Successes never enter it.
+if (roles.has("scrape")) startAccountRefreshRetryWorker();
 
 const rolesFromEnv =
   process.env.WORKER_ROLES !== undefined &&

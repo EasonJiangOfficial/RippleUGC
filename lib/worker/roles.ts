@@ -138,6 +138,7 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
   // user's play needs — see lib/queue.ts#VIDEO_MIRROR_WARM_QUEUE_NAME.
   scrape: [
     "drive-watch",
+    "failed-account-refresh",
     "scrape-creator",
     "transcribe-video",
     "inspiration-video-mirror",
