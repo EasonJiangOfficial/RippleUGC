@@ -42,7 +42,7 @@ export function canonicalSwelloRequest(value: unknown): string {
 export function swelloRecoveryPolicy(operation: Pick<SwelloOperation, "state" | "firstAttemptAt" | "leaseExpiresAt">, now: Date) {
   if (!Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   if (operation.state === "INTENT") return "FIRST_ATTEMPT" as const;
-  if (operation.state === "RECEIPT_CONFIRMED" || operation.state === "REFUSED") return "TERMINAL" as const;
+  if (["RECEIPT_CONFIRMED", "REFUSED", "CONFIRMATION_REQUIRED"].includes(operation.state)) return "TERMINAL" as const;
   if (operation.state === "ATTEMPTING" && operation.leaseExpiresAt && operation.leaseExpiresAt > now) return "IN_FLIGHT" as const;
   // Even inside the replay window, this journal never authorizes a blind retry.
   // After expiry, exact-reference reconciliation/manual review is mandatory.
@@ -140,21 +140,24 @@ export async function claimSwelloOperationInTx(tx: Tx, operationId: string, user
 /** An observed 2xx is NOT confirmed. This intentionally stores only stable
  * identifiers; no raw provider envelope, signed media URL, or caption in errors. */
 export async function recordSwelloAttempt(input: {
-  operationId: string; attemptToken: string; outcome: "UNKNOWN" | "REFUSED" | "RECEIPT_PENDING";
+  operationId: string; attemptToken: string; outcome: "UNKNOWN" | "REFUSED" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED";
   remoteContentId?: number; remotePostId?: string; remoteScheduledFor?: Date;
 }, now = new Date()) {
-  if (!["UNKNOWN", "REFUSED", "RECEIPT_PENDING"].includes(input.outcome) || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
+  if (!["UNKNOWN", "REFUSED", "RECEIPT_PENDING", "CONFIRMATION_REQUIRED"].includes(input.outcome) || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
+  if (input.outcome === "CONFIRMATION_REQUIRED" && (input.remoteContentId !== undefined || input.remotePostId !== undefined)) return refuse("INVALID_INPUT");
   if (input.remoteScheduledFor !== undefined && (input.outcome !== "RECEIPT_PENDING" || !(input.remoteScheduledFor instanceof Date) || !Number.isFinite(input.remoteScheduledFor.getTime()))) return refuse("INVALID_INPUT");
   if (input.outcome === "RECEIPT_PENDING" && (!Number.isInteger(input.remoteContentId) || input.remoteContentId! < 1 || input.remoteContentId! > 2_147_483_647 || !input.remotePostId?.trim())) return refuse("INVALID_INPUT");
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${input.operationId} FOR UPDATE`;
     const current = await tx.swelloOperation.findUniqueOrThrow({ where: { id: input.operationId } });
     if (!current.attemptToken || current.attemptToken !== input.attemptToken) return refuse("STALE_ATTEMPT");
-    if (current.state === "RECEIPT_CONFIRMED" || current.state === "REFUSED") return current;
+    if (input.outcome === "CONFIRMATION_REQUIRED" && current.action !== "SCHEDULE") return refuse("INVALID_INPUT");
+    if (["RECEIPT_CONFIRMED", "REFUSED", "CONFIRMATION_REQUIRED"].includes(current.state)) return current;
     if (current.state === "RECEIPT_PENDING" && input.outcome !== "RECEIPT_PENDING") return current;
+    if (input.outcome === "CONFIRMATION_REQUIRED" && (!current.firstAttemptAt || !["ATTEMPTING", "UNKNOWN"].includes(current.state) || current.remoteContentId !== null || current.remotePostId !== null || current.remoteScheduledFor !== null || current.receiptObservedAt !== null || current.receiptConfirmedAt !== null)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteContentId !== null && (input.remoteContentId !== current.remoteContentId || input.remotePostId !== current.remotePostId)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteScheduledFor && input.remoteScheduledFor && current.remoteScheduledFor.getTime() !== input.remoteScheduledFor.getTime()) return refuse("RECEIPT_MISMATCH");
-    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
+    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION" } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
   }, options);
 }
 
@@ -173,7 +176,7 @@ export async function confirmSwelloScheduleReceiptInTx(tx: Tx, input: SwelloSche
   if (!Number.isFinite(now.getTime()) || !Number.isInteger(input.remoteContentId) || input.remoteContentId < 1 || input.remoteContentId > 2_147_483_647 || !input.remotePostId.trim()) return refuse("INVALID_INPUT");
   await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${input.operationId} FOR UPDATE`;
   const current = await tx.swelloOperation.findUniqueOrThrow({ where: { id: input.operationId } });
-  if (current.action !== "SCHEDULE" || !current.firstAttemptAt || current.state === "REFUSED" || input.clientReference !== current.clientReference || input.remoteAccountId !== current.remoteAccountId || (current.remoteContentId !== null && (current.remoteContentId !== input.remoteContentId || current.remotePostId !== input.remotePostId))) return refuse("RECEIPT_MISMATCH");
+  if (current.action !== "SCHEDULE" || !current.firstAttemptAt || ["REFUSED", "CONFIRMATION_REQUIRED"].includes(current.state) || input.clientReference !== current.clientReference || input.remoteAccountId !== current.remoteAccountId || (current.remoteContentId !== null && (current.remoteContentId !== input.remoteContentId || current.remotePostId !== input.remotePostId))) return refuse("RECEIPT_MISMATCH");
   if (current.state === "RECEIPT_CONFIRMED") return current;
   return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_CONFIRMED", remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptConfirmedAt: now, version: { increment: 1 } } });
 }

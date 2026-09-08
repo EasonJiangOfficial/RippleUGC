@@ -42,6 +42,50 @@ const proof = (operation: { id: string; clientReference: string }) => ({ operati
 async function attempted() { const operation = await prepare(); return (await claimSwelloOperation(operation.id, uid, now))!; }
 
 describe("Swello operation journal, disposable real PostgreSQL", () => {
+  it("persists no-write confirmation without replay, replacement or receipt promotion", async () => {
+    const operation = await attempted();
+    const saved = await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "CONFIRMATION_REQUIRED" }, now);
+    expect(saved).toMatchObject({ state: "CONFIRMATION_REQUIRED", refusalCode: "NEEDS_CONFIRMATION", remotePostId: null, remoteContentId: null });
+    expect(await reconcileObservedSwelloReceipts({ apiKey: "synthetic-key" })).toMatchObject({ checked: 0, requests: 0 });
+    expect((await prepare()).id).toBe(operation.id);
+    expect(await claimSwelloOperation(operation.id, uid, new Date(+now + 31_000))).toBeNull();
+    await expect(prepareSwelloOperation({ ...input(), revision: 2 })).rejects.toMatchObject({ reason: "OPERATION_PENDING" });
+    await expect(confirmSwelloScheduleReceipt(proof(operation))).rejects.toMatchObject({ reason: "RECEIPT_MISMATCH" });
+    await expect(recordSwelloAttempt({ operationId: operation.id, attemptToken: "foreign", outcome: "UNKNOWN" })).rejects.toMatchObject({ reason: "STALE_ATTEMPT" });
+    for (const outcome of ["UNKNOWN", "REFUSED", "RECEIPT_PENDING"] as const) {
+      const result = await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome, ...(outcome === "RECEIPT_PENDING" ? { remoteContentId: 991, remotePostId: "remote-post" } : {}) });
+      expect(result.state).toBe("CONFIRMATION_REQUIRED"); expect(result.version).toBe(saved.version);
+    }
+  });
+  it("never downgrades existing receipt evidence to a late warning", async () => {
+    const operation = await attempted();
+    await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 991, remotePostId: "remote-post" });
+    expect((await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "CONFIRMATION_REQUIRED" })).state).toBe("RECEIPT_PENDING");
+  });
+  it("constrains confirmation to SCHEDULE and rolls back invalid state changes", async () => {
+    const operation = await attempted();
+    await expect(db.$transaction(async tx => {
+      await tx.scheduledPost.update({ where: { id: postId }, data: { description: "must roll back" } });
+      await tx.swelloOperation.update({ where: { id: operation.id }, data: { action: "CANCEL", state: "CONFIRMATION_REQUIRED" } });
+    })).rejects.toThrow();
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).description).toBe("fixture");
+    for (const state of ["CANCEL_ATTEMPTING", "CANCEL_UNKNOWN", "CANCEL_OBSERVED", "CANCEL_CONFIRMED", "CANCEL_LOCKED", "CANCEL_UNCHANGED"]) {
+      await db.swelloOperation.update({ where: { id: operation.id }, data: { action: "CANCEL", state } });
+    }
+    await expect(db.swelloOperation.update({ where: { id: operation.id }, data: { action: "PATCH", state: "CONFIRMATION_REQUIRED" } })).rejects.toThrow();
+    await expect(recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "CONFIRMATION_REQUIRED" })).rejects.toMatchObject({ reason: "INVALID_INPUT" });
+  });
+  it("rolls back a failed constraint replacement without dropping the installed guard", async () => {
+    await attempted();
+    const definition = () => db.$queryRaw<Array<{ definition: string }>>`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conname='SwelloOperation_state_check'`;
+    const before = await definition();
+    await expect(db.$transaction(async tx => {
+      await tx.$executeRawUnsafe('ALTER TABLE "SwelloOperation" DROP CONSTRAINT "SwelloOperation_state_check"');
+      await tx.$executeRawUnsafe('ALTER TABLE "SwelloOperation" ADD CONSTRAINT "SwelloOperation_state_check" CHECK (false)');
+    })).rejects.toThrow();
+    expect(await definition()).toEqual(before);
+    expect(before[0].definition).toContain("CONFIRMATION_REQUIRED");
+  });
   it("chosen-time projection excludes foreign owners, hidden targets and reassigned accounts", async () => {
     const operation = await attempted();
     const time = new Date("2026-09-08T12:17:00Z");
