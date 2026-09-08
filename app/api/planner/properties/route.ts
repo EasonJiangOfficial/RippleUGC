@@ -9,6 +9,7 @@ import {
   prunePropertyValues,
   validatePropertyValue,
   type RowValues,
+  type PlannerProperty,
 } from "@/lib/planner/properties";
 
 const mutationSchema = z.discriminatedUnion("action", [
@@ -31,6 +32,14 @@ const mutationSchema = z.discriminatedUnion("action", [
 ]);
 class Conflict extends Error {}
 class Invalid extends Error {}
+
+function checkedValue(property: PlannerProperty, input: unknown) {
+  try {
+    return validatePropertyValue(property, input);
+  } catch (error) {
+    throw new Invalid("Invalid property value");
+  }
+}
 
 async function identity() {
   const result = await resolveActingUserId();
@@ -176,12 +185,7 @@ export async function PATCH(req: NextRequest) {
         (p) => p.id === input.propertyId,
       );
       if (!property) throw new Invalid("Property not available");
-      let value;
-      try {
-        value = validatePropertyValue(property, input.value);
-      } catch {
-        throw new Invalid("Invalid property value");
-      }
+      const value = checkedValue(property, input.value);
       const row = await tx.plannerRowValues.findUnique({
         where: { postId: post.id },
       });
