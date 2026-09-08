@@ -1,0 +1,13 @@
+import { beforeEach, expect, it, vi } from "vitest";
+const mocks=vi.hoisted(()=>({transaction:vi.fn(),find:vi.fn(),link:vi.fn()}));
+vi.mock("@/lib/prisma",()=>({prisma:{$transaction:mocks.transaction}}));
+vi.mock("../platform-post-link",()=>({linkSwelloPlatformPostInTx:mocks.link}));
+import { importSwelloPostMetrics } from "../metrics-import";
+import type { SwelloPost } from "../types";
+const now=new Date("2026-09-08T12:00:00Z");
+const observation={stats:{views:0,likes:null,comments:null}} as SwelloPost;
+const run=(metricsAsOf:string|null,patch={})=>importSwelloPostMetrics({operationId:"op",userId:"user",observation,metricsAsOf,...patch},{now:()=>now});
+beforeEach(()=>{vi.clearAllMocks();mocks.transaction.mockImplementation(fn=>fn({swelloOperation:{findUnique:mocks.find}}));});
+it.each([null,"bad","2026-09-09T00:00:00Z"])("invalid time %s performs no database work",async time=>{expect(await run(time)).toEqual({status:"STALE"});expect(mocks.transaction).not.toHaveBeenCalled();});
+it("refuses foreign tenant before linking",async()=>{mocks.find.mockResolvedValue({scheduledPost:{userId:"foreign"}});expect(await run(now.toISOString())).toEqual({status:"REFUSED"});expect(mocks.link).not.toHaveBeenCalled();});
+it("refuses stale expected version before linking",async()=>{mocks.find.mockResolvedValue({version:2,scheduledPost:{userId:"user"}});expect(await run(now.toISOString(),{expectedVersion:1})).toEqual({status:"STALE"});expect(mocks.link).not.toHaveBeenCalled();});
