@@ -203,6 +203,20 @@ describe("a PAYING MAX subscriber", () => {
   });
 });
 
+it("tells an entitled PRO creator what Max adds instead of claiming full access", async () => {
+  await renderWith({
+    plan: "PRO",
+    effectivePlan: "PRO",
+    proFeaturesAvailable: true,
+    softwareFeaturesAvailable: true,
+    hasBillingAccount: true,
+  });
+  expect(screen.getByTestId("settings-plan-mark")).toHaveTextContent("PRO");
+  expect(screen.getByText(/Ripple Max adds the Inspiration research agent, AI video feedback and higher limits/i)).toBeInTheDocument();
+  expect(screen.queryByText(/You have full access to all features/i)).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Manage subscription/i })).toHaveAttribute("href", "/billing");
+});
+
 describe("the billing button follows the Stripe customer, not the plan", () => {
   it("a PRO account with no Stripe customer does not get a button that 404s", async () => {
     await renderWith({
