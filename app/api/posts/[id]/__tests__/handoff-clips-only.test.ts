@@ -102,7 +102,7 @@ function clipsOnlyPost() {
     videoId: null,
     campaignId: null,
     publishJobId: null,
-    warmupScheduled: false,
+    warmupScheduled: false, publishTransport: null,
   };
 }
 

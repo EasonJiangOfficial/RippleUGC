@@ -148,6 +148,7 @@ function realRow(over: Partial<Row> = {}): Row {
     description: "Serum routine, take 3",
     videoId: "vid-1",
     creativePhase: "READY",
+    publishTransport: null,
     publishJobId: "post-post-1-1000",
     scheduledAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     ...over,

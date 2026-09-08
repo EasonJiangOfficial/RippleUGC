@@ -299,6 +299,7 @@ function makeDelete(id: string): NextRequest {
 }
 
 const SCHEDULED_POST = {
+  publishTransport: null,
   id: "post-1",
   userId: "user-1",
   status: "SCHEDULED",
@@ -375,6 +376,7 @@ beforeEach(() => {
     return Promise.resolve({
       status: merged.status,
       publishJobId: merged.publishJobId,
+      publishTransport: merged.publishTransport,
     });
   });
   engagementSessionFindManyMock.mockResolvedValue([]);
@@ -614,7 +616,7 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
 
     // Old targets cleared.
     expect(postTargetDeleteManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-1" },
+      where: { scheduledPostId: "post-1", scheduledPost: { publishTransport: null } },
     });
 
     // New targets bulk-inserted in ONE createMany — one row per account.
@@ -1091,7 +1093,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
 
     // Every target pinned to PENDING_APPROVAL so the worker never claims one.
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-rej" },
+      where: { scheduledPostId: "post-rej", scheduledPost: { publishTransport: null } },
       data: { status: "PENDING_APPROVAL" },
     });
   });
@@ -1128,7 +1130,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     // ALL targets pinned to PENDING_APPROVAL (re-hold block), so the worker
     // never claims them — and the SCHEDULED reset never runs.
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-rej" },
+      where: { scheduledPostId: "post-rej", scheduledPost: { publishTransport: null } },
       data: { status: "PENDING_APPROVAL" },
     });
     const resetToScheduled = postTargetUpdateManyMock.mock.calls.some(
@@ -1192,7 +1194,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     // and ALL targets are pinned to PENDING_APPROVAL.
     expect(removeMock).toHaveBeenCalled();
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-move" },
+      where: { scheduledPostId: "post-move", scheduledPost: { publishTransport: null } },
       data: { status: "PENDING_APPROVAL" },
     });
   });
@@ -1260,7 +1262,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
 
     // Held targets are flipped to SCHEDULED so the worker can claim them.
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-release", status: "PENDING_APPROVAL" },
+      where: { scheduledPostId: "post-release", status: "PENDING_APPROVAL", scheduledPost: { publishTransport: null } },
       data: { status: "SCHEDULED" },
     });
 
@@ -1334,6 +1336,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
       where: {
         scheduledPostId: "post-failed",
+        scheduledPost: { publishTransport: null },
         status: { in: ["FAILED", "REJECTED"] },
       },
       data: { status: "SCHEDULED" },
@@ -1523,7 +1526,7 @@ describe("DELETE /api/posts/[id]", () => {
     const body = await res.json();
     expect(body).toEqual({ success: true });
     expect(scheduledPostDeleteMock).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "post-1" } }),
+      expect.objectContaining({ where: { id: "post-1", publishTransport: null } }),
     );
   });
 

@@ -154,6 +154,7 @@ type Row = Record<string, unknown> & {
   id: string;
   status: string;
   publishJobId: string | null;
+  publishTransport?: null;
 };
 
 let currentRow: Row;
@@ -177,6 +178,7 @@ function staleBoostedRow(over: Partial<Row> = {}): Row {
     publishHandoffAt: new Date(Date.now() - 30 * 60 * 60 * 1000),
     campaignId: "camp-1",
     scheduledAt: new Date(Date.now() - 26 * 60 * 60 * 1000),
+    publishTransport: null,
     ...over,
   };
 }

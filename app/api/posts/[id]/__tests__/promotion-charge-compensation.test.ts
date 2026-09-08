@@ -183,7 +183,8 @@ let targets: TargetRow[];
  * anything else models a concurrent writer having moved it.
  */
 let lockedReRead:
-  | { status: string; publishJobId: string | null }
+  | { status: string; publishJobId: string | null;
+}
   | null
   | undefined;
 /** The platform every requested `connectedAccount` resolves to. */
@@ -512,12 +513,22 @@ describe("charged, then the handler leaves by an early return — the post is on
     await expectCompensated(res);
   });
 
-  it("retarget 404 (route.ts:~3256) — the row was deleted under the lock", async () => {
+  it("a transport conflict after charging still settles the promotion receipt", async () => {
+    const { PostTransportOwnedError } = await import("@/lib/swello/post-mutation-policy");
+    scheduledPost.update.mockImplementationOnce(async () => { throw new PostTransportOwnedError(); });
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
+    expect(res.status).toBe(409);
+    await expectCompensated(res);
+  });
+
+  it("a row deleted before promotion is refused before any charge", async () => {
     lockedReRead = null;
     const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), {
       params,
     });
-    await expectCompensated(res);
+    expect(res.status).toBe(409);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
   });
 
   it("parent CAS 409 (route.ts:~2941) — the gains-video promotion, no retarget", async () => {

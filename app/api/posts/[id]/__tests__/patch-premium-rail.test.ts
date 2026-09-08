@@ -187,7 +187,7 @@ vi.mock("@/lib/scheduling/hooks", async (importOriginal) => {
   };
 });
 
-import { PATCH } from "@/app/api/posts/[id]/route";
+import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
 import { ScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
@@ -242,6 +242,7 @@ function draftRow(over: Partial<Row> = {}): Row {
     sortOrder: 0,
     footageApprovedAt: null,
     manualPostUrls: null,
+    publishTransport: null,
     publishHandoff: null,
     publishHandoffAt: null,
     premiumRail: false,
@@ -300,6 +301,7 @@ beforeEach(() => {
       const { where, data } = a;
       const match =
         where.id === currentRow.id &&
+        (!("publishTransport" in where) || where.publishTransport === currentRow.publishTransport) &&
         (!("status" in where) || where.status === currentRow.status) &&
         (!("publishJobId" in where) || where.publishJobId === currentRow.publishJobId);
       if (!match) return { count: 0 };
@@ -1026,5 +1028,154 @@ describe("⛳ a REFUNDED premium post is not re-handed to the partner for free",
     expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
     expect(currentRow.publishJobId).toBeNull();
     expect(sheetWriteMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe("stored transport mutation ownership", () => {
+  it.each([
+    { description: "changed caption" }, { videoId: null },
+    { scheduledAt: new Date(Date.now() + 86400000).toISOString() },
+    { footageAction: "HAND_OFF" }, { status: "CANCELLED" },
+  ])("refuses Swello effectful PATCH before any legacy effects: %j", async body => {
+    currentRow.publishTransport = "SWELLO";
+    const res = await PATCH(makeReq(body), { params });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED" });
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(chargeCalls.intents).toEqual([]);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+  it.each(["SWELLO", "FUTURE_TRANSPORT", undefined])("refuses delete for non-null/missing ownership %s before cleanup", async transport => {
+    currentRow.publishTransport = transport;
+    const req = new NextRequest(`http://localhost/api/posts/${POST_ID}`, { method: "DELETE" });
+    const res = await DELETE(req, { params });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED" });
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(postQueueGetJobMock).not.toHaveBeenCalled();
+  });
+  it("saves only planner metadata without changing schedule, approval or rails", async () => {
+    currentRow.publishTransport = "SWELLO";
+    currentRow.footageApprovedAt = new Date();
+    const original = { ...currentRow };
+    const res = await PATCH(makeReq({ script: "new private notes", sortOrder: 42, creativePhase: "POSTED", manualPostUrls: { INSTAGRAM: "https://instagram.com/p/example" } }), { params });
+    expect(res.status).toBe(200);
+    expect(currentRow).toMatchObject({ script: "new private notes", sortOrder: 42, creativePhase: "POSTED", status: original.status, publishTransport: "SWELLO", footageApprovedAt: original.footageApprovedAt });
+    expect(chargeCalls.intents).toEqual([]);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("transport changes after the route's initial read", () => {
+  it("CAS refuses caption mutation if authorization wins after the read", async () => {
+    const update = prismaMock.scheduledPost.updateMany.getMockImplementation()!;
+    prismaMock.scheduledPost.updateMany.mockImplementationOnce(async args => {
+      currentRow.publishTransport = "SWELLO";
+      return update(args);
+    });
+    const before = currentRow.description;
+    const res = await PATCH(makeReq({ description: "must not overwrite" }), { params });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED" });
+    expect(currentRow.description).toBe(before);
+    expect(chargeCalls.intents).toEqual([]);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+  });
+  it("promotion rechecks ownership under the Post lock before any charge", async () => {
+    prismaMock.$transaction.mockImplementationOnce(async fn => {
+      currentRow.publishTransport = "SWELLO";
+      return fn({ $queryRaw: vi.fn(), scheduledPost: prismaMock.scheduledPost });
+    });
+    const res = await PATCH(makeReq({ postToAccountIds: ["ig-one"], premiumRail: true }), { params });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED" });
+    expect(chargeCalls.intents).toEqual([]);
+    expect(prismaMock.postTarget.createMany).not.toHaveBeenCalled();
+  });
+  it("DELETE rechecks ownership inside cancellation before storage or queue cleanup", async () => {
+    Object.assign(currentRow, { _count: { targets: 1, plannedEditRequests: 0, editAssets: 0 }, plannedEditRequests: [], engagementSessions: [], video: null });
+    prismaMock.$transaction.mockImplementationOnce(async fn => {
+      currentRow.publishTransport = "SWELLO";
+      return fn({ $queryRaw: vi.fn(), scheduledPost: prismaMock.scheduledPost });
+    });
+    const res = await DELETE(new NextRequest(`http://localhost/api/posts/${POST_ID}`, { method: "DELETE" }), { params });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED" });
+    expect(currentRow.status).toBe("SCHEDULED");
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(postQueueGetJobMock).not.toHaveBeenCalled();
+  });
+  it("manual Editing and moving back changes no editor job or publishing state", async () => {
+    currentRow.publishTransport = "SWELLO";
+    for (const creativePhase of ["EDITING", "FILMING"]) {
+      const res = await PATCH(makeReq({ creativePhase }), { params });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ id: POST_ID, creativePhase, status: "SCHEDULED" });
+    }
+    expect(chargeCalls.intents).toEqual([]);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+  it("unsafe mixed metadata/source mutation refuses atomically", async () => {
+    currentRow.publishTransport = "SWELLO";
+    const res = await PATCH(makeReq({ script: "notes", videoId: null }), { params });
+    expect(res.status).toBe(409);
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+
+const REAL_TRANSPORT_DB = process.env.QA_LANE === "swelloatomictest";
+describe.skipIf(!REAL_TRANSPORT_DB)("post mutation ownership — disposable PostgreSQL", () => {
+  it.each(["caption", "delete", "metadata"])("actual route preserves committed transport for %s", async mode => {
+    const { PrismaClient } = await import("@prisma/client");
+    const { randomUUID } = await import("node:crypto");
+    const dbUrl = new URL(process.env.DATABASE_URL!);
+    if (!["localhost", "127.0.0.1"].includes(dbUrl.hostname) || dbUrl.pathname !== "/ripplev2_qa_swelloatomictest") throw new Error("Disposable Swello DB required");
+    const db = new PrismaClient();
+    const fixtureId = `qa-post-mutation-${randomUUID()}`;
+    try {
+      await db.user.create({ data: { id: fixtureId, email: `${fixtureId}@example.invalid`, plan: "MAX" } });
+      await db.scheduledPost.create({ data: { id: fixtureId, userId: fixtureId, description: "original", scheduledAt: new Date(Date.now() + 86400000), status: "SCHEDULED", publishTransport: mode === "metadata" ? "SWELLO" : null } });
+      requireSessionMock.mockResolvedValue({ userId: fixtureId, error: null });
+      prismaMock.scheduledPost.findFirst.mockImplementation(async (args: any) => {
+        const row = await db.scheduledPost.findFirst(args);
+        if (row && mode !== "metadata") {
+          // A separate committed transaction wins AFTER the handler read. The
+          // real route's later CAS/locked read must not trust that old object.
+          await db.$transaction(async tx => {
+            await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${fixtureId} FOR UPDATE`;
+            await tx.scheduledPost.update({ where: { id: fixtureId }, data: { publishTransport: "SWELLO" } });
+          });
+        }
+        return row;
+      });
+      prismaMock.scheduledPost.findUnique.mockImplementation((args: any) => db.scheduledPost.findUnique(args));
+      prismaMock.scheduledPost.updateMany.mockImplementation((args: any) => db.scheduledPost.updateMany(args));
+      prismaMock.$transaction.mockImplementation((fn: any) => db.$transaction(fn));
+      const args = { params: Promise.resolve({ id: fixtureId }) };
+      const res = mode === "delete"
+        ? await DELETE(new NextRequest(`http://localhost/api/posts/${fixtureId}`, { method: "DELETE" }), args)
+        : await PATCH(makeReq(mode === "metadata" ? { script: "preserved notes", creativePhase: "EDITING", sortOrder: 4 } : { description: "must not persist" }), args);
+      expect(res.status).toBe(mode === "metadata" ? 200 : 409);
+      const persisted = await db.scheduledPost.findUniqueOrThrow({ where: { id: fixtureId } });
+      expect(persisted).toMatchObject({ publishTransport: "SWELLO", status: "SCHEDULED", description: "original" });
+      if (mode === "metadata") expect(persisted).toMatchObject({ script: "preserved notes", creativePhase: "EDITING", sortOrder: 4 });
+      expect(chargeCalls.intents).toEqual([]);
+      expect(postQueueAddMock).not.toHaveBeenCalled();
+      expect(postQueueGetJobMock).not.toHaveBeenCalled();
+      expect(sheetWriteMock).not.toHaveBeenCalled();
+      expect(await db.editRequest.count({ where: { scheduledPostId: fixtureId } })).toBe(0);
+    } finally {
+      await db.scheduledPost.deleteMany({ where: { id: fixtureId, userId: fixtureId } });
+      await db.user.deleteMany({ where: { id: fixtureId } });
+      await db.$disconnect();
+    }
   });
 });

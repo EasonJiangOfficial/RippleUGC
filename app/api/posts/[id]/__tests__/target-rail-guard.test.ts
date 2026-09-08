@@ -231,6 +231,7 @@ function draftRow(over: Partial<Row> = {}): Row {
     // overrides this per test.
     campaignId: "camp-boosted",
     scheduledAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    publishTransport: null,
     publishJobId: null,
     creatorRequireApproval: null,
     creativePhase: "IDEA",

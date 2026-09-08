@@ -138,7 +138,7 @@ describe("PATCH /api/posts/[id] — editor/VA notification wiring", () => {
       videoId: "vid-1",
       campaignId: null,
       publishJobId: null,
-      warmupScheduled: false,
+      warmupScheduled: false, publishTransport: null,
     });
     prismaMock.scheduledPost.update.mockResolvedValue({
       id: POST_ID,
@@ -181,7 +181,7 @@ describe("PATCH /api/posts/[id] — editor/VA notification wiring", () => {
       videoId: "vid-1",
       campaignId: null,
       publishJobId: null,
-      warmupScheduled: false,
+      warmupScheduled: false, publishTransport: null,
     });
     prismaMock.scheduledPost.update.mockResolvedValue({
       id: POST_ID,
@@ -213,7 +213,7 @@ describe("PATCH /api/posts/[id] — editor/VA notification wiring", () => {
       videoId: "vid-1",
       campaignId: null,
       publishJobId: null,
-      warmupScheduled: false,
+      warmupScheduled: false, publishTransport: null,
     });
     prismaMock.scheduledPost.update.mockResolvedValue({
       id: POST_ID,
@@ -252,7 +252,7 @@ describe("PATCH /api/posts/[id] — editor/VA notification wiring", () => {
       videoId: "vid-1",
       campaignId: null,
       publishJobId: "post-post-1-old",
-      warmupScheduled: false,
+      warmupScheduled: false, publishTransport: null,
     });
     prismaMock.scheduledPost.update.mockResolvedValue({
       id: POST_ID,
