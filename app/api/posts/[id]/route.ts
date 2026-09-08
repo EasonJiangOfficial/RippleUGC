@@ -9,7 +9,7 @@ import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNE
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
-import { cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
+import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
 import {
   earliestScheduleMs,
   leadTimeRefusal,
@@ -6078,6 +6078,13 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       // A recorded provider fact must remain locally recoverable with dispatch
       // off. This path never starts a sibling request or deletes stored media.
       const journal = await prisma.swelloOperation.findMany({ where: { scheduledPostId: id }, select: { id: true, action: true, state: true } });
+      if (journal.length > 0 && journal.every(op => op.action === "SCHEDULE" && op.state === "INTENT")) {
+        // This read selects a path only; the helper rechecks the entire paid
+        // group and absence of attempts under dispatcher-compatible locks.
+        const cancelled = await cancelPristineSwelloPost(input);
+        publishPostEvent(id, { status: "CANCELLED" });
+        return NextResponse.json({ success: true, ...cancelled, refreshRequired: true });
+      }
       const proofs = journal.filter(op => op.action === "CANCEL" && op.state === "CANCEL_OBSERVED");
       const confirmed = journal.filter(op => op.action === "CANCEL" && op.state === "CANCEL_CONFIRMED");
       const alreadyComplete = confirmed.length > 0 && confirmed.length === journal.filter(op => op.action === "SCHEDULE").length;
