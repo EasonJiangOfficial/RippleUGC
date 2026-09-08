@@ -9,6 +9,7 @@ export interface AccountRetryData {
   accountId: string; userId: string; providerAccountId: string;
   campaignId: string | null; platformUserId: string; cycle: string;
   attempt: number; notBefore: number;
+  phase?: "reading" | "writing";
 }
 let queue: Queue<AccountRetryData> | undefined;
 export function accountRetryQueue() {

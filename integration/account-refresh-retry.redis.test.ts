@@ -1,4 +1,4 @@
-import { afterAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { QueueEvents } from "bullmq";
 const sync = vi.hoisted(() => vi.fn().mockResolvedValue({ synced: 1, errors: 0 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { connectedAccount: { findUnique: async () => ({ id: "account", userId: "owner", provider: "POST_FOR_ME", providerAccountId: "provider", platformUserId: "native", campaignId: null, disconnectedAt: null }) } } }));
@@ -11,13 +11,39 @@ vi.mock("@/lib/redis-connection", async () => {
 import { getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import { ACCOUNT_RETRY_QUEUE, accountRetryQueue, enqueueAccountRetry } from "@/lib/refresh/account-retry";
 import { startAccountRefreshRetryWorker } from "@/worker/account-refresh-retry";
+import { SyncCancelledBeforeMetrics } from "@/lib/providers/sync-cancellation";
 const queue = accountRetryQueue();
 const events = new QueueEvents(ACCOUNT_RETRY_QUEUE, { connection: getRedisConnection(), prefix: getQueuePrefix() });
 let worker: ReturnType<typeof startAccountRefreshRetryWorker> | undefined;
+afterEach(async () => {
+  await worker?.close(); worker = undefined;
+  await queue.obliterate({ force: true });
+  sync.mockClear();
+});
 afterAll(async () => {
   await worker?.close(); await events.close();
   // The mocked connection module uses this run's private testPrefix only.
   await queue.obliterate({ force: true }); await queue.close();
+});
+it("shutdown durably returns an active preparation to the same delayed job", async () => {
+  await worker?.close();
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  sync.mockImplementationOnce(async (_account, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener("abort", () => reject(new SyncCancelledBeforeMetrics()), { once: true });
+    started();
+  }));
+  const data = { accountId: "account", userId: "owner", providerAccountId: "provider", platformUserId: "native", campaignId: null, cycle: "shutdown-day", attempt: 1, notBefore: 0 };
+  await enqueueAccountRetry(data);
+  worker = startAccountRefreshRetryWorker();
+  await ready;
+  await worker.shutdown();
+  const jobs = await queue.getJobs(["delayed"]);
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0].data).toMatchObject({ cycle: "shutdown-day", attempt: 1 });
+  expect(jobs[0].data.phase).toBeUndefined();
+  expect(jobs[0].data.notBefore).toBeGreaterThan(Date.now());
+  expect(jobs[0].attemptsMade).toBe(0);
 });
 it("persists delayed work before consumer startup, dedupes it, and never replays completed success", async () => {
   await events.waitUntilReady();
