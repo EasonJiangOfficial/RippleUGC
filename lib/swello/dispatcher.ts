@@ -72,7 +72,9 @@ export async function dispatchSwelloSchedule(
       if (response.data.posts.length === 1 && post.account_id === claimed.remoteAccountId &&
           post.platform.toUpperCase() === first.accountMapping.platform &&
           Date.parse(post.requested_for) === scheduled &&
-          (post.status === "scheduled" || post.status === "queued") &&
+          // Human-run accounts use assigned / in progress in the scheduled
+          // group. This records acceptance only, never publication or earnings.
+          ["scheduled", "queued", "assigned", "in progress"].includes(post.status) &&
           response.data.content_id <= 2_147_483_647 &&
           (response.data.client_reference === undefined || response.data.client_reference === claimed.clientReference) &&
           (post.client_reference === undefined || post.client_reference === claimed.clientReference)) {
