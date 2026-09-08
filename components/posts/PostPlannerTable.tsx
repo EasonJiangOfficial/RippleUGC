@@ -138,6 +138,8 @@ import {
 } from "@/lib/planner/group-mode";
 import type { PlannerView } from "@/lib/planner/view-control";
 import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
+import { PlannerPropertiesWorkspace } from "@/components/posts/PlannerPropertiesWorkspace";
+import { usePlannerProperties } from "@/lib/hooks/usePlannerProperties";
 import { derivePostTitle } from "@/lib/planner/post-title";
 import {
   buildOptimisticDraft,
@@ -179,6 +181,7 @@ export interface PostPlannerTableProps {
     slotIndex?: number,
   ) => void;
   refreshKey?: number;
+  view?: PlannerView;
   /**
    * Lets the page swap this table for `<PostCalendar />`.
    *
@@ -417,6 +420,7 @@ function unanimousCampaignId(
 export function PostPlannerTable({
   onRowClick,
   refreshKey,
+  view = "list",
   // No-op default: viewer-only/harness call sites (see the prop's own doc)
   // never pass this, and the menu component below requires the callback.
   onViewChange = () => {},
@@ -424,6 +428,7 @@ export function PostPlannerTable({
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
   const [posts, setPosts] = useState<ApiPost[]>([]);
+  const properties = usePlannerProperties(posts.map(post => post.id).filter(id => !isPlaceholderRow(id)));
   // A FAILED LOAD IS NOT AN EMPTY PLANNER. The poll used to `return` silently
   // on a non-ok response, leaving `posts` at [] — so a 500 from /api/posts
   // rendered "Nothing planned yet" over a planner holding thousands of rows.
@@ -2513,14 +2518,14 @@ export function PostPlannerTable({
             `groupMode === "none"` flat discriminator the drag-order code
             branches on behave exactly as before. */}
         <div className="flex min-w-0 items-center sm:ml-auto">
-          <PlannerViewMenu
-            view="list"
+          {!properties.ready && <PlannerViewMenu
+            view={view}
             onViewChange={onViewChange}
             groupMode={groupMode}
             onGroupModeChange={handleGroupModeChange}
             sortMode={sortMode}
             onSortModeChange={handleSortModeChange}
-          />
+          />}
         </div>
         {/* Figure readout — the data voice: mono, micro caps, tabular. */}
         <div className="text-micro font-mono uppercase nums text-themed-dim whitespace-nowrap">
@@ -2536,6 +2541,30 @@ export function PostPlannerTable({
         </div>
       </div>
 
+      {!properties.ready && properties.error && <div role="alert" className="rounded-lg border border-themed p-3 text-sm">{properties.error}<button type="button" className="ml-2 underline" onClick={() => void properties.reload()}>Retry properties</button></div>}
+      {properties.ready && !loadFailed ? <PlannerPropertiesWorkspace
+        state={properties}
+        view={view}
+        onViewChange={onViewChange}
+        rows={dateSections.flatMap(section => section.posts).map(post => ({
+          id: post.id,
+          status: coerceCreativePhase(post.creativePhase),
+          scheduledAt: post.scheduledAt,
+          description: post.description ?? "",
+          editorStatus: (post as ApiPost).atEditors || post.creativePhase === "EDITING" ? ((post as ApiPost).editorState || "WITH_EDITORS") : null,
+          sortOrder: post.sortOrder,
+          title: rowTitle(post as ApiPost),
+          thumbnail: (post as ApiPost).video?.thumbnailUrl,
+          placeholder: isPlaceholderRow(post.id),
+          pending: pendingPhase.has(post.id),
+        }))}
+        onRowClick={id => {
+          const post = dateSections.flatMap(section => section.posts).find(post => post.id === id);
+          if (post) handleRowClick(post as ApiPost);
+        }}
+        onAdd={() => handleAddToPhase("NOT_STARTED")}
+        onStatusChange={(id, phase) => handlePhaseChange(id, phase)}
+      /> : <>
       {query.trim() && sections.length === 0 && (
         <EmptyState
           icon={Inbox}
@@ -2828,6 +2857,7 @@ export function PostPlannerTable({
           </PhaseSection>
         );
       })}
+      </>}
     </div>
 
     {/* FIX 4 — DragOverlay: faded clone follows the cursor while the

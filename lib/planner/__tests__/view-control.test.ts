@@ -87,10 +87,11 @@ describe("PLANNER_VIEW_LABELS", () => {
     }
   });
 
-  it("has exactly the two views the old segmented control offered", () => {
-    expect(PLANNER_VIEWS).toEqual(["list", "calendar"]);
+  it("keeps the existing views and adds boards", () => {
+    expect(PLANNER_VIEWS).toEqual(["list", "calendar", "board"]);
     expect(PLANNER_VIEW_LABELS.list).toBe("List");
     expect(PLANNER_VIEW_LABELS.calendar).toBe("Calendar");
+    expect(PLANNER_VIEW_LABELS.board).toBe("Boards");
   });
 });
 
