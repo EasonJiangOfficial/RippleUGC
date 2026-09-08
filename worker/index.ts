@@ -13,6 +13,7 @@ import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/t
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { runSwelloIntentRecovery } from "./swello-intent-recovery";
+import { createSwelloStatusObserver } from "./swello-status-sync";
 import { startAccountRefreshRetryWorker } from "./account-refresh-retry";
 import { installRetryShutdown } from "./retry-shutdown";
 import { prisma } from "@/lib/prisma";
@@ -347,6 +348,8 @@ if (roles.has("scrape")) {
   const retryWorker = startAccountRefreshRetryWorker();
   installRetryShutdown({ close: () => retryWorker.shutdown() });
 }
+const swelloStatusObserver = roles.has("housekeeping") ? createSwelloStatusObserver() : null;
+if (swelloStatusObserver) installRetryShutdown({ close: () => swelloStatusObserver.shutdown() });
 
 const rolesFromEnv =
   process.env.WORKER_ROLES !== undefined &&
@@ -4422,6 +4425,13 @@ if (roles.has("publish")) cron.schedule("*/2 * * * *", () => {
     console.error("[swello-intent-recovery] recovery tick failed");
   });
 }, { name: "swello-intent-recovery" });
+
+// Independently default-off; no creator-import dependency and no remote writes.
+if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
+  void swelloStatusObserver!.run().catch(() => {
+    console.error("[swello-status-sync] observation tick failed");
+  });
+}, { name: "swello-status-sync" });
 
 // ─── Refresh crons — TWO INDEPENDENT LANES ──────────────────────────────────
 //

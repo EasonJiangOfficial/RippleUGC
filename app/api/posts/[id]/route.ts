@@ -711,7 +711,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     platformPosts.map((pp) => [`${pp.connectedAccountId}:${pp.platformPostId}`, pp]),
   );
 
-  const providerTimes = await loadSwelloTargetTimes([{ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) }]);
+  const providerTimes = await loadSwelloTargetDetails([{ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) }]);
   // Build enriched targets with metrics
   const enrichedTargets = post.targets.map((t) => {
     const metrics = t.platformPostId
@@ -719,7 +719,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       : null;
     return {
       ...t,
-      remoteScheduledFor: providerTimes.get(post.id)?.get(t.connectedAccount.id) ?? null,
+      ...(providerTimes.get(post.id)?.get(t.connectedAccount.id) ?? { remoteScheduledFor: null }),
       metrics: metrics
         ? {
             viewCount: metrics.viewCount,
@@ -6600,4 +6600,4 @@ export const DELETE = routeHandler("posts/[id] DELETE", async (req: NextRequest,
     throw error;
   }
 });
-import { loadSwelloTargetTimes } from "@/lib/swello/target-schedule";
+import { loadSwelloTargetDetails } from "@/lib/swello/target-schedule";

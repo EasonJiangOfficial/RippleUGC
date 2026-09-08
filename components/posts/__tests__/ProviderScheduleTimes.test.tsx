@@ -20,3 +20,9 @@ it("restricted times need no account fields and duplicates collapse", () => {
   expect(document.querySelectorAll("time")).toHaveLength(1);
   expect(document.body.textContent).not.toMatch(/undefined|account|@/);
 });
+it("links only a posted observation, not a queued row with an old URL", () => {
+  const { rerender } = render(<ProviderScheduleTimes times={[{ time: "2026-09-08T12:17:00Z", status: "queued", permalink: "https://www.instagram.com/reel/abc/" }]} />);
+  expect(screen.queryByRole("link")).toBeNull();
+  rerender(<ProviderScheduleTimes times={[{ time: "2026-09-08T12:17:00Z", status: "posted", permalink: "https://www.instagram.com/reel/abc/" }]} />);
+  expect(screen.getByRole("link", { name: "View post" })).toHaveAttribute("href", "https://www.instagram.com/reel/abc/");
+});

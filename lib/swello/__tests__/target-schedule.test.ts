@@ -3,19 +3,51 @@ import { createHash } from "node:crypto";
 import { canonicalSwelloRequest } from "../operation-journal";
 const find = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: { swelloOperation: { findMany: find } } }));
-import { loadSwelloTargetTimes, providerTimesForPost } from "../target-schedule";
+import { loadSwelloTargetTimes, loadSwelloTargetDetails, providerTimesForPost } from "../target-schedule";
 const scope = { id: "post", userId: "owner", campaignId: "campaign", publishTransport: "SWELLO", visibleAccountIds: ["account"] };
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 function receipt(account = "account", time = new Date("2026-09-08T12:17:00Z")) {
-  const source = { kind: "ripple-swello-source-v2", userId: "owner", campaignId: "campaign", scheduledPostId: "post", video: { id: "video" }, targets: [{ targetId: "target", connectedAccountId: account, accountMappingId: "mapping", remoteAccountId: 287 }] };
-  return { id: "operation", revision: 1, requestHash: hash({}), remoteAccountId: 287, scheduledPostId: "post", remoteScheduledFor: time,
+  const source = { kind: "ripple-swello-source-v2", userId: "owner", campaignId: "campaign", scheduledPostId: "post", video: { id: "video" }, targets: [{ targetId: "target", connectedAccountId: account, accountMappingId: "mapping", remoteAccountId: 287, platform: "INSTAGRAM" }] };
+  return { id: "operation", state: "RECEIPT_CONFIRMED", revision: 1, requestHash: hash({}), remoteAccountId: 287, remotePostId: "instagram_123", scheduledPostId: "post", remoteScheduledFor: time,
+    remoteStatus: "posted", remoteUrl: "https://www.instagram.com/reel/abc123/?token=private#fragment", remotePostedAt: time, remoteObservedAt: new Date(+time + 60_000),
     authorizationSnapshot: { kind: "ripple-swello-authorized-v1", groupId: "625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1", revision: 1, source, sourceHash: hash(source), expectedOperationCount: 1, operationIds: ["operation"], operationHashes: { operation: hash({}) }, media: { issuedAt: "2026-09-07T12:00:00.000Z", expiresAt: "2026-09-07T13:00:00.000Z", sourceHash: hash(source.video) }, credit: { accountId: "credit", required: 0.5, charged: 0.5, refunded: 0 } },
-    accountMapping: { id: "mapping", remoteAccountId: 287, connectedAccountId: account, connectedAccount: { scheduledPosts: [{ id: "target", scheduledPostId: "post" }] } } };
+    accountMapping: { id: "mapping", platform: "INSTAGRAM", remoteAccountId: 287, connectedAccountId: account, connectedAccount: { platform: "INSTAGRAM", provider: "PARTNER", providerAccountId: "287", platformUserId: "partner:swello:287", scheduledPosts: [{ id: "target", scheduledPostId: "post", status: "PUBLISHED", publishedAt: time, providerPostId: "instagram_123" }] } } };
 }
 beforeEach(() => find.mockReset().mockResolvedValue([]));
 it("legacy and empty scopes do not query", async () => {
   expect(await loadSwelloTargetTimes([{ ...scope, publishTransport: null }])).toEqual(new Map());
   await loadSwelloTargetTimes([]); expect(find).not.toHaveBeenCalled();
+});
+it("exposes only verified status and a sanitized permalink, never the provider ID", async () => {
+  find.mockResolvedValue([receipt()]);
+  const detail = (await loadSwelloTargetDetails([scope])).get("post")?.get("account");
+  expect(detail).toMatchObject({ providerStatus: "posted", providerPermalink: "https://www.instagram.com/reel/abc123/" });
+  expect(JSON.stringify(detail)).not.toMatch(/instagram_123|private|fragment|authorization/);
+});
+it("a legacy receipt without chosen time can expose a verified post link without inventing a time", async () => {
+  find.mockResolvedValue([{ ...receipt(), remoteScheduledFor: null }]);
+  expect((await loadSwelloTargetDetails([scope])).get("post")?.get("account")).toMatchObject({ remoteScheduledFor: null, providerStatus: "posted" });
+  expect(await loadSwelloTargetTimes([scope])).toEqual(new Map());
+});
+it.each(["failed", "queued", "assigned", "in progress"])("suppresses %s observation after a foreign provider ID appears", async status => {
+  const row = receipt(); row.remoteStatus = status;
+  row.accountMapping.connectedAccount.scheduledPosts[0].status = status === "failed" ? "FAILED" : "SCHEDULED";
+  row.accountMapping.connectedAccount.scheduledPosts[0].providerPostId = "foreign";
+  find.mockResolvedValue([row]);
+  expect((await loadSwelloTargetDetails([scope])).get("post")?.get("account")).toMatchObject({ providerStatus: null, providerPermalink: null, providerObservedAt: null, remoteScheduledFor: row.remoteScheduledFor.toISOString() });
+});
+it.each(["cancelled", "stale-date", "foreign-id", "unsafe-url", "unconfirmed"])("does not link %s publication proof", async drift => {
+  const row = receipt();
+  const target = row.accountMapping.connectedAccount.scheduledPosts[0];
+  if (drift === "cancelled") target.status = "CANCELLED";
+  if (drift === "stale-date") target.publishedAt = new Date(0);
+  if (drift === "foreign-id") target.providerPostId = "foreign-native-id";
+  if (drift === "unsafe-url") row.remoteUrl = "https://evil.example.invalid/post";
+  if (drift === "unconfirmed") row.state = "RECEIPT_PENDING";
+  find.mockResolvedValue([row]);
+  const detail = (await loadSwelloTargetDetails([scope])).get("post")?.get("account");
+  expect(detail?.providerPermalink).toBeNull();
+  if (drift !== "unsafe-url") expect(detail?.providerStatus).toBeNull();
 });
 it("queries only scoped current owner, campaign and visible accounts; selects no secrets", async () => {
   await loadSwelloTargetTimes([scope]);
