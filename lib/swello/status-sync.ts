@@ -43,7 +43,7 @@ const candidateSelect = {
 } as const;
 type Candidate = Prisma.SwelloOperationGetPayload<{ select: typeof candidateSelect }>;
 
-async function persistObservation(candidate: Candidate, observation: SwelloPost | null, checkedAt: Date, observedAt: Date) {
+async function persistObservation(candidate: Candidate, observation: SwelloPost | null, checkedAt: Date, observedAt: Date, providerCooldown = false) {
   return prisma.$transaction(async tx => {
     const uid = candidate.scheduledPost.userId, cid = candidate.scheduledPost.campaignId;
     await tx.$queryRaw`SELECT id FROM "User" WHERE id=${uid} FOR UPDATE`;
@@ -52,6 +52,13 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${candidate.scheduledPostId} ORDER BY id FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${candidate.scheduledPostId} ORDER BY id FOR UPDATE`;
     const op = await tx.swelloOperation.findUnique({ where: { id: candidate.id } });
+    // Rate limiting is provider-wide, not observation identity proof. Keep its
+    // deadline even if another writer advanced this operation's version while
+    // HTTP was in flight. Only bookkeeping changes; stale facts stay untouched.
+    if (providerCooldown && op && op.scheduledPostId === candidate.scheduledPostId && op.action === "SCHEDULE") {
+      if (!op.statusCheckedAt || op.statusCheckedAt < checkedAt) await tx.swelloOperation.update({ where: { id: op.id }, data: { statusCheckedAt: checkedAt, version: { increment: 1 } } });
+      return op.version === candidate.version ? "unresolved" as const : "stale" as const;
+    }
     if (!op || op.scheduledPostId !== candidate.scheduledPostId || op.accountMappingId !== candidate.accountMappingId || op.version !== candidate.version || op.state !== "RECEIPT_CONFIRMED" || op.action !== "SCHEDULE" || op.remoteAccountId !== candidate.remoteAccountId || op.remoteContentId !== candidate.remoteContentId || op.remotePostId !== candidate.remotePostId || op.clientReference !== candidate.clientReference) return "stale" as const;
     // Rotation is local bookkeeping, not a provider updated_since watermark.
     // It also rotates invalid/unavailable rows so they cannot starve siblings.
@@ -138,7 +145,7 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
   result.capped = candidates.length > budget.maxOperations;
   for (const candidate of candidates.slice(0, budget.maxOperations)) {
     if (Date.now() >= deadline || result.requests >= budget.maxRequests || process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) { result.capped = true; break; }
-    let match: SwelloPost | null = null, complete = false, invalid = false, stop = false;
+    let match: SwelloPost | null = null, complete = false, invalid = false, stop = false, providerCooldown = false;
     let cursor: string | undefined;
     const cursors = new Set<string>(), ids = new Set<string>();
     let checkedAt = new Date();
@@ -163,13 +170,14 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
     } catch (error) {
       invalid = true;
       if (error instanceof SwelloError && (error.status === 429 || error.retryAfterMs !== null)) {
+        providerCooldown = true;
         const delay = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) ? Math.max(0, error.retryAfterMs) : 300_000;
         checkedAt = new Date(Math.min(8_640_000_000_000_000, Date.now() + delay));
         stop = true;
       }
     }
     result.checked++;
-    result[await persistObservation(candidate, complete && !invalid ? match : null, checkedAt, new Date())]++;
+    result[await persistObservation(candidate, complete && !invalid ? match : null, checkedAt, new Date(), providerCooldown)]++;
     if (!complete && !invalid) result.capped = true;
     if (stop) { result.capped = true; break; }
   }
