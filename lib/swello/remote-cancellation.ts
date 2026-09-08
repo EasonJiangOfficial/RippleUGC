@@ -1,0 +1,160 @@
+import { createHash, randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
+import { refundableCredits, refundCreditsInTx } from "@/lib/credits/refund";
+import { isHalfCreditMultiple } from "@/lib/credits/rates";
+import { parseSwelloScheduleAuthorization } from "./authorization";
+import { canonicalSwelloRequest } from "./operation-journal";
+import { SwelloClient } from "./client";
+import { SwelloError } from "./errors";
+import { swelloScheduleDispatchConfig } from "./config";
+
+const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
+const proofSchema = z.object({ kind: z.literal("swello-cancel-proof-v1"), outcome: z.enum(["CANCELLED", "UNCHANGED", "LOCKED"]), remoteContentId: z.number().int().positive(), remotePostId: z.string().min(1), remoteStatus: z.string().nullable() }).strict();
+type Proof = z.infer<typeof proofSchema>;
+type Scope = { userId: string; scheduledPostId: string };
+export class SwelloCancellationRefusal extends Error {
+  constructor(readonly reason: "NOT_FOUND" | "NOT_SWELLO" | "GROUP_NOT_CONFIRMED" | "INVALID_GROUP" | "FUNDING_CHANGED" | "TARGET_CHANGED" | "MUTATION_PENDING") { super(`Swello cancellation refused: ${reason}`); }
+}
+const refuse = (reason: SwelloCancellationRefusal["reason"]): never => { throw new SwelloCancellationRefusal(reason); };
+const options = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
+
+/** Cancellation checks identity, not current scheduling entitlement. Revoked,
+ * inactive and unschedulable accounts must still be cancellable. */
+async function scopeInTx(tx: Prisma.TransactionClient, input: Scope) {
+  const initial = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { userId: true, campaignId: true } });
+  if (!initial || initial.userId !== input.userId || !initial.campaignId) return refuse("NOT_FOUND");
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id=${input.userId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${initial.campaignId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${input.scheduledPostId} FOR UPDATE`;
+  const post = await tx.scheduledPost.findUniqueOrThrow({ where: { id: input.scheduledPostId } });
+  if (post.userId !== input.userId || post.campaignId !== initial.campaignId) return refuse("NOT_FOUND");
+  if (post.publishTransport !== "SWELLO" || post.publishJobId || post.publishHandoff) return refuse("NOT_SWELLO");
+  const campaign = await tx.campaign.findUnique({ where: { id: initial.campaignId }, select: { userId: true } });
+  if (campaign?.userId !== input.userId) return refuse("NOT_FOUND");
+  await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
+  const all = await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id }, orderBy: { id: "asc" } });
+  const group = all.filter(op => op.action === "SCHEDULE");
+  if (!group.length || group.some(op => op.state !== "RECEIPT_CONFIRMED" || !op.firstAttemptAt || !op.attemptToken || !op.remoteContentId || !op.remotePostId || !op.receiptConfirmedAt)) return refuse("GROUP_NOT_CONFIRMED");
+  if (all.some(op => op.action !== "SCHEDULE" && op.action !== "CANCEL")) return refuse("MUTATION_PENDING");
+  const stamp = parseSwelloScheduleAuthorization(group[0].authorizationSnapshot);
+  if (!stamp || stamp.source.userId !== input.userId || stamp.source.scheduledPostId !== post.id || stamp.source.campaignId !== post.campaignId || group.length !== stamp.expectedOperationCount || group.length !== stamp.operationIds.length || new Set(group.map(op => op.remoteContentId)).size !== group.length) return refuse("INVALID_GROUP");
+  const targets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id } });
+  if (!Array.isArray(stamp.source.targets) || targets.length !== group.length) return refuse("INVALID_GROUP");
+  for (const op of group) {
+    const source = stamp.source.targets.find(target => target.accountMappingId === op.accountMappingId);
+    const target = targets.find(target => target.id === source?.targetId);
+    if (!source || !target || op.revision !== stamp.revision || target.connectedAccountId !== source.connectedAccountId || source.remoteAccountId !== op.remoteAccountId || !stamp.operationIds.includes(op.id) || stamp.operationHashes[op.id] !== op.requestHash || hash(op.requestBody) !== op.requestHash || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp)) return refuse("INVALID_GROUP");
+    const identity = await tx.swelloAccountMapping.findUnique({ where: { id: op.accountMappingId }, select: { creatorMappingId: true } });
+    if (!identity) return refuse("INVALID_GROUP");
+    await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE id=${identity.creatorMappingId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${source.connectedAccountId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "SwelloAccountMapping" WHERE id=${op.accountMappingId} FOR UPDATE`;
+    const mapping = await tx.swelloAccountMapping.findUnique({ where: { id: op.accountMappingId }, include: { creatorMapping: true, connectedAccount: true } });
+    if (!mapping || mapping.creatorMappingId !== identity.creatorMappingId || mapping.remoteAccountId !== op.remoteAccountId || mapping.platform !== source.platform || mapping.connectedAccountId !== source.connectedAccountId || mapping.creatorMapping.creatorUserId !== input.userId || mapping.creatorMapping.campaignId !== post.campaignId || mapping.connectedAccount?.userId !== input.userId || mapping.connectedAccount.campaignId !== post.campaignId || mapping.connectedAccount.platform !== source.platform || mapping.connectedAccount.provider !== "PARTNER" || mapping.connectedAccount.providerAccountId !== String(op.remoteAccountId)) return refuse("INVALID_GROUP");
+    const cancels = all.filter(row => row.action === "CANCEL" && row.accountMappingId === op.accountMappingId);
+    if (cancels.length > 1 || cancels.some(row => row.revision !== 1 || row.remoteAccountId !== op.remoteAccountId || row.remoteContentId !== op.remoteContentId || row.remotePostId !== op.remotePostId || row.requestHash !== hash(row.requestBody) || canonicalSwelloRequest(row.requestBody) !== canonicalSwelloRequest({ scheduleOperationId: op.id, remoteContentId: op.remoteContentId, remotePostId: op.remotePostId, platform: source.platform.toLowerCase() }))) return refuse("INVALID_GROUP");
+  }
+  const unitRefund = stamp.credit.required / group.length;
+  if (all.some(op => op.action === "CANCEL" && !group.some(schedule => schedule.accountMappingId === op.accountMappingId))) return refuse("INVALID_GROUP");
+  if (!isHalfCreditMultiple(unitRefund) || unitRefund <= 0 || stamp.credit.charged - stamp.credit.refunded !== stamp.credit.required) return refuse("INVALID_GROUP");
+  return { post, group, all, targets, stamp, unitRefund };
+}
+
+/** Proof-only recovery: tenant checked, no dispatch flag/key or provider call. */
+export async function finalizeRemoteSwelloCancellation(input: Scope, operationId: string) {
+  return prisma.$transaction(async tx => {
+    const scope = await scopeInTx(tx, input);
+    const op = scope.all.find(row => row.id === operationId && row.action === "CANCEL");
+    if (!op) return refuse("INVALID_GROUP");
+    if (op.state !== "CANCEL_OBSERVED") return { operationId, status: op.state };
+    const proof = proofSchema.parse(op.authorizationSnapshot);
+    if (proof.remoteContentId !== op.remoteContentId || proof.remotePostId !== op.remotePostId) return refuse("INVALID_GROUP");
+    if (proof.outcome !== "CANCELLED") {
+      await tx.swelloOperation.update({ where: { id: op.id }, data: { state: `CANCEL_${proof.outcome}`, refusalCode: proof.remoteStatus, version: { increment: 1 } } });
+      return { operationId, status: `CANCEL_${proof.outcome}` };
+    }
+    const source = scope.stamp.source.targets.find(target => target.accountMappingId === op.accountMappingId)!;
+    const target = scope.targets.find(row => row.id === source.targetId)!;
+    if (target.status !== "SCHEDULED" || target.publishedAt || target.platformPostId || target.providerPostId) return refuse("TARGET_CHANGED");
+    const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+    if (!account || account.id !== scope.stamp.credit.accountId) return refuse("FUNDING_CHANGED");
+    await acquireCreditAccountLock(tx, account.id);
+    const funding = await refundableCredits(tx, account.id, "SCHEDULED_POST", input.scheduledPostId);
+    const completed = scope.all.filter(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED");
+    if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + completed.length * scope.unitRefund || funding.refundableCredits < scope.unitRefund) return refuse("FUNDING_CHANGED");
+    // Provider cancellation is durably proven; temporary NULL is private to
+    // this refund transaction. Never weaken the shared legacy refund guard.
+    await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: null } });
+    const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: input.scheduledPostId, credits: scope.unitRefund, idempotencyKey: `swello:remote-cancel:${op.id}`, memo: "Confirmed Swello target cancellation" });
+    if (!refund.ok) return refuse("FUNDING_CHANGED");
+    await tx.postTarget.update({ where: { id: target.id }, data: { status: "CANCELLED" } });
+    const remaining = await tx.postTarget.count({ where: { scheduledPostId: input.scheduledPostId, status: { not: "CANCELLED" } } });
+    await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: "SWELLO", ...(remaining === 0 ? { status: "CANCELLED" } : {}) } });
+    await tx.swelloOperation.update({ where: { id: op.id }, data: { state: "CANCEL_CONFIRMED", receiptConfirmedAt: new Date(), version: { increment: 1 } } });
+    return { operationId, status: "CANCEL_CONFIRMED" };
+  }, options);
+}
+
+/** Known-ID DELETE only. Requires the complete original group confirmed; an
+ * unknown schedule sibling is an explicit remaining reconciliation boundary.
+ * Retrying this coordinator only finalizes stored proof, never repeats DELETE. */
+export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch?: typeof fetch } = {}) {
+  const config = swelloScheduleDispatchConfig();
+  if (!config) return { status: "DISABLED" as const, results: [] };
+  const ids = await prisma.$transaction(async tx => (await scopeInTx(tx, input)).group.map(op => op.id), options);
+  const results: Array<{ operationId: string; status: string }> = [];
+  let stopped = false;
+  for (const scheduleId of ids) {
+    if (!swelloScheduleDispatchConfig()) { stopped = true; break; }
+    const claimed = await prisma.$transaction(async tx => {
+      const scope = await scopeInTx(tx, input);
+      const schedule = scope.group.find(op => op.id === scheduleId)!;
+      const existing = scope.all.find(op => op.action === "CANCEL" && op.accountMappingId === schedule.accountMappingId);
+      if (existing) {
+        if (existing.state === "INTENT" && !existing.firstAttemptAt && !existing.attemptToken && !existing.leaseExpiresAt && existing.refusalCode === "DISABLED_BEFORE_SEND") {
+          const resumed = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_ATTEMPTING", firstAttemptAt: new Date(), attemptToken: randomUUID(), leaseExpiresAt: new Date(Date.now() + 30_000), refusalCode: null, version: { increment: 1 } } });
+          return { op: resumed, send: true };
+        }
+        if (existing.state === "CANCEL_ATTEMPTING" && existing.leaseExpiresAt && existing.leaseExpiresAt.getTime() <= Date.now()) {
+          const expired = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_UNKNOWN", version: { increment: 1 } } });
+          return { op: expired, send: false };
+        }
+        return { op: existing, send: false };
+      }
+      const source = scope.stamp.source.targets.find(target => target.accountMappingId === schedule.accountMappingId)!;
+      const body = { scheduleOperationId: schedule.id, remoteContentId: schedule.remoteContentId!, remotePostId: schedule.remotePostId!, platform: source.platform.toLowerCase() };
+      const token = randomUUID();
+      const op = await tx.swelloOperation.create({ data: { scheduledPostId: input.scheduledPostId, accountMappingId: schedule.accountMappingId, action: "CANCEL", revision: 1, requestBody: body, requestHash: hash(body), remoteAccountId: schedule.remoteAccountId, remoteContentId: schedule.remoteContentId, remotePostId: schedule.remotePostId, clientReference: `ripple-cancel-${randomUUID()}`, idempotencyKey: randomUUID(), state: "CANCEL_ATTEMPTING", firstAttemptAt: new Date(), attemptToken: token, leaseExpiresAt: new Date(Date.now() + 30_000) } });
+      return { op, send: true };
+    }, options);
+    if (claimed.send) {
+      const sendConfig = swelloScheduleDispatchConfig();
+      if (!sendConfig) {
+        // No HTTP was invoked: persist an explicitly unsent intent, not an
+        // uncertain attempt. Only this exact no-send marker may be resumed.
+        await prisma.swelloOperation.updateMany({ where: { id: claimed.op.id, state: "CANCEL_ATTEMPTING", attemptToken: claimed.op.attemptToken }, data: { state: "INTENT", firstAttemptAt: null, attemptToken: null, leaseExpiresAt: null, refusalCode: "DISABLED_BEFORE_SEND", version: { increment: 1 } } });
+        stopped = true; break;
+      }
+      let proof: Proof | null = null;
+      try {
+        const client = new SwelloClient({ ...sendConfig, timeoutMs: 10_000 }, dependencies);
+        const response = await client.cancel(claimed.op.remoteContentId!);
+        const rows = [...response.data.changed, ...response.data.unchanged];
+        const expectedPlatform = (claimed.op.requestBody as Prisma.JsonObject).platform;
+        if (rows.length === 1 && rows[0].id === claimed.op.remotePostId && rows[0].platform === expectedPlatform) proof = { kind: "swello-cancel-proof-v1", outcome: response.data.changed.length === 1 ? "CANCELLED" : "UNCHANGED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: rows[0].status };
+      } catch (error) {
+        if (error instanceof SwelloError && error.status === 423) {
+          const envelope = error.response as { error?: { code?: unknown } } | undefined;
+          if (envelope?.error?.code === "locked") proof = { kind: "swello-cancel-proof-v1", outcome: "LOCKED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: null };
+        }
+      }
+      await prisma.swelloOperation.updateMany({ where: { id: claimed.op.id, state: "CANCEL_ATTEMPTING", attemptToken: claimed.op.attemptToken }, data: { state: proof ? "CANCEL_OBSERVED" : "CANCEL_UNKNOWN", ...(proof ? { authorizationSnapshot: proof, receiptObservedAt: new Date() } : {}), version: { increment: 1 } } });
+    }
+    results.push(await finalizeRemoteSwelloCancellation(input, claimed.op.id));
+  }
+  return { status: stopped ? "DISABLED" as const : "RESULTS" as const, results };
+}
