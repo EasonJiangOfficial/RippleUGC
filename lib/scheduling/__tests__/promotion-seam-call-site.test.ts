@@ -139,9 +139,13 @@ describe("THE CHARGE RUNS BEFORE EVERY WRITE — refusal must change nothing", (
   it("precedes every ScheduledPost write in the handler", () => {
     // Not just the mint: the parent write attaches the video and the targets,
     // which is what would make a refused row sweep-eligible.
-    const writes = [...PATCH_BODY.matchAll(/prisma\.scheduledPost\.(update|updateMany|create)\(/g)];
+    // Provider-owned rows return after metadata-only writes; they cannot reach
+    // legacy promotion. Keep this sentinel scoped to the legacy mutation path.
+    const legacyStart = PATCH_BODY.indexOf("isPostingPaused()");
+    expect(legacyStart).toBeGreaterThan(-1);
+    const writes = [...PATCH_BODY.slice(legacyStart).matchAll(/prisma\.scheduledPost\.(update|updateMany|create)\(/g)];
     expect(writes.length, "the write detector matched nothing — it broke").toBeGreaterThan(0);
-    const firstWrite = writes[0].index!;
+    const firstWrite = legacyStart + writes[0].index!;
     expect(
       chargeAt,
       "the promotion charge runs AFTER a ScheduledPost write: a refusal would " +

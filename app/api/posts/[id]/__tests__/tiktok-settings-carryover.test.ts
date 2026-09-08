@@ -77,6 +77,7 @@ beforeEach(() => {
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
 
   prismaMock.scheduledPost.findFirst.mockResolvedValue({
+    publishTransport: null,
     id: POST_ID,
     userId: USER_ID,
     status: "SCHEDULED",
@@ -125,6 +126,7 @@ beforeEach(() => {
         $queryRaw: vi.fn(),
         scheduledPost: {
           findUnique: vi.fn(async () => ({
+            publishTransport: null,
             status: "SCHEDULED",
             publishJobId: undefined,
           })),

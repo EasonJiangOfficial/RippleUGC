@@ -145,6 +145,7 @@ type Row = {
   sortOrder: number;
   footageApprovedAt: Date | null;
   manualPostUrls: unknown;
+  publishTransport?: null;
 };
 
 const PAST = new Date(Date.now() - 60 * 60 * 1000);
@@ -163,6 +164,7 @@ function makeRow(over: Partial<Row> = {}): Row {
     sortOrder: 0,
     footageApprovedAt: null,
     manualPostUrls: null,
+    publishTransport: null,
     ...over,
   };
 }
@@ -590,7 +592,7 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
       description: "",
       video: null,
       engagementSessions: [],
-      _count: { targets: 0 },
+      _count: { targets: 0 }, publishTransport: null,
     });
     // By the time the soft-cancel writes, the row is live (PUBLISHED under a job).
     currentRow = makeRow({ status: "PUBLISHED", publishJobId: NEWER_JOB, creativePhase: "POSTED" });
@@ -686,7 +688,7 @@ describe("detach (videoId: null) disarms the row", () => {
       status: "SCHEDULED",
       publishJobId: OLD_JOB,
       videoId: "vid-1",
-      creativePhase: "NOT_STARTED",
+      creativePhase: "NOT_STARTED", publishTransport: null,
     });
     staleRead = { ...currentRow };
     postQueueGetJobMock.mockResolvedValue({ remove: postQueueRemoveMock });
@@ -711,7 +713,7 @@ describe("detach (videoId: null) disarms the row", () => {
   });
 
   it("does NOT disarm when the PATCH leaves the video alone", async () => {
-    currentRow = makeRow({ status: "SCHEDULED", publishJobId: OLD_JOB, videoId: "vid-1" });
+    currentRow = makeRow({ status: "SCHEDULED", publishJobId: OLD_JOB, videoId: "vid-1", publishTransport: null });
     staleRead = { ...currentRow };
 
     await PATCH(makeReq({ description: "just a caption edit" }), { params });
@@ -723,7 +725,7 @@ describe("detach (videoId: null) disarms the row", () => {
   it("is a no-op on a row that had no video to begin with", async () => {
     currentRow = makeRow({
       status: "SCHEDULED", publishJobId: OLD_JOB, videoId: null,
-      creativePhase: "NOT_STARTED",
+      creativePhase: "NOT_STARTED", publishTransport: null,
     });
     staleRead = { ...currentRow };
 

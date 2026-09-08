@@ -168,6 +168,7 @@ function feedbackPost(overrides: Record<string, unknown> = {}) {
     campaignId: "camp-1",
     publishJobId: null,
     warmupScheduled: false,
+    publishTransport: null,
     ...overrides,
   };
 }

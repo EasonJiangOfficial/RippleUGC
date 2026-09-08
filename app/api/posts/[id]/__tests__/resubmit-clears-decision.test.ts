@@ -128,6 +128,7 @@ type Row = {
   footageApprovedAt: Date | null;
   warmupScheduled: boolean;
   manualPostUrls: unknown;
+  publishTransport?: null;
 };
 
 /**
@@ -151,6 +152,7 @@ function scheduledRow(over: Partial<Row> = {}): Row {
     footageApprovedAt: null,
     warmupScheduled: false,
     manualPostUrls: null,
+    publishTransport: null,
     ...over,
   };
 }

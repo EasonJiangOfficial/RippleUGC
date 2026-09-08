@@ -108,7 +108,7 @@ function selfEditedPost() {
     editorDeliveredAt: null,
     campaignId: null,
     publishJobId: null,
-    warmupScheduled: false,
+    warmupScheduled: false, publishTransport: null,
   };
 }
 

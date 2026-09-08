@@ -136,6 +136,7 @@ function makePost(overrides: Record<string, unknown> = {}) {
     manualPostUrls: null,
     creatorRequireApproval: false,
     vaGridManaged: false,
+    publishTransport: null,
     ...overrides,
   };
 }
@@ -182,6 +183,7 @@ beforeEach(() => {
   postQueueGetJobMock.mockResolvedValue({ remove: vi.fn() });
   postQueueAddMock.mockResolvedValue(undefined);
   txLockedFindUniqueMock.mockResolvedValue({
+    publishTransport: null,
     status: "SCHEDULED",
     publishJobId: OLD_JOB,
   });

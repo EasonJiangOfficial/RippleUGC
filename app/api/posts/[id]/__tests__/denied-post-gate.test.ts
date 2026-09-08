@@ -144,6 +144,7 @@ type Row = {
   reviewDecidedVia: string | null;
   reviewDecidedAt: Date | null;
   reviewDecidedVideoId: string | null;
+  publishTransport?: null;
 };
 
 /**
@@ -172,6 +173,7 @@ function scheduledRow(over: Partial<Row> = {}): Row {
     reviewDecidedVia: null,
     reviewDecidedAt: null,
     reviewDecidedVideoId: null,
+    publishTransport: null,
     ...over,
   };
 }

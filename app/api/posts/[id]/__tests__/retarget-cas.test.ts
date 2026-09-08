@@ -147,6 +147,7 @@ function makePost(overrides: Record<string, unknown> = {}) {
     warmupScheduled: false,
     sortOrder: 0,
     manualPostUrls: null,
+    publishTransport: null,
     ...overrides,
   };
 }
@@ -176,10 +177,11 @@ function makeUpdated(overrides: Record<string, unknown> = {}) {
  * `live` is the PUBLISHING/PUBLISHED target rows the guard scan finds.
  */
 function setTx(opts: {
-  locked: { status: string; publishJobId: string | null } | null;
+  locked: { status: string; publishJobId: string | null;
+} | null;
   live?: Array<{ status: string; connectedAccount: { platform: string } }>;
 }) {
-  txLockedFindUniqueMock.mockResolvedValue(opts.locked);
+  txLockedFindUniqueMock.mockResolvedValue(opts.locked && { publishTransport: null, ...opts.locked });
   txLiveFindManyMock.mockResolvedValue(opts.live ?? []);
 }
 
@@ -304,7 +306,7 @@ describe("PATCH /api/posts/[id] — retarget CAS against a concurrent publish", 
     expect(newJobId).not.toBe(OLD_JOB);
     // ...and persisted to the row via the CAS'd enqueue write (updateMany).
     const jobIdWrites = prismaMock.scheduledPost.updateMany.mock.calls
-      .map((c) => (c[0] as { data?: { publishJobId?: string } }).data?.publishJobId)
+    .map((c) => (c[0] as { data?: { publishJobId?: string } }).data?.publishJobId)
       .filter((v): v is string => typeof v === "string");
     expect(jobIdWrites).toContain(newJobId);
     // Scheduled at the EXISTING time (delay ≈ 1h, never negative).

@@ -122,6 +122,7 @@ type Row = {
   footageApprovedAt: Date | null;
   warmupScheduled: boolean;
   manualPostUrls: unknown;
+  publishTransport?: null;
 };
 
 /** The BLANK DRAFT the planner's "+ Add" creates: SCHEDULED, no job, no targets. */
@@ -141,6 +142,7 @@ function draftRow(over: Partial<Row> = {}): Row {
     footageApprovedAt: null,
     warmupScheduled: false,
     manualPostUrls: null,
+    publishTransport: null,
     ...over,
   };
 }

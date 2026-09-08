@@ -159,6 +159,7 @@ type Row = Record<string, unknown> & {
   publishJobId: string | null;
   publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
   premiumRail: boolean;
+  publishTransport?: null;
 };
 
 const PAID_MAX = {
@@ -204,6 +205,7 @@ function handedOffRow(over: Partial<Row> = {}): Row {
     publishHandoff: "SHEET_WRITTEN",
     publishHandoffAt: new Date(),
     premiumRail: true,
+    publishTransport: null,
     ...over,
   };
 }

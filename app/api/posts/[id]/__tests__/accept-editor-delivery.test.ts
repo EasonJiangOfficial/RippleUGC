@@ -140,6 +140,7 @@ function makePost(overrides: Record<string, unknown> = {}) {
     manualPostUrls: null,
     creatorRequireApproval: false,
     vaGridManaged: false,
+    publishTransport: null,
     ...overrides,
   };
 }
