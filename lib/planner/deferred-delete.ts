@@ -109,6 +109,7 @@ export function createDeferredDeleteController<TSnapshot>(
     if (!entry || entry.committing) return; // already undone / already sent
     entry.committing = true;
     notify(); // the popup for this id disappears the instant it's unstoppable
+    let refreshRequired = false;
     try {
       const res = await doFetch(config.deleteUrl(id), {
         method: "DELETE",
@@ -121,6 +122,8 @@ export function createDeferredDeleteController<TSnapshot>(
         } catch {
           /* ignore */
         }
+        refreshRequired = !!body && typeof body === "object" && "refreshRequired" in body && body.refreshRequired === true;
+        if (refreshRequired) notifyCreditsChanged();
         const msg =
           body &&
           typeof body === "object" &&
@@ -148,6 +151,10 @@ export function createDeferredDeleteController<TSnapshot>(
     } finally {
       entries.delete(id);
       notify();
+      // Clear the optimistic pending guard first, then fetch authoritative
+      // targets after a partial provider cancellation. Legacy refusals retain
+      // their existing snapshot rollback and undo semantics.
+      if (refreshRequired && typeof window !== "undefined") window.dispatchEvent(new Event("ripple:planner-refresh"));
     }
   };
 

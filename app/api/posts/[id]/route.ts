@@ -9,6 +9,7 @@ import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNE
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
+import { cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
 import {
   earliestScheduleMs,
   leadTimeRefusal,
@@ -6068,6 +6069,42 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     if (cancelled.status !== "CANCELLED") return postTransportConflictResponse();
     publishPostEvent(id, { status: "CANCELLED" });
     return NextResponse.json({ success: true, cancelled: true, ...cancelled });
+  }
+  if (post.publishTransport === "SWELLO") {
+    const input = { userId: userId!, scheduledPostId: id, emptyOnly: _req.nextUrl.searchParams.get("emptyOnly") === "1" };
+    try {
+      // A recorded provider fact must remain locally recoverable with dispatch
+      // off. This path never starts a sibling request or deletes stored media.
+      const journal = await prisma.swelloOperation.findMany({ where: { scheduledPostId: id }, select: { id: true, action: true, state: true } });
+      const proofs = journal.filter(op => op.action === "CANCEL" && op.state === "CANCEL_OBSERVED");
+      const confirmed = journal.filter(op => op.action === "CANCEL" && op.state === "CANCEL_CONFIRMED");
+      const alreadyComplete = confirmed.length > 0 && confirmed.length === journal.filter(op => op.action === "SCHEDULE").length;
+      if (proofs.length || alreadyComplete) {
+        // Even an idempotent result gets the finalizer's locked tenant/group
+        // validation; a disabled switch must not turn success into failure.
+        for (const proof of proofs.length ? proofs : confirmed.slice(0, 1)) await finalizeRemoteSwelloCancellation(input, proof.id);
+      } else {
+        if (input.emptyOnly && (post.videoId || post._count.editAssets > 0)) {
+          return NextResponse.json({ error: "This row has footage now, so it was left alone.", code: "SWELLO_CANCEL_HAS_FOOTAGE" }, { status: 403 });
+        }
+        const result = await cancelRemoteSwelloPost(input);
+        if (result.status === "DISABLED" && result.results.length === 0) return NextResponse.json({ error: "Partner cancellation is not enabled. Your post has not been deleted.", code: "SWELLO_CANCEL_DISABLED", refreshRequired: true }, { status: 409 });
+      }
+      const operations = await prisma.swelloOperation.findMany({ where: { scheduledPostId: id }, select: { action: true, state: true } });
+      const expected = operations.filter(op => op.action === "SCHEDULE").length;
+      const cancellations = operations.filter(op => op.action === "CANCEL");
+      const cancelledCount = cancellations.filter(op => op.state === "CANCEL_CONFIRMED").length;
+      const complete = expected > 0 && cancelledCount === expected;
+      if (complete) {
+        publishPostEvent(id, { status: "CANCELLED" });
+        return NextResponse.json({ success: true, cancelled: true, cancelledCount, refreshRequired: true });
+      }
+      const code = cancellations.some(op => ["CANCEL_UNKNOWN", "CANCEL_ATTEMPTING", "CANCEL_OBSERVED"].includes(op.state)) ? "SWELLO_CANCEL_UNKNOWN" : cancelledCount > 0 ? "SWELLO_CANCEL_PARTIAL" : cancellations.some(op => op.state === "CANCEL_LOCKED") ? "SWELLO_CANCEL_LOCKED" : "SWELLO_CANCEL_UNCHANGED";
+      return NextResponse.json({ error: `${cancelledCount} of ${expected} targets cancelled. Other targets were not confirmed cancelled; refresh this post before taking further action.`, code, cancelled: false, cancelledCount, refreshRequired: true }, { status: 409 });
+    } catch (error) {
+      if (!(error instanceof SwelloCancellationRefusal)) return NextResponse.json({ error: "Partner cancellation could not finish. Some targets may have changed; refresh this post before trying again.", code: "SWELLO_CANCEL_RECOVERY_REQUIRED", cancelled: false, refreshRequired: true }, { status: 500 });
+      return NextResponse.json({ error: `Partner cancellation could not finish (${error.reason}). Your video was kept.`, code: `SWELLO_CANCEL_${error.reason}`, cancelled: false, refreshRequired: true }, { status: error.reason === "NOT_FOUND" ? 404 : error.reason === "HAS_FOOTAGE" ? 403 : 409 });
+    }
   }
   if (post.publishTransport !== null) return postTransportConflictResponse();
 

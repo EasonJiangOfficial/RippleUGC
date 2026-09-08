@@ -3,6 +3,10 @@ import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "https://storage.example.invalid/owned-video?signature=synthetic") }));
 const legacy = vi.hoisted(() => ({ queue: vi.fn(), sheet: vi.fn(), reminder: vi.fn() }));
+const session = vi.hoisted(() => ({ userId: "swello-remote-cancel-creator" }));
+vi.mock("@/lib/session", () => ({ requireSession: async () => ({ userId: session.userId, error: null }) }));
+vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: async () => null }));
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true }) }));
 vi.mock("@/lib/queue", () => ({ postQueue: { add: legacy.queue }, enqueuePostReminder: legacy.reminder }));
 vi.mock("@/lib/sheets/handoff-writer", () => ({ writeScheduledPostToHandoffSheet: legacy.sheet }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
@@ -13,6 +17,7 @@ import { postCreditEntryInTx } from "@/lib/credits/ledger";
 const db = makeTestPrisma();
 const uid = "swello-remote-cancel-creator", admin = "swello-remote-cancel-admin", cid = "swello-remote-cancel-campaign", postId = "swello-remote-cancel-post", videoId = "swello-remote-cancel-video", creatorMapId = "swello-remote-cancel-creator-map";
 async function clear() {
+  await db.editRequest.deleteMany({ where: { creatorUserId: uid } });
   await db.swelloOperation.deleteMany({ where: { scheduledPostId: postId } });
   await db.scheduledPost.deleteMany({ where: { id: postId } });
   await db.video.deleteMany({ where: { id: videoId } });
@@ -25,6 +30,7 @@ async function clear() {
   await db.user.deleteMany({ where: { id: { in: [uid, admin] } } });
 }
 beforeEach(async () => {
+  session.userId = uid;
   vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals();
   vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "sw_test_synthetic");
   vi.mocked(createSignedDownloadUrl).mockResolvedValue("https://storage.example.invalid/owned-video?signature=synthetic");
@@ -49,6 +55,9 @@ beforeEach(async () => {
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation } from "@/lib/swello/remote-cancellation";
 import * as refunds from "@/lib/credits/refund";
+import { DELETE } from "@/app/api/posts/[id]/route";
+import { NextRequest } from "next/server";
+const deleteRoute = (suffix = "") => DELETE(new NextRequest(`http://localhost/api/posts/${postId}${suffix}`, { method: "DELETE" }), { params: Promise.resolve({ id: postId }) });
 async function accepted() {
   await authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" });
   const operations = await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } });
@@ -69,6 +78,81 @@ const cancel = (fetcher: typeof fetch, userId = uid) => cancelRemoteSwelloPost({
 async function balance() { return (await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber(); }
 afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); });
 describe("remote cancellation with real journal and bounded refunds", () => {
+  it("DELETE mounts real coordinator outside transactions and duplicate calls do not resend", async () => {
+    await accepted();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
+      await db.$transaction(async tx => { await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${postId} FOR UPDATE NOWAIT`; });
+      return response(Number(String(url).split("/").at(-1)));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    expect((await deleteRoute()).status).toBe(200);
+    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false"); vi.stubEnv("SWELLO_API_KEY", "");
+    expect((await deleteRoute()).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(10);
+    expect(await db.video.count({ where: { id: videoId } })).toBe(1);
+    expect(legacy.queue).not.toHaveBeenCalled(); expect(legacy.sheet).not.toHaveBeenCalled();
+  });
+  it("DELETE returns actionable partial result, never full success", async () => {
+    await accepted(); const fetcher = provider(id => id === 9100 ? "cancelled" : "posted"); vi.stubGlobal("fetch", fetcher);
+    const res = await deleteRoute(); expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "SWELLO_CANCEL_PARTIAL", refreshRequired: true, cancelled: false });
+    expect(await balance()).toBe(9.5);
+  });
+  it("DELETE refuses foreign tenant and emptyOnly footage without provider calls", async () => {
+    await accepted(); const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
+    session.userId = admin; expect((await deleteRoute()).status).toBe(404);
+    session.userId = uid; expect((await deleteRoute("?emptyOnly=1")).status).toBe(403);
+    expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(9);
+  });
+  it("pre-send editor hold refuses while stored proof can finalize after a later edit hold", async () => {
+    await accepted(); const fetcher = provider();
+    await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "EDITING" } });
+    await expect(cancel(fetcher)).rejects.toMatchObject({ reason: "EDITOR_ACTIVE" });
+    expect(fetcher).not.toHaveBeenCalled();
+    await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "FILMING" } });
+    const original = refunds.refundCreditsInTx;
+    vi.spyOn(refunds, "refundCreditsInTx").mockImplementationOnce(async () => { throw new Error("synthetic failure"); }).mockImplementation(original);
+    await expect(cancel(fetcher)).rejects.toThrow("synthetic failure");
+    await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "EDITING" } });
+    const edit = await db.editRequest.create({ data: { creatorUserId: uid, scheduledPostId: postId, referenceVideoId: "synthetic-reference", claimDeadlineAt: new Date(Date.now() + 86_400_000), status: "CLAIMED", editorUserId: admin, claimedAt: new Date(), creditsCharged: 4 } });
+    const account = await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } });
+    await db.$transaction(tx => postCreditEntryInTx(tx, { creditAccountId: account.id, type: "DEBIT", amountCredits: -4, refType: "EDIT_REQUEST", refId: edit.id, action: "EDIT", idempotencyKey: `${uid}:edit` }));
+    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false"); vi.stubEnv("SWELLO_API_KEY", ""); vi.stubGlobal("fetch", fetcher);
+    const res = await deleteRoute("?emptyOnly=1");
+    expect(res.status).toBe(409); expect(await res.json()).toMatchObject({ code: "SWELLO_CANCEL_PARTIAL", refreshRequired: true });
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(5.5);
+    expect(await db.editRequest.findUniqueOrThrow({ where: { id: edit.id } })).toMatchObject({ status: "CLAIMED", creditsCharged: 4 });
+    expect(await db.creditLedgerEntry.count({ where: { refType: "EDIT_REQUEST", refId: edit.id, type: "REFUND" } })).toBe(0);
+    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ videoId, creativePhase: "EDITING", status: "SCHEDULED" });
+  });
+  it("transactional constraint replacement failure restores the original check", async () => {
+    await accepted();
+    await expect(db.$transaction(async tx => {
+      await tx.$executeRawUnsafe('ALTER TABLE "SwelloOperation" DROP CONSTRAINT "SwelloOperation_state_check"');
+      await tx.$executeRawUnsafe('ALTER TABLE "SwelloOperation" ADD CONSTRAINT "SwelloOperation_state_check" CHECK (false)');
+    })).rejects.toThrow();
+    await expect(db.swelloOperation.updateMany({ where: { scheduledPostId: postId }, data: { state: "BOGUS" } })).rejects.toThrow();
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "RECEIPT_CONFIRMED" } })).toBe(2);
+  });
+  it.each(["footage", "editor"])("concurrent %s writer wins Post lock and pre-send guard rechecks committed state", async kind => {
+    await accepted();
+    if (kind === "footage") await db.scheduledPost.update({ where: { id: postId }, data: { videoId: null } });
+    const fetcher = provider();
+    let release!: () => void; let locked!: () => void;
+    const held = new Promise<void>(resolve => { locked = resolve; });
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const writer = db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${postId} FOR UPDATE`;
+      locked(); await barrier;
+      if (kind === "footage") await tx.scheduledPost.update({ where: { id: postId }, data: { videoId } });
+      else await tx.editRequest.create({ data: { creatorUserId: uid, scheduledPostId: postId, referenceVideoId: "synthetic-reference", claimDeadlineAt: new Date(Date.now() + 86_400_000), status: "CLAIMED", editorUserId: admin, claimedAt: new Date(), creditsCharged: 4 } });
+    });
+    await held;
+    const pending = cancelRemoteSwelloPost({ userId: uid, scheduledPostId: postId, emptyOnly: kind === "footage" }, { fetch: fetcher });
+    const assertion = expect(pending).rejects.toMatchObject({ reason: kind === "footage" ? "HAS_FOOTAGE" : "EDITOR_ACTIVE" });
+    release(); await writer; await assertion;
+    expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(9);
+  });
   it("switch off after first response finalizes proof but never claims or sends sibling", async () => {
     await accepted();
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {

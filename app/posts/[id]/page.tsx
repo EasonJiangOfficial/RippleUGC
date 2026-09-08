@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { useToast } from "@/lib/toast-context";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import { summarizePostLogMessage } from "@/lib/posts/failure-summary";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { motion } from "framer-motion";
@@ -130,6 +131,7 @@ interface MediaInsights {
 }
 
 interface PostData {
+  readonly publishTransport?: string | null;
   readonly approvalReady?: boolean;
   readonly creatorRequireApproval?: boolean | null;
   readonly id: string;
@@ -984,18 +986,23 @@ export default function PostDetailPage() {
             aria-disabled={boostedDeleteLock !== null}
             onClick={async () => {
               if (boostedDeleteLock) return;
-              if (!confirm("Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
+              if (!confirm(post.publishTransport?.startsWith("SWELLO") ? "Cancel this post's scheduled targets? Your video and history will be kept. Targets already posting or published cannot be cancelled." : "Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
               setIsDeleting(true);
               try {
                 const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
                 const data = await res.json();
                 if (res.ok) {
                   deletedRef.current = true;
-                  toast.success("Post deleted");
+                  notifyCreditsChanged();
+                  toast.success(data.cancelled ? "Post cancelled" : "Post deleted");
                   router.replace("/posts/create");
                   router.refresh();
                 } else {
                   toast.error(data.error || "Failed to delete");
+                  if (data.refreshRequired === true) {
+                    notifyCreditsChanged();
+                    await fetchPost();
+                  }
                 }
               } catch {
                 toast.error("Failed to delete post");

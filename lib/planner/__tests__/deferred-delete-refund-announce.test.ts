@@ -78,6 +78,17 @@ afterEach(() => {
 });
 
 describe("the planner's deferred delete announces the refund", () => {
+  it("partial provider cancellation refreshes credits and planner after pending guard clears", async () => {
+    h = harness(false);
+    h.fetchImpl.mockResolvedValue({ ok: false, json: async () => ({ error: "One target cancelled", refreshRequired: true }) });
+    const refreshed = vi.fn(() => expect(h!.controller.isPending("p1")).toBe(false));
+    window.addEventListener("ripple:planner-refresh", refreshed);
+    try {
+      h.controller.schedule("p1", "New video", SNAPSHOT);
+      await h.elapse();
+      expect(h.heard).toEqual(["changed"]); expect(refreshed).toHaveBeenCalledTimes(1);
+    } finally { window.removeEventListener("ripple:planner-refresh", refreshed); }
+  });
   it("says nothing while the row is still undoable, then announces on success", async () => {
     h = harness(true);
     h.controller.schedule("p1", "New video", SNAPSHOT);

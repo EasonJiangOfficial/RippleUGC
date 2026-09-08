@@ -10,20 +10,21 @@ import { canonicalSwelloRequest } from "./operation-journal";
 import { SwelloClient } from "./client";
 import { SwelloError } from "./errors";
 import { swelloScheduleDispatchConfig } from "./config";
+import { EDIT_HOLD_REQUEST_SELECT, hasOpenPaidEditRequest, isOutAtEditor } from "@/lib/posts/editor-hold";
 
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const proofSchema = z.object({ kind: z.literal("swello-cancel-proof-v1"), outcome: z.enum(["CANCELLED", "UNCHANGED", "LOCKED"]), remoteContentId: z.number().int().positive(), remotePostId: z.string().min(1), remoteStatus: z.string().nullable() }).strict();
 type Proof = z.infer<typeof proofSchema>;
-type Scope = { userId: string; scheduledPostId: string };
+type Scope = { userId: string; scheduledPostId: string; emptyOnly?: boolean };
 export class SwelloCancellationRefusal extends Error {
-  constructor(readonly reason: "NOT_FOUND" | "NOT_SWELLO" | "GROUP_NOT_CONFIRMED" | "INVALID_GROUP" | "FUNDING_CHANGED" | "TARGET_CHANGED" | "MUTATION_PENDING") { super(`Swello cancellation refused: ${reason}`); }
+  constructor(readonly reason: "NOT_FOUND" | "NOT_SWELLO" | "GROUP_NOT_CONFIRMED" | "INVALID_GROUP" | "FUNDING_CHANGED" | "TARGET_CHANGED" | "MUTATION_PENDING" | "HAS_FOOTAGE" | "EDITOR_ACTIVE") { super(`Swello cancellation refused: ${reason}`); }
 }
 const refuse = (reason: SwelloCancellationRefusal["reason"]): never => { throw new SwelloCancellationRefusal(reason); };
 const options = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 
 /** Cancellation checks identity, not current scheduling entitlement. Revoked,
  * inactive and unschedulable accounts must still be cancellable. */
-async function scopeInTx(tx: Prisma.TransactionClient, input: Scope) {
+async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend = false) {
   const initial = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { userId: true, campaignId: true } });
   if (!initial || initial.userId !== input.userId || !initial.campaignId) return refuse("NOT_FOUND");
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${input.userId} FOR UPDATE`;
@@ -34,6 +35,13 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope) {
   if (post.publishTransport !== "SWELLO" || post.publishJobId || post.publishHandoff) return refuse("NOT_SWELLO");
   const campaign = await tx.campaign.findUnique({ where: { id: initial.campaignId }, select: { userId: true } });
   if (campaign?.userId !== input.userId) return refuse("NOT_FOUND");
+  if (beforeSend) {
+    if (input.emptyOnly && (post.videoId || await tx.postEditAsset.count({ where: { scheduledPostId: post.id } }))) return refuse("HAS_FOOTAGE");
+    await tx.$queryRaw`SELECT id FROM "EditRequest" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
+    const requests = await tx.editRequest.findMany({ where: { scheduledPostId: post.id }, select: EDIT_HOLD_REQUEST_SELECT });
+    const editing = { ...post, plannedEditRequests: requests };
+    if (isOutAtEditor(editing) || hasOpenPaidEditRequest(editing)) return refuse("EDITOR_ACTIVE");
+  }
   await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
   const all = await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id }, orderBy: { id: "asc" } });
@@ -111,7 +119,7 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
   for (const scheduleId of ids) {
     if (!swelloScheduleDispatchConfig()) { stopped = true; break; }
     const claimed = await prisma.$transaction(async tx => {
-      const scope = await scopeInTx(tx, input);
+      const scope = await scopeInTx(tx, input, true);
       const schedule = scope.group.find(op => op.id === scheduleId)!;
       const existing = scope.all.find(op => op.action === "CANCEL" && op.accountMappingId === schedule.accountMappingId);
       if (existing) {
