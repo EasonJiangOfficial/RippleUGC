@@ -58,6 +58,7 @@ enum OrgType {
 }
 
 model User {
+  plannerConfiguration PlannerConfiguration?
   swelloCreatorMappings SwelloCreatorMapping[] @relation("SwelloCreatorOwner")
   verifiedSwelloMappings SwelloCreatorMapping[] @relation("SwelloMappingVerifier")
   id                       String    @id @default(cuid())
@@ -2171,6 +2172,7 @@ enum PublishHandoff {
 }
 
 model ScheduledPost {
+  plannerValues PlannerRowValues?
   swelloOperations SwelloOperation[]
   id              String     @id @default(cuid())
   userId          String
@@ -2696,6 +2698,23 @@ model ScheduledPost {
   @@index([userId, batchGroupId])
   plannedEditRequests EditRequest[]      @relation("EditRequestPlannedPost")
   editTask           EditTask?
+}
+
+model PlannerConfiguration {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  revision Int @default(0)
+  config Json
+  rows PlannerRowValues[]
+}
+
+model PlannerRowValues {
+  postId String @id
+  post ScheduledPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId String
+  configuration PlannerConfiguration @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  values Json
+  @@index([userId])
 }
 
 model PostTarget {

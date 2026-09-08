@@ -1,11 +1,11 @@
 # V2 DEPLOY RUNBOOK
 
-**Current snapshot — 2026-09-08 07:17 UTC:** V2 has launched. The
-Swello authorization, chosen-time, cancellation and boosted-call booking migrations are applied. One
-Swello metrics-watermark migration is pending. A read-only query through the
+**Current snapshot — 2026-09-08 09:06 UTC:** V2 has launched. The
+Swello authorization, chosen-time, cancellation, metrics and boosted-call booking migrations are applied. One
+planner properties migration is pending. A read-only query through the
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
-records: **163** directories, **162 applied**, **1 pending**, **0 unresolved**.
+records: **164** directories, **163 applied**, **1 pending**, **0 unresolved**.
 The exact pending name and scope are in §1. This is a pre-deploy snapshot;
 read back migration completion and exact application/worker deployments after
 shipping. No migration or account write was performed to produce this snapshot.
@@ -130,7 +130,7 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-08 07:17 UTC this tree carries 163 migration
+   both move. **As of 2026-09-08 09:06 UTC this tree carries 164 migration
    directories and 1 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
@@ -371,7 +371,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (163 dirs / 1 pending at 2026-09-08 07:17 UTC;
+      live query (164 dirs / 1 pending at 2026-09-08 09:06 UTC;
       recheck after deployment), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] **BOTH** warmup-drop folders still carry NO DDL (they are
@@ -429,22 +429,22 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-08 07:17 UTC
+### Current production snapshot — 2026-09-08 09:06 UTC
 
-`prisma/migrations/` has **163** migration directories in this branch. The verified
-main baseline has all 162 of its directories applied successfully.
+`prisma/migrations/` has **164** migration directories in this branch. The verified
+main baseline has all 163 of its directories applied successfully.
 **1 is pending**, in Prisma's filesystem/lexical apply order:
 
 ```
-20260908093000_swello_metrics_watermark
+20260908130000_planner_properties
 ```
 
-This migration adds one nullable PlatformPost.swelloMetricsAsOf timestamp,
-with no backfill. It tracks provider freshness for partial measurements without
-claiming views were measured. It does not enable provider dispatch or change
-credits or media. Status and metrics observers remain default-off.
+This migration adds PlannerConfiguration and PlannerRowValues with ownership
+foreign keys and RLS. It has no backfill and changes no existing post, schedule,
+credits, media or provider dispatch flags. Metadata is available only through
+the scoped server route; direct anon/authenticated table access is revoked.
 
-The read-only comparison at 2026-09-08 07:17 UTC found all 162 baseline names
+The read-only comparison at 2026-09-08 09:06 UTC found all 163 baseline names
 in the successful, non-rolled-back history and zero unresolved failures. The
 earlier historical ledger snapshot contained 364 successful names; that is not the number
 of directories in this checkout. Five older migration file checksums differ
