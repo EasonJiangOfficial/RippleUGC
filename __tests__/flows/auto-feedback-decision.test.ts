@@ -27,6 +27,10 @@ vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
   const matchWhere = (row: any, where: any): boolean =>
     Object.entries(where ?? {}).every(([k, v]: [string, any]) => {
+      if (k === "scheduledPost") {
+        const parent = store.posts.get(row.scheduledPostId);
+        return !!parent && matchWhere(parent, v);
+      }
       if (k === "plannedEditRequests") {
         if (!v.none?.status?.in) throw new Error("Unmodelled edit request predicate");
         return !(row.plannedEditRequests ?? []).some((r: any) => v.none.status.in.includes(r.status));
@@ -142,6 +146,7 @@ function seedHeldPost(id: string, scheduledAt: Date) {
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",
+    publishTransport: null,
     scheduledAt,
     campaignId: "camp-1", videoId: "final-video",
     publishJobId: null,
@@ -414,6 +419,7 @@ describe("handleApprovalDecision — EDGE-15 already-finalized", () => {
       id: "post-pub",
       userId: "c",
       status: "PUBLISHED",
+      publishTransport: null,
       scheduledAt: new Date(),
       campaignId: "camp-1", videoId: "final-video",
     });

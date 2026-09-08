@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * Provider-agnostic messaging dispatcher for Auto Feedback (pre-publish brand
  * approval).
@@ -333,6 +334,9 @@ export async function notifyApprovalRequest(
   return result;
 }
 
+const TRANSPORT_DECISION_REFUSAL = "This post cannot be changed through this approval action.";
+class ApprovalTransportRefusal extends Error {}
+
 export interface DecisionResult {
   success: boolean;
   error?: string;
@@ -500,6 +504,7 @@ export async function handleApprovalDecision(
     select: {
       id: true,
       status: true,
+      publishTransport: true,
       scheduledAt: true,
       // Ultra-managed dispatch detection (see the APPROVED branch): the creator's
       // ROSTER MEMBERSHIP alone decides whether the approval routes through the
@@ -525,6 +530,7 @@ export async function handleApprovalDecision(
   });
 
   if (!post) return { success: false, error: "Post not found" };
+  if (!isLegacyPublishTransport(post)) return { success: false, error: TRANSPORT_DECISION_REFUSAL };
   if (post.status !== "PENDING_APPROVAL") {
     return { success: false, error: `Post is already ${post.status}` };
   }
@@ -750,7 +756,7 @@ export async function handleApprovalDecision(
         // REFUSED rather than releasing (and anchoring) a video the brand never
         // saw. Mirrors lib/review-link/actions.ts's stamp precondition.
         where: {
-          id: postId, status: "PENDING_APPROVAL", videoId: post.videoId,
+          id: postId, status: "PENDING_APPROVAL", publishTransport: null, videoId: post.videoId,
           creativePhase: post.creativePhase,
           editedVideoId: post.editedVideoId,
           editClaimDueAt: post.editClaimDueAt,
@@ -786,6 +792,9 @@ export async function handleApprovalDecision(
     const claim = await (railMatters
       ? prisma.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
+          const currentOwner = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true } });
+          if (!currentOwner) throw new ApprovalClaimLostError();
+          if (!isLegacyPublishTransport(currentOwner)) throw new ApprovalTransportRefusal();
           await recordScheduledPostPublishable(
             {
               ...railIntent,
@@ -819,6 +828,7 @@ export async function handleApprovalDecision(
         // The claim lost its race (or the post was no longer pending). The
         // debit rolled back with it; fall through to the same "already X"
         // answer an unclaimed post has always produced.
+        if (err instanceof ApprovalTransportRefusal) return { count: 0, refusal: TRANSPORT_DECISION_REFUSAL };
         if (err instanceof ApprovalClaimLostError) {
           return { count: 0, refusal: null as null | string };
         }
@@ -839,11 +849,11 @@ export async function handleApprovalDecision(
     if (claim.count === 0) {
       const fresh = await prisma.scheduledPost.findUnique({
         where: { id: postId },
-        select: { status: true },
+        select: { status: true, publishTransport: true },
       });
       return {
         success: false,
-        error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+        error: fresh && !isLegacyPublishTransport(fresh) ? TRANSPORT_DECISION_REFUSAL : `Post is already ${fresh?.status ?? "not pending approval"}`,
       };
     }
 
@@ -892,7 +902,7 @@ export async function handleApprovalDecision(
         // we never clobber a concurrent winner — there is none here since the
         // claim was atomic, but the guard keeps the reset strictly scoped).
         await prisma.scheduledPost.updateMany({
-          where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
+          where: { id: postId, status: "SCHEDULED", publishJobId: jobId, publishTransport: null },
           data: { status: "PENDING_APPROVAL", publishJobId: null },
         });
         console.error(
@@ -907,7 +917,7 @@ export async function handleApprovalDecision(
     }
 
     await prisma.postTarget.updateMany({
-      where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+      where: { scheduledPostId: postId, status: "PENDING_APPROVAL", scheduledPost: { publishTransport: null } },
       data: { status: "SCHEDULED" },
     });
 
@@ -924,7 +934,7 @@ export async function handleApprovalDecision(
       // anything and it worked". `resubmitGateFor` compares the attached video
       // against this column; a NULL anchor made that comparison vacuous and let
       // the identical denied cut go straight back into the reviewer's queue.
-      where: { id: postId, status: "PENDING_APPROVAL", videoId: post.videoId },
+      where: { id: postId, status: "PENDING_APPROVAL", publishTransport: null, videoId: post.videoId },
       data: {
         status: "REJECTED",
         rejectionReason: reason,
@@ -935,16 +945,16 @@ export async function handleApprovalDecision(
     if (claim.count === 0) {
       const fresh = await prisma.scheduledPost.findUnique({
         where: { id: postId },
-        select: { status: true },
+        select: { status: true, publishTransport: true },
       });
       return {
         success: false,
-        error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+        error: fresh && !isLegacyPublishTransport(fresh) ? TRANSPORT_DECISION_REFUSAL : `Post is already ${fresh?.status ?? "not pending approval"}`,
       };
     }
 
     await prisma.postTarget.updateMany({
-      where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+      where: { scheduledPostId: postId, status: "PENDING_APPROVAL", scheduledPost: { publishTransport: null } },
       data: { status: "REJECTED" },
     });
 
@@ -975,6 +985,7 @@ export async function handleApprovalDecision(
   await prisma.approvalRecord.updateMany({
     where: {
       scheduledPostId: postId,
+      scheduledPost: { publishTransport: null },
       status: "PENDING",
       ...(platform ? { platform } : {}),
     },

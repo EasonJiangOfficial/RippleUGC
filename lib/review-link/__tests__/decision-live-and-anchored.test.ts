@@ -72,6 +72,7 @@ function primeReads(
 ) {
   mocks.prisma.scheduledPost.findUnique
     .mockResolvedValueOnce({
+      publishTransport: null,
       status: before,
       rejectionReason: null,
       reviewDecidedVia: over.reviewDecidedVia ?? null,
@@ -152,6 +153,7 @@ describe("D1 — the decision is published to the post's live channel", () => {
     // A double-click / browser retry re-reports the SAME decision. Telling
     // every subscriber it happened again is noise at best.
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "REJECTED",
       rejectionReason: null,
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,

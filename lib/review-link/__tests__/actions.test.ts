@@ -32,6 +32,8 @@ const CREATOR_ID = "creator-1";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Refusal paths do not consume the queued after-read; never leak it to the next case.
+  mocks.prisma.scheduledPost.findUnique.mockReset();
   mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   mocks.handleApprovalDecision.mockResolvedValue({ success: true });
   mocks.createNotification.mockResolvedValue(undefined);
@@ -41,6 +43,7 @@ beforeEach(() => {
 function primeReads(before: string, after: string, reason: string | null = null) {
   mocks.prisma.scheduledPost.findUnique
     .mockResolvedValueOnce({
+      publishTransport: null,
       status: before,
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -88,6 +91,7 @@ describe("approve — reuses the shared core, does not fork it", () => {
     // absent here only because this call omits the optional `token` argument.
     expect(stamp.where).toEqual({
       id: POST_ID,
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       reviewLinkRevokedAt: null,
       reviewLinkExpiresAt: { gt: expect.any(Date) },
@@ -116,6 +120,7 @@ describe("approve — reuses the shared core, does not fork it", () => {
 
   it("rolls the provenance stamp BACK when the decision core refuses", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -154,6 +159,7 @@ describe("approve — reuses the shared core, does not fork it", () => {
 describe("idempotency — double-click, double-submit, browser retry", () => {
   it("treats a repeat approve of a link-approved post as success, not an error", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "SCHEDULED",
       rejectionReason: null,
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -181,6 +187,7 @@ describe("idempotency — double-click, double-submit, browser retry", () => {
     "is idempotent for an approved post already at %s",
     async (status, expectedPublicStatus) => {
       mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
         status,
         rejectionReason: null,
         reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -198,6 +205,7 @@ describe("idempotency — double-click, double-submit, browser retry", () => {
 
   it("treats a repeat feedback submit as success", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "REJECTED",
       rejectionReason: "cut the intro",
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -221,6 +229,7 @@ describe("idempotency — double-click, double-submit, browser retry", () => {
     // Treating it as one would let the link take credit for a decision it did
     // not make; it must fall through to the state guard and be refused.
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "SCHEDULED",
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -243,6 +252,7 @@ describe("state-machine guard — ineligible states fail cleanly", () => {
     ["already published", "PUBLISHED"],
   ])("refuses to approve %s with a clean 409", async (_label, status) => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status,
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -268,6 +278,7 @@ describe("state-machine guard — ineligible states fail cleanly", () => {
 
   it("409s when the row moves between the read and the stamp (race)", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -409,6 +420,7 @@ describe("deny — the creator is notified in-app, not only by email", () => {
   it("does NOT notify anyone on an idempotent REPLAY of a denial", async () => {
     // A retry must not re-alert either party — the decision already happened.
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "REJECTED",
       rejectionReason: null,
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -514,6 +526,7 @@ describe("own-campaign approve — the CREATOR is alerted (R1)", () => {
 
   it("does NOT fire on an idempotent REPLAY of an own-campaign approve", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "SCHEDULED",
       rejectionReason: null,
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -565,6 +578,7 @@ describe("own-campaign approve — the CREATOR is alerted (R1)", () => {
 describe("provenance rollback — must not depend on the status still being PENDING_APPROVAL", () => {
   it("clears the stamp even when a concurrent brand rejection moved the row", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -610,12 +624,14 @@ describe("provenance rollback — must not depend on the status still being PEND
 describe("the authoritative stamp re-checks the link in its WHERE clause", () => {
   it("guards on token identity, revocation and expiry", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
       userId: CREATOR_ID,
     });
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "SCHEDULED",
       rejectionReason: null,
     });
@@ -636,6 +652,7 @@ describe("the authoritative stamp re-checks the link in its WHERE clause", () =>
 
   it("refuses (409) when the stamp matches nothing — e.g. revoked mid-flight", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
