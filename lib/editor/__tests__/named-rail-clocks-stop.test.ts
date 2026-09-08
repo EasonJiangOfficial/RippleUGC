@@ -30,25 +30,28 @@ const scheduledPostWrites: Array<Record<string, unknown>> = [];
 
 vi.mock("@/lib/prisma", () => {
   const tx = {
+    $queryRaw: vi.fn(async () => []),
     editRequest: {
       updateMany: vi.fn(async () => ({ count: 1 })),
       findUnique: vi.fn(async () => ({
         creatorUserId: "u_creator",
         scheduledPostId: "p1",
       })),
-      findFirst: vi.fn(async () => null),
+      findFirst: vi.fn(async () => ({ creatorUserId: "u_creator", scheduledPostId: "p1" })),
     },
     video: {
       createMany: vi.fn(async () => ({ count: 1 })),
       findUnique: vi.fn(async () => ({ id: "v_cut" })),
     },
     scheduledPost: {
+      findUnique: vi.fn(async () => ({ userId: "u_creator", publishTransport: null })),
       updateMany: vi.fn(async (args: { data: Record<string, unknown> }) => {
         scheduledPostWrites.push(args.data);
         return { count: 1 };
       }),
       findFirst: vi.fn(async () => ({
         id: "p1",
+        publishTransport: null,
         creativePhase: "EDITING",
         editorState: "NOT_STARTED",
         editedVideoId: null,
@@ -91,6 +94,7 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 
 import { deliverEditRequest, editDeliveryPrefix } from "@/lib/editor/requests";
+import { prisma } from "@/lib/prisma";
 import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 import { POST as withdraw } from "@/app/api/creator/editing-queue/[id]/withdraw/route";
 
@@ -120,6 +124,21 @@ describe("editing-assignment-12 — a pool delivery stops the named rail's clock
 });
 
 describe("editing-assignment-13 — the creator's pull-back stops them too", () => {
+  it("refuses provider-owned withdrawal before clearing clocks", async () => {
+    vi.mocked(prisma.scheduledPost.findFirst).mockResolvedValueOnce({ id: "p1", publishTransport: "SWELLO" } as never);
+    const res = await withdraw(new NextRequest("http://localhost/api/creator/editing-queue/p1/withdraw", { method: "POST" }), { params: Promise.resolve({ id: "p1" }) });
+    expect(res.status).toBe(409);
+    expect(scheduledPostWrites).toEqual([]);
+  });
+
+  it("losing the transport CAS reports conflict and requires null ownership", async () => {
+    vi.mocked(prisma.scheduledPost.updateMany).mockResolvedValueOnce({ count: 0 });
+    const res = await withdraw(new NextRequest("http://localhost/api/creator/editing-queue/p1/withdraw", { method: "POST" }), { params: Promise.resolve({ id: "p1" }) });
+    expect(res.status).toBe(409);
+    expect(prisma.scheduledPost.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ publishTransport: null }) }));
+    expect(scheduledPostWrites).toEqual([]);
+  });
+
   it("POST /api/creator/editing-queue/[id]/withdraw clears both clocks", async () => {
     const res = await withdraw(
       new NextRequest("http://localhost/api/creator/editing-queue/p1/withdraw", {

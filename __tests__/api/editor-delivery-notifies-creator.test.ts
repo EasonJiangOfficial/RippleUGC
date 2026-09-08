@@ -28,7 +28,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 const lockEditPostRowMock = vi.hoisted(() => vi.fn());
 const closeBreaksMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/editor/locked-post", () => ({
+vi.mock("@/lib/editor/locked-post", async original => ({
+  ...(await original<typeof import("@/lib/editor/locked-post")>()),
   lockEditPostRow: (...a: unknown[]) => lockEditPostRowMock(...a),
   closeAndSummarizeSessionBreaks: (...a: unknown[]) => closeBreaksMock(...a),
 }));
@@ -52,6 +53,7 @@ vi.mock("@/lib/storage", () => ({
 import { PATCH } from "@/app/api/editor/videos/[id]/route";
 
 const IN_PROGRESS_ROW = {
+  publishTransport: null,
   id: "post-1",
   userId: "creator-1",
   creativePhase: "EDITING",

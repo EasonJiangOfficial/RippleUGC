@@ -40,6 +40,7 @@ export type EditLockTx = Prisma.TransactionClient;
 /** The authoritative, lock-held snapshot of a post's edit state. */
 export interface LockedEditPost {
   id: string;
+  publishTransport: string | null;
   editorState: string;
   creativePhase: string;
   editClaimDueAt?: Date | null;
@@ -82,6 +83,7 @@ export async function lockEditPostRow(
     where: { id },
     select: {
       id: true,
+      publishTransport: true,
       editorState: true,
       creativePhase: true,
       editClaimDueAt: true, editDeliveryDueAt: true,
@@ -151,4 +153,19 @@ export async function summarizeAttachSessionBreaks(
     b.endedAt ? b : { startedAt: b.startedAt, endedAt: now },
   );
   return summarizeSessionBreaks(simulated, sessionStartedAt);
+}
+
+/** Linked legacy mutations serialize with publishing authorization on Post first.
+ * Standalone requests have no post and remain on their existing workflow. */
+export const EDIT_TRANSPORT_REFUSAL = "This post is managed by its publishing workflow and cannot be changed here.";
+
+export async function lockLegacyEditorPost(
+  tx: EditLockTx, id: string, creatorUserId: string | null,
+): Promise<boolean> {
+  await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+  const row = await tx.scheduledPost.findUnique({
+    where: { id }, select: { userId: true, publishTransport: true },
+  });
+  return !!row && row.publishTransport === null &&
+    creatorUserId !== null && row.userId === creatorUserId;
 }

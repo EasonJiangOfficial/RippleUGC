@@ -35,6 +35,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 import { withdrawRefusal } from "@/lib/editing/withdraw-refusal";
+import { EDIT_TRANSPORT_REFUSAL } from "@/lib/editor/locked-post";
 import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 
 type Params = { params: Promise<{ id: string }> };
@@ -61,12 +62,13 @@ export const POST = routeHandler<Params>(
     // raised the hand-off may take it back.
     const post = await prisma.scheduledPost.findFirst({
       where: { id, userId },
-      select: { id: true, creativePhase: true, editorState: true, editedVideoId: true, editClaimDueAt: true, editDeliveryDueAt: true, plannedEditRequests: { select: { status: true } } },
+      select: { id: true, publishTransport: true, creativePhase: true, editorState: true, editedVideoId: true, editClaimDueAt: true, editDeliveryDueAt: true, plannedEditRequests: { select: { status: true } } },
     });
     if (!post) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     }
 
+    if (post.publishTransport !== null) return NextResponse.json({ error: EDIT_TRANSPORT_REFUSAL }, { status: 409 });
     const refusal = withdrawRefusal(post);
     if (refusal) return NextResponse.json({ error: refusal }, { status: 409 });
 
@@ -74,6 +76,7 @@ export const POST = routeHandler<Params>(
       where: {
         id,
         userId,
+        publishTransport: null,
         ...OUT_AT_EDITOR_WHERE,
         creativePhase: post.creativePhase,
         editorState: "NOT_STARTED",

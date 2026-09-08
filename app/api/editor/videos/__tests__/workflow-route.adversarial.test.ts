@@ -74,6 +74,7 @@ function post(over: Record<string, unknown> = {}) {
   return {
     id: "post-1",
     userId: "creator-a", // assigned
+    publishTransport: null,
     creativePhase: "EDITING",
     editorState: "NOT_STARTED",
     editStartedAt: null,
