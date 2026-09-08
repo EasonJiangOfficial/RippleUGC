@@ -43,6 +43,18 @@ const WORKER_INDEX_PATH = path.resolve(
 const src = readFileSync(WORKER_INDEX_PATH, "utf8");
 const lines = src.split("\n");
 
+it("registers delayed failed-account retries only on the scrape replica", () => {
+  // Match the complete gate, including its close brace: neither startup nor
+  // shutdown registration may drift outside the scrape-only block.
+  const gatedRetry = /if\s*\(roles\.has\("scrape"\)\)\s*\{\s*const\s+(\w+)\s*=\s*startAccountRefreshRetryWorker\(\);\s*installRetryShutdown\(\{\s*close:\s*\(\)\s*=>\s*\1\.shutdown\(\)\s*\}\);\s*\}/;
+  expect(gatedRetry.test(src)).toBe(true);
+  // A second ungated registration must fail even if the valid block remains.
+  const outsideGate = src.replace(gatedRetry, "");
+  expect(/\bstartAccountRefreshRetryWorker\s*\(/.test(outsideGate)).toBe(false);
+  expect(/\binstallRetryShutdown\s*\(/.test(outsideGate)).toBe(false);
+  expect(ROLE_QUEUES.scrape).toContain("failed-account-refresh");
+});
+
 // Derived from roles.ts (the actual source of truth), NOT re-hardcoded here —
 // this file's job is to check index.ts against roles.ts, not to maintain a
 // third independent list of role names.

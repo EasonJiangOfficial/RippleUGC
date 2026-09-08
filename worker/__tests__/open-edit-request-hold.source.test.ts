@@ -43,6 +43,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
+import ts from "typescript";
 
 /**
  * ⚠️ COMMENTS ARE STRIPPED BEFORE ANY MATCH, INCLUDING THIS FILE'S OWN
@@ -198,13 +199,20 @@ const ROUTE = stripComments(
 );
 
 describe("PATCH /api/posts/[id] answers reason 3 from the row it already read", () => {
-  /** `canEnqueue`'s own text, from its `const` to the block that consumes it. */
+  /** Inspect only the predicate, independent of later transport selection. */
   function canEnqueueSource(): string {
-    const from = ROUTE.indexOf("const canEnqueue =");
-    const to = ROUTE.indexOf("if (canEnqueue && effectiveScheduledAt)");
-    expect(from, "route must still declare canEnqueue").toBeGreaterThan(-1);
-    expect(to).toBeGreaterThan(from);
-    return ROUTE.slice(from, to);
+    const source = ts.createSourceFile("route.ts", ROUTE, ts.ScriptTarget.Latest, true);
+    const predicates: string[] = [];
+    function visit(node: ts.Node): void {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) &&
+          node.name.text === "canEnqueue" && node.initializer) {
+        predicates.push(node.initializer.getText(source));
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+    expect(predicates, "route must declare exactly one canEnqueue predicate").toHaveLength(1);
+    return predicates[0];
   }
 
   it("the handler's own read carries the linked requests", () => {

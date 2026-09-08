@@ -3397,6 +3397,12 @@ export default function CampaignDetailPage() {
                   onChange={setSort}
                   items={SORT_TABS}
                 />
+                <Link
+                  href={`/posts/create?campaignId=${encodeURIComponent(campaign.id)}`}
+                  className="inline-flex min-h-11 sm:min-h-8 items-center self-center sm:ml-auto whitespace-nowrap rounded-md text-sm text-[var(--link)] hover:text-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] transition-colors"
+                >
+                  Schedule a post →
+                </Link>
               </div>
 
               {/* ONE outer border with hairline dividers between rows — the
@@ -3409,7 +3415,6 @@ export default function CampaignDetailPage() {
                   <div className="py-10 text-center text-themed-dim">
                     <VideoIcon className="w-5 h-5 mx-auto mb-2.5 text-themed-dim" />
                     <p className="text-sm">No scheduled posts found.</p>
-                    <Link href="/posts/create" className="inline-block mt-3 text-[var(--link)] hover:text-[var(--color-primary)] text-sm transition-colors">Schedule a post →</Link>
                   </div>
                 ) : (
                   pagedPosts.map((post, i) => (

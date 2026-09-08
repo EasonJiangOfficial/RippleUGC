@@ -6,6 +6,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
+import { submitReadySwelloPost } from "@/lib/swello/ready-post";
+import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
 import {
   earliestScheduleMs,
   leadTimeRefusal,
@@ -1751,6 +1754,12 @@ async function patchHandler(
   // Stored ownership, never the rollout flag, decides whether legacy mutation
   // code may run. Harmless board edits have no release/enqueue fallthrough.
   if (post.publishTransport !== null) {
+    if (post.publishTransport === SWELLO_PENDING_TRANSPORT && nextStatus === "CANCELLED" && Object.keys(parsed.data).length === 1) {
+      const cancelled = await cancelPendingSwelloPost({ userId: userId!, scheduledPostId: id });
+      if (cancelled.status !== "CANCELLED") return postTransportConflictResponse();
+      publishPostEvent(id, { status: "CANCELLED" });
+      return NextResponse.json({ success: true, cancelled: true, ...cancelled });
+    }
     if (!isPlannerOnlyPostMutation(parsed.data)) return postTransportConflictResponse();
     const changed = await prisma.scheduledPost.updateMany({
       where: { id, userId: userId! },
@@ -3740,6 +3749,20 @@ async function patchHandler(
   // `effectiveScheduledAt` is the time actually written + used for the publish-job
   // re-enqueue: the SNAPPED grid slot for a managed row, else the raw client time.
   let updated: ScheduledPost;
+  let scheduleWarning: string | undefined;
+  const submitSelectedSwello = async () => {
+    // This marker already excludes every legacy publisher. Neither a refusal
+    // nor an uncertain persistence result grants permission to fall back.
+    try {
+      const result = await submitReadySwelloPost({ userId: updated.userId, scheduledPostId: id });
+      scheduleWarning = result.status === "RECEIPT_PENDING"
+        ? "Swello received the schedule; publishing is pending confirmation."
+        : "Your change was saved, but Swello scheduling is not confirmed. This post will not be sent through another publisher.";
+    } catch {
+      scheduleWarning = "Your change was saved, but Swello scheduling is not confirmed. This post will not be sent through another publisher.";
+    }
+    updated = await prisma.scheduledPost.findUnique({ where: { id } }) ?? updated;
+  };
   // ⛳ WHAT ACTUALLY MOVED, FOR THE UI. Owner: *"make it obvious in the UI,
   // refund or charge more"*. Silent money movement is the thing he is objecting
   // to, so the response carries the real figures rather than leaving the client
@@ -4728,13 +4751,21 @@ async function patchHandler(
     // row since, so 409 BEFORE any BullMQ side effect and never re-time/re-job a
     // post that already went live. Never promote a live/in-flight target.
     const release = await prisma.$transaction(async (tx) => {
+      if (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true") {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
+        if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;
+      }
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true, publishTransport: true },
+        select: { status: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
       if (locked.publishTransport !== null) throw new PostTransportOwnedError();
+      if (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" &&
+          (locked.userId !== updated.userId || locked.campaignId !== updated.campaignId)) {
+        return { ok: false as const, reason: "stale" as const };
+      }
       if (
         locked.status !== post.status ||
         locked.publishJobId !== post.publishJobId
@@ -4759,6 +4790,18 @@ async function patchHandler(
         where: { scheduledPostId: id, status: "PENDING_APPROVAL", scheduledPost: { publishTransport: null } },
         data: { status: "SCHEDULED" },
       });
+
+      if (releaseEligible && process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true") {
+        // Readiness and selected ownership commit together before any legacy
+        // charge/job/handoff. Existing legacy claims are not migrated.
+        const ready = await tx.scheduledPost.update({
+          where: { id, publishTransport: null },
+          data: { status: "SCHEDULED", ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}) },
+        });
+        if (await selectSwelloTransportInTx(tx, { scheduledPostId: id, userId: updated.userId })) {
+          return { ok: true as const, row: { ...ready, publishTransport: SWELLO_PENDING_TRANSPORT }, toSheet: false, toSwello: true };
+        }
+      }
 
       // ⛳ THE ONE RESOLUTION, UNDER THE LOCK. Everything the money depends on —
       // the rail, the plan, the campaign's boost state, the platform count — is
@@ -4832,7 +4875,7 @@ async function patchHandler(
             : { publishJobId: null }),
         },
       });
-      return { ok: true as const, row, toSheet };
+      return { ok: true as const, row, toSheet, toSwello: false };
     }).catch((err: unknown) => {
       // Owner spec Q6: block, and hand the UI every number the buy-top-ups
       // upsell needs. The transaction has rolled back, so the post is still
@@ -4880,7 +4923,9 @@ async function patchHandler(
     // Set only when the rollback below actually WON its compare-and-set, so the
     // response body and the SSE event never announce a release that was undone.
     let releaseRolledBack = false;
-    if (releaseEligible && release.toSheet) {
+    if (release.toSwello) {
+      await submitSelectedSwello();
+    } else if (releaseEligible && release.toSheet) {
       // ⛳ THE SHEET ARM OF THE RELEASE. The row committed already marked and
       // jobless, so it is unpublishable from this instant; all that remains is
       // to show it to staff.
@@ -5185,7 +5230,24 @@ async function patchHandler(
     // request the snapshot is still true at this line.
     !hasOpenPaidEditRequest(post) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
-  if (canEnqueue && effectiveScheduledAt) {
+  const rescheduleToSwello = canEnqueue && effectiveScheduledAt &&
+      process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" &&
+      !updated.publishJobId && !updated.publishHandoff && await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
+        if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${id} FOR UPDATE`;
+        const fresh = await tx.scheduledPost.findUnique({ where: { id } });
+        if (!fresh || fresh.publishTransport !== null || fresh.userId !== updated.userId ||
+            fresh.campaignId !== updated.campaignId || fresh.status !== updated.status ||
+            fresh.publishJobId !== updated.publishJobId || fresh.publishHandoff !== updated.publishHandoff ||
+            fresh.scheduledAt.getTime() !== updated.scheduledAt.getTime()) throw new PostTransportOwnedError();
+        return selectSwelloTransportInTx(tx, { scheduledPostId: id, userId: updated.userId });
+      });
+  if (rescheduleToSwello) {
+    updated = { ...updated, publishTransport: SWELLO_PENDING_TRANSPORT };
+    await submitSelectedSwello();
+  }
+  if (canEnqueue && effectiveScheduledAt && !rescheduleToSwello) {
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.
     const newJobId = `post-${id}-${Date.now()}`;
     // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 2 of 4, CLOSED, AND IT WAS
@@ -5881,6 +5943,7 @@ async function patchHandler(
     return NextResponse.json({
       ...updated,
       ...REVIEW_LINK_RAW_COLUMNS,
+      ...(scheduleWarning ? { scheduleWarning } : {}),
       ...(handoffSheetStale ? { handoffSheetStale } : {}),
       ...(creditsAdjustment ? { creditsAdjustment } : {}),
       ...(boostedFreezeActive ? { boostedFreezeActive: true } : {}),
@@ -5905,6 +5968,7 @@ async function patchHandler(
   return NextResponse.json({
     ...updated,
     ...REVIEW_LINK_RAW_COLUMNS,
+    ...(scheduleWarning ? { scheduleWarning } : {}),
     ...(handoffSheetStale ? { handoffSheetStale } : {}),
     ...(creditsAdjustment ? { creditsAdjustment } : {}),
     ...(boostedFreezeActive ? { boostedFreezeActive: true } : {}),
@@ -5989,6 +6053,22 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (post.publishTransport === SWELLO_PENDING_TRANSPORT) {
+    if (_req.nextUrl.searchParams.get("emptyOnly") === "1" && (post.videoId || post._count.editAssets > 0)) {
+      return NextResponse.json({ error: "This row has footage now, so it was left alone." }, { status: 403 });
+    }
+    // Keep the durable owner and stored footage. Only the local empty-journal
+    // helper may cancel; any remote attempt needs its own confirmed protocol.
+    const cancelled = await cancelPendingSwelloPost({ userId: userId!, scheduledPostId: id,
+      ...(_req.nextUrl.searchParams.get("emptyOnly") === "1" ? { emptyOnly: true } : {}),
+    });
+    if (cancelled.status === "BLOCKED" && cancelled.reason === "HAS_FOOTAGE") {
+      return NextResponse.json({ error: "This row has footage now, so it was left alone." }, { status: 403 });
+    }
+    if (cancelled.status !== "CANCELLED") return postTransportConflictResponse();
+    publishPostEvent(id, { status: "CANCELLED" });
+    return NextResponse.json({ success: true, cancelled: true, ...cancelled });
+  }
   if (post.publishTransport !== null) return postTransportConflictResponse();
 
   // The research agent's confirm card only offers EMPTY rows. Confirm can

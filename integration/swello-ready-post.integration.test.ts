@@ -49,6 +49,8 @@ beforeEach(async () => {
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { handleApprovalDecision } from "@/lib/messaging";
+import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
+import * as refunds from "@/lib/credits/refund";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { debitCreditsInTx } from "@/lib/credits/debit";
@@ -73,6 +75,43 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
   const enqueue = async () => enqueueScheduledPublish({
     postId, scheduledAt: (await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).scheduledAt,
     intent: { origin: "CREATOR_API", userId: uid, campaignId: cid, hasVideo: true, hasTargets: true, willPublish: true, premiumRail: true, plan: "PRO" },
+  });
+  it("cancels selected unattempted work and refunds exactly once", async () => {
+    await db.$transaction(tx => debitCreditsInTx(tx, { userId: uid, plan: "PRO", action: "PREMIUM_POST", unitCount: 2, refType: "SCHEDULED_POST", refId: postId, idempotencyKey: scheduledPostChargeKey(postId) }));
+    await select();
+    const cancel = () => cancelPendingSwelloPost({ userId: uid, scheduledPostId: postId });
+    expect(await cancel()).toEqual({ status: "CANCELLED", duplicate: false, refundedCredits: 1 });
+    expect(await cancel()).toEqual({ status: "CANCELLED", duplicate: true, refundedCredits: 0 });
+    expect(await balance()).toBe(10);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND" } })).toBe(1);
+    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ status: "CANCELLED", publishTransport: SWELLO_PENDING_TRANSPORT });
+  });
+  it("refund failure rolls cancellation and private transport clearing back", async () => {
+    await select();
+    vi.spyOn(refunds, "refundCreditsInTx").mockImplementation(async () => {
+      expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ status: "SCHEDULED", publishTransport: SWELLO_PENDING_TRANSPORT });
+      throw new Error("synthetic refund failure");
+    });
+    await expect(cancelPendingSwelloPost({ userId: uid, scheduledPostId: postId })).rejects.toThrow("synthetic refund failure");
+    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ status: "SCHEDULED", publishTransport: SWELLO_PENDING_TRANSPORT });
+  });
+  it("authorizer racing cancellation cannot produce cancelled funded operations", async () => {
+    await select();
+    const outcomes = await Promise.allSettled([
+      authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" }),
+      cancelPendingSwelloPost({ userId: uid, scheduledPostId: postId }),
+    ]);
+    expect(outcomes).toHaveLength(2);
+    const post = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+    const count = await db.swelloOperation.count({ where: { scheduledPostId: postId } });
+    if (post.status === "CANCELLED") { expect(count).toBe(0); expect(await balance()).toBe(10); }
+    else { expect(post.publishTransport).toBe("SWELLO"); expect(count).toBe(2); expect(await balance()).toBe(9); }
+  });
+  it("refuses wrong tenant and a live editor job", async () => {
+    await select();
+    expect(await cancelPendingSwelloPost({ userId: admin, scheduledPostId: postId })).toMatchObject({ status: "BLOCKED", reason: "NOT_FOUND" });
+    await db.scheduledPost.update({ where: { id: postId }, data: { editClaimDueAt: new Date() } });
+    expect(await cancelPendingSwelloPost({ userId: uid, scheduledPostId: postId })).toMatchObject({ status: "BLOCKED", reason: "EDITOR_ACTIVE" });
   });
   it("concurrent approvals commit one funded selected group, not legacy transport", async () => {
     await db.scheduledPost.update({ where: { id: postId }, data: { status: "PENDING_APPROVAL" } });
