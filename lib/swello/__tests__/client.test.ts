@@ -167,6 +167,13 @@ describe("Swello reads", () => {
       });
     }
   });
+  it.each(["assigned", "in progress"])("accepts documented scheduled-group state %s without treating it as posted", async status => {
+    const { client } = setup(json(page({ posts: [{ ...post, status }] })));
+    const result = await client.posts({ status: "all" });
+    expect(result.data.posts[0].status).toBe(status);
+    expect(result.data.posts[0].url).toBeNull();
+    expect(result.data.posts[0].posted_at).toBeNull();
+  });
   it("returns capabilities as unknown without guessing fields", async () => {
     const { client } = setup(json({ new_contract: ["opaque"] }));
     expect(await client.capabilities()).toEqual({ new_contract: ["opaque"] });

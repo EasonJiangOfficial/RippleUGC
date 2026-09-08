@@ -3,7 +3,9 @@ import { z } from "zod";
 const id = z.number().int().positive();
 const iso = z.string().datetime({ offset: true });
 const platform = z.enum(["instagram", "tiktok", "youtube", "facebook"]);
-const state = z.enum(["scheduled", "queued", "posted", "failed", "cancelled"]);
+// Scheduling handoff v1 (September 7): human-run accounts are assigned, then
+// "in progress" while publishing. Both still belong to the scheduled group.
+const state = z.enum(["scheduled", "queued", "assigned", "in progress", "posted", "failed", "cancelled"]);
 const metric = z.number().finite().nonnegative().nullable();
 const record = z.object({}).passthrough();
 
