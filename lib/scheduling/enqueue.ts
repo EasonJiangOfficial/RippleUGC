@@ -62,6 +62,8 @@ import {
   refundUnplaceableScheduledPost,
 } from "./hooks";
 import type { ScheduleIntent } from "./types";
+import { submitReadySwelloPost, type SwelloReadyPostResult } from "@/lib/swello/ready-post";
+import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 
 /** What was actually enqueued. Returned so callers/tests can assert on it. */
 export interface EnqueuedPublishJob {
@@ -80,7 +82,8 @@ export interface EnqueuedPublishJob {
   /** BullMQ delay actually used — clamped to 0 for an already-past time. `null` when handed off. */
   delayMs: number | null;
   /** Which rail took the post. `EXTERNAL_SHEET` means no publish job exists. */
-  destination: "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
+  destination: "PUBLISH_QUEUE" | "EXTERNAL_SHEET" | "SWELLO";
+  swello?: SwelloReadyPostResult;
 }
 
 /**
@@ -187,6 +190,23 @@ export async function enqueueScheduledPublish(
 ): Promise<EnqueuedPublishJob> {
   const { postId, scheduledAt, intent, afterEnqueue } = args;
   const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true } });
+  const alreadySwello = owner?.publishTransport === "SWELLO" || owner?.publishTransport === SWELLO_PENDING_TRANSPORT;
+  const selectedSwello = alreadySwello || (owner && isLegacyPublishTransport(owner) &&
+    process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" &&
+    await prisma.$transaction(tx => selectSwelloTransportInTx(tx, { scheduledPostId: postId, userId: intent.userId })));
+  if (selectedSwello) {
+    // Outside all legacy charge/compensation blocks. A disabled, blocked, or
+    // uncertain Swello result NEVER falls through to a second publishing rail.
+    let swello: SwelloReadyPostResult;
+    try {
+      swello = await submitReadySwelloPost({ scheduledPostId: postId, userId: intent.userId });
+    } catch {
+      // The selected marker already excludes legacy recovery. Preserve that
+      // ownership and surface uncertainty instead of a generic success body.
+      swello = { status: "BLOCKED", reason: "PERSISTENCE_UNCONFIRMED" };
+    }
+    return { postId, scheduledAt, jobId: null, delayMs: null, destination: "SWELLO", swello };
+  }
   if (owner === null) {
     // Creation may already have paid before this post was deleted. Preserve
     // legacy missing-post compensation without creating a new debit.
