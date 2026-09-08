@@ -14,6 +14,7 @@ import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { runSwelloIntentRecovery } from "./swello-intent-recovery";
 import { startAccountRefreshRetryWorker } from "./account-refresh-retry";
+import { installRetryShutdown } from "./retry-shutdown";
 import { prisma } from "@/lib/prisma";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
@@ -342,7 +343,7 @@ const roles: Set<WorkerRole> = (() => {
 })();
 
 // Only the scrape replica consumes delayed retries. Successes never enter it.
-if (roles.has("scrape")) startAccountRefreshRetryWorker();
+if (roles.has("scrape")) installRetryShutdown(startAccountRefreshRetryWorker());
 
 const rolesFromEnv =
   process.env.WORKER_ROLES !== undefined &&
