@@ -23,8 +23,9 @@
  * still deletable inside the window.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
+import { defaultPlannerConfig } from "@/lib/planner/properties";
 import {
   BOOSTED_CHANGE_FREEZE_MS,
   BOOSTED_MIN_LEAD_MS,
@@ -123,6 +124,9 @@ beforeEach(() => {
   window.localStorage.clear();
   fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.includes("/api/planner/properties")) {
+      return { ok: true, json: async () => ({ config: defaultPlannerConfig(), values: {}, revision: 0 }) } as Response;
+    }
     if (url.includes("/api/campaigns")) {
       return { ok: true, json: async () => CAMPAIGNS } as Response;
     }
@@ -137,14 +141,33 @@ beforeEach(() => {
 async function deleteButtonFor(label: string): Promise<HTMLButtonElement | null> {
   render(<PostPlannerTable onRowClick={vi.fn()} />);
   await waitFor(() => {
+    expect(screen.getByRole("region", { name: "Planner properties workspace" })).toBeTruthy();
     expect(screen.getAllByTestId("planner-row").length).toBeGreaterThan(0);
   });
-  const row = screen.getByText(label).closest('[data-testid="planner-row"]');
+  const row = screen.getAllByTestId("planner-row").find(row => row.textContent?.includes(label));
   expect(row).not.toBeNull();
   return row!.querySelector<HTMLButtonElement>('button[aria-label="Delete this post"]');
 }
 
 describe("planner row delete — the boosted change freeze", () => {
+  it.each(["list", "board"] as const)("keeps inline schedule and the delete endpoint reachable in %s", async (view) => {
+    const open = vi.fn();
+    render(<PostPlannerTable view={view} onRowClick={open} />);
+    await screen.findByRole("region", { name: "Planner properties workspace" });
+    await waitFor(() => expect(screen.getAllByTestId("planner-row").some(row => row.textContent?.includes("Normal inside the window"))).toBe(true));
+    const identity = screen.getAllByTestId("planner-row").find(row => row.textContent?.includes("Normal inside the window"))!;
+    fireEvent.click(identity);
+    expect(open).toHaveBeenCalledOnce();
+    open.mockClear();
+    const card = identity.closest(view === "board" ? "article" : "tr")!;
+    const date = within(card as HTMLElement).getByRole("button", { name: /Change date and time/ });
+    fireEvent.click(date);
+    expect(date.getAttribute("aria-expanded")).toBe("true");
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(within(identity).getByRole("button", { name: "Delete this post" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/posts/p-normal", expect.objectContaining({ method: "DELETE" })));
+    expect(open).not.toHaveBeenCalled();
+  });
   it("disables the X on a boosted row INSIDE 3 hours, and says why", async () => {
     const btn = await deleteButtonFor("Boosted inside the window");
     expect(btn).not.toBeNull();
@@ -175,9 +198,10 @@ describe("the BOOSTED badge and the delete lock tell the same story", () => {
   async function rowFor(label: string) {
     render(<PostPlannerTable onRowClick={vi.fn()} />);
     await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Planner properties workspace" })).toBeTruthy();
       expect(screen.getAllByTestId("planner-row").length).toBeGreaterThan(0);
     });
-    const row = screen.getByText(label).closest('[data-testid="planner-row"]');
+    const row = screen.getAllByTestId("planner-row").find(row => row.textContent?.includes(label));
     expect(row).not.toBeNull();
     return {
       mark: row!.querySelector('[data-testid="boosted-mark"]'),

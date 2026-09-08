@@ -18,6 +18,8 @@
  */
 import { useState } from "react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
+import { defaultPlannerConfig } from "@/lib/planner/properties";
+import type { PlannerView } from "@/lib/planner/view-control";
 import {
   LOCK_CAMPAIGNS,
   lockHarnessPosts,
@@ -40,6 +42,7 @@ function installStubFetch() {
       } as unknown as Response;
     };
     if (url.includes("/api/campaigns")) return json(LOCK_CAMPAIGNS);
+    if (url.includes("/api/planner/properties")) return json({ config: defaultPlannerConfig(), values: {}, revision: 0 });
     if (url.includes("/api/posts")) return json(posts);
     // A stray mutation resolves empty rather than rejecting, so a mis-click can
     // never blow up the screenshot.
@@ -48,10 +51,11 @@ function installStubFetch() {
 }
 
 export function PlannerBoostedDeleteLock() {
+  const [view, setView] = useState<PlannerView>("list");
   useState(() => {
     if (typeof window !== "undefined") installStubFetch();
     return null;
   });
 
-  return <PostPlannerTable onRowClick={() => {}} />;
+  return <PostPlannerTable view={view} onViewChange={setView} onRowClick={() => {}} />;
 }

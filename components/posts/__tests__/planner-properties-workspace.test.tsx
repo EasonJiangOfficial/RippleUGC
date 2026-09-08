@@ -12,6 +12,15 @@ function setup(config = defaultPlannerConfig(), editing = false) {
   return { state, onViewChange, onRowClick };
 }
 describe("planner properties workspace", () => {
+  it.each(["list", "board"] as const)("keeps workflow identity, actions and inline date in %s", (view) => {
+    const state = { config: defaultPlannerConfig(), values: {}, ready: true, saving: false, error: null, snapshotRevision: 0, reload: vi.fn(), saveConfig: vi.fn(), saveValue: vi.fn() };
+    const remove = vi.fn(), reschedule = vi.fn(), open = vi.fn();
+    render(<PlannerPropertiesWorkspace state={state} rows={rows} view={view} onViewChange={vi.fn()} onRowClick={open} onAdd={vi.fn()} onStatusChange={vi.fn()} renderWorkflowCell={(_row, cell) => cell === "identity" ? <div>Brand identity<button onClick={remove}>Delete this post</button></div> : cell === "date" ? <button onClick={reschedule}>Change date and time</button> : <span>Awaiting footage</span>} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete this post" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change date and time" }));
+    expect(remove).toHaveBeenCalledOnce(); expect(reschedule).toHaveBeenCalledOnce(); expect(open).not.toHaveBeenCalled();
+    expect(screen.getByText("Brand identity")).toBeTruthy(); expect(screen.getByText("Awaiting footage")).toBeTruthy();
+  });
   it("shows default fields without editor status when no row is being edited", () => {
     setup(); expect(screen.getByRole("columnheader", { name: "Status" })).toBeTruthy(); expect(screen.getByRole("columnheader", { name: "Date" })).toBeTruthy(); expect(screen.getByRole("columnheader", { name: "Caption" })).toBeTruthy(); expect(screen.queryByRole("columnheader", { name: "Editor status" })).toBeNull();
   });

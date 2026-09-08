@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -42,6 +42,7 @@ export function PlannerPropertiesWorkspace({
   onRowClick,
   onAdd,
   onStatusChange,
+  renderWorkflowCell,
 }: {
   rows: WorkspaceRow[];
   state: ReturnType<typeof usePlannerProperties>;
@@ -50,6 +51,8 @@ export function PlannerPropertiesWorkspace({
   onRowClick: (id: string) => void;
   onAdd: () => void;
   onStatusChange: (id: string, phase: CreativePhase) => void;
+  /** Existing planner controls retain their workflow guards and handlers. */
+  renderWorkflowCell?: (row: WorkspaceRow, cell: "identity" | "date" | "workflow") => ReactNode;
 }) {
   const [editor, setEditor] = useState<"properties" | "organize" | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -189,7 +192,7 @@ export function PlannerPropertiesWorkspace({
         />
       ) : null;
     if (id === "date")
-      return (
+      return renderWorkflowCell ? renderWorkflowCell(row, "date") : (
         <button
           type="button"
           className="text-left text-xs text-themed-muted underline decoration-dotted"
@@ -249,7 +252,12 @@ export function PlannerPropertiesWorkspace({
         </Button>
       </div>
     );
-  const title = (row: WorkspaceRow) => (
+  const title = (row: WorkspaceRow) => renderWorkflowCell ? (
+    <div className="min-w-0 space-y-1">
+      {renderWorkflowCell(row, "identity")}
+      {renderWorkflowCell(row, "workflow")}
+    </div>
+  ) : (
     <button
       type="button"
       className="flex min-w-0 items-center gap-2 text-left text-sm font-medium"
