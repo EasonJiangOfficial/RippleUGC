@@ -179,7 +179,7 @@ export default function AdminBoostedAccountsTab() {
   const [partnerHandles, setPartnerHandles] = useState<Record<string, string>>({});
   /** Per-platform outcome of the last submit. One entry per row, never blended. */
   const [partnerRowMsg, setPartnerRowMsg] = useState<
-    Record<string, { text: string; ok: boolean }>
+    Record<string, { text: string; ok: boolean; warning?: boolean }>
   >({});
   const [attachNote, setAttachNote] = useState("");
   const [attaching, setAttaching] = useState(false);
@@ -220,7 +220,7 @@ export default function AdminBoostedAccountsTab() {
     async (
       campaignId: string,
       payload: Record<string, unknown>,
-    ): Promise<{ ok: boolean; text: string }> => {
+    ): Promise<{ ok: boolean; text: string; warning?: boolean }> => {
       try {
         const res = await fetch(`/api/admin/campaigns/${campaignId}/connected-accounts`, {
           method: "POST",
@@ -228,14 +228,15 @@ export default function AdminBoostedAccountsTab() {
           body: JSON.stringify(payload),
         });
         const body = (await res.json().catch(() => null)) as
-          | { error?: string; account?: { username: string; platform: string } }
+          | { error?: string; account?: { username: string; platform: string }; readability?: { status?: string; message?: string } }
           | null;
         if (!res.ok) return { ok: false, text: body?.error ?? "Attach failed" };
         return {
           ok: true,
-          text: body?.account
+          warning: body?.readability?.status === "unknown",
+          text: (body?.account
             ? `Attached @${body.account.username} (${body.account.platform.toLowerCase()}).`
-            : "Attached.",
+            : "Attached.") + (body?.readability?.message ? ` ${body.readability.message}` : ""),
         };
       } catch (err) {
         return { ok: false, text: err instanceof Error ? err.message : "Attach failed" };
@@ -285,7 +286,7 @@ export default function AdminBoostedAccountsTab() {
     setAttachMsg(null);
     setPartnerRowMsg({});
     const note = attachNote.trim() === "" ? undefined : attachNote.trim();
-    const rowMsgs: Record<string, { text: string; ok: boolean }> = {};
+    const rowMsgs: Record<string, { text: string; ok: boolean; warning?: boolean }> = {};
     const added: string[] = [];
     const refused: string[] = [];
     for (const row of filledPartnerRows) {
@@ -295,7 +296,7 @@ export default function AdminBoostedAccountsTab() {
         ...(row.platform === "FACEBOOK" ? { facebookResourceKind } : {}),
         note,
       });
-      rowMsgs[row.platform] = { text: result.text, ok: result.ok };
+      rowMsgs[row.platform] = result;
       (result.ok ? added : refused).push(PARTNER_PLATFORM_LABEL[row.platform]);
       if (result.ok) {
         setPartnerHandles((prev) => ({ ...prev, [row.platform]: "" }));
@@ -673,7 +674,9 @@ export default function AdminBoostedAccountsTab() {
                               data-testid={`partner-row-msg-${row.platform}`}
                               className={`basis-full ps-[6.5rem] text-xs ${
                                 msg
-                                  ? msg.ok
+                                  ? msg.warning
+                                    ? "text-[var(--color-warning)]"
+                                    : msg.ok
                                     ? "text-[var(--color-success)]"
                                     : "text-[var(--color-danger)]"
                                   : row.echo

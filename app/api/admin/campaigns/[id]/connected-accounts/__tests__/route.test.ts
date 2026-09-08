@@ -18,6 +18,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const requireAdminMock = vi.hoisted(() => vi.fn());
+const probeMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/connected-account/boosted-readability", () => ({ probeBoostedReadability: probeMock }));
 vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...a: unknown[]) => requireAdminMock(...a),
 }));
@@ -74,6 +76,7 @@ const del = (body: unknown) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  probeMock.mockResolvedValue({ status: "unknown", message: "Public posts could not be verified." });
   requireAdminMock.mockResolvedValue({ userId: "admin_1", error: null });
   driver.resolveMode.mockResolvedValue({
     mode: "ADMIN_CONTROLLED",
@@ -99,6 +102,20 @@ beforeEach(() => {
     userId: "creator_1",
   });
   prismaMock.accountFindMany.mockResolvedValue([]);
+});
+
+it("returns an advisory without undoing a saved partner attachment", async () => {
+  const response = await POST(post({ platform: "INSTAGRAM", handle: "jamie" }), params("c1"));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ ok: true, readability: { status: "unknown" } });
+  expect(probeMock).toHaveBeenCalledWith("INSTAGRAM", "jamie", undefined);
+});
+
+it("never probes refused attachments or ordinary OAuth bindings", async () => {
+  driver.attachPartner.mockResolvedValueOnce({ ok: false, reason: "NOT_BOOSTED" });
+  expect((await POST(post({ platform: "INSTAGRAM", handle: "jamie" }), params("c1"))).status).toBe(409);
+  expect((await POST(post({ accountId: "a1" }), params("c1"))).status).toBe(200);
+  expect(probeMock).not.toHaveBeenCalled();
 });
 
 describe("authorisation — a creator cannot escalate into this path", () => {

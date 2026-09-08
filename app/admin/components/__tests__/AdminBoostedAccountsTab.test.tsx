@@ -308,7 +308,7 @@ describe("add the handles the partner manages", () => {
   }
 
   /** Every partner POST succeeds, echoing back the handle it was sent. */
-  function mockAllAttachesSucceed() {
+  function mockAllAttachesSucceed(readability?: { status: string; message: string }) {
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/admin/campaigns/boosted") {
@@ -325,6 +325,7 @@ describe("add the handles the partner manages", () => {
             campaignId: "camp_1",
           },
           attributionId: `aac_${sent.platform}`,
+          readability,
         });
       }
       if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
@@ -333,6 +334,15 @@ describe("add the handles the partner manages", () => {
       throw new Error(`unexpected fetch: ${url}`);
     });
   }
+
+  it("shows an unverified readability advisory while retaining attachment success", async () => {
+    mockAllAttachesSucceed({ status: "unknown", message: "Public posts could not be verified. Check privacy settings." });
+    await openPartnerMode(); type("Instagram", "jamie");
+    fireEvent.click(screen.getByRole("button", { name: /^Add handles$/ }));
+    expect(await screen.findByText(/Public posts could not be verified/)).toBeTruthy();
+    expect(screen.getByTestId("partner-row-msg-INSTAGRAM").className).toContain("--color-warning");
+    expect((screen.getByLabelText("Instagram handle") as HTMLInputElement).value).toBe("");
+  });
 
   it("defaults Facebook to Page and submits explicit Public profile selection",async()=>{
     mockAllAttachesSucceed();await openPartnerMode();

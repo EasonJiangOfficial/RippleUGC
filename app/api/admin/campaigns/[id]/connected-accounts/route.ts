@@ -23,9 +23,10 @@
  * `connectedByAdminId`, producing an audit row that says the creator granted
  * themselves an account. `requireAdmin` never swaps, by construction.
  *
- * ═══ NO OAUTH, NO METERED CALL ════════════════════════════════════════════
- * This binds an account that ALREADY exists to a campaign. It exchanges no
- * token and calls no provider. What is "admin-controlled" is WHICH account
+ * ═══ NO OAUTH; PARTNER ATTACH HAS A READ-ONLY ADVISORY ═══════════════════
+ * Existing-account binding exchanges no token and calls no provider. New
+ * partner handles receive a bounded, metered public-read probe after saving.
+ * A failed probe never undoes the attachment. "Admin-controlled" is WHICH account
  * runs the boosted campaign and the fact that the creator cannot re-point it —
  * not the OAuth handshake, which still happens wherever it happened before.
  */
@@ -34,6 +35,7 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
+import { probeBoostedReadability } from "@/lib/connected-account/boosted-readability";
 // Opted in to the SCOPED admin layer (owner 2026-08-26): "the admin partner
 // ... attaching social media accounts". SOCIAL_ACCOUNTS, on all three verbs —
 // a partner who may attach must be able to list and detach too, or the screen
@@ -266,7 +268,13 @@ async function postHandler(req: Request, { params }: Params) {
         { status: PARTNER_REFUSAL_STATUS[reason] ?? 400 },
       );
     }
-    return NextResponse.json(result);
+    // Attachment has committed. A failed public-read probe is only an advisory,
+    // never a refusal that invites the admin to attach the account again.
+    const readability = await probeBoostedReadability(
+      parsed.data.platform, result.account?.username ?? parsed.data.handle,
+      parsed.data.facebookResourceKind,
+    );
+    return NextResponse.json({ ...result, readability });
   }
 
   const parsed = schema.safeParse(body);
