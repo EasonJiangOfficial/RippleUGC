@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, it, vi } from "vitest";
-import { QueueEvents } from "bullmq";
+import { QueueEvents, Worker } from "bullmq";
 const sync = vi.hoisted(() => vi.fn().mockResolvedValue({ synced: 1, errors: 0 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { connectedAccount: { findUnique: async () => ({ id: "account", userId: "owner", provider: "POST_FOR_ME", providerAccountId: "provider", platformUserId: "native", campaignId: null, disconnectedAt: null }) } } }));
 vi.mock("@/lib/providers", () => ({ syncPostsForAccount: sync }));
@@ -8,7 +8,8 @@ vi.mock("@/lib/redis-connection", async () => {
   const prefix = testPrefix("account-retry");
   return { getRedisConnection: testQueueConnection, getWorkerConnection: testWorkerConnection, getQueuePrefix: () => prefix };
 });
-import { getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
+import { getRedisConnection, getWorkerConnection, getQueuePrefix } from "@/lib/redis-connection";
+import { updateAccountRetryData } from "@/lib/refresh/account-recovery";
 import { ACCOUNT_RETRY_QUEUE, accountRetryQueue, enqueueAccountRetry } from "@/lib/refresh/account-retry";
 import { startAccountRefreshRetryWorker } from "@/worker/account-refresh-retry";
 import { SyncCancelledBeforeMetrics } from "@/lib/providers/sync-cancellation";
@@ -56,4 +57,19 @@ it("persists delayed work before consumer startup, dedupes it, and never replays
   expect(sync).toHaveBeenCalledTimes(1);
   await enqueueAccountRetry(data);
   expect(await queue.getJobCounts("delayed", "waiting", "completed")).toMatchObject({ delayed: 0, waiting: 0, completed: 1 });
+});
+it("fences stale leases, immutable snapshots and monotone item checkpoints in real Redis", async () => {
+  const data = { accountId: "account", userId: "owner", providerAccountId: "provider", platformUserId: "native", campaignId: null, cycle: "lease-day", attempt: 1, notBefore: 0 };
+  await enqueueAccountRetry(data);
+  const jobs = await queue.getJobs(["waiting"]);
+  const consumer = new Worker(ACCOUNT_RETRY_QUEUE, async (job, token) => {
+    await expect(updateAccountRetryData(job, "stale-lease", { prepared: "wrong" })).rejects.toThrow("lease lost");
+    await updateAccountRetryData(job, token, { prepared: "immutable", nextItem: 2 });
+    await expect(updateAccountRetryData(job, token, { prepared: "replacement" })).rejects.toThrow("immutable");
+    await updateAccountRetryData(job, token, { nextItem: 1 });
+    expect(job.data.prepared).toBe("immutable"); expect(job.data.nextItem).toBe(2);
+    return true;
+  }, { connection: getWorkerConnection(), prefix: getQueuePrefix() });
+  try { expect(await jobs[0].waitUntilFinished(events, 10_000)).toBe(true); }
+  finally { await consumer.close(); }
 });

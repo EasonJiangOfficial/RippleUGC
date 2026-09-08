@@ -2,6 +2,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ find: vi.fn(), sync: vi.fn(), enqueue: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { connectedAccount: { findUnique: mocks.find } } }));
 vi.mock("@/lib/providers", () => ({ syncPostsForAccount: mocks.sync }));
+vi.mock("@/lib/refresh/account-recovery", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/refresh/account-recovery")>()),
+  updateAccountRetryData: async (job: { data: object; updateData: (data: object) => Promise<void> }, _token: string, patch: object) => job.updateData({ ...job.data, ...patch }),
+}));
 vi.mock("@/lib/refresh/account-retry", () => ({ ACCOUNT_RETRY_QUEUE: "failed-account-refresh", MAX_ACCOUNT_RETRIES: 3, enqueueAccountRetry: mocks.enqueue }));
 import { processAccountRefreshRetry, processAccountRetryJob } from "../account-refresh-retry";
 import { SyncCancelledBeforeMetrics } from "@/lib/providers/sync-cancellation";

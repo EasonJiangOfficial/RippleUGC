@@ -172,6 +172,30 @@ describe("POST_FOR_ME syncPosts — per-page 429 retry", () => {
     await Promise.resolve(); await Promise.resolve();
     expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
   });
+  it("persists only bounded public recovery fields and never refetches a prepared feed", async () => {
+    mockAxiosGet.mockResolvedValueOnce(page([{ ...feedItem("safe"),
+      access_token: "do-not-persist", platform_url: "https://youtube.com/watch?v=abc123&signature=secret",
+      media: [{ url: "https://cdn.invalid/video?signature=secret", thumbnail_url: "https://cdn.invalid/thumb?signature=secret" }],
+    }], null, false));
+    const { postForMeProvider } = await import("../post-for-me");
+    const savePrepared = vi.fn(); const runItem = vi.fn();
+    await postForMeProvider.syncPosts(makeAccount(), { recovery: { savePrepared, runItem } });
+    const prepared = savePrepared.mock.calls[0][0] as string;
+    expect(prepared).not.toContain("secret"); expect(prepared).not.toContain("do-not-persist");
+    expect(prepared).not.toContain("cdn.invalid");
+    expect(JSON.parse(prepared).feed[0].platform_url).toBe("https://youtube.com/watch?v=abc123");
+    mockAxiosGet.mockClear(); savePrepared.mockClear();
+    await postForMeProvider.syncPosts(makeAccount(), { recovery: { prepared, savePrepared, runItem } });
+    expect(mockAxiosGet).not.toHaveBeenCalled(); expect(savePrepared).not.toHaveBeenCalled();
+  });
+  it("refuses an oversized prepared feed before checkpoint or metric writes", async () => {
+    mockAxiosGet.mockResolvedValueOnce(page([{ ...feedItem("large"), caption: "x".repeat(2 * 1024 * 1024) }], null, false));
+    const { postForMeProvider } = await import("../post-for-me");
+    const savePrepared = vi.fn(); const runItem = vi.fn();
+    await expect(postForMeProvider.syncPosts(makeAccount(), { recovery: { savePrepared, runItem } })).rejects.toThrow("payload bound");
+    expect(savePrepared).not.toHaveBeenCalled(); expect(runItem).not.toHaveBeenCalled();
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
   it("429-once-then-success on a page completes the drain (retry is per page, honoring Retry-After)", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     mockAxiosGet
