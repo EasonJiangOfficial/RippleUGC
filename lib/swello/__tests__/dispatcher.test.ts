@@ -29,6 +29,31 @@ beforeEach(()=>{
 });
 afterEach(()=>vi.unstubAllEnvs());
 describe("schedule dispatcher fail-closed boundaries",()=>{
+ it.each(["posts_too_close", "outside_posting_window", "drive_url", "facebook_not_linked", "duplicate_video"])("records documented %s warning without raw content or resend",async code=>{
+  fetcher.mockResolvedValue(new Response(JSON.stringify({error:{code:"needs_confirmation",message:"private"},warnings:[{code,message:"secret"}]}),{status:409}));
+  mocks.record.mockResolvedValue({state:"CONFIRMATION_REQUIRED"});
+  expect(await run()).toEqual({status:"CONFIRMATION_REQUIRED"});
+  expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"CONFIRMATION_REQUIRED"}),now);
+  expect(JSON.stringify(mocks.record.mock.calls)).not.toMatch(/private|secret|posts_too_close/);
+  mocks.claim.mockResolvedValue(null);await run();expect(fetcher).toHaveBeenCalledTimes(1);
+ });
+ it("reports retained receipt evidence instead of a late no-write warning",async()=>{
+  fetcher.mockResolvedValue(new Response(JSON.stringify({error:{code:"needs_confirmation"},warnings:[{code:"duplicate_video"}]}),{status:409}));
+  mocks.record.mockResolvedValue({state:"RECEIPT_CONFIRMED"});
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});
+ });
+ it.each([
+  {error:{code:"conflict"},warnings:[{code:"duplicate_video"}]},
+  {error:{code:"needs_confirmation"},warnings:[]},
+  {error:{code:"needs_confirmation"},warnings:[{code:"unknown"}]},
+  {error:{code:"needs_confirmation",warnings:[{code:"duplicate_video"}]}},
+  {error:{code:"needs_confirmation"},warnings:[{code:"duplicate_video"}],client_reference:"foreign"},
+  {error:{code:"needs_confirmation"},warnings:[{code:"duplicate_video"}],data:{content_id:99}},
+  {error:{code:"needs_confirmation"},warnings:[{code:"duplicate_video",account_id:999}]},
+ ])("keeps unsupported or foreign warning envelope UNKNOWN: %j",async envelope=>{
+  fetcher.mockResolvedValue(new Response(JSON.stringify(envelope),{status:409}));
+  expect(await run()).toEqual({status:"UNKNOWN"});
+ });
  it.each([undefined,"false","1","TRUE"])("flag %s returns before any database read",async flag=>{
   vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED",flag);expect(await run()).toEqual({status:"SKIPPED",reason:"DISABLED_OR_UNCONFIGURED"});expect(mocks.find).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
  });
