@@ -5,6 +5,12 @@ vi.mock("@/lib/capacity/instrument", () => ({ meterRapidApiRequest: vi.fn(), cap
 vi.mock("@/lib/usage/meter", () => ({ meterUsage: vi.fn().mockResolvedValue({ ok: true }) }));
 import { createFacebookScraper, createFacebookResourceScraper, parseFacebookPostPage, facebookRetryDelay } from "../facebook-scraper3";
 import { meterUsage } from "@/lib/usage/meter";
+it("does not spend a provider request after an advisory was cancelled", async () => {
+  const controller = new AbortController(); controller.abort();
+  const fetch = vi.fn();
+  await expect(createFacebookResourceScraper("PROFILE", { signal: controller.signal, fetch }).resolveAccount("handle")).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
+});
 const post = (over = {}) => ({ post_id: "900", url: "https://www.facebook.com/reel/100/", timestamp: 1788548524, author: { id: "123" }, video: "https://www.facebook.com/reel/100/", video_view_count: 150, reactions_count: 10, comments_count: 2, reshare_count: 1, ...over });
 beforeEach(() => { vi.clearAllMocks(); cooldown.get.mockResolvedValue(null); cooldown.set.mockResolvedValue("OK"); });
 describe("Facebook Scraper3 public payload", () => {

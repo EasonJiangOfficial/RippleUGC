@@ -79,12 +79,13 @@ async function boundedRedis<T>(work: Promise<T>): Promise<T> {
   try { return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new FacebookScraperError("transient")), 2000); })]); }
   finally { if (timer) clearTimeout(timer); }
 }
-export type FacebookScraperOptions = { apiKey?: string; fetch?: typeof fetch; now?: () => Date };
+export type FacebookScraperOptions = { apiKey?: string; fetch?: typeof fetch; now?: () => Date; signal?: AbortSignal };
 export function createFacebookResourceScraper(kind: "PAGE" | "PROFILE", options: FacebookScraperOptions = {}) {
   const resource = kind === "PROFILE" ? "profile" : "page";
   const idField = `${resource}_id`;
   const now = options.now ?? (() => new Date());
   const request = async (path: string, params: Record<string, string>): Promise<unknown> => {
+    options.signal?.throwIfAborted();
     const key = options.apiKey ?? process.env.RAPIDAPI_KEY;
     if (!key) throw new FacebookScraperError("config");
     const occurredAt = now();
@@ -96,13 +97,14 @@ export function createFacebookResourceScraper(kind: "PAGE" | "PROFILE", options:
     catch { throw new FacebookScraperError("transient"); }
     const wait = Number(cooldown) - occurredAt.getTime();
     if (wait > 0) throw new FacebookScraperError("rate-limit", wait);
+    options.signal?.throwIfAborted();
     meterRapidApiRequest("rapidapi:facebook-scraper3");
     try {
       let response: Response;
       try {
         response = await (options.fetch ?? fetch)(`https://${FACEBOOK_SCRAPER_HOST}${path}?${new URLSearchParams(params)}`, {
           headers: { "X-RapidAPI-Key": key, "X-RapidAPI-Host": FACEBOOK_SCRAPER_HOST },
-          signal: AbortSignal.timeout(30_000), redirect: "error",
+          signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000), redirect: "error",
         });
       } catch { throw new FacebookScraperError("transient"); }
       captureRapidApiHeaders(FACEBOOK_SCRAPER_HOST, response.headers);

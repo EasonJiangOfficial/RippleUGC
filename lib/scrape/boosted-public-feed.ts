@@ -222,7 +222,7 @@ async function redisBounded<T>(promise: Promise<T>): Promise<T> {
 }
 export function createBoostedFeedScraper(
   platform: BoostedFeedPlatform,
-  options: { fetch?: typeof fetch; maxRequests?: number } = {},
+  options: { fetch?: typeof fetch; maxRequests?: number; signal?: AbortSignal } = {},
 ): BoostedFeedScraper {
   let requests = 0;
   const host =
@@ -241,6 +241,7 @@ export function createBoostedFeedScraper(
     path: string,
     params: Record<string, string>,
   ): Promise<Obj> => {
+    options.signal?.throwIfAborted();
     if (requests >= Math.min(options.maxRequests ?? 60, 60))
       throw new BoostedFeedScraperError("budget");
     const key =
@@ -272,11 +273,12 @@ export function createBoostedFeedScraper(
     );
     if (platform === "YOUTUBE") url.searchParams.set("key", key);
     const occurredAt = new Date();
+    options.signal?.throwIfAborted();
     try {
       if (platform === "YOUTUBE") meterYouTubeApiUnits(1);
       const response = await (options.fetch ?? fetch)(url, {
         headers,
-        signal: AbortSignal.timeout(20_000),
+        signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
         redirect: "error",
       });
       if (platform !== "YOUTUBE")
