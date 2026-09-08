@@ -144,7 +144,10 @@ void main() {
   vec2 pd = p - uPointer.xy;
   float pdist = length(pd) + 1e-4;
   float dent = exp(-pow(pdist / 90.0, 2.0)) * uPointer.z * uMotion;
-  disp -= (pd / pdist) * dent * 6.0;
+  // Do not normalize pd: a unit vector flips across the center and makes
+  // subpixel cursor motion jump the image by 12px. This radial gradient is
+  // zero at the center, smooth across it, and peaks at the same ~6px strength.
+  disp -= (pd / 90.0) * dent * 14.0;
 
   // ── The rivers, sampled THROUGH the surface ───────────────────
   vec2 sp = p + disp;
