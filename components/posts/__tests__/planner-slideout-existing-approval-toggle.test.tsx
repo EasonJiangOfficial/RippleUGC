@@ -175,6 +175,15 @@ beforeEach(() => {
 });
 
 describe("Swello cancellation is not deletion", () => {
+  it.each([null, "https://www.instagram.com/reel/verified/"])("never builds a native permalink from Swello IDs, verified URL=%s", async providerPermalink => {
+    const post = makePost({ publishTransport: "SWELLO", status: "PUBLISHED", targets: [{ ...makePost().targets[0], status: "PUBLISHED", platformPostId: "instagram_123", providerStatus: "posted", providerPermalink }] });
+    stubFetch(post);
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    await screen.findByText("@iggy");
+    const link = screen.queryByRole("link", { name: /iggy/ });
+    if (providerPermalink) expect(link).toHaveAttribute("href", providerPermalink);
+    else expect(link).toBeNull();
+  });
   it.each([true, false])("refreshes authoritative state after cancellation outcome success=%s", async success => {
     const post = makePost({ publishTransport: "SWELLO" });
     stubFetch(post);

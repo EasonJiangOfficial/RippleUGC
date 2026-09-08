@@ -345,6 +345,8 @@ interface ExistingPost {
   targets: Array<{
     id: string;
     remoteScheduledFor?: string | null;
+    providerStatus?: string | null;
+    providerPermalink?: string | null;
     status: string;
     publishedAt: string | null;
     viewCount: number | null;
@@ -3564,7 +3566,7 @@ export function PlannerSlideout({
           )}
         </div>
 
-        <ProviderScheduleTimes times={existingPost.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}` }] : [])} />
+        <ProviderScheduleTimes times={existingPost.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, status: target.providerStatus, permalink: target.providerPermalink }] : [])} />
 
         {/* Reschedule panel */}
         {showReschedule && canReschedule && (
@@ -3705,7 +3707,9 @@ export function PlannerSlideout({
                         // permalink wins when present — IG's numeric Graph id
                         // can't construct a working URL (B3).
                         const liveUrl =
-                          t.status === "PUBLISHED" && t.platformPostId
+                          existingPost.publishTransport === "SWELLO" || existingPost.publishTransport === "SWELLO_PENDING"
+                            ? (t.status === "PUBLISHED" && t.providerStatus === "posted" ? t.providerPermalink : null)
+                            : t.status === "PUBLISHED" && t.platformPostId
                             ? getPlatformPostUrl(
                                 t.connectedAccount.platform,
                                 t.platformPostId,
