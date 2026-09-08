@@ -51,7 +51,8 @@ it("registers delayed failed-account retries only on the scrape replica", () => 
   // A second ungated registration must fail even if the valid block remains.
   const outsideGate = src.replace(gatedRetry, "");
   expect(/\bstartAccountRefreshRetryWorker\s*\(/.test(outsideGate)).toBe(false);
-  expect(/\binstallRetryShutdown\s*\(/.test(outsideGate)).toBe(false);
+  const retryVariable = src.match(gatedRetry)![1];
+  expect(new RegExp(`\\b${retryVariable}\\.shutdown\\s*\\(`).test(outsideGate)).toBe(false);
   expect(ROLE_QUEUES.scrape).toContain("failed-account-refresh");
 });
 
@@ -181,7 +182,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 58 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 59 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -300,7 +301,8 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // Instagram and TikTok each add one enrich-only resumable feed tick.
     // Runtime headroom samples both configured worker services.
     // +1: default-off, publish-role Swello authorized-intent recovery.
-    expect(cronLineIdxs.length).toBe(58);
+    // +1: bounded default-off Swello terminal status observer.
+    expect(cronLineIdxs.length).toBe(59);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {
