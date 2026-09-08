@@ -14,7 +14,7 @@
  * One ConnectedAccount belongs to exactly one provider — the choice is
  * locked in at OAuth-connect time and stored on the row.
  */
-import type { ConnectedAccount, Platform } from "@prisma/client";
+import type { ConnectedAccount, Platform, Prisma } from "@prisma/client";
 
 export type ProviderName =
   | "META_DIRECT"
@@ -171,6 +171,13 @@ export interface SyncOptions {
   signal?: AbortSignal;
   /** PFM durable ownership/checkpoint fence before the first post mutation. */
   beforeMetricsWrite?: () => Promise<void>;
+  /** Private failed-account lane. Legacy/manual refreshes do not use this. */
+  recovery?: {
+    prepared?: string;
+    savePrepared(snapshot: string): Promise<void>;
+    runItem(index: number, platformPostId: string, observedAt: Date,
+      persist: (tx: Prisma.TransactionClient, receipt: string) => Promise<void>): Promise<void>;
+  };
 }
 
 export interface SyncResult {

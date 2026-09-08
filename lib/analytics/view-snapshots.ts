@@ -45,7 +45,19 @@ export async function appendViewSnapshot(
   platformPostId: string,
   metrics: ViewSnapshotMetrics,
   client: PrismaLike = prisma,
+  recovery?: { id: string; observedAt: Date },
 ): Promise<void> {
+  if (recovery) {
+    // The retry item transaction owns the post row lock. This primary-key
+    // receipt survives a process crash after commit but before queue checkpoint.
+    await client.postViewSnapshot.upsert({
+      where: { id: recovery.id }, update: {},
+      create: { id: recovery.id, platformPostId, views: metrics.views,
+        likes: metrics.likes ?? null, comments: metrics.comments ?? null,
+        capturedAt: recovery.observedAt },
+    });
+    return;
+  }
   const latest = await client.postViewSnapshot.findFirst({
     where: { platformPostId },
     orderBy: { capturedAt: "desc" },

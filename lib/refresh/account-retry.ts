@@ -10,6 +10,10 @@ export interface AccountRetryData {
   campaignId: string | null; platformUserId: string; cycle: string;
   attempt: number; notBefore: number;
   phase?: "reading" | "writing";
+  prepared?: string;
+  nextItem?: number;
+  completed?: boolean;
+  recoveryFailures?: number;
 }
 let queue: Queue<AccountRetryData> | undefined;
 export function accountRetryQueue() {

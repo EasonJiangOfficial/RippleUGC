@@ -25,7 +25,7 @@ export function installRetryShutdown(worker: { close(): Promise<void> }, host: H
     };
     // Best effort only: deployment grace must exceed this bound. A hard kill
     // still surfaces as a failed stalled job, never an automatic metrics replay.
-    const timer = setTimeout(finish, 5_000);
+    const timer = setTimeout(finish, 20_000);
     try { void worker.close().then(finish, finish); } catch { finish(); }
   }
   host.on("SIGTERM", terminate);

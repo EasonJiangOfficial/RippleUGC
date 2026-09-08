@@ -40,7 +40,7 @@ import axios, { isAxiosError } from "axios";
 import { Prisma, type ConnectedAccount, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { meterPostForMePublish } from "@/lib/capacity/instrument";
-import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { loadCampaignPaySnapshot, type CampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { getSiteSettings } from "@/lib/site-settings";
 import { differenceInDays } from "date-fns";
@@ -316,6 +316,44 @@ interface PfmFeedResponse {
     has_more?: boolean;
     limit?: number;
   };
+}
+
+interface PreparedPfmSync {
+  version: 1;
+  observedAt: string;
+  feed: PfmFeedItem[];
+  seenPostIds: string[];
+  paySnapshot: Partial<CampaignPaySnapshot>;
+  viewFreezeDays: number;
+  thumbnails: Array<[string, ThumbnailMirrorResult]>;
+}
+
+const MAX_PREPARED_SYNC_BYTES = 2 * 1024 * 1024;
+function readPreparedSync(serialized: string): PreparedPfmSync {
+  if (Buffer.byteLength(serialized) > MAX_PREPARED_SYNC_BYTES) throw new Error("Prepared feed exceeds retry payload bound");
+  const value = JSON.parse(serialized) as PreparedPfmSync;
+  if (value.version !== 1 || !Number.isFinite(Date.parse(value.observedAt)) || !Array.isArray(value.feed) || value.feed.length > 2000 || !Array.isArray(value.seenPostIds)) throw new Error("Invalid prepared retry feed");
+  for (const key of ["paymentPerVideoSnapshot", "cpmRateSnapshot"] as const) {
+    const amount = value.paySnapshot[key];
+    if (amount != null) value.paySnapshot[key] = new Prisma.Decimal(String(amount));
+  }
+  for (const key of ["viewBonusesSnapshot", "cpmTiersSnapshot"] as const) {
+    if (value.paySnapshot[key] === null) value.paySnapshot[key] = Prisma.JsonNull;
+  }
+  return value;
+}
+
+function preparedPublicUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password ||
+      !["instagram.com", "tiktok.com", "facebook.com", "youtube.com", "youtu.be", "fb.watch"].some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) return null;
+    const videoId = url.searchParams.get("v");
+    url.search = ""; url.hash = "";
+    if (videoId && /^[a-zA-Z0-9_-]+$/.test(videoId)) url.searchParams.set("v", videoId);
+    return url.toString();
+  } catch { return null; }
 }
 
 interface PfmSocialPostResult {
@@ -643,6 +681,7 @@ export const postForMeProvider: PostingProvider = {
   ): Promise<SyncResult> {
     assertSyncNotCancelled(options.signal);
     const prepare = <T>(read: () => Promise<T>) => syncPreparation(read, options.signal);
+    const cached = options.recovery?.prepared ? readPreparedSync(options.recovery.prepared) : undefined;
     const providerAccountId = account.providerAccountId;
     if (!providerAccountId) {
       console.warn(
@@ -662,7 +701,7 @@ export const postForMeProvider: PostingProvider = {
     // late-arriving recent upload can't be missed, but we save the
     // upsert + write quota for already-synced old rows.
     let incrementalSync: IncrementalSyncOptions | undefined;
-    if (!options.force) {
+    if (!options.force && !cached) {
       const knownRows = await prepare(() => prisma.platformPost.findMany({
         where: { connectedAccountId: account.id },
         select: { platformPostId: true },
@@ -673,13 +712,14 @@ export const postForMeProvider: PostingProvider = {
       incrementalSync = { knownPlatformPostIds };
     }
 
-    const { items: feed, seenPostIds } = await prepare(() => fetchSocialAccountFeed(
+    const { items: feed, seenPostIds } = cached ? { items: cached.feed, seenPostIds: new Set(cached.seenPostIds) } : await prepare(() => fetchSocialAccountFeed(
       providerAccountId,
       account.platform,
       account.platformUserId,
       incrementalSync,
       options.signal,
     ));
+    const observedAt = cached ? new Date(cached.observedAt) : new Date();
     let synced = 0;
     let errors = 0;
 
@@ -694,7 +734,7 @@ export const postForMeProvider: PostingProvider = {
     // column — destructured off so the spread writes only real Prisma
     // columns, then fed to resolveViewFreezeDays below.
     const { campaignViewFreezeDays, ...paySnapshot } =
-      (await prepare(() => loadCampaignPaySnapshot(account.id))) ?? {};
+      (cached ? cached.paySnapshot : await prepare(() => loadCampaignPaySnapshot(account.id))) ?? {};
     // Effective counting window (stack 2): campaign override → the caller's
     // site value → the shared DEFAULT_VIEW_FREEZE_DAYS, which
     // resolveViewFreezeDays already terminates at (do NOT add a local `??`
@@ -712,7 +752,7 @@ export const postForMeProvider: PostingProvider = {
     // silently landing on the 14-day default — see the same block in
     // lib/sync/instagram-sync.ts for the five entry points that supply
     // nothing. `getSiteSettings` is cached 30s, not a per-sync query.
-    const viewFreezeDays = resolveViewFreezeDays(
+    const viewFreezeDays = cached?.viewFreezeDays ?? resolveViewFreezeDays(
       campaignViewFreezeDays ?? null,
       options.viewFreezeDays ?? (await prepare(() => getSiteSettings())).viewFreezeDays,
     );
@@ -852,7 +892,7 @@ export const postForMeProvider: PostingProvider = {
     const feedThumbnailIds = feed.map((item) =>
       pfmCanonicalPostId(item, account.platform, account.platformUserId),
     );
-    const mirroredFeedThumbnails = await prepare(() => mirrorThumbnails(
+    const mirroredFeedThumbnails = cached ? [] : await prepare(() => mirrorThumbnails(
       feed.map((item, i) => {
         const id = feedThumbnailIds[i];
         // Skip (null url ⇒ no network call) when there is no id, or when the
@@ -865,15 +905,22 @@ export const postForMeProvider: PostingProvider = {
         };
       }),
     ));
-    const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>();
+    const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>(cached?.thumbnails ?? []);
     feedThumbnailIds.forEach((id, i) => {
       // An already-durable row is intentionally ABSENT from the map, so the
       // writes below omit `mediaUrl` entirely and leave the stored durable
       // url untouched rather than overwriting it with a fresh ephemeral one.
-      if (id && !alreadyDurableIds.has(id)) {
+      if (!cached && id && !alreadyDurableIds.has(id)) {
         mirroredThumbnailById.set(id, mirroredFeedThumbnails[i]);
       }
     });
+    if (options.recovery) {
+      for (const [id, thumbnail] of mirroredThumbnailById) {
+        // Failed mirror fallbacks can be signed CDN URLs. They are not part of
+        // a durable retry payload; omit the write and let the normal healer run.
+        if (!thumbnail.durable || !isDurableThumbnailUrl(thumbnail.url) || new URL(thumbnail.url!).search) mirroredThumbnailById.delete(id);
+      }
+    }
     /** Prisma data fragment for one item — `{}` when the row is already durable. */
     const thumbnailFieldsFor = (
       id: string,
@@ -883,15 +930,36 @@ export const postForMeProvider: PostingProvider = {
     };
 
     assertSyncNotCancelled(options.signal);
+    if (options.recovery && !cached) {
+      // Only public post fields + numeric metrics. Never persist provider
+      // tokens, original media URLs, request headers, or signed query strings.
+      const snapshot = JSON.stringify({ version: 1, observedAt: observedAt.toISOString(),
+        feed: feed.map(item => ({ platform: item.platform, platform_post_id: item.platform_post_id,
+          social_post_id: item.social_post_id, posted_at: item.posted_at, caption: item.caption,
+          platform_url: preparedPublicUrl(item.platform_url),
+          metrics: Object.fromEntries(Object.entries(item.metrics ?? {}).filter(([, value]) => typeof value === "number" && Number.isFinite(value))) })),
+        seenPostIds: [...seenPostIds], viewFreezeDays,
+        paySnapshot: Object.fromEntries(Object.entries(paySnapshot).map(([key, value]) => [key, value === Prisma.JsonNull ? null : value])),
+        thumbnails: [...mirroredThumbnailById],
+      });
+      if (Buffer.byteLength(snapshot) > MAX_PREPARED_SYNC_BYTES) throw new Error("Prepared feed exceeds retry payload bound");
+      await options.recovery.savePrepared(snapshot);
+      // The first persistence pass consumes the exact allowlisted feed that a
+      // recovery will consume, not a richer in-memory provider response.
+      feed.splice(0, feed.length, ...readPreparedSync(snapshot).feed);
+    }
     await options.beforeMetricsWrite?.();
     // No cancellation after the durable write fence: the persistence phase
     // must finish or remain explicitly incomplete, never be blindly replayed.
-    for (const item of feed) {
-      try {
+    const persistenceClient = prisma;
+    const metricTime = () => options.recovery ? observedAt : new Date();
+    for (const [itemIndex, item] of feed.entries()) {
+      const persistItem = async (prisma: typeof persistenceClient | Prisma.TransactionClient, receipt?: string) => {
         const rawPlatformPostId = item.platform_post_id;
         if (!rawPlatformPostId) {
+          if (options.recovery) throw new Error("Prepared feed item has no post id");
           errors++;
-          continue;
+          return;
         }
         // Facebook: PFM's feed sometimes passes through Graph API's native
         // composite `<pageId>_<postId>` Page-post id instead of the bare
@@ -948,8 +1016,12 @@ export const postForMeProvider: PostingProvider = {
               platformPostId,
             },
           },
-          select: { id: true, postedAt: true },
+          select: { id: true, postedAt: true, ...(options.recovery ? { viewsSyncedAt: true, viewsFrozen: true } : {}) },
         });
+        // An intervening normal sync may have finalized the window without a
+        // new watermark. An older prepared observation must not unfreeze it.
+        if (options.recovery && existingNative?.viewsFrozen) return;
+        if (options.recovery && existingNative?.viewsSyncedAt && existingNative.viewsSyncedAt > observedAt) return;
         // `posted_at` is OPTIONAL on PFM's PlatformPostDto, and an item
         // without one has no time to measure a window against. The old
         // `: new Date()` fallback read "unknown" as "posted NOW", which places
@@ -981,14 +1053,15 @@ export const postForMeProvider: PostingProvider = {
             ? feedPostedAt
             : (existingNative?.postedAt ?? null);
         if (!postedAt) {
+          if (options.recovery) throw new Error("Prepared feed item has no trustworthy posting date");
           errors++;
-          continue;
+          return;
         }
         // Past the counting window the post's views are final: display and
         // pay freeze TOGETHER. Same rule and same comparison the direct
         // syncs use (lib/sync/instagram-sync.ts). `force` does NOT bypass it
         // — the freeze is a pay-counting boundary, not a rate-limit throttle.
-        const isFrozen = differenceInDays(new Date(), postedAt) > viewFreezeDays;
+        const isFrozen = differenceInDays(metricTime(), postedAt) > viewFreezeDays;
         const metrics = normalizeMetrics(item, account.platform);
         // Thumbnail: resolved by the durable-mirror pre-pass above (see
         // `pfmFeedThumbnailUrl` for the derivation, including the YouTube
@@ -1068,6 +1141,7 @@ export const postForMeProvider: PostingProvider = {
                 where: {
                   id: bestPhantom.id,
                   platformPostId: bestPhantom.platformPostId,
+                  ...(options.recovery ? { OR: [{ viewsSyncedAt: null }, { viewsSyncedAt: { lte: observedAt } }] } : {}),
                 },
                 data: {
                   // publish-time id → native id; future syncs now dedupe
@@ -1093,7 +1167,7 @@ export const postForMeProvider: PostingProvider = {
                   ...buildPfmMetricsUpdate(
                     account.platform,
                     metrics,
-                    new Date(),
+                    metricTime(),
                     isFrozen,
                   ),
                 },
@@ -1109,10 +1183,10 @@ export const postForMeProvider: PostingProvider = {
                     views: metrics.viewCount,
                     likes: metrics.likeCount,
                     comments: metrics.commentCount,
-                  });
+                  }, prisma, receipt ? { id: receipt, observedAt } : undefined);
                 }
                 synced++;
-                continue;
+                return;
               }
               // count === 0: another process already promoted this phantom to
               // the native id → the native row now exists. Fall through to the
@@ -1134,7 +1208,7 @@ export const postForMeProvider: PostingProvider = {
           }
         }
 
-        const savedPost = await prisma.platformPost.upsert({
+        const postWrite = {
           where: {
             connectedAccountId_platformPostId: {
               connectedAccountId: account.id,
@@ -1181,7 +1255,7 @@ export const postForMeProvider: PostingProvider = {
             // lib/scrape/pfm-preferred.ts treats a stamped row as fresh and
             // skips re-reading it.
             ...(metrics.viewCount > 0 && !isFrozen
-              ? { viewsSyncedAt: new Date() }
+              ? { viewsSyncedAt: metricTime() }
               : {}),
             // A row first seen ALREADY past its window is born frozen: its
             // provider view count is written verbatim on create (there is no
@@ -1217,11 +1291,18 @@ export const postForMeProvider: PostingProvider = {
             ...buildPfmMetricsUpdate(
               account.platform,
               metrics,
-              new Date(),
+              metricTime(),
               isFrozen,
             ),
           },
-        });
+        };
+        // A missing row may be created by a newer normal refresh after our
+        // locking read. CREATE must lose that race rather than upsert over it.
+        const savedPost = options.recovery
+          ? existingNative
+            ? await prisma.platformPost.update({ where: { id: existingNative.id }, data: postWrite.update })
+            : await prisma.platformPost.create({ data: postWrite.create })
+          : await prisma.platformPost.upsert(postWrite);
         // View-history heartbeat — uses the post-write row's stored counts
         // (create always carries fresh metrics; a sparse update-branch write
         // that skipped viewCount still snapshots the unchanged stored value,
@@ -1230,9 +1311,18 @@ export const postForMeProvider: PostingProvider = {
           views: savedPost.viewCount,
           likes: savedPost.likeCount,
           comments: savedPost.commentCount,
-        });
+        }, prisma, receipt ? { id: receipt, observedAt } : undefined);
         synced++;
+      };
+      try {
+        if (options.recovery) {
+          await options.recovery.runItem(itemIndex,
+            pfmCanonicalPostId(item, account.platform, account.platformUserId) ?? "", observedAt, persistItem);
+        } else {
+          await persistItem(persistenceClient);
+        }
       } catch (err) {
+        if (options.recovery) throw err;
         console.error(
           `[POST_FOR_ME sync] error on item ${item.platform_post_id ?? "?"}:`,
           err instanceof Error ? err.message : err,
@@ -1331,7 +1421,7 @@ export const postForMeProvider: PostingProvider = {
           platform: account.platform,
           twinViewCount: twin.viewCount,
           twinViewsSyncedAt: twin.viewsSyncedAt,
-          now: new Date(),
+          now: metricTime(),
         });
         if (refusal) continue;
         mergeCandidates.push({

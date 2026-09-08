@@ -23,7 +23,7 @@ it.each(["reject", "hang"])("does not trap shutdown when close %s", async mode =
   vi.useFakeTimers();
   const host = setup(() => mode === "reject" ? Promise.reject(new Error("closed")) : new Promise(() => {}));
   host.emit("SIGINT");
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(host.kill).toHaveBeenCalledExactlyOnceWith(123, "SIGINT");
 });
 it("does not re-deliver signals to another shutdown owner", async () => {
