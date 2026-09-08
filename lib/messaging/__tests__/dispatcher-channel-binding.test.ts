@@ -31,8 +31,12 @@ const publishEvent = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
 
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
-  const matchWhere = (row: any, where: any) =>
+  const matchWhere = (row: any, where: any): boolean =>
     Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "scheduledPost") {
+        const parent = store.posts.get(row.scheduledPostId);
+        return Boolean(parent) && matchWhere(parent, v);
+      }
       if (k === "plannedEditRequests") {
         const statuses = (v as any).none.status.in;
         return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
@@ -140,6 +144,7 @@ import { handleApprovalDecision } from "@/lib/messaging";
 
 function seedHeldPost(id: string, scheduledAt: Date) {
   store.posts.set(id, {
+    publishTransport: null,
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",

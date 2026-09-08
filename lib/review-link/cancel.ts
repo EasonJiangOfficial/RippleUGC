@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * Cancel a link-sourced approval before it publishes — the undo half of the
  * 30-minute hold (`LINK_APPROVAL_PUBLISH_BUFFER_MS`).
@@ -91,6 +92,7 @@ export async function cancelLinkApproval(
       // different user entirely).
       userId: true,
       status: true,
+      publishTransport: true,
       publishJobId: true,
       reviewDecidedVia: true,
     },
@@ -109,6 +111,8 @@ export async function cancelLinkApproval(
   if (post.status === "PENDING_APPROVAL") {
     return { ok: false, outcome: "ALREADY_CANCELLED" };
   }
+
+  if (!isLegacyPublishTransport(post)) return { ok: false, outcome: "TOO_LATE" };
 
   // Anything past SCHEDULED means the worker has it or it is already live.
   if (post.status !== "SCHEDULED" || post.publishJobId == null) {
@@ -132,6 +136,7 @@ export async function cancelLinkApproval(
       const reclaimed = await tx.scheduledPost.updateMany({
         where: {
           id: postId,
+          publishTransport: null,
           status: "SCHEDULED",
           publishJobId: post.publishJobId,
         },
@@ -220,7 +225,7 @@ export async function cancelLinkApproval(
   // than a rogue publish. `job.remove()` also throws for a job that has moved
   // to active; that is exactly the TOO_LATE case and the catch absorbs it.
   await prisma.postTarget.updateMany({
-    where: { scheduledPostId: postId, status: "SCHEDULED" },
+    where: { scheduledPostId: postId, status: "SCHEDULED", scheduledPost: { publishTransport: null } },
     data: { status: "PENDING_APPROVAL" },
   });
 

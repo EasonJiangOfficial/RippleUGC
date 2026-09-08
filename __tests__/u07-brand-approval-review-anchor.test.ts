@@ -152,6 +152,7 @@ function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",
+    publishTransport: null,
     scheduledAt: new Date(Date.now() + 60 * 60_000),
     campaignId: null,
     videoId: APPROVED_CUT,

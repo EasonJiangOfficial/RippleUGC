@@ -29,8 +29,12 @@ const store = vi.hoisted(() => ({
 const queueAdd = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
 
 vi.mock("@/lib/prisma", () => {
-  const matchWhere = (row: any, where: any) =>
+  const matchWhere = (row: any, where: any): boolean =>
     Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "scheduledPost") {
+        const parent = store.posts.get(row.scheduledPostId);
+        return Boolean(parent) && matchWhere(parent, v);
+      }
       if (k === "plannedEditRequests") {
         const relation = v as { none: { status: { in: string[] } } };
         if (!relation.none?.status?.in) throw new Error("Unmodelled request filter");
@@ -95,6 +99,7 @@ const FIVE_MIN = 5 * 60 * 1000;
 
 function seedHeldPost(id: string, scheduledInMs: number) {
   store.posts.set(id, {
+    publishTransport: null,
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",

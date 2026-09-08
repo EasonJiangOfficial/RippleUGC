@@ -32,8 +32,12 @@ const sheetWrite = vi.hoisted(() =>
 const chargeMock = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
 
 vi.mock("@/lib/prisma", () => {
-  const matchWhere = (row: any, where: any) =>
+  const matchWhere = (row: any, where: any): boolean =>
     Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "scheduledPost") {
+        const parent = store.posts.get(row.scheduledPostId);
+        return Boolean(parent) && matchWhere(parent, v);
+      }
       if (k === "plannedEditRequests") {
         const statuses = (v as any).none.status.in;
         return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
@@ -155,6 +159,7 @@ function configureSheet(): void {
 
 function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
   store.posts.set(id, {
+    publishTransport: null,
     id,
     userId: CREATOR,
     status: "PENDING_APPROVAL",
@@ -238,6 +243,7 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
     // the point of this assertion is that the claim is ONE statement.
     expect(claim.where).toEqual({
       id: "post-2",
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       videoId: "vid-1",
       creativePhase: undefined,

@@ -69,6 +69,7 @@ const CHARGE_KEY = "scheduled-post:p1:POST";
 
 function scheduledLinkPost(overrides: Record<string, unknown> = {}) {
   return {
+    publishTransport: null,
     id: "p1",
     userId: "u1",
     status: "SCHEDULED",
