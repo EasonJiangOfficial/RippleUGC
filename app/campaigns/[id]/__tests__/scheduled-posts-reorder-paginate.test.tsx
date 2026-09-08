@@ -275,6 +275,13 @@ describe("CampaignDetailPage — Posted Videos precedes Scheduled Posts", () => 
 });
 
 describe("CampaignDetailPage — Scheduled Posts pagination", () => {
+  it.each([0, 1])("keeps one campaign-scoped create action beside filters with %s posts", async (count) => {
+    mockFetch(count ? [makePost(1)] : []);
+    await renderPage();
+    const action = screen.getByRole("link", { name: "Schedule a post →" });
+    expect(action).toHaveAttribute("href", "/posts/create?campaignId=camp-1");
+    expect(action.parentElement).toContainElement(screen.getByRole("tablist", { name: "Post platform" }));
+  });
   it("renders exactly one page of items on page 1; page 2 shows the remainder", async () => {
     const posts = Array.from({ length: PAGE_SIZE + 2 }, (_, i) => makePost(i + 1));
     mockFetch(posts);

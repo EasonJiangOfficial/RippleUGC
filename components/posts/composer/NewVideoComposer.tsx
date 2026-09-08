@@ -743,6 +743,7 @@ export function NewVideoComposer({
   const [caption, setCaption] = useState("");
   const [hashtags, setHashtags] = useState("");
   const [campaignId, setCampaignId] = useState("");
+  const campaignSeedConsumed = useRef(false);
   const [accountIds, setAccountIds] = useState<string[]>([]);
   // Default to tomorrow morning-ish rather than "now": a schedule time must be
   // in the future, and a pre-filled past time is a guaranteed error toast.
@@ -1914,6 +1915,18 @@ export function NewVideoComposer({
   // effect, not a click), so the same seeding has to happen here too or a
   // one-campaign creator would land on the platforms step with nothing on.
   useEffect(() => {
+    // Campaign-page deep links seed once, only from the accessible roster.
+    // Wait for asynchronous roster loading, and never overwrite a user's edit.
+    if (!campaignSeedConsumed.current && campaigns.length > 0) {
+      campaignSeedConsumed.current = true;
+      const requestedId = new URLSearchParams(window.location.search).get("campaignId");
+      const requested = campaigns.find(campaign => campaign.id === requestedId);
+      if (!campaignId && requested) {
+        setCampaignId(requested.id);
+        setAccountIds(eligibleAccounts(requested.connectedAccounts, railForCampaign(requested)).map(account => account.id));
+        return;
+      }
+    }
     if (!campaignId && campaigns.length === 1) {
       setCampaignId(campaigns[0].id);
       setAccountIds(
@@ -2202,6 +2215,7 @@ export function NewVideoComposer({
    */
   const handleCampaignChange = useCallback(
     (id: string) => {
+      campaignSeedConsumed.current = true;
       if (id === campaignId) return;
       setCampaignId(id);
       const next = campaigns.find((c) => c.id === id);
@@ -5270,6 +5284,7 @@ export function NewVideoComposer({
             batch
               ? undefined
               : (id) => {
+                  campaignSeedConsumed.current = true;
                   setCampaignId(id);
                   // Accounts belong to a campaign — the same reset the
                   // platforms step does, so a switch can never leave a foreign
