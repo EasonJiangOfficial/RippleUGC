@@ -68,6 +68,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     const targets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id } });
     if (!source || targets.length !== stamp.source.targets.length || targets.some(target => !stamp.source.targets.some(row => row.targetId === target.id && row.connectedAccountId === target.connectedAccountId))) return rotate();
     const target = targets.find(row => row.id === source.targetId)!;
+    if ((target.providerPostId && target.providerPostId !== op.remotePostId) || (target.platformPostId && target.providerPostId !== op.remotePostId)) return rotate();
     if (source.connectedAccountId !== candidate.accountMapping.connectedAccountId || source.remoteAccountId !== op.remoteAccountId || source.platform !== candidate.accountMapping.platform) return rotate();
     await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE id=${candidate.accountMapping.creatorMappingId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${source.connectedAccountId} FOR UPDATE`;
@@ -85,11 +86,12 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     const url = safeSwelloPostUrl(observation.url, observation.platform);
     await tx.swelloOperation.update({ where: { id: op.id }, data: {
       remoteStatus: observation.status, ...(url ? { remoteUrl: url } : {}),
-      ...(publishedAt ? { remotePostedAt: publishedAt } : {}), remoteObservedAt: observedAt,
+      ...(publishedAt ? { remotePostedAt: publishedAt } : {}),
+      // Preserve the first terminal observation to bound missing-link retries.
+      remoteObservedAt: op.remoteStatus === "posted" && op.remoteObservedAt ? op.remoteObservedAt : observedAt,
       statusCheckedAt: checkedAt, version: { increment: 1 },
     } });
     if (["SCHEDULED", "PUBLISHING", "FAILED"].includes(target.status) && observation.status === "posted") {
-      if (target.providerPostId && target.providerPostId !== op.remotePostId) throw new Error("Swello target provider identity changed");
       await tx.postTarget.update({ where: { id: target.id }, data: { status: "PUBLISHED", publishedAt, providerPostId: op.remotePostId } });
     } else if (["SCHEDULED", "PUBLISHING"].includes(target.status) && observation.status === "failed") {
       await tx.postTarget.update({ where: { id: target.id }, data: { status: "FAILED" } });
@@ -108,27 +110,40 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
 
 /** Bounded exact-reference polling; no shared changed-feed watermark needed.
  * No remote writes, notification, credit, PlatformPost or earnings mutation. */
-export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch } = {}, budget: Budget = DEFAULT_BUDGET) {
+export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}, budget: Budget = DEFAULT_BUDGET) {
   const result = { checked: 0, applied: 0, unresolved: 0, stale: 0, requests: 0, capped: false };
-  if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true") return result;
+  if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) return result;
   const config = swelloConfig();
   if (!config) return result;
   if (!Number.isInteger(budget.maxOperations) || budget.maxOperations < 1 || budget.maxOperations > 10 || !Number.isInteger(budget.maxRequests) || budget.maxRequests < 1 || budget.maxRequests > 6 || !Number.isInteger(budget.maxDurationMs) || budget.maxDurationMs < 1 || budget.maxDurationMs > 30_000) throw new Error("Invalid status sync budget");
   const deadline = Date.now() + budget.maxDurationMs;
-  const candidates = await prisma.$transaction(tx => tx.swelloOperation.findMany({ where: {
+  const candidates = await prisma.$transaction(async tx => {
+    // A future checkedAt is a durable provider-wide Retry-After deadline, not
+    // normal fairness rotation (which is always <= now). Check it before every
+    // batch, including after restart, so untouched siblings cannot bypass it.
+    if (await tx.swelloOperation.findFirst({ where: { action: "SCHEDULE", statusCheckedAt: { gt: new Date() } }, select: { id: true } })) return [];
+    return tx.swelloOperation.findMany({ where: {
     action: "SCHEDULE", state: "RECEIPT_CONFIRMED", firstAttemptAt: { not: null }, remoteContentId: { not: null }, remotePostId: { not: null },
-    OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: new Date(Date.now() - MIN_POLL_MS) } }],
-  }, select: candidateSelect, orderBy: [{ statusCheckedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }], take: budget.maxOperations + 1 }), TX);
+    AND: [
+      { OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: new Date(Date.now() - MIN_POLL_MS) } }] },
+      // Terminal facts leave the scan. A missing public link gets at most one
+      // day of bounded followups; metrics do not justify polling this forever.
+      { OR: [{ remoteStatus: null }, { remoteStatus: { notIn: ["posted", "failed"] } }, { remoteStatus: "posted", remoteUrl: null, remoteObservedAt: { gte: new Date(Date.now() - 86_400_000) } }] },
+    ],
+    }, select: candidateSelect, orderBy: [{ statusCheckedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }], take: budget.maxOperations + 1 });
+  }, TX);
   result.capped = candidates.length > budget.maxOperations;
   for (const candidate of candidates.slice(0, budget.maxOperations)) {
-    if (Date.now() >= deadline || result.requests >= budget.maxRequests || process.env.SWELLO_STATUS_SYNC_ENABLED !== "true") { result.capped = true; break; }
+    if (Date.now() >= deadline || result.requests >= budget.maxRequests || process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) { result.capped = true; break; }
     let match: SwelloPost | null = null, complete = false, invalid = false, stop = false;
     let cursor: string | undefined;
     const cursors = new Set<string>(), ids = new Set<string>();
     let checkedAt = new Date();
     try {
       while (Date.now() < deadline && result.requests < budget.maxRequests) {
-        const client = new SwelloClient({ ...config, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) }, dependencies);
+        const pageConfig = swelloConfig();
+        if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || !pageConfig || dependencies.shouldContinue?.() === false) { stop = true; break; }
+        const client = new SwelloClient({ ...pageConfig, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) }, dependencies);
         result.requests++;
         const page = await client.posts({ client_reference: candidate.clientReference, status: "all", limit: 500, ...(cursor ? { cursor } : {}) });
         for (const row of page.data.posts) {
