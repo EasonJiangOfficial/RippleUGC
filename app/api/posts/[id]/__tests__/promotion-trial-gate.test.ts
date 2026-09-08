@@ -154,6 +154,7 @@ type Row = Record<string, unknown> & {
   videoId: string | null;
   publishJobId: string | null;
   premiumRail: boolean;
+  publishTransport?: null;
 };
 
 /** The three account shapes, differing ONLY in what ends the trial. */
@@ -207,6 +208,7 @@ function plannedRow(over: Partial<Row> = {}): Row {
     publishHandoff: null,
     publishHandoffAt: null,
     premiumRail: false,
+    publishTransport: null,
     ...over,
   };
 }

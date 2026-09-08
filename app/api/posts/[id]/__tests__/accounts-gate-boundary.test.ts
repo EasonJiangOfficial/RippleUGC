@@ -126,6 +126,7 @@ type Row = {
   reviewDecidedVia: string | null;
   reviewDecidedAt: Date | null;
   reviewDecidedVideoId: string | null;
+  publishTransport?: null;
 };
 
 function baseRow(over: Partial<Row> = {}): Row {
@@ -149,6 +150,7 @@ function baseRow(over: Partial<Row> = {}): Row {
     reviewDecidedVia: null,
     reviewDecidedAt: null,
     reviewDecidedVideoId: null,
+    publishTransport: null,
     ...over,
   };
 }
@@ -304,7 +306,7 @@ describe("the draft→real transition IS new work — refused at zero accounts",
     currentRow = baseRow({
       videoId: null,
       publishJobId: null,
-      status: "SCHEDULED",
+      status: "SCHEDULED", publishTransport: null,
     });
     targetStatuses = [];
 
@@ -324,7 +326,7 @@ describe("the draft→real transition IS new work — refused at zero accounts",
     currentRow = baseRow({
       videoId: null,
       publishJobId: null,
-      status: "SCHEDULED",
+      status: "SCHEDULED", publishTransport: null,
     });
     targetStatuses = [];
 

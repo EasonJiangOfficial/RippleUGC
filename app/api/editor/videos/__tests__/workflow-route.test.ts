@@ -76,6 +76,7 @@ function post(over: Record<string, unknown> = {}) {
   return {
     id: "post-1",
     userId: "creator-a", // assigned
+    publishTransport: null,
     creativePhase: "EDITING",
     editorState: "NOT_STARTED",
     editStartedAt: null,
@@ -135,6 +136,32 @@ describe("auth", () => {
     const res = await PATCH(req({ action: "START" }), params);
     expect(res.status).toBe(404);
     expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("publishing transport ownership", () => {
+  it.each(["SWELLO", "UNKNOWN", undefined])("refuses Start for transport %s without state writes", async (publishTransport) => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(post({ publishTransport }));
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("transport changed after initial read", () => {
+  it("Finish refuses under Post lock before closing breaks or attaching a cut", async () => {
+    const active = post({ editorState: "IN_PROGRESS", editedByUserId: "editor-1", editStartedAt: new Date() });
+    mockPrisma.scheduledPost.findUnique.mockResolvedValueOnce(active).mockResolvedValue({ ...active, publishTransport: "SWELLO" });
+    const res = await PATCH(req({ action: "FINISH" }), params);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.editBreak.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.postEditDelivery.create).not.toHaveBeenCalled();
+  });
+  it("Start's atomic claim requires stored null and reports a lost claim", async () => {
+    mockPrisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
+    expect((await PATCH(req({ action: "START" }), params)).status).toBe(409);
+    expect(mockPrisma.scheduledPost.updateMany.mock.calls[0][0].where.publishTransport).toBeNull();
   });
 });
 

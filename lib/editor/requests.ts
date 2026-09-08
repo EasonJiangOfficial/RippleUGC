@@ -66,6 +66,7 @@ import { EDIT_REQUEST_OPEN_STATUSES } from "@/lib/posts/editor-hold";
 // ⚠️ A PURE LEAF (no Prisma, no next/*): the NAMED rail's deadline columns, so
 // a POOL delivery can stop the named rail's clocks with the same function the
 // named rail's own FINISH uses. See `attachDeliveredCutInTx`.
+import { lockLegacyEditorPost, EDIT_TRANSPORT_REFUSAL } from "@/lib/editor/locked-post";
 import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 import {
   notifyCreatorRequestCancelled,
@@ -623,6 +624,7 @@ export type CreateEditRequestResult =
        *    action is "choose a plan", not "buy credits".
        *  INSUFFICIENT_CREDITS / CREDITS_HALTED / ACCOUNT_FROZEN — from the engine. */
       reason:
+        | "PUBLISHING_TRANSPORT_OWNED"
         | "NO_REFERENCE_VIDEO"
         | "INVALID_ASSET_PATH"
         /** `autoEdit: true` with an empty ingredient bundle (owner, 2026-08-08). */
@@ -801,10 +803,18 @@ async function attachIngredientsOnDuplicate(
   if (carried.length === 0) return result;
 
   return prisma.$transaction(async (tx) => {
+    const linked = await tx.editRequest.findUnique({ where: { id: result.editRequestId }, select: { scheduledPostId: true, creatorUserId: true } });
+    if (linked?.scheduledPostId && !await lockLegacyEditorPost(tx, linked.scheduledPostId, input.creatorUserId)) {
+      return { ok: false as const, status: 409 as const, reason: "PUBLISHING_TRANSPORT_OWNED" as const, message: EDIT_TRANSPORT_REFUSAL };
+    }
     // Same lock as creation and staged-byte cleanup. A concurrent retry cannot
     // attach bytes while a refusal is deciding which paths are still orphans.
     await acquireTrialSubsidyLock(tx, input.creatorUserId);
+    await tx.$queryRaw`SELECT "id" FROM "EditRequest" WHERE "id" = ${result.editRequestId} FOR UPDATE`;
     const current = await tx.editRequest.findUnique({ where: { id: result.editRequestId } });
+    if (current && current.scheduledPostId !== linked?.scheduledPostId) return {
+      ok: false as const, status: 409 as const, reason: "PUBLISHING_TRANSPORT_OWNED" as const, message: EDIT_TRANSPORT_REFUSAL,
+    };
     const collision = resolveClientKeyCollision(current, input.creatorUserId);
     if (!collision || !collision.ok) return collision ?? {
       ok: false as const, status: 409 as const, reason: "REQUEST_ALREADY_FINISHED" as const,
@@ -930,6 +940,10 @@ export async function createEditRequest(
 
   const outcome = await prisma.$transaction<CreateEditRequestResult>(
     async (tx) => {
+      // Post precedes the creator advisory/credit locks and every child write.
+      if (input.scheduledPostId && !await lockLegacyEditorPost(tx, input.scheduledPostId, input.creatorUserId)) {
+        return { ok: false, status: 409, reason: "PUBLISHING_TRANSPORT_OWNED", message: EDIT_TRANSPORT_REFUSAL };
+      }
       // ── (3) THE FREE TRIAL'S SUBSIDISED-EDIT CAP. ───────────────────────
       //
       // Owner, 2026-08-08: posting and warm-up are covered by the partnership,
@@ -1796,9 +1810,18 @@ export async function deliverEditRequest(
   const now = new Date();
   const result = await prisma.$transaction<DeliverEditRequestResult>(
     async (tx) => {
+      const linked = await tx.editRequest.findFirst({
+        where: { id: editRequestId, editorUserId, ...scopeWhere },
+        select: { scheduledPostId: true, creatorUserId: true },
+      });
+      if (linked?.scheduledPostId && !await lockLegacyEditorPost(tx, linked.scheduledPostId, linked.creatorUserId)) {
+        return { ok: false, status: 409, message: EDIT_TRANSPORT_REFUSAL };
+      }
       const flip = await tx.editRequest.updateMany({
         where: {
           id: editRequestId,
+          scheduledPostId: linked?.scheduledPostId ?? null,
+          ...(linked ? { creatorUserId: linked.creatorUserId } : {}),
           status: EDIT_REQUEST_STATUS.CLAIMED,
           editorUserId,
           ...scopeWhere,
@@ -2988,6 +3011,10 @@ export async function requestEditRevision(
         };
       }
 
+      if (row.scheduledPostId && !await lockLegacyEditorPost(tx, row.scheduledPostId, creatorUserId)) {
+        return { ok: false, status: 409, message: EDIT_TRANSPORT_REFUSAL };
+      }
+
       // ── (a2) SERIALISE WITH THIS EDITOR'S CLAIM GATE ─────────────────────
       //
       // ⛳ THE CAP'S OWN MODULE PRE-REGISTERED THIS EXACT FUNCTION. Read
@@ -3048,6 +3075,7 @@ export async function requestEditRevision(
         where: {
           id: editRequestId,
           creatorUserId,
+          scheduledPostId: row.scheduledPostId,
           status: EDIT_REQUEST_STATUS.DELIVERED,
         },
         data: {

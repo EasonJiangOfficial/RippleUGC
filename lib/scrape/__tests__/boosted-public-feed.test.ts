@@ -34,6 +34,12 @@ import {
   parseBoostedInstagramPage,
   parseBoostedTikTokPage,
 } from "../boosted-public-feed";
+it("does not spend a provider request after an advisory was cancelled", async () => {
+  const controller = new AbortController(); controller.abort();
+  const fetch = vi.fn();
+  await expect(createBoostedFeedScraper("INSTAGRAM", { signal: controller.signal, fetch }).resolve("handle")).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
+});
 const ig = () => ({
   pk: "3912497889073777967",
   code: "ABC",

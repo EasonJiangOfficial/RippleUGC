@@ -272,7 +272,11 @@ export async function linkReferenceVideo(
     const cleaned = stripHashtags(caption);
     if (cleaned.length > 0 && !cleaned.startsWith(TUTORIAL_DESCRIPTION_PREFIX)) {
       await prisma.scheduledPost.updateMany({
-        where: { id: postId, userId, description: "" },
+        // Reference links and scripts are planner metadata. A caption is a
+        // publishing input: once another transport owns the post, only its
+        // confirmed change workflow may alter that input. Keep this in the
+        // write predicate so an ownership change cannot race the auto-fill.
+        where: { id: postId, userId, description: "", publishTransport: null },
         data: { description: clampDescription(cleaned) },
       });
     }

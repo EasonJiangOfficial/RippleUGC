@@ -5,6 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
 import {
   earliestScheduleMs,
   leadTimeRefusal,
@@ -1598,6 +1599,16 @@ async function settlePromotionCharge(
   await receipt.refundIfUnplaced?.();
 }
 
+function postTransportConflictResponse(): NextResponse {
+  return NextResponse.json({ error: new PostTransportOwnedError().message, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
+}
+
+async function legacyPostMutationConflict(id: string): Promise<NextResponse> {
+  const owner = await prisma.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
+  if (owner && owner.publishTransport !== null) throw new PostTransportOwnedError();
+  return concurrentPublishConflictResponse();
+}
+
 async function patchHandler(
   req: NextRequest,
   { params }: Params,
@@ -1736,6 +1747,26 @@ async function patchHandler(
   }
 
   const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, handOffEditorUserId, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview, premiumRail: requestedPremiumRail } = parsed.data;
+
+  // Stored ownership, never the rollout flag, decides whether legacy mutation
+  // code may run. Harmless board edits have no release/enqueue fallthrough.
+  if (post.publishTransport !== null) {
+    if (!isPlannerOnlyPostMutation(parsed.data)) return postTransportConflictResponse();
+    const changed = await prisma.scheduledPost.updateMany({
+      where: { id, userId: userId! },
+      data: {
+        ...(script !== undefined ? { script: script ?? null } : {}),
+        ...(sortOrder !== undefined ? { sortOrder } : {}),
+        ...(creativePhase !== undefined ? { creativePhase } : {}),
+        ...(manualPostUrls !== undefined ? { manualPostUrls: manualPostUrls as Prisma.InputJsonValue } : {}),
+      },
+    });
+    if (changed.count !== 1) return await legacyPostMutationConflict(id);
+    const row = await prisma.scheduledPost.findFirst({ where: { id, userId: userId! } });
+    if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    publishPostEvent(id, { status: row.status, creativePhase: row.creativePhase, sortOrder: row.sortOrder });
+    return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS });
+  }
 
   // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ────────────────
   // Refuse only the fields that COMMIT A POST TO PUBLICATION, never the
@@ -3295,6 +3326,8 @@ async function patchHandler(
       // still mirrors the charge's gates exactly (rail, shape, plan).
       const { charged } = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+        const owner = await tx.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
+        if (!owner || owner.publishTransport !== null) throw new PostTransportOwnedError();
         return recordScheduledPostPublishable(
           { ...promotionIntent, tx },
           id,
@@ -3750,7 +3783,7 @@ async function patchHandler(
       try {
         cas = await prisma.$transaction(async (tx) => {
           const res = await tx.scheduledPost.updateMany({
-            where: { id, status: post.status, publishJobId: post.publishJobId },
+            where: { id, status: post.status, publishJobId: post.publishJobId, publishTransport: null },
             data: casData,
           });
           if (res.count === 1) {
@@ -3798,11 +3831,13 @@ async function patchHandler(
       }
     } else {
       cas = await prisma.scheduledPost.updateMany({
-        where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere },
+        where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null },
         data: casData,
       });
     }
-    if (cas.count !== 1) return concurrentPublishConflictResponse();
+    if (cas.count !== 1) {
+      return await legacyPostMutationConflict(id);
+    }
     const row = await prisma.scheduledPost.findUnique({ where: { id } });
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
     updated = row;
@@ -4071,9 +4106,10 @@ async function patchHandler(
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true },
+        select: { status: true, publishJobId: true, publishTransport: true },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
+      if (locked.publishTransport !== null) throw new PostTransportOwnedError();
       if (!editableStatuses.includes(locked.status)) {
         return {
           ok: false as const,
@@ -4108,14 +4144,14 @@ async function patchHandler(
       let row: ScheduledPost;
       {
         row = await tx.scheduledPost.update({
-          where: { id },
+          where: { id, publishTransport: null },
           data: {
             ...baseUpdateData,
             ...(newDate ? { scheduledAt: newDate } : {}),
           },
         });
       }
-      await tx.postTarget.deleteMany({ where: { scheduledPostId: id } });
+      await tx.postTarget.deleteMany({ where: { scheduledPostId: id, scheduledPost: { publishTransport: null } } });
       await tx.postTarget.createMany({ data: targetRows });
 
       // ⛳ THE PLATFORM SET IS THE PRICE (owner, 2026-08-15). `PREMIUM_POST` is
@@ -4296,69 +4332,75 @@ async function patchHandler(
     !postToAccountIds &&
     (tiktokSettings || youtubeSettings || instagramSettings)
   ) {
-    const targets = await prisma.postTarget.findMany({
-      where: { scheduledPostId: id },
-      include: {
-        connectedAccount: { select: { id: true, platform: true, username: true } },
-      },
-    });
-    for (const t of targets) {
-      // Never rewrite already-PUBLISHED target settings — the live post on
-      // the platform was already published with the prior settings, and
-      // editing the row now would only mislead anyone reading the planner.
-      if (t.status === "PUBLISHED" || t.status === "PUBLISHING") continue;
+    const settingsResult = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+      const owner = await tx.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
+      if (!owner || owner.publishTransport !== null) throw new PostTransportOwnedError();
+      const targets = await tx.postTarget.findMany({
+        where: { scheduledPostId: id },
+        include: {
+          connectedAccount: { select: { id: true, platform: true, username: true } },
+        },
+      });
+      for (const t of targets) {
+        // Never rewrite already-PUBLISHED target settings — the live post on
+        // the platform was already published with the prior settings, and
+        // editing the row now would only mislead anyone reading the planner.
+        if (t.status === "PUBLISHED" || t.status === "PUBLISHING") continue;
 
-      const tt = tiktokSettings?.[t.connectedAccountId];
-      if (t.connectedAccount.platform === "TIKTOK" && tt) {
-        if (tt.isBrandedContent && tt.privacyLevel === "SELF_ONLY") {
-          return NextResponse.json(
-            {
-              error: `TikTok ${formatHandle(t.connectedAccount.username)}: branded content cannot use the private (Only Me) privacy level.`,
+        const tt = tiktokSettings?.[t.connectedAccountId];
+        if (t.connectedAccount.platform === "TIKTOK" && tt) {
+          if (tt.isBrandedContent && tt.privacyLevel === "SELF_ONLY") {
+            return NextResponse.json(
+              {
+                error: `TikTok ${formatHandle(t.connectedAccount.username)}: branded content cannot use the private (Only Me) privacy level.`,
+              },
+              { status: 400 },
+            );
+          }
+          await tx.postTarget.update({
+            where: { id: t.id, scheduledPost: { publishTransport: null } },
+            data: {
+              tiktokPrivacyLevel: tt.privacyLevel,
+              tiktokAllowComment: tt.allowComment,
+              tiktokAllowDuet: tt.allowDuet,
+              tiktokAllowStitch: tt.allowStitch,
+              tiktokIsBrandOrganic: tt.isBrandOrganic,
+              tiktokIsBrandedContent: tt.isBrandedContent,
             },
-            { status: 400 },
-          );
+          });
         }
-        await prisma.postTarget.update({
-          where: { id: t.id },
-          data: {
-            tiktokPrivacyLevel: tt.privacyLevel,
-            tiktokAllowComment: tt.allowComment,
-            tiktokAllowDuet: tt.allowDuet,
-            tiktokAllowStitch: tt.allowStitch,
-            tiktokIsBrandOrganic: tt.isBrandOrganic,
-            tiktokIsBrandedContent: tt.isBrandedContent,
-          },
-        });
-      }
 
-      const yt = youtubeSettings?.[t.connectedAccountId];
-      if (t.connectedAccount.platform === "YOUTUBE" && yt) {
-        await prisma.postTarget.update({
-          where: { id: t.id },
-          data: {
-            youtubeTitle: yt.title,
-            youtubePrivacy: yt.privacy,
-            youtubeMadeForKids: yt.madeForKids,
-            ...(yt.categoryId ? { youtubeCategoryId: yt.categoryId } : {}),
-          },
-        });
-      }
+        const yt = youtubeSettings?.[t.connectedAccountId];
+        if (t.connectedAccount.platform === "YOUTUBE" && yt) {
+          await tx.postTarget.update({
+            where: { id: t.id, scheduledPost: { publishTransport: null } },
+            data: {
+              youtubeTitle: yt.title,
+              youtubePrivacy: yt.privacy,
+              youtubeMadeForKids: yt.madeForKids,
+              ...(yt.categoryId ? { youtubeCategoryId: yt.categoryId } : {}),
+            },
+          });
+        }
 
-      // Instagram Trial Reels — settings-only edit on a not-yet-published
-      // target. trialReel=false explicitly CLEARS the column (back to a
-      // normal reel); trialReel=true writes the graduation strategy. Only
-      // INSTAGRAM targets are touched, so an entry keyed by a TikTok/
-      // YouTube accountId is ignored.
-      const ig = instagramSettings?.[t.connectedAccountId];
-      if (t.connectedAccount.platform === "INSTAGRAM" && ig) {
-        await prisma.postTarget.update({
-          where: { id: t.id },
-          data: {
-            igTrialReelType: ig.trialReel ? ig.trialReelType : null,
-          },
-        });
+        // Instagram Trial Reels — settings-only edit on a not-yet-published
+        // target. trialReel=false explicitly CLEARS the column (back to a
+        // normal reel); trialReel=true writes the graduation strategy. Only
+        // INSTAGRAM targets are touched, so an entry keyed by a TikTok/
+        // YouTube accountId is ignored.
+        const ig = instagramSettings?.[t.connectedAccountId];
+        if (t.connectedAccount.platform === "INSTAGRAM" && ig) {
+          await tx.postTarget.update({
+            where: { id: t.id, scheduledPost: { publishTransport: null } },
+            data: {
+              igTrialReelType: ig.trialReel ? ig.trialReelType : null,
+            },
+          });
+        }
       }
-    }
+    });
+    if (settingsResult) return settingsResult;
   }
 
   // ─── Re-queue: reset stale targets to match the parent's new status ──────
@@ -4382,6 +4424,7 @@ async function patchHandler(
       where: {
         scheduledPostId: id,
         status: { in: ["FAILED", "REJECTED"] },
+        scheduledPost: { publishTransport: null },
       },
       data: { status: requeueStatus },
     });
@@ -4472,9 +4515,10 @@ async function patchHandler(
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true },
+        select: { status: true, publishJobId: true, publishTransport: true },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
+      if (locked.publishTransport !== null) throw new PostTransportOwnedError();
       // The parent write committed (resolvedStatus, post.publishJobId — untouched).
       // A mismatch means a concurrent writer re-armed the row (e.g. /approve
       // released it to SCHEDULED under a fresh job) — abort so we never null a live
@@ -4505,12 +4549,12 @@ async function patchHandler(
       // observe parent-moved-targets-not (or vice versa). By-id writes are safe
       // here: the FOR UPDATE lock + the re-read above ARE the compare-and-set.
       await tx.postTarget.updateMany({
-        where: { scheduledPostId: id },
+        where: { scheduledPostId: id, scheduledPost: { publishTransport: null } },
         data: { status: "PENDING_APPROVAL" },
       });
       if (post.publishJobId) {
         await tx.scheduledPost.update({
-          where: { id },
+          where: { id, publishTransport: null },
           data: { publishJobId: null },
         });
       }
@@ -4529,7 +4573,7 @@ async function patchHandler(
           `[posts] re-hold refused for ${id}: ${reHold.liveCount} target(s) already publishing/published — not demoted.`,
         );
       }
-      return concurrentPublishConflictResponse();
+      return await legacyPostMutationConflict(id);
     }
     // Stale publish-job removal now that the row is committed PENDING_APPROVAL with
     // a null job — the worker can no longer claim it regardless of this cleanup.
@@ -4687,9 +4731,10 @@ async function patchHandler(
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true },
+        select: { status: true, publishJobId: true, publishTransport: true },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
+      if (locked.publishTransport !== null) throw new PostTransportOwnedError();
       if (
         locked.status !== post.status ||
         locked.publishJobId !== post.publishJobId
@@ -4711,7 +4756,7 @@ async function patchHandler(
         };
       }
       await tx.postTarget.updateMany({
-        where: { scheduledPostId: id, status: "PENDING_APPROVAL" },
+        where: { scheduledPostId: id, status: "PENDING_APPROVAL", scheduledPost: { publishTransport: null } },
         data: { status: "SCHEDULED" },
       });
 
@@ -4771,7 +4816,7 @@ async function patchHandler(
       // status + fresh job (or a null job for a non-eligible drop-the-hold) commit
       // in ONE write — the row is never (SCHEDULED, stale-job).
       const row = await tx.scheduledPost.update({
-        where: { id },
+        where: { id, publishTransport: null },
         data: {
           status: "SCHEDULED",
           ...(releaseEligible
@@ -4819,7 +4864,7 @@ async function patchHandler(
           `[posts] release refused for ${id}: ${release.liveCount} target(s) already publishing/published — not promoted.`,
         );
       }
-      return concurrentPublishConflictResponse();
+      return await legacyPostMutationConflict(id);
     }
     // Adopt the locked row so the SSE event + response reflect the released state.
     updated = release.row;
@@ -4993,7 +5038,7 @@ async function patchHandler(
         // branches — only the `data` differs. `count` tells us whether the CAS
         // won, and EVERYTHING below is conditional on it.
         const rolledBack = await prisma.scheduledPost.updateMany({
-          where: { id, status: "SCHEDULED", publishJobId: releaseJobId },
+          where: { id, status: "SCHEDULED", publishJobId: releaseJobId, publishTransport: null },
           data: reHoldIsExitable
             ? {
                 status: "PENDING_APPROVAL",
@@ -5036,7 +5081,7 @@ async function patchHandler(
           // Only when the parent CAS won: if it lost, the row belongs to
           // another writer and its targets are that writer's business.
           await prisma.postTarget.updateMany({
-            where: { scheduledPostId: id, status: "SCHEDULED" },
+            where: { scheduledPostId: id, status: "SCHEDULED", scheduledPost: { publishTransport: null } },
             data: { status: "PENDING_APPROVAL" },
           });
           // `updated` was adopted from the (now reverted) release row, so
@@ -5302,6 +5347,7 @@ async function patchHandler(
         ...(rescheduleToSheet
           ? { publishHandoff: updated.publishHandoff }
           : { publishHandoff: null }),
+        publishTransport: null,
       },
       data: rescheduleToSheet
         ? { ...SHEET_HANDOFF_CLAIM_DATA }
@@ -5341,7 +5387,7 @@ async function patchHandler(
         lost?.status === "PARTIALLY_PUBLISHED";
       // A vanished row counts as "someone else took it" — 409, never a 200 that
       // reports a schedule for a post that no longer exists.
-      if (!publishTookIt) return concurrentPublishConflictResponse();
+      if (!publishTookIt) return await legacyPostMutationConflict(id);
     }
     // ⛳ ADOPT WHAT THE CAS ACTUALLY WROTE (2026-08-14). `updated` is the
     // PRE-CAS row — the `updateMany` above writes columns straight to the
@@ -5426,7 +5472,7 @@ async function patchHandler(
         // SHEET_PENDING so a concurrent winner is never clobbered.
         if (written.kind === "ALREADY_PUBLISHED") {
           await prisma.scheduledPost.updateMany({
-            where: { id, publishHandoff: "SHEET_PENDING" },
+            where: { id, publishHandoff: "SHEET_PENDING", publishTransport: null },
             data: {
               scheduledAt: post.scheduledAt,
               publishHandoff: post.publishHandoff,
@@ -5725,7 +5771,7 @@ async function patchHandler(
 
     if (post.publishJobId) {
       const disarmed = await prisma.scheduledPost.updateMany({
-        where: { id, publishJobId: post.publishJobId, videoId: null },
+        where: { id, publishJobId: post.publishJobId, videoId: null, publishTransport: null },
         data: { publishJobId: null },
       });
       // Winner only — mirrors cancel.ts. Non-fatal: the row already has a null
@@ -5895,6 +5941,7 @@ export const PATCH = routeHandler(
       return res;
     } catch (err) {
       await settlePromotionCharge(receipt);
+      if (err instanceof PostTransportOwnedError) return postTransportConflictResponse();
       throw err;
     }
   },
@@ -5942,6 +5989,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (post.publishTransport !== null) return postTransportConflictResponse();
 
   // The research agent's confirm card only offers EMPTY rows. Confirm can
   // land an hour later; if footage was attached since then, refuse rather
@@ -6059,10 +6107,10 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     // status/job change since the read → 0 rows → 409, never an unconditional
     // CANCELLED stamp over a live post.
     const dismissCas = await prisma.scheduledPost.updateMany({
-      where: { id, status: post.status, publishJobId: post.publishJobId },
+      where: { id, status: post.status, publishJobId: post.publishJobId, publishTransport: null },
       data: { status: "CANCELLED" },
     });
-    if (dismissCas.count !== 1) return concurrentPublishConflictResponse();
+    if (dismissCas.count !== 1) return await legacyPostMutationConflict(id);
     publishPostEvent(id, { status: "CANCELLED" });
     return NextResponse.json({ success: true, dismissed: true });
   }
@@ -6093,9 +6141,10 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
     const locked = await tx.scheduledPost.findUnique({
       where: { id },
-      select: { status: true, publishJobId: true },
+      select: { status: true, publishJobId: true, publishTransport: true },
     });
     if (!locked) return { ok: false as const, reason: "gone" as const };
+    if (locked.publishTransport !== null) throw new PostTransportOwnedError();
     // A worker claimed/published it since the read (or it was already published in
     // a race the top gate missed) — never delete a live/in-flight publication.
     if (
@@ -6130,7 +6179,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     }
     // Neutralize against worker claims before any external side effect.
     await tx.scheduledPost.update({
-      where: { id },
+      where: { id, publishTransport: null },
       data: { status: "CANCELLED", publishJobId: null },
     });
     return { ok: true as const };
@@ -6155,7 +6204,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       );
     }
     // stale — the row moved since the read; the client should refetch and retry.
-    return concurrentPublishConflictResponse();
+    return await legacyPostMutationConflict(id);
   }
 
   // ⛳ THE SECOND EXIT, AND THE ONLY ONE THAT FAILS CLOSED (2026-08-14).
@@ -6408,7 +6457,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
 
   // Storage is gone (or there was no video) — now remove the DB rows.
   // Delete the post — cascades to targets, logs, approval records.
-  await prisma.scheduledPost.delete({ where: { id } });
+  await prisma.scheduledPost.delete({ where: { id, publishTransport: null } });
 
   if (post.video && !videoStillUsedBySibling) {
     await prisma.video.delete({ where: { id: post.video.id } }).catch(() => {
@@ -6424,4 +6473,11 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ success: true });
 }
 
-export const DELETE = routeHandler("posts/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("posts/[id] DELETE", async (req: NextRequest, ctx: Params) => {
+  try {
+    return await deleteHandler(req, ctx);
+  } catch (error) {
+    if (error instanceof PostTransportOwnedError) return postTransportConflictResponse();
+    throw error;
+  }
+});

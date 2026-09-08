@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * The anonymous decisions: APPROVE and DENY — each with OPTIONAL feedback.
  *
@@ -130,6 +131,7 @@ export async function applyReviewLinkDecision(
     where: { id: postId },
     select: {
       status: true,
+      publishTransport: true,
       rejectionReason: true,
       reviewDecidedVia: true,
       // The CREATOR, for the in-app denial notification below.
@@ -176,6 +178,10 @@ export async function applyReviewLinkDecision(
     }
   }
 
+  if (!isLegacyPublishTransport(current)) {
+    return { ok: false, status: 409, error: "This post cannot be changed through this review link." };
+  }
+
   // ── State-machine guard ─────────────────────────────────────────────────
   // Only a genuinely pending post can be decided. Approving an already-decided,
   // withdrawn, cancelled, failed, or draft post fails cleanly here rather than
@@ -213,6 +219,7 @@ export async function applyReviewLinkDecision(
   const stamp = await prisma.scheduledPost.updateMany({
     where: {
       id: postId,
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       // Token IDENTITY: this must still be the very link the caller presented.
       // A rotation (which mints a new token) invalidates this decision.

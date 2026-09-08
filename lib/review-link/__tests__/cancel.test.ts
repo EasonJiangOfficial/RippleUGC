@@ -40,6 +40,7 @@ const JOB_ID = "post-p1-1753363200000";
 
 function scheduledLinkPost(overrides: Record<string, unknown> = {}) {
   return {
+    publishTransport: null,
     id: "p1",
     status: "SCHEDULED",
     publishJobId: JOB_ID,
@@ -85,6 +86,7 @@ describe("cancelLinkApproval — the happy path", () => {
     const cas = mocks.prisma.scheduledPost.updateMany.mock.calls[0][0];
     expect(cas.where).toEqual({
       id: "p1",
+      publishTransport: null,
       status: "SCHEDULED",
       publishJobId: JOB_ID,
     });
@@ -105,7 +107,7 @@ describe("cancelLinkApproval — the happy path", () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValue(scheduledLinkPost());
     await cancelLinkApproval("p1");
     expect(mocks.prisma.postTarget.updateMany).toHaveBeenCalledWith({
-      where: { scheduledPostId: "p1", status: "SCHEDULED" },
+      where: { scheduledPostId: "p1", status: "SCHEDULED", scheduledPost: { publishTransport: null } },
       data: { status: "PENDING_APPROVAL" },
     });
   });

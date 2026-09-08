@@ -33,8 +33,12 @@ const enqueueEmail = vi.hoisted(() =>
 );
 
 vi.mock("@/lib/prisma", () => {
-  const matchWhere = (row: any, where: any) =>
+  const matchWhere = (row: any, where: any): boolean =>
     Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "scheduledPost") {
+        const parent = store.posts.get(row.scheduledPostId);
+        return Boolean(parent) && matchWhere(parent, v);
+      }
       if (k === "plannedEditRequests") {
         const statuses = (v as any).none.status.in;
         return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
@@ -125,6 +129,7 @@ function seedHeldPost(
   extra: Partial<Record<string, unknown>> = {},
 ) {
   store.posts.set(id, {
+    publishTransport: null,
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",

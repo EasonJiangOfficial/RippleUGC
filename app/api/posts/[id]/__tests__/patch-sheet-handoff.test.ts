@@ -169,6 +169,7 @@ type Row = Record<string, unknown> & {
   scheduledAt: Date;
   publishJobId: string | null;
   publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
+  publishTransport?: null;
 };
 
 const CAMP_OWN = {
@@ -247,6 +248,7 @@ function baseRow(over: Partial<Row> = {}): Row {
     // free API rail, which is the whole point of the default; these fixtures opt
     // in so the handoff behaviour they pin is reachable at all.
     premiumRail: true,
+    publishTransport: null,
     ...over,
   };
 }

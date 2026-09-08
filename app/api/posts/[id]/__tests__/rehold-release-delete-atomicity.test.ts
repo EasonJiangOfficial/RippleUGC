@@ -165,6 +165,7 @@ type PostRow = {
   footageApprovedAt: Date | null;
   warmupScheduled: boolean;
   manualPostUrls: unknown;
+  publishTransport?: null;
 };
 type TargetRow = {
   id: string;
@@ -178,7 +179,8 @@ type TargetRow = {
 // `history` records the (status, publishJobId) after each parent write so a test
 // can prove the row was never observable in a forbidden intermediate state.
 let db: { post: PostRow; targets: TargetRow[]; deleted: boolean; editAssets: number };
-let history: Array<{ status: string; publishJobId: string | null }>;
+let history: Array<{ status: string; publishJobId: string | null;
+}>;
 
 const FUTURE = new Date(Date.now() + 60 * 60 * 1000);
 const PAST = new Date(Date.now() - 60 * 60 * 1000);
@@ -198,6 +200,7 @@ function makePost(over: Partial<PostRow> = {}): PostRow {
     footageApprovedAt: null,
     warmupScheduled: false,
     manualPostUrls: null,
+    publishTransport: null,
     ...over,
   };
 }
@@ -551,7 +554,7 @@ describe("PATCH release — status + fresh job commit together (Codex F5)", () =
 
 describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
   it("emptyOnly=1 refuses a row that now has footage — 403, no storage delete, row kept", async () => {
-    db.post = makePost({ status: "SCHEDULED", videoId: "vid-1", publishJobId: OLD_JOB });
+    db.post = makePost({ status: "SCHEDULED", videoId: "vid-1", publishJobId: OLD_JOB, publishTransport: null });
     const req = new NextRequest(
       `http://localhost/api/posts/${POST_ID}?emptyOnly=1`,
       { method: "DELETE" },
@@ -564,7 +567,7 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
   });
 
   it("emptyOnly omitted still deletes a filmed row the planner asked to remove", async () => {
-    db.post = makePost({ status: "SCHEDULED", videoId: "vid-1", publishJobId: OLD_JOB });
+    db.post = makePost({ status: "SCHEDULED", videoId: "vid-1", publishJobId: OLD_JOB, publishTransport: null });
     db.targets = [makeTarget({ status: "SCHEDULED" })];
     const res = await DELETE(delReq(), { params });
     expect(res.status).toBe(200);
@@ -582,7 +585,7 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
   // left in the database. Meanwhile the research agent had shown the creator a
   // card reading "empty (no footage)".
   it("emptyOnly=1 refuses a row holding staged clips, even with videoId null", async () => {
-    db.post = makePost({ status: "SCHEDULED", videoId: null, publishJobId: OLD_JOB });
+    db.post = makePost({ status: "SCHEDULED", videoId: null, publishJobId: OLD_JOB, publishTransport: null });
     db.editAssets = 6;
     const req = new NextRequest(
       `http://localhost/api/posts/${POST_ID}?emptyOnly=1`,
@@ -600,7 +603,7 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
   // The guard must still let a genuinely empty row through, or "refuse
   // everything" would be a passing but useless fix.
   it("emptyOnly=1 still deletes a row with no video and no staged clips", async () => {
-    db.post = makePost({ status: "SCHEDULED", videoId: null, publishJobId: OLD_JOB });
+    db.post = makePost({ status: "SCHEDULED", videoId: null, publishJobId: OLD_JOB, publishTransport: null });
     db.editAssets = 0;
     const req = new NextRequest(
       `http://localhost/api/posts/${POST_ID}?emptyOnly=1`,

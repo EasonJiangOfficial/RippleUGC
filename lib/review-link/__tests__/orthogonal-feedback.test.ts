@@ -47,6 +47,7 @@ beforeEach(() => {
 function primeReads(after: string, reason: string | null = null) {
   mocks.prisma.scheduledPost.findUnique
     .mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,

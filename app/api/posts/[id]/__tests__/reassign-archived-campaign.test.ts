@@ -99,6 +99,7 @@ beforeEach(() => {
   // A normal SCHEDULED, owned post with a video already attached (so the
   // draft→real quota gate is skipped and we reach the campaign check).
   prismaMock.scheduledPost.findFirst.mockResolvedValue({
+    publishTransport: null,
     id: POST_ID,
     userId: USER_ID,
     status: "SCHEDULED",

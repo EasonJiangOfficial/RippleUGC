@@ -158,7 +158,7 @@ function filmingPostInCampaign(campaignId: string | null) {
     videoId: "vid-1",
     campaignId,
     publishJobId: null,
-    warmupScheduled: false,
+    warmupScheduled: false, publishTransport: null,
   };
 }
 
