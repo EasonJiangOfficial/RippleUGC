@@ -850,6 +850,7 @@ export const postForMeProvider: PostingProvider = {
           // survives someone widening that clause.
           viewCount: true,
           viewsSyncedAt: true,
+          ...(options.recovery ? { viewsFrozen: true } : {}),
           // The CAUSAL id. `PostTarget.providerPostId` is the PFM
           // `social_post_id` recorded when WE published this video; a feed
           // item produced by that publish carries the same id. Both matching
@@ -1128,6 +1129,7 @@ export const postForMeProvider: PostingProvider = {
             // Mark consumed locally regardless of outcome so this process never
             // tries the same phantom for two different native ids.
             consumedPhantomIds.add(bestPhantom.id);
+            if (options.recovery && bestPhantom.viewsFrozen) return;
             try {
               // DB-level 1:1 claim, as a compare-and-swap on the exact id we
               // read. A concurrent sync (the 3 worker services all run this)
@@ -1141,6 +1143,7 @@ export const postForMeProvider: PostingProvider = {
                 where: {
                   id: bestPhantom.id,
                   platformPostId: bestPhantom.platformPostId,
+                  ...(options.recovery ? { viewsFrozen: false } : {}),
                   ...(options.recovery ? { OR: [{ viewsSyncedAt: null }, { viewsSyncedAt: { lte: observedAt } }] } : {}),
                 },
                 data: {
@@ -1187,6 +1190,10 @@ export const postForMeProvider: PostingProvider = {
                 }
                 synced++;
                 return;
+              }
+              if (options.recovery) {
+                const fresh = await prisma.platformPost.findUnique({ where: { id: bestPhantom.id }, select: { viewsFrozen: true, viewsSyncedAt: true } });
+                if (fresh?.viewsFrozen || (fresh?.viewsSyncedAt && fresh.viewsSyncedAt > observedAt)) return;
               }
               // count === 0: another process already promoted this phantom to
               // the native id → the native row now exists. Fall through to the
@@ -1359,6 +1366,7 @@ export const postForMeProvider: PostingProvider = {
       };
       const mergeCandidates: MergeCandidate[] = [];
       for (const phantom of remainingPhantoms) {
+        if (options.recovery && phantom.viewsFrozen) continue;
         const phantomCap = normCaption(phantom.caption);
         if (!phantomCap) continue;
         let bestId: string | null = null;
@@ -1464,7 +1472,15 @@ export const postForMeProvider: PostingProvider = {
         }
         try {
           // Delete first so UNIQUE scheduledPostTargetId is free for the twin.
-          await prisma.$transaction(async (tx) => {
+          const merge = async (tx: Prisma.TransactionClient) => {
+            if (options.recovery) {
+              await tx.$queryRaw`SELECT id FROM "PlatformPost" WHERE id=${c.phantom.id} FOR UPDATE`;
+              const fresh = await tx.platformPost.findUnique({ where: { id: c.phantom.id } });
+              if (!fresh || fresh.viewsFrozen || fresh.manualEarningsOverride?.toString() !== c.phantom.manualEarningsOverride?.toString() ||
+                JSON.stringify(inheritedPaySnapshot(fresh)) !== JSON.stringify(inheritedPaySnapshot(c.phantom))) {
+                throw new Error(PHANTOM_MERGE_PHANTOM_CHANGED);
+              }
+            }
             // ⚠️ COMPARE-AND-SWAP, exactly like the twin's link write below.
             // Every field named here is one the pre-flight guards read
             // OUTSIDE this transaction, and all three worker services run
@@ -1484,6 +1500,7 @@ export const postForMeProvider: PostingProvider = {
                 scheduledPostTargetId: c.phantom.scheduledPostTargetId,
                 viewCount: 0,
                 viewsSyncedAt: null,
+                ...(options.recovery ? { viewsFrozen: false } : {}),
               },
             });
             if (removed.count === 0) {
@@ -1522,7 +1539,11 @@ export const postForMeProvider: PostingProvider = {
               // pair heals on the next sync if it is still genuinely one.
               if (linked.count === 0) throw new Error(PHANTOM_MERGE_RACE_LOST);
             }
-          });
+          };
+          if (options.recovery) {
+            if (!options.recovery.runFinal) throw new Error("Missing recovery finalization fence");
+            await options.recovery.runFinal(merge);
+          } else await prisma.$transaction(merge);
         } catch (err) {
           if (err instanceof Error && err.message === PHANTOM_MERGE_RACE_LOST) {
             console.warn(
@@ -1545,6 +1566,7 @@ export const postForMeProvider: PostingProvider = {
           }
           // P2025 = phantom already gone; P2002 = twin already linked.
           // Either way the native row was upserted above — do not fail the sync.
+          if (options.recovery) throw err;
           if (
             !(
               err instanceof Prisma.PrismaClientKnownRequestError &&

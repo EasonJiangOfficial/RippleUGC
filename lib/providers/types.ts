@@ -177,6 +177,7 @@ export interface SyncOptions {
     savePrepared(snapshot: string): Promise<void>;
     runItem(index: number, platformPostId: string, observedAt: Date,
       persist: (tx: Prisma.TransactionClient, receipt: string) => Promise<void>): Promise<void>;
+    runFinal?: (persist: (tx: Prisma.TransactionClient) => Promise<void>) => Promise<void>;
   };
 }
 

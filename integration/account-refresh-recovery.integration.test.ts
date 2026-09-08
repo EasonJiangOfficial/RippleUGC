@@ -15,10 +15,11 @@ const observedAt = new Date(Date.now() - 2 * 86400_000);
 const postedAt = new Date(observedAt.getTime() - 14 * 86400_000);
 beforeEach(async () => {
   await db.user.upsert({ where: { id: uid }, update: {}, create: { id: uid, email: `${uid}@example.invalid` } });
-  await db.connectedAccount.upsert({ where: { id: aid }, update: {}, create: {
+  await db.connectedAccount.upsert({ where: { id: aid }, update: { platform: "INSTAGRAM", disconnectedAt: null }, create: {
     id: aid, userId: uid, platform: "INSTAGRAM", platformUserId: "native", username: "synthetic", accessToken: "", provider: "POST_FOR_ME", providerAccountId: "provider",
   } });
   await db.platformPost.deleteMany({ where: { connectedAccountId: aid } });
+  await db.scheduledPost.deleteMany({ where: { userId: uid } });
   await db.platformPost.create({ data: { id: `${uid}-post`, connectedAccountId: aid, platform: "INSTAGRAM", platformPostId: "post", postedAt, viewCount: 10 } });
 });
 afterAll(async () => { await db.user.delete({ where: { id: uid } }); await db.$disconnect(); await appDb.$disconnect(); });
@@ -33,8 +34,8 @@ function job(): Job<AccountRetryData> {
   } } as unknown as Job<AccountRetryData>;
 }
 const checkpoint = async (current: Job<AccountRetryData>, _token: string | undefined, patch: Partial<AccountRetryData>) => { current.data = { ...current.data, ...patch }; };
-async function run(current: Job<AccountRetryData>, afterCommit = checkpoint, rollback = false) {
-  const recovery = accountRecovery(current, new AbortController().signal, "lease", afterCommit);
+async function run(current: Job<AccountRetryData>, afterCommit = checkpoint, rollback = false, signal = new AbortController().signal) {
+  const recovery = accountRecovery(current, signal, "lease", afterCommit);
   if (rollback) {
     const original = recovery.runItem;
     recovery.runItem = (index, key, observed, persist) => original(index, key, observed, async (tx, receipt) => {
@@ -111,4 +112,46 @@ it("never reopens a payout window finalized by an intervening normal sync", asyn
   const post = await db.platformPost.findUniqueOrThrow({ where: { id: `${uid}-post` } });
   expect(post.viewsFrozen).toBe(true); expect(post.viewCount).toBe(80);
   expect(await snapshots()).toBe(0);
+});
+async function phantom(frozen = false, date = postedAt) {
+  const scheduled = await db.scheduledPost.create({ data: { userId: uid, scheduledAt: date, description: "synthetic" } });
+  const target = await db.postTarget.create({ data: { scheduledPostId: scheduled.id, connectedAccountId: aid } });
+  return db.platformPost.create({ data: {
+    id: `${uid}-phantom`, connectedAccountId: aid, platform: "TIKTOK", platformPostId: "v_pub_file_phantom",
+    scheduledPostTargetId: target.id, postedAt: date, caption: "synthetic", viewCount: 0, viewsFrozen: frozen,
+    paymentPerVideoSnapshot: 0, basePayMinViewsSnapshot: 0,
+  } });
+}
+it("does not promote or replace a frozen phantom using an older prepared observation", async () => {
+  await db.platformPost.deleteMany({ where: { connectedAccountId: aid } });
+  const source = await phantom(true);
+  await run(job());
+  expect(await db.platformPost.findUnique({ where: { id: source.id } })).toMatchObject({ viewsFrozen: true, viewCount: 0, platformPostId: "v_pub_file_phantom" });
+  expect(await db.platformPost.count({ where: { connectedAccountId: aid } })).toBe(1);
+});
+it.each(["disconnect", "shutdown", "pay-basis", "frozen", "unchanged"])("fences the tail merge after %s between metric commit and finalization", async mode => {
+  const date = new Date(observedAt.getTime() - 8 * 86400_000);
+  await db.connectedAccount.update({ where: { id: aid }, data: { platform: "TIKTOK" } });
+  await db.platformPost.update({ where: { id: `${uid}-post` }, data: { platform: "TIKTOK", postedAt: date, caption: "synthetic" } });
+  const source = await phantom(false, date);
+  const current = job(); const prepared = JSON.parse(current.data.prepared!);
+  prepared.feed[0].platform = "TIKTOK"; prepared.feed[0].posted_at = date.toISOString(); prepared.feed[0].metrics = { view_count: 100 };
+  current.data.prepared = JSON.stringify(prepared);
+  const controller = new AbortController();
+  const pending = run(current, async (...args) => {
+    await checkpoint(...args);
+    if (mode === "disconnect") await db.connectedAccount.update({ where: { id: aid }, data: { disconnectedAt: new Date() } });
+    else if (mode === "shutdown") controller.abort();
+    else if (mode === "pay-basis") await db.platformPost.update({ where: { id: source.id }, data: { paymentPerVideoSnapshot: 10 } });
+    else if (mode === "frozen") await db.platformPost.update({ where: { id: source.id }, data: { viewsFrozen: true } });
+  }, false, controller.signal);
+  if (mode === "disconnect" || mode === "shutdown") await expect(pending).rejects.toThrow();
+  else await pending;
+  if (mode === "unchanged") {
+    expect(await db.platformPost.findUnique({ where: { id: source.id } })).toBeNull();
+    expect((await db.platformPost.findUniqueOrThrow({ where: { id: `${uid}-post` } })).scheduledPostTargetId).toBe(source.scheduledPostTargetId);
+    return;
+  }
+  expect(await db.platformPost.findUnique({ where: { id: source.id } })).not.toBeNull();
+  expect((await db.platformPost.findUniqueOrThrow({ where: { id: `${uid}-post` } })).scheduledPostTargetId).toBeNull();
 });
