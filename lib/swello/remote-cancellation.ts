@@ -46,10 +46,21 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
   const all = await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id }, orderBy: { id: "asc" } });
   const group = all.filter(op => op.action === "SCHEDULE");
-  if (!group.length || group.some(op => op.state !== "RECEIPT_CONFIRMED" || !op.firstAttemptAt || !op.attemptToken || !op.remoteContentId || !op.remotePostId || !op.receiptConfirmedAt)) return refuse("GROUP_NOT_CONFIRMED");
+  if (!group.length) return refuse("GROUP_NOT_CONFIRMED");
+  for (const op of group) {
+    const hasIds = Number.isInteger(op.remoteContentId) && op.remoteContentId! > 0 && !!op.remotePostId?.trim();
+    const noIds = op.remoteContentId === null && op.remotePostId === null;
+    if (!["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(op.state) || (!hasIds && !noIds)) return refuse("INVALID_GROUP");
+    if (op.state === "INTENT" ? (op.firstAttemptAt || op.attemptToken || op.leaseExpiresAt || !noIds || op.receiptConfirmedAt) : (!op.firstAttemptAt || !op.attemptToken)) return refuse("INVALID_GROUP");
+    if (["RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(op.state) && !hasIds) return refuse("INVALID_GROUP");
+    if (op.state === "RECEIPT_CONFIRMED" ? !op.receiptConfirmedAt : op.receiptConfirmedAt !== null) return refuse("INVALID_GROUP");
+  }
+  const confirmed = group.filter(op => op.state === "RECEIPT_CONFIRMED");
+  if (!confirmed.length) return refuse("GROUP_NOT_CONFIRMED");
   if (all.some(op => op.action !== "SCHEDULE" && op.action !== "CANCEL")) return refuse("MUTATION_PENDING");
   const stamp = parseSwelloScheduleAuthorization(group[0].authorizationSnapshot);
-  if (!stamp || stamp.source.userId !== input.userId || stamp.source.scheduledPostId !== post.id || stamp.source.campaignId !== post.campaignId || group.length !== stamp.expectedOperationCount || group.length !== stamp.operationIds.length || new Set(group.map(op => op.remoteContentId)).size !== group.length) return refuse("INVALID_GROUP");
+  const identified = group.filter(op => op.remoteContentId !== null);
+  if (!stamp || stamp.source.userId !== input.userId || stamp.source.scheduledPostId !== post.id || stamp.source.campaignId !== post.campaignId || group.length !== stamp.expectedOperationCount || group.length !== stamp.operationIds.length || new Set(group.map(op => op.accountMappingId)).size !== group.length || new Set(identified.map(op => op.remoteContentId)).size !== identified.length) return refuse("INVALID_GROUP");
   const targets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id } });
   if (!Array.isArray(stamp.source.targets) || targets.length !== group.length) return refuse("INVALID_GROUP");
   for (const op of group) {
@@ -64,12 +75,12 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
     const mapping = await tx.swelloAccountMapping.findUnique({ where: { id: op.accountMappingId }, include: { creatorMapping: true, connectedAccount: true } });
     if (!mapping || mapping.creatorMappingId !== identity.creatorMappingId || mapping.remoteAccountId !== op.remoteAccountId || mapping.platform !== source.platform || mapping.connectedAccountId !== source.connectedAccountId || mapping.creatorMapping.creatorUserId !== input.userId || mapping.creatorMapping.campaignId !== post.campaignId || mapping.connectedAccount?.userId !== input.userId || mapping.connectedAccount.campaignId !== post.campaignId || mapping.connectedAccount.platform !== source.platform || mapping.connectedAccount.provider !== "PARTNER" || mapping.connectedAccount.providerAccountId !== String(op.remoteAccountId)) return refuse("INVALID_GROUP");
     const cancels = all.filter(row => row.action === "CANCEL" && row.accountMappingId === op.accountMappingId);
-    if (cancels.length > 1 || cancels.some(row => row.revision !== 1 || row.remoteAccountId !== op.remoteAccountId || row.remoteContentId !== op.remoteContentId || row.remotePostId !== op.remotePostId || row.requestHash !== hash(row.requestBody) || canonicalSwelloRequest(row.requestBody) !== canonicalSwelloRequest({ scheduleOperationId: op.id, remoteContentId: op.remoteContentId, remotePostId: op.remotePostId, platform: source.platform.toLowerCase() }))) return refuse("INVALID_GROUP");
+    if (cancels.length > 1 || cancels.some(row => op.state !== "RECEIPT_CONFIRMED" || row.revision !== 1 || row.remoteAccountId !== op.remoteAccountId || row.remoteContentId !== op.remoteContentId || row.remotePostId !== op.remotePostId || row.requestHash !== hash(row.requestBody) || canonicalSwelloRequest(row.requestBody) !== canonicalSwelloRequest({ scheduleOperationId: op.id, remoteContentId: op.remoteContentId, remotePostId: op.remotePostId, platform: source.platform.toLowerCase() }))) return refuse("INVALID_GROUP");
   }
   const unitRefund = stamp.credit.required / group.length;
   if (all.some(op => op.action === "CANCEL" && !group.some(schedule => schedule.accountMappingId === op.accountMappingId))) return refuse("INVALID_GROUP");
   if (!isHalfCreditMultiple(unitRefund) || unitRefund <= 0 || stamp.credit.charged - stamp.credit.refunded !== stamp.credit.required) return refuse("INVALID_GROUP");
-  return { post, group, all, targets, stamp, unitRefund };
+  return { post, group, confirmed, all, targets, stamp, unitRefund };
 }
 
 /** Proof-only recovery: tenant checked, no dispatch flag/key or provider call. */
@@ -107,13 +118,26 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
   }, options);
 }
 
-/** Known-ID DELETE only. Requires the complete original group confirmed; an
- * unknown schedule sibling is an explicit remaining reconciliation boundary.
+/** Known-ID DELETE only. Every original sibling remains bound to the paid
+ * group; only independently confirmed IDs get cancellation authority.
  * Retrying this coordinator only finalizes stored proof, never repeats DELETE. */
 export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch?: typeof fetch } = {}) {
   const config = swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED" as const, results: [] };
-  const ids = await prisma.$transaction(async tx => (await scopeInTx(tx, input)).group.map(op => op.id), options);
+  const ids = await prisma.$transaction(async tx => {
+    const scope = await scopeInTx(tx, input, true);
+    // The first committed CANCEL row is a durable group stop marker. Claims
+    // taking the same Post lock afterwards may not schedule another sibling.
+    // Already claimed requests may finish; their late receipts remain valid
+    // and join this known-ID set on a later cancellation retry.
+    for (const schedule of scope.confirmed) {
+      if (scope.all.some(op => op.action === "CANCEL" && op.accountMappingId === schedule.accountMappingId)) continue;
+      const source = scope.stamp.source.targets.find(target => target.accountMappingId === schedule.accountMappingId)!;
+      const body = { scheduleOperationId: schedule.id, remoteContentId: schedule.remoteContentId!, remotePostId: schedule.remotePostId!, platform: source.platform.toLowerCase() };
+      await tx.swelloOperation.create({ data: { scheduledPostId: input.scheduledPostId, accountMappingId: schedule.accountMappingId, action: "CANCEL", revision: 1, requestBody: body, requestHash: hash(body), remoteAccountId: schedule.remoteAccountId, remoteContentId: schedule.remoteContentId, remotePostId: schedule.remotePostId, clientReference: `ripple-cancel-${randomUUID()}`, idempotencyKey: randomUUID(), state: "INTENT", refusalCode: "CANCELLATION_REQUESTED" } });
+    }
+    return scope.confirmed.map(op => op.id);
+  }, options);
   const results: Array<{ operationId: string; status: string }> = [];
   let stopped = false;
   for (const scheduleId of ids) {
@@ -123,7 +147,7 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
       const schedule = scope.group.find(op => op.id === scheduleId)!;
       const existing = scope.all.find(op => op.action === "CANCEL" && op.accountMappingId === schedule.accountMappingId);
       if (existing) {
-        if (existing.state === "INTENT" && !existing.firstAttemptAt && !existing.attemptToken && !existing.leaseExpiresAt && existing.refusalCode === "DISABLED_BEFORE_SEND") {
+        if (existing.state === "INTENT" && !existing.firstAttemptAt && !existing.attemptToken && !existing.leaseExpiresAt && ["CANCELLATION_REQUESTED", "DISABLED_BEFORE_SEND"].includes(existing.refusalCode ?? "")) {
           const resumed = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_ATTEMPTING", firstAttemptAt: new Date(), attemptToken: randomUUID(), leaseExpiresAt: new Date(Date.now() + 30_000), refusalCode: null, version: { increment: 1 } } });
           return { op: resumed, send: true };
         }
@@ -133,11 +157,7 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
         }
         return { op: existing, send: false };
       }
-      const source = scope.stamp.source.targets.find(target => target.accountMappingId === schedule.accountMappingId)!;
-      const body = { scheduleOperationId: schedule.id, remoteContentId: schedule.remoteContentId!, remotePostId: schedule.remotePostId!, platform: source.platform.toLowerCase() };
-      const token = randomUUID();
-      const op = await tx.swelloOperation.create({ data: { scheduledPostId: input.scheduledPostId, accountMappingId: schedule.accountMappingId, action: "CANCEL", revision: 1, requestBody: body, requestHash: hash(body), remoteAccountId: schedule.remoteAccountId, remoteContentId: schedule.remoteContentId, remotePostId: schedule.remotePostId, clientReference: `ripple-cancel-${randomUUID()}`, idempotencyKey: randomUUID(), state: "CANCEL_ATTEMPTING", firstAttemptAt: new Date(), attemptToken: token, leaseExpiresAt: new Date(Date.now() + 30_000) } });
-      return { op, send: true };
+      return refuse("INVALID_GROUP");
     }, options);
     if (claimed.send) {
       const sendConfig = swelloScheduleDispatchConfig();
