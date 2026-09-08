@@ -1,18 +1,21 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ lock: vi.fn(), sync: vi.fn(), config: vi.fn(), links: vi.fn() }));
+const m = vi.hoisted(() => ({ lock: vi.fn(), sync: vi.fn(), config: vi.fn(), links: vi.fn(), metrics: vi.fn(), importer: vi.fn() }));
 vi.mock("@/lib/cron-lock", () => ({ withCronLock: m.lock }));
 vi.mock("@/lib/swello/config", () => ({ swelloConfig: m.config }));
 vi.mock("@/lib/swello/status-sync", () => ({ syncSwelloPostStatuses: m.sync }));
 vi.mock("@/lib/swello/platform-post-link", () => ({ reconcileSwelloPlatformPostLinks: m.links }));
+vi.mock("@/lib/swello/metrics-sync", () => ({ syncSwelloMetrics: m.metrics }));
+vi.mock("@/lib/swello/metrics-import", () => ({ importSwelloPostMetrics: m.importer }));
 import { createSwelloStatusObserver } from "../swello-status-sync";
 import { installRetryShutdown } from "../retry-shutdown";
 import { EventEmitter } from "node:events";
 beforeEach(() => {
-  vi.clearAllMocks(); vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true");
+  vi.clearAllMocks(); vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true"); vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED", "false");
   m.config.mockReturnValue({ apiKey: "synthetic" });
   m.lock.mockImplementation(async (_name, _ttl, callback) => ({ ran: true, result: await callback() }));
   m.sync.mockResolvedValue({ checked: 1, applied: 1 });
   m.links.mockResolvedValue(0);
+  m.metrics.mockResolvedValue({ requests: 1, applied: 1 });
 });
 afterEach(() => vi.unstubAllEnvs());
 it("disabled and missing key make no lock or scan calls", async () => {
@@ -89,4 +92,24 @@ it("exhausted local budget starts no HTTP scan", async () => {
   m.links.mockImplementation(async () => { now.mockReturnValue(11000); return 0; });
   await createSwelloStatusObserver().run();
   expect(m.sync).not.toHaveBeenCalled(); now.mockRestore();
+});
+it("shares six requests and reserves metrics time when both lanes are enabled", async () => {
+  vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED", "true"); m.sync.mockResolvedValue({ requests: 2 });
+  await createSwelloStatusObserver().run();
+  expect(m.sync.mock.calls[0][1]).toMatchObject({ maxRequests: 3 });
+  expect(m.sync.mock.calls[0][1].maxDurationMs).toBeLessThanOrEqual(5000);
+  expect(m.metrics.mock.calls[0][1]).toMatchObject({ maxRequests: 4 });
+  expect(m.metrics.mock.calls[0][0].importMetrics).toBe(m.importer);
+});
+it("can run metrics alone without enabling scheduling status polling", async () => {
+  vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "false"); vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED", "true");
+  await createSwelloStatusObserver().run(); expect(m.sync).not.toHaveBeenCalled();
+  expect(m.metrics.mock.calls[0][1].maxRequests).toBe(6);
+});
+it("shutdown during status polling blocks metrics", async () => {
+  vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED", "true"); let finish!: (value: unknown) => void;
+  m.sync.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const observer = createSwelloStatusObserver(); const run = observer.run(); await Promise.resolve();
+  const stop = observer.shutdown(); finish({ requests: 1 }); await run; await stop;
+  expect(m.metrics).not.toHaveBeenCalled();
 });

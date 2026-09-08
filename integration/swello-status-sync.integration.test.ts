@@ -139,6 +139,19 @@ it("honors Retry-After without blocking and stops the remaining batch", async ()
   await db.swelloOperation.update({ where: { id: checked.id }, data: { statusCheckedAt: new Date(now - 120_000) } });
   expect((await syncSwelloPostStatuses({ fetch: provider() })).requests).toBe(2);
 });
+it.each([false,true])("persists 429 cooldown despite a concurrent version change (longer deadline %s)",async longer=>{
+ const future=new Date(Date.now()+7_200_000);
+ const fetcher=vi.fn<typeof fetch>().mockImplementation(async url=>{
+  const reference=new URL(String(url)).searchParams.get("client_reference")!;
+  await db.swelloOperation.update({where:{clientReference:reference},data:{version:{increment:1},...(longer?{statusCheckedAt:future}:{})}});
+  return new Response("{}",{status:429,headers:{"retry-after":"3600"}});
+ });
+ const start=Date.now();expect((await syncSwelloPostStatuses({fetch:fetcher})).requests).toBe(1);
+ const row=await db.swelloOperation.findFirstOrThrow({where:{scheduledPostId:pid,statusCheckedAt:{not:null}}});
+ expect(row.statusCheckedAt!.getTime()).toBeGreaterThanOrEqual(longer?future.getTime():start+3_600_000);
+ expect(row.remoteStatus).toBeNull();expect(row.remoteObservedAt).toBeNull();
+ expect((await syncSwelloPostStatuses({fetch:fetcher})).requests).toBe(0);expect(fetcher).toHaveBeenCalledTimes(1);
+});
 it.each(["version", "account", "remoteMapping", "target", "cancel"])("refuses a concurrent %s change between GET and persistence", async kind => {
   const base = provider();
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (...args) => {

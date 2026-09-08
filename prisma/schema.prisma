@@ -3149,6 +3149,8 @@ model PlatformPost {
   // views. Nullable + no backfill: legacy rows read null (UI falls back to
   // updatedAt) and heal to a real timestamp on their next provider sync.
   viewsSyncedAt DateTime?
+  // Provider measurement watermark, including accepted null-view partial stats.
+  swelloMetricsAsOf DateTime?
 
   connectedAccount    ConnectedAccount   @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
   scheduledPostTarget PostTarget?        @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
