@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
 import dynamic from "next/dynamic";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { ReferenceVideoViewer } from "@/components/posts/ReferenceVideoViewer";
@@ -306,6 +307,7 @@ interface ExistingPost {
   /** True only for a genuine brand-sponsored post — drives the attribution. */
   isBrandSponsored?: boolean;
   scheduledAt: string;
+  publishTransport?: string | null;
   createdAt: string;
   /** True only when warmup jobs were actually enqueued for this post. */
   warmupScheduled: boolean;
@@ -342,6 +344,7 @@ interface ExistingPost {
   premiumRail?: boolean;
   targets: Array<{
     id: string;
+    remoteScheduledFor?: string | null;
     status: string;
     publishedAt: string | null;
     viewCount: number | null;
@@ -3540,7 +3543,7 @@ export function PlannerSlideout({
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-sm text-themed-muted">
             <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
-            <span>{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
+            <span>{existingPost.targets.some(t => t.remoteScheduledFor) ? "Requested: " : ""}{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
           </div>
           {existingPost.createdAt && (
             <div className="flex items-center gap-2 text-xs text-themed-dim">
@@ -3560,6 +3563,8 @@ export function PlannerSlideout({
             </button>
           )}
         </div>
+
+        <ProviderScheduleTimes times={existingPost.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}` }] : [])} />
 
         {/* Reschedule panel */}
         {showReschedule && canReschedule && (
@@ -4038,21 +4043,28 @@ export function PlannerSlideout({
             aria-disabled={boostedDeleteLock !== null}
             onClick={async () => {
               if (boostedDeleteLock) return;
-              if (!confirm("Delete this post? This removes the video and all data permanently.")) return;
+              const swelloOwned = existingPost.publishTransport === "SWELLO" || existingPost.publishTransport === "SWELLO_PENDING";
+              if (!confirm(swelloOwned ? "Cancel this post's scheduled targets? Your video will be kept." : "Delete this post? This removes the video and all data permanently.")) return;
               setIsDeleting(true);
               try {
                 const res = await fetch(`/api/posts/${existingPost.id}`, { method: "DELETE" });
+                const data = await res.json().catch(() => ({}));
                 if (res.ok) {
                   // A delete refunds a boosted post; announce it (2026-09-06).
                   notifyCreditsChanged();
-                  toast.success("Post deleted");
+                  toast.success(data.cancelled ? "Post cancelled" : "Post deleted");
                   onPostCreated(); // triggers planner refresh
                 } else {
-                  const data = await res.json().catch(() => ({}));
-                  toast.error(data.error || "Failed to delete");
+                  toast.error(data.error || (swelloOwned ? "Failed to cancel post" : "Failed to delete"));
+                  if (data.refreshRequired) {
+                    notifyCreditsChanged();
+                    const updated = await refetchExistingPost(existingPost.id);
+                    if (updated) setExistingPost(updated);
+                    (onPostUpdated ?? onPostCreated)();
+                  }
                 }
               } catch {
-                toast.error("Failed to delete post");
+                toast.error(swelloOwned ? "Failed to cancel post" : "Failed to delete post");
               } finally {
                 setIsDeleting(false);
               }
@@ -4060,7 +4072,7 @@ export function PlannerSlideout({
             className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all ml-auto disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]"
           >
             <Trash2 className="w-3 h-3" />
-            {isDeleting ? "Deleting..." : "Delete"}
+            {existingPost.publishTransport === "SWELLO" || existingPost.publishTransport === "SWELLO_PENDING" ? (isDeleting ? "Cancelling..." : "Cancel post") : (isDeleting ? "Deleting..." : "Delete")}
           </button>
         </div>
         {boostedDeleteLock && (

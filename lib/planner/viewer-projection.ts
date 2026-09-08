@@ -37,6 +37,7 @@ export const VIEWER_POST_SELECT = {
   description: true,
   script: true,
   scheduledAt: true,
+  publishTransport: true,
   campaignId: true,
   sortOrder: true,
   editorState: true,
@@ -75,6 +76,7 @@ export interface ProjectableScheduledPost {
   description: string | null;
   script: string | null;
   scheduledAt: Date;
+  publishTransport?: string | null;
   campaignId: string | null;
   sortOrder: number | null;
   editorState: string;

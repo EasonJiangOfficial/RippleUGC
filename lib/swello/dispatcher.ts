@@ -57,6 +57,7 @@ export async function dispatchSwelloSchedule(
   if (!claimed) return { status: "SKIPPED", reason: "NOT_CLAIMED" };
   let outcome: "UNKNOWN" | "RECEIPT_PENDING" = "UNKNOWN";
   let remoteContentId: number | undefined, remotePostId: string | undefined;
+  let remoteScheduledFor: Date | undefined;
   try {
     // A lock wait may consume the lead window. No network in that case, but
     // keep the claimed attempt uncertain instead of minting a fresh retry.
@@ -72,13 +73,16 @@ export async function dispatchSwelloSchedule(
       if (response.data.posts.length === 1 && post.account_id === claimed.remoteAccountId &&
           post.platform.toUpperCase() === first.accountMapping.platform &&
           Date.parse(post.requested_for) === scheduled &&
-          (post.status === "scheduled" || post.status === "queued") &&
+          // Human-run accounts use assigned / in progress in the scheduled
+          // group. This records acceptance only, never publication or earnings.
+          ["scheduled", "queued", "assigned", "in progress"].includes(post.status) &&
           response.data.content_id <= 2_147_483_647 &&
           (response.data.client_reference === undefined || response.data.client_reference === claimed.clientReference) &&
           (post.client_reference === undefined || post.client_reference === claimed.clientReference)) {
         outcome = "RECEIPT_PENDING";
         remoteContentId = response.data.content_id;
         remotePostId = post.id;
+        remoteScheduledFor = new Date(post.scheduled_for);
       }
     }
   } catch {
@@ -87,6 +91,6 @@ export async function dispatchSwelloSchedule(
   }
   // Do not catch persistence failure and invent success. The durable lease
   // survives; a later invocation makes it UNKNOWN and never re-POSTs it.
-  await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId }, clock());
+  await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(remoteScheduledFor ? { remoteScheduledFor } : {}) }, clock());
   return { status: outcome };
 }

@@ -54,7 +54,9 @@ export async function getEditorPlanner(
     orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],
   })) as unknown as ProjectableScheduledPost[];
 
-  const planner = buildViewerPlanner(rows, /* includeVideoUrl */ true);
+  const basePlanner = buildViewerPlanner(rows, /* includeVideoUrl */ true);
+  const providerTimes = await loadSwelloTargetTimes(rows);
+  const planner = { ...basePlanner, posts: basePlanner.posts.map(post => ({ ...post, providerTimes: providerTimesForPost(providerTimes, post.id) })) };
 
   // Attach the currently-OPEN break per post (req D pause affordance): a single
   // query over the visible posts. A paused post carries `openBreak`; the board
@@ -103,3 +105,4 @@ export async function getEditorPlanner(
 
   return { ...planner, posts };
 }
+import { loadSwelloTargetTimes, providerTimesForPost } from "@/lib/swello/target-schedule";

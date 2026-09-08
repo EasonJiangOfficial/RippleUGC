@@ -56,8 +56,24 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   const clock=vi.fn().mockReturnValueOnce(now).mockReturnValue(new Date(+now+3_600_000));
   expect(await run(clock)).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"UNKNOWN"}),expect.any(Date));
  });
- it("a matching response stores only stable receipt fields",async()=>{
-  expect(await run()).toEqual({status:"RECEIPT_PENDING"});expect(mocks.record).toHaveBeenCalledWith({operationId:"operation",attemptToken:"lease-token",outcome:"RECEIPT_PENDING",remoteContentId:993,remotePostId:"remote"},now);
+ it.each(["scheduled", "queued", "assigned", "in progress"])("a matching %s response stores acceptance only",async status=>{
+  fetcher.mockImplementation(async()=>{const payload=await response().json();payload.data.posts[0].status=status;return response({posts:payload.data.posts});});
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});expect(mocks.record).toHaveBeenCalledWith({operationId:"operation",attemptToken:"lease-token",outcome:"RECEIPT_PENDING",remoteContentId:993,remotePostId:"remote",remoteScheduledFor:new Date(body.scheduled_for)},now);
+ });
+ it("persists the returned jittered time, not the requested time",async()=>{
+  fetcher.mockImplementation(async()=>{const payload=await response().json();return response({posts:[{...payload.data.posts[0],scheduled_for:"2026-09-08T17:17:00Z",jitter_minutes:17}]});});
+  await run();expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({remoteScheduledFor:new Date("2026-09-08T17:17:00Z")}),now);
+ });
+ it.each([
+  {account_id:288}, {platform:"tiktok"}, {requested_for:"2026-09-08T18:00:00Z"},
+  {client_reference:"foreign"}, {status:"failed"}, {status:"cancelled"}, {status:"invented"},
+ ])("a nonmatching human-run receipt remains UNKNOWN without resend: %j",async patch=>{
+  fetcher.mockImplementation(async()=>{const payload=await response().json();return response({posts:[{...payload.data.posts[0],status:"assigned",...patch}]});});
+  expect(await run()).toEqual({status:"UNKNOWN"});
+  expect(mocks.record).toHaveBeenCalledWith({operationId:"operation",attemptToken:"lease-token",outcome:"UNKNOWN",remoteContentId:undefined,remotePostId:undefined},now);
+  mocks.claim.mockResolvedValue(null);
+  expect(await run()).toEqual({status:"SKIPPED",reason:"NOT_CLAIMED"});
+  expect(fetcher).toHaveBeenCalledTimes(1);
  });
  it("echoed conflicting client reference stays UNKNOWN",async()=>{fetcher.mockImplementation(async()=>response({client_reference:"foreign"}));expect(await run()).toEqual({status:"UNKNOWN"});});
  it("changed body after preflight never sends",async()=>{mocks.claim.mockResolvedValue({...make({...body,caption:"changed"}),attemptToken:"lease-token"});expect(await run()).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();});

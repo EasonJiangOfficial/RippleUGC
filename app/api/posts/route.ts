@@ -1479,6 +1479,7 @@ export async function GET(req: NextRequest) {
       )?.reviewLinksDisabled ?? false)
     : false;
 
+  const providerTimes = await loadSwelloTargetTimes(scopedPosts.map(post => ({ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) })));
   const postsWithThumbnails = scopedPosts.map((post) => {
     // getPublicUrlSafe, not getPublicUrl: this maps EVERY planner row, so a
     // single unresolvable thumbnail used to throw out of the map and 500 the
@@ -1487,6 +1488,7 @@ export async function GET(req: NextRequest) {
     const thumbnailUrl = getPublicUrlSafe(post.video?.thumbnailPath);
     return {
       ...post,
+      targets: post.targets.map(target => ({ ...target, remoteScheduledFor: providerTimes.get(post.id)?.get(target.connectedAccount.id) ?? null })),
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
@@ -1540,3 +1542,4 @@ export async function GET(req: NextRequest) {
     headers: { [PLANNER_HIDDEN_HEADER]: String(hiddenFromWindow) },
   });
 }
+import { loadSwelloTargetTimes } from "@/lib/swello/target-schedule";

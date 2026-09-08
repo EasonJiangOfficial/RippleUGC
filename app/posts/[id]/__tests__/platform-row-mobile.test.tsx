@@ -176,6 +176,27 @@ function rowFor(node: Element): Element {
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe("post detail page — platform target row (mobile overflow)", () => {
+  it("keeps partial cancellation error while refreshing the post", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => ({ ok: init?.method !== "DELETE", status: init?.method === "DELETE" ? 409 : 200, json: async () => init?.method === "DELETE" ? { error: "One target remains posted", refreshRequired: true, cancelled: false } : { ...POST_PAYLOAD, publishTransport: "SWELLO" } }));
+    global.fetch = fetcher as unknown as typeof fetch;
+    render(<PostDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("One target remains posted"));
+    await waitFor(() => expect(fetcher.mock.calls.filter(([, init]) => init?.method !== "DELETE").length).toBeGreaterThan(1));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("history will be kept"));
+    expect(routerMock.replace).not.toHaveBeenCalled(); expect(toastMock.success).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+  it("confirmed cancellation is not labelled a permanent deletion", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    global.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => ({ ok: true, status: 200, json: async () => init?.method === "DELETE" ? { success: true, cancelled: true } : { ...POST_PAYLOAD, publishTransport: "SWELLO" } })) as unknown as typeof fetch;
+    render(<PostDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Post cancelled"));
+    expect(toastMock.success).not.toHaveBeenCalledWith("Post deleted");
+    confirm.mockRestore();
+  });
   it("truncates a long handle and carries a min-w-0 flex ancestor so it can actually shrink", async () => {
     render(<PostDetailPage />);
     const handle = await screen.findByText(`@${LONG_HANDLE}`);

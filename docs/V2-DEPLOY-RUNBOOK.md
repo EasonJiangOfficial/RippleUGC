@@ -1,12 +1,11 @@
 # V2 DEPLOY RUNBOOK
 
-**Current snapshot — 2026-09-08 01:29 UTC:** V2 has launched. The
-Swello authorization migration is applied. The pending boosted-call migration
-repoints only the retired Google booking URL and advances the column default to
-the Swello onboarding calendar. A read-only query through the
+**Current snapshot — 2026-09-08 05:48 UTC:** V2 has launched. The
+Swello authorization and boosted-call booking migrations are applied. Two
+Swello storage/constraint migrations are pending. A read-only query through the
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
-records: **158** directories, **157 applied**, **1 pending**, **0 unresolved**.
+records: **160** directories, **158 applied**, **2 pending**, **0 unresolved**.
 The exact pending name and scope are in §1. This is a pre-deploy snapshot;
 read back migration completion and exact application/worker deployments after
 shipping. No migration or account write was performed to produce this snapshot.
@@ -131,8 +130,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-08 01:29 UTC this tree carries 158 migration
-   directories and 1 pending** (the figures §1 states, and the two
+   both move. **As of 2026-09-08 05:48 UTC this tree carries 160 migration
+   directories and 2 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -372,7 +371,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (158 dirs / 1 pending at 2026-09-08 01:29 UTC;
+      live query (160 dirs / 2 pending at 2026-09-08 05:48 UTC;
       recheck after deployment), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] **BOTH** warmup-drop folders still carry NO DDL (they are
@@ -430,25 +429,24 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-08 01:29 UTC
+### Current production snapshot — 2026-09-08 05:48 UTC
 
-`prisma/migrations/` has **158** migration directories in this branch. The verified
-main baseline has all 157 of its directories applied successfully.
-**1 is pending**, in Prisma's filesystem/lexical apply order:
+`prisma/migrations/` has **160** migration directories in this branch. The verified
+main baseline has all 158 of its directories applied successfully.
+**2 are pending**, in Prisma's filesystem/lexical apply order:
 
 ```
-20260907214000_partner_call_booking_to_swello
+20260907224500_swello_remote_scheduled_for
+20260908060000_swello_cancellation_states
 ```
 
-This changes the default for `SiteSettings.partnerCallBookingUrl` to
-`https://calendly.com/swello-ai/onboarding` and updates only a row still equal
-to the retired Google booking URL. A custom admin-configured URL is preserved.
-It does not change call-attestation state, publishing, credits, or provider
-flags.
+The first adds a nullable per-operation provider-chosen time. The second
+transactionally extends the journal constraint for dedicated cancellation
+states. Neither enables provider dispatch or changes credits or media.
 
-The read-only comparison at 2026-09-08 01:29 UTC found all 157 baseline names
+The read-only comparison at 2026-09-08 05:48 UTC found all 158 baseline names
 in the successful, non-rolled-back history and zero unresolved failures. The
-full historical ledger contains 364 successful names; that is not the number
+earlier historical ledger snapshot contained 364 successful names; that is not the number
 of directories in this checkout. Five older migration file checksums differ
 from their recorded history: `20260809140000_discord_user_link`,
 `20260820180000_editor_workflow_and_identity`, `20260822120000_batch_operation`,

@@ -27,6 +27,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
+const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), credits: vi.fn() }));
+vi.mock("@/components/credits/credits-changed", async original => ({ ...(await original<typeof import("@/components/credits/credits-changed")>()), notifyCreditsChanged: messages.credits }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -47,8 +49,8 @@ vi.mock("next-auth/react", () => ({
 
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({
-    success: vi.fn(),
-    error: vi.fn(),
+    success: messages.success,
+    error: messages.error,
     warning: vi.fn(),
     info: vi.fn(),
   }),
@@ -166,9 +168,37 @@ function stubFetch(post: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   localStorage.clear();
   fetchCalls.length = 0;
   vi.unstubAllGlobals();
+});
+
+describe("Swello cancellation is not deletion", () => {
+  it.each([true, false])("refreshes authoritative state after cancellation outcome success=%s", async success => {
+    const post = makePost({ publishTransport: "SWELLO" });
+    stubFetch(post);
+    const original = global.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") return { ok: success, json: async () => success ? { cancelled: true, refreshRequired: true } : { error: "One target is locked", refreshRequired: true } } as Response;
+      return original(input, init);
+    }));
+    const confirm = vi.fn(() => true); vi.stubGlobal("confirm", confirm);
+    const refresh = vi.fn();
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1", onPostUpdated: refresh })} />);
+    const button = await screen.findByRole("button", { name: "Cancel post" });
+    const initialReads = fetchCalls.length;
+    fireEvent.click(button);
+    await waitFor(() => expect(messages.credits).toHaveBeenCalled());
+    expect(confirm).toHaveBeenCalledWith("Cancel this post's scheduled targets? Your video will be kept.");
+    if (success) expect(messages.success).toHaveBeenCalledWith("Post cancelled");
+    else {
+      await waitFor(() => expect(refresh).toHaveBeenCalled());
+      expect(fetchCalls.length).toBeGreaterThan(initialReads);
+      expect(messages.error).toHaveBeenCalledWith("One target is locked");
+      expect(messages.success).not.toHaveBeenCalled();
+    }
+  });
 });
 
 describe("PlannerSlideout — the toggle is RENDERED on an existing post", () => {
