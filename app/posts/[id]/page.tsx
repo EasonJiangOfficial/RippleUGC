@@ -174,7 +174,6 @@ interface PostData {
     readonly decidedAt: string | null;
   } | null;
   readonly scheduledAt: string;
-  readonly publishTransport?: string | null;
   /** The row's RESOLVED rail. GET /api/posts/[id] uses `include:`, so the
    *  column already rides the wire. Drives the boosted change freeze below. */
   readonly premiumRail?: boolean;
