@@ -418,14 +418,13 @@ const RUNBOOK_PATH = fileURLToPath(
 // 157 -> 158: read-only comparison 2026-09-08 01:29 UTC confirms all 157
 // baseline migrations applied, the guarded partner-call URL migration pending,
 // and zero unresolved failures.
-// 160 directories compared with production at 2026-09-08 05:48 UTC:
-// 158 applied local names, two pending, zero unresolved failures.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 160;
+// 161 directories compared with production at 2026-09-08 06:12 UTC:
+// 160 applied local names, one pending, zero unresolved failures.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 161;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
-  "20260907224500_swello_remote_scheduled_for",
-  "20260908060000_swello_cancellation_states",
+  "20260908070000_swello_terminal_observations",
 ];
 
 function migrationDirs(): string[] {
