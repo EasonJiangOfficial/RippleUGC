@@ -24,7 +24,7 @@
  *   5. Deselecting every account still blocks continuing, with the existing
  *      "Pick at least one account." message.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -181,6 +181,7 @@ function renderComposer() {
     />,
   );
 }
+afterEach(() => window.history.replaceState({}, "", "/"));
 
 const stepHeading = () =>
   screen.getByRole("heading", { level: 2 }).textContent?.trim();
@@ -203,6 +204,20 @@ async function advanceTo(
 }
 
 describe("NewVideoComposer — platform selection defaults to opt-out", () => {
+  it.each(["camp-2", "inaccessible"])("validates campaign deep link %s against an async roster", async (requested) => {
+    window.history.replaceState({}, "", `/?campaignId=${requested}`);
+    const user = userEvent.setup();
+    const props = { onCreated: vi.fn(), onConnectAccounts: vi.fn() };
+    const view = render(<NewVideoComposer {...props} campaigns={[]} />);
+    view.rerender(<NewVideoComposer {...props} campaigns={[CAMPAIGN_MULTI, CAMPAIGN_TWO]} />);
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    expect(screen.getByRole("radio", { name: /Peak Supplements/ })).toHaveAttribute("aria-checked", requested === "camp-2" ? "true" : "false");
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    view.rerender(<NewVideoComposer {...props} campaigns={[{ ...CAMPAIGN_MULTI }, { ...CAMPAIGN_TWO }]} />);
+    expect(screen.getByRole("radio", { name: /Glow Skincare/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: /Peak Supplements/ })).toHaveAttribute("aria-checked", "false");
+  });
   it("⛳ POST flow: arriving fresh at the account step pre-selects every eligible account", async () => {
     const user = userEvent.setup();
     renderComposer();
