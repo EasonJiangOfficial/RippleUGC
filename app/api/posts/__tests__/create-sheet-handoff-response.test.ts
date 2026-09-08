@@ -119,6 +119,8 @@ vi.mock("@/lib/alerts/record", () => ({
 }));
 
 const sheetWriteMock = vi.hoisted(() => vi.fn());
+const swelloSubmitMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/swello/ready-post", () => ({ submitReadySwelloPost: swelloSubmitMock }));
 vi.mock("@/lib/sheets/handoff-writer", () => ({
   writeScheduledPostToHandoffSheet: (id: string) => sheetWriteMock(id),
 }));
@@ -213,6 +215,7 @@ function req(): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  delete process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED;
   store.seq = 0;
   store.posts.clear();
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
@@ -264,6 +267,24 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env = { ...ORIGINAL_ENV };
+});
+
+describe("POST /api/posts — Swello scheduling remains honest", () => {
+  it.each(["DISABLED", "RECEIPT_PENDING"])("surfaces %s without sending through legacy rails", async (status) => {
+    db.scheduledPost.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+      const row = { id: `post-${++store.seq}`, ...data, publishTransport: "SWELLO_PENDING", campaign: null, user: { name: "C", email: "c@example.com" }, targets: [] };
+      store.posts.set(row.id, row);
+      return row;
+    });
+    swelloSubmitMock.mockResolvedValue({ status });
+    const response = await POST(req());
+    const body = await response.json();
+    expect(response.status).toBe(201);
+    expect(body.scheduleWarning).toContain(status === "RECEIPT_PENDING" ? "awaiting publishing confirmation" : "not confirmed");
+    expect(swelloSubmitMock).toHaveBeenCalledOnce();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
+  });
 });
 
 describe("POST /api/posts — a FAILED staff-Sheet handoff is surfaced honestly", () => {
