@@ -119,6 +119,7 @@ export interface FakeEditorProfileRow {
  * time" pass while the join was broken.
  */
 export interface FakeScheduledPostRow {
+  publishTransport?: string | null;
   userId?: string;
   creativePhase?: string;
   id: string;
@@ -1291,6 +1292,8 @@ export function createFakeMarketplacePrisma() {
       // createEditRequest does.
       return fn(client);
     },
+    // Unit fake does not model row locks; lock races are covered in real PG.
+    async $queryRaw() { return []; },
     async $executeRaw(...args: unknown[]) {
       return (
         (credits.client as { $executeRaw: (...a: unknown[]) => Promise<number> }
@@ -1349,7 +1352,7 @@ export function createFakeMarketplacePrisma() {
       scheduledAt: Date | null,
       editAssets: Array<{ uploadedAt: Date | null }> = [],
     ) {
-      const row: FakeScheduledPostRow = { id, scheduledAt, editAssets };
+      const row: FakeScheduledPostRow = { id, scheduledAt, editAssets, publishTransport: null };
       scheduledPosts.set(id, row);
       return row;
     },

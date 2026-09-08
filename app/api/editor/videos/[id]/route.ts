@@ -41,6 +41,7 @@ import { startDeadlinePatch, finishDeadlinePatch } from "@/lib/editor/deadlines"
 import { planBreakTransition } from "@/lib/editor/breaks";
 import {
   lockEditPostRow,
+  EDIT_TRANSPORT_REFUSAL,
   closeAndSummarizeSessionBreaks,
 } from "@/lib/editor/locked-post";
 import { Prisma } from "@prisma/client";
@@ -109,6 +110,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       creativePhase: true,
       editClaimDueAt: true, editDeliveryDueAt: true,
       plannedEditRequests: { select: { status: true } },
+      publishTransport: true,
       editorState: true,
       editStartedAt: true,
       editDoneAt: true,
@@ -129,6 +131,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (!creatorUserIds.includes(post.userId)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+
+  if (post.publishTransport !== null) return NextResponse.json({ error: EDIT_TRANSPORT_REFUSAL }, { status: 409 });
 
   const now = new Date();
 
@@ -151,6 +155,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const outcome = await prisma.$transaction(async (tx) => {
       const locked = await lockEditPostRow(tx, id);
       if (!locked) return { status: 404 as const, message: "Not found" };
+      if (locked.publishTransport !== null) return { status: 409 as const, message: EDIT_TRANSPORT_REFUSAL };
 
       const openBreak = await tx.editBreak.findFirst({
         where: { scheduledPostId: id, endedAt: null },
@@ -231,10 +236,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
     if (plan.idempotent) return respondReload(id);
 
-    await prisma.scheduledPost.updateMany({
-      where: { id, editorState: post.editorState, creativePhase: post.creativePhase, AND: [OUT_AT_EDITOR_WHERE] },
+    const started = await prisma.scheduledPost.updateMany({
+      where: { id, publishTransport: null, editorState: post.editorState, creativePhase: post.creativePhase, AND: [OUT_AT_EDITOR_WHERE] },
       data: { ...plan.patch, ...startDeadlinePatch(now) },
     });
+    if (started.count === 0) return NextResponse.json({ error: "The post changed. Refresh before trying again." }, { status: 409 });
     return respondReload(id);
   }
 
@@ -328,6 +334,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // closed breaks before acquiring the lock: a PAUSE could insert between the
     // break-close and the compare-and-set, leaving an orphan break on a DONE row.
     const row = await lockEditPostRow(tx, id);
+    if (row && row.publishTransport !== null) return { status: 409 as const, delivered: false };
     // Re-check the guard against the committed, lock-held state — a concurrent
     // FINISH may have moved the row to DONE while we were deciding.
     if (!row || row.editorState !== "IN_PROGRESS" || row.creativePhase !== post.creativePhase) {
@@ -434,6 +441,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     return { status: 200 as const, delivered: deliveredVideoId !== undefined };
   });
 
+  if (finishOutcome.status === 409) return NextResponse.json({ error: EDIT_TRANSPORT_REFUSAL }, { status: 409 });
   if (finishOutcome.status === 403) {
     return NextResponse.json(
       { error: "Another editor owns this session" },

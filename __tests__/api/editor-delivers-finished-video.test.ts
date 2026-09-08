@@ -46,7 +46,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 const lockEditPostRowMock = vi.hoisted(() => vi.fn());
 const closeBreaksMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/editor/locked-post", () => ({
+vi.mock("@/lib/editor/locked-post", async original => ({
+  ...(await original<typeof import("@/lib/editor/locked-post")>()),
   lockEditPostRow: (...a: unknown[]) => lockEditPostRowMock(...a),
   closeAndSummarizeSessionBreaks: (...a: unknown[]) => closeBreaksMock(...a),
 }));
@@ -66,6 +67,7 @@ import { PATCH } from "@/app/api/editor/videos/[id]/route";
 
 /** A row mid-edit: the only state FINISH is allowed to act on. */
 const IN_PROGRESS_ROW = {
+  publishTransport: null,
   id: "post-1",
   userId: "creator-1",
   creativePhase: "EDITING",

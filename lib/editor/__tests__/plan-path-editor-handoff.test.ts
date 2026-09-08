@@ -429,6 +429,7 @@ describe("the ingredients reach the editor who claims the job — and nobody els
 describe("the planner link", () => {
   it("is stored when the composer supplies it", async () => {
     await seedFundedCreator();
+    fake.seedScheduledPost("post_42", null).userId = CREATOR;
     const res = await submit({ scheduledPostId: "post_42" });
     if (!res.ok) throw new Error("unreachable");
     expect(rowFor(res.editRequestId).scheduledPostId).toBe("post_42");
