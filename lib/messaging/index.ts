@@ -1,4 +1,6 @@
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
+import { selectSwelloTransportInTx } from "@/lib/swello/transport-selection";
+import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 /**
  * Provider-agnostic messaging dispatcher for Auto Feedback (pre-publish brand
  * approval).
@@ -578,6 +580,7 @@ export async function handleApprovalDecision(
   // EVERY approval, managed or not, which is the seam that actually decides
   // whether a human publishes the post.
 
+  let swelloSelected = false;
   if (decision === "APPROVED") {
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
     const jobId = `post-${postId}-${Date.now()}`;
@@ -748,7 +751,8 @@ export async function handleApprovalDecision(
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
     // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue
     // cycle can't linger on a now-approved post.
-    const claimPost = (db: Pick<typeof prisma, "scheduledPost">) =>
+    const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true";
+    const claimPost = (db: Pick<typeof prisma, "scheduledPost">, deferTransport = false) =>
       db.scheduledPost.updateMany({
         // ⛳ THE VIDEO IS PINNED — see the anchor note on `data` below. Strictly
         // stronger than a status-only claim: a cut swapped between the read
@@ -786,11 +790,13 @@ export async function handleApprovalDecision(
           // anchor is added.
           reviewDecidedVideoId: post.videoId,
           ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
-          ...(handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId }),
+          ...(deferTransport ? {} : handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId }),
         },
       });
     const claim = await (railMatters
       ? prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
+          if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
           await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
           const currentOwner = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true } });
           if (!currentOwner) throw new ApprovalClaimLostError();
@@ -806,7 +812,7 @@ export async function handleApprovalDecision(
             postId,
             handOffToSheet ? "EXTERNAL_SHEET" : "PUBLISH_QUEUE",
           );
-          const claimed = await claimPost(tx);
+          const claimed = await claimPost(tx, swelloSelectionEnabled);
           // ⛳ THE CLAIM MUST DECIDE THE CHARGE, NOT FOLLOW IT.
           // `updateMany` matching zero rows is NOT an error, so without this
           // throw the transaction COMMITS the debit above and then reports
@@ -817,6 +823,14 @@ export async function handleApprovalDecision(
           // Throwing rolls the debit back with the claim — the same rule the
           // release-from-hold seam follows: a refusal leaves no charge behind.
           if (claimed.count === 0) throw new ApprovalClaimLostError();
+          if (swelloSelectionEnabled) {
+            swelloSelected = await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: postId });
+            if (swelloSelected) {
+              await tx.postTarget.updateMany({ where: { scheduledPostId: postId, status: "PENDING_APPROVAL" }, data: { status: "SCHEDULED" } });
+            } else {
+              await tx.scheduledPost.update({ where: { id: postId, publishTransport: null }, data: handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId } });
+            }
+          }
           return { count: claimed.count, refusal: null as null | string };
         })
       : claimPost(prisma).then((claimed) => ({
@@ -870,7 +884,15 @@ export async function handleApprovalDecision(
     // PENDING_APPROVAL and clear publishJobId so the brand can simply retry
     // approve. The happy path stays atomic — the row is only released once, and
     // only AFTER the job is safely enqueued.
-    if (handOffToSheet) {
+    if (swelloSelected) {
+      // Approval is committed, but provider confirmation is a separate state.
+      // No legacy rollback, refund, or fallback after selected ownership.
+      try {
+        await submitReadySwelloPost({ userId: post.userId, scheduledPostId: postId });
+      } catch (err) {
+        console.error(`[messaging] Swello confirmation pending for approved post ${postId}`, err);
+      }
+    } else if (handOffToSheet) {
       // The row is already marked and jobless; put it in front of staff.
       //
       // ⛔ NO ROLLBACK ON FAILURE, and that is deliberate — the exact opposite
@@ -985,7 +1007,7 @@ export async function handleApprovalDecision(
   await prisma.approvalRecord.updateMany({
     where: {
       scheduledPostId: postId,
-      scheduledPost: { publishTransport: null },
+      scheduledPost: { publishTransport: swelloSelected ? { in: ["SWELLO_PENDING", "SWELLO"] } : null },
       status: "PENDING",
       ...(platform ? { platform } : {}),
     },

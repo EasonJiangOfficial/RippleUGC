@@ -12,6 +12,7 @@ import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/t
  */
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
+import { runSwelloIntentRecovery } from "./swello-intent-recovery";
 import { prisma } from "@/lib/prisma";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
@@ -4405,6 +4406,14 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
     }
   });
 }, { name: "anomaly-check" });
+
+// Recovery owns its renewable lease and durable cursor; default-off returns
+// before Redis, database or provider calls. Never dispatch uncertain attempts.
+if (roles.has("publish")) cron.schedule("*/2 * * * *", () => {
+  void runSwelloIntentRecovery().catch(() => {
+    console.error("[swello-intent-recovery] recovery tick failed");
+  });
+}, { name: "swello-intent-recovery" });
 
 // ─── Refresh crons — TWO INDEPENDENT LANES ──────────────────────────────────
 //

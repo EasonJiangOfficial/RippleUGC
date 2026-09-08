@@ -13,6 +13,7 @@ import { canonicalSwelloRequest, prepareSwelloOperationInTx } from "./operation-
 import { buildSwelloScheduleSnapshotInTx, SWELLO_SOURCE_KIND } from "./schedule-snapshot";
 import { swelloScheduleDispatchConfig } from "./config";
 import { validateSwelloScheduleInput } from "./client";
+import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
 
 export const SWELLO_AUTHORIZATION_KIND = "ripple-swello-authorized-v1";
 export const SWELLO_MEDIA_MIN_REMAINING_MS = 60_000;
@@ -96,7 +97,7 @@ export async function authorizeSwelloSchedule(input: {
     const lead = +new Date(source.scheduledAt) - Date.now();
     if (lead < 2 * 3_600_000 || lead > 120 * 86_400_000) return refuse("INVALID_INPUT");
     const current = await tx.scheduledPost.findUniqueOrThrow({ where: { id: input.scheduledPostId }, select: { publishTransport: true } });
-    if (current.publishTransport !== null && current.publishTransport !== "SWELLO") return refuse("TRANSPORT_OWNED");
+    if (current.publishTransport !== null && current.publishTransport !== "SWELLO" && current.publishTransport !== SWELLO_PENDING_TRANSPORT) return refuse("TRANSPORT_OWNED");
     const campaign = await tx.campaign.findUniqueOrThrow({ where: { id: source.campaignId }, select: { defaultHashtags: true } });
     const fullSource: Source = { ...source, caption: buildFinalCaption(source.description, source.hashtags, campaign.defaultHashtags) };
     if (!fullSource.caption.trim() || BigInt(source.video.sizeBytes) > MAX_MEDIA_BYTES) return refuse("INVALID_INPUT");
@@ -132,8 +133,15 @@ export async function authorizeSwelloSchedule(input: {
       if (+new Date(stamp.media.issuedAt) > Date.now() || +new Date(stamp.media.expiresAt) - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
       return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: true };
     }
-    if (current.publishTransport !== null) return refuse("PRIOR_OPERATION");
+    if (current.publishTransport !== null && current.publishTransport !== SWELLO_PENDING_TRANSPORT) return refuse("PRIOR_OPERATION");
     if (funding.chargedCredits < funding.alreadyRefundedCredits) return refuse("FUNDING_CHANGED");
+    // Credit helpers intentionally refuse externally owned posts. Release only
+    // OUR unattempted selection marker inside the already locked transaction;
+    // its final write is SWELLO+complete intents. Outside readers never see NULL,
+    // and any refusal rolls back to SWELLO_PENDING, preserving no-fallback.
+    if (current.publishTransport === SWELLO_PENDING_TRANSPORT) {
+      await tx.scheduledPost.update({ where: { id: input.scheduledPostId, publishTransport: SWELLO_PENDING_TRANSPORT }, data: { publishTransport: null } });
+    }
     if (funding.refundableCredits === 0) {
       const charge = await premiumPostChargeState(input.userId, input.scheduledPostId, tx);
       const debit = await debitCreditsInTx(tx, { userId: input.userId, plan: source.effectivePlan, action: "PREMIUM_POST", unitCount: source.targets.length, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, idempotencyKey: charge.idempotencyKey, memo: "Swello authorized schedule" });

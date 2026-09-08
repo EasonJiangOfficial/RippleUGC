@@ -30,6 +30,10 @@ const sheetWrite = vi.hoisted(() =>
   vi.fn(async (_id: string) => ({ ok: true, updatedRange: "Scheduled!A7:J7" })),
 );
 const chargeMock = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const selectSwello = vi.hoisted(() => vi.fn());
+const submitSwello = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/swello/transport-selection", () => ({ selectSwelloTransportInTx: selectSwello }));
+vi.mock("@/lib/swello/ready-post", () => ({ submitReadySwelloPost: submitSwello }));
 
 vi.mock("@/lib/prisma", () => {
   const matchWhere = (row: any, where: any): boolean =>
@@ -186,6 +190,8 @@ function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
 }
 
 beforeEach(() => {
+  delete process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED;
+  selectSwello.mockReset(); submitSwello.mockReset();
   store.posts.clear();
   store.targets.length = 0;
   store.users.clear();
@@ -205,6 +211,27 @@ afterEach(() => {
 
 describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queue", () => {
   beforeEach(configureSheet);
+
+  it.each([false, true])("selected approval never falls back when dispatch throws=%s", async (throws) => {
+    process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = "true";
+    store.users.set(CREATOR, PAID); seedHeldPost("swello-held");
+    selectSwello.mockImplementation(async () => {
+      const row = store.posts.get("swello-held")!;
+      expect(row.status).toBe("SCHEDULED");
+      expect(row.publishJobId).toBeNull(); expect(row.publishHandoff).toBeNull();
+      row.publishTransport = "SWELLO_PENDING"; return true;
+    });
+    submitSwello.mockImplementation(async () => {
+      expect(store.targets[0].status).toBe("SCHEDULED");
+      if (throws) throw new Error("synthetic persistence failure");
+      return { status: "BLOCKED", reason: "UNSUPPORTED_PLATFORM" };
+    });
+    expect((await handleApprovalDecision("swello-held", null, "APPROVED", "brand-1", "Acme")).success).toBe(true);
+    expect(submitSwello).toHaveBeenCalledOnce();
+    expect(queueAdd).not.toHaveBeenCalled(); expect(sheetWrite).not.toHaveBeenCalled();
+    expect(store.posts.get("swello-held")!.publishTransport).toBe("SWELLO_PENDING");
+    expect(publishEvent).toHaveBeenCalled();
+  });
 
   it("enqueues NOTHING and marks the row handed off, inside the atomic claim", async () => {
     store.users.set(CREATOR, PAID);

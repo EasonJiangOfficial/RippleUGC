@@ -32,6 +32,7 @@
  */
 import { assertSchedulingAllowed, recordScheduledPostsCreated } from "./hooks";
 import type { ScheduleIntent } from "./types";
+import { selectSwelloTransportInTx } from "@/lib/swello/transport-selection";
 
 /**
  * Create ONE `ScheduledPost` row through the shared seam.
@@ -68,6 +69,11 @@ export async function createScheduledPostRow<R extends { id: string }>(
   await assertSchedulingAllowed(intent);
   const row = await create();
   await recordScheduledPostsCreated(intent, [row.id]);
+  // Keep the selection marker atomic with creation's existing charge. Drafts
+  // and held posts keep their existing flow; selection runs when they are ready.
+  if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
+    await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId });
+  }
   return row;
 }
 
