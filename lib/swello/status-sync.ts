@@ -7,6 +7,7 @@ import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import type { SwelloPost } from "./types";
 import { createHash } from "node:crypto";
+import { linkSwelloPlatformPostInTx } from "./platform-post-link";
 
 const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const MIN_POLL_MS = 60_000;
@@ -104,12 +105,14 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       // All-cancelled is owned exclusively by the cancellation/refund flow.
       if (freshTargets.some(row => row.status !== "CANCELLED")) await tx.scheduledPost.update({ where: { id: post.id }, data: { status } });
     }
+    if (observation.status === "posted") await linkSwelloPlatformPostInTx(tx, op.id, op.version + 1);
     return "applied" as const;
   }, TX);
 }
 
 /** Bounded exact-reference polling; no shared changed-feed watermark needed.
- * No remote writes, notification, credit, PlatformPost or earnings mutation. */
+ * No remote writes, notification, credit, metrics or earnings mutation.
+ * Existing PlatformPost identity links may be attached without changing facts. */
 export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}, budget: Budget = DEFAULT_BUDGET) {
   const result = { checked: 0, applied: 0, unresolved: 0, stale: 0, requests: 0, capped: false };
   if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) return result;

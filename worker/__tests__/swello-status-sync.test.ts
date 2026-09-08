@@ -1,8 +1,9 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ lock: vi.fn(), sync: vi.fn(), config: vi.fn() }));
+const m = vi.hoisted(() => ({ lock: vi.fn(), sync: vi.fn(), config: vi.fn(), links: vi.fn() }));
 vi.mock("@/lib/cron-lock", () => ({ withCronLock: m.lock }));
 vi.mock("@/lib/swello/config", () => ({ swelloConfig: m.config }));
 vi.mock("@/lib/swello/status-sync", () => ({ syncSwelloPostStatuses: m.sync }));
+vi.mock("@/lib/swello/platform-post-link", () => ({ reconcileSwelloPlatformPostLinks: m.links }));
 import { createSwelloStatusObserver } from "../swello-status-sync";
 import { installRetryShutdown } from "../retry-shutdown";
 import { EventEmitter } from "node:events";
@@ -11,18 +12,20 @@ beforeEach(() => {
   m.config.mockReturnValue({ apiKey: "synthetic" });
   m.lock.mockImplementation(async (_name, _ttl, callback) => ({ ran: true, result: await callback() }));
   m.sync.mockResolvedValue({ checked: 1, applied: 1 });
+  m.links.mockResolvedValue(0);
 });
 afterEach(() => vi.unstubAllEnvs());
 it("disabled and missing key make no lock or scan calls", async () => {
   const observer = createSwelloStatusObserver();
   vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "false"); await observer.run();
   vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true"); m.config.mockReturnValue(null); await observer.run();
-  expect(m.lock).not.toHaveBeenCalled(); expect(m.sync).not.toHaveBeenCalled();
+  expect(m.lock).not.toHaveBeenCalled(); expect(m.sync).not.toHaveBeenCalled(); expect(m.links).not.toHaveBeenCalled();
 });
 it("runs only under the renewable distributed lease with an explicit bounded budget", async () => {
   await createSwelloStatusObserver().run();
   expect(m.lock).toHaveBeenCalledWith("swello-status-sync", 120_000, expect.any(Function));
-  expect(m.sync).toHaveBeenCalledWith({ shouldContinue: expect.any(Function) }, { maxOperations: 10, maxRequests: 6, maxDurationMs: 10_000 });
+  expect(m.sync).toHaveBeenCalledWith({ shouldContinue: expect.any(Function) }, { maxOperations: 10, maxRequests: 6, maxDurationMs: expect.any(Number) });
+  expect(m.sync.mock.calls[0][1].maxDurationMs).toBeLessThanOrEqual(10_000);
 });
 it("cannot scan without the distributed lease", async () => {
   m.lock.mockResolvedValue({ ran: false }); await createSwelloStatusObserver().run();
@@ -73,4 +76,17 @@ it("shared-role shutdown waits for both owners without delivering the signal twi
   expect(host.kill).not.toHaveBeenCalled();
   finishScan(); await scan; await Promise.resolve(); await Promise.resolve();
   expect(host.kill).toHaveBeenCalledExactlyOnceWith(123, "SIGTERM");
+});
+it("local linkage shares the deadline and cannot start HTTP after shutdown", async () => {
+  let finish!: () => void;
+  m.links.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+  const observer = createSwelloStatusObserver(); const run = observer.run();
+  const stop = observer.shutdown(); finish(); await run; await stop;
+  expect(m.sync).not.toHaveBeenCalled();
+});
+it("exhausted local budget starts no HTTP scan", async () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  m.links.mockImplementation(async () => { now.mockReturnValue(11000); return 0; });
+  await createSwelloStatusObserver().run();
+  expect(m.sync).not.toHaveBeenCalled(); now.mockRestore();
 });

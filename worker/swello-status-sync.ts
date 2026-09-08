@@ -1,6 +1,7 @@
 import { withCronLock } from "@/lib/cron-lock";
 import { swelloConfig } from "@/lib/swello/config";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
+import { reconcileSwelloPlatformPostLinks } from "@/lib/swello/platform-post-link";
 
 /** The 15-minute mount caps traffic at six GETs/tick (17,280 per 30 days).
  * Shutdown stops new pages and waits for the current short transaction. Scan
@@ -16,7 +17,11 @@ export function createSwelloStatusObserver() {
       if (!enabled() || active) return { ran: false };
       const task = withCronLock("swello-status-sync", 120_000, async () => {
         if (!enabled()) return { skipped: true };
-        return syncSwelloPostStatuses({ shouldContinue: enabled }, { maxOperations: 10, maxRequests: 6, maxDurationMs: 10_000 });
+        const deadline = Date.now() + 10_000;
+        await reconcileSwelloPlatformPostLinks({ deadline, shouldContinue: enabled });
+        const remaining = deadline - Date.now();
+        if (!enabled() || remaining <= 0) return { skipped: true };
+        return syncSwelloPostStatuses({ shouldContinue: enabled }, { maxOperations: 10, maxRequests: 6, maxDurationMs: remaining });
       });
       active = task;
       try { return await task; }
