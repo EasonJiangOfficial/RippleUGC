@@ -69,3 +69,16 @@ it("rechecks a freeze committed while waiting for the tracking-row lock",async()
   let waiting=false;for(let i=0;i<60;i++){const result=await db.$queryRaw<Array<{count:bigint}>>`SELECT COUNT(*) AS count FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%PlatformPost%'`;if(result[0].count>BigInt(0)){waiting=true;break;}await new Promise(r=>setTimeout(r,10));}expect(waiting).toBe(true);
  }finally{release();}await blocker;expect((await pending).status).toBe("REFUSED");expect((await current()).swelloMetricsAsOf).toBeNull();expect(await db.postViewSnapshot.count({where:{platformPostId:ids.row}})).toBe(0);
 });
+it("rejects an observation when the original counting window expires during a row-lock wait",async()=>{
+ await db.campaign.update({where:{id:ids.campaign},data:{viewFreezeDays:1}});
+ let clock=new Date("2026-09-09T11:59:59.999Z");
+ let acquired!:()=>void,release!:()=>void;const locked=new Promise<void>(r=>acquired=r),hold=new Promise<void>(r=>release=r);
+ const blocker=db.$transaction(async tx=>{await tx.$queryRaw`SELECT id FROM "PlatformPost" WHERE id=${ids.row} FOR UPDATE`;acquired();await hold;},{timeout:10000});
+ await locked;
+ const pending=importSwelloPostMetrics({operationId:ids.op,userId:ids.user,observation:observation(),metricsAsOf:measured},{now:()=>clock});
+ try{
+  let waiting=false;for(let i=0;i<60;i++){const result=await db.$queryRaw<Array<{count:bigint}>>`SELECT COUNT(*) AS count FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%PlatformPost%'`;if(result[0].count>BigInt(0)){waiting=true;break;}await new Promise(r=>setTimeout(r,10));}expect(waiting).toBe(true);
+  clock=new Date("2026-09-09T12:00:00.000Z");
+ }finally{release();}
+ await blocker;expect((await pending).status).toBe("REFUSED");expect((await current()).swelloMetricsAsOf).toBeNull();expect((await current()).viewCount).toBe(20);expect(await db.postViewSnapshot.count({where:{platformPostId:ids.row}})).toBe(0);
+});

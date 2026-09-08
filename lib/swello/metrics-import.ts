@@ -18,8 +18,8 @@ export async function importSwelloPostMetrics(input: {
   operationId: string; userId: string; observation: SwelloPost;
   metricsAsOf: string | null; expectedVersion?: number;
 }, dependencies: { now?: () => Date } = {}): Promise<SwelloMetricsImportResult> {
-  const now = (dependencies.now ?? (() => new Date()))();
-  if (!prepareSwelloMetrics(input.observation.stats, input.metricsAsOf, now, null)) return { status: "STALE" };
+  const clock = dependencies.now ?? (() => new Date());
+  if (!prepareSwelloMetrics(input.observation.stats, input.metricsAsOf, clock(), null)) return { status: "STALE" };
   return prisma.$transaction(async tx => {
     const initial = await tx.swelloOperation.findUnique({ where: { id: input.operationId }, include: { scheduledPost: true } });
     if (!initial || initial.scheduledPost.userId !== input.userId) return { status: "REFUSED" };
@@ -37,6 +37,9 @@ export async function importSwelloPostMetrics(input: {
         (observed.client_reference !== undefined && observed.client_reference !== op.clientReference) ||
         !swelloNativePostIdentity(observed.url, row.platform) || swelloNativePostIdentity(observed.url, row.platform) !== swelloNativePostIdentity(op.remoteUrl, row.platform)) return { status: "REFUSED" };
     const site = await tx.siteSettings.findUnique({ where: { id: "default" }, select: { viewFreezeDays: true } });
+    // All locking and eligibility reads have completed. A wait may cross the
+    // original counting deadline even when no other writer stamps viewsFrozen.
+    const now = clock();
     if (row.viewsFrozen || row.excludeFromEarnings || row.markedIrrelevantAt || row.manualEarningsOverride !== null ||
         !Number.isFinite(row.postedAt.getTime()) || row.postedAt > now || differenceInDays(now, row.postedAt) > resolveViewFreezeDays(row.connectedAccount.campaign?.viewFreezeDays, site?.viewFreezeDays)) return { status: "REFUSED" };
     const watermarks = [row.swelloMetricsAsOf, row.viewsSyncedAt].filter((value): value is Date => value !== null);
