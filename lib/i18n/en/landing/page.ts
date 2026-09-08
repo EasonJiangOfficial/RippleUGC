@@ -168,7 +168,8 @@ export const landingPage = {
   "hallOfFame.accent": "creator",
   "hallOfFame.body":
     "Yo I'm Eason. I've been a UGC creator for 4 months now and I had to struggle a lot at the beginning to get videos up consistently and make good videos. I know what it's like struggling with workflow and dealing with all these problems. On the left if you see your image, it's just an honorary thing. I wanted to honor UGC creators that are willing to put themselves out there and make these rage-bait unhinged videos lol.\n\nI've spent probably thousands of hours at this point refining this tool to make it as easy and intuitive to use for UGC creators to optimize every part of their workflow. I've thought about so many things going into this product and I want it to be the best creator workflow product out there. If you literally have any feedback that'd be much appreciated. This product is for you. It's a dedication of my passion towards just helping UGC creators. Please check it out.",
-  "hallOfFame.fieldLabel": "Portraits of Ripple creators, drawn in particles",
+  "hallOfFame.fieldLabel": "Portraits of UGC creators, drawn in particles",
+  "hallOfFame.fieldTag": "UGC Hall of Fame · Unaffiliated",
 
   // ─── The word stack's phone screens ─────────────────────────────────────
   // ⚠️ THESE ARE THE ONLY WORDS IN THE FOUR SCENES, and they are here rather

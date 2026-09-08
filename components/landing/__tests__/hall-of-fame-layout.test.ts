@@ -23,6 +23,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const src = (f: string) => readFileSync(join(process.cwd(), "components/landing", f), "utf8");
+const englishLanding = readFileSync(
+  join(process.cwd(), "lib/i18n/en/landing/page.ts"),
+  "utf8",
+);
 
 /** The source with every comment removed: a rule must be in the MARKUP. */
 function code(text: string) {
@@ -67,6 +71,25 @@ describe("hall of fame — the section is the two-column grid itself", () => {
 
   it("floods the column with the canvas, edge to edge and top to bottom", () => {
     expect(hof).toMatch(/<div className="absolute inset-0">\s*<HallOfFameField/);
+  });
+
+  it("overlays a compact unaffiliated Hall of Fame tag above the portraits", () => {
+    const tag =
+      hof.match(/<div\s+data-hall-of-fame-tag=""[\s\S]*?>/)?.[0] ?? "";
+    expect(tag).toContain("absolute");
+    expect(tag).toContain("top-[var(--landing-gutter)]");
+    expect(tag).toContain("start-[var(--landing-gutter)]");
+    expect(tag).toContain("z-10");
+    expect(hof).toContain('t("hallOfFame.fieldTag")');
+    expect(englishLanding).toContain(
+      '"hallOfFame.fieldTag": "UGC Hall of Fame · Unaffiliated"',
+    );
+  });
+
+  it("does not imply Ripple affiliation in the accessible portrait label", () => {
+    expect(englishLanding).toContain(
+      '"hallOfFame.fieldLabel": "Portraits of UGC creators, drawn in particles"',
+    );
   });
 
   it("insets only the copy column, on the page's own inline padding", () => {

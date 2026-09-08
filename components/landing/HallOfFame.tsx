@@ -68,6 +68,16 @@ export default function HallOfFame() {
         data-hall-of-fame-field-col=""
         className="relative h-[70vh] supports-[height:1svh]:h-[70svh] w-full md:h-auto md:supports-[height:1svh]:h-auto md:min-h-[100vh] md:supports-[height:1svh]:min-h-[100svh]"
       >
+        <div
+          data-hall-of-fame-tag=""
+          className="pointer-events-none absolute top-[var(--landing-gutter)] start-[var(--landing-gutter)] z-10 max-w-[calc(100%_-_var(--landing-gutter)_*_2)] rounded-full border border-[color-mix(in_srgb,var(--landing-blue)_22%,transparent)] px-3 py-2 text-center text-[11px] font-semibold uppercase leading-tight tracking-[0.14em] text-[var(--landing-blue)] shadow-sm backdrop-blur-md"
+          style={{
+            background:
+              "color-mix(in srgb, #FFFFFF 90%, transparent)",
+          }}
+        >
+          {t("hallOfFame.fieldTag")}
+        </div>
         <div className="absolute inset-0">
           <HallOfFameField label={t("hallOfFame.fieldLabel")} />
         </div>
