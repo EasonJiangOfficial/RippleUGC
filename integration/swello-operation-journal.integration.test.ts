@@ -62,6 +62,12 @@ describe("Swello operation journal, disposable real PostgreSQL", () => {
     expect((await loadSwelloTargetDetails([scope])).get(postId)?.get(accountId)).toMatchObject({ providerStatus: "posted", providerPermalink: "https://www.instagram.com/reel/verified/" });
     await db.postTarget.update({ where: { id: target.id }, data: { providerPostId: "foreign-native-id" } });
     expect((await loadSwelloTargetDetails([scope])).get(postId)?.get(accountId)?.providerPermalink).toBeNull();
+    for (const remoteStatus of ["failed", "assigned"]) {
+      await db.swelloOperation.update({ where: { id: operation.id }, data: { remoteStatus } });
+      await db.postTarget.update({ where: { id: target.id }, data: { status: remoteStatus === "failed" ? "FAILED" : "SCHEDULED" } });
+      expect((await loadSwelloTargetDetails([scope])).get(postId)?.get(accountId)?.providerStatus).toBeNull();
+    }
+    await db.swelloOperation.update({ where: { id: operation.id }, data: { remoteStatus: "posted" } });
     await db.postTarget.update({ where: { id: target.id }, data: { providerPostId: "remote", status: "CANCELLED" } });
     expect((await loadSwelloTargetDetails([scope])).get(postId)?.get(accountId)?.providerStatus).toBeNull();
     expect(await loadSwelloTargetTimes([{ ...scope, userId: admin }])).toEqual(new Map());

@@ -29,6 +29,13 @@ it("a legacy receipt without chosen time can expose a verified post link without
   expect((await loadSwelloTargetDetails([scope])).get("post")?.get("account")).toMatchObject({ remoteScheduledFor: null, providerStatus: "posted" });
   expect(await loadSwelloTargetTimes([scope])).toEqual(new Map());
 });
+it.each(["failed", "queued", "assigned", "in progress"])("suppresses %s observation after a foreign provider ID appears", async status => {
+  const row = receipt(); row.remoteStatus = status;
+  row.accountMapping.connectedAccount.scheduledPosts[0].status = status === "failed" ? "FAILED" : "SCHEDULED";
+  row.accountMapping.connectedAccount.scheduledPosts[0].providerPostId = "foreign";
+  find.mockResolvedValue([row]);
+  expect((await loadSwelloTargetDetails([scope])).get("post")?.get("account")).toMatchObject({ providerStatus: null, providerPermalink: null, providerObservedAt: null, remoteScheduledFor: row.remoteScheduledFor.toISOString() });
+});
 it.each(["cancelled", "stale-date", "foreign-id", "unsafe-url", "unconfirmed"])("does not link %s publication proof", async drift => {
   const row = receipt();
   const target = row.accountMapping.connectedAccount.scheduledPosts[0];
