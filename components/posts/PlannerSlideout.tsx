@@ -3722,9 +3722,9 @@ export function PlannerSlideout({
                             href={liveUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-sm font-medium text-themed hover:text-[var(--link)] transition-colors truncate"
+                            className="flex min-w-0 max-w-full items-center gap-1 text-sm font-medium text-themed hover:text-[var(--link)] transition-colors"
                           >
-                            {formatHandle(t.connectedAccount.username)}
+                            <span className="min-w-0 truncate">{formatHandle(t.connectedAccount.username)}</span>
                             <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                           </a>
                         ) : (
