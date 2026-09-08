@@ -1,3 +1,4 @@
+BEGIN;
 ALTER TABLE "SwelloOperation"
   ADD COLUMN "remoteStatus" TEXT,
   ADD COLUMN "remoteUrl" TEXT,
@@ -8,3 +9,4 @@ ALTER TABLE "SwelloOperation" ADD CONSTRAINT "SwelloOperation_remoteStatus_check
   CHECK ("remoteStatus" IS NULL OR ("action" = 'SCHEDULE' AND "remoteStatus" IN ('scheduled', 'queued', 'assigned', 'in progress', 'posted', 'failed', 'cancelled')));
 CREATE INDEX "SwelloOperation_action_state_statusCheckedAt_id_idx"
   ON "SwelloOperation"("action", "state", "statusCheckedAt", "id");
+COMMIT;

@@ -91,6 +91,24 @@ it("requires an actual publication time and never invents one", async () => {
   expect((await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, posted_at: null })) })).applied).toBe(0);
   expect(await db.postTarget.count({ where: { scheduledPostId: pid, publishedAt: { not: null } } })).toBe(0);
 });
+it.each(["posted", "failed"])("stops polling fully observed terminal %s accounts", async status => {
+  await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, status })) });
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null } });
+  const fetcher = provider();
+  expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(0);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+it("bounds missing-link followups to one day from first terminal proof", async () => {
+  const fetcher = provider(row => ({ ...row, url: null }));
+  await syncSwelloPostStatuses({ fetch: fetcher });
+  const first = await db.swelloOperation.findMany({ where: { scheduledPostId: pid }, orderBy: { id: "asc" } });
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null } });
+  expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(2);
+  const second = await db.swelloOperation.findMany({ where: { scheduledPostId: pid }, orderBy: { id: "asc" } });
+  expect(second.map(row => row.remoteObservedAt)).toEqual(first.map(row => row.remoteObservedAt));
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null, remoteObservedAt: new Date(Date.now() - 86_400_001) } });
+  expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(0);
+});
 it("a capped page or repeated cursor cannot apply a match from the first page", async () => {
   const base = provider();
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (...args) => {
@@ -115,6 +133,11 @@ it("honors Retry-After without blocking and stops the remaining batch", async ()
   expect(result.requests).toBe(1);
   const checked = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: pid, statusCheckedAt: { not: null } } });
   expect(checked.statusCheckedAt!.getTime()).toBeGreaterThanOrEqual(now + 3_600_000);
+  // Durable cooldown also blocks an untouched sibling on a NEW invocation.
+  expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(0);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await db.swelloOperation.update({ where: { id: checked.id }, data: { statusCheckedAt: new Date(now - 120_000) } });
+  expect((await syncSwelloPostStatuses({ fetch: provider() })).requests).toBe(2);
 });
 it.each(["version", "account", "remoteMapping", "target", "cancel"])("refuses a concurrent %s change between GET and persistence", async kind => {
   const base = provider();
@@ -149,11 +172,31 @@ it("older reads never regress a published target or cancelled parent", async () 
   expect(await db.swelloOperation.count({ where: { scheduledPostId: pid, remoteStatus: "posted" } })).toBe(2);
 });
 
-it("rolls back the observation when target publication persistence refuses a foreign provider id", async () => {
+it.each(["posted", "failed"])("refuses %s observation before writing when the target has a foreign provider id", async status => {
   await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { providerPostId: "foreign" } });
-  await expect(syncSwelloPostStatuses({ fetch: provider() })).rejects.toThrow("provider identity changed");
+  expect((await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, status })) })).applied).toBe(0);
   expect(await db.swelloOperation.count({ where: { scheduledPostId: pid, remoteObservedAt: { not: null } } })).toBe(0);
   expect(await db.postTarget.count({ where: { scheduledPostId: pid, status: "SCHEDULED" } })).toBe(2);
+});
+
+it("refuses URL/status updates for an already published foreign-bound target", async () => {
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "PUBLISHED", providerPostId: "foreign" } });
+  expect((await syncSwelloPostStatuses({ fetch: provider() })).applied).toBe(0);
+  expect(await db.swelloOperation.count({ where: { scheduledPostId: pid, remoteObservedAt: { not: null } } })).toBe(0);
+});
+
+it.each(["flag", "shutdown"])("stops later pages when %s changes after the first GET", async kind => {
+  let running = true;
+  const base = provider();
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (...args) => {
+    const response = await base(...args); const body = await response.json();
+    body.data.has_more = true; body.data.next_cursor = "second-page";
+    if (kind === "flag") vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "false");
+    else running = false;
+    return new Response(JSON.stringify(body));
+  });
+  expect((await syncSwelloPostStatuses({ fetch: fetcher, shouldContinue: () => running })).applied).toBe(0);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
 it("can observe inactive owned accounts after cancellation was unchanged", async () => {
