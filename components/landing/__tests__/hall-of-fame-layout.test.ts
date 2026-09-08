@@ -86,6 +86,12 @@ describe("hall of fame — the section is the two-column grid itself", () => {
     );
   });
 
+  it("does not imply Ripple affiliation in the accessible portrait label", () => {
+    expect(englishLanding).toContain(
+      '"hallOfFame.fieldLabel": "Portraits of UGC creators, drawn in particles"',
+    );
+  });
+
   it("insets only the copy column, on the page's own inline padding", () => {
     const col = hof.match(/<div\s+data-hall-of-fame-copy=""[\s\S]*?>/)?.[0] ?? "";
     expect(col).toContain("items-center"); // vertically centred on the field
