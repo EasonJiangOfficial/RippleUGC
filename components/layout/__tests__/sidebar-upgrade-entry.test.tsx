@@ -19,7 +19,7 @@
  * mocks) is the same one `sidebar-no-ultra-promo.test.tsx` uses.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -65,15 +65,16 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 import { SidebarContent } from "@/components/layout/Sidebar";
 
 /** A settled, non-trial creator on `plan` — no trial, no expiry, no subscription noise. */
-function mountAs(plan: string) {
+function mountAs(plan: string, planExpiresAt?: string, planResponse?: Promise<unknown>) {
   const fetchMock = vi.fn((url: RequestInfo | URL) => {
     const href = String(url);
     if (href.includes("/api/user/plan")) {
-      return Promise.resolve({
+      return planResponse ?? Promise.resolve({
         ok: true,
         json: () =>
           Promise.resolve({
             plan,
+            planExpiresAt,
             trialUser: false,
             trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
           }),
@@ -95,6 +96,50 @@ beforeEach(() => {
 });
 
 describe("Sidebar · upgrade entry", () => {
+  it("does not guess a current plan or offer an upgrade while the plan fetch is pending", async () => {
+    let resolvePlan!: (value: unknown) => void;
+    const response = new Promise(resolve => { resolvePlan = resolve; });
+    const fetchMock = mountAs("PRO", undefined, response);
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchMock).toHaveBeenCalledWith("/api/user/plan");
+    expect(screen.queryByText(/current plan/i)).toBeNull();
+    expect(screen.queryByTestId("sidebar-upgrade")).toBeNull();
+
+    // Prove the request was genuinely pending, not a broken fixture that can
+    // never show the entry: the same mounted sidebar updates once it resolves.
+    await act(async () => {
+      resolvePlan({ ok: true, json: async () => ({ plan: "PRO", trialUser: false }) });
+      await response;
+    });
+    expect(await screen.findByText(/current plan · PRO/i)).toBeTruthy();
+    expect(screen.getByTestId("sidebar-upgrade")).toBeTruthy();
+  });
+
+  it("does not guess a plan or offer an upgrade after the initial plan fetch fails", async () => {
+    const response = Promise.resolve({ ok: false, status: 500 });
+    const fetchMock = mountAs("PRO", undefined, response);
+    // Await the actual response inside act so absence is checked after the
+    // fetch callback and resulting React work, not merely after first paint.
+    await act(async () => { await response; });
+    expect(fetchMock).toHaveBeenCalledWith("/api/user/plan");
+    expect(screen.queryByText(/current plan/i)).toBeNull();
+    expect(screen.queryByTestId("sidebar-upgrade")).toBeNull();
+  });
+
+  it("shows only the expiry action for a PRO plan expiring in the future", async () => {
+    mountAs("PRO", new Date(Date.now() + 9 * 86_400_000).toISOString());
+    expect(await screen.findByText(/pro expires in \d+ days?/i)).toBeTruthy();
+    expect(screen.queryByText(/current plan/i)).toBeNull();
+    expect(screen.queryByTestId("sidebar-upgrade")).toBeNull();
+  });
+
+  it("offers the ordinary upgrade for a PRO plan whose expiry is already past", async () => {
+    mountAs("PRO", new Date(Date.now() - 86_400_000).toISOString());
+    expect(await screen.findByText(/current plan · PRO/i)).toBeTruthy();
+    expect(screen.getByTestId("sidebar-upgrade").getAttribute("href")).toBe("/pricing");
+    expect(screen.queryByText(/pro expires in/i)).toBeNull();
+  });
+
   it("shows it to a LITE creator, and names the plan they are on", async () => {
     const fetchMock = mountAs("LITE");
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/user/plan"));
