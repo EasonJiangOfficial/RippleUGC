@@ -716,6 +716,147 @@ it("two concurrent link recoverers preserve one identity and no history", async 
     await db.postViewSnapshot.count({ where: { platformPostId: row.id } }),
   ).toBe(0);
 });
+
+it("refuses a disconnect committed while the linker waits for its account lock", async () => {
+  await syncSwelloPostStatuses({ fetch: provider() });
+  const row = await tracked();
+  let acquired!: () => void, release!: () => void;
+  const locked = new Promise<void>((resolve) => {
+    acquired = resolve;
+  });
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const blocker = db.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${row.connectedAccountId} FOR UPDATE`;
+      acquired();
+      await hold;
+      await tx.connectedAccount.update({
+        where: { id: row.connectedAccountId },
+        data: { disconnectedAt: new Date() },
+      });
+    },
+    { timeout: 10000 },
+  );
+  await locked;
+  const pending = link();
+  try {
+    await waitForLock("ConnectedAccount");
+  } finally {
+    release();
+  }
+  await blocker;
+  expect(await pending).toBe(false);
+  expect(
+    (await db.platformPost.findUniqueOrThrow({ where: { id: row.id } }))
+      .scheduledPostTargetId,
+  ).toBeNull();
+  expect(
+    (
+      await db.postTarget.findFirstOrThrow({
+        where: {
+          scheduledPostId: pid,
+          connectedAccountId: row.connectedAccountId,
+        },
+      })
+    ).platformPostId,
+  ).toBeNull();
+});
+
+async function waitForLock(table: string) {
+  let waiting = false;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const rows = await db.$queryRaw<
+      Array<{ count: bigint }>
+    >`SELECT COUNT(*) AS count FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE ${`%${table}%`}`;
+    if (rows[0].count > BigInt(0)) {
+      waiting = true;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(waiting).toBe(true);
+}
+
+it("a mixed linker and feed writer use campaign-before-account ordering without deadlock", async () => {
+  await syncSwelloPostStatuses({ fetch: provider() });
+  const row = await tracked();
+  const op = await db.swelloOperation.findFirstOrThrow({
+    where: { scheduledPostId: pid, remoteAccountId: 8101 },
+  });
+  let acquired!: () => void, release!: () => void;
+  const locked = new Promise<void>((resolve) => {
+    acquired = resolve;
+  });
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const linking = db.$transaction(
+    async (tx) => {
+      const paused = new Proxy(tx, {
+        get(target, property) {
+          if (property !== "$queryRaw") return Reflect.get(target, property);
+          return async (
+            strings: TemplateStringsArray,
+            ...values: unknown[]
+          ) => {
+            const result = await tx.$queryRaw(strings, ...values);
+            if (strings.join("").includes('FROM "Campaign"')) {
+              acquired();
+              await hold;
+            }
+            return result;
+          };
+        },
+      });
+      return linkSwelloPlatformPostInTx(paused, op.id, op.version);
+    },
+    { timeout: 10000 },
+  );
+  // Attach rejection handlers before forcing contention, so a detected DB
+  // deadlock is a clean assertion failure, never an unhandled rejection.
+  const linkedResult = linking.then(
+    (value) => ({ value }),
+    (error) => ({ error }),
+  );
+  await locked;
+  const refreshing = feed([
+    {
+      id: "fixture",
+      sourceId: "998877",
+      url: row.permalinkUrl,
+      postedAt: row.postedAt,
+      caption: null,
+      thumbnail: null,
+      mediaType: "VIDEO",
+      views: 500,
+      likes: null,
+      comments: null,
+      shares: null,
+    },
+  ]);
+  const feedResult = refreshing.then(
+    (value) => ({ value }),
+    (error) => ({ error }),
+  );
+  try {
+    await waitForLock("Campaign");
+  } finally {
+    release();
+  }
+  expect(await linkedResult).toEqual({ value: true });
+  expect(await feedResult).toMatchObject({
+    value: { saved: true, updated: 1 },
+  });
+  const after = await db.platformPost.findUniqueOrThrow({
+    where: { id: row.id },
+  });
+  expect(after.scheduledPostTargetId).toBeTruthy();
+  expect(after.viewCount).toBe(500);
+  expect(after.postedAt).toEqual(row.postedAt);
+  expect(after.paymentPerVideoSnapshot).toEqual(row.paymentPerVideoSnapshot);
+});
 it("rechecks cancellation after waiting for a real target row lock", async () => {
   await syncSwelloPostStatuses({ fetch: provider() });
   const row = await tracked();

@@ -139,6 +139,7 @@ export async function linkSwelloPlatformPostInTx(
     mapping.creatorMapping.creatorUserId !== uid ||
     mapping.creatorMapping.campaignId !== cid ||
     mapping.connectedAccount?.userId !== uid ||
+    mapping.connectedAccount.disconnectedAt !== null ||
     mapping.connectedAccount.campaignId !== cid ||
     mapping.connectedAccount.platform !== source.platform ||
     mapping.connectedAccount.provider !== "PARTNER" ||
