@@ -61,19 +61,20 @@ export async function buildSwelloScheduleSnapshotInTx(
   for (const target of targets) {
     if (target.status !== "SCHEDULED" || target.providerPostId || target.platformPostId || target.publishedAt) return refuse("TARGET_NOT_READY");
     const platform = target.connectedAccount.platform;
-    // TikTok needs an explicit account-defaults choice first: stored false
-    // toggles may mean the creator explicitly disabled comments/duet/stitch.
-    if (!["INSTAGRAM", "YOUTUBE"].includes(platform) || target.igTrialReelType || target.tiktokAllowComment || target.tiktokAllowDuet || target.tiktokAllowStitch || target.tiktokIsBrandOrganic || target.tiktokIsBrandedContent || target.youtubeCategoryId) return refuse("UNSUPPORTED_SETTINGS");
+    const swelloTikTok = platform === "TIKTOK" && target.swelloUseAccountDefaults === true;
+    // Only explicit consent supersedes saved native interaction/privacy choices.
+    // Commercial disclosure requirements are never discarded by this mode.
+    if ((!swelloTikTok && !["INSTAGRAM", "YOUTUBE"].includes(platform)) || (target.swelloUseAccountDefaults === true && !swelloTikTok) || target.igTrialReelType || (!swelloTikTok && (target.tiktokAllowComment || target.tiktokAllowDuet || target.tiktokAllowStitch)) || target.tiktokIsBrandOrganic || target.tiktokIsBrandedContent || target.youtubeCategoryId) return refuse("UNSUPPORTED_SETTINGS");
     // Public privacy and not-for-kids are fixed on Swello. They need no wire
     // fields, but an explicit conflicting choice must never be discarded.
-    if (target.tiktokPrivacyLevel !== null && (platform !== "TIKTOK" || target.tiktokPrivacyLevel !== "PUBLIC_TO_EVERYONE")) return refuse("UNSUPPORTED_SETTINGS");
+    if (!swelloTikTok && target.tiktokPrivacyLevel !== null) return refuse("UNSUPPORTED_SETTINGS");
     if ((target.youtubeTitle !== null || target.youtubePrivacy !== null || target.youtubeMadeForKids !== null) && platform !== "YOUTUBE") return refuse("UNSUPPORTED_SETTINGS");
     if ((target.youtubePrivacy !== null && target.youtubePrivacy !== "public") || target.youtubeMadeForKids === true) return refuse("UNSUPPORTED_SETTINGS");
     const mapping = await tx.swelloAccountMapping.findUnique({ where: { connectedAccountId: target.connectedAccountId }, select: { id: true } });
     if (!mapping) return refuse("TARGET_NOT_READY");
     const current = await lockSwelloOperationScopeInTx(tx, post.id, mapping.id, input.userId);
     if (current.platform !== target.connectedAccount.platform) return refuse("SCOPE_CHANGED");
-    snapshots.push(Object.freeze({ targetId: target.id, connectedAccountId: target.connectedAccountId, accountMappingId: current.id, remoteAccountId: current.remoteAccountId, platform: current.platform, ...(platform === "YOUTUBE" && target.youtubeTitle !== null ? { title: target.youtubeTitle } : {}) }));
+    snapshots.push(Object.freeze({ targetId: target.id, connectedAccountId: target.connectedAccountId, accountMappingId: current.id, remoteAccountId: current.remoteAccountId, platform: current.platform, ...(swelloTikTok ? { swelloUseAccountDefaults: true } : {}), ...(platform === "YOUTUBE" && target.youtubeTitle !== null ? { title: target.youtubeTitle } : {}) }));
   }
   return Object.freeze({
     // Canonical publishing facts, not the row's generic edit clock. Link mint/

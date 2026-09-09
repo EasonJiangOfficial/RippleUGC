@@ -12,7 +12,6 @@ export async function selectSwelloTransportInTx(
   tx: Prisma.TransactionClient,
   input: { scheduledPostId: string; userId: string },
 ): Promise<boolean> {
-  if (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED !== "true") return false;
   await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${input.scheduledPostId} FOR UPDATE`;
   const post = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: {
     userId: true, premiumRail: true, status: true, publishTransport: true, publishJobId: true, publishHandoff: true,
@@ -20,10 +19,14 @@ export async function selectSwelloTransportInTx(
   if (!post || post.userId !== input.userId) return false;
   if (post.publishTransport !== null) return post.publishTransport === SWELLO_PENDING_TRANSPORT || post.publishTransport === "SWELLO";
   if (!post.premiumRail || post.status !== "SCHEDULED" || post.publishJobId || post.publishHandoff) return false;
-  const targets = await tx.postTarget.findMany({ where: { scheduledPostId: input.scheduledPostId }, select: { connectedAccountId: true } });
+  const targets = await tx.postTarget.findMany({ where: { scheduledPostId: input.scheduledPostId }, select: { connectedAccountId: true, swelloUseAccountDefaults: true } });
   if (!targets.length) return false;
+  const explicitlySwello = targets.some(target => target.swelloUseAccountDefaults === true);
+  // Consent names a transport even when sending is off. Losing a mapping
+  // blocks later authorization; it never grants a fallback to another service.
+  if (!explicitlySwello && process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED !== "true") return false;
   const mapped = await tx.swelloAccountMapping.findFirst({ where: { connectedAccountId: { in: targets.map(target => target.connectedAccountId) } }, select: { id: true } });
-  if (!mapped) return false;
+  if (!mapped && !explicitlySwello) return false;
   await tx.scheduledPost.update({ where: { id: input.scheduledPostId, publishTransport: null }, data: { publishTransport: SWELLO_PENDING_TRANSPORT } });
   return true;
 }

@@ -37,9 +37,11 @@ vi.mock("@/lib/prisma", () => ({
   ),
 }));
 
+vi.mock("@/lib/swello/transport-selection", () => ({ selectSwelloTransportInTx: async () => false }));
 import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 
 const fp = createFakePrisma();
+Object.assign(fp.client.postTarget, { findFirst: async () => null });
 holder.current = fp.client;
 
 import { grantCycleCredits } from "@/lib/credits/cycle";

@@ -212,9 +212,10 @@ afterEach(() => {
 describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queue", () => {
   beforeEach(configureSheet);
 
-  it.each([false, true])("selected approval never falls back when dispatch throws=%s", async (throws) => {
-    process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = "true";
+  it.each([false, true, "disabled"])("selected approval never falls back when dispatch state=%s", async (throws) => {
+    process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = throws === "disabled" ? "false" : "true";
     store.users.set(CREATOR, PAID); seedHeldPost("swello-held");
+    if (throws === "disabled") store.posts.get("swello-held")!.targets = [{ swelloUseAccountDefaults: true, connectedAccount: { platform: "TIKTOK" } }];
     selectSwello.mockImplementation(async () => {
       const row = store.posts.get("swello-held")!;
       expect(row.status).toBe("SCHEDULED");
@@ -223,11 +224,12 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
     });
     submitSwello.mockImplementation(async () => {
       expect(store.targets[0].status).toBe("SCHEDULED");
-      if (throws) throw new Error("synthetic persistence failure");
+      if (throws === true) throw new Error("synthetic persistence failure");
       return { status: "BLOCKED", reason: "UNSUPPORTED_PLATFORM" };
     });
     expect((await handleApprovalDecision("swello-held", null, "APPROVED", "brand-1", "Acme")).success).toBe(true);
     expect(submitSwello).toHaveBeenCalledOnce();
+    if (throws === "disabled") expect(chargeMock).not.toHaveBeenCalled();
     expect(queueAdd).not.toHaveBeenCalled(); expect(sheetWrite).not.toHaveBeenCalled();
     expect(store.posts.get("swello-held")!.publishTransport).toBe("SWELLO_PENDING");
     expect(publishEvent).toHaveBeenCalled();
