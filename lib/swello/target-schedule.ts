@@ -8,7 +8,13 @@ type VisiblePost = {
   visibleAccountIds?: readonly string[];
 };
 export type SwelloTargetTimes = Map<string, Map<string, string>>;
+export type SwelloSubmissionState = "PENDING" | "UNCONFIRMED" | "CONFIRMATION_REQUIRED" | "REFUSED" | "PENDING_CONFIRMATION" | "ACCEPTED";
+const SUBMISSION_STATES: Record<string, SwelloSubmissionState> = {
+  INTENT: "PENDING", ATTEMPTING: "PENDING", UNKNOWN: "UNCONFIRMED", CONFIRMATION_REQUIRED: "CONFIRMATION_REQUIRED",
+  REFUSED: "REFUSED", RECEIPT_PENDING: "PENDING_CONFIRMATION", RECEIPT_CONFIRMED: "ACCEPTED",
+};
 export type SwelloTargetDetail = {
+  submissionStatus: SwelloSubmissionState | null;
   remoteScheduledFor: string | null;
   providerStatus: string | null;
   providerPermalink: string | null;
@@ -24,7 +30,7 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[]): Pr
   if (!scopes.length) return result;
   const rows = await prisma.swelloOperation.findMany({
     where: {
-      action: "SCHEDULE", state: { in: ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"] },
+      action: "SCHEDULE", state: { in: Object.keys(SUBMISSION_STATES) },
       OR: scopes.map(p => ({
         scheduledPostId: p.id,
         scheduledPost: { userId: p.userId, campaignId: p.campaignId, publishTransport: "SWELLO" },
@@ -42,10 +48,16 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[]): Pr
     },
     orderBy: [{ revision: "desc" }, { createdAt: "desc" }, { id: "desc" }],
   });
+  const seen = new Set<string>();
   for (const row of rows) {
     const accountId = row.accountMapping.connectedAccountId;
     if (!accountId) continue;
     const scope = scopes.find(p => p.id === row.scheduledPostId);
+    if (!scope || (scope.visibleAccountIds && !scope.visibleAccountIds.includes(accountId))) continue;
+    const key = `${row.scheduledPostId}\0${accountId}`;
+    if (seen.has(key)) continue;
+    // A newer unresolved or invalid revision must never expose an old receipt.
+    seen.add(key);
     const stamp = parseSwelloScheduleAuthorization(row.authorizationSnapshot);
     if (!scope || !stamp || stamp.revision !== row.revision || stamp.operationHashes[row.id] !== row.requestHash ||
         stamp.source.userId !== scope.userId || stamp.source.campaignId !== scope.campaignId ||
@@ -60,6 +72,7 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[]): Pr
     if (!binding || !account || binding.platform !== row.accountMapping.platform || account.platform !== binding.platform ||
         account.provider !== "PARTNER" || account.providerAccountId !== String(row.remoteAccountId) || account.platformUserId !== `partner:swello:${row.remoteAccountId}`) continue;
     const target = account.scheduledPosts.find(target => target.id === binding.targetId && target.scheduledPostId === row.scheduledPostId)!;
+    const receipt = row.state === "RECEIPT_PENDING" || row.state === "RECEIPT_CONFIRMED";
     let status = row.state === "RECEIPT_CONFIRMED" && row.remoteObservedAt && Number.isFinite(row.remoteObservedAt.getTime()) &&
       ["scheduled", "queued", "assigned", "in progress", "posted", "failed", "cancelled"].includes(row.remoteStatus ?? "") ? row.remoteStatus : null;
     if (target.providerPostId && target.providerPostId !== row.remotePostId) status = null;
@@ -69,7 +82,8 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[]): Pr
         !row.remotePostId || target.providerPostId !== row.remotePostId)) status = null;
     const times = result.get(row.scheduledPostId) ?? new Map<string, SwelloTargetDetail>();
     if (!times.has(accountId)) times.set(accountId, {
-      remoteScheduledFor: row.remoteScheduledFor?.toISOString() ?? null,
+      submissionStatus: ["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status) || (target.providerPostId && target.providerPostId !== row.remotePostId) ? null : SUBMISSION_STATES[row.state] ?? null,
+      remoteScheduledFor: receipt ? row.remoteScheduledFor?.toISOString() ?? null : null,
       providerStatus: status,
       providerPermalink: status === "posted" ? safeSwelloPostUrl(row.remoteUrl, binding.platform.toLowerCase()) : null,
       providerPostedAt: status === "posted" ? row.remotePostedAt!.toISOString() : null,

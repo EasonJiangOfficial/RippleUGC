@@ -13,7 +13,36 @@ function receipt(account = "account", time = new Date("2026-09-08T12:17:00Z")) {
     authorizationSnapshot: { kind: "ripple-swello-authorized-v1", groupId: "625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1", revision: 1, source, sourceHash: hash(source), expectedOperationCount: 1, operationIds: ["operation"], operationHashes: { operation: hash({}) }, media: { issuedAt: "2026-09-07T12:00:00.000Z", expiresAt: "2026-09-07T13:00:00.000Z", sourceHash: hash(source.video) }, credit: { accountId: "credit", required: 0.5, charged: 0.5, refunded: 0 } },
     accountMapping: { id: "mapping", platform: "INSTAGRAM", remoteAccountId: 287, connectedAccountId: account, connectedAccount: { platform: "INSTAGRAM", provider: "PARTNER", providerAccountId: "287", platformUserId: "partner:swello:287", scheduledPosts: [{ id: "target", scheduledPostId: "post", status: "PUBLISHED", publishedAt: time, providerPostId: "instagram_123" }] } } };
 }
-beforeEach(() => find.mockReset().mockResolvedValue([]));
+beforeEach(() => { find.mockReset().mockResolvedValue([]); });
+it.each([
+  ["INTENT", "PENDING"], ["ATTEMPTING", "PENDING"], ["UNKNOWN", "UNCONFIRMED"],
+  ["CONFIRMATION_REQUIRED", "CONFIRMATION_REQUIRED"], ["REFUSED", "REFUSED"],
+  ["RECEIPT_PENDING", "PENDING_CONFIRMATION"], ["RECEIPT_CONFIRMED", "ACCEPTED"],
+])("exposes safe durable %s submission state after reload", async (state, expected) => {
+  const row = receipt(); row.state = state;
+  Object.assign(row, { remoteScheduledFor: null, remotePostId: null, remoteStatus: null, remoteUrl: null, remoteObservedAt: null });
+  Object.assign(row.accountMapping.connectedAccount.scheduledPosts[0], { status: "SCHEDULED", publishedAt: null, providerPostId: null });
+  find.mockImplementation(async ({ where }) => where.state.in.includes(state) ? [row] : []);
+  const detail = (await loadSwelloTargetDetails([scope])).get("post")?.get("account");
+  expect(detail).toMatchObject({ submissionStatus: expected, remoteScheduledFor: null, providerStatus: null, providerPermalink: null });
+  expect(JSON.stringify(detail)).not.toMatch(/operation|mapping|credit|private|authorization/);
+});
+
+it("an unresolved latest revision cannot fall back to an earlier accepted time", async () => {
+  const latest = receipt(); latest.state = "UNKNOWN"; latest.revision = 2;
+  latest.authorizationSnapshot.revision = 2;
+  Object.assign(latest.accountMapping.connectedAccount.scheduledPosts[0], { status: "SCHEDULED", publishedAt: null, providerPostId: null });
+  find.mockImplementation(async ({ where }) => [latest, receipt()].filter(row => where.state.in.includes(row.state)));
+  const detail = (await loadSwelloTargetDetails([scope])).get("post")?.get("account");
+  expect(detail).toMatchObject({ submissionStatus: "UNCONFIRMED", remoteScheduledFor: null, providerStatus: null });
+  expect(await loadSwelloTargetTimes([scope])).toEqual(new Map());
+});
+
+it.each(["CANCELLED", "FAILED", "PUBLISHED"])("does not expose stale submission success for a %s target", async status => {
+  const row = receipt(); row.accountMapping.connectedAccount.scheduledPosts[0].status = status;
+  find.mockResolvedValue([row]);
+  expect((await loadSwelloTargetDetails([scope])).get("post")?.get("account")).toMatchObject({ submissionStatus: null });
+});
 it("legacy and empty scopes do not query", async () => {
   expect(await loadSwelloTargetTimes([{ ...scope, publishTransport: null }])).toEqual(new Map());
   await loadSwelloTargetTimes([]); expect(find).not.toHaveBeenCalled();
@@ -34,7 +63,7 @@ it.each(["failed", "queued", "assigned", "in progress"])("suppresses %s observat
   row.accountMapping.connectedAccount.scheduledPosts[0].status = status === "failed" ? "FAILED" : "SCHEDULED";
   row.accountMapping.connectedAccount.scheduledPosts[0].providerPostId = "foreign";
   find.mockResolvedValue([row]);
-  expect((await loadSwelloTargetDetails([scope])).get("post")?.get("account")).toMatchObject({ providerStatus: null, providerPermalink: null, providerObservedAt: null, remoteScheduledFor: row.remoteScheduledFor.toISOString() });
+  expect((await loadSwelloTargetDetails([scope])).get("post")?.get("account")).toMatchObject({ submissionStatus: null, providerStatus: null, providerPermalink: null, providerObservedAt: null, remoteScheduledFor: row.remoteScheduledFor.toISOString() });
 });
 it.each(["cancelled", "stale-date", "foreign-id", "unsafe-url", "unconfirmed"])("does not link %s publication proof", async drift => {
   const row = receipt();
