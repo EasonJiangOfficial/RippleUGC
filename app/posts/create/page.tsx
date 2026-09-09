@@ -114,6 +114,7 @@ import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counte
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface CampaignAccount {
+  swelloTikTokDefaultsAvailable?: boolean;
   id: string;
   platform: string;
   username: string;
@@ -988,6 +989,7 @@ function AutoPosterPageInner() {
             campaignColor={campaign?.color ?? "var(--color-primary)"}
             campaignDefaultHashtags={campaign?.defaultHashtags ?? undefined}
             campaignAccounts={(campaign?.connectedAccounts ?? []).map((a) => ({
+              swelloTikTokDefaultsAvailable: a.swelloTikTokDefaultsAvailable === true,
               id: a.id,
               platform: a.platform,
               username: a.username,
@@ -1000,6 +1002,7 @@ function AutoPosterPageInner() {
               color: c.color ?? "var(--color-primary)",
               defaultHashtags: c.defaultHashtags ?? undefined,
               connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
+                swelloTikTokDefaultsAvailable: a.swelloTikTokDefaultsAvailable === true,
                 id: a.id,
                 platform: a.platform,
                 username: a.username,

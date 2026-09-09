@@ -144,6 +144,7 @@ import {
   readPlannerDraftSync,
 } from "@/lib/hooks/usePlannerDraft";
 import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
+import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import {
   approveSpendsCreditsCopy,
@@ -153,6 +154,7 @@ import {
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 interface CampaignAccountInfo {
+  swelloTikTokDefaultsAvailable?: boolean;
   id: string;
   platform: string;
   username: string;
@@ -343,6 +345,7 @@ interface ExistingPost {
   /** True when self-approve will debit boosted credits. */
   premiumRail?: boolean;
   targets: Array<{
+    swelloUseAccountDefaults?: boolean | null;
     id: string;
     remoteScheduledFor?: string | null;
     providerStatus?: string | null;
@@ -459,6 +462,22 @@ function getLocalNow(): string {
  * flag is set. A target that was never configured (null privacy) falls back to
  * the composer defaults.
  */
+export function parsePlannerTikTokDraft(json: string): { native: Record<string, TikTokSettings>; swello: Record<string, boolean> } {
+  const result: { native: Record<string, TikTokSettings>; swello: Record<string, boolean> } = { native: {}, swello: {} };
+  let value: unknown;
+  try { value = JSON.parse(json); } catch { return result; }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return result;
+  const booleans = ["allowComment", "allowDuet", "allowStitch", "disclosureEnabled", "isBrandOrganic", "isBrandedContent"];
+  for (const [id, settings] of Object.entries(value)) {
+    if (["__proto__", "constructor", "prototype"].includes(id) || !settings || typeof settings !== "object" || Array.isArray(settings)) continue;
+    const entry = settings as Record<string, unknown>;
+    if (Object.keys(entry).length === 1 && entry.mode === "SWELLO_ACCOUNT_DEFAULTS") { result.swello[id] = true; continue; }
+    if (Object.keys(entry).some(key => !["privacyLevel", "privacyLevelOptions", ...booleans].includes(key)) || booleans.some(key => typeof entry[key] !== "boolean") || !["", "PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"].includes(String(entry.privacyLevel)) || (entry.privacyLevelOptions !== undefined && (!Array.isArray(entry.privacyLevelOptions) || entry.privacyLevelOptions.some(item => typeof item !== "string")))) continue;
+    result.native[id] = entry as unknown as TikTokSettings;
+  }
+  return result;
+}
+
 function tiktokSettingsFromTarget(t: {
   tiktokPrivacyLevel: TikTokPrivacyLevel | null;
   tiktokAllowComment: boolean;
@@ -656,6 +675,9 @@ export function PlannerSlideout({
     Record<string, TikTokSettings>
   >({});
   const [isSavingTiktok, setIsSavingTiktok] = useState(false);
+  const [editSwelloDefaults, setEditSwelloDefaults] = useState<Record<string, boolean>>({});
+  const existingSwelloAvailable = (accountId: string) => existingPost?.premiumRail === true && (allCampaigns?.find(c => c.id === existingPost.campaign?.id)?.connectedAccounts ?? (existingPost?.campaign?.id === initialCampaignId ? initialAccounts : [])).some(account => account.id === accountId && account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable === true);
+  const existingUsesSwello = (target: NonNullable<typeof existingPost>["targets"][number]) => existingSwelloAvailable(target.connectedAccount.id) || target.swelloUseAccountDefaults === true || existingPost?.publishTransport === "SWELLO" || existingPost?.publishTransport === "SWELLO_PENDING";
   // Edit-mode Instagram Trial Reel settings for an already-scheduled
   // (not-yet-posted) post. Keyed by connectedAccountId. Hydrated from the
   // post's targets when the user opens the editor; saved via PATCH
@@ -771,6 +793,7 @@ export function PlannerSlideout({
   // ─── Existing post view state ───────────────────────────────────────────────
 
   const [existingPost, setExistingPost] = useState<ExistingPost | null>(null);
+  const hasExplicitSwelloConsent = existingPost?.premiumRail === true && existingPost.targets.some(target => target.swelloUseAccountDefaults === true);
   const [loadingPost, setLoadingPost] = useState(false);
 
   // "Blank-draft mode": the slideout opened on a planner-pre-created draft row
@@ -900,6 +923,8 @@ export function PlannerSlideout({
   const [tiktokSettingsByAccount, setTiktokSettingsByAccount] = useState<
     Record<string, TikTokSettings>
   >({});
+  const [swelloDefaultsByAccount, setSwelloDefaultsByAccount] = useState<Record<string, boolean>>({});
+  const usesSwelloDefaults = (account: CampaignAccountInfo) => premiumRail && boostLive && account.swelloTikTokDefaultsAvailable === true;
 
   // Per-YouTube-account settings keyed by connectedAccountId. Required by
   // YouTube + COPPA — title + privacy + made-for-kids must be set per-post.
@@ -1179,9 +1204,16 @@ export function PlannerSlideout({
    */
   const railSeedRef = useRef(rail);
   useEffect(() => {
+    setSwelloDefaultsByAccount(previous => {
+      const next = Object.fromEntries(Object.entries(previous).filter(([id]) => selectedAccounts.has(id) && validAccounts.some(account => account.id === id && usesSwelloDefaults(account))));
+      return Object.keys(next).length === Object.keys(previous).length ? previous : next;
+    });
+  }, [selectedAccounts, validAccounts, premiumRail, boostLive]);
+  useEffect(() => {
     if (!open || !boostLive) return;
     if (railSeedRef.current === rail) return;
     railSeedRef.current = rail;
+    setSwelloDefaultsByAccount({});
     setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
     toast.info(railSwitchNotice(rail));
     // `validAccounts` is a fresh array each render; the ref guard above is what
@@ -1211,6 +1243,9 @@ export function PlannerSlideout({
     // leaks into the next one opened in the same slideout instance.
     setIsEditingTiktok(false);
     setEditTiktokByAccount({});
+    setEditSwelloDefaults({});
+    setSwelloDefaultsByAccount({});
+    setTiktokSettingsByAccount({});
     // Same guard for the Instagram Trial Reel editor.
     setIsEditingInstagram(false);
     setEditInstagramByAccount({});
@@ -1279,13 +1314,9 @@ export function PlannerSlideout({
       // Restore TikTok per-account settings if any were saved.
       if (draft.tiktokSettingsByAccountJson) {
         try {
-          const parsed = JSON.parse(draft.tiktokSettingsByAccountJson) as Record<
-            string,
-            TikTokSettings
-          >;
-          if (parsed && typeof parsed === "object") {
-            setTiktokSettingsByAccount(parsed);
-          }
+          const restored = parsePlannerTikTokDraft(draft.tiktokSettingsByAccountJson);
+          setTiktokSettingsByAccount(restored.native);
+          setSwelloDefaultsByAccount(restored.swello);
         } catch {
           /* corrupt entry — ignore, defaults stay */
         }
@@ -1421,7 +1452,7 @@ export function PlannerSlideout({
       description.trim().length > 0 ||
       hashtags.trim().length > 0 ||
       !!persistedVideoId ||
-      Object.keys(tiktokSettingsByAccount).length > 0 ||
+      Object.keys(tiktokSettingsByAccount).length > 0 || Object.keys(swelloDefaultsByAccount).length > 0 ||
       Object.keys(youtubeSettingsByAccount).length > 0 ||
       Object.keys(instagramSettingsByAccount).length > 0;
     if (!hasMeaningfulContent) return;
@@ -1436,8 +1467,8 @@ export function PlannerSlideout({
       videoUploadedPath: persistedVideoId,
       videoFilename: persistedVideoFilename,
       tiktokSettingsByAccountJson:
-        Object.keys(tiktokSettingsByAccount).length > 0
-          ? JSON.stringify(tiktokSettingsByAccount)
+        Object.keys(tiktokSettingsByAccount).length > 0 || Object.keys(swelloDefaultsByAccount).length > 0
+          ? JSON.stringify({ ...tiktokSettingsByAccount, ...Object.fromEntries(Object.keys(swelloDefaultsByAccount).filter(id => swelloDefaultsByAccount[id] && selectedAccounts.has(id) && validAccounts.some(a => a.id === id && usesSwelloDefaults(a))).map(id => [id, { mode: "SWELLO_ACCOUNT_DEFAULTS" }])) })
           : undefined,
       youtubeSettingsByAccountJson:
         Object.keys(youtubeSettingsByAccount).length > 0
@@ -1460,6 +1491,7 @@ export function PlannerSlideout({
     persistedVideoId,
     persistedVideoFilename,
     tiktokSettingsByAccount,
+    swelloDefaultsByAccount,
     youtubeSettingsByAccount,
     instagramSettingsByAccount,
     persistDraftFields,
@@ -1655,8 +1687,13 @@ export function PlannerSlideout({
 
   const handleSaveTikTok = async () => {
     if (!existingPost) return;
+    const editableTargets = existingPost.targets.filter(t => t.connectedAccount.platform === "TIKTOK" && !["PUBLISHED", "PUBLISHING"].includes(t.status));
+    for (const target of editableTargets.filter(existingUsesSwello)) {
+      if (!existingSwelloAvailable(target.connectedAccount.id)) { toast.error("Swello posting defaults are unavailable for this account. Refresh or choose an eligible account."); return; }
+      if (editSwelloDefaults[target.connectedAccount.id] !== true) { toast.error("Confirm each TikTok account’s posting defaults."); return; }
+    }
     // Validate every account's settings with the same rules the composer uses.
-    for (const [accountId, s] of Object.entries(editTiktokByAccount)) {
+    for (const [accountId, s] of Object.entries(editTiktokByAccount).filter(([id]) => !editableTargets.some(t => t.connectedAccount.id === id && existingUsesSwello(t)))) {
       if (!isTikTokSettingsValid(s)) {
         const t = existingPost.targets.find(
           (x) => x.connectedAccount.id === accountId,
@@ -1672,7 +1709,7 @@ export function PlannerSlideout({
       const res = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tiktokSettings: editTiktokByAccount }),
+        body: JSON.stringify({ tiktokSettings: Object.fromEntries(editableTargets.map(t => [t.connectedAccount.id, existingUsesSwello(t) ? { mode: "SWELLO_ACCOUNT_DEFAULTS" } : editTiktokByAccount[t.connectedAccount.id]])) }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -1767,7 +1804,7 @@ export function PlannerSlideout({
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error ?? "Failed to approve");
       }
-      toast.success("Approved. This post is scheduled to publish.");
+      toast.success(hasExplicitSwelloConsent ? "Approved. Scheduling status will update here." : "Approved. This post is scheduled to publish.");
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
@@ -1866,7 +1903,7 @@ export function PlannerSlideout({
       toast.success(
         next
           ? "Approval required. This post is held until you approve it."
-          : "Approval no longer required. This post is scheduled to publish.",
+          : hasExplicitSwelloConsent ? "Approval no longer required. Scheduling status will update here." : "Approval no longer required. This post is scheduled to publish.",
       );
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
@@ -2262,6 +2299,7 @@ export function PlannerSlideout({
       if (isRequiredAccount(id)) return;
       if (next.size <= 1) return; // Must keep at least one
       next.delete(id);
+      setSwelloDefaultsByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
       // Drop TikTok settings for an account that's no longer selected
       setTiktokSettingsByAccount((prev) => {
         if (!(id in prev)) return prev;
@@ -2423,6 +2461,10 @@ export function PlannerSlideout({
     for (const id of tiktokAccountIds) {
       const s = tiktokSettingsByAccount[id];
       const acc = validAccounts.find((a) => a.id === id);
+      if (acc && usesSwelloDefaults(acc)) {
+        if (swelloDefaultsByAccount[id] !== true) return toast.error(`TikTok ${formatHandle(acc.username)}: confirm this account’s posting defaults.`);
+        continue;
+      }
       if (!s || !isTikTokSettingsValid(s)) {
         return toast.error(
           `TikTok ${formatHandle(acc?.username ?? id)}: please pick a privacy level for this account.`,
@@ -2600,7 +2642,7 @@ export function PlannerSlideout({
             // Each entry is keyed by connectedAccountId; the backend validates
             // every TIKTOK accountId has a matching entry.
             ...(tiktokAccountIds.length > 0
-              ? { tiktokSettings: tiktokSettingsByAccount }
+              ? { tiktokSettings: { ...tiktokSettingsByAccount, ...Object.fromEntries(tiktokAccountIds.filter(id => validAccounts.some(a => a.id === id && usesSwelloDefaults(a))).map(id => [id, { mode: "SWELLO_ACCOUNT_DEFAULTS" }])) } }
               : {}),
             // Same pattern for YouTube. Sends only entries we actually
             // populated (defaults stay client-side) so unknown account
@@ -2851,11 +2893,10 @@ export function PlannerSlideout({
                 className="shrink-0 self-start"
               >
                 <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                Approve &amp; schedule
-                {/* Approve is the CHARGE moment for a held boosted post
-                    (lib/plan/premium-rail.ts), so this button spends too. Same
-                    suffix component as Schedule Post, which also means the
-                    figure is metered-gated: a LITE creator sees no number. */}
+                {hasExplicitSwelloConsent ? "Approve" : "Approve & schedule"}
+                {/* Same metered price for both paths; explicit Swello consent
+                    defers the debit until scheduling authorization. The copy
+                    below distinguishes that timing from native approval. */}
                 <PremiumPostCostSuffix
                   partnerRail={existingPost.premiumRail === true}
                   boostLive={existingPost.premiumRail === true}
@@ -2865,7 +2906,9 @@ export function PlannerSlideout({
               </Button>
               <span className="text-xs text-themed-dim">
                 {existingPost.premiumRail
-                  ? approveSpendsCreditsCopy({
+                  ? hasExplicitSwelloConsent
+                    ? `Posting costs ${premiumApproveCredits(existingPost.targets.length)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
+                    : approveSpendsCreditsCopy({
                       audience: "creator",
                       credits: premiumApproveCredits(existingPost.targets.length),
                     })
@@ -3807,6 +3850,7 @@ export function PlannerSlideout({
                         seed[t.connectedAccount.id] = tiktokSettingsFromTarget(t);
                       }
                       setEditTiktokByAccount(seed);
+                      setEditSwelloDefaults(Object.fromEntries(ttTargets.map(t => [t.connectedAccount.id, t.swelloUseAccountDefaults === true])));
                       setIsEditingTiktok(true);
                     }}
                     className="text-xs text-[var(--link)] hover:underline transition-colors"
@@ -3818,7 +3862,7 @@ export function PlannerSlideout({
               {isEditingTiktok ? (
                 <div className="space-y-3">
                   {ttTargets.map((t) => (
-                    <TikTokPostSettings
+                    existingUsesSwello(t) ? <div key={t.connectedAccount.id}><SwelloTikTokSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} checked={editSwelloDefaults[t.connectedAccount.id] === true} onChange={checked => setEditSwelloDefaults(prev => ({ ...prev, [t.connectedAccount.id]: checked }))} disabled={isSavingTiktok || !existingSwelloAvailable(t.connectedAccount.id)} />{!existingSwelloAvailable(t.connectedAccount.id) && <p role="alert" className="mt-2 text-xs text-themed-muted">Swello posting defaults are unavailable for this account. Refresh or choose an eligible account.</p>}</div> : <TikTokPostSettings
                       key={t.connectedAccount.id}
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
@@ -3859,7 +3903,7 @@ export function PlannerSlideout({
                     >
                       <TikTokIcon className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
-                        {formatHandle(t.connectedAccount.username)}: {tiktokSummaryLine(t)}
+                        {formatHandle(t.connectedAccount.username)}: {existingUsesSwello(t) ? (!existingSwelloAvailable(t.connectedAccount.id) ? "Swello posting defaults unavailable" : t.swelloUseAccountDefaults === true ? "Public · account posting defaults" : "Account posting defaults not confirmed") : tiktokSummaryLine(t)}
                       </span>
                     </div>
                   ))}
@@ -5309,7 +5353,7 @@ export function PlannerSlideout({
             (a): a is NonNullable<typeof a> => !!a && a.platform === "TIKTOK",
           )
           .map((acc) => (
-            <TikTokPostSettings
+            usesSwelloDefaults(acc) ? <SwelloTikTokSettings key={acc.id} accountId={acc.id} username={acc.username} checked={swelloDefaultsByAccount[acc.id] === true} onChange={checked => setSwelloDefaultsByAccount(prev => ({ ...prev, [acc.id]: checked }))} disabled={isSubmitting} /> : <TikTokPostSettings
               key={acc.id}
               accountId={acc.id}
               username={acc.username}
@@ -5468,6 +5512,7 @@ export function PlannerSlideout({
         {(() => {
           const selectedTikTok = Array.from(selectedAccounts)
             .map((id) => validAccounts.find((a) => a.id === id))
+            .filter(a => !a || !usesSwelloDefaults(a))
             .filter(
               (a): a is NonNullable<typeof a> => !!a && a.platform === "TIKTOK",
             )
