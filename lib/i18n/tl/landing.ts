@@ -65,7 +65,7 @@ export const landing = {
   "hallOfFame.body":
     "Yo, ako si Eason. Apat na buwan na akong UGC creator, at sa simula ay hirap akong maglabas ng mga video nang tuloy-tuloy at gumawa ng magagandang video. Alam ko ang pakiramdam ng pakikipagbuno sa workflow at pagharap sa lahat ng problemang ito. Kung makikita mo ang larawan mo sa kaliwa, parangal lang iyon. Gusto kong parangalan ang mga UGC creator na handang ilabas ang sarili at gumawa ng mga rage-bait at nakakalokang video lol.\n\nMalamang libu-libong oras na ang ginugol ko sa pagpino ng tool na ito para maging madali at intuitive itong gamitin ng mga UGC creator sa pag-optimize ng bawat bahagi ng workflow nila. Napakaraming bagay ang pinag-isipan ko para sa produktong ito, at gusto kong ito ang maging pinakamahusay na creator workflow product. Kung may kahit anong feedback ka, malaking bagay iyon. Para sa iyo ang produktong ito. Alay ito ng passion ko sa pagtulong sa mga UGC creator. Subukan mo.",
   "hallOfFame.fieldLabel": "Mga larawan ng mga UGC creator na gawa sa mga particle",
-  "hallOfFame.fieldTag": "UGC Hall of Fame · Hindi kaanib",
+  "hallOfFame.fieldTag": "UGC Hall of Fame",
 
   // ─── The word stack's phone screens ─────────────────────────────────────
   "wordStack.scene.newPost": "Bagong post",
