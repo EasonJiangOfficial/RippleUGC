@@ -10,19 +10,45 @@ const setup = () => {
 it("returns the exact measured post and its own page timestamp", async () => {
   const { posts, input } = setup();
   expect(await readSwelloMetrics(input)).toEqual({ requests: 1, observation: row, metricsAsOf: "2026-09-08T01:00:00Z", complete: true });
-  expect(posts).toHaveBeenCalledWith({ client_reference: "ref", status: "all", limit: 500 });
+  expect(posts).toHaveBeenCalledWith({ platform: ["instagram"], status: "posted", limit: 500 });
+});
+it("finds a documented post without account_id among unrelated published history", async () => {
+  const { posts, input } = setup();
+  const { account_id: _unused, ...documented } = row;
+  posts.mockResolvedValue(page([{ ...row, id: "instagram_other", content_id: 99 }, documented]));
+  expect(await readSwelloMetrics(input)).toMatchObject({ observation: documented, complete: true });
+});
+it("finds a later-page match and retains that response observation time", async () => {
+  const { posts, input } = setup();
+  const { account_id: _unused, ...documented } = row;
+  posts.mockResolvedValueOnce(page([{ ...row, id: "instagram_other" }], true, "next"))
+    .mockResolvedValueOnce(page([documented]));
+  expect(await readSwelloMetrics(input)).toMatchObject({ requests: 2, observation: documented, complete: true });
+  expect(posts).toHaveBeenLastCalledWith({ platform: ["instagram"], status: "posted", limit: 500, cursor: "next" });
+});
+it("requires the documented content identity even when account_id is absent", async () => {
+  const { posts, input } = setup();
+  const { account_id: _account, content_id: _content, ...incomplete } = row;
+  posts.mockResolvedValue(page([incomplete]));
+  expect((await readSwelloMetrics(input)).observation).toBeNull();
 });
 it.each(["account_id", "content_id", "id", "platform", "client_reference"])("refuses foreign %s evidence", async field => {
   const { posts, input } = setup(); posts.mockResolvedValue(page([{ ...row, [field]: "foreign" }]));
   expect((await readSwelloMetrics(input)).observation).toBeNull();
 });
-it("never accepts a match from an incomplete request budget", async () => {
-  const { posts, input } = setup(); posts.mockResolvedValue(page([row], true, "next")); input.maxRequests = 1;
-  expect(await readSwelloMetrics(input)).toMatchObject({ observation: null, complete: false, requests: 1 });
+it("accepts an exact globally unique match without scanning over 3000 history rows", async () => {
+  const { posts, input } = setup(); posts.mockResolvedValue({ data: { ...page([row], true, "next").data, total: 4000 } }); input.maxRequests = 1;
+  expect(await readSwelloMetrics(input)).toMatchObject({ observation: row, complete: true, requests: 1 });
+  expect(posts).toHaveBeenCalledTimes(1);
 });
-it("rejects duplicate posts across pages", async () => {
-  const { posts, input } = setup(); posts.mockResolvedValueOnce(page([row], true, "next")).mockResolvedValueOnce(page([row]));
+it("rejects duplicate identity within the observed page", async () => {
+  const { posts, input } = setup(); posts.mockResolvedValue(page([row, row], true, "next"));
   expect((await readSwelloMetrics(input)).observation).toBeNull();
+});
+it("does not accept a missing match when the history budget is exhausted", async () => {
+  const { posts, input } = setup(); input.maxRequests = 1;
+  posts.mockResolvedValue(page([{ ...row, id: "instagram_other" }], true, "next"));
+  expect(await readSwelloMetrics(input)).toMatchObject({ observation: null, complete: false, requests: 1 });
 });
 it("stops without HTTP after shutdown or expired deadline", async () => {
   const { posts, input } = setup(); input.shouldContinue = () => false;
