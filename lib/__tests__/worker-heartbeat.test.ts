@@ -68,6 +68,18 @@ beforeEach(() => {
 });
 
 describe("readAllHeartbeats — 27h once-daily staleness threshold (health-sweep finding 4)", () => {
+  it("ignores retained retired heartbeats while preserving unknown and active stale services", async () => {
+    const lastRunAt = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    mockHgetall.mockResolvedValue({
+      "va-trend-alerts": JSON.stringify({ service: "va-trend-alerts", lastRunAt, status: "ok" }),
+      "future-worker": JSON.stringify({ service: "future-worker", lastRunAt, status: "ok" }),
+      "posting-bot": JSON.stringify({ service: "posting-bot", lastRunAt, status: "ok" }),
+    });
+    const result = await readAllHeartbeats();
+    expect(result.services["va-trend-alerts"]).toBeUndefined();
+    expect(result.services["future-worker"].stale).toBe(true);
+    expect(result.services["posting-bot"].stale).toBe(true);
+  });
   // Pin the clock so the fixture's `Date.now() - Nh` (computed here) and
   // readAllHeartbeats's OWN internal `Date.now()` call (computed later, inside
   // the function under test) land on the exact same instant. Without this,

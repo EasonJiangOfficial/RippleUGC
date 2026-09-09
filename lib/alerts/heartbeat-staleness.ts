@@ -24,7 +24,7 @@
  * no-ops rather than double-resolves or throws.
  */
 import { prisma } from "@/lib/prisma";
-import { readAllHeartbeats, STALE_THRESHOLDS } from "@/lib/worker-heartbeat";
+import { readAllHeartbeats, STALE_THRESHOLDS, RETIRED_HEARTBEAT_SERVICES } from "@/lib/worker-heartbeat";
 import { recordAlert, resolveAlert } from "./record";
 import { ALERT_CODES, ALERT_SOURCES } from "./registry";
 
@@ -64,7 +64,7 @@ export interface StaleHeartbeatReport {
  * as enabled so a genuinely-dead worker still alerts.
  */
 async function disabledServiceNames(): Promise<Set<string>> {
-  const disabled = new Set<string>();
+  const disabled = new Set<string>(RETIRED_HEARTBEAT_SERVICES);
 
   // The engagement/warmup bot is PERMANENTLY off: the in-app warmup product was
   // deleted 2026-08-08 (see lib/posts/warmup-gate.ts) and nothing writes this
@@ -290,6 +290,7 @@ async function autoResolveRecoveredHeartbeats(
     where: {
       source: ALERT_SOURCES.INTERNAL_ALERTS,
       code: ALERT_CODES.WORKER_STALLED,
+      entityType: "ServiceHeartbeat",
       resolvedAt: null,
     },
     select: { entityId: true },
@@ -307,6 +308,22 @@ async function autoResolveRecoveredHeartbeats(
     signal?.throwIfAborted();
     const serviceName = alert.entityId;
     if (!serviceName) continue;
+    if (RETIRED_HEARTBEAT_SERVICES.has(serviceName)) {
+      // Retirement is explicit policy, not recovery or a missing registration.
+      // Recheck ownership and open state in the write, including after races.
+      const resolved = await prisma.systemAlert.updateMany({
+        where: {
+          source: ALERT_SOURCES.INTERNAL_ALERTS,
+          code: ALERT_CODES.WORKER_STALLED,
+          entityType: "ServiceHeartbeat",
+          entityId: serviceName,
+          resolvedAt: null,
+        },
+        data: { resolvedAt: new Date(), resolvedBy: "auto/heartbeat-retirement" },
+      });
+      if (resolved.count > 0) recovered.push(serviceName);
+      continue;
+    }
     if (!healthyServiceNames.has(serviceName)) continue;
     const resolvedCount = await resolveAlert({
       source: ALERT_SOURCES.INTERNAL_ALERTS,
