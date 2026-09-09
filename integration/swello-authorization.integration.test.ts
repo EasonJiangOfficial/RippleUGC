@@ -53,6 +53,35 @@ beforeEach(async () => {
 });
 
 describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
+  it("a YouTube title survives authorization and two racing claims grant one lease", async () => {
+    const accountId = "swello-atomic-8878";
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "YOUTUBE" } });
+    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { platform: "YOUTUBE" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { youtubeTitle: "Chosen title", youtubePrivacy: "public", youtubeMadeForKids: false } });
+    const result = await prepare();
+    const operations = await db.swelloOperation.findMany({ where: { id: { in: result.operationIds } } });
+    const youtube = operations.find(op => op.accountMappingId === `${accountId}-map`)!;
+    expect(youtube.requestBody).toMatchObject({ title: "Chosen title", accounts: [8878] });
+    expect(operations.find(op => op.id !== youtube.id)!.requestBody).not.toHaveProperty("title");
+    const claims = await Promise.all([claimAuthorizedSwelloSchedule(youtube.id, uid), claimAuthorizedSwelloSchedule(youtube.id, uid)]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(claims.find(Boolean)).toMatchObject({ state: "ATTEMPTING", requestBody: { title: "Chosen title" } });
+    expect(await balance()).toBe(9);
+    expect(Number((await db.creditLedgerEntry.aggregate({ where: { userId: uid }, _sum: { amountCredits: true } }))._sum.amountCredits)).toBe(await balance());
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(2);
+  });
+  it("a YouTube title changed after authorization prevents a send lease", async () => {
+    const accountId = "swello-atomic-8878";
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "YOUTUBE" } });
+    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { platform: "YOUTUBE" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { youtubeTitle: "Original" } });
+    const result = await prepare();
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { youtubeTitle: "Changed" } });
+    await expect(claimAuthorizedSwelloSchedule(result.operationIds[0], uid)).rejects.toMatchObject({ reason: "SOURCE_CHANGED" });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "INTENT" } })).toBe(2);
+    expect(await balance()).toBe(9);
+    expect(Number((await db.creditLedgerEntry.aggregate({ where: { userId: uid }, _sum: { amountCredits: true } }))._sum.amountCredits)).toBe(await balance());
+  });
   const dispatch = (operationId: string, fetcher: typeof fetch) => dispatchSwelloSchedule({ operationId, userId: uid }, { fetch: fetcher });
   function provider() {
     return vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {

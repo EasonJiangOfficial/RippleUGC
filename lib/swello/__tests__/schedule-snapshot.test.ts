@@ -1,0 +1,41 @@
+import { beforeEach, expect, it, vi } from "vitest";
+vi.mock("@/lib/credits/effective-plan", () => ({ CREDIT_EFFECTIVE_PLAN_SELECT: {}, loadEffectivePlan: async () => "PRO" }));
+vi.mock("@/lib/trial-gate", () => ({ unpaidTrialOverAt: () => false }));
+vi.mock("@/lib/plan/publish-routing", () => ({ isExternalHandoffPlan: () => true }));
+vi.mock("@/lib/posts/approval-ready", () => ({ isApprovalVideoReady: () => true }));
+vi.mock("@/lib/posts/edit-gates", () => ({ EDIT_GATE_REQUEST_SELECT: {}, evaluateEditGates: () => ({ mayPublish: true }) }));
+vi.mock("@/lib/posts/editor-hold", () => ({ EDIT_HOLD_REQUEST_SELECT: {} }));
+vi.mock("../operation-journal", () => ({ lockSwelloOperationScopeInTx: vi.fn() }));
+import { lockSwelloOperationScopeInTx } from "../operation-journal";
+import { buildSwelloScheduleSnapshotInTx } from "../schedule-snapshot";
+
+const now = new Date("2026-09-10T12:00:00Z");
+function fixture(platform: string, settings = {}) {
+  const target = { id: "target", connectedAccountId: "account", connectedAccount: { platform }, status: "SCHEDULED", providerPostId: null, platformPostId: null, publishedAt: null, igTrialReelType: null, tiktokPrivacyLevel: null, tiktokAllowComment: false, tiktokAllowDuet: false, tiktokAllowStitch: false, tiktokIsBrandOrganic: false, tiktokIsBrandedContent: false, youtubeTitle: null, youtubePrivacy: null, youtubeCategoryId: null, youtubeMadeForKids: null, ...settings };
+  const tx = { $queryRaw: vi.fn(), scheduledPost: { findUnique: async () => ({ id: "post", userId: "user", campaignId: "campaign", videoId: "video", premiumRail: true, status: "SCHEDULED", scheduledAt: new Date(+now + 86_400_000) }) }, user: { findUnique: async () => ({}) }, editRequest: { findMany: async () => [] }, video: { findUnique: async () => ({ id: "video", userId: "user", storagePath: "synthetic.mp4", sizeBytes: BigInt(100), mimeType: "video/mp4", coverFrameMs: null, coverCrop: null }) }, postTarget: { findMany: async () => [target] }, swelloAccountMapping: { findUnique: async () => ({ id: "mapping" }) } };
+  vi.mocked(lockSwelloOperationScopeInTx).mockResolvedValue({ id: "mapping", remoteAccountId: 287, platform } as never);
+  return { tx, target, read: () => buildSwelloScheduleSnapshotInTx(tx as never, { userId: "user", scheduledPostId: "post" }, now) };
+}
+beforeEach(() => vi.clearAllMocks());
+it.each(["INSTAGRAM", "YOUTUBE"])("accepts a bare %s target", async platform => {
+  expect((await fixture(platform).read()).targets[0].platform).toBe(platform);
+});
+it("retains the YouTube title in immutable publishing facts", async () => {
+  const f = fixture("YOUTUBE", { youtubeTitle: "A title", youtubePrivacy: "public", youtubeMadeForKids: false });
+  const first = await f.read();
+  expect(first.targets[0]).toMatchObject({ title: "A title" });
+  expect(Object.isFrozen(first.targets[0])).toBe(true);
+  Object.assign(f.target, { youtubeTitle: "Changed" });
+  expect(JSON.stringify(await f.read())).not.toBe(JSON.stringify(first));
+});
+it.each([null, "PUBLIC_TO_EVERYONE"])("refuses TikTok %s until account-defaults choice is explicit", async privacy => {
+  await expect(fixture("TIKTOK", { tiktokPrivacyLevel: privacy }).read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+});
+it.each([
+  ["YOUTUBE", { youtubePrivacy: "private" }], ["YOUTUBE", { youtubeMadeForKids: true }],
+  ["YOUTUBE", { youtubeCategoryId: "24" }], ["TIKTOK", { tiktokPrivacyLevel: "SELF_ONLY" }],
+  ["TIKTOK", { tiktokAllowComment: true }], ["TIKTOK", { tiktokIsBrandedContent: true }],
+  ["INSTAGRAM", { youtubeTitle: "wrong platform" }], ["YOUTUBE", { igTrialReelType: "manual" }],
+])("refuses unsupported or conflicting settings on %s", async (platform, settings) => {
+  await expect(fixture(platform as string, settings).read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+});
