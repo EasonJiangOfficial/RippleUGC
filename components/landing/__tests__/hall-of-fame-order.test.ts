@@ -103,29 +103,51 @@ describe("hall of fame — the shipped point file", () => {
     };
     const bin = readFileSync(join(dir, "points.bin"));
     expect(bin.length).toBe(m.images * m.points * 5);
-    // The owner's folder started at 18 cards and grows (a 19th, Aman, landed
-    // mid-build on 2026-09-04); the count is the manifest's, never fewer than 18.
-    expect(m.images).toBeGreaterThanOrEqual(18);
+    // 2026-09-08 owner cut the public field from 23 cards to these 9.
+    expect(m.images).toBe(9);
     // 2026-09-04, owner: "for the pixel field there needs to be more pixels ...
     // the images the pixels are creating don't have enough detail" — the budget
     // went 7,000 → 17,000 a card; then "Make the image size literally the
     // entire left-hand side of the screen so you need way more fish pixel
     // things" — 17,000 → 48,000, so the file is cards × 48,000 × 5 B
-    // (4,560,000 for 19).
+    // (2,160,000 for the 9 cards still on the public field).
     expect(m.points).toBe(48000);
     expect(bin.length).toBe(m.images * 240_000);
     // 2026-09-04, owner: "did I name the image files? If I did, put the name
     // with text over it" — one name and one @handle per card, in point order.
     expect(m.cards).toHaveLength(m.images);
-    expect(m.cards.map((card) => card.handle)).not.toContain("@wendy.studying");
-    expect(m.cards.map((card) => card.handle)).not.toContain("@therichardlin");
-    expect(m.cards.slice(-5)).toEqual([
+    expect(m.cards).toEqual([
+      { name: "Aman", handle: "@blessedbyaman" },
+      { name: "Ami", handle: "@amilocksin" },
+      { name: "Eason", handle: "@writingwitheason" },
+      { name: "Savarah", handle: "@savstudies" },
+      { name: "Spencer", handle: "@beschyphrasing" },
       { name: "", handle: "@trywithbry" },
       { name: "", handle: "@baterinajomar" },
-      { name: "", handle: "@akira.ugc" },
       { name: "", handle: "@dear.kxtie" },
       { name: "", handle: "@hayman.39" },
     ]);
+    const handles = m.cards.map((card) => card.handle);
+    for (const gone of [
+      "@wendy.studying",
+      "@therichardlin",
+      "@akira.ugc",
+      "@sun_nicoco",
+      "@sashaondaphone",
+      "@studyingwkristen",
+      "@henry.liftzz",
+      "@fion3r",
+      "@babblershii",
+      "@andy.learnz",
+      "@girlearningtocode",
+      "@allegralearns",
+      "@alfonsostudy",
+      "@moushicastudies",
+      "@jordanstudies0",
+      "@alexstudymode",
+    ]) {
+      expect(handles).not.toContain(gone);
+    }
     for (const c of m.cards) {
       expect((c.name || c.handle).length).toBeGreaterThan(0);
       expect(c.handle).toMatch(/^@[\w.]+$/);
