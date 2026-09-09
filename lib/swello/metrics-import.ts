@@ -32,7 +32,7 @@ export async function importSwelloPostMetrics(input: {
     const row = target ? await tx.platformPost.findUnique({ where: { scheduledPostTargetId: target.id }, include: { connectedAccount: { include: { campaign: true } } } }) : null;
     const observed = input.observation;
     if (!row || row.connectedAccount.userId !== input.userId || !await isVerifiedSwelloMetricsOriginInTx(tx, row.id) ||
-        observed.status !== "posted" || observed.id !== op.remotePostId || observed.account_id !== op.remoteAccountId || observed.content_id !== op.remoteContentId ||
+        observed.status !== "posted" || observed.id !== op.remotePostId || (observed.account_id !== undefined && observed.account_id !== op.remoteAccountId) || observed.content_id !== op.remoteContentId ||
         observed.platform.toUpperCase() !== row.platform || !observed.posted_at || Date.parse(observed.posted_at) !== op.remotePostedAt?.getTime() ||
         (observed.client_reference !== undefined && observed.client_reference !== op.clientReference) ||
         !swelloNativePostIdentity(observed.url, row.platform) || swelloNativePostIdentity(observed.url, row.platform) !== swelloNativePostIdentity(op.remoteUrl, row.platform)) return { status: "REFUSED" };
@@ -42,6 +42,8 @@ export async function importSwelloPostMetrics(input: {
     const now = clock();
     if (row.viewsFrozen || row.excludeFromEarnings || row.markedIrrelevantAt || row.manualEarningsOverride !== null ||
         !Number.isFinite(row.postedAt.getTime()) || row.postedAt > now || differenceInDays(now, row.postedAt) > resolveViewFreezeDays(row.connectedAccount.campaign?.viewFreezeDays, site?.viewFreezeDays)) return { status: "REFUSED" };
+    // metrics_as_of orders response observations; Swello supplies no per-post
+    // scrape timestamp. It must not be presented as individual scrape freshness.
     const watermarks = [row.swelloMetricsAsOf, row.viewsSyncedAt].filter((value): value is Date => value !== null);
     if (watermarks.some(value => !Number.isFinite(value.getTime()))) return { status: "STALE" };
     const latest = watermarks.length ? new Date(Math.max(...watermarks.map(value => value.getTime()))) : null;
