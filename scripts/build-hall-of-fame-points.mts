@@ -55,7 +55,7 @@ const EXCLUDED_HANDLES = new Set([
   "@wendy.studying",
   "@therichardlin",
   // 2026-09-08 owner: take these off the landing particle field.
-  "@akira.ugc",
+  // Akira was in that cut, then put back 2026-09-08.
   "@sun_nicoco",
   "@sashaondaphone",
   "@studyingwkristen",
