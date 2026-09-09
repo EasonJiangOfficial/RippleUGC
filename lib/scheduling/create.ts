@@ -68,9 +68,17 @@ export async function createScheduledPostRow<R extends { id: string }>(
 ): Promise<R> {
   await assertSchedulingAllowed(intent);
   const row = await create();
+  // Explicit provider-default consent defers its debit to immutable Swello
+  // authorization. Other rows keep the existing creation charge. Selection and
+  // either choice remain in the caller transaction; held rows select on release.
+  if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
+    const explicitDefaults = await intent.tx.postTarget.findFirst({ where: { scheduledPostId: row.id, swelloUseAccountDefaults: true }, select: { id: true } });
+    if (explicitDefaults) {
+      if (!await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) throw new Error("Explicit Swello consent could not retain its publishing transport.");
+      return row;
+    }
+  }
   await recordScheduledPostsCreated(intent, [row.id]);
-  // Keep the selection marker atomic with creation's existing charge. Drafts
-  // and held posts keep their existing flow; selection runs when they are ready.
   if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
     await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId });
   }

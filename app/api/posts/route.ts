@@ -3,6 +3,7 @@
  * GET  /api/posts  — list all scheduled posts for the user
  */
 import { NextRequest, NextResponse } from "next/server";
+import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
 import {
   EDIT_HOLD_REQUEST_SELECT,
   EDIT_REQUEST_OPEN_STATUSES,
@@ -209,25 +210,7 @@ const createSchema = z.object({
   // every TIKTOK accountId in `accountIds` — validated below. No default
   // values per TikTok's content sharing guidelines; the user must select
   // them explicitly in the UI.
-  tiktokSettings: z
-    .record(
-      z.string(),
-      z.object({
-        privacyLevel: z.enum([
-          "PUBLIC_TO_EVERYONE",
-          "MUTUAL_FOLLOW_FRIENDS",
-          "FOLLOWER_OF_CREATOR",
-          "SELF_ONLY",
-        ]),
-        allowComment: z.boolean(),
-        allowDuet: z.boolean(),
-        allowStitch: z.boolean(),
-        disclosureEnabled: z.boolean(),
-        isBrandOrganic: z.boolean(),
-        isBrandedContent: z.boolean(),
-      }),
-    )
-    .optional(),
+  tiktokSettings: z.record(z.string(), tikTokSettingsSchema).optional(),
   // Per-account YouTube settings keyed by connectedAccountId. Required for
   // every YOUTUBE accountId in `accountIds` — validated below. `madeForKids`
   // has no default: COPPA requires an explicit user choice.
@@ -670,6 +653,7 @@ export async function POST(req: NextRequest) {
   // individually, then sends the per-account settings here.
   const tiktokAccounts = accounts.filter((a) => a.platform === "TIKTOK");
   const tiktokSettingsMap = parsed.data.tiktokSettings ?? {};
+  const swelloDefaultsIds = swelloTikTokDefaultsAccountIds(tiktokSettingsMap, accounts.filter(a => a.platform === "TIKTOK").map(a => a.id));
   for (const a of tiktokAccounts) {
     const s = tiktokSettingsMap[a.id];
     if (!s) {
@@ -680,6 +664,7 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+    if (usesSwelloTikTokDefaults(s)) continue;
     if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
       return NextResponse.json(
         {
@@ -776,14 +761,7 @@ export async function POST(req: NextRequest) {
             connectedAccountId: a.id,
             status: initialStatus,
             ...(tiktok
-              ? {
-                  tiktokPrivacyLevel: tiktok.privacyLevel,
-                  tiktokAllowComment: tiktok.allowComment,
-                  tiktokAllowDuet: tiktok.allowDuet,
-                  tiktokAllowStitch: tiktok.allowStitch,
-                  tiktokIsBrandOrganic: tiktok.isBrandOrganic,
-                  tiktokIsBrandedContent: tiktok.isBrandedContent,
-                }
+              ? tikTokTargetFields(tiktok)
               : {}),
             ...(youtube
               ? {
@@ -855,6 +833,7 @@ export async function POST(req: NextRequest) {
         plan: requestEffectivePlan,
       },
       async () => {
+        await lockSwelloTikTokDefaultsInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloDefaultsIds });
         const created = await db.scheduledPost.create({
           data: buildCreateData(scheduledAt),
           include: createInclude,
@@ -1185,6 +1164,7 @@ export async function POST(req: NextRequest) {
     { status: 201 },
   );
   } catch (err: unknown) {
+    if (err instanceof SwelloTikTokSettingsRefusal) return NextResponse.json({ error: err.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
     console.error("[posts] POST error:", err);
     return NextResponse.json(
       { error: "Internal server error" },

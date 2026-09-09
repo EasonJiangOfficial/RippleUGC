@@ -189,10 +189,10 @@ export async function enqueueScheduledPublish(
   args: EnqueueScheduledPublishArgs,
 ): Promise<EnqueuedPublishJob> {
   const { postId, scheduledAt, intent, afterEnqueue } = args;
-  const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true } });
+  const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, targets: { where: { swelloUseAccountDefaults: true }, select: { swelloUseAccountDefaults: true }, take: 1 } } });
   const alreadySwello = owner?.publishTransport === "SWELLO" || owner?.publishTransport === SWELLO_PENDING_TRANSPORT;
   const selectedSwello = alreadySwello || (owner && isLegacyPublishTransport(owner) &&
-    process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" &&
+    (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || owner.targets?.some(target => target.swelloUseAccountDefaults === true)) &&
     await prisma.$transaction(tx => selectSwelloTransportInTx(tx, { scheduledPostId: postId, userId: intent.userId })));
   if (selectedSwello) {
     // Outside all legacy charge/compensation blocks. A disabled, blocked, or
@@ -270,7 +270,7 @@ export async function enqueueScheduledPublish(
     // aborts on a mismatch.
     const jobId = `post-${postId}-${Date.now()}`;
     const claim = await prisma.scheduledPost.updateMany({
-      where: { id: postId, publishTransport: null },
+      where: { id: postId, publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } },
       data: { publishJobId: jobId },
     });
     if (claim.count !== 1) await refuseLostLegacyClaim(postId);
@@ -346,7 +346,7 @@ async function handOffToExternalSheet(args: {
   // columns of that marker are written down — shared with the four job-minting
   // paths that also have to be able to say "a human owns this post".
   const claim = await prisma.scheduledPost.updateMany({
-    where: { id: postId, publishTransport: null },
+    where: { id: postId, publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } },
     data: { ...SHEET_HANDOFF_CLAIM_DATA },
   });
   if (claim.count !== 1) await refuseLostLegacyClaim(postId);

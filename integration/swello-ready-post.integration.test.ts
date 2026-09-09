@@ -113,6 +113,24 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
     await db.scheduledPost.update({ where: { id: postId }, data: { editClaimDueAt: new Date() } });
     expect(await cancelPendingSwelloPost({ userId: uid, scheduledPostId: postId })).toMatchObject({ status: "BLOCKED", reason: "EDITOR_ACTIVE" });
   });
+  it.each(["dispatch off", "key absent", "mapping lost"])("explicit TikTok approval holds without debit when %s", async disabled => {
+    const accountId = "swello-ready-8878";
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "TIKTOK" } });
+    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { platform: "TIKTOK" } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { status: "PENDING_APPROVAL" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { status: "PENDING_APPROVAL" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { swelloUseAccountDefaults: true } });
+    if (disabled === "mapping lost") await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: new Date() } });
+    else vi.stubEnv(disabled === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", disabled === "dispatch off" ? "false" : "");
+    const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
+    const result = await handleApprovalDecision(postId, null, "APPROVED", admin, "Fixture admin");
+    expect(result.success).toBe(true);
+    expect(await balance()).toBe(10);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+    expect(fetcher).not.toHaveBeenCalled();
+    for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
+  });
   it("concurrent approvals commit one funded selected group, not legacy transport", async () => {
     await db.scheduledPost.update({ where: { id: postId }, data: { status: "PENDING_APPROVAL" } });
     await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { status: "PENDING_APPROVAL" } });

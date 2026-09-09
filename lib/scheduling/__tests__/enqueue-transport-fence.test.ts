@@ -23,7 +23,7 @@ describe("enqueue stored ownership before financial and delivery effects", () =>
   it.each(["PUBLISH_QUEUE", "EXTERNAL_SHEET"])("lost %s marker CAS sends nothing and never refunds the new owner", async (destination) => {
     m.resolve.mockResolvedValue(destination); m.claim.mockResolvedValue({ count: 0 });
     await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);
-    expect(m.claim.mock.calls[0][0].where).toEqual({ id: "post-1", publishTransport: null });
+    expect(m.claim.mock.calls[0][0].where).toEqual({ id: "post-1", publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } });
     for (const fn of [m.refund, m.queue, m.reminder, m.sheet]) expect(fn).not.toHaveBeenCalled();
   });
   it("does not infer deletion from an invalid undefined read result", async () => {

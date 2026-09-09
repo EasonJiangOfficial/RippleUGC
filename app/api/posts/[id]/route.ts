@@ -4,6 +4,7 @@
  * DELETE /api/posts/[id] — cancel a scheduled post
  */
 import { NextRequest, NextResponse } from "next/server";
+import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
 import { z } from "zod";
 import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
@@ -236,25 +237,7 @@ const patchSchema = z.object({
   // Same shape POST /api/posts accepts; mirrored here so blank-draft
   // PATCH saves through the slideout don't strand targets with NULL
   // compliance fields.
-  tiktokSettings: z
-    .record(
-      z.string(),
-      z.object({
-        privacyLevel: z.enum([
-          "PUBLIC_TO_EVERYONE",
-          "MUTUAL_FOLLOW_FRIENDS",
-          "FOLLOWER_OF_CREATOR",
-          "SELF_ONLY",
-        ]),
-        allowComment: z.boolean(),
-        allowDuet: z.boolean(),
-        allowStitch: z.boolean(),
-        disclosureEnabled: z.boolean(),
-        isBrandOrganic: z.boolean(),
-        isBrandedContent: z.boolean(),
-      }),
-    )
-    .optional(),
+  tiktokSettings: z.record(z.string(), tikTokSettingsSchema).optional(),
   youtubeSettings: z
     .record(
       z.string(),
@@ -1753,6 +1736,8 @@ async function patchHandler(
   }
 
   const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, handOffEditorUserId, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview, premiumRail: requestedPremiumRail } = parsed.data;
+  if (footageAction && Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults)) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
+  if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults)) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
 
   // Stored ownership, never the rollout flag, decides whether legacy mutation
   // code may run. Harmless board edits have no release/enqueue fallthrough.
@@ -3340,6 +3325,12 @@ async function patchHandler(
         await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
         const owner = await tx.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
         if (!owner || owner.publishTransport !== null) throw new PostTransportOwnedError();
+        // New explicit consent is validated and saved by the later atomic
+        // target transaction; its debit belongs to Swello authorization.
+        const requestedDefaults = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults);
+        const existingDefaults = await tx.postTarget.findMany({ where: { scheduledPostId: id, swelloUseAccountDefaults: true }, select: { connectedAccountId: true } });
+        const retainedDefaults = existingDefaults.some(target => (!postToAccountIds || postToAccountIds.includes(target.connectedAccountId)) && !tiktokSettings?.[target.connectedAccountId]);
+        if (requestedDefaults || retainedDefaults) return { charged: false };
         return recordScheduledPostPublishable(
           { ...promotionIntent, tx },
           id,
@@ -3752,6 +3743,7 @@ async function patchHandler(
   // `effectiveScheduledAt` is the time actually written + used for the publish-job
   // re-enqueue: the SNAPPED grid slot for a managed row, else the raw client time.
   let updated: ScheduledPost;
+  let tikTokSettingsApplied = false;
   let scheduleWarning: string | undefined;
   const submitSelectedSwello = async () => {
     // This marker already excludes every legacy publisher. Neither a refusal
@@ -3855,6 +3847,28 @@ async function patchHandler(
         }
         throw err;
       }
+    } else if (tiktokSettings) {
+      if (Object.values(tiktokSettings).some(settings => !usesSwelloTikTokDefaults(settings) && settings.isBrandedContent && settings.privacyLevel === "SELF_ONLY")) return NextResponse.json({ error: "TikTok branded content cannot use the private (Only Me) privacy level." }, { status: 400 });
+      cas = await prisma.$transaction(async tx => {
+        const defaultsIds = swelloTikTokDefaultsAccountIds(tiktokSettings, Object.keys(tiktokSettings ?? {}));
+        await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: defaultsIds, scheduledPostId: id });
+        const result = await tx.scheduledPost.updateMany({ where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null }, data: { ...casData, updatedAt: new Date() } });
+        if (result.count !== 1) return result;
+        const targets = await tx.postTarget.findMany({ where: { scheduledPostId: id }, include: { connectedAccount: true } });
+        swelloTikTokDefaultsAccountIds(tiktokSettings, targets.filter(t => t.connectedAccount.platform === "TIKTOK" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
+        for (const target of targets) {
+          if (target.status === "PUBLISHED" || target.status === "PUBLISHING") continue;
+          const settings = tiktokSettings?.[target.connectedAccountId];
+          if (settings && target.connectedAccount.platform === "TIKTOK") await tx.postTarget.update({ where: { id: target.id }, data: tikTokTargetFields(settings) });
+          const yt = youtubeSettings?.[target.connectedAccountId];
+          if (yt && target.connectedAccount.platform === "YOUTUBE") await tx.postTarget.update({ where: { id: target.id }, data: { youtubeTitle: yt.title, youtubePrivacy: yt.privacy, youtubeMadeForKids: yt.madeForKids, ...(yt.categoryId ? { youtubeCategoryId: yt.categoryId } : {}) } });
+          const ig = instagramSettings?.[target.connectedAccountId];
+          if (ig && target.connectedAccount.platform === "INSTAGRAM") await tx.postTarget.update({ where: { id: target.id }, data: { igTrialReelType: ig.trialReel ? ig.trialReelType : null } });
+        }
+        tikTokSettingsApplied = true;
+        if (defaultsIds.length) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
+        return result;
+      });
     } else {
       cas = await prisma.scheduledPost.updateMany({
         where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null },
@@ -3909,6 +3923,7 @@ async function patchHandler(
           where: { scheduledPostId: id, connectedAccount: { platform: "TIKTOK" } },
           select: {
             connectedAccountId: true,
+            swelloUseAccountDefaults: true,
             tiktokPrivacyLevel: true,
             tiktokAllowComment: true,
             tiktokAllowDuet: true,
@@ -3920,12 +3935,12 @@ async function patchHandler(
       )
         // Only rows that actually carry settings (privacyLevel set) count as a
         // valid prior — a settings-less target can't satisfy the requirement.
-        .filter((t) => t.tiktokPrivacyLevel)
+        .filter((t) => t.swelloUseAccountDefaults === true || t.tiktokPrivacyLevel)
         .map((t): [string, TikTokTargetSettings] => [
           t.connectedAccountId,
-          {
+          t.swelloUseAccountDefaults === true ? { mode: "SWELLO_ACCOUNT_DEFAULTS" } : {
             privacyLevel:
-              t.tiktokPrivacyLevel as TikTokTargetSettings["privacyLevel"],
+              t.tiktokPrivacyLevel as "PUBLIC_TO_EVERYONE",
             allowComment: t.tiktokAllowComment,
             allowDuet: t.tiktokAllowDuet,
             allowStitch: t.tiktokAllowStitch,
@@ -3953,6 +3968,7 @@ async function patchHandler(
           { status: 400 },
         );
       }
+      if (usesSwelloTikTokDefaults(s)) continue;
       if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
         return NextResponse.json(
           {
@@ -4067,14 +4083,7 @@ async function patchHandler(
         // the FOR UPDATE transaction below, so it cannot read `updated.status`.
         status: resolvedStatus,
         ...(tiktok
-          ? {
-              tiktokPrivacyLevel: tiktok.privacyLevel,
-              tiktokAllowComment: tiktok.allowComment,
-              tiktokAllowDuet: tiktok.allowDuet,
-              tiktokAllowStitch: tiktok.allowStitch,
-              tiktokIsBrandOrganic: tiktok.isBrandOrganic,
-              tiktokIsBrandedContent: tiktok.isBrandedContent,
-            }
+          ? tikTokTargetFields(tiktok)
           : {}),
         ...(youtube
           ? {
@@ -4129,6 +4138,9 @@ async function patchHandler(
       ? await requestEffectivePlan()
       : null;
     const retarget = await prisma.$transaction(async (tx) => {
+      const defaultsIds = swelloTikTokDefaultsAccountIds(Object.fromEntries(ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => [a.id, effectiveTikTok(a.id)!])), ownedAccounts.map(a => a.id));
+      swelloTikTokDefaultsAccountIds(tiktokSettings, ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => a.id));
+      await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: defaultsIds, scheduledPostId: id });
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
@@ -4136,6 +4148,12 @@ async function patchHandler(
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
       if (locked.publishTransport !== null) throw new PostTransportOwnedError();
+      const freshTikTokTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "TIKTOK" } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true } });
+      for (const target of targetRows) {
+        if (tiktokSettings?.[target.connectedAccountId] !== undefined) continue;
+        const prior = freshTikTokTargets.find(t => t.connectedAccountId === target.connectedAccountId);
+        if (("swelloUseAccountDefaults" in target && target.swelloUseAccountDefaults === true) !== (prior?.swelloUseAccountDefaults === true)) throw new SwelloTikTokSettingsRefusal();
+      }
       if (!editableStatuses.includes(locked.status)) {
         return {
           ok: false as const,
@@ -4208,7 +4226,7 @@ async function patchHandler(
       // ⚠️ IF THE true → false FLIP IS EVER UNLOCKED FOR A CHARGED ROW, that
       // path must run its own reconcile (with `onPremiumRail: false`) rather
       // than relying on a later retarget to notice — this gate will not see it.
-      const money = row.premiumRail
+      const money = row.premiumRail && !defaultsIds.length
         ? await reconcilePremiumPostCharge({
         tx,
         userId: userId!,
@@ -4224,6 +4242,7 @@ async function patchHandler(
         origin: "CREATOR_API",
           })
         : { charged: 0, refunded: 0, netCredits: 0 };
+      if (defaultsIds.length && await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id })) row = { ...row, publishTransport: SWELLO_PENDING_TRANSPORT };
       return { ok: true as const, row, money };
     }).catch((err: unknown) => {
       // Same shape as the release-from-hold block below: a credits refusal is a
@@ -4356,7 +4375,7 @@ async function patchHandler(
   // PUBLISHED post 409s before reaching here.
   if (
     !postToAccountIds &&
-    (tiktokSettings || youtubeSettings || instagramSettings)
+    !tikTokSettingsApplied && (tiktokSettings || youtubeSettings || instagramSettings)
   ) {
     const settingsResult = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
@@ -4375,8 +4394,9 @@ async function patchHandler(
         if (t.status === "PUBLISHED" || t.status === "PUBLISHING") continue;
 
         const tt = tiktokSettings?.[t.connectedAccountId];
-        if (t.connectedAccount.platform === "TIKTOK" && tt) {
-          if (tt.isBrandedContent && tt.privacyLevel === "SELF_ONLY") {
+        if (!tikTokSettingsApplied && t.connectedAccount.platform === "TIKTOK" && tt) {
+          if (usesSwelloTikTokDefaults(tt)) throw new SwelloTikTokSettingsRefusal();
+          if (!usesSwelloTikTokDefaults(tt) && tt.isBrandedContent && tt.privacyLevel === "SELF_ONLY") {
             return NextResponse.json(
               {
                 error: `TikTok ${formatHandle(t.connectedAccount.username)}: branded content cannot use the private (Only Me) privacy level.`,
@@ -4386,14 +4406,7 @@ async function patchHandler(
           }
           await tx.postTarget.update({
             where: { id: t.id, scheduledPost: { publishTransport: null } },
-            data: {
-              tiktokPrivacyLevel: tt.privacyLevel,
-              tiktokAllowComment: tt.allowComment,
-              tiktokAllowDuet: tt.allowDuet,
-              tiktokAllowStitch: tt.allowStitch,
-              tiktokIsBrandOrganic: tt.isBrandOrganic,
-              tiktokIsBrandedContent: tt.isBrandedContent,
-            },
+            data: tikTokTargetFields(tt),
           });
         }
 
@@ -4754,18 +4767,19 @@ async function patchHandler(
     // row since, so 409 BEFORE any BullMQ side effect and never re-time/re-job a
     // post that already went live. Never promote a live/in-flight target.
     const release = await prisma.$transaction(async (tx) => {
-      if (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true") {
+      {
         await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
         if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;
       }
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true },
+        select: { status: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true, targets: { where: { swelloUseAccountDefaults: true }, select: { swelloUseAccountDefaults: true }, take: 1 } },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
       if (locked.publishTransport !== null) throw new PostTransportOwnedError();
-      if (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" &&
+      const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || locked.targets?.some(target => target.swelloUseAccountDefaults === true);
+      if (swelloSelectionEnabled &&
           (locked.userId !== updated.userId || locked.campaignId !== updated.campaignId)) {
         return { ok: false as const, reason: "stale" as const };
       }
@@ -4794,7 +4808,7 @@ async function patchHandler(
         data: { status: "SCHEDULED" },
       });
 
-      if (releaseEligible && process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true") {
+      if (releaseEligible && swelloSelectionEnabled) {
         // Readiness and selected ownership commit together before any legacy
         // charge/job/handoff. Existing legacy claims are not migrated.
         const ready = await tx.scheduledPost.update({
@@ -5234,7 +5248,7 @@ async function patchHandler(
     !hasOpenPaidEditRequest(post) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   const rescheduleToSwello = canEnqueue && effectiveScheduledAt &&
-      process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" &&
+      (updated.publishTransport === SWELLO_PENDING_TRANSPORT || (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" &&
       !updated.publishJobId && !updated.publishHandoff && await prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
         if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;
@@ -5245,7 +5259,7 @@ async function patchHandler(
             fresh.publishJobId !== updated.publishJobId || fresh.publishHandoff !== updated.publishHandoff ||
             fresh.scheduledAt.getTime() !== updated.scheduledAt.getTime()) throw new PostTransportOwnedError();
         return selectSwelloTransportInTx(tx, { scheduledPostId: id, userId: updated.userId });
-      });
+      })));
   if (rescheduleToSwello) {
     updated = { ...updated, publishTransport: SWELLO_PENDING_TRANSPORT };
     await submitSelectedSwello();
@@ -6009,6 +6023,7 @@ export const PATCH = routeHandler(
     } catch (err) {
       await settlePromotionCharge(receipt);
       if (err instanceof PostTransportOwnedError) return postTransportConflictResponse();
+      if (err instanceof SwelloTikTokSettingsRefusal) return NextResponse.json({ error: err.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
       throw err;
     }
   },
