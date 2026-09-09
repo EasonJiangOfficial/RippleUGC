@@ -97,7 +97,8 @@ export function validateSwelloScheduleInput(
 
 /** Server/worker client. Every method performs exactly one HTTP request except
  * the explicit page iterator. Mutations are never retried here, even with an
- * idempotency key: the caller must reconcile unknown commits by reference. */
+ * idempotency key: the supplied contracts do not guarantee idempotent replay
+ * or reference lookup. Unknown commits without known IDs remain unresolved. */
 export class SwelloClient {
   private readonly config: Required<SwelloConfig>;
   private readonly fetcher: typeof fetch;
@@ -295,8 +296,8 @@ export class SwelloClient {
     idempotencyKey: string,
   ): Promise<SwelloSchedule> {
     const checked = validateSwelloScheduleInput(value);
-    // Caller persists both identifiers BEFORE sending, and reuses the same
-    // pair only for the same payload within Swello's confirmed 30-day window.
+    // Caller persists local identifiers BEFORE sending. Neither supplied
+    // contract promises a replay window; a timeout is not authority to resend.
     if (
       typeof idempotencyKey !== "string" ||
       !idempotencyKey.trim() ||

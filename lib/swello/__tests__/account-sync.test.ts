@@ -25,6 +25,10 @@ it("reconciles only when explicitly enabled after account import; never creates 
   await runSwelloAccountSync(); expect(f.reconcile).not.toHaveBeenCalled();
   vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "true"); f.reconcile.mockResolvedValue({ confirmed: 1 });
   expect(await runSwelloAccountSync()).toMatchObject({ receipts: { confirmed: 1 } });
+  const continueScan = f.reconcile.mock.calls[0][2].shouldContinue;
+  expect(continueScan()).toBe(true);
+  vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "false"); expect(continueScan()).toBe(false);
+  vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "true");
   expect(f.sync.mock.invocationCallOrder[1]).toBeLessThan(f.reconcile.mock.invocationCallOrder[0]);
   f.reconcile.mockRejectedValue(new Error("receipt lookup failed"));
   await expect(runSwelloAccountSync()).rejects.toThrow("receipt lookup failed");

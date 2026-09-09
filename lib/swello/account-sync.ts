@@ -12,6 +12,6 @@ export async function runSwelloAccountSync() {
   const remote = await new SwelloClient(config).creators();
   const imported = await syncVerifiedSwelloAccounts(remote);
   if (process.env.SWELLO_RECEIPT_RECONCILIATION_ENABLED !== "true") return imported;
-  const receipts = await reconcileObservedSwelloReceipts(config);
+  const receipts = await reconcileObservedSwelloReceipts(config, undefined, { shouldContinue: () => process.env.SWELLO_ACCOUNT_SYNC_ENABLED === "true" && process.env.SWELLO_RECEIPT_RECONCILIATION_ENABLED === "true" && swelloConfig() !== null });
   return { ...imported, receipts };
 }
