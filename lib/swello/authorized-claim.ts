@@ -6,7 +6,7 @@ import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { refundableCredits } from "@/lib/credits/refund";
 import { creditSpendRefusal } from "@/lib/credits/kill-switch";
 import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE } from "@/lib/scheduling/hooks";
-import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
+import { buildAuthorizedSwelloScheduleBody, parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
 import { buildSwelloScheduleSnapshotInTx, SwelloScheduleRefusal } from "./schedule-snapshot";
 import { canonicalSwelloRequest, claimSwelloOperationInTx, SwelloJournalRefusal, type SwelloExpectedClaim } from "./operation-journal";
 import { validateSwelloScheduleInput } from "./client";
@@ -68,10 +68,9 @@ export async function claimAuthorizedSwelloSchedule(
         try {
           const body = op.requestBody as Prisma.JsonObject;
           const wire = validateSwelloScheduleInput({ ...body, client_reference: op.clientReference });
-          // This authorization version only produces these four Instagram
-          // fields. Neither a newly added field nor a body/hash corruption may
-          // acquire old authority by inheriting the same group stamp.
-          if (canonicalSwelloRequest(body) !== canonicalSwelloRequest({ accounts: [target.remoteAccountId], caption: fullSource.caption, scheduled_for: source.scheduledAt, video_url: wire.video_url })) return refuse("INVALID_AUTHORIZATION");
+          // Rebuild with the producer's exact field set, including target title.
+          // Extra fields or body/hash corruption cannot inherit group authority.
+          if (canonicalSwelloRequest(body) !== canonicalSwelloRequest(buildAuthorizedSwelloScheduleBody(fullSource, target, wire.video_url))) return refuse("INVALID_AUTHORIZATION");
         } catch { return refuse("INVALID_AUTHORIZATION"); }
       }
       const freshAccount = await tx.creditAccount.findUniqueOrThrow({ where: { id: account.id } });
