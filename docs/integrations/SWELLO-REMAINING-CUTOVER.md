@@ -1,5 +1,38 @@
 # Swello: remaining cutover work
 
+## Contract correction — September 9, 2026
+
+The checkpoint below is historical, not the current contract or completion list.
+The owner supplied the Posts API and September 7 scheduling handoff exports;
+both were read in full. The configured server key passed bounded read-only usage,
+posts, all-status posts and creators requests. Do not ask for those inputs again
+or retry the private artifact links below.
+
+Those exports do not promise a 30-day idempotency window, `client_reference`
+filtering or `updated_since`. The old claims below are superseded. A schedule
+timeout without observed remote IDs stays unknown; nearby account/time matches
+do not authorize a resend or refund. Known-ID reconciliation uses the documented
+posts feed. PATCH success remains opaque and must be confirmed by supported
+readback, not inferred from the DELETE example.
+
+TikTok uses explicit consent to public posts and the account's interaction
+defaults. YouTube supports public, not-made-for-kids posts and a title. Facebook
+is linked Instagram crossposting, not a standalone Facebook account identity.
+Provider-ignored settings must not be presented as supported per-post controls.
+
+Metrics, YouTube payload and known-ID receipt corrections shipped in PR1664.
+Manual TikTok consent is the current candidate; Drive wiring, Facebook linkage,
+warning confirmation and remote changes still require completion and verification.
+Manual YouTube scheduling is also incomplete: its native POST input requires a
+category, which Swello authorization explicitly refuses as unsupported. The
+payload/title release does not establish a working manual YouTube flow; a
+provider-specific input and UI path must resolve this without silently dropping
+chosen native settings.
+All live sending/sync flags remain off. Code deployment is not a tested provider
+pilot or a completed cutover.
+
+## Historical checkpoint — superseded
+
 Checkpoint: receipt reconciliation commit 7127d3e8f, integrated by the parent as
 4c76f5555 for the next observer release. This is a code audit, not new production
 verification. Mapping/import and observed-receipt reconciliation are implemented
