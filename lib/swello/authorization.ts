@@ -40,6 +40,16 @@ export class SwelloAuthorizationRefusal extends Error {
 }
 const refuse = (reason: SwelloAuthorizationRefusal["reason"]): never => { throw new SwelloAuthorizationRefusal(reason); };
 
+/** The producer and lease guard must agree on every provider payload field. */
+export function buildAuthorizedSwelloScheduleBody(source: Pick<Source, "caption" | "scheduledAt">, target: Source["targets"][number], videoUrl: string) {
+  const { client_reference: _reference, ...body } = validateSwelloScheduleInput({
+    accounts: [target.remoteAccountId], caption: source.caption, scheduled_for: source.scheduledAt,
+    video_url: videoUrl, ...(target.title !== undefined ? { title: target.title } : {}),
+    client_reference: "internal-authorization-validation",
+  });
+  return body;
+}
+
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const authorizationSchema = z.object({
   kind: z.literal(SWELLO_AUTHORIZATION_KIND), groupId: z.string().uuid(), revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -108,7 +118,7 @@ export async function authorizeSwelloSchedule(input: {
     const bodies = new Map<string, Prisma.InputJsonObject>();
     for (const target of source.targets) {
       try {
-        const { client_reference: _reference, ...body } = validateSwelloScheduleInput({ accounts: [target.remoteAccountId], caption: fullSource.caption, scheduled_for: source.scheduledAt, video_url: videoUrl, client_reference: "internal-authorization-validation" });
+        const body = buildAuthorizedSwelloScheduleBody(fullSource, target, videoUrl);
         bodies.set(target.targetId, body as Prisma.InputJsonObject);
       } catch { return refuse("INVALID_INPUT"); }
     }

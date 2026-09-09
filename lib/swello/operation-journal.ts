@@ -161,7 +161,7 @@ export async function recordSwelloAttempt(input: {
   }, options);
 }
 
-/** Internal proof from an independently verified exact-reference GET. A receipt
+/** Internal proof from independently verified known remote IDs in GET. A receipt
  * confirms acceptance only, never posted status, Facebook earnings, or credits.
  * PATCH/CANCEL readback semantics remain unknown and cannot be confirmed here. */
 export type SwelloScheduleReceiptProof = {
@@ -172,11 +172,12 @@ export function confirmSwelloScheduleReceipt(input: SwelloScheduleReceiptProof, 
   return prisma.$transaction(tx => confirmSwelloScheduleReceiptInTx(tx, input, now), options);
 }
 
-export async function confirmSwelloScheduleReceiptInTx(tx: Tx, input: SwelloScheduleReceiptProof, now = new Date()) {
+export async function confirmSwelloScheduleReceiptInTx(tx: Tx, input: SwelloScheduleReceiptProof, now = new Date(), shouldContinue: () => boolean = () => true) {
   if (!Number.isFinite(now.getTime()) || !Number.isInteger(input.remoteContentId) || input.remoteContentId < 1 || input.remoteContentId > 2_147_483_647 || !input.remotePostId.trim()) return refuse("INVALID_INPUT");
   await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${input.operationId} FOR UPDATE`;
   const current = await tx.swelloOperation.findUniqueOrThrow({ where: { id: input.operationId } });
   if (current.action !== "SCHEDULE" || !current.firstAttemptAt || ["REFUSED", "CONFIRMATION_REQUIRED"].includes(current.state) || input.clientReference !== current.clientReference || input.remoteAccountId !== current.remoteAccountId || (current.remoteContentId !== null && (current.remoteContentId !== input.remoteContentId || current.remotePostId !== input.remotePostId))) return refuse("RECEIPT_MISMATCH");
   if (current.state === "RECEIPT_CONFIRMED") return current;
+  if (!shouldContinue()) return current;
   return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_CONFIRMED", remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptConfirmedAt: now, version: { increment: 1 } } });
 }
