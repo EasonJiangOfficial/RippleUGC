@@ -70,6 +70,7 @@ const EXCLUDED_HANDLES = new Set([
   "@jordanstudies0",
   "@alexstudymode",
   "@writingwitheason",
+  "@savstudies",
 ]);
 /** Downloads stem (lower-cased, before any " - ") → Desktop first name (lower-cased). */
 const ALIAS: Record<string, string> = {
