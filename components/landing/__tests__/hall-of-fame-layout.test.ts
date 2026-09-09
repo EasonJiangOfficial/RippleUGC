@@ -73,7 +73,7 @@ describe("hall of fame — the section is the two-column grid itself", () => {
     expect(hof).toMatch(/<div className="absolute inset-0">\s*<HallOfFameField/);
   });
 
-  it("overlays a compact unaffiliated Hall of Fame tag above the portraits", () => {
+  it("overlays a compact Hall of Fame tag above the portraits", () => {
     const tag =
       hof.match(/<div\s+data-hall-of-fame-tag=""[\s\S]*?>/)?.[0] ?? "";
     expect(tag).toContain("absolute");
@@ -82,8 +82,9 @@ describe("hall of fame — the section is the two-column grid itself", () => {
     expect(tag).toContain("z-10");
     expect(hof).toContain('t("hallOfFame.fieldTag")');
     expect(englishLanding).toContain(
-      '"hallOfFame.fieldTag": "UGC Hall of Fame · Unaffiliated"',
+      '"hallOfFame.fieldTag": "UGC Hall of Fame"',
     );
+    expect(englishLanding).not.toContain("Unaffiliated");
   });
 
   it("does not imply Ripple affiliation in the accessible portrait label", () => {
