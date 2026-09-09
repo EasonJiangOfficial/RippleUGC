@@ -30,6 +30,8 @@ import { timeAgo } from "@/lib/relative-time";
 import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
+import { SwelloSubmissionStatus, swelloSubmissionLabel } from "@/components/posts/SwelloSubmissionStatus";
+import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
 import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   isTargetlessIncomplete,
@@ -81,6 +83,7 @@ interface TargetMetrics {
 }
 
 interface PostTarget {
+  readonly submissionStatus?: SwelloSubmissionState | null;
   readonly id: string;
   readonly remoteScheduledFor?: string | null;
   readonly providerStatus?: string | null;
@@ -978,7 +981,9 @@ export default function PostDetailPage() {
             </span>
           ) : (
             <Badge variant={getStatusBadgeVariant(post.status)}>
-              {postStatusLabel(post.status)}
+              {post.status === "SCHEDULED" && post.publishTransport?.startsWith("SWELLO")
+                ? swelloSubmissionLabel(post.targets.filter(target => !["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status)))
+                : postStatusLabel(post.status)}
             </Badge>
           )}
           {/* ⛳ The boosted change freeze — the partner already has this post,
@@ -1242,7 +1247,7 @@ export default function PostDetailPage() {
               <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
                   <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
-                  <span>{post.targets.some(target => target.remoteScheduledFor) ? "Requested" : "Scheduled"}: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
+                  <span>{post.publishTransport?.startsWith("SWELLO") || post.targets.some(target => target.remoteScheduledFor) ? "Requested" : "Scheduled"}: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
                   <Clock className="w-4 h-4 text-themed-dim" />
@@ -1263,6 +1268,9 @@ export default function PostDetailPage() {
               </div>
 
               <ProviderScheduleTimes times={post.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, status: target.providerStatus, permalink: target.providerPermalink }] : [])} />
+              {post.publishTransport?.startsWith("SWELLO") && !["CANCELLED", "FAILED", "PUBLISHED"].includes(post.status) && (
+                <SwelloSubmissionStatus targets={post.targets.filter(target => !["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status)).map(target => ({ label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, submissionStatus: target.submissionStatus }))} />
+              )}
 
               {/* Reschedule panel */}
               {showReschedule && canReschedule && (
@@ -1651,7 +1659,9 @@ export default function PostDetailPage() {
 
                 {/* Per-target status badge */}
                 <Badge variant={getStatusBadgeVariant(target.status)} className="shrink-0">
-                  {postStatusLabel(target.status)}
+                  {target.status === "SCHEDULED" && post.publishTransport?.startsWith("SWELLO")
+                    ? swelloSubmissionLabel([target])
+                    : postStatusLabel(target.status)}
                 </Badge>
 
                 {/* EVERY FAILED target gets a reachable manual Retry.

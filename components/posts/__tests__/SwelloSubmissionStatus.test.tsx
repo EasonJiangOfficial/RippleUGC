@@ -1,0 +1,50 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { SwelloSubmissionStatus, swelloSubmissionLabel } from "../SwelloSubmissionStatus";
+import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
+const hooks = vi.hoisted(() => ({ router: { push: vi.fn(), back: vi.fn() }, toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("next/navigation", () => ({ useParams: () => ({ id: "synthetic-post" }), useRouter: () => hooks.router }));
+vi.mock("@/lib/toast-context", () => ({ useToast: () => hooks.toast }));
+vi.mock("@/components/ImpersonationBanner", () => ({ useImpersonation: () => ({ readOnly: true }) }));
+vi.mock("@/components/posts/PostCommentThread", () => ({ PostCommentThread: () => null }));
+vi.mock("@/components/posts/PostTranscriptCard", () => ({ PostTranscriptCard: () => null }));
+vi.mock("@/components/posts/SendClipsToEditorButton", () => ({ SendClipsToEditorButton: () => null }));
+vi.mock("@/components/editing/AssignedEditorContact", () => ({ PostEditorContact: () => null }));
+vi.mock("@/components/posts/EditorDeliveryCard", () => ({ EditorDeliveryCard: () => null }));
+vi.mock("@/components/posts/ViewsOverTimeChart", () => ({ ViewsOverTimeChart: () => null }));
+import PostDetailPage from "@/app/posts/[id]/page";
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it.each(["UNCONFIRMED", "CONFIRMATION_REQUIRED", "REFUSED", null] as const)("standalone page reload never labels %s target Scheduled", async submissionStatus => {
+  const post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", description: "A new product walkthrough", scheduledAt: "2026-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], targets: [{ id: "target", status: "SCHEDULED", submissionStatus, connectedAccount: { id: "account", platform: "INSTAGRAM", username: "sample_creator" }, remoteScheduledFor: null }], campaign: null };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith("/view-history") ? { series: [] } : post))));
+  render(<PostDetailPage />);
+  await waitFor(() => expect(screen.getByLabelText("Swello submission status")).toBeInTheDocument());
+  expect(screen.queryByText("Scheduled", { exact: true })).toBeNull();
+  expect(screen.getByText(/^Requested:/)).toBeInTheDocument();
+  expect(screen.getAllByText(swelloSubmissionLabel([{ submissionStatus }]), { exact: true }).length).toBeGreaterThanOrEqual(2);
+  expect(screen.queryByText("Accepted by Swello", { exact: true })).toBeNull();
+});
+it.each([
+  ["PENDING", "Awaiting submission"], ["UNCONFIRMED", "Scheduling not confirmed"],
+  ["CONFIRMATION_REQUIRED", "Confirmation required"], ["REFUSED", "Scheduling refused"],
+  ["PENDING_CONFIRMATION", "Awaiting confirmation"], ["ACCEPTED", "Accepted by Swello"],
+] as const)("shows durable %s without actions or refund claims", (state, title) => {
+  render(<SwelloSubmissionStatus targets={[{ label: "Instagram · @creator", submissionStatus: state }]} />);
+  expect(screen.getByText(new RegExp(title))).toBeInTheDocument();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(document.body.textContent).not.toMatch(/refunded|credits|force|retry|Scheduled:/);
+});
+it("does not manufacture accepted status from missing or unknown state", () => {
+  render(<SwelloSubmissionStatus targets={[{ submissionStatus: "private-provider-error" as SwelloSubmissionState }]} />);
+  expect(screen.getByText("Scheduling not confirmed")).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain("private-provider-error");
+  expect(swelloSubmissionLabel([{ submissionStatus: "ACCEPTED" }, { submissionStatus: "UNCONFIRMED" }])).toBe("Scheduling not confirmed");
+  expect(swelloSubmissionLabel([{ submissionStatus: "ACCEPTED" }, {}])).toBe("Scheduling not confirmed");
+});
+it("omits terminal/empty target groups supplied by the page", () => {
+  const { container } = render(<SwelloSubmissionStatus targets={[]} />);
+  expect(container).toBeEmptyDOMElement();
+});
