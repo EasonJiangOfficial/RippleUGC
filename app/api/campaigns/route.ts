@@ -21,7 +21,7 @@ import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
-import { loadSwelloTikTokDefaultsAvailability } from "@/lib/swello/account-capability";
+import { loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability } from "@/lib/swello/account-capability";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -171,6 +171,7 @@ export async function GET(req: NextRequest) {
   // signed URL ever leaks. Null-safe: no logo / signing failure → null and the
   // card falls back to the color dot. Signed in parallel to keep the list fast.
   const swelloDefaults = await loadSwelloTikTokDefaultsAvailability(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.platform === "TIKTOK" && a.provider === "PARTNER").map(a => ({ id: a.id, campaignId: c.id }))));
+  const swelloYouTubeDefaults = await loadSwelloYouTubeDefaultsAvailability(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.platform === "YOUTUBE" && a.provider === "PARTNER").map(a => ({ id: a.id, campaignId: c.id }))));
   const serialized = await Promise.all(
     scopedCampaigns.map(async (c) => ({
       ...c,
@@ -186,6 +187,7 @@ export async function GET(req: NextRequest) {
         ...a,
         tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
         swelloTikTokDefaultsAvailable: swelloDefaults.has(a.id),
+        swelloYouTubeDefaultsAvailable: swelloYouTubeDefaults.has(a.id),
       })),
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),
