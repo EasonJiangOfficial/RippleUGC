@@ -145,6 +145,7 @@ import {
 } from "@/lib/hooks/usePlannerDraft";
 import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
 import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
+import { manualTikTokSettingsSchema, tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import { SwelloYouTubeSettings } from "@/components/posts/SwelloYouTubeSettings";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import {
@@ -348,6 +349,7 @@ interface ExistingPost {
   premiumRail?: boolean;
   targets: Array<{
     swelloUseAccountDefaults?: boolean | null;
+    tiktokSoundUrl?: string | null;
     youtubeTitle?: string | null;
     id: string;
     remoteScheduledFor?: string | null;
@@ -465,8 +467,8 @@ function getLocalNow(): string {
  * flag is set. A target that was never configured (null privacy) falls back to
  * the composer defaults.
  */
-export function parsePlannerTikTokDraft(json: string): { native: Record<string, TikTokSettings>; swello: Record<string, boolean> } {
-  const result: { native: Record<string, TikTokSettings>; swello: Record<string, boolean> } = { native: {}, swello: {} };
+export function parsePlannerTikTokDraft(json: string): { native: Record<string, TikTokSettings>; swello: Record<string, boolean>; sound: Record<string, string> } {
+  const result: { native: Record<string, TikTokSettings>; swello: Record<string, boolean>; sound: Record<string, string> } = { native: {}, swello: {}, sound: {} };
   let value: unknown;
   try { value = JSON.parse(json); } catch { return result; }
   if (!value || typeof value !== "object" || Array.isArray(value)) return result;
@@ -474,7 +476,7 @@ export function parsePlannerTikTokDraft(json: string): { native: Record<string, 
   for (const [id, settings] of Object.entries(value)) {
     if (["__proto__", "constructor", "prototype"].includes(id) || !settings || typeof settings !== "object" || Array.isArray(settings)) continue;
     const entry = settings as Record<string, unknown>;
-    if (Object.keys(entry).length === 1 && entry.mode === "SWELLO_ACCOUNT_DEFAULTS") { result.swello[id] = true; continue; }
+    if (entry.mode === "SWELLO_ACCOUNT_DEFAULTS" && manualTikTokSettingsSchema.safeParse(entry).success) { result.swello[id] = true; if (typeof entry.soundUrl === "string") result.sound[id] = entry.soundUrl; continue; }
     if (Object.keys(entry).some(key => !["privacyLevel", "privacyLevelOptions", ...booleans].includes(key)) || booleans.some(key => typeof entry[key] !== "boolean") || !["", "PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"].includes(String(entry.privacyLevel)) || (entry.privacyLevelOptions !== undefined && (!Array.isArray(entry.privacyLevelOptions) || entry.privacyLevelOptions.some(item => typeof item !== "string")))) continue;
     result.native[id] = entry as unknown as TikTokSettings;
   }
@@ -694,6 +696,7 @@ export function PlannerSlideout({
   >({});
   const [isSavingTiktok, setIsSavingTiktok] = useState(false);
   const [editSwelloDefaults, setEditSwelloDefaults] = useState<Record<string, boolean>>({});
+  const [editSwelloSound, setEditSwelloSound] = useState<Record<string, string>>({});
   const existingSwelloAvailable = (accountId: string) => existingPost?.premiumRail === true && (allCampaigns?.find(c => c.id === existingPost.campaign?.id)?.connectedAccounts ?? (existingPost?.campaign?.id === initialCampaignId ? initialAccounts : [])).some(account => account.id === accountId && account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable === true);
   const existingUsesSwello = (target: NonNullable<typeof existingPost>["targets"][number]) => existingSwelloAvailable(target.connectedAccount.id) || target.swelloUseAccountDefaults === true || existingPost?.publishTransport === "SWELLO" || existingPost?.publishTransport === "SWELLO_PENDING";
   // Edit-mode Instagram Trial Reel settings for an already-scheduled
@@ -947,6 +950,7 @@ export function PlannerSlideout({
     Record<string, TikTokSettings>
   >({});
   const [swelloDefaultsByAccount, setSwelloDefaultsByAccount] = useState<Record<string, boolean>>({});
+  const [swelloSoundByAccount, setSwelloSoundByAccount] = useState<Record<string, string>>({});
   const usesSwelloDefaults = (account: CampaignAccountInfo) => premiumRail && boostLive && account.swelloTikTokDefaultsAvailable === true;
 
   // Per-YouTube-account settings keyed by connectedAccountId. Required by
@@ -1229,6 +1233,10 @@ export function PlannerSlideout({
    */
   const railSeedRef = useRef(rail);
   useEffect(() => {
+    setSwelloSoundByAccount(previous => {
+      const next = Object.fromEntries(Object.entries(previous).filter(([id]) => selectedAccounts.has(id) && validAccounts.some(account => account.id === id && usesSwelloDefaults(account))));
+      return Object.keys(next).length === Object.keys(previous).length ? previous : next;
+    });
     setSwelloDefaultsByAccount(previous => {
       const next = Object.fromEntries(Object.entries(previous).filter(([id]) => selectedAccounts.has(id) && validAccounts.some(account => account.id === id && usesSwelloDefaults(account))));
       return Object.keys(next).length === Object.keys(previous).length ? previous : next;
@@ -1238,6 +1246,7 @@ export function PlannerSlideout({
     if (!open || !boostLive) return;
     if (railSeedRef.current === rail) return;
     railSeedRef.current = rail;
+    setSwelloSoundByAccount({});
     setSwelloDefaultsByAccount({});
     setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
     toast.info(railSwitchNotice(rail));
@@ -1269,6 +1278,8 @@ export function PlannerSlideout({
     setIsEditingTiktok(false);
     setEditTiktokByAccount({});
     setEditSwelloDefaults({});
+    setEditSwelloSound({});
+    setSwelloSoundByAccount({});
     setSwelloDefaultsByAccount({});
     setTiktokSettingsByAccount({});
     // Same guard for the Instagram Trial Reel editor.
@@ -1342,6 +1353,7 @@ export function PlannerSlideout({
           const restored = parsePlannerTikTokDraft(draft.tiktokSettingsByAccountJson);
           setTiktokSettingsByAccount(restored.native);
           setSwelloDefaultsByAccount(restored.swello);
+          setSwelloSoundByAccount(restored.sound);
         } catch {
           /* corrupt entry — ignore, defaults stay */
         }
@@ -1489,7 +1501,7 @@ export function PlannerSlideout({
       videoFilename: persistedVideoFilename,
       tiktokSettingsByAccountJson:
         Object.keys(tiktokSettingsByAccount).length > 0 || Object.keys(swelloDefaultsByAccount).length > 0
-          ? JSON.stringify({ ...tiktokSettingsByAccount, ...Object.fromEntries(Object.keys(swelloDefaultsByAccount).filter(id => swelloDefaultsByAccount[id] && selectedAccounts.has(id) && validAccounts.some(a => a.id === id && usesSwelloDefaults(a))).map(id => [id, { mode: "SWELLO_ACCOUNT_DEFAULTS" }])) })
+          ? JSON.stringify({ ...tiktokSettingsByAccount, ...Object.fromEntries(Object.keys(swelloDefaultsByAccount).filter(id => swelloDefaultsByAccount[id] && selectedAccounts.has(id) && validAccounts.some(a => a.id === id && usesSwelloDefaults(a))).map(id => [id, { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: swelloSoundByAccount[id] || null }])) })
           : undefined,
       youtubeSettingsByAccountJson:
         Object.keys(youtubeSettingsByAccount).length > 0
@@ -1512,6 +1524,7 @@ export function PlannerSlideout({
     persistedVideoId,
     persistedVideoFilename,
     tiktokSettingsByAccount,
+    swelloSoundByAccount,
     swelloDefaultsByAccount,
     youtubeSettingsByAccount,
     swelloYouTubeByAccount,
@@ -1731,6 +1744,8 @@ export function PlannerSlideout({
     for (const target of editableTargets.filter(existingUsesSwello)) {
       if (!existingSwelloAvailable(target.connectedAccount.id)) { toast.error("Swello posting defaults are unavailable for this account. Refresh or choose an eligible account."); return; }
       if (editSwelloDefaults[target.connectedAccount.id] !== true) { toast.error("Confirm each TikTok account’s posting defaults."); return; }
+      const sound = editSwelloSound[target.connectedAccount.id] ?? "";
+      if (sound !== "" && !tikTokSoundUrlSchema.safeParse(sound).success) { toast.error("Use a canonical HTTPS TikTok music link, or leave this empty."); return; }
     }
     // Validate every account's settings with the same rules the composer uses.
     for (const [accountId, s] of Object.entries(editTiktokByAccount).filter(([id]) => !editableTargets.some(t => t.connectedAccount.id === id && existingUsesSwello(t)))) {
@@ -1749,7 +1764,7 @@ export function PlannerSlideout({
       const res = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tiktokSettings: Object.fromEntries(editableTargets.map(t => [t.connectedAccount.id, existingUsesSwello(t) ? { mode: "SWELLO_ACCOUNT_DEFAULTS" } : editTiktokByAccount[t.connectedAccount.id]])) }),
+        body: JSON.stringify({ tiktokSettings: Object.fromEntries(editableTargets.map(t => [t.connectedAccount.id, existingUsesSwello(t) ? { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: editSwelloSound[t.connectedAccount.id] || null } : editTiktokByAccount[t.connectedAccount.id]])) }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -2135,6 +2150,7 @@ export function PlannerSlideout({
       reviewLink?: ExistingPost["reviewLink"];
     };
     setPersistedVideoId(videoId);
+    setSwelloSoundByAccount({});
     setPersistedVideoFilename(filename);
     setFile(null);
     // Show the minted public URL under the upload immediately from the PATCH
@@ -2189,6 +2205,7 @@ export function PlannerSlideout({
         reviewLink?: ExistingPost["reviewLink"];
       };
       setPersistedVideoId(null);
+      setSwelloSoundByAccount({});
       setPersistedVideoFilename(null);
       setExistingPost((prev) =>
         prev
@@ -2339,6 +2356,7 @@ export function PlannerSlideout({
       if (isRequiredAccount(id)) return;
       if (next.size <= 1) return; // Must keep at least one
       next.delete(id);
+      setSwelloSoundByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
       setSwelloDefaultsByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
       setSwelloYouTubeByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
       // Drop TikTok settings for an account that's no longer selected
@@ -2397,6 +2415,7 @@ export function PlannerSlideout({
       setPersistedVideoFilename(null);
       setNeedsReattachVideo(false);
       setFile(droppedFile);
+      setSwelloSoundByAccount({});
     } else {
       toast.error("Please drop a valid video file.");
     }
@@ -2413,6 +2432,7 @@ export function PlannerSlideout({
       setPersistedVideoFilename(null);
       setNeedsReattachVideo(false);
       setFile(selectedFile);
+      setSwelloSoundByAccount({});
     } else {
       toast.error("Please select a valid video file.");
     }
@@ -2504,6 +2524,7 @@ export function PlannerSlideout({
       const acc = validAccounts.find((a) => a.id === id);
       if (acc && usesSwelloDefaults(acc)) {
         if (swelloDefaultsByAccount[id] !== true) return toast.error(`TikTok ${formatHandle(acc.username)}: confirm this account’s posting defaults.`);
+        if (swelloSoundByAccount[id] && !tikTokSoundUrlSchema.safeParse(swelloSoundByAccount[id]).success) return toast.error("Use a canonical HTTPS TikTok music link, or leave this empty.");
         continue;
       }
       if (!s || !isTikTokSettingsValid(s)) {
@@ -2688,7 +2709,7 @@ export function PlannerSlideout({
             // Each entry is keyed by connectedAccountId; the backend validates
             // every TIKTOK accountId has a matching entry.
             ...(tiktokAccountIds.length > 0
-              ? { tiktokSettings: { ...tiktokSettingsByAccount, ...Object.fromEntries(tiktokAccountIds.filter(id => validAccounts.some(a => a.id === id && usesSwelloDefaults(a))).map(id => [id, { mode: "SWELLO_ACCOUNT_DEFAULTS" }])) } }
+              ? { tiktokSettings: { ...tiktokSettingsByAccount, ...Object.fromEntries(tiktokAccountIds.filter(id => validAccounts.some(a => a.id === id && usesSwelloDefaults(a))).map(id => [id, { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: swelloSoundByAccount[id] || null }])) } }
               : {}),
             // Same pattern for YouTube. Sends only entries we actually
             // populated (defaults stay client-side) so unknown account
@@ -3897,6 +3918,7 @@ export function PlannerSlideout({
                       }
                       setEditTiktokByAccount(seed);
                       setEditSwelloDefaults(Object.fromEntries(ttTargets.map(t => [t.connectedAccount.id, t.swelloUseAccountDefaults === true])));
+                      setEditSwelloSound(Object.fromEntries(ttTargets.map(t => [t.connectedAccount.id, t.tiktokSoundUrl ?? ""])));
                       setIsEditingTiktok(true);
                     }}
                     className="text-xs text-[var(--link)] hover:underline transition-colors"
@@ -3908,7 +3930,7 @@ export function PlannerSlideout({
               {isEditingTiktok ? (
                 <div className="space-y-3">
                   {ttTargets.map((t) => (
-                    existingUsesSwello(t) ? <div key={t.connectedAccount.id}><SwelloTikTokSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} checked={editSwelloDefaults[t.connectedAccount.id] === true} onChange={checked => setEditSwelloDefaults(prev => ({ ...prev, [t.connectedAccount.id]: checked }))} disabled={isSavingTiktok || !existingSwelloAvailable(t.connectedAccount.id)} />{!existingSwelloAvailable(t.connectedAccount.id) && <p role="alert" className="mt-2 text-xs text-themed-muted">Swello posting defaults are unavailable for this account. Refresh or choose an eligible account.</p>}</div> : <TikTokPostSettings
+                    existingUsesSwello(t) ? <div key={t.connectedAccount.id}><SwelloTikTokSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} checked={editSwelloDefaults[t.connectedAccount.id] === true} onChange={checked => setEditSwelloDefaults(prev => ({ ...prev, [t.connectedAccount.id]: checked }))} soundUrl={editSwelloSound[t.connectedAccount.id] ?? ""} onSoundUrlChange={value => setEditSwelloSound(prev => ({ ...prev, [t.connectedAccount.id]: value }))} disabled={isSavingTiktok || !existingSwelloAvailable(t.connectedAccount.id)} />{!existingSwelloAvailable(t.connectedAccount.id) && <p role="alert" className="mt-2 text-xs text-themed-muted">Swello posting defaults are unavailable for this account. Refresh or choose an eligible account.</p>}</div> : <TikTokPostSettings
                       key={t.connectedAccount.id}
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
@@ -4352,7 +4374,10 @@ export function PlannerSlideout({
                 setPersistedVideoId(null);
                 setPersistedVideoFilename(null);
                 setTiktokSettingsByAccount({});
+                setSwelloDefaultsByAccount({});
+                setSwelloSoundByAccount({});
                 setYoutubeSettingsByAccount({});
+                setSwelloYouTubeByAccount({});
                 setInstagramSettingsByAccount({});
                 setNeedsReattachVideo(false);
               }}
@@ -4433,6 +4458,8 @@ export function PlannerSlideout({
                   const c = postableCampaigns.find((option) => option.id === id);
                   if (!c) return;
                   setSelectedCampaignId(c.id);
+                  setSwelloSoundByAccount({});
+                  setSwelloDefaultsByAccount({});
                   setHashtags(c.defaultHashtags ?? "");
                   setSelectedAccounts(
                     new Set(
@@ -5407,7 +5434,7 @@ export function PlannerSlideout({
             (a): a is NonNullable<typeof a> => !!a && a.platform === "TIKTOK",
           )
           .map((acc) => (
-            usesSwelloDefaults(acc) ? <SwelloTikTokSettings key={acc.id} accountId={acc.id} username={acc.username} checked={swelloDefaultsByAccount[acc.id] === true} onChange={checked => setSwelloDefaultsByAccount(prev => ({ ...prev, [acc.id]: checked }))} disabled={isSubmitting} /> : <TikTokPostSettings
+            usesSwelloDefaults(acc) ? <SwelloTikTokSettings key={acc.id} accountId={acc.id} username={acc.username} checked={swelloDefaultsByAccount[acc.id] === true} onChange={checked => setSwelloDefaultsByAccount(prev => ({ ...prev, [acc.id]: checked }))} soundUrl={swelloSoundByAccount[acc.id] ?? ""} onSoundUrlChange={value => setSwelloSoundByAccount(prev => ({ ...prev, [acc.id]: value }))} disabled={isSubmitting} /> : <TikTokPostSettings
               key={acc.id}
               accountId={acc.id}
               username={acc.username}
