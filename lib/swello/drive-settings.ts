@@ -1,7 +1,9 @@
 import type { Prisma } from "@prisma/client";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
-import { lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal, tikTokTargetFields, type TikTokPostInput, usesSwelloTikTokDefaults } from "./tiktok-settings";
+import { lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "./tiktok-settings";
+import { manualTikTokSettingsSchema, manualTikTokTargetFields, tikTokSoundUrlSchema } from "./tiktok-sound-settings";
+import type { z } from "zod";
 import { hasExplicitSwelloIntent, instagramTargetFields, lockSwelloInstagramInTx, type InstagramPostInput } from "./instagram-settings";
 
 const nativeFields = ["tiktokPrivacyLevel", "tiktokAllowComment", "tiktokAllowDuet", "tiktokAllowStitch", "tiktokIsBrandOrganic", "tiktokIsBrandedContent"] as const;
@@ -10,14 +12,13 @@ export class DriveSwelloSettingsRefusal extends Error {
 }
 
 /** Only an explicit request changes consent; omitted settings preserve NULL. */
-export function driveTikTokFields(input: Record<string, unknown> & { tiktokSettings?: TikTokPostInput }) {
+export function driveTikTokFields(input: Record<string, unknown> & { tiktokSettings?: z.infer<typeof manualTikTokSettingsSchema> }) {
   const hasNative = nativeFields.some(key => input[key] !== undefined);
   if (input.tiktokSettings !== undefined && hasNative) throw new DriveSwelloSettingsRefusal("Choose either TikTok account defaults or native TikTok settings, not both.");
   if (input.tiktokSettings !== undefined) {
-    if (usesSwelloTikTokDefaults(input.tiktokSettings)) return { swelloUseAccountDefaults: true };
-    return tikTokTargetFields(input.tiktokSettings);
+    return manualTikTokTargetFields(input.tiktokSettings);
   }
-  return hasNative ? { swelloUseAccountDefaults: false } : {};
+  return hasNative ? { swelloUseAccountDefaults: false, tiktokSoundUrl: null } : {};
 }
 
 export function driveInstagramFields(input: Record<string, unknown> & { instagramSettings?: InstagramPostInput }) {
@@ -30,6 +31,7 @@ type FolderSnapshot = {
   id: string; userId: string; campaignId: string; updatedAt: Date;
   swelloUseAccountDefaults?: boolean | null; premiumRail: boolean | null; postToAccountIds: string[];
   igFacebookCrosspost?: boolean | null;
+  tiktokSoundUrl?: string | null;
 };
 
 /** Same user/campaign lock order as manual settings. Do not hold locks over Drive I/O. */
@@ -51,6 +53,14 @@ export async function validateDriveSwelloSettingsInTx(tx: Prisma.TransactionClie
 }) {
   const current = await lockDriveFolderInTx(tx, input);
   const effective = { ...current, ...input.data };
+  if (effective.tiktokSoundUrl != null) {
+    if (effective.swelloUseAccountDefaults !== true || !tikTokSoundUrlSchema.safeParse(effective.tiktokSoundUrl).success) throw new DriveSwelloSettingsRefusal("A TikTok sound requires explicit Swello TikTok defaults and a canonical music URL.");
+    if (current?.tiktokSoundUrl && input.data.tiktokSoundUrl === undefined) {
+      const scopeChanged = ["folderId", "readyFolderId", "rawFolderId", "premiumRail"].some(key => key in input.data && input.data[key] !== current[key as keyof typeof current]) ||
+        (input.data.postToAccountIds !== undefined && JSON.stringify([...(input.data.postToAccountIds as string[])].sort()) !== JSON.stringify([...current.postToAccountIds].sort()));
+      if (scopeChanged || current.swelloUseAccountDefaults !== true) throw new DriveSwelloSettingsRefusal("Choose or clear the TikTok sound again when changing its folder, accounts, or rail.");
+    }
+  }
   if (!hasExplicitSwelloIntent(effective)) return;
   // Stopping imports must remain possible after capability loss.
   if (current && hasExplicitSwelloIntent(current) && input.data.isActive === false && Object.keys(input.data).every(key => key === "isActive")) return;
@@ -82,6 +92,7 @@ export async function lockDriveImportSettingsInTx(tx: Prisma.TransactionClient, 
   if (!current?.isActive || !campaign || campaign.userId !== folder.userId || campaign.archivedAt ||
       current.swelloUseAccountDefaults !== folder.swelloUseAccountDefaults ||
       current.igFacebookCrosspost !== folder.igFacebookCrosspost ||
+      (current.tiktokSoundUrl ?? null) !== (folder.tiktokSoundUrl ?? null) ||
       current.premiumRail !== folder.premiumRail ||
       JSON.stringify(current.postToAccountIds) !== JSON.stringify(folder.postToAccountIds) ||
       (hasExplicitSwelloIntent(folder) && !stampPremiumRail(campaign.fulfilment === "BOOSTED", current.premiumRail))) {

@@ -75,3 +75,17 @@ it("keeps native planned targets with a native folder", async () => {
   expect(tx.postTarget.updateMany).toHaveBeenCalled();
   expect(tx.scheduledPost.update).not.toHaveBeenCalled();
 });
+it("rejects a planned TikTok target with a different folder sound", async () => {
+  const target = { id: "target", igFacebookCrosspost: null, swelloUseAccountDefaults: true, tiktokSoundUrl: null, connectedAccount: { userId: "u", campaignId: "c", platform: "TIKTOK" } };
+  const { tx, scope } = fixture(false, true, [target]);
+  Object.assign(scope.folder, { swelloUseAccountDefaults: true, tiktokSoundUrl: "https://www.tiktok.com/music/example-12345" });
+  await expect(run("const currentTargets", scope, tx)).rejects.toThrow();
+  expect(tx.scheduledPost.updateMany).not.toHaveBeenCalled();
+});
+it("rejects sound changes between planned claim and locked fill", async () => {
+  const target = { id: "target", igFacebookCrosspost: null, swelloUseAccountDefaults: true, tiktokSoundUrl: "https://www.tiktok.com/music/example-12345", connectedAccount: { userId: "u", campaignId: "c", platform: "TIKTOK" } };
+  const { tx, scope } = fixture(false, true, [target]);
+  scope.claimed.targets = [{ ...target, tiktokSoundUrl: null }];
+  await expect(run("const currentTargets", scope, tx)).rejects.toThrow();
+  expect(tx.scheduledPost.updateMany).not.toHaveBeenCalled();
+});

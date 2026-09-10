@@ -148,6 +148,33 @@ function getReq(): NextRequest {
 }
 const paramsCA = Promise.resolve({ id: "cA" });
 
+describe("editor destination changes preserve creator sound consent", () => {
+  beforeEach(() => {
+    getValidDriveAccessTokenMock.mockResolvedValue("qa-token");
+    getDriveFileMetadataMock.mockResolvedValue({ id: "new-folder", mimeType: FOLDER_MIME, trashed: false });
+  });
+  it.each(["folderId", "readyFolderId", "rawFolderId"])("refuses changing %s with saved sound", async field => {
+    requireEditorMock.mockResolvedValue(editorOk(["cA"]));
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue({ ...EXISTING_ROW, swelloUseAccountDefaults: true, tiktokSoundUrl: "https://www.tiktok.com/music/example-12345" });
+    const response = await PATCH(patchReq({ campaignId: "camp1", [field]: "new-folder" }), { params: paramsCA });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/creator.*sound/i);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+  it("refuses a concurrent sound grant between read and write", async () => {
+    requireEditorMock.mockResolvedValue(editorOk(["cA"]));
+    const live = { ...EXISTING_ROW, swelloUseAccountDefaults: true, igFacebookCrosspost: null, tiktokSoundUrl: null as string | null };
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue({ ...live });
+    prismaMock.driveWatchFolder.update.mockImplementation(async ({ where }) => {
+      live.tiktokSoundUrl = "https://www.tiktok.com/music/example-12345";
+      if ("tiktokSoundUrl" in where && where.tiktokSoundUrl !== live.tiktokSoundUrl) throw { code: "P2025" };
+      return UPDATED_ROW;
+    });
+    const response = await PATCH(patchReq({ campaignId: "camp1", readyFolderId: "new-folder" }), { params: paramsCA });
+    expect(response.status).toBe(409);
+  });
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   // Default: caller is neither editor nor admin (authenticated but unpermitted).

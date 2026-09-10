@@ -46,7 +46,7 @@ import {
 } from "@/lib/drive/auto-caption";
 import { z } from "zod";
 import type { DriveWatchFolder, Prisma } from "@prisma/client";
-import { tikTokSettingsSchema } from "@/lib/swello/tiktok-settings";
+import { manualTikTokSettingsSchema as tikTokSettingsSchema } from "@/lib/swello/tiktok-sound-settings";
 import { driveTikTokFields, driveInstagramFields, DriveSwelloSettingsRefusal, validateDriveSwelloSettingsInTx } from "@/lib/swello/drive-settings";
 import { hasExplicitSwelloIntent, instagramSettingsSchema } from "@/lib/swello/instagram-settings";
 
@@ -199,6 +199,7 @@ function sanitizeWatchFolder(wf: {
   youtubeMadeForKids: boolean | null;
   tiktokPrivacyLevel: string | null;
   swelloUseAccountDefaults?: boolean | null;
+  tiktokSoundUrl?: string | null;
   igFacebookCrosspost?: boolean | null;
   tiktokAllowComment: boolean;
   tiktokAllowDuet: boolean;
@@ -238,6 +239,7 @@ function sanitizeWatchFolder(wf: {
     youtubeMadeForKids: wf.youtubeMadeForKids,
     tiktokPrivacyLevel: wf.tiktokPrivacyLevel,
     swelloUseAccountDefaults: wf.swelloUseAccountDefaults ?? null,
+    tiktokSoundUrl: wf.tiktokSoundUrl ?? null,
     igFacebookCrosspost: wf.igFacebookCrosspost ?? null,
     tiktokAllowComment: wf.tiktokAllowComment,
     tiktokAllowDuet: wf.tiktokAllowDuet,
@@ -655,8 +657,8 @@ export async function POST(
   let watchFolder;
   if (existing) {
     try {
-      watchFolder = await withDriveConsentValidation(existing, userId!, id, { ...platformDefaults, postToAccountIds }, tx => tx.driveWatchFolder.update({
-        where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, ...postCredentialGuard },
+      watchFolder = await withDriveConsentValidation(existing, userId!, id, { ...platformDefaults, ...ultraFolderFields, folderId, postToAccountIds }, tx => tx.driveWatchFolder.update({
+        where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...postCredentialGuard },
         data: {
           folderId,
           folderName,
@@ -1220,7 +1222,7 @@ export async function PATCH(
   let updated;
   try {
     updated = await withDriveConsentValidation(existing, userId!, id, data, tx => tx.driveWatchFolder.update({
-      where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, ...patchCredentialGuard },
+      where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...patchCredentialGuard },
       data,
     }));
   } catch (err) {

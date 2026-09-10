@@ -5,6 +5,7 @@ import { tikTokSettingsSchema } from "../tiktok-settings";
 
 const native = { privacyLevel: "SELF_ONLY" as const, allowComment: false, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false };
 const defaults = { mode: "SWELLO_ACCOUNT_DEFAULTS" as const };
+const sound = "https://www.tiktok.com/music/example-12345";
 const snapshot = { id: "folder", userId: "user", campaignId: "campaign", updatedAt: new Date(100), swelloUseAccountDefaults: true, premiumRail: true, postToAccountIds: ["tt"] };
 let current: Record<string, unknown>;
 let account: Record<string, unknown>;
@@ -29,6 +30,30 @@ beforeEach(() => {
   mapping = { id: "mapping", creatorMappingId: "creator-mapping", connectedAccountId: "tt", platform: "TIKTOK", remoteAccountId: 1, creatorMapping: { creatorUserId: "user", campaignId: "campaign", revokedAt: null }, connectedAccount: account };
 });
 const validate = (data: Record<string, unknown> = {}) => validateDriveSwelloSettingsInTx(tx, { userId: "user", campaignId: "campaign", existing: snapshot, data });
+it("saves an explicit sound, clears native sound, and preserves omission", () => {
+  expect(driveTikTokFields({ tiktokSettings: { ...defaults, soundUrl: sound } })).toMatchObject({ tiktokSoundUrl: sound });
+  expect(driveTikTokFields({ tiktokSettings: { ...defaults, soundUrl: null } })).toMatchObject({ tiktokSoundUrl: null });
+  expect(driveTikTokFields({ tiktokAllowComment: false })).toMatchObject({ tiktokSoundUrl: null });
+  expect(driveTikTokFields({ tiktokSettings: defaults })).not.toHaveProperty("tiktokSoundUrl");
+});
+it("refuses sound scope changes without a fresh explicit sound choice", async () => {
+  current.tiktokSoundUrl = sound;
+  current.folderId = "old-folder";
+  await expect(validate({ folderId: "new-folder" })).rejects.toThrow("sound");
+  await expect(validate({ folderId: "new-folder", tiktokSoundUrl: null })).resolves.toBeUndefined();
+});
+it("rejects a sound changed after the import snapshot", async () => {
+  current.tiktokSoundUrl = sound;
+  await expect(lockDriveImportSettingsInTx(tx, snapshot)).rejects.toThrow("changed");
+});
+it("preserves same-scope sound and refuses malformed or non-TikTok intent", async () => {
+  current.tiktokSoundUrl = sound;
+  await expect(validate({})).resolves.toBeUndefined();
+  await expect(validate({ postToAccountIds: ["other"] })).rejects.toThrow("sound");
+  await expect(validate({ tiktokSoundUrl: "https://evil.example/music/123" })).rejects.toThrow("sound");
+  await expect(validate({ swelloUseAccountDefaults: false })).rejects.toThrow("sound");
+  await expect(validate({ swelloUseAccountDefaults: false, tiktokSoundUrl: null })).resolves.toBeUndefined();
+});
 it("preserves omitted Instagram intent and distinguishes false from native revocation", () => {
   expect(driveInstagramFields({})).toEqual({});
   expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false } })).toEqual({ igFacebookCrosspost: false });
@@ -42,7 +67,7 @@ it("only an explicit mode grants consent; native settings revoke it", () => {
   expect(driveTikTokFields({})).toEqual({});
   expect(driveTikTokFields({ tiktokSettings: defaults })).toEqual({ swelloUseAccountDefaults: true });
   expect(driveTikTokFields({ tiktokSettings: native })).toMatchObject({ swelloUseAccountDefaults: false, tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false });
-  expect(driveTikTokFields({ tiktokAllowComment: false })).toEqual({ swelloUseAccountDefaults: false });
+  expect(driveTikTokFields({ tiktokAllowComment: false })).toEqual({ swelloUseAccountDefaults: false, tiktokSoundUrl: null });
   expect(() => driveTikTokFields({ tiktokSettings: defaults, tiktokPrivacyLevel: "SELF_ONLY" })).toThrow();
   expect(tikTokSettingsSchema.safeParse({ ...defaults, allowComment: false }).success).toBe(false);
 });

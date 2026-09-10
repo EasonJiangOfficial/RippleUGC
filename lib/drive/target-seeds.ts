@@ -6,6 +6,7 @@
  * required / stamped onto each target.
  */
 export type DriveTargetSeed = {
+  tiktokSoundUrl?: string;
   igFacebookCrosspost?: boolean;
   swelloUseAccountDefaults?: boolean;
   connectedAccountId: string;
@@ -25,6 +26,7 @@ export type DriveTargetSeed = {
 
 /** Folder fields the seed builder reads (subset of DriveWatchFolder). */
 export type DriveFolderPlatformDefaults = {
+  tiktokSoundUrl?: string | null;
   igFacebookCrosspost?: boolean | null;
   swelloUseAccountDefaults?: boolean | null;
   youtubePrivacy: string | null;
@@ -77,7 +79,7 @@ export function buildDriveTargetSeeds(
       });
     } else if (account.platform === "TIKTOK") {
       if (folder.swelloUseAccountDefaults === true) {
-        seeds.push({ connectedAccountId: account.id, status, swelloUseAccountDefaults: true });
+        seeds.push({ connectedAccountId: account.id, status, swelloUseAccountDefaults: true, ...(folder.tiktokSoundUrl ? { tiktokSoundUrl: folder.tiktokSoundUrl } : {}) });
         continue;
       }
       if (!folder.tiktokPrivacyLevel) {

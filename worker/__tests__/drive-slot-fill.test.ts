@@ -133,7 +133,7 @@ function storeFor(db: Db): SlotFillStore {
           creatorRequireApproval: p.creatorRequireApproval ?? null,
           targets: db.targets
             .filter((t) => t.scheduledPostId === p.id)
-            .map((t) => ({ id: t.id, swelloUseAccountDefaults: null, igFacebookCrosspost: null })),
+            .map((t) => ({ id: t.id, swelloUseAccountDefaults: null, igFacebookCrosspost: null, tiktokSoundUrl: null })),
         }));
     },
     async claimSlot(args: ClaimSlotArgs) {

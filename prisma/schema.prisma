@@ -4622,6 +4622,8 @@ model DiscordTrendDelivery {
 // ─── Drive Watch Folders (Google Drive auto-schedule) ───────────────────────
 
 model DriveWatchFolder {
+  /// Optional explicit music default for future Swello TikTok imports only.
+  tiktokSoundUrl String?
   /// Explicit default for future Instagram cross-posts. Null is not consent.
   igFacebookCrosspost Boolean?
   id         String @id @default(cuid())
