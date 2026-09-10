@@ -4,6 +4,7 @@ import ts from "typescript";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
 import { lockDriveImportSettingsInTx, validateDriveSwelloSettingsInTx, DriveSwelloSettingsRefusal } from "@/lib/swello/drive-settings";
+import { reserveSwelloTransportInTx } from "@/lib/swello/transport-selection";
 import { resolveDriveIngestCaption } from "@/lib/drive/auto-caption";
 import { resolveFillHashtags } from "@/lib/drive/slot-fill";
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
@@ -60,14 +61,14 @@ const fillJs = ts.transpileModule(`const callback = ${fillCallback.getText(sourc
 async function folderSnapshot() { return db.driveWatchFolder.findUniqueOrThrow({ where: { campaignId: cid }, include: { campaign: true } }); }
 async function importPost(folder: Awaited<ReturnType<typeof folderSnapshot>>, held = false, failAfter = false) {
   const bindings = { folder, video: { id: vid }, needsApproval: held, status: held ? "PENDING_APPROVAL" : "SCHEDULED", youtubeTitle: "Synthetic", label: "[Drive test]", autoCaption: "Synthetic", scheduleTime, INITIAL_TOP_SORT_ORDER: 1, fileIndex: 0,
-    lockDriveImportSettingsInTx, buildDriveTargetSeeds, stampPremiumRail, createScheduledPostRow, loadEffectivePlan, CAMPAIGN_FULFILMENT: { BOOSTED: "BOOSTED" } };
+    lockDriveImportSettingsInTx, buildDriveTargetSeeds, stampPremiumRail, createScheduledPostRow, loadEffectivePlan, reserveSwelloTransportInTx, CAMPAIGN_FULFILMENT: { BOOSTED: "BOOSTED" } };
   const run = new Function(...Object.keys(bindings), `${callbackJs}; return callback;`)(...Object.values(bindings));
   return db.$transaction(async tx => { const post = await run(tx); if (failAfter) throw Error("synthetic rollback"); return post; });
 }
 async function fillPost(consent: boolean | null, held = false) {
   const folder = await folderSnapshot();
   const claimed = await db.scheduledPost.create({ data: { userId: uid, campaignId: cid, videoId: vid, description: "Synthetic", scheduledAt: scheduleTime, status: "SCHEDULED", ...(consent === null ? {} : { targets: { create: { connectedAccountId: aid, swelloUseAccountDefaults: consent, tiktokPrivacyLevel: consent ? null : "SELF_ONLY" } } }) }, include: { targets: true } });
-  const bindings = { folder, claimed, args: { videoId: vid, fileName: "synthetic.mp4" }, rowStatus: held ? "PENDING_APPROVAL" : "SCHEDULED", needsApproval: held, moved: false, scheduledAt: scheduleTime, hasOwnTargets: claimed.targets.length > 0, label: "[Drive fill test]", lockDriveImportSettingsInTx, buildDriveTargetSeeds, DriveSwelloSettingsRefusal, resolveDriveIngestCaption, resolveFillHashtags, driveFolderRail: () => true };
+  const bindings = { folder, claimed, args: { videoId: vid, fileName: "synthetic.mp4" }, rowStatus: held ? "PENDING_APPROVAL" : "SCHEDULED", needsApproval: held, moved: false, scheduledAt: scheduleTime, hasOwnTargets: claimed.targets.length > 0, label: "[Drive fill test]", lockDriveImportSettingsInTx, buildDriveTargetSeeds, DriveSwelloSettingsRefusal, resolveDriveIngestCaption, resolveFillHashtags, reserveSwelloTransportInTx, driveFolderRail: () => true };
   const run = new Function(...Object.keys(bindings), `${fillJs}; return callback;`)(...Object.values(bindings));
   await db.$transaction(tx => run(tx));
   return db.scheduledPost.findUniqueOrThrow({ where: { id: claimed.id }, include: { targets: true } });
@@ -106,20 +107,50 @@ afterEach(async () => {
 });
 afterAll(async () => { await cleanup(); await db.$disconnect(); });
 
-it.each(["flag", "key", "mapping", "disconnected"])("actual Drive create: missing %s stays owned and never debits or falls back", async missing => {
-  if (missing === "key") vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+// ⚠️ MOVED TO THE NEW RULING (dispatch gate). The "flag" case used to live in
+// this list, asserting that a row STAYS OWNED with dispatch OFF. That is the
+// production defect, not the contract: `SWELLO_PENDING` is refused by legacy
+// publishing, answered DISABLED by `submitReadySwelloPost`, invisible to
+// `recoverSwelloIntents`, and excluded from every legacy sweep — so the post
+// published nowhere and nothing swept it. Ownership now requires dispatch to be
+// ON; the dispatch-OFF ruling is the test immediately below.
+it.each(["key", "mapping", "disconnected"])("actual Drive create with dispatch ON: missing %s stays owned and never debits or falls back", async missing => {
+  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
   if (missing === "mapping") {
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "synthetic");
+    vi.stubEnv("SWELLO_API_KEY", "synthetic");
     await db.swelloCreatorMapping.updateMany({ where: { creatorUserId: uid }, data: { revokedAt: new Date() } });
   }
   if (missing === "disconnected") await db.connectedAccount.update({ where: { id: aid }, data: { disconnectedAt: new Date() } });
   const post = await importPost(await folderSnapshot());
-  expect(post.publishTransport).toBe("SWELLO_PENDING");
+  expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBe("SWELLO_PENDING");
   const targets = await db.postTarget.findMany({ where: { scheduledPostId: post.id } });
   expect(targets).toHaveLength(missing === "disconnected" ? 0 : 1);
   if (targets.length) expect(targets[0].swelloUseAccountDefaults).toBe(true);
   const result = await enqueueScheduledPublish({ postId: post.id, scheduledAt: scheduleTime, intent: { origin: "DRIVE_WATCH_WORKER", userId: uid, campaignId: cid, premiumRail: true, plan: "MAX", hasVideo: true, hasTargets: targets.length > 0, willPublish: true } });
   expect(result.destination).toBe("SWELLO");
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+});
+// ⛳ THE NEW RULING. Dispatch off, consent persisted: the row takes the LEGACY
+// transport and is CHARGED like every other legacy row. Consent is preserved on
+// the target, not erased — it names Swello again the moment dispatch is on.
+// Deliberately does NOT call `enqueueScheduledPublish`: a legacy row genuinely
+// goes to the queue/Sheet, which the afterEach sentinel forbids for this lane.
+it("actual Drive create with dispatch OFF takes the legacy transport and pays the creation charge", async () => {
+  const post = await importPost(await folderSnapshot());
+  expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBeNull();
+  const targets = await db.postTarget.findMany({ where: { scheduledPostId: post.id } });
+  expect(targets).toHaveLength(1);
+  expect(targets[0].swelloUseAccountDefaults).toBe(true);
+  const debits = await db.creditLedgerEntry.findMany({ where: { userId: uid, type: "DEBIT" } });
+  expect(debits).toHaveLength(1);
+  expect(debits[0].amountCredits.toNumber()).toBe(-0.5);
+});
+it("actual Drive create with dispatch OFF and no reachable account is legacy and unbilled", async () => {
+  await db.connectedAccount.update({ where: { id: aid }, data: { disconnectedAt: new Date() } });
+  const post = await importPost(await folderSnapshot());
+  expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBeNull();
+  expect(await db.postTarget.count({ where: { scheduledPostId: post.id } })).toBe(0);
+  // Nothing publishable, so nothing chargeable — unchanged by the gate.
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
 it("approval-held imports retain consent and have no debit", async () => {
@@ -137,7 +168,12 @@ it("the identical native import still charges the unchanged per-platform price",
   expect(debits).toHaveLength(1);
   expect(debits[0].amountCredits.toNumber()).toBe(-0.5);
 });
+// ⚠️ MOVED TO THE NEW RULING (dispatch gate). Its final assertion — the retry
+// creates NO debit — is the deferred-debit contract of the SWELLO transport, so
+// it now runs with dispatch ON. With dispatch off the retry is a legacy row and
+// is charged; that is the test two above, not a regression here.
 it("an error after nested creation rolls back post, targets and credits; retry succeeds once", async () => {
+  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
   const folder = await folderSnapshot();
   await expect(importPost(folder, false, true)).rejects.toThrow("rollback");
   expect(await db.scheduledPost.count({ where: { userId: uid } })).toBe(0);
@@ -162,10 +198,21 @@ it("a consented target blocks direct legacy recovery even before transport selec
   expect(await reEnqueueScheduledPublish({ postId: post.id, expectedPublishJobId: null, scheduledAt: scheduleTime, now: Date.now(), reason: "synthetic" })).toBe(false);
 });
 it.each([true, false])("actual slot fill seeds consent and preserves approval hold=%s", async held => {
+  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
   const post = await fillPost(null, held);
   expect(post.targets).toHaveLength(1);
   expect(post.targets[0]).toMatchObject({ swelloUseAccountDefaults: true, status: held ? "PENDING_APPROVAL" : "SCHEDULED" });
   expect(post.publishTransport).toBe(held ? null : "SWELLO_PENDING");
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+});
+// ⚠️ MOVED TO THE NEW RULING (dispatch gate). The unheld case above used to
+// expect SWELLO_PENDING with dispatch OFF — the stranding defect. The fill still
+// SEEDS the consent either way; only the transport reservation is gated.
+it.each([true, false])("actual slot fill with dispatch OFF keeps the legacy transport, hold=%s", async held => {
+  const post = await fillPost(null, held);
+  expect(post.targets).toHaveLength(1);
+  expect(post.targets[0]).toMatchObject({ swelloUseAccountDefaults: true, status: held ? "PENDING_APPROVAL" : "SCHEDULED" });
+  expect(post.publishTransport).toBeNull();
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
 it("actual slot fill refuses to replace the row's native TikTok choices", async () => {
@@ -173,7 +220,15 @@ it("actual slot fill refuses to replace the row's native TikTok choices", async 
   expect(await db.postTarget.findFirst({ where: { connectedAccountId: aid } })).toMatchObject({ swelloUseAccountDefaults: false, tiktokPrivacyLevel: "SELF_ONLY" });
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
+// ⚠️ MOVED TO THE NEW RULING (dispatch gate). "Keeps ownership" is a statement
+// about the SWELLO transport, so it now runs with dispatch ON — every assertion
+// below is unchanged. With dispatch OFF there is no ownership to keep: the row
+// is a plain legacy Drive shell, which is asserted in the test below. What
+// `recoverDriveTargetlessShells` then does with such a shell is NOT asserted
+// here — it is a real behaviour change on rows the cron previously could not
+// touch, and it is reported for the owner rather than guessed at.
 it.each(["new", "fill"])("held %s import keeps ownership with no targets after folder consent is revoked", async kind => {
+  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
   await db.connectedAccount.update({ where: { id: aid }, data: { disconnectedAt: new Date() } });
   const post = kind === "new" ? await importPost(await folderSnapshot(), true) : await fillPost(null, true);
   expect(await db.postTarget.count({ where: { scheduledPostId: post.id } })).toBe(0);
@@ -182,6 +237,13 @@ it.each(["new", "fill"])("held %s import keeps ownership with no targets after f
   await db.connectedAccount.update({ where: { id: aid }, data: { disconnectedAt: null } });
   await recoverDriveTargetlessShells(Date.now() + TARGETLESS_GRACE_MS + 1000);
   expect(await db.postTarget.count({ where: { scheduledPostId: post.id } })).toBe(0);
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+});
+it.each(["new", "fill"])("held %s import with dispatch OFF is a legacy shell, not an owned one", async kind => {
+  await db.connectedAccount.update({ where: { id: aid }, data: { disconnectedAt: new Date() } });
+  const post = kind === "new" ? await importPost(await folderSnapshot(), true) : await fillPost(null, true);
+  expect(await db.postTarget.count({ where: { scheduledPostId: post.id } })).toBe(0);
+  expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBeNull();
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
 it.each(["accounts", "rail"])("real API CAS rejects stale %s edit after a concurrent consent grant", async field => {
