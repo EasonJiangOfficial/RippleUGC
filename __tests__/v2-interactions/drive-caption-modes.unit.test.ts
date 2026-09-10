@@ -58,6 +58,7 @@ function folderRow(over: Record<string, unknown> = {}) {
     timezone: null,
     autoApprove: true,
     premiumRail: null,
+    swelloUseAccountDefaults: null,
     postToAccountIds: ["acct-1"],
     driveTokenExpiry: null,
     youtubePrivacy: null,
@@ -112,17 +113,19 @@ describe("PATCH refuses an empty 'one caption for all' before any write", () => 
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
   });
 
-  it("filename mode may save with no custom caption", async () => {
+  it.each([null, false])("filename mode saves without changing stored consent (%s)", async marker => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(folderRow({ swelloUseAccountDefaults: marker }));
     prismaMock.driveWatchFolder.update.mockResolvedValue(
-      folderRow({ captionMode: DRIVE_CAPTION_MODE_FILENAME, customCaption: null }),
+      folderRow({ captionMode: DRIVE_CAPTION_MODE_FILENAME, customCaption: null, swelloUseAccountDefaults: marker }),
     );
     const res = await PATCH(
       patchReq({ captionMode: DRIVE_CAPTION_MODE_FILENAME, customCaption: null }),
       { params },
     );
     expect(res.status).toBe(200);
+    expect((await res.json()).swelloUseAccountDefaults).toBe(marker);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: marker },
       data: {
         captionMode: DRIVE_CAPTION_MODE_FILENAME,
         customCaption: null,
