@@ -29,6 +29,18 @@ beforeEach(()=>{
 });
 afterEach(()=>vi.unstubAllEnvs());
 describe("schedule dispatcher fail-closed boundaries",()=>{
+ it.each([false,true])("dispatches authorized Instagram facebook_crosspost=%s unchanged",async facebook_crosspost=>{
+  const operation=make({...body,facebook_crosspost});
+  mocks.find.mockResolvedValue(operation);mocks.claim.mockResolvedValue({...operation,version:1,attemptToken:"lease-token"});
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({accounts:[287],facebook_crosspost});
+ });
+ it.each([false,true])("refuses facebook_crosspost=%s on a non-Instagram identity",async facebook_crosspost=>{
+  mocks.find.mockResolvedValue({...make({...body,facebook_crosspost}),accountMapping:{platform:"YOUTUBE"}});
+  expect(await run()).toEqual({status:"SKIPPED",reason:"INVALID_BINDING"});
+  expect(mocks.claim).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
+ });
  it.each(["posts_too_close", "outside_posting_window", "drive_url", "facebook_not_linked", "duplicate_video"])("records documented %s warning without raw content or resend",async code=>{
   fetcher.mockResolvedValue(new Response(JSON.stringify({error:{code:"needs_confirmation",message:"private"},warnings:[{code,message:"secret"}]}),{status:409}));
   mocks.record.mockResolvedValue({state:"CONFIRMATION_REQUIRED"});
@@ -59,7 +71,7 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
  });
  it("blank key returns before DB read",async()=>{vi.stubEnv("SWELLO_API_KEY","  ");await run();expect(mocks.find).not.toHaveBeenCalled();});
  it.each([
-  {accounts:[287,288]}, {accounts:[288]}, {client_reference:"different"}, {facebook_crosspost:true}, {force:true},
+  {accounts:[287,288]}, {accounts:[288]}, {client_reference:"different"}, {force:true},
  ])("rejects unbound or unsupported request before claim %j",async patch=>{
   mocks.find.mockResolvedValue(make({...body,...patch}));expect(await run()).toEqual({status:"SKIPPED",reason:"INVALID_BINDING"});expect(mocks.claim).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
  });

@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { hasExplicitSwelloIntent } from "./instagram-settings";
 
 /** Selected but not yet authorized. All legacy paths reject non-null owners. */
 export const SWELLO_PENDING_TRANSPORT = "SWELLO_PENDING";
@@ -19,9 +20,9 @@ export async function selectSwelloTransportInTx(
   if (!post || post.userId !== input.userId) return false;
   if (post.publishTransport !== null) return post.publishTransport === SWELLO_PENDING_TRANSPORT || post.publishTransport === "SWELLO";
   if (!post.premiumRail || post.status !== "SCHEDULED" || post.publishJobId || post.publishHandoff) return false;
-  const targets = await tx.postTarget.findMany({ where: { scheduledPostId: input.scheduledPostId }, select: { connectedAccountId: true, swelloUseAccountDefaults: true } });
+  const targets = await tx.postTarget.findMany({ where: { scheduledPostId: input.scheduledPostId }, select: { connectedAccountId: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true } });
   if (!targets.length) return false;
-  const explicitlySwello = targets.some(target => target.swelloUseAccountDefaults === true);
+  const explicitlySwello = targets.some(hasExplicitSwelloIntent);
   // Consent names a transport even when sending is off. Losing a mapping
   // blocks later authorization; it never grants a fallback to another service.
   if (!explicitlySwello && process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED !== "true") return false;

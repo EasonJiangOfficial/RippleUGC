@@ -58,7 +58,7 @@ export async function dispatchSwelloSchedule(
   const digest = createHash("sha256").update(canonicalSwelloRequest(body)).digest("hex");
   if (digest !== first.requestHash || !Array.isArray(body.accounts) || body.accounts.length !== 1 || body.accounts[0] !== first.remoteAccountId ||
       (body.client_reference !== undefined && body.client_reference !== first.clientReference) ||
-      body.facebook_crosspost === true || body.force === true || first.accountMapping.platform === "FACEBOOK") {
+      (body.facebook_crosspost !== undefined && first.accountMapping.platform !== "INSTAGRAM") || body.force === true || first.accountMapping.platform === "FACEBOOK") {
     return { status: "SKIPPED", reason: "INVALID_BINDING" };
   }
   const now = clock();

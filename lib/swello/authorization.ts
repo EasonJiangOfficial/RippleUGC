@@ -45,6 +45,7 @@ export function buildAuthorizedSwelloScheduleBody(source: Pick<Source, "caption"
   const { client_reference: _reference, ...body } = validateSwelloScheduleInput({
     accounts: [target.remoteAccountId], caption: source.caption, scheduled_for: source.scheduledAt,
     video_url: videoUrl, ...(target.title !== undefined ? { title: target.title } : {}),
+    ...(target.platform === "INSTAGRAM" && typeof target.facebookCrosspost === "boolean" ? { facebook_crosspost: target.facebookCrosspost } : {}),
     client_reference: "internal-authorization-validation",
   });
   return body;
