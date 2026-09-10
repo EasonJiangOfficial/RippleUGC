@@ -2718,6 +2718,8 @@ model PlannerRowValues {
 }
 
 model PostTarget {
+  /// Explicit Instagram-to-Facebook cross-post choice. Null is not consent.
+  igFacebookCrosspost Boolean?
   /// Explicit creator consent to Swello account defaults. Null is not consent.
   swelloUseAccountDefaults Boolean?
   id                 String     @id @default(cuid())
@@ -4618,6 +4620,8 @@ model DiscordTrendDelivery {
 // ─── Drive Watch Folders (Google Drive auto-schedule) ───────────────────────
 
 model DriveWatchFolder {
+  /// Explicit default for future Instagram cross-posts. Null is not consent.
+  igFacebookCrosspost Boolean?
   id         String @id @default(cuid())
   userId     String
   campaignId String @unique // one watch folder per campaign
@@ -11056,6 +11060,8 @@ model SwelloCreatorMapping {
 /// Stable provider identity survives username changes and local disconnects.
 /// Deleting a ConnectedAccount keeps its mapping tombstone: sync never revives it.
 model SwelloAccountMapping {
+  /// Last complete creator-feed observation for Instagram. Null is unknown.
+  facebookLinked Boolean?
   operations SwelloOperation[]
   id String @id @default(cuid())
   remoteAccountId Int @unique
