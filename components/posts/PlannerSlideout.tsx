@@ -31,6 +31,7 @@ import { accountsUpdatedToast } from "@/components/posts/credits-adjustment-toas
 import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
+import { isSwelloEditUnconfirmed, SWELLO_EDIT_UNCONFIRMED, SWELLO_EDIT_LOCKED } from "@/lib/swello/edit-response";
 import { summarizePostLogMessage } from "@/lib/posts/failure-summary";
 import {
   UploadCloud,
@@ -1700,7 +1701,11 @@ export function PlannerSlideout({
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to update");
+        throw new Error(res.status === 423 ? SWELLO_EDIT_LOCKED : err.error ?? "Failed to update");
+      }
+      if (isSwelloEditUnconfirmed(res.status, await safeJson(res))) {
+        toast.warning(SWELLO_EDIT_UNCONFIRMED);
+        return;
       }
       toast.success("Caption updated!");
       setIsEditingCaption(false);

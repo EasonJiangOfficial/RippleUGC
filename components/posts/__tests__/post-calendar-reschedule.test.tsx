@@ -153,6 +153,38 @@ beforeEach(() => {
 });
 
 describe("PostCalendar — reschedule via drag/drop", () => {
+  it("does not confirm a Swello receipt on an unexpected HTTP 201", async () => {
+    stubFetch({ ok: true, status: 201, text: async () => JSON.stringify({ swelloEdit: { status: "RESULTS", results: [{ operationId: "a", status: "RECEIPT_CONFIRMED" }] } }) });
+    await renderAndDragToDrop();
+    await waitFor(() => expect(toastWarningMock).toHaveBeenCalled());
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+  });
+  it("surfaces a frozen Swello post with contact guidance", async () => {
+    stubFetch({ ok: false, status: 423, text: async () => JSON.stringify({ code: "LOCKED" }) });
+    await renderAndDragToDrop();
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith("This post is locked by Swello. Contact support to change it."));
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+  });
+  it.each([
+    { status: "DISABLED", results: [] },
+    { status: "RESULTS", results: [] },
+  ])("does not confirm an empty or disabled envelope", async (swelloEdit) => {
+    stubFetch({ ok: true, status: 200, text: async () => JSON.stringify({ swelloEdit }) });
+    await renderAndDragToDrop();
+    await waitFor(() => expect(toastWarningMock).toHaveBeenCalled());
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+  });
+  it("confirms an all-receipted Swello edit", async () => {
+    stubFetch({ ok: true, status: 200, text: async () => JSON.stringify({ swelloEdit: { status: "RESULTS", results: [{ operationId: "a", status: "RECEIPT_CONFIRMED" }] } }) });
+    await renderAndDragToDrop();
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalledWith("Post rescheduled!"));
+  });
+  it.each(["RECEIPT_PENDING", "UNKNOWN", "INTENT", "REFUSED", "STALE", "ATTEMPTING"])("does not confirm a Swello %s result", async (status) => {
+    stubFetch({ ok: true, status: 202, text: async () => JSON.stringify({ swelloEdit: { status: "RESULTS", results: [{ operationId: "a", status: "RECEIPT_CONFIRMED" }, { operationId: "b", status }] } }) });
+    await renderAndDragToDrop();
+    await waitFor(() => expect(toastWarningMock).toHaveBeenCalled());
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+  });
   it("a 500 with an EMPTY body shows the friendly fallback toast, never the raw parser exception", async () => {
     stubFetch({ ok: false, status: 500, text: async () => "" });
 
