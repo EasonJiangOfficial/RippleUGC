@@ -23,6 +23,7 @@ const mockStaleThresholds = vi.hoisted(() => ({}) as Record<string, number>);
 vi.mock("@/lib/worker-heartbeat", () => ({
   readAllHeartbeats: () => mockReadAllHeartbeats(),
   STALE_THRESHOLDS: mockStaleThresholds,
+  RETIRED_HEARTBEAT_SERVICES: new Set(["va-trend-alerts"]),
 }));
 
 // TOMBSTONE (2026-08-08): `engagement-bot` used to be suppressed CONDITIONALLY,
@@ -87,6 +88,58 @@ afterEach(() => {
 });
 
 describe("checkHeartbeatStaleness — skips intentionally-disabled services", () => {
+  it.each(["source", "code", "entityType", "entityId", "resolvedAt"])("does not retire an alert whose %s changes after selection", async field => {
+    const row: Record<string, unknown> = { source: ALERT_SOURCES.INTERNAL_ALERTS, code: ALERT_CODES.WORKER_STALLED, entityType: "ServiceHeartbeat", entityId: "va-trend-alerts", resolvedAt: null };
+    mockReadAllHeartbeats.mockResolvedValue({ services: {}, workerStartedAt: null });
+    mockFindMany.mockImplementation(async () => {
+      const selected = [{ entityId: row.entityId }];
+      row[field] = field === "resolvedAt" ? new Date() : "different-owner";
+      return selected;
+    });
+    mockUpdateMany.mockImplementation(async ({ where }) => ({ count: Object.entries(where).every(([key, value]) => row[key] === value) ? 1 : 0 }));
+    const report = await checkHeartbeatStaleness();
+    expect(report.recoveredServices).toEqual([]);
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mockResolveAlert).not.toHaveBeenCalled();
+  });
+
+  it("resolves the retired alert even when the reader no longer returns its heartbeat", async () => {
+    mockReadAllHeartbeats.mockResolvedValue({ services: {}, workerStartedAt: null });
+    mockFindMany.mockResolvedValue(openHeartbeatAlerts("va-trend-alerts"));
+    const report = await checkHeartbeatStaleness();
+    expect(report.recoveredServices).toEqual(["va-trend-alerts"]);
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+    expect(mockUpdateMany).toHaveBeenCalledWith({
+      where: { source: ALERT_SOURCES.INTERNAL_ALERTS, code: ALERT_CODES.WORKER_STALLED, entityType: "ServiceHeartbeat", entityId: "va-trend-alerts", resolvedAt: null },
+      data: { resolvedAt: expect.any(Date), resolvedBy: "auto/heartbeat-retirement" },
+    });
+  });
+
+  it("retires only its exact old heartbeat alert without suppressing active or unknown stale workers", async () => {
+    const own = { source: ALERT_SOURCES.INTERNAL_ALERTS, code: ALERT_CODES.WORKER_STALLED, entityType: "ServiceHeartbeat", entityId: "va-trend-alerts", resolvedAt: null as Date | null };
+    const rows = [own, { ...own, source: "worker/other" }, { ...own, entityType: "CronObservation" }, { ...own, entityId: "posting-bot" }];
+    mockFindMany.mockImplementation(({ where }) => rows.filter(row => Object.entries(where).every(([key, value]) => row[key as keyof typeof own] === value)));
+    mockUpdateMany.mockImplementation(async ({ where, data }) => {
+      const matches = rows.filter(row => Object.entries(where).every(([key, value]) => row[key as keyof typeof own] === value));
+      for (const row of matches) Object.assign(row, data);
+      return { count: matches.length };
+    });
+    mockReadAllHeartbeats.mockResolvedValue({ services: {
+      "va-trend-alerts": hb("va-trend-alerts", true),
+      "posting-bot": hb("posting-bot", true),
+      "unknown-worker": hb("unknown-worker", true),
+    }, workerStartedAt: null });
+    const report = await checkHeartbeatStaleness();
+    expect(report.staleServices).toEqual(["posting-bot", "unknown-worker"]);
+    expect(mockRecordAlert.mock.calls.map(([input]) => input.entityId)).toEqual(["posting-bot", "unknown-worker"]);
+    expect(own.resolvedAt).toBeInstanceOf(Date);
+    expect(rows.slice(1).every(row => row.resolvedAt === null)).toBe(true);
+    expect(mockFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ entityType: "ServiceHeartbeat" }) }));
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mockResolveAlert).not.toHaveBeenCalled();
+    await checkHeartbeatStaleness();
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+  });
   it("does NOT alert for stale auto-refresh-views when auto view-sync is OFF", async () => {
     mockReadAllHeartbeats.mockResolvedValue({
       services: { "auto-refresh-views": hb("auto-refresh-views", true) },
@@ -168,6 +221,7 @@ describe("checkHeartbeatStaleness — auto-resolve on recovery", () => {
       where: {
         source: ALERT_SOURCES.INTERNAL_ALERTS,
         code: ALERT_CODES.WORKER_STALLED,
+        entityType: "ServiceHeartbeat",
         resolvedAt: null,
       },
       select: { entityId: true },
