@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+const f = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }) }));
+vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "synthetic-user" } }, status: "authenticated" }) }));
+vi.mock("@/lib/toast-context", () => ({ useToast: () => f.toast }));
+vi.mock("next/dynamic", () => ({ default: () => () => null }));
+vi.mock("@/components/campaigns/InspirationSection", () => ({ InspirationSection: () => null }));
+import { PlannerSlideout, parsePlannerInstagramDraft } from "../PlannerSlideout";
+const account = { id: "mapped", platform: "INSTAGRAM", username: "synthetic", tokenExpiresAt: null, provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: true };
+const props = { open: true, onClose: vi.fn(), campaignId: "campaign", campaignName: "Synthetic", campaignColor: "#123456", campaignAccounts: [account], campaigns: [{ id: "campaign", name: "Synthetic", color: "#123456", fulfilment: "BOOSTED" as const, connectedAccounts: [account] }], prefillDate: "2026-10-01", onPostCreated: vi.fn() };
+beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); vi.stubGlobal("EventSource", class { close() {} }); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }))); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+it("starts unconfirmed, persists explicit IG-only choice and restores native trial preferences", async () => {
+  const view = render(<PlannerSlideout {...props} />);
+  const mode = await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" });
+  expect(mode).not.toBeChecked();
+  fireEvent.click(screen.getByRole("switch", { name: "Post as a Trial Reel" }));
+  fireEvent.click(mode);
+  expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).not.toBeChecked();
+  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
+  await waitFor(() => expect(Object.values(localStorage).some(value => value.includes("facebookCrosspost"))).toBe(true), { timeout: 2000 });
+  view.unmount(); render(<PlannerSlideout {...props} />);
+  expect(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).toBeChecked();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  expect(screen.getByRole("switch", { name: "Post as a Trial Reel" })).toBeChecked();
+});
+it("clears consent when changing the video source", async () => {
+  render(<PlannerSlideout {...props} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" }));
+  fireEvent.click(screen.getByRole("button", { name: "Drive" }));
+  expect(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).not.toBeChecked();
+});
+it("clears consent across a rail round trip", async () => {
+  render(<PlannerSlideout {...props} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  fireEvent.click(screen.getByTestId("post-rail-toggle-NORMAL"));
+  fireEvent.click(screen.getByTestId("post-rail-toggle-BOOSTED"));
+  expect(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).not.toBeChecked();
+});
+it("discards restored Swello intent", async () => {
+  const view = render(<PlannerSlideout {...props} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  await waitFor(() => expect(Object.values(localStorage).some(value => value.includes("facebookCrosspost"))).toBe(true));
+  view.unmount();
+  const key = Object.keys(localStorage).find(key => key.startsWith("ripple:planner-draft:"))!;
+  const draft = JSON.parse(localStorage.getItem(key)!);
+  localStorage.setItem(key, JSON.stringify({ ...draft, updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() }));
+  render(<PlannerSlideout {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+  expect(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).not.toBeChecked();
+});
+it("restores only valid explicit choices without inferring consent from native settings", () => {
+  const native = { trialReel: true, trialReelType: "manual" };
+  expect(parsePlannerInstagramDraft(JSON.stringify({ native, only: { version: 1, native, facebookCrosspost: false }, both: { version: 1, native, facebookCrosspost: true }, malformed: { version: 1, native, facebookCrosspost: "false" } }))).toEqual({ native: { native, only: native, both: native }, swello: { only: false, both: true } });
+});
+it.each([true, false])("creates a post with explicit Swello Instagram settings (%s)", async facebookCrosspost => {
+  const request = vi.fn(async (url: string, options?: RequestInit) => ({ ok: url === "/api/videos/from-drive", json: async () => url === "/api/videos/from-drive" ? { videoId: "synthetic-video" } : options?.method === "POST" ? { error: "Synthetic refusal" } : {} }));
+  vi.stubGlobal("fetch", request);
+  render(<PlannerSlideout {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Drive" }));
+  fireEvent.change(screen.getByPlaceholderText("https://drive.google.com/file/d/..."), { target: { value: "https://drive.google.com/file/d/synthetic" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  if (facebookCrosspost) fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" }));
+  fireEvent.click(screen.getByRole("button", { name: "Schedule Post" }));
+  await waitFor(() => expect(request.mock.calls.some(([url, options]) => url === "/api/posts" && options?.method === "POST")).toBe(true));
+  const body = request.mock.calls.find(([url, options]) => url === "/api/posts" && options?.method === "POST")?.[1]?.body;
+  expect(JSON.parse(String(body)).instagramSettings).toEqual({ mapped: { mode: "SWELLO", facebookCrosspost } });
+});
+it.each([true, false])("sends held explicit Swello intent (%s) and retains it after a refused PATCH", async facebookCrosspost => {
+  const post = { id: "post", status: "PENDING_APPROVAL", creatorRequireApproval: true, approvalReady: true, publishTransport: null, premiumRail: true, description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Synthetic", color: "#123456" }, targets: [{ id: "target", status: "PENDING_APPROVAL", igFacebookCrosspost: facebookCrosspost, connectedAccount: account, metrics: null }], totalViews: 0, logs: [] };
+  const request = vi.fn(async (url: string, options?: RequestInit) => ({ ok: url === "/api/posts/post" && options?.method !== "PATCH", json: async () => options?.method === "PATCH" ? { error: "Synthetic refusal" } : url === "/api/posts/post" ? post : {} }));
+  vi.stubGlobal("fetch", request);
+  render(<PlannerSlideout {...props} existingPostId="post" />);
+  fireEvent.click(await screen.findByTestId("instagram-settings-edit"));
+  expect(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+  await waitFor(() => expect(f.toast.error).toHaveBeenCalledWith("Synthetic refusal"));
+  expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).toHaveAttribute("aria-checked", String(facebookCrosspost));
+  expect(request.mock.calls.find(([, options]) => options?.method === "PATCH")?.[1]?.body).toBe(JSON.stringify({ instagramSettings: { mapped: { mode: "SWELLO", facebookCrosspost } } }));
+});
+it.each(["capability", "facebook", "rail"])("blocks held intent on %s loss without native fallback", async loss => {
+  const post = { id: "post", status: "PENDING_APPROVAL", creatorRequireApproval: true, approvalReady: true, publishTransport: null, premiumRail: loss !== "rail", description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Synthetic", color: "#123456" }, targets: [{ id: "target", status: "PENDING_APPROVAL", igFacebookCrosspost: true, connectedAccount: account, metrics: null }], totalViews: 0, logs: [] };
+  const request = vi.fn(async (url: string, _options?: RequestInit) => ({ ok: url === "/api/posts/post", json: async () => url === "/api/posts/post" ? post : {} }));
+  vi.stubGlobal("fetch", request);
+  render(<PlannerSlideout {...props} campaigns={[{ ...props.campaigns[0], connectedAccounts: [{ ...account, swelloInstagramAvailable: loss !== "capability", swelloFacebookCrosspostAvailable: loss !== "facebook" }] }]} existingPostId="post" />);
+  fireEvent.click(await screen.findByTestId("instagram-settings-edit"));
+  expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).toBeDisabled();
+  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+  expect(f.toast.error).toHaveBeenCalled();
+  expect(request.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
+});
