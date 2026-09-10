@@ -132,6 +132,7 @@ import {
 } from "@/lib/api/failure-reason";
 import { formatHandle } from "@/lib/platform-display";
 import { TimeField } from "@/components/ui/TimeField";
+import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -143,6 +144,7 @@ interface CampaignAccount {
   /** Posting provider for this account. "YOUTUBE_DIRECT" is the only one
    *  that honors the YouTube category field; PFM accounts ignore it. */
   provider?: string | null;
+  swelloTikTokDefaultsAvailable?: boolean;
 }
 
 interface Campaign {
@@ -171,6 +173,7 @@ interface Campaign {
 
 
 interface DriveWatchConfig {
+  swelloUseAccountDefaults?: boolean | null;
   id: string;
   campaignId: string;
   folderId: string;
@@ -578,6 +581,8 @@ export function DriveAutoPostSettings({
   // TikTok post from this folder. `disclosureEnabled` is a UI-only mirror of
   // "is either brand flag set" (the DB stores only the two brand booleans).
   const [driveTiktok, setDriveTiktok] = useState<TikTokSettings>(DEFAULT_TIKTOK_SETTINGS);
+  const [driveSwelloConsent, setDriveSwelloConsent] = useState(false);
+  const [driveSwelloReconfirmationRequired, setDriveSwelloReconfirmationRequired] = useState(false);
   // Folder-level YouTube defaults — one config applied to every auto-scheduled
   // YouTube post from this folder (title is per-video, derived from filename).
   const [driveYoutube, setDriveYoutube] = useState<YouTubeSettings>(DEFAULT_YOUTUBE_SETTINGS);
@@ -699,6 +704,11 @@ export function DriveAutoPostSettings({
         )
       : Array.from(driveSelectedAccounts);
 
+  const selectedTikTokAccounts = driveAccountsOnCampaign.filter(account => account.platform === "TIKTOK" && driveSelectedAccounts.has(account.id));
+  const driveSwelloMode = driveSwelloConsent || driveSwelloReconfirmationRequired || driveWatch?.swelloUseAccountDefaults === true || selectedTikTokAccounts.some(account => account.swelloTikTokDefaultsAvailable === true);
+  const driveSwelloAvailable = driveRail === "BOOSTED" && selectedTikTokAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => driveAccountsOnCampaign.some(account => account.id === id)) && selectedTikTokAccounts.every(account => account.swelloTikTokDefaultsAvailable === true && selectableDriveAccountIds.has(account.id));
+  const driveSwelloUnavailableCopy = "Swello posting defaults require Boosted posting and verified Swello accounts for every selected TikTok account. Mixed native and Swello TikTok accounts cannot share these folder settings.";
+
   // Fallback mirrors the Campaign.dailyVideos column default (1), so an
   // unloaded/absent campaign displays the real default rather than a stale 3.
   const dailyTarget = driveCampaign?.dailyVideos ?? 1;
@@ -745,6 +755,8 @@ export function DriveAutoPostSettings({
             data.postWindowEndHour ?? DRIVE_WINDOW_DEFAULT_END_HOUR,
           );
           setDriveTiktok(tiktokSettingsFromWatch(data));
+          setDriveSwelloConsent(data.swelloUseAccountDefaults === true);
+          setDriveSwelloReconfirmationRequired(false);
           setDriveYoutube(youtubeSettingsFromWatch(data));
           setDriveInstagram(instagramSettingsFromWatch(data));
           setCaptionMode(normalizeDriveCaptionMode(data.captionMode));
@@ -798,6 +810,8 @@ export function DriveAutoPostSettings({
           setScheduleMode("interval");
           setScheduleInterval(3);
           setDriveTiktok(DEFAULT_TIKTOK_SETTINGS);
+          setDriveSwelloConsent(false);
+          setDriveSwelloReconfirmationRequired(false);
           setDriveYoutube(DEFAULT_YOUTUBE_SETTINGS);
           setDriveInstagram(DEFAULT_INSTAGRAM_SETTINGS);
           const validIds = driveCampaignAccounts.map((a) => a.id);
@@ -874,7 +888,15 @@ export function DriveAutoPostSettings({
             .then((data: DriveWatchConfig | null) => {
               setDriveWatch(data);
               if (data) {
+                // Restore saved consent only together with the selection and
+                // rail it authorized; local added accounts are not consented.
+                if (data.swelloUseAccountDefaults === true) {
+                  setDriveSelectedAccounts(new Set(data.postToAccountIds));
+                  setDrivePremiumRail(data.premiumRail);
+                }
                 setDriveTiktok(tiktokSettingsFromWatch(data));
+                setDriveSwelloConsent(data.swelloUseAccountDefaults === true);
+                setDriveSwelloReconfirmationRequired(false);
                 setDriveYoutube(youtubeSettingsFromWatch(data));
                 setDriveInstagram(instagramSettingsFromWatch(data));
               }
@@ -926,7 +948,13 @@ export function DriveAutoPostSettings({
             .then((data: DriveWatchConfig | null) => {
               if (data) {
                 setDriveWatch(data);
+                if (data.swelloUseAccountDefaults === true) {
+                  setDriveSelectedAccounts(new Set(data.postToAccountIds));
+                  setDrivePremiumRail(data.premiumRail);
+                }
                 setDriveTiktok(tiktokSettingsFromWatch(data));
+                setDriveSwelloConsent(data.swelloUseAccountDefaults === true);
+                setDriveSwelloReconfirmationRequired(false);
                 setDriveYoutube(youtubeSettingsFromWatch(data));
                 setDriveInstagram(instagramSettingsFromWatch(data));
               }
@@ -1028,6 +1056,7 @@ export function DriveAutoPostSettings({
       next.add(id);
     }
     setDriveSelectedAccounts(next);
+    if (driveSwelloMode) { setDriveSwelloConsent(false); setDriveSwelloReconfirmationRequired(true); }
   };
 
   /**
@@ -1043,13 +1072,14 @@ export function DriveAutoPostSettings({
    */
   const handleDriveRailChange = (next: PostRail) => {
     setDrivePremiumRail(next === "BOOSTED");
-    setDriveSelectedAccounts(
-      new Set(
-        driveAccountsOnCampaign
-          .filter((a) => accountMatchesRail(a, next))
-          .map((a) => a.id),
-      ),
-    );
+    const nextAccounts = new Set(driveAccountsOnCampaign.filter(a => accountMatchesRail(a, next)).map(a => a.id));
+    if (driveSwelloMode && (nextAccounts.size !== driveSelectedAccounts.size || Array.from(nextAccounts).some(id => !driveSelectedAccounts.has(id)))) {
+      // Consent belongs to the selected accounts, not every future rail target.
+      // Retain the intent so a rail change cannot silently become native settings.
+      setDriveSwelloConsent(false);
+      setDriveSwelloReconfirmationRequired(true);
+    }
+    setDriveSelectedAccounts(nextAccounts);
     if (driveChoicesArePending) {
       writeDrivePendingChoice(driveCampaignId, {
         premiumRail: next === "BOOSTED",
@@ -1091,7 +1121,9 @@ export function DriveAutoPostSettings({
     const hasTikTok = driveCampaignAccounts.some(
       (a) => a.platform === "TIKTOK" && driveSelectedAccounts.has(a.id),
     );
-    if (hasTikTok && !isTikTokSettingsValid(driveTiktok)) {
+    if (driveSwelloMode && !driveSwelloAvailable) { toast.error(driveSwelloUnavailableCopy); return; }
+    if (driveSwelloMode && !driveSwelloConsent) { toast.error("Confirm the TikTok accounts’ posting defaults before saving."); return; }
+    if (hasTikTok && !driveSwelloMode && !isTikTokSettingsValid(driveTiktok)) {
       toast.error(
         "Finish the TikTok settings below: pick who can view, and if disclosure is on choose at least one content type.",
       );
@@ -1173,7 +1205,9 @@ export function DriveAutoPostSettings({
       // in the mix. `disclosureEnabled` is UI-only, so we send only the two
       // brand booleans (cleared when disclosure is off, since toggling it off
       // already resets them in the TikTokPostSettings component).
-      if (hasTikTok) {
+      if (driveSwelloMode) {
+        body.tiktokSettings = { mode: "SWELLO_ACCOUNT_DEFAULTS" };
+      } else if (hasTikTok) {
         body.tiktokPrivacyLevel = driveTiktok.privacyLevel || null;
         body.tiktokAllowComment = driveTiktok.allowComment;
         body.tiktokAllowDuet = driveTiktok.allowDuet;
@@ -2189,8 +2223,8 @@ export function DriveAutoPostSettings({
                           a.platform === "TIKTOK" &&
                           driveSelectedAccounts.has(a.id),
                       );
-                      if (ttAccounts.length === 0) return null;
-                      const rep = ttAccounts[0];
+                      if (ttAccounts.length === 0 && !driveSwelloMode) return null;
+                      const rep = ttAccounts[0] ?? selectedTikTokAccounts[0];
                       return (
                         <div className="space-y-2">
                           <div className="flex items-center gap-2">
@@ -2206,13 +2240,16 @@ export function DriveAutoPostSettings({
                               ? ` (shared across all ${ttAccounts.length} selected TikTok accounts).`
                               : "."}
                           </p>
-                          <TikTokPostSettings
+                          {driveSwelloMode ? <>
+                            <SwelloTikTokSettings accountId={rep?.id ?? "saved-folder"} username={rep?.username ?? "Saved TikTok accounts"} checked={driveSwelloConsent} onChange={setDriveSwelloConsent} disabled={driveSaving || !driveSwelloAvailable} />
+                            {!driveSwelloAvailable && <p role="alert" className="text-xs text-themed-muted">{driveSwelloUnavailableCopy}</p>}
+                          </> : <TikTokPostSettings
                             key={rep.id}
                             accountId={rep.id}
                             username={rep.username}
                             settings={driveTiktok}
                             onChange={setDriveTiktok}
-                          />
+                          />}
                         </div>
                       );
                     })()}
