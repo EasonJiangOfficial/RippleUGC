@@ -106,6 +106,11 @@ import {
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import type { PlannerView } from "@/lib/planner/view-control";
+import {
+  AUTOPOSTER_TAB_STORAGE_KEY,
+  tabToRestore,
+  type AutoPosterTab,
+} from "@/lib/posts/autoposter-tab-memory";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useSpotlightTarget } from "@/lib/spotlight";
 import { useToast } from "@/lib/toast-context";
@@ -176,8 +181,11 @@ interface Campaign {
  * THREE tabs since 2026-08-02 (owner: "add campaigns tab back"). Calendar is
  * still not one of them — it is a VIEW inside Planner (D9), and that has not
  * changed. Accounts is still a modal (D5/D6).
+ *
+ * ⛔ THE TYPE MOVED to lib/posts/autoposter-tab-memory.ts, which also owns the
+ * remembered-tab decision. One definition, so the restore logic and the page
+ * cannot disagree about what a tab is.
  */
-type AutoPosterTab = "new" | "planner" | "campaigns";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -200,6 +208,55 @@ function AutoPosterPageInner() {
     },
     [pathname, router, searchParams],
   );
+
+  // ─── Remembered tab ───────────────────────────────────────────────────────
+  // Owner, 2026-09-10: *"it should remember the tab the user was on before …
+  // sometimes I leave it on planner, exit and now it's back on new video tab"*.
+  //
+  // ⚠️ THESE TWO EFFECTS ARE ORDER-DEPENDENT, and that ordering is the whole
+  // trick. Both run in the SAME mount commit, in declaration order. If the
+  // writer below ran first it would persist the fallback `"new"` before the
+  // restorer had a chance to redirect, erasing the very value it is meant to
+  // restore — the creator would get Planner back exactly once and never again.
+  // Do not reorder them, and do not merge them into one effect.
+  const restoreTargetRef = useRef<AutoPosterTab | null>(null);
+  const restoreDecidedRef = useRef(false);
+
+  useEffect(() => {
+    // Once per mount. A re-render must never re-redirect a creator who has
+    // since clicked a different tab.
+    if (restoreDecidedRef.current) return;
+    restoreDecidedRef.current = true;
+    let stored: string | null = null;
+    try {
+      stored = window.localStorage.getItem(AUTOPOSTER_TAB_STORAGE_KEY);
+    } catch {
+      // Blocked storage / private window — the URL default stands.
+      return;
+    }
+    const next = tabToRestore(tabParam, stored);
+    if (!next) return;
+    restoreTargetRef.current = next;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("tab", next);
+    // `replace`, not `push`: restoring a remembered tab is not a navigation the
+    // Back button should have to step through. Other params (`?post=`,
+    // `?accounts=1`) are preserved so a deep link still does its job.
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  }, [tabParam, searchParams, pathname, router]);
+
+  useEffect(() => {
+    if (restoreTargetRef.current !== null) {
+      // A restore redirect is in flight; `activeTab` is still the fallback.
+      if (restoreTargetRef.current !== activeTab) return;
+      restoreTargetRef.current = null;
+    }
+    try {
+      window.localStorage.setItem(AUTOPOSTER_TAB_STORAGE_KEY, activeTab);
+    } catch {
+      // Persisting a tab is a convenience, never a reason to break the page.
+    }
+  }, [activeTab]);
 
   const [plannerView, setPlannerView] = useState<PlannerView>("list");
 
