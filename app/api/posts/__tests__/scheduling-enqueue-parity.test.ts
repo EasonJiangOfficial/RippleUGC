@@ -59,6 +59,9 @@ const createImpl = vi.hoisted(
 );
 
 const db = vi.hoisted(() => ({
+  $queryRaw: vi.fn(async () => []),
+  // These native fixtures have no persisted Swello account-default consent.
+  postTarget: { findFirst: vi.fn(async () => null) },
   user: { findUnique: vi.fn() },
   video: { findFirst: vi.fn() },
   // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
@@ -256,7 +259,7 @@ describe("POST /api/posts — publish-enqueue sequence (non-managed)", () => {
 
     expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
     expect(db.scheduledPost.updateMany.mock.calls[0][0]).toEqual({
-      where: { id: "post-1", publishTransport: null },
+      where: { id: "post-1", publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } },
       data: { publishJobId: expectedJobId },
     });
 

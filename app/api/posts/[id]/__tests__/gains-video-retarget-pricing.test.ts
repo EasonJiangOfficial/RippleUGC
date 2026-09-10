@@ -135,6 +135,7 @@ type Row = Record<string, unknown> & {
 };
 
 interface TargetRow {
+  swelloUseAccountDefaults?: boolean | null;
   id: string;
   status: string;
   connectedAccountId: string;
@@ -228,9 +229,12 @@ const scheduledPost = {
 };
 
 const postTarget = {
-  findMany: vi.fn(async (a?: { where?: { status?: { in?: string[] } } }) => {
+  findMany: vi.fn(async (a?: { where?: { status?: { in?: string[] }; swelloUseAccountDefaults?: boolean } }) => {
     const wanted = a?.where?.status?.in;
-    return targets.filter((t) => !wanted || wanted.includes(t.status)).map((t) => ({ ...t }));
+    return targets
+      .filter((t) => !wanted || wanted.includes(t.status))
+      .filter((t) => a?.where?.swelloUseAccountDefaults === undefined || t.swelloUseAccountDefaults === a.where.swelloUseAccountDefaults)
+      .map((t) => ({ ...t }));
   }),
   updateMany: vi.fn(async (a: { data: { status?: string } }) => {
     if (a?.data?.status) for (const t of targets) t.status = a.data.status;
@@ -397,10 +401,11 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
     expect(await creditBalance()).toBe(MAX_CREDITS - PER_PLATFORM * 4);
   });
 
-  it("NON-VACUITY — a gains-video PATCH that does NOT retarget still bills the row's own count", async () => {
+  it.each([undefined, null, false])("NON-VACUITY — consent %s on a gains-video PATCH without retarget still bills the row's own count", async (consent) => {
     // The `targetCount`-less branch: no request set to price from, so the count
     // must come from the row, read inside the charge's own transaction.
     seedTargets(3);
+    for (const target of targets) target.swelloUseAccountDefaults = consent;
 
     const res = await PATCH(makeReq({ videoId: "vid-1" }), { params });
 
@@ -408,6 +413,15 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
     expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
     expect(entriesFor("DEBIT")).toHaveLength(1);
     expect(netCharged()).toBe(PER_PLATFORM * 3);
+  });
+
+  it("the persisted-consent lookup includes only true, never null or false native targets", async () => {
+    seedTargets(3);
+    targets[0].swelloUseAccountDefaults = null;
+    targets[1].swelloUseAccountDefaults = false;
+    targets[2].swelloUseAccountDefaults = true;
+    expect(await postTarget.findMany({ where: { swelloUseAccountDefaults: true } }))
+      .toEqual([targets[2]]);
   });
 
   it("REGRESSION GUARD — draft-finalize (zero existing targets) still prices the request's owned set", async () => {

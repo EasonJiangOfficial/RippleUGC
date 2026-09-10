@@ -52,6 +52,13 @@ vi.mock("@/lib/messaging", () => ({
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
   const prismaStub: Record<string, unknown> = {
+      $queryRaw: vi.fn(async () => []),
+      postTarget: {
+        findFirst: vi.fn(async ({ where }: any) =>
+          store.posts.find((post) => post.id === where.scheduledPostId)?.targets
+            ?.find((target: any) => target.swelloUseAccountDefaults === where.swelloUseAccountDefaults) ?? null,
+        ),
+      },
       // POST /api/posts:160 selects the creator's effective-plan fields via
       // prisma.user.findUnique. A real creator row is returned (non-ULTRA, no
       // active trial) so the managed-grid + warmup gates resolve to plain.
@@ -105,7 +112,9 @@ vi.mock("@/lib/prisma", () => {
         ),
         updateMany: vi.fn(async ({ where, data }: any) => {
           const matches = store.posts.filter((post) =>
-            Object.entries(where).every(([key, value]) => post[key] === value),
+            Object.entries(where).every(([key, value]) => key === "targets"
+              ? !post.targets.some((target: any) => target.swelloUseAccountDefaults === true)
+              : post[key] === value),
           );
           for (const post of matches) Object.assign(post, data);
           return { count: matches.length };

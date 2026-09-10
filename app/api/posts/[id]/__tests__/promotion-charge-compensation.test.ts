@@ -167,6 +167,7 @@ type Row = Record<string, unknown> & {
 };
 
 interface TargetRow {
+  swelloUseAccountDefaults?: boolean | null;
   id: string;
   status: string;
   connectedAccountId: string;
@@ -260,10 +261,11 @@ const scheduledPost = {
 const postTarget = {
   // Honours `where.status.in` — the retarget/re-hold transactions refuse on a
   // LIVE target, so a findMany that ignored the filter would 409 every test.
-  findMany: vi.fn(async (a?: { where?: { status?: { in?: string[] } } }) => {
+  findMany: vi.fn(async (a?: { where?: { status?: { in?: string[] }; swelloUseAccountDefaults?: boolean } }) => {
     const wanted = a?.where?.status?.in;
     return targets
       .filter((t) => !wanted || wanted.includes(t.status))
+      .filter((t) => a?.where?.swelloUseAccountDefaults === undefined || t.swelloUseAccountDefaults === a.where.swelloUseAccountDefaults)
       .map((t) => ({ ...t }));
   }),
   updateMany: vi.fn(async (a: { data: { status?: string } }) => {

@@ -79,7 +79,17 @@ const scheduledPost = { findUnique: vi.fn(async () => ({ publishTransport: null 
  * to when an intent carries no explicit `targetCount`. See the
  * "PER-PLATFORM PRICING" block at the bottom of this file.
  */
-const postTarget = { count: vi.fn(async () => 0) };
+const postTarget = {
+  count: vi.fn(async () => 0),
+  // These legacy publishing intents contain no explicit Swello consent.
+  findFirst: vi.fn(async () => null),
+};
+// The charge tests also pass fp.tx directly. Give that transaction the same
+// native-only target lookup and row-lock surface as the enqueue client.
+Object.assign(fp.client, {
+  $queryRaw: vi.fn(async () => []),
+});
+Object.assign(fp.client.postTarget, { findFirst: postTarget.findFirst });
 holder.current = new Proxy(
   {},
   {
