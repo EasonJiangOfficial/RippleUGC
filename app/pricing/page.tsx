@@ -18,8 +18,8 @@ import {
   tierDeltaFeatures,
   tierInheritLine,
   PRICING,
-  UGC_VIDEO_RATE,
-  vidsForPrice,
+  formatPrice,
+  ANNUAL_DISCOUNT_PERCENT_MAX,
   SOLD_TIERS,
   type SoldTier,
 } from "@/lib/pricing-display";
@@ -332,8 +332,13 @@ function PricingPageInner() {
         {/* Neutral, not the success token: a discount label is a LABEL, not
             state (spec §2). The single "money goes up" signal on this view is
             PlanEarningsBadge. */}
+        {/* ⚠️ IT SAID "29%" AND THE REAL MAXIMUM IS 26%. The three declared
+            annual discounts are 10 / 20 / 26 (ANNUAL_DISCOUNT_PERCENT in
+            lib/pricing-display.ts); 29 was Pro's discount back when Pro cost
+            $129 and nothing moved this literal when the price did. It reads
+            off the exported max now, so it cannot drift again. */}
         <span className="text-[13px] text-[var(--text-faint)]">
-          Save up to 29%
+          Save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%
         </span>
       </div>
 
@@ -352,7 +357,6 @@ function PricingPageInner() {
         {cards.map((c) => {
           const price = PRICING[c.key];
           const monthly = yearly ? price.yearlyMonthly : price.monthly;
-          const videos = vidsForPrice(monthly);
           // The card the visitor actually chose on the landing page wins the
           // frame — otherwise "Choose Lite" lands on a page where Pro is the
           // one wearing the selected border, which is the same lie in a
@@ -388,25 +392,33 @@ function PricingPageInner() {
                 {PLAN_CARD_TAGLINES[c.key]}
               </p>
 
-              <div className="mt-6 flex items-baseline gap-2">
+              {/* ⛳ THE BIG NUMBER IS THE PRICE. Owner, 2026-09-04: *"Honestly
+                  instead of framing it as charging per UGC video, just use the
+                  actual price because if they filled out the form they can see
+                  the potential earnings they have."* Same composition as
+                  app/LandingClient.tsx: `$` + `formatPrice(interval price)` at
+                  the headline size, the "/mo" unit beside it, and the billing
+                  line under it. Sizes stay this page's own tokens (44px /
+                  font-medium, the RIPPLE x LINEAR spec) rather than the
+                  landing's `text-5xl font-extrabold` — one framing, each
+                  surface's own scale.
+
+                  `dir="ltr"` keeps the `$` in front of the figure in RTL
+                  locales, and `formatPrice` keeps a future $107.50 from
+                  rendering as "107.5". */}
+              <div className="mt-6 flex items-baseline gap-2" dir="ltr">
                 <span className="nums text-[44px] font-medium leading-none tracking-[-0.022em] text-[var(--text-primary)]">
-                  {videos}
+                  ${formatPrice(monthly)}
                 </span>
-                <span className="text-[15px] text-[var(--text-body)]">
-                  UGC videos
-                  <span className="text-[13px] text-[var(--text-muted)]">
-                    {" "}
-                    /mo
-                  </span>
-                </span>
+                <span className="text-[15px] text-[var(--text-body)]">/mo</span>
               </div>
-              <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
-                ${monthly}/mo, the price of {videos} UGC videos at $
-                {UGC_VIDEO_RATE} each
-              </p>
-              <p className="mt-1 text-[13px] text-[var(--text-faint)]">
+              {/* `mt-2`, not `mt-1`: this used to hang off a 13px line and now
+                  hangs off the 44px price, so it keeps the same gap the card
+                  had under its headline. `toLocaleString` so "$1,428" does not
+                  read as "$1428" directly beneath a formatted price. */}
+              <p className="mt-2 text-[13px] text-[var(--text-faint)]">
                 {yearly
-                  ? `$${price.yearlyTotal}/year billed annually`
+                  ? `$${price.yearlyTotal.toLocaleString("en-US")}/year billed annually`
                   : "Billed monthly"}
               </p>
 

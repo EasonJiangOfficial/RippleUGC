@@ -347,20 +347,60 @@ describe("the stage is FULL BLEED and the price block is not behind it", () => {
 
 describe("localStorage is the store, and nothing server-side crept back in", () => {
   /**
-   * ⚠️ AN OWNER DECISION, NOT AN OVERSIGHT. The plan for this feature
-   * recommended a `CreatorEarningsProfile` Prisma model so answers would
-   * survive a device change. The owner declined it: *"I want to store it
+   * ⬅️ MOVED TO THE NEW RULING (2026-09-10). It read "has no earnings-profile
+   * model, route or migration" and forbade ANY server-side record, on the
+   * strength of the owner's 2026-09-03 decision: *"I want to store it
    * locally, like the answers... if the user has filled it out, that should be
    * on local storage."*
    *
-   * The accepted cost is that a creator who answers on a laptop and signs up
-   * on a phone is asked again. This test exists so the "fix" for that is a
-   * conversation with the owner rather than a quiet refactor.
+   * ⚠️ WHY IT MOVED, AND IT IS A BUG, NOT A PREFERENCE. That key was UNSCOPED.
+   * `clearAnswers()` had zero production callers and sign-out did not call it.
+   * So on a shared browser, creator B — who had never filled the form out —
+   * silently skipped it and was shown CREATOR A'S EARNINGS PROJECTION under a
+   * line reading "Based on the numbers you gave us". A fact about a BROWSER was
+   * being used as a fact about a PERSON. `User.earningsAnsweredAt` is that fact
+   * about a person, and it is one nullable timestamp.
+   *
+   * ⛳ THE HALF THAT STAYS TRUE IS THE HALF THAT WAS ACTUALLY RULED ON, and it
+   * is asserted HARDER than before: the ANSWERS are still not stored
+   * server-side. No profile model, no route, and — new here — none of the four
+   * answer fields may appear in the schema. What crossed the wire is a
+   * timestamp saying THAT they finished, never WHAT they said.
    */
-  it("has no earnings-profile model, route or migration", () => {
+  it("stores THAT they answered, and still none of WHAT they answered", () => {
     const schema = read("prisma/schema.prisma");
+
+    // The fact about the person. One nullable column, nothing more.
+    expect(schema).toContain("earningsAnsweredAt DateTime?");
+
+    // ⛔ THE ANSWER SET IS STILL CLIENT-ONLY — the surviving half of the ruling.
+    // The declined model, its route, and every field of the payload itself.
     expect(schema).not.toContain("CreatorEarningsProfile");
     expect(page).not.toContain("/api/creator/earnings-profile");
+    for (const answerField of [
+      "videosPerDay",
+      "basePayPerVideo",
+      "minutesPerLeg",
+    ]) {
+      expect(schema, answerField).not.toContain(answerField);
+    }
+  });
+
+  it("the stamp is written on COMPLETE and never on skip", () => {
+    // The X on the flow is an exit (`onExit`), and a creator who exited has
+    // answered nothing. A stamp on that path would record a completion that
+    // never happened — and then, forever after, tell that person they have
+    // "answered these before".
+    const decide = stripComments(read("app/pricing/decide/page.tsx"));
+    const stamp = 'fetch("/api/user/plan", { method: "POST" })';
+    expect(decide).toContain(stamp);
+    // Exactly one call site, and it is inside the completion handler.
+    expect(decide.split(stamp)).toHaveLength(2);
+    const handler = decide.indexOf("const handleComplete");
+    const exit = decide.indexOf("onExit={() => setGate(");
+    expect(handler).toBeGreaterThan(-1);
+    expect(decide.indexOf(stamp)).toBeGreaterThan(handler);
+    expect(decide.indexOf(stamp)).toBeLessThan(exit);
   });
 
   it("reads the ONE key, after mount, and never during render", () => {
