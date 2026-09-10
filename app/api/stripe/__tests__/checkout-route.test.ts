@@ -149,12 +149,17 @@ describe("POST /api/stripe/checkout", () => {
         cancel_at: null,
         metadata: { userId: "u1" },
       },
-      // Idempotency key is derived from the subscription/item/target-price
-      // "upgrade intent" plus a coarse time bucket (see route comment) —
-      // assert its shape rather than the exact bucket value (time-dependent).
+      // ═══ MOVED 2026-09-10 — the key gained a PARAMS FINGERPRINT ══════════
+      // This regex used to end at the time bucket (`:\d+$`), which is exactly
+      // what made the key wrong: it named the subscription, item and target
+      // price but NOT `discounts` or `metadata`, and both of those flip
+      // mid-minute for the Creator Catalyst / trial cohort. Same key + changed
+      // params is a Stripe `idempotency_error`, i.e. a recoverable retry turned
+      // into a hard failure. The trailing sha256 prefix is that fix, and the
+      // bucket still collapses a genuine double-submit.
       {
         idempotencyKey: expect.stringMatching(
-          /^stripe-checkout-upgrade:sub_1:si_1:price_max_month:\d+$/,
+          /^stripe-checkout-upgrade:sub_1:si_1:price_max_month:\d+:[0-9a-f]{32}$/,
         ),
       },
     );
@@ -673,8 +678,10 @@ describe("POST /api/stripe/checkout", () => {
         items: [{ id: "si_1", price: "price_pro_year" }],
       }),
       expect.objectContaining({
+        // MOVED 2026-09-10 — see the params-fingerprint note on the first
+        // idempotency assertion in this file.
         idempotencyKey: expect.stringMatching(
-          /^stripe-checkout-upgrade:sub_1:si_1:price_pro_year:\d+$/,
+          /^stripe-checkout-upgrade:sub_1:si_1:price_pro_year:\d+:[0-9a-f]{32}$/,
         ),
       }),
     );

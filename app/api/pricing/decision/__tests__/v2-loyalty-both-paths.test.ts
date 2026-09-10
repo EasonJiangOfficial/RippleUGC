@@ -359,12 +359,25 @@ describe("Stripe recovery metadata for explicit creator trial choices", () => {
     expect(mockSubUpdate.mock.calls[0][1].metadata.creatorTrialChoice).toBe(expected ? "1" : undefined);
   });
 
-  it("leaves recovery metadata on Stripe when local plan persistence fails", async () => {
+  // ═══ MOVED 2026-09-10 — 502 → 202 ═══════════════════════════════════════
+  // This case previously asserted `status === 502`, i.e. the user was told
+  // "Could not change your plan. Please try again." while Stripe had ALREADY
+  // swapped the item. The invariant this test really exists to protect — the
+  // recovery metadata survives on Stripe so the webhook can finish the write —
+  // is unchanged and still asserted; only the ruling on what the BUYER is told
+  // moved. Committing to a 502 there was the defect, not the pin.
+  it("leaves recovery metadata on Stripe when local plan persistence fails, and does not tell the buyer the change failed", async () => {
     mockUserFindUnique.mockResolvedValue({ ...NATIVE_V2, stripeSubscriptionId: LIVE_SUB.id, creatorTrialOfferAt: new Date("2020-01-01T00:00:00Z") });
     mockCompleteTrial.mockRejectedValueOnce(new Error("local plan write unavailable"));
     const result = await POST(makeReq({ interval: "monthly" }));
-    expect(result.status).toBe(502);
+    expect(result.status).toBe(202);
     expect(mockSubUpdate).toHaveBeenCalledTimes(1);
     expect(mockSubUpdate.mock.calls[0][1].metadata.creatorTrialChoice).toBe("1");
+    const body = await result.json();
+    expect(body.pending).toBe(true);
+    expect(body.stage).toBe("persist");
+    // The message the paywall renders must not contradict the subscription.
+    expect(body.error).not.toContain("Could not change your plan");
+    expect(body.error).toContain("has changed");
   });
 });

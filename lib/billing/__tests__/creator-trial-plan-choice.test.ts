@@ -20,6 +20,18 @@ describe("atomic paid-plan completion", () => {
     expect(sql).toContain('"creatorTrialCompletedAt" IS NULL');
     expect(sql).not.toMatch(/stripeSubscriptionId|trialEndsAt|creatorTrialAcceptedAt/);
   });
+  it("never leaves Prisma's default transaction budget on this money path", async () => {
+    // This transaction runs AFTER Stripe has swapped the subscription item, so
+    // a P2028 from the library defaults (maxWait 2000ms / timeout 5000ms) is
+    // the divergence class, not a free retry. Same explicit budget the rest of
+    // the repo's money writes take — CREDIT_TX_OPTIONS, not a fourth inlined
+    // copy of the same two numbers.
+    await persistCreatorTrialPlanChoice("creator", { plan: "MAX" });
+    expect(mocks.transaction.mock.calls[0][1]).toEqual({
+      maxWait: 5_000,
+      timeout: 10_000,
+    });
+  });
   it("never completes a trial if persisting the purchased plan fails", async () => {
     mocks.update.mockRejectedValueOnce(new Error("write failed"));
     await expect(persistCreatorTrialPlanChoice("creator", { plan: "MAX" })).rejects.toThrow("write failed");

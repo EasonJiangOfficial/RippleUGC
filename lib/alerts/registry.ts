@@ -648,6 +648,32 @@ export const ALERT_CODES = {
   // Stripe checkout
   STRIPE_CHECKOUT_FAILED: "STRIPE_CHECKOUT_FAILED",
   STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED: "STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED",
+  // ═══ THE IN-PLACE PLAN CHANGE (lib/stripe/live-plan-change.ts) ═══════════
+  // Until 2026-09-10 the ONLY production artifact of a failed live plan change
+  // was a `console.error` in each of the four calling routes — `grep -c
+  // recordAlert app/api/pricing/decision/` was ZERO — so "Could not change
+  // your plan. Please try again." was un-triageable after the fact. ONE code
+  // for all three failure stages, entity-scoped per user; `context.stage`
+  // ("retrieve" | "update" | "persist") says which of the three Stripe/DB
+  // calls threw, because they mean COMPLETELY different things to an operator:
+  //   retrieve → nothing happened, the user is on their old plan.
+  //   update   → Stripe refused, the user is on their old plan.
+  //   persist  → ⚠️ STRIPE ALREADY SWAPPED THE ITEM. The money moved and only
+  //              the local row is behind; the `customer.subscription.updated`
+  //              webhook finishes it from the `creatorTrialChoice` metadata.
+  //              Recorded CRITICAL for that reason — it is a divergence, not
+  //              a refusal.
+  STRIPE_LIVE_PLAN_CHANGE_FAILED: "STRIPE_LIVE_PLAN_CHANGE_FAILED",
+  // The `discounts` key on a subscription update REPLACES every existing
+  // discount. The only people eligible for the Catalyst 10% loyalty coupon are
+  // Catalyst brand members — i.e. EXACTLY the cohort whose $0.00 renewals are
+  // a 100%-off comp coupon that scripts/creator-catalyst-winddown.mts refuses
+  // to touch ("A 100% off coupon is the ONLY reason these renewals cost
+  // $0.00 … a coupon removal is not [harmless]"). Buying a V2 plan is meant to
+  // end the comp, so the replacement stands — but it is a money event and must
+  // leave an artifact naming what was displaced. WARN, entity-scoped per user.
+  STRIPE_LIVE_PLAN_CHANGE_DISCOUNT_REPLACED:
+    "STRIPE_LIVE_PLAN_CHANGE_DISCOUNT_REPLACED",
   // Hyper Credits — money paths that must never fail silently.
   // The at-activation grant threw. The plan activation itself already
   // committed, so the creator is subscribed with no credits until the nightly
