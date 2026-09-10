@@ -328,14 +328,61 @@ export class SwelloClient {
   }
 
   /** The PATCH success body is deliberately unknown until its contract lands.
-   * A 2xx body is returned for reconciliation, not interpreted as full success. */
-  patch(contentId: number, value: SwelloPatchInput): Promise<unknown> {
+   * A 2xx body is returned for reconciliation, not interpreted as full success.
+   *
+   * `idempotencyKey` is OPTIONAL here and mandatory for the mutation protocol
+   * (`applySwelloPostMutation`): the supplied exports promise no replay window,
+   * so the key is sent as best-effort de-duplication only. Retry safety comes
+   * from the caller never inferring success and confirming by readback before
+   * moving local state — not from this header being honoured. */
+  patch(
+    contentId: number,
+    value: SwelloPatchInput,
+    idempotencyKey?: string,
+  ): Promise<unknown> {
     input(z.number().int().positive(), contentId);
+    const checked = input(patchInput, value);
+    if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" || !idempotencyKey.trim() || /[\r\n]/.test(idempotencyKey)))
+      throw new SwelloError("INVALID_INPUT", "REFUSED");
     return this.request(
       "PATCH",
       `/v1/schedule/${encodeURIComponent(String(contentId))}`,
-      input(patchInput, value),
+      checked,
+      idempotencyKey,
     );
+  }
+
+  /** Supported readback of ONE known remote post id through the documented
+   * posts feed. This is the only evidence this integration accepts that a
+   * mutation or cancellation landed; a 2xx from PATCH/DELETE is not.
+   *
+   * Returns null when the feed does not contain the id within `maxPages` —
+   * absence is reported as absence, never as a cancellation or a failure. A
+   * row whose identity contradicts the caller's known binding is a READ
+   * failure, not a silently different post. */
+  async findPostById(
+    remotePostId: string,
+    expected: { remoteAccountId?: number; platform?: SwelloPost["platform"] } = {},
+    query: SwelloPostsQuery = {},
+  ): Promise<SwelloPost | null> {
+    if (typeof remotePostId !== "string" || !remotePostId.trim())
+      throw new SwelloError("INVALID_INPUT", "REFUSED");
+    for await (const page of this.postPages({ status: "all", ...query })) {
+      const matches = page.data.posts.filter((post) => post.id === remotePostId);
+      if (matches.length > 1)
+        throw new SwelloError("INVALID_RESPONSE", "READ_FAILED", null, null, page);
+      const [match] = matches;
+      if (!match) continue;
+      if (
+        (expected.remoteAccountId !== undefined &&
+          match.account_id !== undefined &&
+          match.account_id !== expected.remoteAccountId) ||
+        (expected.platform !== undefined && match.platform !== expected.platform)
+      )
+        throw new SwelloError("INVALID_RESPONSE", "READ_FAILED", null, null, match);
+      return match;
+    }
+    return null;
   }
 
   async cancel(contentId: number): Promise<SwelloCancellation> {

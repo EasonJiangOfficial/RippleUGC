@@ -1210,3 +1210,61 @@ describe.skipIf(!REAL_TRANSPORT_DB)("post mutation ownership — disposable Post
     }
   });
 });
+
+
+/**
+ * ⛳ THE SWELLO-OWNED MUTATION DOOR AFTER OWNER RULING 3 (2026-09-10).
+ *
+ * The ruling replaced "Swello-owned posts are immutable" with a PATCH /
+ * replacement protocol. The door above still REFUSES today — the rollout flag
+ * is off, so `applySwelloPostMutation` answers DISABLED before it touches the
+ * database or the network — but the refusal now NAMES which protocol the change
+ * would need, so a mistyped caption gets a recovery instead of a dead end.
+ *
+ * ⚠️ These assert the flag-OFF behaviour on purpose. ⛔ Nothing in this lane may
+ * enable dispatch or a live provider call, so "still 409, with no writes and no
+ * fetch" IS the passing result.
+ */
+describe("Swello-owned mutation classification on the refusal", () => {
+  beforeEach(() => { currentRow.publishTransport = "SWELLO"; });
+
+  it.each([
+    [{ description: "fixed typo" }, "REMOTE_PATCH"],
+    [{ hashtags: "#fixed" }, "REMOTE_PATCH"],
+    [{ scheduledAt: new Date(Date.now() + 86400000).toISOString() }, "REMOTE_PATCH"],
+    [{ videoId: null }, "REPLACEMENT"],
+    [{ postToAccountIds: ["ig-one"] }, "REPLACEMENT"],
+    [{ status: "CANCELLED" }, "UNSUPPORTED"],
+    [{ footageAction: "HAND_OFF" }, "UNSUPPORTED"],
+    // A planner field riding along with a remote change is not a free local
+    // write: refusing the whole request is what stops a torn half-apply.
+    [{ sortOrder: 9, description: "fixed typo" }, "UNSUPPORTED"],
+  ])("refuses %j as %s with no writes, no charge and no legacy fallthrough", async (body, mutation) => {
+    const res = await PATCH(makeReq(body), { params });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED", mutation });
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(chargeCalls.intents).toEqual([]);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("GUARDS THE GUARD — a planner-only edit is still a plain local save, unnamed", async () => {
+    const res = await PATCH(makeReq({ script: "notes", sortOrder: 3 }), { params });
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty("mutation");
+    expect(currentRow).toMatchObject({ script: "notes", sortOrder: 3, publishTransport: "SWELLO" });
+  });
+
+  it("a SWELLO_PENDING post never reaches the remote protocol", async () => {
+    // Nothing has been sent for a pending row, so there is no remote state to
+    // patch; it keeps the flat refusal until it is either dispatched or
+    // cancelled locally (lib/swello/cancel-pending.ts).
+    currentRow.publishTransport = "SWELLO_PENDING";
+    const res = await PATCH(makeReq({ description: "fixed typo" }), { params });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED", mutation: "REMOTE_PATCH" });
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+});

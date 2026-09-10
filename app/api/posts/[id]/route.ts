@@ -7,11 +7,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
 import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
 import { z } from "zod";
-import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { classifySwelloPostMutation, isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE, SwelloMutationRefusal, type SwelloMutationKind } from "@/lib/swello/post-mutation-policy";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
-import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
+import { applySwelloPostMutation, cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
+import { SwelloJournalRefusal } from "@/lib/swello/operation-journal";
 import {
   earliestScheduleMs,
   leadTimeRefusal,
@@ -1581,8 +1582,12 @@ async function settlePromotionCharge(
   await receipt.refundIfUnplaced?.();
 }
 
-function postTransportConflictResponse(): NextResponse {
-  return NextResponse.json({ error: new PostTransportOwnedError().message, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
+/** `mutation` is additive detail for the composer: which protocol the refused
+ * change would need, so a mistyped caption offers the right recovery instead of
+ * a dead end. Every existing caller passes nothing and is answered exactly as
+ * before — same status, same code, same message. */
+function postTransportConflictResponse(mutation?: SwelloMutationKind): NextResponse {
+  return NextResponse.json({ error: new PostTransportOwnedError().message, code: POST_TRANSPORT_OWNED_CODE, ...(mutation ? { mutation } : {}) }, { status: 409 });
 }
 
 async function legacyPostMutationConflict(id: string): Promise<NextResponse> {
@@ -1741,6 +1746,50 @@ async function patchHandler(
       publishPostEvent(id, { status: "CANCELLED" });
       return NextResponse.json({ success: true, cancelled: true, ...cancelled });
     }
+    /**
+     * ⛳ THE SWELLO-OWNED MUTATION DOOR (owner ruling 3, 2026-09-10: build the
+     * PATCH/replacement protocol, not immutability).
+     *
+     * Until today every caption, time or media change on a Swello-owned post
+     * was one flat 409 and a creator who mistyped was simply stuck. The
+     * classification and the protocol now live in ONE shared place
+     * (`lib/swello/post-mutation-policy.ts`), so a field this door calls
+     * unsupported can never reach the wire through the orchestrator either.
+     *
+     * ⚠️ THE REFUSAL IS STILL THE DEFAULT, AND STILL THE ANSWER TODAY. With the
+     * rollout flag off `applySwelloPostMutation` returns DISABLED before it
+     * touches the database or the network, so this door answers exactly what it
+     * answered before. Nothing here turns dispatch on.
+     *
+     * ⚠️ NO LEGACY FALLTHROUGH, unchanged: a refused remote mutation returns,
+     * it never continues into the ~4,000 lines of legacy publish handling below.
+     */
+    const mutation = classifySwelloPostMutation(parsed.data);
+    if (mutation.kind !== "PLANNER_LOCAL") {
+      if (mutation.kind === "REMOTE_PATCH" && post.publishTransport === "SWELLO") {
+        try {
+          const applied = await applySwelloPostMutation({ userId: userId!, scheduledPostId: id, next: { description, hashtags, scheduledAt } });
+          // Only a readback-CONFIRMED mutation has moved local state; anything
+          // else stays owned by the provider and the creator must reload.
+          if (applied.status === "RESULTS" && applied.results.length > 0 && applied.results.every(result => result.verdict === "CONFIRMED")) {
+            const row = await prisma.scheduledPost.findFirst({ where: { id, userId: userId! } });
+            if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+            publishPostEvent(id, { status: row.status });
+            return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS });
+          }
+        } catch (error) {
+          // Every refusal this protocol can raise means the same thing to the
+          // caller: the provider still owns the post, reload before retrying.
+          // Anything else is a real fault and must not be swallowed into a 409.
+          if (!(error instanceof SwelloCancellationRefusal) && !(error instanceof SwelloMutationRefusal) && !(error instanceof SwelloJournalRefusal)) throw error;
+        }
+      }
+      return postTransportConflictResponse(mutation.kind);
+    }
+    // Defence in depth, not a second decision: the local write below is only
+    // ever safe for planner fields, so it is guarded by the original predicate
+    // as well as by the classification above. They are two expressions of one
+    // rule in one module; if they ever disagree, this refuses.
     if (!isPlannerOnlyPostMutation(parsed.data)) return postTransportConflictResponse();
     const changed = await prisma.scheduledPost.updateMany({
       where: { id, userId: userId! },
