@@ -108,7 +108,6 @@ import {
   type DriveTargetSeed,
 } from "@/lib/drive/target-seeds";
 import { lockDriveImportSettingsInTx, DriveSwelloSettingsRefusal } from "@/lib/swello/drive-settings";
-import { reserveSwelloTransportInTx } from "@/lib/swello/transport-selection";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
 import {
   recoverPendingSheetHandoffs,
@@ -5688,31 +5687,12 @@ async function processDriveWatchFolder(
                     // follow the campaign, so every existing folder keeps
                     // stamping exactly what it stamps today.
                     premiumRail: driveStampedPremiumRail,
+                    ...(folder.swelloUseAccountDefaults === true && (!needsApproval || !lockedTargetSeeds.some(seed => seed.swelloUseAccountDefaults === true)) ? { publishTransport: "SWELLO_PENDING" } : {}),
                     targets: { create: lockedTargetSeeds },
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
                   },
                 }),
             );
-            // ⛳ THE FOLDER'S OWN CONSENT, THROUGH THE SHARED GATE.
-            //
-            // `publishTransport: "SWELLO_PENDING"` used to be inlined into the
-            // `data` above with NO dispatch check of any kind — the only write
-            // of that marker anywhere that asked nothing at all. A consenting
-            // folder therefore stamped a transport that legacy publishing
-            // refuses, `submitReadySwelloPost` answers `DISABLED` for, and no
-            // sweep can see: the post published nowhere, forever.
-            //
-            // Same condition, same compare-and-set, now behind
-            // `canSelectSwelloTransport()` like every other selection site.
-            // It runs AFTER `createScheduledPostRow` on purpose: the shared
-            // layer selects from the TARGETS' consent and settles the creation
-            // charge against what it selected, and this reservation covers only
-            // what a PostTarget cannot carry — a held row, or a folder whose
-            // seeds are not TikTok. On a row the shared layer already stamped
-            // the compare-and-set is a no-op.
-            if (folder.swelloUseAccountDefaults === true && (!needsApproval || !lockedTargetSeeds.some(seed => seed.swelloUseAccountDefaults === true))) {
-              await reserveSwelloTransportInTx(tx, { scheduledPostId: created.id });
-            }
             return created;
           },
           { maxWait: 5_000, timeout: 10_000 },
@@ -6206,12 +6186,8 @@ async function fillPlannedSlot(args: {
       const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(target => target.swelloUseAccountDefaults === true);
       // Held rows normally retain intent on their targets. When none carries
       // consent, reserve transport now so future folder edits cannot erase it.
-      // Same shared reservation as the new-row path above — same marker, same
-      // compare-and-set, same `canSelectSwelloTransport()` gate. The literal
-      // used to be written here directly; with dispatch off that stamped a
-      // filled row onto a transport nothing can deliver and no sweep can see.
       if ((folder.swelloUseAccountDefaults === true && (!needsApproval || !hasPersistedConsent)) || (!needsApproval && hasPersistedConsent)) {
-        await reserveSwelloTransportInTx(tx, { scheduledPostId: row.id });
+        await tx.scheduledPost.update({ where: { id: row.id, publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" } });
       }
       return row;
     }, { maxWait: 5_000, timeout: 10_000 });

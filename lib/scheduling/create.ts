@@ -68,39 +68,20 @@ export async function createScheduledPostRow<R extends { id: string }>(
 ): Promise<R> {
   await assertSchedulingAllowed(intent);
   const row = await create();
-  // ⛳ THE TRANSPORT DECIDES THE CHARGE — SO IT IS RESOLVED FIRST, ONCE.
-  //
   // Explicit provider-default consent defers its debit to immutable Swello
   // authorization. Other rows keep the existing creation charge. Selection and
   // either choice remain in the caller transaction; held rows select on release.
-  //
-  // ⚠️ IT IS THE SELECTED TRANSPORT THAT DEFERS THE DEBIT, NOT THE CONSENT.
-  // This used to read the consent, skip the charge on the strength of it, and
-  // THROW if selection then refused. Both halves were wrong once selection
-  // learned to refuse a transport that cannot deliver (dispatch off): the throw
-  // would have failed every consenting creator's scheduling outright, and the
-  // charge-skip would have unbilled a post that is in fact going out on the
-  // legacy rail. A row that did not get the Swello transport is a legacy row
-  // and is charged like one — the consent stays persisted on its targets.
-  //
-  // ⛳ AND CHARGING IT HERE CANNOT DOUBLE-BILL IT LATER. A row created while
-  // dispatch was off is charged now; if the flag is then turned ON and the row
-  // is re-selected, `authorizeSwelloSchedule` debits through
-  // `premiumPostChargeState(userId, postId)` (lib/swello/authorization.ts:156-157)
-  // — the SAME `scheduledPostChargeKey(postId)` / refType / refId this hook
-  // uses, so the second debit is the idempotent no-op, exactly as it already is
-  // between this charge and `recordScheduledPostPublishable`.
-  const swelloTx = intent.willPublish && intent.hasVideo && intent.hasTargets ? intent.tx : null;
-  if (swelloTx) {
-    const explicitDefaults = await swelloTx.postTarget.findFirst({ where: { scheduledPostId: row.id, swelloUseAccountDefaults: true }, select: { id: true } });
-    // One selection call, before the charge. Both live in the caller
-    // transaction (the row was inserted by it, so the selector's `FOR UPDATE`
-    // contends with nobody), so a credit refusal below still unwinds the
-    // marker together with the row.
-    const selectedSwello = await selectSwelloTransportInTx(swelloTx, { scheduledPostId: row.id, userId: intent.userId });
-    if (explicitDefaults && selectedSwello) return row;
+  if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
+    const explicitDefaults = await intent.tx.postTarget.findFirst({ where: { scheduledPostId: row.id, swelloUseAccountDefaults: true }, select: { id: true } });
+    if (explicitDefaults) {
+      if (!await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) throw new Error("Explicit Swello consent could not retain its publishing transport.");
+      return row;
+    }
   }
   await recordScheduledPostsCreated(intent, [row.id]);
+  if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
+    await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId });
+  }
   return row;
 }
 
