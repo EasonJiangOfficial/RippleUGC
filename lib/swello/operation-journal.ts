@@ -112,7 +112,7 @@ export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOpe
 /** A lease can be acquired only once. An expired lease becomes UNKNOWN, never
  * INTENT; a crash just before HTTP is intentionally indistinguishable from one
  * just after remote commit. Reconciliation, not an automatic POST, resolves it. */
-export type SwelloExpectedClaim = { version: number; requestHash: string; action: "SCHEDULE" };
+export type SwelloExpectedClaim = { version: number; requestHash: string; action: "SCHEDULE" | "PATCH" };
 export async function claimSwelloOperation(operationId: string, userId: string, now = new Date(), expected?: SwelloExpectedClaim) {
   if (!Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   return prisma.$transaction(tx => claimSwelloOperationInTx(tx, operationId, userId, now, expected), options);

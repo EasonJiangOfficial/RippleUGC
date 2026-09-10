@@ -9,7 +9,8 @@ import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetF
 import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
 import { instagramSettingsSchema, instagramTargetFields, usesSwelloInstagram, swelloInstagramAccountIds, lockSwelloInstagramInTx, explicitSwelloIntentWhere, hasExplicitSwelloIntent, type InstagramPostInput } from "@/lib/swello/instagram-settings";
 import { z } from "zod";
-import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { isPlannerOnlyPostMutation, isSwelloRemoteEdit, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { editRemoteSwelloPost, SwelloEditRefusal } from "@/lib/swello/remote-edit";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
@@ -1735,6 +1736,17 @@ async function patchHandler(
   // Stored ownership, never the rollout flag, decides whether legacy mutation
   // code may run. Harmless board edits have no release/enqueue fallthrough.
   if (post.publishTransport !== null) {
+    if (post.publishTransport === "SWELLO" && isSwelloRemoteEdit(parsed.data)) {
+      try {
+        const result = await editRemoteSwelloPost({ userId: userId!, scheduledPostId: id }, { ...(description !== undefined ? { description } : {}), ...(hashtags !== undefined ? { hashtags } : {}), ...(scheduledAt ? { scheduledAt } : {}) });
+        const responseStatus = result.results.length > 0 && result.results.every(row => row.reason === "LOCKED") ? 423
+          : result.results.length > 0 && result.results.every(row => row.status === "RECEIPT_CONFIRMED") ? 200 : 202;
+        return NextResponse.json({ swelloEdit: result, ...(responseStatus === 423 ? { error: "This post is locked by Swello. Contact support to change it.", code: "LOCKED" } : {}) }, { status: responseStatus });
+      } catch (error) {
+        if (error instanceof SwelloEditRefusal) return NextResponse.json({ error: error.message, code: error.reason }, { status: error.reason === "LOCKED" ? 423 : 409 });
+        throw error;
+      }
+    }
     if (post.publishTransport === SWELLO_PENDING_TRANSPORT && nextStatus === "CANCELLED" && Object.keys(parsed.data).length === 1) {
       const cancelled = await cancelPendingSwelloPost({ userId: userId!, scheduledPostId: id });
       if (cancelled.status !== "CANCELLED") return postTransportConflictResponse();

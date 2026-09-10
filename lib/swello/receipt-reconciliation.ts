@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { SwelloClient } from "./client";
 import type { SwelloConfig } from "./config";
 import { confirmSwelloScheduleReceiptInTx, lockSwelloOperationScopeInTx, SwelloJournalRefusal } from "./operation-journal";
+import { reconcileRemoteSwelloEdit } from "./remote-edit";
 
 const txOptions = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const DEFAULT_BUDGET = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_000 };
@@ -74,6 +75,28 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
       return "pending";
     }, txOptions);
     result[outcome]++;
+  }
+  // Reserve at most three GETs and one operation for a known-ID edit. These
+  // rows are never passed to the schedule receipt confirmer or a sender.
+  if (canContinue() && result.requests + 3 <= budget.maxRequests && result.checked < budget.maxOperations) {
+    const edits = await prisma.$transaction(tx => tx.swelloOperation.findMany({
+      where: { action: "PATCH", state: { in: ["ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING"] }, firstAttemptAt: { not: null }, remoteContentId: { not: null }, remotePostId: { not: null } },
+      select: { id: true, action: true, version: true, scheduledPostId: true, scheduledPost: { select: { userId: true } } },
+      orderBy: [{ updatedAt: "asc" }, { id: "asc" }], take: 1,
+    }), txOptions);
+    for (const edit of edits.filter(row => row.action === "PATCH")) {
+      if (!canContinue()) break;
+      result.checked++; result.requests += 3; // conservative upper bound
+      try {
+        const outcome = await reconcileRemoteSwelloEdit({ userId: edit.scheduledPost.userId, scheduledPostId: edit.scheduledPostId }, edit.id, { shouldContinue: canContinue });
+        if (outcome.status === "RECEIPT_CONFIRMED") result.confirmed++; else result.pending++;
+      } catch {
+        // Even a revoked scope must not starve a later owner's receipt. This
+        // bookkeeping CAS grants no send, identity change or receipt authority.
+        if (canContinue()) await prisma.$transaction(tx => tx.swelloOperation.updateMany({ where: { id: edit.id, action: "PATCH", version: edit.version, OR: [{ state: { in: ["UNKNOWN", "RECEIPT_PENDING"] } }, { state: "ATTEMPTING", leaseExpiresAt: { lte: new Date() } }] }, data: { updatedAt: new Date(), version: { increment: 1 } } }), txOptions);
+        result.pending++;
+      }
+    }
   }
   return result;
 }

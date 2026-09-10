@@ -3,6 +3,9 @@ import { parseSwelloScheduleAuthorization } from "./authorization";
 import { safeSwelloPostUrl } from "./status-sync";
 import { readConfirmationWarningCodes } from "./confirmation-warning-codes";
 import { swelloScheduleDispatchConfig } from "./config";
+import { canonicalSwelloRequest } from "./operation-journal";
+import { createHash } from "node:crypto";
+import { Prisma } from "@prisma/client";
 
 type VisiblePost = {
   id: string; userId: string; campaignId: string | null; publishTransport?: string | null;
@@ -46,7 +49,7 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[], req
       })),
     },
     select: {
-      id: true, state: true, revision: true, requestHash: true, authorizationSnapshot: true, remoteAccountId: true, remotePostId: true,
+      id: true, state: true, revision: true, requestHash: true, authorizationSnapshot: true, remoteAccountId: true, remotePostId: true, remoteContentId: true,
       attemptToken: true, version: true, confirmationWarningEvidence: true,
       confirmationAttempt: { select: { id: true } },
       scheduledPostId: true, remoteScheduledFor: true, remoteStatus: true, remoteUrl: true, remotePostedAt: true, remoteObservedAt: true,
@@ -54,6 +57,11 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[], req
     },
     orderBy: [{ revision: "desc" }, { createdAt: "desc" }, { id: "desc" }],
   });
+  const edits = rows.length ? await prisma.swelloOperation.findMany({
+    where: { action: "PATCH", state: "RECEIPT_CONFIRMED", receiptConfirmedAt: { not: null }, remoteScheduledFor: { not: null }, scheduledPostId: { in: rows.map(row => row.scheduledPostId) } },
+    select: { action: true, scheduledPostId: true, accountMappingId: true, remoteAccountId: true, remoteContentId: true, remotePostId: true, requestBody: true, requestHash: true, remoteScheduledFor: true, revision: true },
+    orderBy: [{ revision: "desc" }, { id: "desc" }],
+  }) : [];
   const seen = new Set<string>();
   for (const row of rows) {
     const accountId = row.accountMapping.connectedAccountId;
@@ -79,6 +87,10 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[], req
         account.provider !== "PARTNER" || account.providerAccountId !== String(row.remoteAccountId) || account.platformUserId !== `partner:swello:${row.remoteAccountId}`) continue;
     const target = account.scheduledPosts.find(target => target.id === binding.targetId && target.scheduledPostId === row.scheduledPostId)!;
     const receipt = row.state === "RECEIPT_PENDING" || row.state === "RECEIPT_CONFIRMED";
+    const confirmedEdit = edits.find(edit => {
+      if (edit.action !== "PATCH" || edit.scheduledPostId !== row.scheduledPostId || edit.accountMappingId !== row.accountMapping.id || edit.remoteAccountId !== row.remoteAccountId || edit.remoteContentId !== row.remoteContentId || edit.remotePostId !== row.remotePostId) return false;
+      try { return (edit.requestBody as Prisma.JsonObject).scheduleOperationId === row.id && createHash("sha256").update(canonicalSwelloRequest(edit.requestBody)).digest("hex") === edit.requestHash; } catch { return false; }
+    });
     let status = row.state === "RECEIPT_CONFIRMED" && row.remoteObservedAt && Number.isFinite(row.remoteObservedAt.getTime()) &&
       ["scheduled", "queued", "assigned", "in progress", "posted", "failed", "cancelled"].includes(row.remoteStatus ?? "") ? row.remoteStatus : null;
     if (target.providerPostId && target.providerPostId !== row.remotePostId) status = null;
@@ -93,7 +105,7 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[], req
       submissionStatus,
       confirmationWarningCodes: warningCodes,
       confirmationAction: requesterUserId === scope.userId && warningCodes && row.confirmationAttempt === null && swelloScheduleDispatchConfig() ? { operationId: row.id, expectedVersion: row.version } : null,
-      remoteScheduledFor: receipt ? row.remoteScheduledFor?.toISOString() ?? null : null,
+      remoteScheduledFor: receipt ? (confirmedEdit?.remoteScheduledFor ?? row.remoteScheduledFor)?.toISOString() ?? null : null,
       providerStatus: status,
       providerPermalink: status === "posted" ? safeSwelloPostUrl(row.remoteUrl, binding.platform.toLowerCase()) : null,
       providerPostedAt: status === "posted" ? row.remotePostedAt!.toISOString() : null,

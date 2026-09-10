@@ -48,7 +48,7 @@ it.each([
   const row = receipt(); row.state = state;
   Object.assign(row, { remoteScheduledFor: null, remotePostId: null, remoteStatus: null, remoteUrl: null, remoteObservedAt: null });
   Object.assign(row.accountMapping.connectedAccount.scheduledPosts[0], { status: "SCHEDULED", publishedAt: null, providerPostId: null });
-  find.mockImplementation(async ({ where }) => where.state.in.includes(state) ? [row] : []);
+  find.mockImplementation(async ({ where }) => where.action === "SCHEDULE" && where.state.in.includes(state) ? [row] : []);
   const detail = (await loadSwelloTargetDetails([scope])).get("post")?.get("account");
   expect(detail).toMatchObject({ submissionStatus: expected, remoteScheduledFor: null, providerStatus: null, providerPermalink: null });
   expect(JSON.stringify(detail)).not.toMatch(/operation|mapping|credit|private|authorization/);
@@ -58,7 +58,7 @@ it("an unresolved latest revision cannot fall back to an earlier accepted time",
   const latest = receipt(); latest.state = "UNKNOWN"; latest.revision = 2;
   latest.authorizationSnapshot.revision = 2;
   Object.assign(latest.accountMapping.connectedAccount.scheduledPosts[0], { status: "SCHEDULED", publishedAt: null, providerPostId: null });
-  find.mockImplementation(async ({ where }) => [latest, receipt()].filter(row => where.state.in.includes(row.state)));
+  find.mockImplementation(async ({ where }) => where.action === "SCHEDULE" ? [latest, receipt()].filter(row => where.state.in.includes(row.state)) : []);
   const detail = (await loadSwelloTargetDetails([scope])).get("post")?.get("account");
   expect(detail).toMatchObject({ submissionStatus: "UNCONFIRMED", remoteScheduledFor: null, providerStatus: null });
   expect(await loadSwelloTargetTimes([scope])).toEqual(new Map());
@@ -72,6 +72,12 @@ it.each(["CANCELLED", "FAILED", "PUBLISHED"])("does not expose stale submission 
 it("legacy and empty scopes do not query", async () => {
   expect(await loadSwelloTargetTimes([{ ...scope, publishTransport: null }])).toEqual(new Map());
   await loadSwelloTargetTimes([]); expect(find).not.toHaveBeenCalled();
+});
+it.each([false, true])("uses only exact-ID confirmed PATCH time (contradiction=%s)", async contradiction => {
+  const row = { ...receipt(), remoteContentId: 11 };
+  const body = { scheduleOperationId: row.id, patch: { scheduled_for: "2026-09-09T12:00:00Z" } };
+  find.mockImplementation(async ({ where }) => where.action === "SCHEDULE" ? [row] : [{ action: "PATCH", scheduledPostId: "post", accountMappingId: "mapping", remoteAccountId: 287, remoteContentId: contradiction ? 12 : 11, remotePostId: row.remotePostId, requestBody: body, requestHash: hash(body), remoteScheduledFor: new Date("2026-09-09T12:20:00Z"), revision: 1 }]);
+  expect((await loadSwelloTargetDetails([scope])).get("post")?.get("account")?.remoteScheduledFor).toBe(contradiction ? row.remoteScheduledFor.toISOString() : "2026-09-09T12:20:00.000Z");
 });
 it("exposes only verified status and a sanitized permalink, never the provider ID", async () => {
   find.mockResolvedValue([receipt()]);
