@@ -211,6 +211,14 @@ beforeEach(() => {
   db.scheduledPost.updateMany.mockImplementation(async ({ where, data }) => {
     const row = store.posts.get(where.id);
     if (!row || row.publishTransport !== where.publishTransport) return { count: 0 };
+    // Model Prisma's relational CAS: both explicit IG values block the
+    // native queue just as TikTok defaults do; NULL remains native.
+    if (where.targets?.none && (row.targets as Array<Record<string, unknown>>).some(target =>
+      where.targets.none.OR.some((clause: Record<string, unknown>) => Object.entries(clause).every(([key, value]) =>
+        value && typeof value === "object" && "not" in value
+          ? (target[key] ?? null) !== value.not : (target[key] ?? null) === value,
+      )),
+    )) return { count: 0 };
     store.order.push("update");
     Object.assign(row, data);
     return { count: 1 };
@@ -259,7 +267,7 @@ describe("POST /api/posts — publish-enqueue sequence (non-managed)", () => {
 
     expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
     expect(db.scheduledPost.updateMany.mock.calls[0][0]).toEqual({
-      where: { id: "post-1", publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } },
+      where: { id: "post-1", publishTransport: null, targets: { none: { OR: [{ swelloUseAccountDefaults: true }, { igFacebookCrosspost: { not: null } }] } } },
       data: { publishJobId: expectedJobId },
     });
 
@@ -269,6 +277,19 @@ describe("POST /api/posts — publish-enqueue sequence (non-managed)", () => {
       { scheduledPostId: "post-1" },
       { delay: TWO_HOURS, jobId: expectedJobId },
     ]);
+  });
+
+  it.each([false, true, null])("honors a concurrent Instagram consent marker (%s) before queue insertion", async marker => {
+    const compareAndSet = db.scheduledPost.updateMany.getMockImplementation()!;
+    db.scheduledPost.updateMany.mockImplementation(async args => {
+      store.posts.get(args.where.id)!.targets = [{ swelloUseAccountDefaults: null, igFacebookCrosspost: marker }];
+      return compareAndSet(args);
+    });
+    const res = await POST(req());
+    // The post is already created; queue refusal preserves that 201 contract.
+    expect(res.status).toBe(201);
+    expect(queueMocks.postQueueAdd).toHaveBeenCalledTimes(marker === null ? 1 : 0);
+    if (marker !== null) expect(store.posts.get("post-1")).not.toHaveProperty("publishJobId");
   });
 
   it("orders the side effects create -> update -> queue.add -> reminder", async () => {

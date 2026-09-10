@@ -5,13 +5,17 @@ prior Swello and planner properties migrations, including the approved
 Swello TikTok account-defaults consent migration, are applied. A read-only query through the
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
-records: **165** directories, **165 applied**, **0 pending**, **0 unresolved**.
+records: **165** baseline directories, **165 applied**, **0 pending**, **0 unresolved**
+at that historical read. The current local candidate has **170** directories:
+the verified baseline plus **5 unapplied candidate migrations**, listed in §1.
+This local inventory update is not a new production query or deployment receipt.
 The applied consent migration and scope are in §1. The manual YouTube batch
 adds no migration. Read back exact application/worker deployments after shipping.
 No migration or account write was performed to produce this read-only snapshot.
 The owner-approved two-field migration applied through PR1665 with no backfill
 or deletion; Swello sending remains off. The replacement planner, its editor-handoff
-migration, and the separately proposed Facebook migration remain excluded.
+migration remain excluded. The Facebook migration is now included in the candidate's
+five pending migrations; it has not been applied by this work.
 
 The original first-deploy instructions, SHA table and migration history below
 are retained as **historical context**. They do not describe current launch
@@ -133,8 +137,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-10 00:29 UTC this tree carries 165 migration
-   directories and 0 pending** (the figures §1 states, and the two
+   both move. **The current local candidate carries 170 migration
+   directories and 5 pending** against the 2026-09-10 00:29 UTC baseline (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -434,9 +438,30 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-09-10 00:29 UTC
 
-`prisma/migrations/` has **165** migration directories in this branch. The verified
-main baseline has all 165 of its directories applied successfully.
-**0 are pending**. The manual YouTube batch adds no migration.
+`prisma/migrations/` has **170** migration directories in this branch. The historical
+verified main baseline has all 165 of its directories applied successfully.
+**5 are pending** in the local candidate, in lexical apply order:
+
+```text
+20260910000100_post_target_tiktok_sound
+20260910000200_swello_warning_evidence
+20260910000300_swello_confirmation_attempt
+20260910010000_drive_tiktok_sound
+20260910010000_swello_facebook_crosspost
+```
+
+These add nullable/defaultless TikTok sound columns to `PostTarget` and
+`DriveWatchFolder`, nullable warning evidence to `SwelloOperation`, the
+backend-only `SwelloConfirmationAttempt` journal with unique attempt/operation/
+idempotency keys and an operation FK, and nullable Facebook capability/consent
+columns on `SwelloAccountMapping`, `PostTarget`, and `DriveWatchFolder`.
+The journal enables RLS and revokes client-role grants without adding client
+policies; backend owner/bypassrls access follows the existing Swello journal.
+There is no backfill or destructive DDL. The manual YouTube batch adds no migration.
+No database was queried or migrated for this candidate inventory update.
+Before deployment, verify the live pending set and checksums, apply through the
+approved migration process, verify client-role denial and backend journal access,
+and regenerate the application/worker clients before claiming the rollout live.
 
 The applied `20260909200000_swello_tiktok_account_defaults` migration added one nullable, defaultless BOOLEAN named
 `swelloUseAccountDefaults` to each of `PostTarget` and `DriveWatchFolder`.

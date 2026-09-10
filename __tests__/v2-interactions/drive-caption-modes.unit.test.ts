@@ -59,6 +59,8 @@ function folderRow(over: Record<string, unknown> = {}) {
     autoApprove: true,
     premiumRail: null,
     swelloUseAccountDefaults: null,
+    igFacebookCrosspost: null,
+    tiktokSoundUrl: null,
     postToAccountIds: ["acct-1"],
     driveTokenExpiry: null,
     youtubePrivacy: null,
@@ -123,9 +125,12 @@ describe("PATCH refuses an empty 'one caption for all' before any write", () => 
       { params },
     );
     expect(res.status).toBe(200);
-    expect((await res.json()).swelloUseAccountDefaults).toBe(marker);
+    const saved = await res.json();
+    expect(saved.swelloUseAccountDefaults).toBe(marker);
+    expect(saved.igFacebookCrosspost).toBeNull();
+    expect(saved.tiktokSoundUrl).toBeNull();
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: marker },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: marker, igFacebookCrosspost: null, tiktokSoundUrl: null },
       data: {
         captionMode: DRIVE_CAPTION_MODE_FILENAME,
         customCaption: null,
