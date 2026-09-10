@@ -94,7 +94,7 @@ const TRIAL_USER = {
   stripeSubscriptionId: "sub_live_max",
   migratedFromV1At: null,
   createdAt: new Date("2026-08-01T00:00:00Z"),
-  v2LoyaltyClaimedAt: null,
+  v2LoyaltyClaimedAt: null as Date | null,
   creatorMemberships: [] as { brandId: string }[],
   creatorTrialOfferAt: new Date("2026-09-01T00:00:00Z"),
   creatorTrialCompletedAt: null as Date | null,

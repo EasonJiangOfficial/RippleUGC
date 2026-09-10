@@ -5028,6 +5028,26 @@ function trackDriveScheduledTime(args: {
   return { lastScheduledAt: nextLast, scheduledTodayCount };
 }
 
+/**
+ * A Drive import that had a publishable target when the file was picked up and
+ * none once the folder's settings were locked.
+ *
+ * ⛔ IT EXISTS SO THE ROW IS NEVER CREATED. The "no publishable targets" guard
+ * runs OUTSIDE the import transaction on UNLOCKED accounts; the seeds the row is
+ * actually built from are rebuilt INSIDE it under a lock. When those two reads
+ * disagree, the old code created a target-less post AND charged it — the charge
+ * predicate (`isChargeableScheduleIntent`, lib/scheduling/hooks.ts:365) reads
+ * origin/hasVideo/willPublish and never `hasTargets` — and no legacy sweep
+ * claims a target-less row, so nothing repaired or refunded it. Thrown inside
+ * the transaction callback, so it guarantees a clean rollback.
+ */
+class DriveImportLostTargetsError extends Error {
+  constructor(fileName: string) {
+    super(`Drive import "${fileName}" lost every publishable target under the settings lock`);
+    this.name = "DriveImportLostTargetsError";
+  }
+}
+
 async function processDriveWatchFolder(
   folder: DriveWatchFolderWithRelations
 ): Promise<void> {
@@ -5602,6 +5622,27 @@ async function processDriveWatchFolder(
           async (tx) => {
             const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
             const lockedTargetSeeds = buildDriveTargetSeeds(folder, lockedAccounts, status, youtubeTitle, label);
+            // ⛳ THE GUARD ABOVE READ A DIFFERENT LIST. `targetSeeds.length === 0`
+            // (the "no publishable targets" branch) is computed OUTSIDE this
+            // transaction from UNLOCKED accounts. These seeds are rebuilt INSIDE
+            // it from `lockDriveImportSettingsInTx`. Between the two reads the
+            // folder can lose its last publishable target — an account
+            // disconnected, a TikTok privacy level cleared — and the outer guard
+            // has already passed.
+            //
+            // ⛔ AND THE CHARGE DOES NOT CONSULT `hasTargets`.
+            // `isChargeableScheduleIntent` (lib/scheduling/hooks.ts:365) reads
+            // origin, hasVideo and willPublish only, and `willPublish` is
+            // `!needsApproval`. So a row that lost its targets under the lock was
+            // CREATED, CHARGED, and could never publish — no legacy sweep claims
+            // a target-less row, so nothing would ever repair or refund it.
+            //
+            // Refusing here rather than widening `isChargeableScheduleIntent` is
+            // deliberate: that predicate is shared by every scheduling origin,
+            // and a post legitimately created empty and targeted later is
+            // reconciled by the retarget path, not by creation. This is the one
+            // caller whose two reads can disagree.
+            if (lockedTargetSeeds.length === 0) throw new DriveImportLostTargetsError(file.name);
             // Shared scheduling layer (lib/scheduling/create.ts) — same tx,
             // same payload, same returned row. lib/scheduling is Prisma-only,
             // so this adds NO Next.js import to the worker's graph.
@@ -5779,6 +5820,29 @@ async function processDriveWatchFolder(
                 shortfallCredits: err.shortfallCredits,
               },
             });
+            return null;
+          }
+
+          // ─── LOST EVERY TARGET UNDER THE SETTINGS LOCK ────────────────────
+          // Thrown from inside the callback, so like the credit refusal above
+          // this PROVES a clean rollback: nothing was created and nothing was
+          // charged. Degrade exactly as the outer "no publishable targets"
+          // branch does — free the S3 object, delete the Video (which clears the
+          // (userId, driveFileId) dedupe marker), and let the next poll re-import
+          // once the folder has a publishable target again.
+          if (err instanceof DriveImportLostTargetsError) {
+            console.warn(
+              `${label} "${file.name}" NOT scheduled — the folder had a publishable target when the file was ` +
+                `picked up but none once its settings were locked (an account disconnected, or a platform ` +
+                `default was cleared, in between). Rolled back cleanly; nothing charged. Cleared the import ` +
+                `marker so the file is retried once the folder can publish again.`,
+            );
+            await deleteStorageObject(storagePath).catch((e) =>
+              console.warn(`${label} Failed to delete storage object ${storagePath} after a lost-target refusal:`, e),
+            );
+            await prisma.video.delete({ where: { id: video.id } }).catch((e) =>
+              console.warn(`${label} Failed to delete video ${video.id} after a lost-target refusal:`, e),
+            );
             return null;
           }
 

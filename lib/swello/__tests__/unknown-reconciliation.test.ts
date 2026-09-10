@@ -59,8 +59,10 @@ it.each([
   ["the referenced row names another platform", { platform: "tiktok" }],
 ])("leaves an unknown operation UNRESOLVED when %s", async (_case, patch) => {
   const observed: Record<string, unknown> = { ...post, ...patch };
-  if (patch.client_reference === undefined && "client_reference" in patch) delete observed.client_reference;
-  if (patch.content_id === undefined && "content_id" in patch) delete observed.content_id;
+  // `in` FIRST: `patch` is a union of case-specific shapes, so reading a key
+  // off it before narrowing is a type error on every member that lacks it.
+  if ("client_reference" in patch && patch.client_reference === undefined) delete observed.client_reference;
+  if ("content_id" in patch && patch.content_id === undefined) delete observed.content_id;
   f.posts.mockResolvedValue(page([observed]));
   expect(await run()).toMatchObject({ confirmed: 0, unresolved: 1 });
   expect(f.confirm).not.toHaveBeenCalled();
