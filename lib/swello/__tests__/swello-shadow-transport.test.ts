@@ -6,8 +6,9 @@ import { SWELLO_SHADOW_CREDENTIAL } from "../config";
 import {
   createSwelloShadowTransport,
   isSwelloShadowTransport,
+  isSwelloShadowContentId,
   previewSwelloScheduleRequest,
-  SWELLO_SHADOW_CONTENT_ID,
+  SWELLO_SHADOW_POST_PREFIX,
   SwelloShadowRefused,
 } from "../shadow-transport";
 
@@ -21,6 +22,12 @@ const payload = {
   client_reference: "reference",
 };
 const realFetch = globalThis.fetch;
+/** ⛳ MOVED TO THE NEW RULING (unique ids per run). These assertions used to
+ * pin a FIXED `shadow-post-<account>` and a single constant content id; two
+ * runs on one account therefore produced identical ids for two different
+ * things. Ids are now per-run, so the shape assertions pin a PINNED run id and
+ * uniqueness itself is pinned in `swello-shadow-isolation.test.ts`. */
+const runId = "pinnedrunid0001";
 
 beforeEach(() => {
   vi.stubEnv("SWELLO_API_KEY", LIVE_KEY);
@@ -37,7 +44,7 @@ describe("shadow transport cannot send", () => {
       throw new Error("shadow mode reached the network");
     });
     globalThis.fetch = network as unknown as typeof fetch;
-    await previewSwelloScheduleRequest(payload, "key", { now: () => now });
+    await previewSwelloScheduleRequest(payload, "key", { now: () => now, runId });
     expect(network).not.toHaveBeenCalled();
 
     // Structural guard: an edit that reintroduces a send fails HERE, not in
@@ -79,12 +86,14 @@ describe("shadow transport records the exact request", () => {
       "immutable-key",
       {
         now: () => now,
+        runId,
       },
     );
-    expect(preview.sent).toBe(false);
     expect(preview.outcome).toBe("SYNTHETIC_ACCEPTED");
+    expect(preview.persisted).toBe(false);
     expect(preview.request).toEqual({
       at: now.toISOString(),
+      runId,
       method: "POST",
       url: "https://api.swello.ai/v1/schedule",
       path: "/v1/schedule",
@@ -105,10 +114,12 @@ describe("shadow transport records the exact request", () => {
   it("records no credential in any mode, live key configured or not", async () => {
     const withKey = await previewSwelloScheduleRequest(payload, "key", {
       now: () => now,
+      runId,
     });
     vi.stubEnv("SWELLO_API_KEY", undefined);
     const withoutKey = await previewSwelloScheduleRequest(payload, "key", {
       now: () => now,
+      runId,
     });
     for (const preview of [withKey, withoutKey]) {
       const printed = JSON.stringify(preview);
@@ -122,6 +133,7 @@ describe("shadow transport records the exact request", () => {
   it("frozen records cannot be edited after construction", async () => {
     const preview = await previewSwelloScheduleRequest(payload, "key", {
       now: () => now,
+      runId,
     });
     expect(Object.isFrozen(preview.request)).toBe(true);
     expect(Object.isFrozen(preview.request.headers)).toBe(true);
@@ -132,11 +144,12 @@ describe("shadow transport synthetic outcome", () => {
   it("answers the real client with an acceptance it validates and echoes", async () => {
     const preview = await previewSwelloScheduleRequest(payload, "key", {
       now: () => now,
+      runId,
     });
-    expect(preview.response.data.content_id).toBe(SWELLO_SHADOW_CONTENT_ID);
+    expect(isSwelloShadowContentId(preview.response.data.content_id)).toBe(true);
     expect(preview.response.data.posts).toHaveLength(1);
     expect(preview.response.data.posts[0]).toMatchObject({
-      id: "shadow-post-287",
+      id: `${SWELLO_SHADOW_POST_PREFIX}${runId}-287`,
       account_id: 287,
       platform: "instagram",
       status: "scheduled",
@@ -169,7 +182,9 @@ describe("shadow transport synthetic outcome", () => {
   });
 });
 
-describe("shadow mode and the live flag are mutually exclusive", () => {
+describe("shadow mode and the live flags are mutually exclusive", () => {
+  // Every SWELLO_* switch, not just this one, is enumerated and exercised in
+  // `swello-shadow-isolation.test.ts`.
   it("refuses while live dispatch is enabled, even with a key present", async () => {
     vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
     await expect(

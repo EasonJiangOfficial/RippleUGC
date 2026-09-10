@@ -1,21 +1,31 @@
-/** TWO MODES, NEITHER OF WHICH PUBLISHES ANYTHING.
+/** TWO MODES, NEITHER OF WHICH PUBLISHES ANYTHING — AND THE DEFAULT CANNOT EVEN
+ * REACH A NETWORK.
  *
- * 1. Readiness (default): three read-only requests, no retries, no mutation, no
- *    identity/token output. Needs SWELLO_API_KEY from the approved server
- *    environment:
- *      npx tsx scripts/check-swello-readiness.ts
- *
- * 2. Shadow schedule: prints the EXACT POST /v1/schedule request Ripple would
- *    send — method, path, headers with the credential redacted, and body —
- *    plus the synthetic acceptance the client accepts. NO NETWORK CALL AND NO
- *    API KEY (lib/swello/shadow-transport.ts), so it runs anywhere and its
+ * 1. Shadow schedule (THE DEFAULT, and what `--shadow-schedule` selects):
+ *    prints the EXACT POST /v1/schedule request Ripple would send — method,
+ *    path, headers with the credential redacted, and body — plus the synthetic
+ *    acceptance the client accepts. NO NETWORK CALL, NO SWELLO_API_KEY AND NO
+ *    DATABASE (lib/swello/shadow-transport.ts), so it runs anywhere and its
  *    output is the artifact to hand the partner for the outstanding wire
  *    evidence (docs/integrations/SWELLO-REMAINING-CUTOVER.md):
- *      npx tsx scripts/check-swello-readiness.ts --shadow-schedule
- *    Refused (exit 3) while SWELLO_SCHEDULE_DISPATCH_ENABLED is on: a live
- *    system must not answer a send question with a shadow.
+ *      npx tsx scripts/check-swello-readiness.ts
+ *    Refused (exit 3) while ANY live Swello switch is on (`SWELLO_LIVE_FLAGS`):
+ *    a system that is talking to the provider must not answer a send question
+ *    with a shadow.
  *
- * The payload below is a SYNTHETIC FIXTURE — no creator, caption, account or
+ * 2. Live readiness (`--live-readiness`, and ONLY that): three read-only
+ *    requests, no retries, no mutation, no identity/token output. Needs
+ *    SWELLO_API_KEY from the approved server environment:
+ *      npx tsx scripts/check-swello-readiness.ts --live-readiness
+ *
+ * ⛳ THE SENDING MODE IS NEVER THE FALLBACK. It used to be: anything that was
+ * not exactly `--shadow-schedule` — a typo, `--shadow`, `--dry-run`, a stray
+ * shell word — fell through to the readiness path and made three REAL requests
+ * with the REAL key. The default is now the mode that has no network primitive,
+ * the sending mode requires its own flag, and an argument this script does not
+ * recognise is REFUSED (exit 2) rather than resolved to either mode.
+ *
+ * The shadow payload is a SYNTHETIC FIXTURE — no creator, caption, account or
  * media URL from any real post — so the printed artifact is safe to send on.
  */
 import { pathToFileURL } from "node:url";
@@ -129,7 +139,8 @@ export async function printSwelloScheduleShadowPayload(
         JSON.stringify({
           mode: "SHADOW_SCHEDULE",
           sent: false,
-          refused: "SWELLO_SCHEDULE_DISPATCH_ENABLED",
+          refused: "SWELLO_LIVE_FLAGS_ON",
+          flags: error.flags,
         }),
       );
       process.exitCode = 3;
@@ -139,18 +150,71 @@ export async function printSwelloScheduleShadowPayload(
   }
 }
 
+/** ⛳ MODE SELECTION IS A FUNCTION, NOT A TERNARY, SO IT CAN BE TESTED.
+ * Unknown arguments resolve to nothing: they never fall through to the mode
+ * that sends. */
+export type SwelloReadinessPlan =
+  | { readonly mode: "SHADOW_SCHEDULE" }
+  | { readonly mode: "LIVE_READINESS" }
+  | { readonly mode: "REFUSED"; readonly rejected: readonly string[] };
+
+const SHADOW_FLAG = "--shadow-schedule";
+const LIVE_FLAG = "--live-readiness";
+
+/** An argument may be anything a shell handed us, including something a person
+ * should never have typed on a command line. Echo only recognisable flag names;
+ * everything else is reported as its shape, never its content. */
+const printableArgument = (value: string): string =>
+  /^--[a-z0-9][a-z0-9-]{0,39}$/.test(value)
+    ? value
+    : `[UNPRINTABLE ARGUMENT: ${value.length} chars]`;
+
+export function swelloReadinessPlan(
+  argv: readonly string[],
+): SwelloReadinessPlan {
+  const rejected = argv.filter(
+    (value) => value !== SHADOW_FLAG && value !== LIVE_FLAG,
+  );
+  if (rejected.length > 0)
+    return { mode: "REFUSED", rejected: rejected.map(printableArgument) };
+  const live = argv.includes(LIVE_FLAG);
+  // Asking for both is asking for the sending one by accident. Refuse.
+  if (live && argv.includes(SHADOW_FLAG))
+    return { mode: "REFUSED", rejected: [SHADOW_FLAG, LIVE_FLAG] };
+  return { mode: live ? "LIVE_READINESS" : "SHADOW_SCHEDULE" };
+}
+
+export async function runSwelloReadiness(
+  argv: readonly string[],
+  options: { now?: () => Date } = {},
+): Promise<void> {
+  const plan = swelloReadinessPlan(argv);
+  if (plan.mode === "REFUSED") {
+    console.log(
+      JSON.stringify({
+        mode: "REFUSED",
+        sent: false,
+        network: "NONE",
+        reason: "UNRECOGNISED_ARGUMENTS",
+        rejected: plan.rejected,
+        usage: [SHADOW_FLAG, LIVE_FLAG],
+      }),
+    );
+    process.exitCode = 2;
+    return;
+  }
+  if (plan.mode === "LIVE_READINESS") return checkSwelloReadiness();
+  return printSwelloScheduleShadowPayload(options);
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const run = process.argv.includes("--shadow-schedule")
-    ? printSwelloScheduleShadowPayload()
-    : checkSwelloReadiness();
-  void run.catch(() => {
+  void runSwelloReadiness(process.argv.slice(2)).catch(() => {
     console.log(
       JSON.stringify({ ready: false, blocker: "LOCAL_CONFIGURATION_ERROR" }),
     );
     process.exitCode = 1;
   });
 }
-

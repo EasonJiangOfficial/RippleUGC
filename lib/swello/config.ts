@@ -43,10 +43,44 @@ export function swelloScheduleDispatchConfig(): SwelloConfig | null {
  * leak, and could not authenticate even if something tried to send it. */
 export const SWELLO_SHADOW_CREDENTIAL = "shadow-mode-no-live-credential";
 
-/** Shadow dispatch config (lib/swello/shadow-transport.ts). Null while live
- * dispatch is ON: a live system must never silently shadow instead of sending.
- * Never returns the live key, and never requires one. */
+/** ⛳ EVERY SWELLO_* SWITCH THAT PUTS THIS PROCESS ON THE LIVE PROVIDER.
+ *
+ * This list exists because "shadow and live are mutually exclusive" used to be
+ * true of ONE flag. `swelloShadowDispatchConfig()` consulted only
+ * `SWELLO_SCHEDULE_DISPATCH_ENABLED`, while the receipt reconciler runs under
+ * `SWELLO_RECEIPT_RECONCILIATION_ENABLED` (account-sync.ts:14) and the status
+ * and metrics sweeps under their own flags — so a box with dispatch off and any
+ * other sweep on was, by that check, a legitimate shadow box that was
+ * simultaneously making live provider calls. Shadow mode now refuses while ANY
+ * of these is "true".
+ *
+ * ⚠️ ENUMERATED, NOT SAMPLED. `__tests__/swello-shadow-isolation.test.ts` scans
+ * the repository for `process.env.SWELLO_…` reads and FAILS when a switch exists
+ * that is not listed here, so a new Swello flag cannot quietly stay outside the
+ * shadow exclusion. `SWELLO_API_KEY` is a credential, not a switch, and is
+ * excluded there by name — shadow mode never reads it either way. */
+export const SWELLO_LIVE_FLAGS = [
+  "SWELLO_SCHEDULE_DISPATCH_ENABLED",
+  "SWELLO_ACCOUNT_SYNC_ENABLED",
+  "SWELLO_RECEIPT_RECONCILIATION_ENABLED",
+  "SWELLO_STATUS_SYNC_ENABLED",
+  "SWELLO_METRICS_SYNC_ENABLED",
+] as const;
+
+export type SwelloLiveFlag = (typeof SWELLO_LIVE_FLAGS)[number];
+
+/** Which live switches are on right now, in declaration order. Read fresh on
+ * every call: a flag flipped after module load must still be seen. */
+export function swelloLiveFlagsEnabled(): readonly SwelloLiveFlag[] {
+  return SWELLO_LIVE_FLAGS.filter((flag) => process.env[flag] === "true");
+}
+
+/** Shadow dispatch config (lib/swello/shadow-transport.ts). Null while ANY live
+ * Swello switch is on: a system that is talking to the provider on any path
+ * must never answer a send question with a shadow, and must never mint rows a
+ * differently-flagged sweep will pick up. Never returns the live key, and never
+ * requires one. */
 export function swelloShadowDispatchConfig(): SwelloConfig | null {
-  if (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true") return null;
+  if (swelloLiveFlagsEnabled().length > 0) return null;
   return { apiKey: SWELLO_SHADOW_CREDENTIAL };
 }

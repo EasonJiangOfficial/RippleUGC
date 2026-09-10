@@ -1,4 +1,5 @@
-/** SHADOW MODE — the exact wire request, with no key and no network.
+/** SHADOW MODE — the exact wire request, with no key, no network and no
+ * database.
  *
  * `SWELLO_API_KEY` is an owner/partner blocker, and several response shapes are
  * still unverified (docs/integrations/SWELLO-REMAINING-CUTOVER.md). Shadow mode
@@ -12,25 +13,70 @@
  *      source guard and by a test that fails if `globalThis.fetch` is touched
  *      (`__tests__/swello-shadow-transport.test.ts`).
  *   2. Every entry point here builds its own transport and hands it to the
- *      client/dispatcher itself; no caller can substitute a real `fetch`.
+ *      client itself; no caller can substitute a real `fetch`.
  *   3. The credential is never read. `swelloShadowDispatchConfig()` does not
  *      touch `SWELLO_API_KEY`, so a shadow request could not authenticate even
- *      if something did send it — and it returns null while live dispatch is
- *      enabled, so a live system can never silently shadow instead of sending.
+ *      if something did send it — and it returns null while ANY live Swello
+ *      switch is on (`SWELLO_LIVE_FLAGS`, config.ts), so a system that is
+ *      talking to the provider on any path can never silently shadow instead.
+ *
+ * ⛔ IT CANNOT PERSIST. This module imports `./client`, `./config` and `./types`
+ * and nothing else, so there is no path from any shadow entry point to
+ * `@/lib/prisma`, the dispatcher, the journal or the claim. That is the whole
+ * of the fix for the poisoning documented below, and it is enumerated (not
+ * sampled) by `__tests__/swello-shadow-isolation.test.ts`, which walks the
+ * transitive import closure of every `lib/swello/shadow*.ts` and fails if it
+ * ever reaches a module that touches `swelloOperation`.
+ *
+ * ⚠️ WHAT THIS REPLACES. `lib/swello/shadow-dispatch.ts` used to run the REAL
+ * dispatcher: it took the operation's claim (version bump, attempt token) and
+ * `recordSwelloAttempt` wrote RECEIPT_PENDING with synthetic remote ids onto a
+ * REAL row. The receipt reconciler then selects exactly
+ * `{action:"SCHEDULE", state:"RECEIPT_PENDING", remoteContentId not null}`
+ * (receipt-reconciliation.ts:34) under a DIFFERENT flag, so a shadow run drew
+ * LIVE provider GETs. There is no safe version of that probe, so there is no
+ * probe: shadow mode is a wire artifact, and the wire artifact needs no row.
  *
  * ⛔ NO SECRET IS EVER RECORDED. Authorization and every other credential header
  * is redacted where the record is CONSTRUCTED (`headerRecord`), so the real
  * value never enters the record object and cannot leak at print time.
  */
 import { SwelloClient, validateSwelloScheduleInput } from "./client";
-import { swelloShadowDispatchConfig } from "./config";
+import { swelloLiveFlagsEnabled, swelloShadowDispatchConfig } from "./config";
 import type { SwelloPlatform, SwelloSchedule } from "./types";
 
 export const SWELLO_SHADOW_REDACTION = "[REDACTED]";
-/** Unmistakably synthetic identifiers: a shadow run that reaches the journal is
- * readable as a shadow run, and no real content/post id can collide with them. */
-export const SWELLO_SHADOW_CONTENT_ID = 2_147_483_647;
+/** Unmistakably synthetic identifiers: a shadow artifact is readable as a
+ * shadow artifact at a glance, and no real content/post id can collide.
+ *
+ * ⚠️ THEY ARE ALSO UNIQUE PER RUN. The old transport minted a fixed
+ * `shadow-post-<account>` and a single constant content id for every run, so
+ * two shadow runs on the same mapped account produced identical ids for two
+ * different things — ids the rest of this integration treats as globally unique
+ * (client.ts:311 rejects duplicate post ids; receipt-reconciliation.ts:51
+ * treats a repeated id as an invalid feed). Every run now carries its own run
+ * id, and the content id is derived from it inside a reserved high band so it
+ * still stays under the dispatcher's 2_147_483_647 ceiling. */
 export const SWELLO_SHADOW_POST_PREFIX = "shadow-post-";
+export const SWELLO_SHADOW_CONTENT_ID_MAX = 2_147_483_647;
+export const SWELLO_SHADOW_CONTENT_ID_MIN = SWELLO_SHADOW_CONTENT_ID_MAX - 0xf_ffff;
+/** Shape of a minted run id: lower-case base36, no separators. */
+export const SWELLO_SHADOW_RUN_ID_PATTERN = /^[0-9a-z]{12,32}$/;
+
+export function isSwelloShadowPostId(value: unknown): boolean {
+  return (
+    typeof value === "string" && value.startsWith(SWELLO_SHADOW_POST_PREFIX)
+  );
+}
+
+export function isSwelloShadowContentId(value: unknown): boolean {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= SWELLO_SHADOW_CONTENT_ID_MIN &&
+    value <= SWELLO_SHADOW_CONTENT_ID_MAX
+  );
+}
 
 const SECRET_HEADERS = new Set([
   "authorization",
@@ -41,9 +87,39 @@ const SECRET_HEADERS = new Set([
   "api-key",
 ]);
 
+/** Distinctness, NOT unpredictability — these ids never authorize anything and
+ * never leave the process except inside an artifact a human reads. A process
+ * counter makes two runs here distinct; the clock and a random tail make two
+ * runs in two processes distinct. No import is taken for this on purpose: this
+ * module's import list is itself a guard (`__tests__` reads it). */
+let shadowRunCounter = 0;
+function mintShadowRunId(): string {
+  shadowRunCounter += 1;
+  const stamp = Date.now().toString(36);
+  const seq = shadowRunCounter.toString(36).padStart(3, "0");
+  const tail = Math.floor(Math.random() * 0x1_0000_0000)
+    .toString(36)
+    .padStart(7, "0");
+  return `${stamp}${seq}${tail}`;
+}
+
+/** Derived from the run id so one run is internally consistent (the same id in
+ * the record, the response and anything a reader diffs), and different runs
+ * land on different ids. FNV-1a, folded into the reserved band. */
+function shadowContentId(runId: string): number {
+  let hash = 0x811c_9dc5;
+  for (let index = 0; index < runId.length; index++) {
+    hash ^= runId.charCodeAt(index);
+    hash = Math.imul(hash, 0x0100_0193) >>> 0;
+  }
+  return SWELLO_SHADOW_CONTENT_ID_MIN + (hash % 0x10_0000);
+}
+
 export interface SwelloShadowRequestRecord {
   /** ISO time the request was produced, from the injected clock. */
   readonly at: string;
+  /** The run that produced it. Distinct for every transport. */
+  readonly runId: string;
   readonly method: string;
   readonly url: string;
   readonly path: string;
@@ -56,6 +132,8 @@ export interface SwelloShadowRequestRecord {
 export interface SwelloShadowTransport {
   /** The only fetch shadow mode ever uses. It has no way to reach a network. */
   readonly fetch: typeof fetch;
+  readonly runId: string;
+  readonly contentId: number;
   readonly records: readonly SwelloShadowRequestRecord[];
   readonly last: () => SwelloShadowRequestRecord | undefined;
 }
@@ -66,6 +144,9 @@ export interface SwelloShadowOptions {
    * mapping must say which platform the mapped account uses. */
   platform?: SwelloPlatform;
   now?: () => Date;
+  /** Pin the run id. For tests and for reproducing a printed artifact only —
+   * two live runs must never be given the same one. */
+  runId?: string;
 }
 
 /** Unforgeable: only `createSwelloShadowTransport` can put a function in here,
@@ -97,6 +178,7 @@ function recordOf(
   input: Parameters<typeof fetch>[0],
   init: Parameters<typeof fetch>[1],
   at: Date,
+  runId: string,
 ): SwelloShadowRequestRecord {
   const url =
     typeof input === "string"
@@ -133,6 +215,7 @@ function recordOf(
   }
   return Object.freeze({
     at: at.toISOString(),
+    runId,
     method,
     url,
     path,
@@ -155,6 +238,7 @@ function json(status: number, value: unknown): Response {
 function synthesize(
   record: SwelloShadowRequestRecord,
   platform: SwelloPlatform,
+  contentId: number,
 ): Response {
   const body = record.body;
   if (
@@ -171,7 +255,8 @@ function synthesize(
     data: {
       object: "schedule",
       shadow: true,
-      content_id: SWELLO_SHADOW_CONTENT_ID,
+      shadow_run_id: record.runId,
+      content_id: contentId,
       ...(body.client_reference === undefined
         ? {}
         : { client_reference: body.client_reference }),
@@ -181,7 +266,9 @@ function synthesize(
         source_url: body.source_url ?? null,
       },
       posts: body.accounts.map((account) => ({
-        id: `${SWELLO_SHADOW_POST_PREFIX}${account}`,
+        // Per-run, so two shadow runs on one mapped account never collide on an
+        // id the rest of this integration assumes is globally unique.
+        id: `${SWELLO_SHADOW_POST_PREFIX}${record.runId}-${account}`,
         platform,
         account: "shadow",
         account_id: account,
@@ -207,44 +294,62 @@ export function createSwelloShadowTransport(
 ): SwelloShadowTransport {
   const clock = options.now ?? (() => new Date());
   const platform = options.platform ?? "instagram";
+  const runId = options.runId ?? mintShadowRunId();
+  const contentId = shadowContentId(runId);
   const records: SwelloShadowRequestRecord[] = [];
   const shadow: typeof fetch = async (input, init) => {
-    const record = recordOf(input, init, clock());
+    const record = recordOf(input, init, clock(), runId);
     records.push(record);
-    return synthesize(record, platform);
+    return synthesize(record, platform, contentId);
   };
   shadowTransports.add(shadow);
-  return { fetch: shadow, records, last: () => records.at(-1) };
+  return { fetch: shadow, runId, contentId, records, last: () => records.at(-1) };
 }
 
-/** Thrown instead of shadowing when live dispatch is enabled. A live system
- * must fail loudly rather than quietly not send. */
+/** Thrown instead of shadowing while any live Swello switch is on. A system
+ * that is talking to the provider must fail loudly rather than quietly not
+ * send — and must never mint rows a differently-flagged sweep would pick up. */
 export class SwelloShadowRefused extends Error {
-  constructor(readonly reason: "DISPATCH_ENABLED") {
+  constructor(
+    readonly reason: "LIVE_FLAGS_ON",
+    readonly flags: readonly string[] = [],
+  ) {
     super(
-      "Swello shadow mode is refused while SWELLO_SCHEDULE_DISPATCH_ENABLED is on.",
+      `Swello shadow mode is refused while a live Swello switch is on: ${flags.join(", ") || "unknown"}.`,
     );
     this.name = "SwelloShadowRefused";
   }
 }
 
+/** The one place shadow mode decides it may run. Every entry point below calls
+ * it, so the exclusion cannot be true of one caller and false of another. */
+function shadowConfigOrRefuse() {
+  const config = swelloShadowDispatchConfig();
+  if (!config) throw new SwelloShadowRefused("LIVE_FLAGS_ON", swelloLiveFlagsEnabled());
+  return config;
+}
+
 export interface SwelloSchedulePreview {
   readonly sent: false;
+  readonly persisted: false;
   readonly outcome: "SYNTHETIC_ACCEPTED";
+  readonly runId: string;
   readonly request: SwelloShadowRequestRecord;
   readonly response: SwelloSchedule;
 }
 
 /** Build and record the SCHEDULE request Ripple would send, with no database,
  * no credential and no network. This is the artifact for the partner: the
- * request half of the wire contract, provable without the key. */
+ * request half of the wire contract, provable without the key.
+ *
+ * `value` is validated by the real client, so a caller cannot preview a body
+ * the dispatcher would refuse to send. */
 export async function previewSwelloScheduleRequest(
   value: unknown,
   idempotencyKey: string,
   options: SwelloShadowOptions = {},
 ): Promise<SwelloSchedulePreview> {
-  const config = swelloShadowDispatchConfig();
-  if (!config) throw new SwelloShadowRefused("DISPATCH_ENABLED");
+  const config = shadowConfigOrRefuse();
   const transport = createSwelloShadowTransport(options);
   const client = new SwelloClient(
     { ...config, timeoutMs: 10_000 },
@@ -256,5 +361,12 @@ export async function previewSwelloScheduleRequest(
   );
   const request = transport.records[0];
   if (!request) throw new Error("Swello shadow transport recorded no request.");
-  return { sent: false, outcome: "SYNTHETIC_ACCEPTED", request, response };
+  return {
+    sent: false,
+    persisted: false,
+    outcome: "SYNTHETIC_ACCEPTED",
+    runId: transport.runId,
+    request,
+    response,
+  };
 }

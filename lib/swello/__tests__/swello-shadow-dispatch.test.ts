@@ -1,3 +1,26 @@
+/** ⛳ MOVED TO THE NEW RULING — A SHADOW RUN OWNS NO ROW.
+ *
+ * This file used to pin `dispatchSwelloScheduleInShadow` (lib/swello/
+ * shadow-dispatch.ts), which ran the REAL dispatcher against the REAL database:
+ * it took the operation's claim (version bump + attempt token) and
+ * `recordSwelloAttempt` wrote RECEIPT_PENDING with a fixed content id of
+ * 2147483647 and `shadow-post-<account>` onto a real row — a row the receipt
+ * reconciler selects under a DIFFERENT flag
+ * (receipt-reconciliation.ts:34, SWELLO_RECEIPT_RECONCILIATION_ENABLED) and
+ * takes LIVE provider GETs for. The only thing keeping a shadow run off
+ * production was a comment.
+ *
+ * The old assertions ("claims, builds the payload, records the attempt",
+ * "marks what it wrote to the journal as unmistakably synthetic") pinned that
+ * behaviour, so they move here, inverted: the dispatcher turns a shadow
+ * transport away at the door, before the first database read, and NOTHING is
+ * claimed or recorded — under every flag state, not just while dispatch is on.
+ * The wire artifact those assertions were really about is now pinned, with no
+ * database at all, in `swello-shadow-transport.test.ts` and
+ * `scripts/__tests__/swello-shadow-readiness.test.ts`.
+ *
+ * The "the live path is unchanged" cases below are carried over untouched.
+ */
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
@@ -16,14 +39,10 @@ vi.mock("../authorized-claim", async (original) => ({
   ...(await original<typeof import("../authorized-claim")>()),
   claimAuthorizedSwelloSchedule: mocks.claim,
 }));
+import { SWELLO_LIVE_FLAGS } from "../config";
 import { dispatchSwelloSchedule } from "../dispatcher";
 import { canonicalSwelloRequest } from "../operation-journal";
-import { dispatchSwelloScheduleInShadow } from "../shadow-dispatch";
-import {
-  createSwelloShadowTransport,
-  SWELLO_SHADOW_CONTENT_ID,
-  SwelloShadowRefused,
-} from "../shadow-transport";
+import { createSwelloShadowTransport } from "../shadow-transport";
 
 const LIVE_KEY = "live-key-must-never-be-recorded";
 const now = new Date("2026-09-07T17:00:00Z");
@@ -69,11 +88,11 @@ const make = (requestBody: Record<string, unknown> = body) => ({
 });
 const realFetch = globalThis.fetch;
 const network = vi.fn(() => {
-  throw new Error("shadow dispatch reached the network");
+  throw new Error("a shadow transport reached the network");
 });
 
 beforeEach(() => {
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+  for (const flag of SWELLO_LIVE_FLAGS) vi.stubEnv(flag, "false");
   vi.stubEnv("SWELLO_API_KEY", LIVE_KEY);
   mocks.find.mockReset().mockResolvedValue(make());
   mocks.claim
@@ -92,101 +111,59 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-const run = () =>
-  dispatchSwelloScheduleInShadow(
+const dispatchWithShadowTransport = () =>
+  dispatchSwelloSchedule(
     { operationId: "operation", userId: "creator" },
-    { now: () => now, platform: "instagram" },
+    { fetch: createSwelloShadowTransport({ now: () => now }).fetch, now: () => now },
   );
 
-describe("shadow dispatch runs the whole chain and sends nothing", () => {
-  it("claims, builds the payload, records the attempt, and never calls the network", async () => {
-    const outcome = await run();
-    expect(mocks.find).toHaveBeenCalledOnce();
-    expect(mocks.claim).toHaveBeenCalledWith(
-      "operation",
-      "creator",
-      expect.any(Function),
-      {
-        version: 0,
-        requestHash: make().requestHash,
-        action: "SCHEDULE",
-      },
-    );
-    expect(outcome).toEqual({
-      sent: false,
-      result: { status: "RECEIPT_PENDING" },
-      request: {
-        at: now.toISOString(),
-        method: "POST",
-        url: "https://api.swello.ai/v1/schedule",
-        path: "/v1/schedule",
-        headers: {
-          accept: "application/json",
-          authorization: "Bearer [REDACTED]",
-          "content-type": "application/json",
-          "idempotency-key": "immutable-key",
-        },
-        body: { ...body, client_reference: "reference" },
-      },
+describe("a shadow transport never reaches persistence", () => {
+  it("is refused before the first database read, with every live switch off", async () => {
+    expect(await dispatchWithShadowTransport()).toEqual({
+      status: "SKIPPED",
+      reason: "DISABLED_OR_UNCONFIGURED",
     });
-    expect(network).not.toHaveBeenCalled();
-  });
-
-  it("marks what it wrote to the journal as unmistakably synthetic", async () => {
-    await run();
-    expect(mocks.record).toHaveBeenCalledWith(
-      {
-        operationId: "operation",
-        attemptToken: "lease-token",
-        outcome: "RECEIPT_PENDING",
-        remoteContentId: SWELLO_SHADOW_CONTENT_ID,
-        remotePostId: "shadow-post-287",
-        remoteScheduledFor: new Date(body.scheduled_for),
-      },
-      now,
-    );
-  });
-
-  it("never carries the live key into the record", async () => {
-    expect(JSON.stringify(await run())).not.toContain(LIVE_KEY);
-  });
-
-  it("needs no SWELLO_API_KEY", async () => {
-    vi.stubEnv("SWELLO_API_KEY", undefined);
-    expect((await run()).result).toEqual({ status: "RECEIPT_PENDING" });
-    expect(network).not.toHaveBeenCalled();
-  });
-
-  it("reports the chain stopping early with no payload built", async () => {
-    mocks.find.mockResolvedValue(null);
-    expect(await run()).toEqual({
-      sent: false,
-      result: { status: "SKIPPED", reason: "NOT_FOUND" },
-      request: null,
-    });
-  });
-});
-
-describe("shadow is unreachable while live dispatch is enabled", () => {
-  beforeEach(() => vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"));
-
-  it("refuses at the entry point rather than quietly not sending", async () => {
-    await expect(run()).rejects.toBeInstanceOf(SwelloShadowRefused);
     expect(mocks.find).not.toHaveBeenCalled();
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
     expect(network).not.toHaveBeenCalled();
   });
 
-  it("skips before any database read when a shadow transport reaches the dispatcher directly", async () => {
+  it.each(SWELLO_LIVE_FLAGS)(
+    "is refused the same way while %s is on",
+    async (flag) => {
+      vi.stubEnv(flag, "true");
+      expect(await dispatchWithShadowTransport()).toEqual({
+        status: "SKIPPED",
+        reason: "DISABLED_OR_UNCONFIGURED",
+      });
+      expect(mocks.find).not.toHaveBeenCalled();
+      expect(mocks.claim).not.toHaveBeenCalled();
+      expect(mocks.record).not.toHaveBeenCalled();
+      expect(network).not.toHaveBeenCalled();
+    },
+  );
+
+  it("records no journal attempt, so no synthetic remote id can ever enter a row", async () => {
+    await dispatchWithShadowTransport();
+    expect(mocks.record).not.toHaveBeenCalled();
+    // The only remote ids a shadow run mints stay inside its own transport.
     const transport = createSwelloShadowTransport({ now: () => now });
+    expect(transport.records).toHaveLength(0);
+  });
+
+  it("cannot be smuggled in as a live fetch", async () => {
+    const transport = createSwelloShadowTransport({ now: () => now });
+    const disguised = transport.fetch.bind(null) as unknown as typeof fetch;
+    // A bound copy is a DIFFERENT function object, so it is not a marked shadow
+    // transport — it therefore takes the LIVE path, which is disabled here.
     expect(
       await dispatchSwelloSchedule(
         { operationId: "operation", userId: "creator" },
-        { fetch: transport.fetch, now: () => now },
+        { fetch: disguised, now: () => now },
       ),
     ).toEqual({ status: "SKIPPED", reason: "DISABLED_OR_UNCONFIGURED" });
     expect(mocks.find).not.toHaveBeenCalled();
-    expect(transport.records).toHaveLength(0);
-    expect(network).not.toHaveBeenCalled();
   });
 });
 
