@@ -90,6 +90,7 @@ import {
   hasActiveProductionMarker,
 } from "@/lib/posts/recover-scheduled";
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
+import { lockDriveImportSettingsInTx } from "@/lib/swello/drive-settings";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
@@ -316,6 +317,19 @@ export async function recoverDriveTargetlessShells(
       continue;
     }
 
+    // A current folder opt-in is not evidence of this old shell's consent.
+    // Do not reconstruct unknown intent or delete its imported content.
+    if (folder.swelloUseAccountDefaults === true) {
+      await recordAlert({
+        severity: "WARN", source: ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY,
+        code: ALERT_CODES.DRIVE_TARGETLESS_IDENTITY_UNKNOWN,
+        message: "Target-less Drive post has no recorded TikTok consent. Current folder defaults cannot establish its original intent; manual review required.",
+        entityType: "scheduledPost", entityId: post.id,
+      });
+      result.skippedIdentityUnknown += 1;
+      result.skippedIdentityUnknownIds.push(post.id);
+      continue;
+    }
     const accountIds = folder.postToAccountIds;
     const accounts =
       accountIds.length === 0
@@ -356,9 +370,15 @@ export async function recoverDriveTargetlessShells(
     // explicit maxWait/timeout so this never relies on Prisma's 2s default
     // maxWait under pool pressure (P2028).
     const inserted = await prisma.$transaction(async (tx) => {
+      await lockDriveImportSettingsInTx(tx, folder);
+      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${post.id} FOR UPDATE`;
       const still = await tx.scheduledPost.findFirst({
         where: {
           id: post.id,
+          userId: post.userId,
+          campaignId: post.campaignId,
+          publishTransport: null,
+          publishJobId: null,
           status: post.status,
           targets: { none: {} },
         },

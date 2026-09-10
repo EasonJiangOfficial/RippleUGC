@@ -394,7 +394,7 @@ describe("#SEC-1 PATCH — repointing postToAccountIds must be owned", () => {
 
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
       data: { postToAccountIds: ["acct-1", "acct-2"] },
     });
   });
@@ -456,7 +456,7 @@ describe("PATCH — a GHOST account id must not brick the save", () => {
     expect(res.status).toBe(200);
     // The ghost is written OUT of the row, so the folder self-heals.
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
       data: { postToAccountIds: [LIVE_IG] },
     });
   });
@@ -476,7 +476,7 @@ describe("PATCH — a GHOST account id must not brick the save", () => {
 
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
       data: { postToAccountIds: [LIVE_IG, LIVE_FB] },
     });
   });
@@ -674,7 +674,7 @@ describe("igTrialReelType folder default — POST/PATCH round trip", () => {
     });
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
       data: { igTrialReelType: "performance" },
     });
     const body = await res.json();
@@ -690,7 +690,7 @@ describe("igTrialReelType folder default — POST/PATCH round trip", () => {
     const res = await PATCH(makePatchReq({ igTrialReelType: null }), { params });
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
       data: { igTrialReelType: null },
     });
     const body = await res.json();
@@ -810,7 +810,7 @@ describe("ULTRA rawFolderId/readyFolderId — validation + round trip", () => {
     );
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
       data: { readyFolderId: "ready_456-", readyFolderName: "READY" },
     });
     const body = await res.json();
@@ -830,7 +830,7 @@ describe("ULTRA rawFolderId/readyFolderId — validation + round trip", () => {
     );
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
       data: { rawFolderId: null, readyFolderId: null },
     });
     const body = await res.json();
@@ -941,7 +941,7 @@ describe("captionMode / customCaption folder setting", () => {
     );
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
       data: { captionMode: "custom", customCaption: "One caption" },
     });
     const body = await res.json();
@@ -971,7 +971,7 @@ describe("captionMode / customCaption folder setting", () => {
     const res = await PATCH(makePatchReq({ isActive: false }), { params });
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
       data: { isActive: false },
     });
   });

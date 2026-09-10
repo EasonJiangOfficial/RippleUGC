@@ -39,7 +39,10 @@ const { requireProUserMock, prismaMock, verifyDriveFoldersMock } = vi.hoisted(
     requireProUserMock: vi.fn(),
     verifyDriveFoldersMock: vi.fn(),
     prismaMock: {
-      campaign: { findFirst: vi.fn() },
+      $queryRaw: vi.fn(async () => []),
+      $transaction: vi.fn(),
+      swelloAccountMapping: { findUnique: vi.fn(), count: vi.fn() },
+      campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
       connectedAccount: { findMany: vi.fn() },
       driveWatchFolder: {
         findUnique: vi.fn(),
@@ -171,6 +174,61 @@ function postWritten(): Record<string, unknown> | null {
   const update = prismaMock.driveWatchFolder.update.mock.calls[0];
   return update ? (update[0] as { data: Record<string, unknown> }).data : null;
 }
+
+describe("Drive explicit Swello TikTok consent through the real API", () => {
+  beforeEach(() => {
+    const folder = row({ premiumRail: true, postToAccountIds: ["tt"], swelloUseAccountDefaults: null });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(folder);
+    prismaMock.driveWatchFolder.update.mockImplementation(async ({ data }) => ({ ...folder, ...data }));
+    prismaMock.$transaction.mockImplementation(async fn => fn(prismaMock));
+    prismaMock.campaign.findUnique.mockResolvedValue({ id: CAMPAIGN_ID, userId: USER_ID, fulfilment: "BOOSTED", archivedAt: null });
+    const account = { id: "tt", userId: USER_ID, campaignId: CAMPAIGN_ID, platform: "TIKTOK", provider: "PARTNER", accessToken: "", disconnectedAt: null, providerAccountId: "1", platformUserId: "partner:swello:1" };
+    prismaMock.connectedAccount.findMany.mockResolvedValue([account]);
+    prismaMock.swelloAccountMapping.findUnique.mockResolvedValue({ id: "mapping", creatorMappingId: "creator", connectedAccountId: "tt", platform: "TIKTOK", remoteAccountId: 1, creatorMapping: { creatorUserId: USER_ID, campaignId: CAMPAIGN_ID, revokedAt: null }, connectedAccount: account });
+    prismaMock.swelloAccountMapping.count.mockResolvedValue(1);
+  });
+  it.each(["POST", "PATCH"])("%s persists and returns only explicit consent", async method => {
+    const input = { tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS" }, ...(method === "POST" ? { folderId: "folder", folderName: "Videos", postToAccountIds: ["tt"], premiumRail: true } : {}) };
+    const response = method === "POST" ? await POST(postReq(input), { params }) : await PATCH(patchReq(input), { params });
+    expect(response.status).toBeLessThan(300);
+    expect((await response.json()).swelloUseAccountDefaults).toBe(true);
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(postWritten()).not.toHaveProperty("tiktokSettings");
+  });
+  it("rejects unknown mode fields and mixed native input before writing", async () => {
+    expect((await PATCH(patchReq({ tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS", allowComment: true } }), { params })).status).toBe(400);
+    expect((await PATCH(patchReq({ tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS" }, tiktokAllowComment: false }), { params })).status).toBe(409);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+  it("omission preserves consent; explicit native choices revoke it", async () => {
+    const folder = row({ premiumRail: true, postToAccountIds: ["tt"], swelloUseAccountDefaults: true });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(folder);
+    prismaMock.driveWatchFolder.update.mockImplementation(async ({ data }) => ({ ...folder, ...data }));
+    expect((await PATCH(patchReq({ autoApprove: false }), { params })).status).toBe(200);
+    expect(patchWritten()).not.toHaveProperty("swelloUseAccountDefaults");
+    prismaMock.driveWatchFolder.update.mockClear();
+    expect((await PATCH(patchReq({ tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false }), { params })).status).toBe(200);
+    expect(patchWritten()).toMatchObject({ swelloUseAccountDefaults: false, tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false });
+  });
+  it("rejects unavailable capability before persisting", async () => {
+    prismaMock.swelloAccountMapping.count.mockResolvedValue(0);
+    expect((await PATCH(patchReq({ tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS" } }), { params })).status).toBe(409);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+  it.each(["accounts", "rail"])("rejects a stale native %s edit after another request grants consent", async field => {
+    const stale = row({ premiumRail: true, postToAccountIds: ["tt"], swelloUseAccountDefaults: null });
+    const current = { ...stale, swelloUseAccountDefaults: true, updatedAt: new Date(stale.updatedAt.getTime() + 1) };
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValueOnce(stale).mockResolvedValue(current);
+    prismaMock.connectedAccount.findMany.mockImplementation(async ({ where }) => where.id.in.map((id: string) => ({ id, userId: USER_ID })));
+    prismaMock.driveWatchFolder.update.mockImplementation(async ({ where, data }) => {
+      if ("swelloUseAccountDefaults" in where && where.swelloUseAccountDefaults !== current.swelloUseAccountDefaults) throw { code: "P2025" };
+      return Object.assign(current, data);
+    });
+    const response = await PATCH(patchReq(field === "accounts" ? { postToAccountIds: ["different"] } : { premiumRail: false }), { params });
+    expect(response.status).toBe(409);
+    expect(current).toMatchObject({ postToAccountIds: ["tt"], premiumRail: true, swelloUseAccountDefaults: true });
+  });
+});
 
 describe("PATCH drive-watch — the folder's rail is a real choice", () => {
   it("persists an explicit boosted choice", async () => {

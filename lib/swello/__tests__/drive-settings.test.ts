@@ -1,0 +1,72 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import type { Prisma } from "@prisma/client";
+import { driveTikTokFields, lockDriveImportSettingsInTx, validateDriveSwelloSettingsInTx } from "../drive-settings";
+import { tikTokSettingsSchema } from "../tiktok-settings";
+
+const native = { privacyLevel: "SELF_ONLY" as const, allowComment: false, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false };
+const defaults = { mode: "SWELLO_ACCOUNT_DEFAULTS" as const };
+const snapshot = { id: "folder", userId: "user", campaignId: "campaign", updatedAt: new Date(100), swelloUseAccountDefaults: true, premiumRail: true, postToAccountIds: ["tt"] };
+let current: Record<string, unknown>;
+let account: Record<string, unknown>;
+let mapping: Record<string, unknown>;
+let accounts: Record<string, unknown>[];
+const query = vi.fn(async () => []);
+const available = vi.fn(async () => 1);
+const tx = {
+  $queryRaw: query,
+  driveWatchFolder: { findUnique: async () => current },
+  campaign: { findUnique: async () => ({ id: "campaign", userId: "user", fulfilment: "BOOSTED", archivedAt: null }) },
+  connectedAccount: { findMany: async () => accounts },
+  swelloAccountMapping: { findUnique: async () => mapping, count: available },
+} as unknown as Prisma.TransactionClient;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  current = { ...snapshot, isActive: true };
+  account = { id: "tt", userId: "user", campaignId: "campaign", platform: "TIKTOK", provider: "PARTNER", disconnectedAt: null, accessToken: "", providerAccountId: "1", platformUserId: "partner:swello:1" };
+  accounts = [account];
+  available.mockResolvedValue(1);
+  mapping = { id: "mapping", creatorMappingId: "creator-mapping", connectedAccountId: "tt", platform: "TIKTOK", remoteAccountId: 1, creatorMapping: { creatorUserId: "user", campaignId: "campaign", revokedAt: null }, connectedAccount: account };
+});
+const validate = (data: Record<string, unknown> = {}) => validateDriveSwelloSettingsInTx(tx, { userId: "user", campaignId: "campaign", existing: snapshot, data });
+
+it("only an explicit mode grants consent; native settings revoke it", () => {
+  expect(driveTikTokFields({})).toEqual({});
+  expect(driveTikTokFields({ tiktokSettings: defaults })).toEqual({ swelloUseAccountDefaults: true });
+  expect(driveTikTokFields({ tiktokSettings: native })).toMatchObject({ swelloUseAccountDefaults: false, tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false });
+  expect(driveTikTokFields({ tiktokAllowComment: false })).toEqual({ swelloUseAccountDefaults: false });
+  expect(() => driveTikTokFields({ tiktokSettings: defaults, tiktokPrivacyLevel: "SELF_ONLY" })).toThrow();
+  expect(tikTokSettingsSchema.safeParse({ ...defaults, allowComment: false }).success).toBe(false);
+});
+it("validates current owned TikTok mapping and takes locks without sending or charging", async () => { await expect(validate()).resolves.toBeUndefined(); expect(query).toHaveBeenCalled(); });
+it.each(["native", "foreign", "disconnected", "platform", "identity", "revoked"])("refuses %s mapping", async reason => {
+  if (reason === "native") account.provider = "POST_FOR_ME";
+  if (reason === "foreign") account.userId = "other";
+  if (reason === "disconnected") account.disconnectedAt = new Date();
+  if (reason === "platform") mapping.platform = "INSTAGRAM";
+  if (reason === "identity") account.providerAccountId = "2";
+  if (reason === "revoked") (mapping.creatorMapping as Record<string, unknown>).revokedAt = new Date();
+  await expect(validate()).rejects.toThrow();
+});
+it("rejects stale folder reads before persisting new consent", async () => { current.updatedAt = new Date(101); await expect(validate()).rejects.toThrow("changed"); });
+it("rejects a normal rail or commercial disclosures", async () => {
+  await expect(validate({ premiumRail: false })).rejects.toThrow();
+  await expect(validate({ tiktokIsBrandOrganic: true })).rejects.toThrow("disclosures");
+});
+it("refuses mixed native and Swello TikTok accounts under one folder mode", async () => {
+  accounts.push({ ...account, id: "native", provider: "POST_FOR_ME" });
+  await expect(validate({ postToAccountIds: ["tt", "native"] })).rejects.toThrow("cannot share");
+});
+it("capability loss permits pausing but never a new consent grant bundled with pause", async () => {
+  available.mockResolvedValue(0);
+  await expect(validate({ isActive: false })).resolves.toBeUndefined();
+  await expect(validate({ swelloUseAccountDefaults: true, isActive: false })).rejects.toThrow();
+});
+it("imports preserve saved intent when the mapping is revoked; authorization remains responsible for delivery", async () => {
+  (mapping.creatorMapping as Record<string, unknown>).revokedAt = new Date();
+  await expect(lockDriveImportSettingsInTx(tx, snapshot)).resolves.toEqual([account]);
+});
+it("imports reject changed folder intent under lock", async () => {
+  current.swelloUseAccountDefaults = false;
+  await expect(lockDriveImportSettingsInTx(tx, snapshot)).rejects.toThrow("changed");
+});

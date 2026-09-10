@@ -45,6 +45,23 @@ import {
   normalizeDriveCaptionMode,
 } from "@/lib/drive/auto-caption";
 import { z } from "zod";
+import type { DriveWatchFolder, Prisma } from "@prisma/client";
+import { tikTokSettingsSchema } from "@/lib/swello/tiktok-settings";
+import { driveTikTokFields, DriveSwelloSettingsRefusal, validateDriveSwelloSettingsInTx } from "@/lib/swello/drive-settings";
+
+async function withDriveConsentValidation<T>(existing: DriveWatchFolder | null, userId: string, campaignId: string, data: Record<string, unknown>, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  // The legacy fast path's UPDATE also compares the observed consent marker.
+  // A concurrent grant must not let this stale snapshot repoint its consent.
+  if (existing?.swelloUseAccountDefaults !== true && data.swelloUseAccountDefaults !== true) return write(prisma);
+  return prisma.$transaction(async tx => {
+    await validateDriveSwelloSettingsInTx(tx, { existing, userId, campaignId, data });
+    return write(tx);
+  });
+}
+
+function driveConsentRefusal(error: DriveSwelloSettingsRefusal) {
+  return NextResponse.json({ error: error.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 //
@@ -180,6 +197,7 @@ function sanitizeWatchFolder(wf: {
   youtubeCategoryId: string | null;
   youtubeMadeForKids: boolean | null;
   tiktokPrivacyLevel: string | null;
+  swelloUseAccountDefaults?: boolean | null;
   tiktokAllowComment: boolean;
   tiktokAllowDuet: boolean;
   tiktokAllowStitch: boolean;
@@ -217,6 +235,7 @@ function sanitizeWatchFolder(wf: {
     youtubeCategoryId: wf.youtubeCategoryId,
     youtubeMadeForKids: wf.youtubeMadeForKids,
     tiktokPrivacyLevel: wf.tiktokPrivacyLevel,
+    swelloUseAccountDefaults: wf.swelloUseAccountDefaults ?? null,
     tiktokAllowComment: wf.tiktokAllowComment,
     tiktokAllowDuet: wf.tiktokAllowDuet,
     tiktokAllowStitch: wf.tiktokAllowStitch,
@@ -325,6 +344,7 @@ const youtubeDefaultsSchema = z.object({
 });
 
 const tiktokDefaultsSchema = z.object({
+  tiktokSettings: tikTokSettingsSchema.optional(),
   tiktokPrivacyLevel: z
     .enum([
       "PUBLIC_TO_EVERYONE",
@@ -523,7 +543,11 @@ export async function POST(
   const postToAccountIds = resolvedAccounts.accountIds;
 
   // Build the per-platform defaults object (only include if provided)
+  let consentFields;
+  try { consentFields = driveTikTokFields(parsed.data); }
+  catch (error) { if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error; }
   const platformDefaults = {
+    ...consentFields,
     ...(timezone !== undefined ? { timezone } : {}),
     ...(premiumRail !== undefined ? { premiumRail } : {}),
     ...(postWindowStartHour !== undefined ? { postWindowStartHour } : {}),
@@ -627,8 +651,8 @@ export async function POST(
   let watchFolder;
   if (existing) {
     try {
-      watchFolder = await prisma.driveWatchFolder.update({
-        where: { campaignId: id, ...postCredentialGuard },
+      watchFolder = await withDriveConsentValidation(existing, userId!, id, { ...platformDefaults, postToAccountIds }, tx => tx.driveWatchFolder.update({
+        where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, ...postCredentialGuard },
         data: {
           folderId,
           folderName,
@@ -641,8 +665,9 @@ export async function POST(
           ...platformDefaults,
           ...ultraFolderFields,
         },
-      });
+      }));
     } catch (err) {
+      if (err instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(err);
       if (isRecordNotFoundError(err)) {
         return NextResponse.json(
           { error: "Drive account changed during save, please retry" },
@@ -652,7 +677,8 @@ export async function POST(
       throw err;
     }
   } else {
-    watchFolder = await prisma.driveWatchFolder.create({
+    try {
+    watchFolder = await withDriveConsentValidation(null, userId!, id, { ...platformDefaults, postToAccountIds }, tx => tx.driveWatchFolder.create({
       data: {
         userId: userId!,
         campaignId: id,
@@ -668,7 +694,8 @@ export async function POST(
         ...platformDefaults,
         ...ultraFolderFields,
       },
-    });
+    }));
+    } catch (error) { if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error; }
   }
 
   const postPayload = sanitizeWatchFolder(watchFolder);
@@ -683,6 +710,7 @@ export async function POST(
 // ─── PATCH ────────────────────────────────────────────────────────────────────
 
 const patchSchema = z.object({
+  tiktokSettings: tikTokSettingsSchema.optional(),
   folderId: DRIVE_FOLDER_ID.optional(),
   folderName: FOLDER_NAME.optional(),
   // ULTRA two-folder flow (null clears → back to single-folder behavior).
@@ -1079,7 +1107,7 @@ export async function PATCH(
   }
 
   const data: Record<string, unknown> = {};
-  const { customTimes, ...rest } = parsed.data;
+  const { customTimes, tiktokSettings: _tiktokSettings, ...rest } = parsed.data;
 
   // Only include explicitly provided fields
   for (const [key, value] of Object.entries(rest)) {
@@ -1087,6 +1115,8 @@ export async function PATCH(
       data[key] = value;
     }
   }
+  try { Object.assign(data, driveTikTokFields(parsed.data)); }
+  catch (error) { if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error; }
 
   if (customTimes !== undefined) {
     data.customTimes = customTimes ? JSON.stringify(customTimes) : null;
@@ -1184,11 +1214,12 @@ export async function PATCH(
 
   let updated;
   try {
-    updated = await prisma.driveWatchFolder.update({
-      where: { campaignId: id, ...patchCredentialGuard },
+    updated = await withDriveConsentValidation(existing, userId!, id, data, tx => tx.driveWatchFolder.update({
+      where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, ...patchCredentialGuard },
       data,
-    });
+    }));
   } catch (err) {
+    if (err instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(err);
     if (isRecordNotFoundError(err)) {
       return refusePatch({
         campaignId: id,
