@@ -37,3 +37,16 @@ export function swelloScheduleDispatchConfig(): SwelloConfig | null {
   if (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED !== "true") return null;
   return swelloConfig();
 }
+
+/** SHADOW MODE credential. Deliberately NOT a key: shadow mode never reads
+ * `SWELLO_API_KEY`, so a shadow request carries no secret to redact, log or
+ * leak, and could not authenticate even if something tried to send it. */
+export const SWELLO_SHADOW_CREDENTIAL = "shadow-mode-no-live-credential";
+
+/** Shadow dispatch config (lib/swello/shadow-transport.ts). Null while live
+ * dispatch is ON: a live system must never silently shadow instead of sending.
+ * Never returns the live key, and never requires one. */
+export function swelloShadowDispatchConfig(): SwelloConfig | null {
+  if (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true") return null;
+  return { apiKey: SWELLO_SHADOW_CREDENTIAL };
+}
