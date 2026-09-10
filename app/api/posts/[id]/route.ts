@@ -5,6 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
 import { z } from "zod";
 import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
@@ -241,15 +242,7 @@ const patchSchema = z.object({
   youtubeSettings: z
     .record(
       z.string(),
-      z.object({
-        title: z.string().trim().min(1).max(100),
-        privacy: z.enum(["public", "unlisted", "private"]),
-        // categoryId is optional in PATCH because the planner UI started
-        // shipping it after this route — older clients without the field
-        // continue to work; the server doesn't persist it on PostTarget.
-        categoryId: z.string().min(1).optional(),
-        madeForKids: z.boolean(),
-      }),
+      youtubePatchSettingsSchema,
     )
     .optional(),
   // Per-account Instagram settings keyed by connectedAccountId. Same shape
@@ -1736,8 +1729,8 @@ async function patchHandler(
   }
 
   const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, handOffEditorUserId, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview, premiumRail: requestedPremiumRail } = parsed.data;
-  if (footageAction && Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults)) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
-  if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults)) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
+  if (footageAction && (Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults))) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
+  if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && (Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults))) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
 
   // Stored ownership, never the rollout flag, decides whether legacy mutation
   // code may run. Harmless board edits have no release/enqueue fallthrough.
@@ -3327,9 +3320,9 @@ async function patchHandler(
         if (!owner || owner.publishTransport !== null) throw new PostTransportOwnedError();
         // New explicit consent is validated and saved by the later atomic
         // target transaction; its debit belongs to Swello authorization.
-        const requestedDefaults = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults);
+        const requestedDefaults = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults);
         const existingDefaults = await tx.postTarget.findMany({ where: { scheduledPostId: id, swelloUseAccountDefaults: true }, select: { connectedAccountId: true } });
-        const retainedDefaults = existingDefaults.some(target => (!postToAccountIds || postToAccountIds.includes(target.connectedAccountId)) && !tiktokSettings?.[target.connectedAccountId]);
+        const retainedDefaults = existingDefaults.some(target => (!postToAccountIds || postToAccountIds.includes(target.connectedAccountId)) && !tiktokSettings?.[target.connectedAccountId] && !youtubeSettings?.[target.connectedAccountId]);
         if (requestedDefaults || retainedDefaults) return { charged: false };
         return recordScheduledPostPublishable(
           { ...promotionIntent, tx },
@@ -3847,26 +3840,29 @@ async function patchHandler(
         }
         throw err;
       }
-    } else if (tiktokSettings) {
-      if (Object.values(tiktokSettings).some(settings => !usesSwelloTikTokDefaults(settings) && settings.isBrandedContent && settings.privacyLevel === "SELF_ONLY")) return NextResponse.json({ error: "TikTok branded content cannot use the private (Only Me) privacy level." }, { status: 400 });
+    } else if (tiktokSettings || youtubeSettings) {
+      if (Object.values(tiktokSettings ?? {}).some(settings => !usesSwelloTikTokDefaults(settings) && settings.isBrandedContent && settings.privacyLevel === "SELF_ONLY")) return NextResponse.json({ error: "TikTok branded content cannot use the private (Only Me) privacy level." }, { status: 400 });
       cas = await prisma.$transaction(async tx => {
         const defaultsIds = swelloTikTokDefaultsAccountIds(tiktokSettings, Object.keys(tiktokSettings ?? {}));
+        const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettings, Object.keys(youtubeSettings ?? {}));
         await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: defaultsIds, scheduledPostId: id });
+        await lockSwelloYouTubeDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: youtubeDefaultsIds, scheduledPostId: id });
         const result = await tx.scheduledPost.updateMany({ where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null }, data: { ...casData, updatedAt: new Date() } });
         if (result.count !== 1) return result;
         const targets = await tx.postTarget.findMany({ where: { scheduledPostId: id }, include: { connectedAccount: true } });
         swelloTikTokDefaultsAccountIds(tiktokSettings, targets.filter(t => t.connectedAccount.platform === "TIKTOK" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
+        swelloYouTubeDefaultsAccountIds(youtubeSettings, targets.filter(t => t.connectedAccount.platform === "YOUTUBE" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
         for (const target of targets) {
           if (target.status === "PUBLISHED" || target.status === "PUBLISHING") continue;
           const settings = tiktokSettings?.[target.connectedAccountId];
           if (settings && target.connectedAccount.platform === "TIKTOK") await tx.postTarget.update({ where: { id: target.id }, data: tikTokTargetFields(settings) });
           const yt = youtubeSettings?.[target.connectedAccountId];
-          if (yt && target.connectedAccount.platform === "YOUTUBE") await tx.postTarget.update({ where: { id: target.id }, data: { youtubeTitle: yt.title, youtubePrivacy: yt.privacy, youtubeMadeForKids: yt.madeForKids, ...(yt.categoryId ? { youtubeCategoryId: yt.categoryId } : {}) } });
+          if (yt && target.connectedAccount.platform === "YOUTUBE") await tx.postTarget.update({ where: { id: target.id }, data: youtubeTargetFields(yt) });
           const ig = instagramSettings?.[target.connectedAccountId];
           if (ig && target.connectedAccount.platform === "INSTAGRAM") await tx.postTarget.update({ where: { id: target.id }, data: { igTrialReelType: ig.trialReel ? ig.trialReelType : null } });
         }
         tikTokSettingsApplied = true;
-        if (defaultsIds.length) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
+        if (defaultsIds.length || youtubeDefaultsIds.length) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
         return result;
       });
     } else {
@@ -4003,10 +3999,19 @@ async function patchHandler(
     const youtubeSettingsMap: NonNullable<typeof youtubeSettings> = {
       ...(youtubeSettings ?? {}),
     };
+    const existingYouTubeTargets = await prisma.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "YOUTUBE" } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true, youtubeTitle: true, youtubePrivacy: true, youtubeCategoryId: true, youtubeMadeForKids: true } });
     const fallbackYouTubeTitle =
       (description ?? "").trim().slice(0, 95) || "Untitled post";
     for (const a of ownedAccounts.filter((x) => x.platform === "YOUTUBE")) {
       if (!youtubeSettingsMap[a.id]) {
+        const prior = existingYouTubeTargets.find(t => t.connectedAccountId === a.id);
+        if (prior?.swelloUseAccountDefaults === true) {
+          // Carry a real prior choice only for this same account. Malformed
+          // consent is not repaired by inventing a new kids confirmation.
+          if (!prior.youtubeTitle || prior.youtubeMadeForKids !== false) throw new SwelloTikTokSettingsRefusal();
+          youtubeSettingsMap[a.id] = { mode: "SWELLO_ACCOUNT_DEFAULTS", title: prior.youtubeTitle, madeForKids: false };
+          continue;
+        }
         youtubeSettingsMap[a.id] = {
           title: fallbackYouTubeTitle,
           privacy: "public",
@@ -4087,12 +4092,8 @@ async function patchHandler(
           : {}),
         ...(youtube
           ? {
-              youtubeTitle: youtube.title,
-              youtubePrivacy: youtube.privacy,
-              youtubeMadeForKids: youtube.madeForKids,
-              ...(youtube.categoryId
-                ? { youtubeCategoryId: youtube.categoryId }
-                : {}),
+              ...(usesSwelloYouTubeDefaults(youtube) ? (() => { const prior = existingYouTubeTargets.find(t => t.connectedAccountId === account.id); return prior ? { youtubePrivacy: prior.youtubePrivacy, youtubeCategoryId: prior.youtubeCategoryId } : {}; })() : {}),
+              ...youtubeTargetFields(youtube),
             }
           : {}),
         ...(igTrialReelType ? { igTrialReelType } : {}),
@@ -4138,9 +4139,12 @@ async function patchHandler(
       ? await requestEffectivePlan()
       : null;
     const retarget = await prisma.$transaction(async (tx) => {
-      const defaultsIds = swelloTikTokDefaultsAccountIds(Object.fromEntries(ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => [a.id, effectiveTikTok(a.id)!])), ownedAccounts.map(a => a.id));
+      const tikTokDefaultsIds = swelloTikTokDefaultsAccountIds(Object.fromEntries(ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => [a.id, effectiveTikTok(a.id)!])), ownedAccounts.map(a => a.id));
+      const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettingsMap, ownedAccounts.filter(a => a.platform === "YOUTUBE").map(a => a.id));
+      const defaultsIds = [...tikTokDefaultsIds, ...youtubeDefaultsIds];
       swelloTikTokDefaultsAccountIds(tiktokSettings, ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => a.id));
-      await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: defaultsIds, scheduledPostId: id });
+      await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: tikTokDefaultsIds, scheduledPostId: id });
+      await lockSwelloYouTubeDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: youtubeDefaultsIds, scheduledPostId: id });
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
@@ -4148,9 +4152,16 @@ async function patchHandler(
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
       if (locked.publishTransport !== null) throw new PostTransportOwnedError();
-      const freshTikTokTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "TIKTOK" } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true } });
+      const freshYouTubeTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "YOUTUBE" } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true, youtubeTitle: true, youtubePrivacy: true, youtubeCategoryId: true, youtubeMadeForKids: true } });
+      for (const account of ownedAccounts.filter(a => a.platform === "YOUTUBE")) {
+        if (youtubeSettings?.[account.id] !== undefined) continue;
+        const before = existingYouTubeTargets.find(t => t.connectedAccountId === account.id);
+        const fresh = freshYouTubeTargets.find(t => t.connectedAccountId === account.id);
+        if ((before?.swelloUseAccountDefaults === true || fresh?.swelloUseAccountDefaults === true) && JSON.stringify(before) !== JSON.stringify(fresh)) throw new SwelloTikTokSettingsRefusal();
+      }
+      const freshTikTokTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: { in: ["TIKTOK", "YOUTUBE"] } } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true } });
       for (const target of targetRows) {
-        if (tiktokSettings?.[target.connectedAccountId] !== undefined) continue;
+        if (tiktokSettings?.[target.connectedAccountId] !== undefined || youtubeSettings?.[target.connectedAccountId] !== undefined) continue;
         const prior = freshTikTokTargets.find(t => t.connectedAccountId === target.connectedAccountId);
         if (("swelloUseAccountDefaults" in target && target.swelloUseAccountDefaults === true) !== (prior?.swelloUseAccountDefaults === true)) throw new SwelloTikTokSettingsRefusal();
       }
@@ -4414,12 +4425,7 @@ async function patchHandler(
         if (t.connectedAccount.platform === "YOUTUBE" && yt) {
           await tx.postTarget.update({
             where: { id: t.id, scheduledPost: { publishTransport: null } },
-            data: {
-              youtubeTitle: yt.title,
-              youtubePrivacy: yt.privacy,
-              youtubeMadeForKids: yt.madeForKids,
-              ...(yt.categoryId ? { youtubeCategoryId: yt.categoryId } : {}),
-            },
+            data: youtubeTargetFields(yt),
           });
         }
 

@@ -51,10 +51,83 @@ import { NextRequest } from "next/server";
 import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
 import { POST } from "@/app/api/posts/route";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
+import { claimAuthorizedSwelloSchedule } from "@/lib/swello/authorized-claim";
 const params = Promise.resolve({ id: pid });
 const request = (body: unknown, suffix = "") => new NextRequest(`http://localhost/api/posts/${pid}${suffix}`, { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
 const ttId = "swello-patch-9912";
 const accountDefaults = { mode: "SWELLO_ACCOUNT_DEFAULTS" };
+const youtubeDefaults = { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Explicit YouTube title", madeForKids: false };
+async function youTubeFixture() {
+  await db.connectedAccount.update({ where: { id: ttId }, data: { platform: "YOUTUBE" } });
+  await db.swelloAccountMapping.update({ where: { id: `${ttId}-map` }, data: { platform: "YOUTUBE" } });
+  await db.scheduledPost.update({ where: { id: pid }, data: { status: "PENDING_APPROVAL", creatorRequireApproval: true } });
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "PENDING_APPROVAL" } });
+}
+it("YouTube account-only retarget refuses a title changed after its carryover read", async () => {
+  await youTubeFixture();
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { swelloUseAccountDefaults: true, youtubeTitle: "Old title", youtubeMadeForKids: false } });
+  const original = appDb.postTarget.findMany.bind(appDb.postTarget);
+  let changed = false;
+  const spy = vi.spyOn(appDb.postTarget, "findMany").mockImplementation((async (args: any) => {
+    const result = await original(args);
+    if (!changed && args.where?.connectedAccount?.platform === "YOUTUBE") {
+      changed = true;
+      await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { youtubeTitle: "Concurrent title" } });
+    }
+    return result;
+  }) as typeof appDb.postTarget.findMany);
+  try { expect((await PATCH(request({ postToAccountIds: [ttId] }), { params })).status).toBe(409); }
+  finally { spy.mockRestore(); }
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ youtubeTitle: "Concurrent title" });
+});
+it.each(["enabled", "dispatch off", "key absent"])("explicit YouTube POST uses provider consent with %s", async disabled => {
+  await youTubeFixture();
+  if (disabled !== "enabled") vi.stubEnv(disabled === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", disabled === "dispatch off" ? "false" : "");
+  const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "explicit YouTube", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: false, premiumRail: true, youtubeSettings: { [ttId]: youtubeDefaults } }) }));
+  const body = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(201);
+  expect(await db.scheduledPost.findUnique({ where: { id: body.id } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+  if (disabled === "enabled") {
+    const authorized = await authorizeSwelloSchedule({ userId: uid, scheduledPostId: body.id, revision: 1, transport: "SWELLO" });
+    const operation = await db.swelloOperation.findUniqueOrThrow({ where: { id: authorized.operationIds[0] } });
+    expect(operation.requestBody).toMatchObject({ title: youtubeDefaults.title });
+    expect(JSON.stringify(operation.authorizationSnapshot)).toContain('"swelloUseAccountDefaults":true');
+    expect(await claimAuthorizedSwelloSchedule(operation.id, uid)).toBeTruthy();
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+  }
+  await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
+});
+it("YouTube held consent stays pending without a charge after mapping revocation", async () => {
+  await youTubeFixture();
+  expect((await PATCH(request({ youtubeSettings: { [ttId]: youtubeDefaults } }), { params })).status).toBe(200);
+  await db.swelloCreatorMapping.update({ where: { id: mid }, data: { revokedAt: new Date() } });
+  expect((await PATCH(request({ creatorRequireApproval: false }), { params })).status).toBe(200);
+  expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  await expect(authorizeSwelloSchedule({ userId: uid, scheduledPostId: pid, revision: 1, transport: "SWELLO" })).rejects.toBeTruthy();
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+});
+it("YouTube consent is never inferred for a newly selected account", async () => {
+  await youTubeFixture();
+  expect((await PATCH(request({ youtubeSettings: { [ttId]: youtubeDefaults } }), { params })).status).toBe(200);
+  const otherId = "swello-patch-9913";
+  await db.connectedAccount.update({ where: { id: otherId }, data: { platform: "YOUTUBE" } });
+  await db.swelloAccountMapping.update({ where: { id: `${otherId}-map` }, data: { platform: "YOUTUBE" } });
+  expect((await PATCH(request({ postToAccountIds: [otherId] }), { params })).status).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: otherId } })).toMatchObject({ swelloUseAccountDefaults: false });
+});
+it("YouTube settings saves preserve native choices, carry only same-account consent, and native writes revoke it", async () => {
+  await youTubeFixture();
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { youtubePrivacy: "private", youtubeCategoryId: "22", youtubeMadeForKids: true } });
+  expect((await PATCH(request({ youtubeSettings: { [ttId]: youtubeDefaults } }), { params })).status).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true, youtubePrivacy: "private", youtubeCategoryId: "22", youtubeMadeForKids: false });
+  expect((await PATCH(request({ postToAccountIds: [ttId] }), { params })).status).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true, youtubeTitle: youtubeDefaults.title, youtubePrivacy: "private", youtubeCategoryId: "22" });
+  expect((await PATCH(request({ youtubeSettings: { [ttId]: { title: "Native again", privacy: "unlisted", categoryId: "10", madeForKids: true } } }), { params })).status).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: false, youtubePrivacy: "unlisted", youtubeCategoryId: "10", youtubeMadeForKids: true });
+});
 async function tikTokFixture() {
   await db.connectedAccount.update({ where: { id: ttId }, data: { platform: "TIKTOK" } });
   await db.swelloAccountMapping.update({ where: { id: `${ttId}-map` }, data: { platform: "TIKTOK" } });
@@ -122,8 +195,8 @@ it.each([["dispatch off", false], ["key absent", false], ["dispatch off", true],
   await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
   expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
 });
-it.each([false, true])("mixed TikTok/Instagram settings are atomic, injected failure=%s", async fail => {
-  await tikTokFixture();
+it.each([["TIKTOK", false], ["TIKTOK", true], ["YOUTUBE", false], ["YOUTUBE", true]] as const)("mixed %s/Instagram settings are atomic, injected failure=%s", async (platform, fail) => {
+  if (platform === "TIKTOK") await tikTokFixture(); else await youTubeFixture();
   const before = await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } });
   const original = appDb.$transaction.bind(appDb);
   const spy = fail ? vi.spyOn(appDb, "$transaction").mockImplementation(((callback: any, options: any) => original(async tx => {
@@ -135,7 +208,7 @@ it.each([false, true])("mixed TikTok/Instagram settings are atomic, injected fai
     return callback(tx);
   }, options)) as typeof appDb.$transaction) : null;
   try {
-    const response = await PATCH(request({ description: "mixed update", tiktokSettings: { [ttId]: accountDefaults }, instagramSettings: { "swello-patch-9913": { trialReel: false, trialReelType: "manual" } } }), { params });
+    const response = await PATCH(request({ description: "mixed update", ...(platform === "TIKTOK" ? { tiktokSettings: { [ttId]: accountDefaults } } : { youtubeSettings: { [ttId]: youtubeDefaults } }), instagramSettings: { "swello-patch-9913": { trialReel: false, trialReelType: "manual" } } }), { params });
     expect(response.status, JSON.stringify(await response.json())).toBe(fail ? 500 : 200);
   } finally { spy?.mockRestore(); }
   const after = await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } });

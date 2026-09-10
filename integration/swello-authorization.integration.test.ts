@@ -79,6 +79,18 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "INTENT" } })).toBe(2);
     expect(Number((await db.creditLedgerEntry.aggregate({ where: { userId: uid }, _sum: { amountCredits: true } }))._sum.amountCredits)).toBe(await balance());
   });
+  it.each(["consent", "title", "mapping"])("explicit YouTube authorization refuses stale %s at claim", async changed => {
+    const accountId = "swello-atomic-8878";
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "YOUTUBE" } });
+    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { platform: "YOUTUBE" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { swelloUseAccountDefaults: true, youtubeTitle: "Explicit title", youtubePrivacy: "private", youtubeCategoryId: "22", youtubeMadeForKids: false } });
+    const result = await prepare();
+    if (changed === "mapping") await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: new Date() } });
+    else await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: changed === "consent" ? { swelloUseAccountDefaults: false } : { youtubeTitle: "Changed title" } });
+    await expect(claimAuthorizedSwelloSchedule(result.operationIds[0], uid)).rejects.toBeTruthy();
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "INTENT" } })).toBe(2);
+    expect(Number((await db.creditLedgerEntry.aggregate({ where: { userId: uid }, _sum: { amountCredits: true } }))._sum.amountCredits)).toBe(await balance());
+  });
   it("a YouTube title survives authorization and two racing claims grant one lease", async () => {
     const accountId = "swello-atomic-8878";
     await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "YOUTUBE" } });
