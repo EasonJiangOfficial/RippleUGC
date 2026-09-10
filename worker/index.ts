@@ -5858,7 +5858,7 @@ const driveSlotFillStore: SlotFillStore = {
         hashtags: true,
         scheduledAt: true,
         creatorRequireApproval: true,
-        targets: { select: { id: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true } },
+        targets: { select: { id: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true, tiktokSoundUrl: true } },
       },
       take: args.take,
       skip: args.skip,
@@ -6021,10 +6021,10 @@ async function fillPlannedSlot(args: {
       await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${claimed.id} FOR UPDATE`;
       const currentTargets = await tx.postTarget.findMany({ where: { scheduledPostId: claimed.id }, include: { connectedAccount: true } });
       if (currentTargets.length !== claimed.targets.length || currentTargets.some(target =>
-        !claimed.targets.some(prior => prior.id === target.id && prior.swelloUseAccountDefaults === target.swelloUseAccountDefaults && prior.igFacebookCrosspost === target.igFacebookCrosspost) || target.connectedAccount.userId !== folder.userId ||
+        !claimed.targets.some(prior => prior.id === target.id && prior.swelloUseAccountDefaults === target.swelloUseAccountDefaults && prior.igFacebookCrosspost === target.igFacebookCrosspost && (prior.tiktokSoundUrl ?? null) === (target.tiktokSoundUrl ?? null)) || target.connectedAccount.userId !== folder.userId ||
         (hasExplicitSwelloIntent(target) && target.connectedAccount.campaignId !== folder.campaignId) ||
         (hasExplicitSwelloIntent(target) && !driveFolderRail(folder)) ||
-        (folder.swelloUseAccountDefaults === true && target.connectedAccount.platform === "TIKTOK" && target.swelloUseAccountDefaults !== true) ||
+        (folder.swelloUseAccountDefaults === true && target.connectedAccount.platform === "TIKTOK" && (target.swelloUseAccountDefaults !== true || (target.tiktokSoundUrl ?? null) !== (folder.tiktokSoundUrl ?? null))) ||
         (typeof folder.igFacebookCrosspost === "boolean" && target.connectedAccount.platform === "INSTAGRAM" && target.igFacebookCrosspost !== folder.igFacebookCrosspost))) {
         throw new DriveSwelloSettingsRefusal("Planned targets changed or carry different Swello consent. Review the planned post before filling it from Drive.");
       }

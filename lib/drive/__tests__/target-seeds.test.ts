@@ -25,6 +25,15 @@ afterEach(() => {
 });
 
 describe("buildDriveTargetSeeds", () => {
+  it("stamps sound only onto explicit Swello TikTok targets including held imports", () => {
+    const sound = "https://www.tiktok.com/music/example-12345";
+    const accounts = [{ id: "tt", platform: "TIKTOK", username: "tt" }, { id: "ig", platform: "INSTAGRAM", username: "ig" }];
+    const seeds = buildDriveTargetSeeds({ ...folder, swelloUseAccountDefaults: true, tiktokSoundUrl: sound }, accounts, "PENDING_APPROVAL", "Title", "test");
+    expect(seeds[0]).toMatchObject({ tiktokSoundUrl: sound, swelloUseAccountDefaults: true, status: "PENDING_APPROVAL" });
+    expect(seeds[1]).not.toHaveProperty("tiktokSoundUrl");
+    expect(buildDriveTargetSeeds({ ...folder, tiktokSoundUrl: sound }, accounts, "SCHEDULED", "Title", "test")[0]).not.toHaveProperty("tiktokSoundUrl");
+    expect(buildDriveTargetSeeds({ ...folder, swelloUseAccountDefaults: true, tiktokSoundUrl: null }, accounts, "SCHEDULED", "Title", "test")[0]).not.toHaveProperty("tiktokSoundUrl");
+  });
   it.each([false, true])("retains explicit Instagram crosspost %s without native Trial Reel defaults", igFacebookCrosspost => {
     expect(buildDriveTargetSeeds({ ...folder, igFacebookCrosspost, igTrialReelType: "manual" }, [
       { id: "ig", platform: "INSTAGRAM", username: "ig" },
