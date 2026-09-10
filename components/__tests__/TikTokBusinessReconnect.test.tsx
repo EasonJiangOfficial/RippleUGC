@@ -16,6 +16,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { TikTokBusinessReconnectBanner } from "@/components/TikTokBusinessReconnectBanner";
 import {
   DashboardTikTokBusinessNotice,
@@ -186,6 +188,43 @@ describe("DashboardTikTokBusinessNotice", () => {
 });
 
 describe("TikTokBusinessReconnectNotice (the deal-page / accounts inline form)", () => {
+  it("dismisses only the migration notice and persists through a fresh mount", async () => {
+    const first = render(<TikTokBusinessReconnectNotice handles={["creator", "second"]} />);
+    const dismiss = screen.getByRole("button", { name: "Dismiss TikTok reconnect notice" });
+    expect(dismiss.getAttribute("type")).toBe("button");
+    const user = userEvent.setup();
+    await user.tab();
+    expect(screen.getByRole("link", { name: "Reconnect TikTok" })).toBe(document.activeElement);
+    await user.tab();
+    expect(document.activeElement).toBe(dismiss);
+    await user.keyboard("{Enter}");
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    await waitFor(() => expect(userRow.tiktokBusinessBannerDismissed).toBe(true));
+    expect(userRow.reconnectBannerDismissed).toBeUndefined();
+    expect(window.localStorage.length).toBe(0);
+    first.unmount();
+    render(<TikTokBusinessReconnectNotice handles={["creator", "second"]} />);
+    await waitFor(() => expect(screen.queryByTestId(NOTICE)).toBeNull());
+  });
+
+  it("does not inherit an unrelated user's browser dismissal", async () => {
+    window.localStorage.setItem("ripple:bannerDismissed:tiktokBusiness", "1");
+    render(<TikTokBusinessReconnectNotice handles={["creator"]} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/user/profile"));
+    expect(screen.getByTestId(NOTICE)).toBeTruthy();
+  });
+
+  it("shows the notice for the next signed-in user after remount", async () => {
+    userRow.tiktokBusinessBannerDismissed = true;
+    const first = render(<TikTokBusinessReconnectNotice handles={["creator"]} />);
+    await waitFor(() => expect(screen.queryByTestId(NOTICE)).toBeNull());
+    first.unmount();
+    userRow = {};
+    render(<TikTokBusinessReconnectNotice handles={["other"]} />);
+    await waitFor(() => expect(screen.getByTestId(NOTICE)).toBeTruthy());
+    expect(screen.getByText(/Reconnect your TikTok for @other/)).toBeTruthy();
+  });
+
   it("offers an in-place reconnect when the host owns a connect flow", () => {
     const onReconnect = vi.fn();
     render(
@@ -202,6 +241,6 @@ describe("TikTokBusinessReconnectNotice (the deal-page / accounts inline form)",
     render(<TikTokBusinessReconnectNotice handles={["creator"]} />);
     expect(
       screen.getByRole("link", { name: /Reconnect TikTok/i }),
-    ).toBeTruthy();
+    ).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
   });
 });
