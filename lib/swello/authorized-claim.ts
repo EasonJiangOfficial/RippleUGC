@@ -11,6 +11,7 @@ import { buildSwelloScheduleSnapshotInTx, SwelloScheduleRefusal } from "./schedu
 import { canonicalSwelloRequest, claimSwelloOperationInTx, SwelloJournalRefusal, type SwelloExpectedClaim } from "./operation-journal";
 import { validateSwelloScheduleInput } from "./client";
 import { swelloScheduleDispatchConfig } from "./config";
+import { readConfirmationWarningCodes } from "./confirmation-warning-codes";
 
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const PROGRESS_STATES = new Set(["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED"]);
@@ -32,6 +33,19 @@ export async function claimAuthorizedSwelloSchedule(
   if (!operationId || !userId) return refuse("INVALID_AUTHORIZATION");
   try {
     return await prisma.$transaction(async tx => {
+      const validated = await validateSwelloScheduleClaimInTx(tx, operationId, userId, clock);
+      if (!validated) return null;
+      return claimSwelloOperationInTx(tx, validated.current.id, userId, validated.beforeLease, expected);
+    }, { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  } catch (error) {
+    if (error instanceof SwelloScheduleRefusal || error instanceof SwelloJournalRefusal) return refuse("SOURCE_CHANGED");
+    throw error;
+  }
+}
+
+/** Shared locked proof only. Explicit confirmation opts into warning siblings;
+ * generic claims keep their original state policy and lease primitive. */
+export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClient, operationId: string, userId: string, clock: () => Date, allowWarnings = false) {
       const initial = await tx.swelloOperation.findUnique({ where: { id: operationId }, select: { scheduledPostId: true } });
       if (!initial) return null;
       // The source helper acquires User → Campaign → Post and all source locks.
@@ -63,7 +77,8 @@ export async function claimAuthorizedSwelloSchedule(
       if (new Set(group.map(op => op.accountMappingId)).size !== group.length) return refuse("INVALID_AUTHORIZATION");
       for (const op of group) {
         const target = source.targets.find(t => t.accountMappingId === op.accountMappingId);
-        if (!target || target.remoteAccountId !== op.remoteAccountId || op.action !== "SCHEDULE" || op.revision !== stamp.revision || !PROGRESS_STATES.has(op.state) || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp) || stamp.operationHashes[op.id] !== op.requestHash || digest(op.requestBody) !== op.requestHash) return refuse("INVALID_AUTHORIZATION");
+        const warningSibling = allowWarnings && op.state === "CONFIRMATION_REQUIRED" && readConfirmationWarningCodes(op.confirmationWarningEvidence, op) && op.refusalCode === "NEEDS_CONFIRMATION" && op.remoteContentId === null && op.remotePostId === null && op.remoteScheduledFor === null && op.receiptObservedAt === null && op.receiptConfirmedAt === null;
+        if (!target || target.remoteAccountId !== op.remoteAccountId || op.action !== "SCHEDULE" || op.revision !== stamp.revision || (!PROGRESS_STATES.has(op.state) && !warningSibling) || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp) || stamp.operationHashes[op.id] !== op.requestHash || digest(op.requestBody) !== op.requestHash) return refuse("INVALID_AUTHORIZATION");
         if ((op.state === "INTENT" && (op.firstAttemptAt || op.attemptToken || op.leaseExpiresAt)) || (op.state !== "INTENT" && (!op.firstAttemptAt || !op.attemptToken))) return refuse("INVALID_AUTHORIZATION");
         try {
           const body = op.requestBody as Prisma.JsonObject;
@@ -82,12 +97,5 @@ export async function claimAuthorizedSwelloSchedule(
       const lead = Date.parse(source.scheduledAt) - beforeLease.getTime();
       if (lead < 2 * 3_600_000 || lead > 120 * 86_400_000) return refuse("LEAD_TIME");
       if (Date.parse(stamp.media.issuedAt) > beforeLease.getTime() || Date.parse(stamp.media.expiresAt) - beforeLease.getTime() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
-      // Non-INTENT current states enter the unchanged journal recovery policy:
-      // expired ATTEMPTING becomes UNKNOWN, never a second send lease.
-      return claimSwelloOperationInTx(tx, current.id, userId, beforeLease, expected);
-    }, { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-  } catch (error) {
-    if (error instanceof SwelloScheduleRefusal || error instanceof SwelloJournalRefusal) return refuse("SOURCE_CHANGED");
-    throw error;
-  }
+      return { current, stamp, source, beforeLease };
 }

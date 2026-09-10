@@ -11108,6 +11108,7 @@ model SwelloOperation {
   refusalCode String?
   /// Allowlisted warning codes bound to the observed attempt; data, not retry authority.
   confirmationWarningEvidence Json?
+  confirmationAttempt SwelloConfirmationAttempt?
   version Int @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -11116,4 +11117,20 @@ model SwelloOperation {
   @@unique([scheduledPostId, accountMappingId, action, revision])
   @@index([action, state, statusCheckedAt, id])
   @@index([state, leaseExpiresAt])
+}
+
+/// One explicit, non-retryable creator-confirmed force attempt per original operation.
+model SwelloConfirmationAttempt {
+  id String @id @default(cuid())
+  operationId String @unique
+  userId String
+  originalVersion Int
+  requestHash String
+  warningEvidence Json
+  attemptToken String @unique
+  idempotencyKey String @unique
+  state String @default("ATTEMPTING")
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  operation SwelloOperation @relation(fields: [operationId], references: [id], onDelete: Restrict)
 }
