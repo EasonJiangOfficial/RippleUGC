@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({
   tx: vi.fn(), campaign: vi.fn(), mappingList: vi.fn(), mappingGet: vi.fn(), mappingFind: vi.fn(), mappingCreate: vi.fn(), rotate: vi.fn(), cursorUpdate: vi.fn(),
-  accountGet: vi.fn(), accountCreate: vi.fn(), accountUpdate: vi.fn(), occupied: vi.fn(), connectCreate: vi.fn(), connectUpdate: vi.fn(), attribution: vi.fn(),
+  accountGet: vi.fn(), accountList: vi.fn(), accountCreate: vi.fn(), accountUpdate: vi.fn(), occupied: vi.fn(), connectCreate: vi.fn(), connectUpdate: vi.fn(), attribution: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   $transaction: f.tx, swelloCreatorMapping: { findMany: f.mappingList, updateMany: f.rotate },
@@ -11,7 +11,7 @@ const now = new Date("2026-09-07T10:00:00Z");
 const mapping = { id:"m1",remoteCreatorId:100,creatorUserId:"u1",campaignId:"c1",verifiedByUserId:"admin",updatedAt:now,revokedAt:null };
 const account = { id:200, username:"renamed",platform:"instagram" as const,schedulable:true,unschedulable_reason:null as string | null,facebook_linked:true };
 const remote = () => ({ data:{creators:[{id:100,name:"Untrusted name",status:"active",accounts:[account]}],unassigned_accounts:[]} });
-const connected = { id:"a1",userId:"u1",campaignId:"c1",provider:"PARTNER",accessToken:"",providerAccountId:"200",disconnectedAt:null };
+const connected = { id:"a1",userId:"u1",campaignId:"c1",provider:"PARTNER",accessToken:"",providerAccountId:"200",platform:"INSTAGRAM",platformUserId:"partner:swello:200",disconnectedAt:null };
 const known = { id:"am1",creatorMappingId:"m1",platform:"INSTAGRAM",connectedAccount:connected };
 beforeEach(() => {
   vi.resetAllMocks();
@@ -20,11 +20,12 @@ beforeEach(() => {
   f.mappingCreate.mockResolvedValue(mapping); f.rotate.mockResolvedValue({count:1});
   f.campaign.mockResolvedValue({id:"c1",userId:"u1",fulfilment:"BOOSTED",archivedAt:null,user:{role:"CREATOR",isCreatorEnabled:false}});
   f.accountGet.mockResolvedValue(null); f.occupied.mockResolvedValue(null); f.connectCreate.mockResolvedValue(connected);
+  f.accountList.mockResolvedValue([]);
   f.tx.mockImplementation(async callback => callback({
     $queryRaw: vi.fn().mockResolvedValue([]),
     campaign:{findUnique:f.campaign},
     swelloCreatorMapping:{findUnique:f.mappingGet,findFirst:f.mappingFind,create:f.mappingCreate,update:f.cursorUpdate},
-    swelloAccountMapping:{findUnique:f.accountGet,create:f.accountCreate,update:f.accountUpdate},
+    swelloAccountMapping:{findUnique:f.accountGet,findMany:f.accountList,create:f.accountCreate,update:f.accountUpdate},
     connectedAccount:{findFirst:f.occupied,create:f.connectCreate,update:f.connectUpdate},
     adminAccountConnection:{create:f.attribution},
   }));
@@ -50,6 +51,32 @@ describe("explicit Swello creator mapping", () => {
   });
 });
 describe("verified account auto-import", () => {
+  it("does not starve completed creator absence checks behind the global mapping cap", async () => {
+    f.mappingList.mockResolvedValue(Array.from({length:50},(_,i)=>({...mapping,id:`m${i+1}`,remoteCreatorId:100+i})));
+    f.mappingGet.mockResolvedValue({...mapping,lastSyncedAt:now});
+    expect((await syncVerifiedSwelloAccounts({data:{creators:[],unassigned_accounts:[]}},now)).capped).toBe(true);
+    expect(f.accountList).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({creatorMappingId:"m1"})}));
+  });
+  it("persists the linked flag only on Instagram and refuses standalone Facebook", async () => {
+    await syncVerifiedSwelloAccounts(remote(),now);
+    expect(f.accountCreate.mock.calls[0][0].data.facebookLinked).toBe(true);
+    vi.clearAllMocks();
+    const fb = remote(); fb.data.creators[0].accounts[0] = {...account,platform:"facebook" as never};
+    expect((await syncVerifiedSwelloAccounts(fb,now)).counts).toEqual({unsupported_platform:1});
+    expect(f.connectCreate).not.toHaveBeenCalled();
+  });
+  it.each([{has_more:true},{next_cursor:"more"},{partial:true}])("refuses partial creator snapshots before writes %j", async flags => {
+    const feed=remote();Object.assign(feed.data,flags);
+    await expect(syncVerifiedSwelloAccounts(feed,now)).rejects.toMatchObject({reason:"INCOMPLETE_SNAPSHOT"});
+    expect(f.tx).not.toHaveBeenCalled();
+  });
+  it("refuses malformed Facebook flags and duplicate remote identities before writes", async () => {
+    const bad=remote();bad.data.creators[0].accounts[0]={...account,facebook_linked:null as never};
+    await expect(syncVerifiedSwelloAccounts(bad,now)).rejects.toThrow();
+    const duplicate=remote();duplicate.data.creators[0].accounts.push({...account});
+    await expect(syncVerifiedSwelloAccounts(duplicate,now)).rejects.toMatchObject({reason:"INCOMPLETE_SNAPSHOT"});
+    expect(f.tx).not.toHaveBeenCalled();
+  });
   it("creates one tokenless partner identity and its attribution; Facebook link creates no invented account", async () => {
     expect(await syncVerifiedSwelloAccounts(remote(),now)).toEqual({counts:{created:1},capped:false});
     expect(f.connectCreate).toHaveBeenCalledOnce(); expect(f.connectCreate.mock.calls[0][0].data).toMatchObject({platform:"INSTAGRAM",platformUserId:"partner:swello:200",providerAccountId:"200",accessToken:"",userId:"u1",campaignId:"c1"});

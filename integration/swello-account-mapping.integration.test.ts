@@ -12,6 +12,64 @@ beforeAll(async()=>{await db.$connect();});
 beforeEach(async()=>{await clear();await db.user.createMany({data:[{id:uid,email:"swello-creator@example.invalid",role:"CREATOR"},{id:admin,email:"swello-admin@example.invalid",role:"BRAND",adminRole:"ADMIN",plan:"ADMIN"}]});await db.campaign.create({data:{id:cid,userId:uid,name:"Swello test",fulfilment:"BOOSTED"}});});
 afterAll(async()=>{await clear();await Promise.all([db.$disconnect(),appDb.$disconnect()]);});
 describe("Swello verified account mapping on real Postgres",()=>{
+ it("adds only nullable consent/capability columns without database defaults",async()=>{
+  const fields=await db.$queryRaw<Array<{table_name:string;column_name:string;is_nullable:string;column_default:string|null;data_type:string}>>`SELECT table_name,column_name,is_nullable,column_default,data_type FROM information_schema.columns WHERE table_schema='public' AND ((table_name='SwelloAccountMapping' AND column_name='facebookLinked') OR (table_name IN ('PostTarget','DriveWatchFolder') AND column_name='igFacebookCrosspost'))`;
+  expect(fields).toHaveLength(3);for(const field of fields) expect(field).toMatchObject({is_nullable:"YES",column_default:null,data_type:"boolean"});
+ });
+ it("persists and revokes the Instagram Facebook observation without creating Facebook identities",async()=>{
+  await verify(); await syncVerifiedSwelloAccounts(remote());
+  expect(await db.swelloAccountMapping.findUnique({where:{remoteAccountId:987655}})).toMatchObject({facebookLinked:true});
+  const unlinked=remote();unlinked.data.creators[0].accounts[0].facebook_linked=false;
+  await syncVerifiedSwelloAccounts(unlinked);
+  expect(await db.swelloAccountMapping.findUnique({where:{remoteAccountId:987655}})).toMatchObject({facebookLinked:false});
+  expect(await db.connectedAccount.count({where:{userId:uid,platform:"FACEBOOK"}})).toBe(0);
+ });
+ it("invalidates missing capability on a complete snapshot without disconnecting",async()=>{
+  await verify();await syncVerifiedSwelloAccounts(remote());
+  const missing=remote();missing.data.creators[0].accounts=[];
+  await syncVerifiedSwelloAccounts(missing);
+  const row=await db.swelloAccountMapping.findUniqueOrThrow({where:{remoteAccountId:987655},include:{connectedAccount:true}});
+  expect(row.facebookLinked).toBeNull();expect(row.connectedAccount?.disconnectedAt).toBeNull();expect(row.schedulable).toBe(true);
+ });
+ it("keeps missing capability unchanged for a capped pass or explicit partial feed",async()=>{
+  await verify();await syncVerifiedSwelloAccounts(remote());
+  const partial=remote();partial.data.creators[0].accounts=[];Object.assign(partial.data,{has_more:true});
+  await expect(syncVerifiedSwelloAccounts(partial)).rejects.toMatchObject({reason:"INCOMPLETE_SNAPSHOT"});
+  const capped=remote();capped.data.creators[0].accounts=[{...capped.data.creators[0].accounts[0],id:987656,platform:"youtube" as never},{...capped.data.creators[0].accounts[0],id:987657,platform:"tiktok" as never}];
+  expect((await syncVerifiedSwelloAccounts(capped,new Date(),{maxAccounts:1,maxDurationMs:120000})).capped).toBe(true);
+  expect(await db.swelloAccountMapping.findUnique({where:{remoteAccountId:987655}})).toMatchObject({facebookLinked:true});
+  await syncVerifiedSwelloAccounts(capped);
+  expect(await db.swelloAccountMapping.findUnique({where:{remoteAccountId:987655}})).toMatchObject({facebookLinked:null});
+ });
+ it("does not overwrite a newer observation with a stale snapshot",async()=>{
+  await verify();const newer=new Date("2026-09-11T00:00:00Z");await syncVerifiedSwelloAccounts(remote(),newer);
+  const stale=remote();stale.data.creators[0].accounts[0].facebook_linked=false;
+  expect((await syncVerifiedSwelloAccounts(stale,new Date("2026-09-10T00:00:00Z"))).counts).toEqual({stale_observation:1});
+  expect(await db.swelloAccountMapping.findUnique({where:{remoteAccountId:987655}})).toMatchObject({facebookLinked:true,observedAt:newer});
+  stale.data.creators=[];await syncVerifiedSwelloAccounts(stale,new Date("2026-09-10T00:00:00Z"));
+  expect(await db.swelloAccountMapping.findUnique({where:{remoteAccountId:987655}})).toMatchObject({facebookLinked:true});
+ });
+ it("refuses a foreign identity or revoked creator rather than refreshing its capability",async()=>{
+  await verify();await syncVerifiedSwelloAccounts(remote());
+  const mapping=await db.swelloAccountMapping.findUniqueOrThrow({where:{remoteAccountId:987655}});
+  await db.connectedAccount.update({where:{id:mapping.connectedAccountId!},data:{platformUserId:"partner:swello:wrong"}});
+  const changed=remote();changed.data.creators[0].accounts[0].facebook_linked=false;
+  expect((await syncVerifiedSwelloAccounts(changed)).counts).toEqual({identity_conflict:1});
+  expect(await db.swelloAccountMapping.findUnique({where:{id:mapping.id}})).toMatchObject({facebookLinked:true});
+  await db.swelloCreatorMapping.update({where:{id:mapping.creatorMappingId},data:{revokedAt:new Date()}});
+  await syncVerifiedSwelloAccounts(changed);
+  expect(await db.swelloAccountMapping.findUnique({where:{id:mapping.id}})).toMatchObject({facebookLinked:true});
+ });
+ it("refuses standalone Facebook and invalidates a missing creator without disconnecting",async()=>{
+  await verify();await syncVerifiedSwelloAccounts(remote());
+  const fb=remote();fb.data.creators[0].accounts=[{...fb.data.creators[0].accounts[0],id:987656,platform:"facebook" as never}];
+  expect((await syncVerifiedSwelloAccounts(fb)).counts).toEqual({unsupported_platform:1});
+  expect(await db.connectedAccount.count({where:{userId:uid,platform:"FACEBOOK"}})).toBe(0);
+  await syncVerifiedSwelloAccounts(remote());
+  await syncVerifiedSwelloAccounts({data:{creators:[],unassigned_accounts:[]}});
+  expect(await db.swelloAccountMapping.findUnique({where:{remoteAccountId:987655}})).toMatchObject({facebookLinked:null});
+  expect(await db.connectedAccount.count({where:{userId:uid,disconnectedAt:null}})).toBe(1);
+ });
  it("imports once under concurrent sync, then replay updates the same identity",async()=>{
   await verify();const results=await Promise.allSettled([syncVerifiedSwelloAccounts(remote()),syncVerifiedSwelloAccounts(remote())]);
   expect(results.some(r=>r.status==="fulfilled")).toBe(true);

@@ -6,11 +6,37 @@ import { sameRailWhere } from "@/lib/connected-account/rails";
 import { swelloCreatorsSchema, type SwelloCreators } from "./types";
 
 export class SwelloMappingRefusal extends Error {
-  constructor(readonly reason: "INVALID_REMOTE_ID" | "REMOTE_CREATOR_MISSING" | "CAMPAIGN_UNAVAILABLE" | "MAPPING_CONFLICT") {
+  constructor(readonly reason: "INVALID_REMOTE_ID" | "REMOTE_CREATOR_MISSING" | "CAMPAIGN_UNAVAILABLE" | "MAPPING_CONFLICT" | "INCOMPLETE_SNAPSHOT") {
     super(`Swello mapping refused: ${reason}`);
   }
 }
 const validId = (id: number) => Number.isInteger(id) && id > 0 && id <= 2_147_483_647;
+
+function completeCreatorSnapshot(remote: SwelloCreators) {
+  const snapshot = swelloCreatorsSchema.parse(remote);
+  // The documented creators endpoint is one complete response. Never infer
+  // absence from an explicitly paginated/partial envelope or ambiguous IDs.
+  for (const value of [snapshot, snapshot.data, ...snapshot.data.creators]) {
+    if (value.has_more === true || value.partial === true || value.complete === false || value.next_cursor != null) throw new SwelloMappingRefusal("INCOMPLETE_SNAPSHOT");
+  }
+  const creators = new Set<number>(), accounts = new Set<number>();
+  for (const creator of snapshot.data.creators) {
+    if (!validId(creator.id)) throw new SwelloMappingRefusal("INVALID_REMOTE_ID");
+    if (creators.has(creator.id)) throw new SwelloMappingRefusal("INCOMPLETE_SNAPSHOT");
+    creators.add(creator.id);
+    for (const account of creator.accounts) {
+      if (!validId(account.id)) throw new SwelloMappingRefusal("INVALID_REMOTE_ID");
+      if (accounts.has(account.id)) throw new SwelloMappingRefusal("INCOMPLETE_SNAPSHOT");
+      accounts.add(account.id);
+    }
+  }
+  for (const account of snapshot.data.unassigned_accounts) {
+    if (!validId(account.id)) throw new SwelloMappingRefusal("INVALID_REMOTE_ID");
+    if (accounts.has(account.id)) throw new SwelloMappingRefusal("INCOMPLETE_SNAPSHOT");
+    accounts.add(account.id);
+  }
+  return snapshot;
+}
 
 /** Called only behind requireAdmin("boosted-accounts.attach"). The operator
  * explicitly supplies BOTH Ripple IDs and the remote creator ID. API names are
@@ -44,7 +70,7 @@ export async function verifySwelloCreatorMapping(input: {
 }
 
 export type SwelloImportOutcome = "created" | "updated" | "mapping_changed" | "campaign_unavailable" |
-  "identity_conflict" | "disconnected" | "slot_taken" | "invalid_remote_id";
+  "identity_conflict" | "disconnected" | "slot_taken" | "invalid_remote_id" | "unsupported_platform" | "stale_observation";
 
 /** One full, validated creator snapshot. Callers must not manufacture a snapshot
  * from partial pages. Missing remote accounts are not a local disconnect signal.
@@ -53,7 +79,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
   if (!Number.isInteger(budget.maxAccounts) || budget.maxAccounts < 1 || budget.maxAccounts > 100 || !Number.isInteger(budget.maxDurationMs) || budget.maxDurationMs < 1 || budget.maxDurationMs > 120_000) throw new SwelloMappingRefusal("INVALID_REMOTE_ID");
   const deadline = Date.now() + budget.maxDurationMs;
   let accountsProcessed = 0;
-  const snapshot = swelloCreatorsSchema.parse(remote);
+  const snapshot = completeCreatorSnapshot(remote);
   const mappings = await prisma.swelloCreatorMapping.findMany({ where: { revokedAt: null }, orderBy: [{ lastSyncedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }], take: 50 });
   const counts: Partial<Record<SwelloImportOutcome, number>> = {};
   for (const mapping of mappings) {
@@ -63,6 +89,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
     // Complete mappings rotate to the end, so reconnect waves cannot starve.
     if (!creator || creator.accounts.length > 100) {
       await prisma.swelloCreatorMapping.updateMany({ where: { id: mapping.id, updatedAt: mapping.updatedAt }, data: { lastSyncedAt: now } });
+      if (!creator) await invalidateMissing(mapping, undefined);
       continue;
     }
     let progress = mapping;
@@ -90,16 +117,21 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
         if (!campaign || campaign.userId !== current.creatorUserId || campaign.archivedAt ||
             !isAdminControlledConnect(campaign) || !isCreatorCapable(campaign.user)) return "campaign_unavailable";
         const platform = account.platform.toUpperCase() as Platform;
+        // Facebook is a capability on an Instagram account, never a standalone
+        // publishing identity. Leave existing identities untouched for review.
+        if (platform === "FACEBOOK") return "unsupported_platform";
         const known = await tx.swelloAccountMapping.findUnique({ where: { remoteAccountId: account.id }, include: { connectedAccount: true } });
         if (known) {
           if (known.creatorMappingId !== current.id || known.platform !== platform) return "identity_conflict";
           const connected = known.connectedAccount;
           if (!connected || connected.disconnectedAt || connected.campaignId !== current.campaignId ||
               connected.userId !== current.creatorUserId) return "disconnected";
-          if (connected.provider !== "PARTNER" || connected.accessToken !== "" || connected.providerAccountId !== String(account.id)) return "identity_conflict";
+          if (connected.provider !== "PARTNER" || connected.accessToken !== "" || connected.providerAccountId !== String(account.id) || connected.platform !== platform || connected.platformUserId !== `partner:swello:${account.id}`) return "identity_conflict";
+          if (known.observedAt > now) return "stale_observation";
           await tx.connectedAccount.update({ where: { id: connected.id }, data: { username: account.username } });
           await tx.swelloAccountMapping.update({ where: { id: known.id }, data: {
             schedulable: account.schedulable, unschedulableReason: account.unschedulable_reason, observedAt: now,
+            facebookLinked: platform === "INSTAGRAM" ? account.facebook_linked : null,
           } });
           return "updated";
         }
@@ -116,6 +148,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
         await tx.swelloAccountMapping.create({ data: {
           remoteAccountId: account.id, creatorMappingId: current.id, connectedAccountId: connected.id,
           platform, schedulable: account.schedulable, unschedulableReason: account.unschedulable_reason, observedAt: now,
+          facebookLinked: platform === "INSTAGRAM" ? account.facebook_linked : null,
         } });
         await tx.adminAccountConnection.create({ data: {
           connectedAccountId: connected.id, campaignId: current.campaignId,
@@ -141,6 +174,30 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
     }
     // New remote IDs below the cursor are picked up in the next full cycle.
     await prisma.swelloCreatorMapping.updateMany({ where: { id: mapping.id, updatedAt: progress.updatedAt, revokedAt: null, lastSyncedAccountId: progress.lastSyncedAccountId ?? null }, data: { lastSyncedAt: now, lastSyncedAccountId: null } });
+    if (Date.now() >= deadline) return { counts, capped: true };
+    await invalidateMissing(mapping, creator);
   }
   return { counts, capped: mappings.length === 50 };
+
+  // Called only after this creator completed its full validated account list;
+  // a per-account budget stop returns before this point. Other creators may
+  // remain capped without making this creator's complete response partial.
+  async function invalidateMissing(mapping: typeof mappings[number], remoteCreator: typeof snapshot.data.creators[number] | undefined) {
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id=${mapping.creatorUserId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${mapping.campaignId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE id=${mapping.id} FOR UPDATE`;
+      const current = await tx.swelloCreatorMapping.findUnique({ where: { id: mapping.id } });
+      if (!current || current.revokedAt || current.creatorUserId !== mapping.creatorUserId || current.campaignId !== mapping.campaignId || current.remoteCreatorId !== mapping.remoteCreatorId || current.lastSyncedAt?.getTime() !== now.getTime()) return;
+      const campaign = await tx.campaign.findUnique({ where: { id: current.campaignId }, include: { user: true } });
+      if (!campaign || campaign.userId !== current.creatorUserId || campaign.archivedAt || !isAdminControlledConnect(campaign) || !isCreatorCapable(campaign.user)) return;
+      const absent = await tx.swelloAccountMapping.findMany({ where: { creatorMappingId: current.id, platform: "INSTAGRAM", remoteAccountId: { notIn: remoteCreator?.accounts.map(a => a.id) ?? [] }, observedAt: { lte: now } }, include: { connectedAccount: true } });
+      for (const known of absent) {
+        const account = known.connectedAccount;
+        if (!account || account.disconnectedAt || account.userId !== current.creatorUserId || account.campaignId !== current.campaignId || account.platform !== "INSTAGRAM" || account.provider !== "PARTNER" || account.accessToken !== "" || account.providerAccountId !== String(known.remoteAccountId) || account.platformUserId !== `partner:swello:${known.remoteAccountId}`) continue;
+        await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${account.id} FOR UPDATE`;
+        await tx.swelloAccountMapping.updateMany({ where: { id: known.id, creatorMappingId: current.id, connectedAccountId: account.id, observedAt: { lte: now }, connectedAccount: { userId: current.creatorUserId, campaignId: current.campaignId, disconnectedAt: null, platform: "INSTAGRAM", provider: "PARTNER", accessToken: "", providerAccountId: String(known.remoteAccountId), platformUserId: `partner:swello:${known.remoteAccountId}` } }, data: { facebookLinked: null, observedAt: now } });
+      }
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 1_000, timeout: 3_000 });
+  }
 }
