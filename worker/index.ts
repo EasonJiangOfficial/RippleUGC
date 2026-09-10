@@ -108,6 +108,7 @@ import {
   type DriveTargetSeed,
 } from "@/lib/drive/target-seeds";
 import { lockDriveImportSettingsInTx, DriveSwelloSettingsRefusal } from "@/lib/swello/drive-settings";
+import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
 import {
   recoverPendingSheetHandoffs,
@@ -5471,7 +5472,7 @@ async function processDriveWatchFolder(
       // Empty-targets check BEFORE creating the post — previously we created
       // the ScheduledPost first and relied on Video-cascade delete to clean it
       // up, which opened a crash window with a target-less shell (#42).
-      if (targetSeeds.length === 0 && folder.swelloUseAccountDefaults !== true) {
+      if (targetSeeds.length === 0 && !hasExplicitSwelloIntent(folder)) {
         // All accounts were skipped (missing platform settings). Clear the
         // `driveFileId` dedup marker the poll reads at the top of this function
         // so once the user configures the folder's YouTube/TikTok defaults, a
@@ -5558,7 +5559,7 @@ async function processDriveWatchFolder(
                 campaignId: folder.campaignId,
                 hasVideo: true,
                 hasTargets: lockedTargetSeeds.length > 0,
-                willPublish: !needsApproval && !(folder.swelloUseAccountDefaults === true && !lockedTargetSeeds.some(seed => seed.swelloUseAccountDefaults === true)),
+                willPublish: !needsApproval && !(hasExplicitSwelloIntent(folder) && !lockedTargetSeeds.some(hasExplicitSwelloIntent)),
                 premiumRail: driveStampedPremiumRail,
                 campaignBoosted: driveCampaignBoosted,
                 tx,
@@ -5605,7 +5606,7 @@ async function processDriveWatchFolder(
                     // follow the campaign, so every existing folder keeps
                     // stamping exactly what it stamps today.
                     premiumRail: driveStampedPremiumRail,
-                    ...(folder.swelloUseAccountDefaults === true && (!needsApproval || !lockedTargetSeeds.some(seed => seed.swelloUseAccountDefaults === true)) ? { publishTransport: "SWELLO_PENDING" } : {}),
+                    ...(hasExplicitSwelloIntent(folder) && (!needsApproval || !lockedTargetSeeds.some(hasExplicitSwelloIntent)) ? { publishTransport: "SWELLO_PENDING" } : {}),
                     targets: { create: lockedTargetSeeds },
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
                   },
@@ -5857,7 +5858,7 @@ const driveSlotFillStore: SlotFillStore = {
         hashtags: true,
         scheduledAt: true,
         creatorRequireApproval: true,
-        targets: { select: { id: true } },
+        targets: { select: { id: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true } },
       },
       take: args.take,
       skip: args.skip,
@@ -5954,7 +5955,7 @@ async function fillPlannedSlot(args: {
   // back to the pre-claim state and rethrow (the per-file catch in
   // processDriveWatchFolder keeps the sweep fail-soft).
   try {
-    if (!hasOwnTargets && args.targetSeeds.length === 0 && folder.swelloUseAccountDefaults !== true) {
+    if (!hasOwnTargets && args.targetSeeds.length === 0 && !hasExplicitSwelloIntent(folder)) {
       // Neither the row nor the folder config yields a publishable target.
       // Release the claim untouched so the new-row path runs and its existing
       // empty-targets cleanup deletes the Video (clearing the dedup marker for
@@ -6020,11 +6021,12 @@ async function fillPlannedSlot(args: {
       await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${claimed.id} FOR UPDATE`;
       const currentTargets = await tx.postTarget.findMany({ where: { scheduledPostId: claimed.id }, include: { connectedAccount: true } });
       if (currentTargets.length !== claimed.targets.length || currentTargets.some(target =>
-        !claimed.targets.some(prior => prior.id === target.id) || target.connectedAccount.userId !== folder.userId ||
-        (target.swelloUseAccountDefaults === true && target.connectedAccount.campaignId !== folder.campaignId) ||
-        (target.swelloUseAccountDefaults === true && !driveFolderRail(folder)) ||
-        (folder.swelloUseAccountDefaults === true && target.connectedAccount.platform === "TIKTOK" && target.swelloUseAccountDefaults !== true))) {
-        throw new DriveSwelloSettingsRefusal("Planned targets changed or carry different TikTok consent. Review the planned post before filling it from Drive.");
+        !claimed.targets.some(prior => prior.id === target.id && prior.swelloUseAccountDefaults === target.swelloUseAccountDefaults && prior.igFacebookCrosspost === target.igFacebookCrosspost) || target.connectedAccount.userId !== folder.userId ||
+        (hasExplicitSwelloIntent(target) && target.connectedAccount.campaignId !== folder.campaignId) ||
+        (hasExplicitSwelloIntent(target) && !driveFolderRail(folder)) ||
+        (folder.swelloUseAccountDefaults === true && target.connectedAccount.platform === "TIKTOK" && target.swelloUseAccountDefaults !== true) ||
+        (typeof folder.igFacebookCrosspost === "boolean" && target.connectedAccount.platform === "INSTAGRAM" && target.igFacebookCrosspost !== folder.igFacebookCrosspost))) {
+        throw new DriveSwelloSettingsRefusal("Planned targets changed or carry different Swello consent. Review the planned post before filling it from Drive.");
       }
       const rowWrite = await tx.scheduledPost.updateMany({
         where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED", publishTransport: null },
@@ -6101,10 +6103,10 @@ async function fillPlannedSlot(args: {
           })),
         });
       }
-      const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(target => target.swelloUseAccountDefaults === true);
+      const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(hasExplicitSwelloIntent);
       // Held rows normally retain intent on their targets. When none carries
       // consent, reserve transport now so future folder edits cannot erase it.
-      if ((folder.swelloUseAccountDefaults === true && (!needsApproval || !hasPersistedConsent)) || (!needsApproval && hasPersistedConsent)) {
+      if ((hasExplicitSwelloIntent(folder) && (!needsApproval || !hasPersistedConsent)) || (!needsApproval && hasPersistedConsent)) {
         await tx.scheduledPost.update({ where: { id: row.id, publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" } });
       }
       return row;

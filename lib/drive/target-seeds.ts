@@ -6,6 +6,7 @@
  * required / stamped onto each target.
  */
 export type DriveTargetSeed = {
+  igFacebookCrosspost?: boolean;
   swelloUseAccountDefaults?: boolean;
   connectedAccountId: string;
   status: "PENDING_APPROVAL" | "SCHEDULED";
@@ -24,6 +25,7 @@ export type DriveTargetSeed = {
 
 /** Folder fields the seed builder reads (subset of DriveWatchFolder). */
 export type DriveFolderPlatformDefaults = {
+  igFacebookCrosspost?: boolean | null;
   swelloUseAccountDefaults?: boolean | null;
   youtubePrivacy: string | null;
   youtubeCategoryId: string | null;
@@ -95,6 +97,10 @@ export function buildDriveTargetSeeds(
         tiktokIsBrandedContent: folder.tiktokIsBrandedContent,
       });
     } else if (account.platform === "INSTAGRAM") {
+      if (typeof folder.igFacebookCrosspost === "boolean") {
+        seeds.push({ connectedAccountId: account.id, status, igFacebookCrosspost: folder.igFacebookCrosspost });
+        continue;
+      }
       seeds.push({
         connectedAccountId: account.id,
         status,

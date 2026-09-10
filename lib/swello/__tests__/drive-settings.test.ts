@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
-import { driveTikTokFields, lockDriveImportSettingsInTx, validateDriveSwelloSettingsInTx } from "../drive-settings";
+import { driveTikTokFields, driveInstagramFields, lockDriveImportSettingsInTx, validateDriveSwelloSettingsInTx } from "../drive-settings";
 import { tikTokSettingsSchema } from "../tiktok-settings";
 
 const native = { privacyLevel: "SELF_ONLY" as const, allowComment: false, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false };
@@ -29,6 +29,14 @@ beforeEach(() => {
   mapping = { id: "mapping", creatorMappingId: "creator-mapping", connectedAccountId: "tt", platform: "TIKTOK", remoteAccountId: 1, creatorMapping: { creatorUserId: "user", campaignId: "campaign", revokedAt: null }, connectedAccount: account };
 });
 const validate = (data: Record<string, unknown> = {}) => validateDriveSwelloSettingsInTx(tx, { userId: "user", campaignId: "campaign", existing: snapshot, data });
+it("preserves omitted Instagram intent and distinguishes false from native revocation", () => {
+  expect(driveInstagramFields({})).toEqual({});
+  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false } })).toEqual({ igFacebookCrosspost: false });
+  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: true } })).toEqual({ igFacebookCrosspost: true });
+  expect(driveInstagramFields({ igTrialReelType: null })).toEqual({ igFacebookCrosspost: null });
+  expect(driveInstagramFields({ instagramSettings: { trialReel: false, trialReelType: "manual" } })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
+  expect(() => driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false }, igTrialReelType: "manual" })).toThrow();
+});
 
 it("only an explicit mode grants consent; native settings revoke it", () => {
   expect(driveTikTokFields({})).toEqual({});
@@ -55,7 +63,7 @@ it("rejects a normal rail or commercial disclosures", async () => {
 });
 it("refuses mixed native and Swello TikTok accounts under one folder mode", async () => {
   accounts.push({ ...account, id: "native", provider: "POST_FOR_ME" });
-  await expect(validate({ postToAccountIds: ["tt", "native"] })).rejects.toThrow("cannot share");
+  await expect(validate({ postToAccountIds: ["tt", "native"] })).rejects.toThrow("mixed native");
 });
 it("capability loss permits pausing but never a new consent grant bundled with pause", async () => {
   available.mockResolvedValue(0);
@@ -69,4 +77,33 @@ it("imports preserve saved intent when the mapping is revoked; authorization rem
 it("imports reject changed folder intent under lock", async () => {
   current.swelloUseAccountDefaults = false;
   await expect(lockDriveImportSettingsInTx(tx, snapshot)).rejects.toThrow("changed");
+});
+it.each([false, true])("validates owned Instagram consent %s and requires linked Facebook only for true", async facebookCrosspost => {
+  account.platform = "INSTAGRAM";
+  mapping.platform = "INSTAGRAM";
+  mapping.facebookLinked = false;
+  const data = { swelloUseAccountDefaults: false, igFacebookCrosspost: facebookCrosspost };
+  if (facebookCrosspost) await expect(validate(data)).rejects.toThrow();
+  else await expect(validate(data)).resolves.toBeUndefined();
+  mapping.facebookLinked = true;
+  await expect(validate(data)).resolves.toBeUndefined();
+});
+it("rejects changed Instagram false consent under the import lock", async () => {
+  current.igFacebookCrosspost = null;
+  await expect(lockDriveImportSettingsInTx(tx, { ...snapshot, igFacebookCrosspost: false })).rejects.toThrow("changed");
+});
+it("refuses mixed native and Swello Instagram accounts for explicit false", async () => {
+  account.platform = "INSTAGRAM";
+  mapping.platform = "INSTAGRAM";
+  accounts.push({ ...account, id: "native", provider: "POST_FOR_ME" });
+  await expect(validate({ swelloUseAccountDefaults: false, igFacebookCrosspost: false, postToAccountIds: ["tt", "native"] })).rejects.toThrow("mixed native");
+});
+it("preserves Instagram false on import after capability loss", async () => {
+  Object.assign(current, { swelloUseAccountDefaults: false, igFacebookCrosspost: false });
+  account.platform = "INSTAGRAM";
+  mapping.platform = "INSTAGRAM";
+  mapping.facebookLinked = false;
+  (mapping.creatorMapping as Record<string, unknown>).revokedAt = new Date();
+  available.mockResolvedValue(0);
+  await expect(lockDriveImportSettingsInTx(tx, { ...snapshot, swelloUseAccountDefaults: false, igFacebookCrosspost: false })).resolves.toEqual([account]);
 });
