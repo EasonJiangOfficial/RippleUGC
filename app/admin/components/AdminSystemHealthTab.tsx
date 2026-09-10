@@ -191,6 +191,115 @@ function formatRelative(iso: string): string {
   return `${days}d ago`;
 }
 
+// ─── Optimistic resolve overlay ─────────────────────────────────────────────
+
+/**
+ * One operator resolve that this client has applied locally but the server has
+ * not echoed back yet. Keyed by SystemAlert id in {@link ResolveOverlay}.
+ */
+export interface OptimisticResolve {
+  /** Epoch ms at which the operator clicked Resolve. */
+  at: number;
+  /** Audit label to show until the server row carries its own `resolvedBy`. */
+  by: string;
+}
+
+export type ResolveOverlay = Record<string, OptimisticResolve | undefined>;
+
+/** How long a pending overlay entry is kept before it is dropped as inert. */
+const OVERLAY_TTL_MS = 10 * 60_000;
+
+/** What one alert row should RENDER as, once pending resolves are folded in. */
+export interface ResolveViewState {
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+  /** True while this client's resolve is optimistic (server not yet echoed). */
+  pending: boolean;
+  /** The condition fired AGAIN after the operator resolved it — see below. */
+  reopenedSinceResolve: boolean;
+}
+
+/**
+ * Fold the pending resolves into one server row. ONE definition: the flat feed
+ * and the member rows inside an expanded group both render through it.
+ *
+ * WHY IT HAS TO BE SHARED. `AlertGroupCard` fetches its member rows once, on
+ * first expand, and never refetches them. Resolving a member therefore used to
+ * change nothing on screen — `handleResolve` reloads the GROUP list, not the
+ * members — so the row an operator had just closed kept its "Resolve" button
+ * and no "resolved" chip until the group was collapsed and reopened. Applying
+ * the overlay where the row renders fixes that for both call sites at once.
+ *
+ * ⚠️ THE OVERLAY MUST NEVER OUTRANK THE SERVER ON A REOPEN. `recordAlert`'s
+ * ON CONFLICT clears `resolvedAt` and bumps `reopenCount` the moment the same
+ * fingerprint fires again (lib/alerts/record.ts:258-270), so an operator who
+ * resolves a STILL-BROKEN condition must watch it come straight back. A naive
+ * "once clicked, render it resolved" would hide exactly the case the operator
+ * most needs to see. So a server row whose `lastSeenAt` is at or after the
+ * click instant WINS: the row renders open again and `reopenedSinceResolve`
+ * is set so the UI can say why instead of silently flipping back.
+ *
+ * The tie (`lastSeenAt === click`) is deliberately read as reopened. Every
+ * ambiguity here resolves towards showing a live alert, never towards hiding
+ * one.
+ */
+export function resolveViewState(
+  r: Pick<AlertRow, "id" | "resolvedAt" | "resolvedBy" | "lastSeenAt">,
+  overlay: ResolveOverlay,
+): ResolveViewState {
+  const pendingResolve = overlay[r.id];
+  const serverState: ResolveViewState = {
+    resolvedAt: r.resolvedAt,
+    resolvedBy: r.resolvedBy,
+    pending: false,
+    reopenedSinceResolve: false,
+  };
+  if (!pendingResolve) return serverState;
+  // The server already agrees — its audit stamp is the authoritative one.
+  if (r.resolvedAt !== null) return serverState;
+
+  const lastSeen = Date.parse(r.lastSeenAt);
+  if (Number.isFinite(lastSeen) && lastSeen >= pendingResolve.at) {
+    return {
+      resolvedAt: null,
+      resolvedBy: null,
+      pending: false,
+      reopenedSinceResolve: true,
+    };
+  }
+  return {
+    resolvedAt: new Date(pendingResolve.at).toISOString(),
+    resolvedBy: pendingResolve.by,
+    pending: true,
+    reopenedSinceResolve: false,
+  };
+}
+
+/** Drop overlay entries older than the TTL. Returns the SAME object when nothing changed. */
+export function pruneResolveOverlay(
+  overlay: ResolveOverlay,
+  now: number = Date.now(),
+): ResolveOverlay {
+  const live = Object.entries(overlay).filter(
+    ([, v]) => v !== undefined && now - v.at < OVERLAY_TTL_MS,
+  );
+  if (live.length === Object.keys(overlay).length) return overlay;
+  return Object.fromEntries(live) as ResolveOverlay;
+}
+
+/**
+ * Human label for `resolvedBy`. The whole point of the column is that the feed
+ * "can always tell a machine-closed row from a human-closed one"
+ * (lib/alerts/auto-resolve.ts) — which it could not, because nothing rendered
+ * it. Machine closers write `auto/<reason>` and keep it verbatim; a human close
+ * stores the admin's user id, which is not worth printing raw (it stays in the
+ * `title` for anyone who needs it).
+ */
+export function formatResolvedBy(by: string | null): string {
+  if (!by) return "unknown";
+  return by.startsWith("auto/") ? by : "an admin";
+}
+
 // ─── Overview sub-view ──────────────────────────────────────────────────────
 
 type SubView = "overview" | "feed" | "archive";
@@ -737,18 +846,24 @@ function AlertRowCard({
   onToggleExpand,
   resolvingId,
   onResolve,
+  overlay = {},
 }: {
   r: AlertRow;
   expandedId: string | null;
   onToggleExpand: (id: string | null) => void;
   resolvingId: string | null;
   onResolve: (id: string) => Promise<void>;
+  /** Pending operator resolves — see resolveViewState. */
+  overlay?: ResolveOverlay;
 }): ReactElement {
-
-  const meta = SEVERITY_META[r.severity];
+  // `severity` is a plain String column (prisma/schema.prisma), not an enum, so
+  // an unrecognised value must degrade instead of throwing on `meta.icon` and
+  // taking the whole tab down. AlertGroupCard already carried this fallback.
+  const meta = SEVERITY_META[r.severity] ?? SEVERITY_META.INFO;
   const Icon = meta.icon;
   const expanded = expandedId === r.id;
-  const isResolved = r.resolvedAt !== null;
+  const view = resolveViewState(r, overlay);
+  const isResolved = view.resolvedAt !== null;
   return (
     <div
       key={r.id}
@@ -781,7 +896,12 @@ function AlertRowCard({
             )}
             {isResolved && (
               <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
-                resolved
+                {view.pending ? "resolving…" : "resolved"}
+              </span>
+            )}
+            {view.reopenedSinceResolve && (
+              <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]">
+                fired again since you resolved it
               </span>
             )}
           </div>
@@ -853,6 +973,13 @@ function AlertRowCard({
               </button>
             ) : (
               <span className="text-micro text-themed-dim">
+                Resolved by{" "}
+                <span className="font-mono" title={view.resolvedBy ?? undefined}>
+                  {formatResolvedBy(view.resolvedBy)}
+                </span>
+                {view.resolvedAt && <> · {formatRelative(view.resolvedAt)}</>}
+                {view.pending && " (saving…)"}
+                {" · "}
                 Will auto-reopen if the same failure mode fires again.
               </span>
             )}
@@ -881,6 +1008,7 @@ export function AlertGroupCard({
   onToggleExpand,
   resolvingId,
   onResolve,
+  overlay = {},
 }: {
   group: AlertGroup;
   stateFilter: "open" | "resolved" | "all";
@@ -890,9 +1018,20 @@ export function AlertGroupCard({
   onToggleExpand: (id: string | null) => void;
   resolvingId: string | null;
   onResolve: (id: string) => Promise<void>;
+  /** Pending operator resolves — see resolveViewState. */
+  overlay?: ResolveOverlay;
 }): ReactElement {
   const [members, setMembers] = useState<AlertRow[] | null>(null);
   const [membersError, setMembersError] = useState<string | null>(null);
+  /**
+   * Which (source, code, state) the cached `members` were fetched for. The
+   * effect below used to short-circuit on `members !== null`, which pinned the
+   * member list to whatever the state filter was on the FIRST expand — flipping
+   * the feed Open → All left an already-open group showing its stale open-only
+   * rows and its stale counts.
+   */
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const memberKey = `${group.source}|${group.code}|${stateFilter}`;
   const meta = SEVERITY_META[group.severity] ?? SEVERITY_META.INFO;
   const Icon = meta.icon;
   const SourceIcon = getSourceIcon(group.source);
@@ -901,8 +1040,10 @@ export function AlertGroupCard({
   // Member rows are fetched only when the group is opened — the collapsed feed
   // costs two aggregate queries no matter how many rows it folds.
   useEffect(() => {
-    if (!expanded || members !== null) return;
+    if (!expanded || loadedKey === memberKey) return;
     let cancelled = false;
+    setMembers(null);
+    setMembersError(null);
     const p = new URLSearchParams({
       source: group.source,
       code: group.code,
@@ -915,7 +1056,10 @@ export function AlertGroupCard({
         return res.json() as Promise<AlertListResponse>;
       })
       .then((json) => {
-        if (!cancelled) setMembers(json.rows);
+        if (!cancelled) {
+          setMembers(json.rows ?? []);
+          setLoadedKey(memberKey);
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -927,7 +1071,7 @@ export function AlertGroupCard({
     return () => {
       cancelled = true;
     };
-  }, [expanded, members, group.source, group.code, stateFilter]);
+  }, [expanded, loadedKey, memberKey, group.source, group.code, stateFilter]);
 
   return (
     <div
@@ -1007,6 +1151,7 @@ export function AlertGroupCard({
                 onToggleExpand={onToggleExpand}
                 resolvingId={resolvingId}
                 onResolve={onResolve}
+                overlay={overlay}
               />
             ))
           )}
@@ -1032,6 +1177,21 @@ export default function AdminSystemHealthTab() {
   const [error, setError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
+  /**
+   * Resolves this client has applied locally, folded into every row that
+   * renders (see resolveViewState). Written BEFORE the POST so the row flips
+   * on click, and rolled back when the POST fails so the row comes back open
+   * rather than lying about a close that never happened.
+   */
+  const [resolveOverlay, setResolveOverlay] = useState<ResolveOverlay>({});
+  /**
+   * A failed ACTION, kept apart from `error` (a failed LOAD) on purpose. The
+   * two used to share one state, and the feed renders `error` INSTEAD of the
+   * list — so a refused resolve blanked the whole board and left the operator
+   * staring at "HTTP 403" with no rows at all. A failed action must put the row
+   * back, not take the other rows away.
+   */
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Filters
   const [severityFilter, setSeverityFilter] = useState<Severity[]>([]);
@@ -1106,16 +1266,49 @@ export default function AdminSystemHealthTab() {
     };
   }, [load]);
 
+  /**
+   * Resolve one alert.
+   *
+   * OPTIMISTIC, WITH A REAL ROLLBACK. The overlay entry is written before the
+   * request so the row flips the instant it is clicked — including a member row
+   * inside an expanded group, which `load()` alone never touches. Any non-2xx
+   * (a 403 for a scoped admin who lost the grant, a 404, a 500) REMOVES the
+   * entry again, so the row returns to open and the error is surfaced. The
+   * overlay never survives the server disagreeing: resolveViewState hands
+   * authority back to the server row as soon as it carries its own
+   * `resolvedAt`, or as soon as the alert fires again.
+   */
   const handleResolve = async (id: string): Promise<void> => {
+    const at = Date.now();
     setResolvingId(id);
+    setActionError(null);
+    setResolveOverlay((cur) => ({
+      ...pruneResolveOverlay(cur, at),
+      [id]: { at, by: "admin" },
+    }));
     try {
       const res = await fetch(`/api/admin/alerts/${id}/resolve`, { method: "POST" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      // Optimistic refresh — server filter state handles whether the row drops
-      // out of the list (state=open) or stays (state=all).
+      if (!res.ok) {
+        throw new Error(
+          res.status === 403
+            ? "Not allowed to resolve alerts (page:system-health)"
+            : `Could not resolve that alert (HTTP ${res.status})`,
+        );
+      }
+      // Server filter state decides whether the row drops out of the list
+      // (state=open) or stays with its authoritative resolvedAt (state=all).
       await load({ quiet: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to resolve alert");
+      // PUT THE ROW BACK. A failed resolve that left the row looking closed
+      // would be the worst outcome on this board.
+      setResolveOverlay((cur) => {
+        const next = { ...cur };
+        delete next[id];
+        return next;
+      });
+      setActionError(
+        err instanceof Error ? err.message : "Failed to resolve alert",
+      );
     } finally {
       setResolvingId(null);
     }
@@ -1340,6 +1533,19 @@ export default function AdminSystemHealthTab() {
           </div>
         )}
 
+        {/* A failed action — shown ALONGSIDE the feed, never instead of it. */}
+        {actionError && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
+            <span className="min-w-0">{actionError}</span>
+            <button
+              onClick={() => setActionError(null)}
+              className="text-micro shrink-0 underline underline-offset-2"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Rows */}
         {loading ? (
           <div className="flex items-center justify-center py-12">
@@ -1367,6 +1573,7 @@ export default function AdminSystemHealthTab() {
                 onToggleExpand={setExpandedId}
                 resolvingId={resolvingId}
                 onResolve={handleResolve}
+                overlay={resolveOverlay}
               />
             ))}
           </div>
@@ -1380,6 +1587,7 @@ export default function AdminSystemHealthTab() {
                 onToggleExpand={setExpandedId}
                 resolvingId={resolvingId}
                 onResolve={handleResolve}
+                overlay={resolveOverlay}
               />
             ))}
           </div>
