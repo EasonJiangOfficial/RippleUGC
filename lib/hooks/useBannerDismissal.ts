@@ -34,6 +34,8 @@ import { useCallback, useEffect, useState } from "react";
  *     what makes the dismissal follow the user to another device.
  *  2. `localStorage[storageKey]` — a same-device echo, so the X feels instant
  *     and a returning user does not wait on a round trip.
+ *     Pass null for authenticated profile-only persistence with no browser
+ *     cache. In that mode a failed PATCH only hides this mounted notice.
  *
  * RECONCILE RULE, both directions, deliberately asymmetric:
  *  - local says dismissed, server does not → STAY DISMISSED, no fetch. The
@@ -68,7 +70,8 @@ type BannerField =
   | "v2LaunchBannerDismissed";
 
 export function useBannerDismissal(
-  storageKey: string,
+  // Null uses only the authenticated profile; never a cross-user browser cache.
+  storageKey: string | null,
   profileField: BannerField,
   active: boolean,
 ): {
@@ -82,7 +85,7 @@ export function useBannerDismissal(
     if (typeof window === "undefined") return;
     let cached = false;
     try {
-      cached = window.localStorage.getItem(storageKey) === "1";
+      cached = storageKey !== null && window.localStorage.getItem(storageKey) === "1";
     } catch {
       // localStorage unavailable — fall through to the server check.
     }
@@ -100,7 +103,7 @@ export function useBannerDismissal(
         if (cancelled || !data?.[profileField]) return;
         setDismissed(true);
         try {
-          window.localStorage.setItem(storageKey, "1");
+          if (storageKey !== null) window.localStorage.setItem(storageKey, "1");
         } catch {
           // best-effort echo only — the column is what matters
         }
@@ -118,7 +121,7 @@ export function useBannerDismissal(
     setDismissed(true);
     if (typeof window === "undefined") return;
     try {
-      window.localStorage.setItem(storageKey, "1");
+      if (storageKey !== null) window.localStorage.setItem(storageKey, "1");
     } catch {
       // Private mode / quota — the PATCH below still makes it permanent
       // cross-device; this device just loses the instant-echo fast path.

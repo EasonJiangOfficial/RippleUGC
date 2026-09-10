@@ -25,8 +25,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { PlugZap } from "lucide-react";
+import { PlugZap, X } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { useBannerDismissal } from "@/lib/hooks/useBannerDismissal";
 
 /** The one sentence explaining the change. Shared by the banner and the
  * inline notice so the two can never drift into telling different stories. */
@@ -118,6 +119,12 @@ export function TikTokBusinessReconnectNotice({
   hideAction?: boolean;
   className?: string;
 }) {
+  const { dismissed, dismiss } = useBannerDismissal(
+    null,
+    "tiktokBusinessBannerDismissed",
+    true,
+  );
+  if (dismissed) return null;
   const named =
     handles.length === 1
       ? ` for @${handles[0]!.replace(/^@+/, "")}`
@@ -158,6 +165,14 @@ export function TikTokBusinessReconnectNotice({
           </Link>
         )}
       </p>
+      <button
+        type="button"
+        onClick={dismiss}
+        aria-label="Dismiss TikTok reconnect notice"
+        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:h-6 sm:w-6"
+      >
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
     </div>
   );
 }
