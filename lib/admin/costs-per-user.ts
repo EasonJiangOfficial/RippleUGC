@@ -31,6 +31,7 @@ import {
   type UsageQuantityRow,
 } from "@/lib/usage/cost-model";
 import { USAGE_METERING_COVERAGE_STARTS_AT } from "@/lib/usage/launch";
+import { SELLABLE_PLANS, isSellablePlan } from "@/lib/plan-tiers";
 import {
   sortCostRows,
   filterCostRows,
@@ -296,7 +297,11 @@ async function candidatePayingUsers(): Promise<
       role: "CREATOR",
       adminRole: { not: "ADMIN" },
       OR: [
-        { plan: { in: ["PRO", "MAX", "ADMIN"] } },
+        // ⛳ `SELLABLE_PLANS` + ADMIN, not a fourth hand-written tier list.
+        // This one read `["PRO","MAX","ADMIN"]`, so a LITE subscriber only
+        // entered the candidate set via the `stripeSubscriptionId` arm — i.e.
+        // a comped Lite creator (sentinel id cleared) was not measured at all.
+        { plan: { in: [...SELLABLE_PLANS, "ADMIN"] } },
         { stripeSubscriptionId: { not: null } },
       ],
     },
@@ -629,8 +634,14 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     // PRO/MAX, trial ended) is counted here EXACTLY as the admin query counts it.
     const hasRealSub = isRealStripeSubscriptionId(u.stripeSubscriptionId);
     const inActiveTrial = u.trialEndsAt !== null && u.trialEndsAt.getTime() > nowMs;
+    // ⛳ `isSellablePlan`, not `PRO || MAX`. A paying LITE subscriber failed
+    // this test, so `currentMrrCents` was 0 and `mrrBasis` fell through to
+    // "none" — the basis reserved for a FREE user with no revenue at all. The
+    // row therefore printed a real customer's real costs against $0 of revenue
+    // as a fake NEGATIVE margin, on the screen whose entire job is deciding
+    // who is unprofitable.
     const isRevenueSubscriber =
-      hasRealSub && (u.plan === "PRO" || u.plan === "MAX") && !inActiveTrial;
+      hasRealSub && isSellablePlan(u.plan) && !inActiveTrial;
     const revenue = monthlyRevenueDetail({
       plan: u.plan,
       stripePriceId: u.stripePriceId,
@@ -645,7 +656,9 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       ? mrrQualityForBasis(revenue.basis)
       : "unavailable";
     // Label the tier when it is shown but NOT backed by real money.
-    const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ADMIN";
+    // Same list as the candidate query above, for the same reason: a comped
+    // LITE creator is "granted", never "none".
+    const paidTierShown = isSellablePlan(tier) || tier === "ADMIN";
     let mrrBasis: MrrBasis;
     if (isRevenueSubscriber) mrrBasis = "subscription";
     // Any active trial is a "trial", INCLUDING a Stripe-native trial (its

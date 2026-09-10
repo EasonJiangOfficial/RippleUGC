@@ -62,6 +62,14 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+// The route now VERIFIES the cancellation with Stripe before clearing the
+// billing record; "canceled" is the confirmation this file's FREE case needs.
+vi.mock("@/lib/stripe", () => ({
+  stripe: {
+    subscriptions: { retrieve: vi.fn().mockResolvedValue({ status: "canceled" }) },
+  },
+}));
+
 vi.mock("@/lib/plan", () => ({
   ADMIN_OVERRIDE_SUBSCRIPTION_ID: "admin-override",
   cancelStripeSubscription: (...args: unknown[]) =>
@@ -189,10 +197,22 @@ describe("D-7 — everything that was legitimate stays legitimate", () => {
   });
 
   it("⚠️ plan=FREE on a PAYING customer is STILL allowed — it cancels on Stripe first", async () => {
-    // This is the one branch that already does the right thing deliberately:
-    // `cancelStripeSubscription` runs BEFORE the id is cleared. Refusing it
-    // would remove the only in-product way to stop billing somebody.
-    const res = await PATCH(patchReq({ userId: "u-1", plan: "FREE" }));
+    /**
+     * ⛳ MOVED TO THE NEW RULING (2026-09-10), NOT WEAKENED. This test's
+     * SUBJECT is unchanged and is still the point: FREE must stay allowed on a
+     * real payer, because it is the only in-product way to stop billing
+     * somebody. What moved is the CONTRACT it exercises. `plan: "FREE"` now
+     * requires `confirmCancellation: true` (428 without it) and clears the
+     * billing record only once Stripe has CONFIRMED the cancellation, because
+     * `cancelStripeSubscription` resolves `void` whether it worked or not
+     * (lib/plan.ts:1046-1048) — so the old sequence destroyed the `sub_` id on
+     * a Stripe failure while Stripe kept billing. The assertions below are the
+     * same ones; only the request and the verification stub are new. The full
+     * new contract lives in route-patch-free-cancel-safety.test.ts.
+     */
+    const res = await PATCH(
+      patchReq({ userId: "u-1", plan: "FREE", confirmCancellation: true }),
+    );
 
     expect(res.status).toBe(200);
     expect(cancelStripeSubscriptionMock).toHaveBeenCalledWith("u-1");

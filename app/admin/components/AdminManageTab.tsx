@@ -1,5 +1,11 @@
 "use client";
-import { TRIAL_FREE_POSTS, TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
+import {
+  TRIAL_FREE_POSTS,
+  TRIAL_TOTAL_DAYS,
+  trialDaysLeft,
+  trialDaysSentence,
+} from "@/app/trial-copy";
+import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { motion } from "framer-motion";
@@ -10,6 +16,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { useState } from "react";
 import { Users, Building2, Users2, Trash2, LogIn, RotateCcw, Coins, MailCheck } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
+import { AdminPlanControl } from "./AdminPlanControl";
 import CreateOrgCard from "./CreateOrgCard";
 import { AdminUserCreditsPanel } from "./AdminUserCreditsPanel";
 import type { CreateOrgForm } from "./createOrgForm";
@@ -32,7 +39,18 @@ interface AdminManageTabProps {
   onDeleteUser: (id: string) => void;
   /** Undo a false-positive anti-trial-recycle drop (restore MAX trial + clear fingerprints). */
   onRestoreTrial: (id: string) => void;
-  onTogglePlan: (userId: string, currentPlan: string) => void;
+  /**
+   * Set this row's plan to an explicitly chosen tier. ⛳ REPLACED
+   * `onTogglePlan(userId, currentPlan)` — a cycle, whose order lived in four
+   * places that disagreed and none of which contained LITE. The destination is
+   * named by the caller now, so there is no order left to state or to drift.
+   */
+  onSetPlan: (
+    userId: string,
+    currentPlan: string,
+    newPlan: string,
+    userLabel: string,
+  ) => void;
   onToggleAdminRole: (userId: string, currentRole: string) => void;
   onToggleOpsAlerts: (userId: string, enabled: boolean) => void;
   onToggleOnboarding: (userId: string, currentValue: boolean) => void;
@@ -65,7 +83,7 @@ export default function AdminManageTab({
   onDeleteBrand,
   onDeleteUser,
   onRestoreTrial,
-  onTogglePlan,
+  onSetPlan,
   onToggleAdminRole,
   onToggleOpsAlerts,
   onToggleOnboarding,
@@ -239,7 +257,38 @@ export default function AdminManageTab({
             Creators ({stats.posts.allUsers.length})
           </h2>
           <div className="space-y-2">
-            {stats.posts.allUsers.map((u) => (
+            {stats.posts.allUsers.map((u) => {
+              /**
+               * ═══ WHAT THE TRIAL PILL SAYS ═══════════════════════════════
+               * It used to render `u.trialPostsLeft` — "3 posts left" — as the
+               * trial's STATE, and the owner's complaint was exactly that:
+               * *"the trial time is 7 days so admin shouldnt be saying 5
+               * posts"*.
+               *
+               * MEASURED, and the teeth already agree with him: `isTrialOver`
+               * (lib/trial-gate.ts) is `trialEndsAt <= now` and NOTHING else,
+               * `TRIAL_FREE_POSTS` denies nothing anywhere in the tree, and
+               * trial posts ARE charged to credits like any other post. So the
+               * pill was naming the one quantity that cannot end a trial while
+               * hiding the clock that does.
+               *
+               * It shows both real bounds now: the DAYS that end it, and the
+               * CREDITS that run out. `trialDaysLeft` is the shared derivation
+               * (app/trial-copy.ts) — the sidebar rail draws the same number
+               * from the same function, so the panel and the creator's own
+               * screen cannot disagree.
+               */
+              const daysLeft = trialDaysLeft(u.trialEndsAt);
+              const creditsLeft = u.trialCreditsRemaining;
+              const trialState = u.trialUser
+                ? `${trialDaysSentence(daysLeft)}` +
+                  (creditsLeft === null
+                    ? ""
+                    : `, ${creditsLeft} credits remaining`)
+                : u.trialEndsAt
+                  ? "trial over"
+                  : "no trial";
+              return (
               <div key={u.id}>
               <div className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors">
                 <span className="flex-1 min-w-0 flex items-center gap-1.5">
@@ -277,16 +326,24 @@ export default function AdminManageTab({
                   )}
                 </span>
                 <span className="text-xs text-themed-dim">{u.email}</span>
-                <button
-                  onClick={() => onTogglePlan(u.id, u.plan)}
-                  disabled={togglingPlanId === u.id}
-                  className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]" : u.plan === "MAX" ? "bg-[var(--surface-secondary)] text-themed" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]" : "bg-[var(--surface-hover)] text-themed-muted"
-                  }`}
-                  title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
-                >
-                  {togglingPlanId === u.id ? "..." : u.trialUser ? "TRIAL" : u.plan}
-                </button>
+                {/* ⛳ The shared selector. This was a cycle BUTTON whose colour
+                    ternary had no LITE case (so LITE rendered in the grey
+                    "unknown" style) and whose tooltip promised the even older
+                    FREE→PRO→ADMIN order while the handler ran
+                    FREE→PRO→MAX→ADMIN — see AdminPlanControl.tsx for why both
+                    are gone. The TRIAL label moved to the pill on the right,
+                    which shows the trial's real state (days + credits) rather
+                    than overwriting the tier the operator is trying to read. */}
+                <AdminPlanControl
+                  plan={u.plan}
+                  userId={u.id}
+                  userLabel={u.name || u.email}
+                  busy={togglingPlanId === u.id}
+                  hasRealSubscription={u.hasRealSubscription}
+                  onSelect={(next) =>
+                    onSetPlan(u.id, u.plan, next, u.name || u.email)
+                  }
+                />
 
                 {u.adminRole === "ADMIN" && (
                   <label
@@ -319,9 +376,26 @@ export default function AdminManageTab({
                 </button>
                 <button
                   onClick={() => {
+                    /**
+                     * ⛔ THE PREFILL USED TO BE THE POST COUNT, AND THIS FIELD
+                     * IS DAYS. `String(u.trialPostsLeft ?? 1)` seeded the box
+                     * with the number of posts remaining, and the value is sent
+                     * to `trialDays` (app/api/admin/route.ts), which stamps
+                     * `trialEndsAt = now + trialDays days`. So pressing Enter on
+                     * a row whose pill read "3 posts left" granted a THREE-DAY
+                     * trial instead of the seven the product promises — silently,
+                     * with the default action, and short-changing the creator by
+                     * more than half. Two different quantities shared one input.
+                     *
+                     * The prefill is the canonical trial length now. It is
+                     * deliberately NOT "days remaining" either: this control
+                     * GRANTS A FRESH TRIAL, so seeding it with what is left of
+                     * the old one would short-change them the same way, just
+                     * less obviously.
+                     */
                     const input = prompt(
-                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialPostsLeft + " free posts left" : u.trialEndsAt ? "used up" : "no trial"}\n\nThe trial ends ${TRIAL_TOTAL_DAYS} days after it is granted, and nothing else ends it — the post count beside each name is informational (it is what the ${TRIAL_FREE_POSTS}-video credit grant buys). Enter any non-zero number to GRANT a fresh trial, or 0 to REVOKE it:`,
-                      String(u.trialPostsLeft ?? 1)
+                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${trialState}\n\nThis GRANTS A FRESH TRIAL of the number of DAYS you enter (the standard trial is ${TRIAL_TOTAL_DAYS} days). The trial ends on the clock and on nothing else. What the ${TRIAL_CREDIT_GRANT}-credit grant buys is roughly ${TRIAL_FREE_POSTS} edited-and-posted videos, but running out of credits does not end the trial and neither does posting. Enter a number of DAYS to grant, or 0 to REVOKE:`,
+                      String(TRIAL_TOTAL_DAYS)
                     );
                     if (input === null) return;
                     const days = parseInt(input, 10);
@@ -331,9 +405,23 @@ export default function AdminManageTab({
                   className={`px-1.5 py-0.5 rounded-full text-micro font-medium cursor-pointer hover:opacity-80 transition-opacity ${
                     u.trialUser ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]" : "bg-[var(--surface-hover)] text-themed-dim"
                   }`}
-                  title="Click to set trial days"
+                  title={`Trial: ${trialState}. The trial ends on the clock (${TRIAL_TOTAL_DAYS} days) and on nothing else. Credits are what runs out, and running out does not end it. Click to grant a fresh trial or revoke this one.`}
                 >
-                  {u.trialUser ? <><span className="font-mono tabular-nums">{u.trialPostsLeft}</span> posts left</> : "Set trial"}
+                  {u.trialUser ? (
+                    <>
+                      <span className="font-mono tabular-nums">{daysLeft}</span>
+                      {daysLeft === 1 ? " day" : " days"} left
+                      {creditsLeft !== null && (
+                        <>
+                          {" · "}
+                          <span className="font-mono tabular-nums">{creditsLeft}</span>
+                          {" cr"}
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    "Set trial"
+                  )}
                 </button>
                 <button
                   onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}
@@ -415,7 +503,8 @@ export default function AdminManageTab({
               </div>
               {creditsUserId === u.id && <AdminUserCreditsPanel userId={u.id} />}
               </div>
-            ))}
+              );
+            })}
           </div>
         </Card>
       )}

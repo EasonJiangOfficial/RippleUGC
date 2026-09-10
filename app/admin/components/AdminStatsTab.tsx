@@ -27,6 +27,7 @@ import {
   BarChart3,
   Activity,
   Crown,
+  Shield,
   Building2,
   CreditCard,
   RefreshCw,
@@ -40,7 +41,8 @@ import {
   Zap,
 } from "lucide-react";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
-import { adminPlanBadgeClass, adminPlanCycleTitle } from "@/app/admin/plan-cycle";
+import { AdminPlanControl } from "./AdminPlanControl";
+import { PLAN_TIERS, PLAN_TIER_LABELS } from "@/lib/plan-tiers";
 import { StatCard } from "@/components/ui/StatCard";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { mrrLegacyNote } from "./mrr-legacy-note";
@@ -65,7 +67,13 @@ interface AdminStatsTabProps {
   currentUserId: string | null;
   onSetUsageRange: (range: "7" | "30" | "90") => void;
   onDeleteBrand: (id: string) => void;
-  onTogglePlan: (userId: string, currentPlan: string) => void;
+  /** See AdminManageTab — the cycle became an explicit selector. */
+  onSetPlan: (
+    userId: string,
+    currentPlan: string,
+    newPlan: string,
+    userLabel: string,
+  ) => void;
   onToggleAdminRole: (userId: string, currentRole: string) => void;
   onToggleOnboarding: (userId: string, currentValue: boolean) => void;
 }
@@ -84,7 +92,7 @@ export default function AdminStatsTab({
   currentUserId,
   onSetUsageRange,
   onDeleteBrand,
-  onTogglePlan,
+  onSetPlan,
   onToggleAdminRole,
   onToggleOnboarding,
 }: AdminStatsTabProps) {
@@ -231,7 +239,22 @@ export default function AdminStatsTab({
         {
           title: "Stripe Revenue (est.)",
           value: `$${usageData.services.stripe.estimatedRevenue.toLocaleString()}/mo`,
-          detail: `${usageData.services.stripe.proUsers} active PRO subscriber${usageData.services.stripe.proUsers !== 1 ? "s" : ""}`,
+          /**
+           * ⚠️ THIS SAID "active PRO subscriber". It is not a PRO count and
+           * never was: `subscriptions.list({status:"active"})` filters on
+           * status, never on tier, so it counts LITE, PRO, MAX and every other
+           * subscription billed on the account.
+           *
+           * ⚠️ AND IT IS A FLOOR, NOT A TOTAL. That call takes Stripe's
+           * per-page maximum of 100 and has never paged, so at 101 active
+           * subscriptions the card silently reported the first 100 — and it
+           * UNDER-reports, so nothing looks wrong. `truncated` is Stripe's own
+           * `has_more`; when it is set the caption says so rather than
+           * printing a confident wrong number.
+           */
+          detail: usageData.services.stripe.truncated
+            ? `100+ active subscriptions. Stripe returned more than one page, so this is a FLOOR, not a total.`
+            : `${usageData.services.stripe.proUsers} active subscription${usageData.services.stripe.proUsers !== 1 ? "s" : ""} (all tiers)`,
           icon: CreditCard,
           iconBg: "bg-[var(--surface-secondary)]",
         },
@@ -815,14 +838,42 @@ export default function AdminStatsTab({
               <Users className="h-4 w-4 text-themed-dim" />
               User Analytics
             </h2>
+            {/* ⛳ FOUR ROLLUPS, THEN THE BREAKDOWN THAT SUMS TO THE FIRST.
+                This row used to be Total / Free / Paying(Pro-Max) /
+                Trial-non-paying-MAX, with "Active (7d)" stranded alone on a
+                four-column row below it. LITE appeared on none of them —
+                because the route had no LITE count to render — so Ripple V2's
+                entry paid tier was invisible on the only screen that reports
+                who is on what, and the cards silently stopped summing to Total
+                by exactly the number of Lite subscribers. */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <StatCard label="Total Users" value={stats.users.total} icon={Users} />
-              <StatCard label="Free Users" value={stats.users.free} icon={Users} />
-              <StatCard label="Paying (Pro/Max)" value={stats.users.pro} icon={Crown} tone="warn" />
-              <StatCard label="Trial / non-paying MAX" value={stats.users.nonPayingMax} icon={Users} />
-            </div>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
+              <StatCard label="Paying subscribers" value={stats.users.paying} icon={Crown} tone="warn" />
+              {/* ⚠️ THIS CARD READ "Trial / non-paying MAX" WHILE THE QUERY
+                  BEHIND IT WAS `plan IN (PRO, MAX)`, so every non-paying PRO
+                  row was counted here and then labelled MAX to the operator.
+                  The count covers every SOLD tier now and the label says so. */}
+              <StatCard label="On a paid tier, not paying" value={stats.users.nonPayingPaidTier} icon={Users} />
               <StatCard label="Active (7d)" value={stats.users.active7d} icon={Activity} tone="ok" />
+            </div>
+
+            <p className="text-caption text-themed-dim mt-4 mb-2">
+              By plan. These five add up to Total Users.
+            </p>
+            {/* Driven by `PLAN_TIERS`, the canonical union: a tier added to the
+                schema gets a card here without anyone remembering to add one,
+                and `byPlan` is a groupBy seeded with every tier, so an EMPTY
+                tier renders 0 rather than disappearing. "LITE is missing" and
+                "LITE is empty" are different facts. */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              {PLAN_TIERS.map((tier) => (
+                <StatCard
+                  key={tier}
+                  label={`${PLAN_TIER_LABELS[tier]} (${tier})`}
+                  value={stats.users.byPlan[tier] ?? 0}
+                  icon={tier === "ADMIN" ? Shield : Users}
+                />
+              ))}
             </div>
 
             <div className="grid grid-cols-3 gap-4 mt-4">
@@ -921,16 +972,25 @@ export default function AdminStatsTab({
                       <div key={u.id} className="flex items-center gap-3 text-sm">
                         <span className="w-6 text-right text-themed-dim font-mono">#{i + 1}</span>
                         <span className="flex-1 text-themed truncate">{u.name || u.email}</span>
-                        <button
-                          onClick={() => onTogglePlan(u.id, u.plan)}
-                          disabled={togglingPlanId === u.id}
-                          className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                            u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]" : u.plan === "MAX" ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]" : "bg-[var(--surface-hover)] text-themed-muted"
-                          }`}
-                          title={adminPlanCycleTitle(u.plan)}
-                        >
-                          {togglingPlanId === u.id ? "..." : u.plan}
-                        </button>
+                        {/* ⛳ The shared selector. This badge was the WORST of
+                            the four: it imported `adminPlanBadgeClass` and
+                            NEVER CALLED IT (tsconfig has no noUnusedLocals, so
+                            it compiled silently) while inlining its own 12%
+                            ternary, and it called `adminPlanCycleTitle` — so
+                            the tooltip said "FREE → LITE" while the click ran
+                            the handler's FREE → PRO. The label lied in the
+                            OPPOSITE direction from the drift plan-cycle.ts was
+                            written to prevent. */}
+                        <AdminPlanControl
+                          plan={u.plan}
+                          userId={u.id}
+                          userLabel={u.name || u.email}
+                          busy={togglingPlanId === u.id}
+                          hasRealSubscription={u.hasRealSubscription}
+                          onSelect={(next) =>
+                            onSetPlan(u.id, u.plan, next, u.name || u.email)
+                          }
+                        />
                         <button
                           onClick={() => onToggleAdminRole(u.id, u.adminRole)}
                           disabled={togglingAdminRoleId === u.id}
