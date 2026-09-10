@@ -32,7 +32,7 @@ it("requires unchecked explicit consent and sends only the strict Swello variant
   await open(); const consent = await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" }); expect(consent).not.toBeChecked(); expect(f.native).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: /Save Settings/ })); expect(f.bodies).toHaveLength(0);
   fireEvent.click(consent); fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
-  await waitFor(() => expect(f.bodies).toHaveLength(1)); expect(f.bodies[0].tiktokSettings).toEqual({ mode: "SWELLO_ACCOUNT_DEFAULTS" }); expect(f.bodies[0]).not.toHaveProperty("tiktokAllowComment");
+  await waitFor(() => expect(f.bodies).toHaveLength(1)); expect(f.bodies[0].tiktokSettings).toEqual({ mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: null }); expect(f.bodies[0]).not.toHaveProperty("tiktokAllowComment");
 });
 it.each([true, false, null])("hydrates only stored true (%s) and keeps consent after refused save", async marker => {
   await open({ marker, fail: true }); const consent = await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" });

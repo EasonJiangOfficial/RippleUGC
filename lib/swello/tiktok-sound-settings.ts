@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { nativeTikTokSettingsSchema, tikTokTargetFields, usesSwelloTikTokDefaults } from "./tiktok-settings";
 
-// Manual posts only. Drive's separate consent contract does not accept sound.
+// Canonical sound input shared by manual posts and explicit Drive defaults.
 export const tikTokSoundUrlSchema = z.string().max(2048).refine(value => {
   try {
     const url = new URL(value);
