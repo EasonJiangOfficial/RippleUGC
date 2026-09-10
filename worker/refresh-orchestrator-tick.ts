@@ -258,16 +258,130 @@ export function worstCaseCoverageDays(covered: number, total: number): number {
   return total - covered + 1;
 }
 
+/**
+ * Why a single account's refresh did not complete. Bounded on purpose — this
+ * is a HEARTBEAT MESSAGE and an alert context, not a log stream, so the
+ * cardinality has to stay small enough to read at a glance.
+ */
+export type AutoRefreshFailureCause =
+  /** 401/403 from the provider — the token is revoked or the grant was removed. */
+  | "token-revoked"
+  /** Provider asked us to slow down and we honoured it (429 / feed retry). */
+  | "rate-limited"
+  /** Wrong provider for the platform, unknown platform, missing config. */
+  | "config"
+  /** Anything we could not classify. Investigate these first. */
+  | "unexpected";
+
+export const AUTO_REFRESH_FAILURE_CAUSES: readonly AutoRefreshFailureCause[] = [
+  "token-revoked",
+  "rate-limited",
+  "config",
+  "unexpected",
+];
+
+/** How many account ids to keep per cause, so an operator has somewhere to start. */
+export const AUTO_REFRESH_CAUSE_SAMPLE_LIMIT = 3;
+
+export interface AutoRefreshCauseTally {
+  count: number;
+  sampleAccountIds: string[];
+}
+
 export interface AutoRefreshJobResult {
   totalUsers: number;
   totalSynced: number;
+  /**
+   * ⛔ DO NOT READ THIS AS "HOW BAD WAS IT". It is the SUM OF TWO UNITS and is
+   * kept only so the existing `resolveCleanAutoRefresh` predicate and the
+   * legacy-message regex in lib/worker-heartbeat.ts keep parsing. Every new
+   * reader wants `accountsFailed` / `postErrors` instead.
+   */
   totalErrors: number;
+  /**
+   * ═══ THE UNITS THIS LANE USED TO CONFLATE ═══════════════════════════════
+   * `totalErrors` added `result.errors` — a PER-POST counter every provider
+   * returns for an unparseable feed item (lib/providers/post-for-me.ts,
+   * lib/sync/*-sync.ts) — to a PER-ACCOUNT `+1` for an account that threw. So
+   * "195 errors" was byte-identical for ONE handle with 195 broken items and
+   * for 195 DEAD HANDLES, and an operator could not tell a cosmetic parse
+   * problem from a fleet-wide outage. Measured against the real module.
+   */
+  /** Accounts whose refresh threw and was NOT a scheduled retry. */
+  accountsFailed: number;
+  /** Individual feed items the providers could not parse. Cosmetic, usually. */
+  postErrors: number;
+  /**
+   * Accounts the provider asked us to back off on, re-enqueued on
+   * `failed-account-refresh`. ⚠️ NOT A FAILURE — this is the backoff working,
+   * and counting it as one turned every rate-limited afternoon red.
+   */
+  accountsDeferred: number;
+  /**
+   * The DENOMINATOR. Without it 195/200 and 195/5000 are the same card. The
+   * sibling payday lane already reports one ("N account(s) synced").
+   */
+  accountsAttempted: number;
+  /** Failure counts by cause, so the message can say WHAT broke, not just how much. */
+  causes: Partial<Record<AutoRefreshFailureCause, AutoRefreshCauseTally>>;
   /** True when the deadline stopped the loop before every user was processed. */
   truncated: boolean;
   /** Users the deadline left unprocessed this run (0 when not truncated). */
   usersRemaining: number;
   /** The budget this run actually used — fleet-sized unless overridden. */
   deadlineMs: number;
+}
+
+/**
+ * Classify a thrown account refresh. PURE and total — an unrecognised error is
+ * `"unexpected"`, never a crash, because this runs inside the catch that is
+ * already handling something going wrong.
+ */
+export function classifyAutoRefreshFailure(err: unknown): AutoRefreshFailureCause {
+  if (err instanceof PfmFeedRetryDeferred) return "rate-limited";
+  const status = (err as { status?: number; statusCode?: number } | null)?.status
+    ?? (err as { statusCode?: number } | null)?.statusCode;
+  if (status === 401 || status === 403) return "token-revoked";
+  if (status === 429) return "rate-limited";
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  if (/401|403|unauthor|invalid[_ -]?(access[_ -]?)?token|token.*(expired|revoked)|permission/i.test(message)) {
+    return "token-revoked";
+  }
+  if (/429|rate.?limit|too many requests/i.test(message)) return "rate-limited";
+  if (/unsupported platform|unrecognized provider|not configured|missing .*(key|secret|credential)/i.test(message)) {
+    return "config";
+  }
+  return "unexpected";
+}
+
+/** Fold one failure into the tally, keeping at most a few sample ids per cause. */
+export function recordAutoRefreshCause(
+  causes: Partial<Record<AutoRefreshFailureCause, AutoRefreshCauseTally>>,
+  cause: AutoRefreshFailureCause,
+  accountId: string,
+): void {
+  const tally = (causes[cause] ??= { count: 0, sampleAccountIds: [] });
+  tally.count++;
+  if (tally.sampleAccountIds.length < AUTO_REFRESH_CAUSE_SAMPLE_LIMIT) {
+    tally.sampleAccountIds.push(accountId);
+  }
+}
+
+/**
+ * The human-readable cause breakdown, most common first — e.g.
+ * `token-revoked 12, rate-limited 3`. Empty string when nothing failed, so the
+ * caller can append it unconditionally.
+ */
+export function formatAutoRefreshCauses(
+  causes: Partial<Record<AutoRefreshFailureCause, AutoRefreshCauseTally>>,
+): string {
+  return AUTO_REFRESH_FAILURE_CAUSES
+    .map((c) => [c, causes[c]] as const)
+    .filter((entry): entry is readonly [AutoRefreshFailureCause, AutoRefreshCauseTally] =>
+      Boolean(entry[1] && entry[1].count > 0))
+    .sort((a, b) => b[1].count - a[1].count)
+    .map(([cause, tally]) => `${cause} ${tally.count}`)
+    .join(", ");
 }
 
 export interface AutoRefreshRunOptions {
@@ -331,6 +445,11 @@ async function runAutoRefreshViewsJob(
   let totalUsers = 0;
   let totalSynced = 0;
   let totalErrors = 0;
+  let accountsAttempted = 0;
+  let accountsFailed = 0;
+  let accountsDeferred = 0;
+  let postErrors = 0;
+  const causes: Partial<Record<AutoRefreshFailureCause, AutoRefreshCauseTally>> = {};
 
   const users = await prisma.user.findMany({
     where: {
@@ -400,6 +519,11 @@ async function runAutoRefreshViewsJob(
         totalUsers,
         totalSynced,
         totalErrors,
+        accountsFailed,
+        postErrors,
+        accountsDeferred,
+        accountsAttempted,
+        causes,
         truncated: true,
         usersRemaining,
         deadlineMs,
@@ -416,23 +540,50 @@ async function runAutoRefreshViewsJob(
         syncedAccountIds.add(account.id);
 
         const label = `${account.platform} @${account.username}`;
+        accountsAttempted++;
         try {
           const result = await syncPostsForAccount(account, {
             viewFreezeDays: settings.viewFreezeDays,
           });
           totalSynced += result.synced;
-          if (result.errors > 0) totalErrors += result.errors;
-          await sleep(2000);
+          if (result.errors > 0) {
+            // PER-POST. An unparseable feed item, not a broken account.
+            postErrors += result.errors;
+            totalErrors += result.errors;
+          }
         } catch (err) {
-          totalErrors++;
+          const cause = classifyAutoRefreshFailure(err);
           if (err instanceof PfmFeedRetryDeferred) {
+            // ⚠️ A DEFERRAL IS NOT A FAILURE. The account is re-enqueued on
+            // `failed-account-refresh` and will be retried — counting it as an
+            // error is what turned a rate-limited afternoon into a red fleet
+            // card and an alert nobody could action.
+            accountsDeferred++;
             try {
               await deferFailedAccount(account, err.notBefore, now.toISOString().slice(0, 10));
             } catch (enqueueError) {
+              // The re-enqueue is what MAKES it a deferral. If it failed, the
+              // account is simply dropped this pass — count it as a real
+              // failure so the number stops flattering us.
+              accountsDeferred--;
+              accountsFailed++;
+              totalErrors++;
+              recordAutoRefreshCause(causes, "unexpected", account.id);
               console.error("[auto-refresh-views] Failed to persist account retry:", enqueueError);
             }
+          } else {
+            accountsFailed++;
+            totalErrors++;
+            recordAutoRefreshCause(causes, cause, account.id);
           }
-          console.error(`[auto-refresh-views] Error syncing ${label}:`, err);
+          console.error(`[auto-refresh-views] Error syncing ${label} (${cause}):`, err);
+        } finally {
+          // ⛔ PACING BELONGS IN `finally`. It used to sit at the end of the
+          // try, so the ONE case that most needs spacing — an account the
+          // provider is already 429ing — was the exact case that skipped it,
+          // and a user whose accounts were all rate-limited walked their whole
+          // campaign at full speed into a provider asking for backoff.
+          await sleep(2000);
         }
       }
     }
@@ -460,6 +611,11 @@ async function runAutoRefreshViewsJob(
     totalUsers,
     totalSynced,
     totalErrors,
+    accountsFailed,
+    postErrors,
+    accountsDeferred,
+    accountsAttempted,
+    causes,
     truncated: false,
     usersRemaining: 0,
     deadlineMs,
@@ -978,9 +1134,35 @@ export async function runAutoRefreshViewsTick(options?: {
           sleep: options?.sleep,
         });
 
-        const base = `${result.totalUsers} users, ${result.totalSynced} posts synced, ${result.totalErrors} errors`;
+        // ⚠️ THE LEGACY PREFIX IS LOAD-BEARING — DO NOT PUT ANYTHING IN FRONT.
+        // `normalizeLegacyAutoRefresh` (lib/worker-heartbeat.ts) and
+        // `resolveCleanAutoRefresh` (lib/alerts/heartbeat-staleness.ts) both
+        // parse `N users, N posts synced, N errors` with regexes anchored at
+        // BOTH ends. Prepending would silently stop a clean pass from ever
+        // closing its own incident, so the diagnostics are APPENDED and
+        // `resolveCleanAutoRefresh` was widened to tolerate the suffix.
+        const legacyPrefix = `${result.totalUsers} users, ${result.totalSynced} posts synced, ${result.totalErrors} errors`;
+        const causeBreakdown = formatAutoRefreshCauses(result.causes);
+        const base =
+          legacyPrefix +
+          ` — ${result.accountsFailed}/${result.accountsAttempted} accounts failed` +
+          (result.accountsDeferred > 0 ? `, ${result.accountsDeferred} deferred` : "") +
+          (result.postErrors > 0 ? `, ${result.postErrors} post errors` : "") +
+          (causeBreakdown ? ` (${causeBreakdown})` : "");
         // Completion proves the pass finished, not that every account synced.
         // Keep the daily completion timestamp even for partial failures.
+        // `totalErrors` now means `accountsFailed + postErrors` and NOTHING
+        // else — a DEFERRED account no longer lands in it, because it is
+        // re-enqueued on `failed-account-refresh` and is the backoff working
+        // rather than a failure. That was the one unambiguous bug here.
+        //
+        // ⚠️ POST-LEVEL ERRORS STILL COUNT AS `error`, DELIBERATELY. It is
+        // tempting to say a single unparseable feed item should not redden a
+        // fleet card, but `refresh-orchestrator-lane-split.test.ts` pins the
+        // opposite ruling ("7613 successful posts and 37 errors are not
+        // Healthy"), and the reported problem was never that the card was red
+        // — it was that "195 errors" could not be told apart from 195 dead
+        // handles. The message below is where that is fixed.
         const syncFailed = result.totalErrors > 0;
         const budgetMin = Math.round(result.deadlineMs / 60000);
         const eligible = result.totalUsers + result.usersRemaining;

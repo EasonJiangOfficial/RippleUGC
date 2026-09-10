@@ -206,7 +206,12 @@ async function resolveCleanAutoRefresh(
   const hb = all.services["auto-refresh-views"];
   if (!hb || hb.service !== "auto-refresh-views" || hb.stale || hb.status !== "ok" ||
       disabled.has(hb.service) || typeof hb.message !== "string" ||
-      !/^\d+ users, \d+ posts synced, 0 errors$/.test(hb.message)) return;
+      // ⚠️ THE SUFFIX IS OPTIONAL ON PURPOSE. The lane now appends an account
+      // breakdown (`— 0/57 accounts failed (…)`) after this legacy prefix. The
+      // regex was anchored at BOTH ends, so leaving it alone would have meant a
+      // clean pass could never close its own incident the day that message
+      // changed. Old messages, with no suffix, still match unchanged.
+      !/^\d+ users, \d+ posts synced, 0 errors( —.*)?$/.test(hb.message)) return;
   const completedAt = new Date(hb.lastRunAt);
   if (!Number.isFinite(completedAt.getTime()) || completedAt.getTime() > Date.now()) return;
   signal?.throwIfAborted();

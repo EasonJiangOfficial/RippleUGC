@@ -779,12 +779,79 @@ describe("partial view refresh remains a completed daily run", () => {
     await runAutoRefreshViewsTick({ sleep: noopSleep });
     const completed = writesFor("auto-refresh-views")[0];
     expect(completed).toMatchObject({ status: "error", lastRunAt: "2026-07-26T09:00:00.000Z" });
-    expect(completed.message).toBe("Completed with errors: 1 users, 7613 posts synced, 37 errors");
+    // MOVED TO THE NEW RULING (2026-09-10), not weakened: the status half of
+    // this test is unchanged — a partial pass is still NOT Healthy. What
+    // changed is that the message now says which UNIT those 37 are. It used to
+    // read `37 errors` whether that meant 37 unparseable feed items on one
+    // handle or 37 dead accounts, which is exactly the ambiguity the owner hit
+    // on a production card reading "195 errors". The legacy prefix is kept
+    // verbatim and first, because `resolveCleanAutoRefresh` and
+    // `normalizeLegacyAutoRefresh` parse it with anchored regexes.
+    expect(completed.message).toBe(
+      "Completed with errors: 1 users, 7613 posts synced, 37 errors — 0/2 accounts failed, 37 post errors",
+    );
     heartbeatMock.readHeartbeat.mockResolvedValue(completed);
     providersMock.syncPostsForAccount.mockClear();
     vi.setSystemTime(new Date("2026-07-26T10:00:00.000Z"));
     await runAutoRefreshViewsTick({ sleep: noopSleep });
     expect(providersMock.syncPostsForAccount).not.toHaveBeenCalled();
     expect(writesFor("auto-refresh-views")).toHaveLength(1);
+  });
+
+  // ═══ THE UNITS, AND THE DEFERRAL ══════════════════════════════════════════
+  // `195 errors` on a production card could not be told apart from 195 dead
+  // handles, because one number summed a PER-POST counter with a PER-ACCOUNT
+  // one. These pin the two halves apart, and pin that a scheduled backoff is
+  // no longer reported as a failure at all.
+
+  it("names the account denominator, so 37/2 and 37/500 are different cards", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("mixed", 2)]);
+    providersMock.syncPostsForAccount
+      .mockResolvedValueOnce({ synced: 10, errors: 0 })
+      .mockResolvedValueOnce({ synced: 0, errors: 37 });
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(writesFor("auto-refresh-views")[0].message).toContain("0/2 accounts failed");
+  });
+
+  it("a DEAD account is reported as a failed account with its cause, not as a post error", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("mixed", 2)]);
+    providersMock.syncPostsForAccount
+      .mockResolvedValueOnce({ synced: 10, errors: 0 })
+      .mockRejectedValueOnce(new Error("401 Unauthorized: invalid access token"));
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    const hb = writesFor("auto-refresh-views")[0];
+    expect(hb.status).toBe("error");
+    expect(hb.message).toContain("1/2 accounts failed");
+    expect(hb.message).toContain("token-revoked 1");
+    // The same run must NOT claim a post error — nothing failed to parse.
+    expect(hb.message).not.toContain("post errors");
+  });
+
+  it("a DEFERRED account is the backoff working: not an error, and the card stays green", async () => {
+    // It used to increment the same counter as a dead handle, so a
+    // rate-limited afternoon turned the whole fleet card red and filed an
+    // alert nobody could action.
+    prismaMock.user.findMany.mockResolvedValue([user("mixed", 2)]);
+    providersMock.syncPostsForAccount
+      .mockResolvedValueOnce({ synced: 10, errors: 0 })
+      .mockRejectedValueOnce(new PfmFeedRetryDeferred(Date.now() + 60_000));
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    const hb = writesFor("auto-refresh-views")[0];
+    expect(hb.status).toBe("ok");
+    expect(hb.message).toContain("0 errors");
+    expect(hb.message).toContain("1 deferred");
+    expect(deferAccountMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("pacing still runs on the accounts that FAILED — the ones most needing it", async () => {
+    // The 2s sleep sat at the end of the try, so the one case that most needs
+    // spacing (a provider already 429ing) was the exact case that skipped it.
+    const sleepSpy = vi.fn().mockResolvedValue(undefined);
+    prismaMock.user.findMany.mockResolvedValue([user("mixed", 2)]);
+    providersMock.syncPostsForAccount
+      .mockResolvedValueOnce({ synced: 10, errors: 0 })
+      .mockRejectedValueOnce(new Error("429 rate limited"));
+    await runAutoRefreshViewsTick({ sleep: sleepSpy });
+    expect(sleepSpy.mock.calls.filter(([ms]) => ms === 2000)).toHaveLength(2);
   });
 });
