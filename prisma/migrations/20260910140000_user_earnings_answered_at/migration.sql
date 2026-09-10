@@ -1,0 +1,17 @@
+-- "Has this PERSON ever completed the earnings typeform?"
+--
+-- Before this column the question was answered by one UNSCOPED localStorage
+-- key, i.e. by the BROWSER: on a shared browser a creator who had never
+-- answered anything skipped the form and was shown the previous creator's
+-- earnings projection.
+--
+-- Nullable with no default and no backfill ON PURPOSE. NULL means "no record
+-- that this person ever finished it", which is the honest state for every row
+-- that exists today — the answers only ever lived in localStorage, so there is
+-- nothing to backfill from and inventing a timestamp would assert a completion
+-- that never happened. Adding a NULLable column with no default is a metadata-
+-- only change in Postgres: no table rewrite, no lock held over a scan.
+--
+-- Only a timestamp is stored. The answer SET stays client-side (owner ruling,
+-- 2026-09-03) — see the field docs in prisma/schema.prisma.
+ALTER TABLE "User" ADD COLUMN "earningsAnsweredAt" TIMESTAMP(3);

@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   computePlanEarnings,
+  formatPrice,
   formatUSD,
   FLOW_DEFAULTS,
   PRICING,
-  UGC_VIDEO_RATE,
   YEARLY_MONTHLY_PRICE,
-  vidsForPrice,
 } from "@/lib/pricing-display";
 import { computePlanCeiling } from "@/lib/landing/earnings-flow";
 
@@ -35,8 +34,13 @@ describe("computePlanEarnings", () => {
   });
 
   it("models every plan on the same $25 video the flow defaults to", () => {
+    // ⬅️ INVERTED 2026-09-10. The second line was
+    // `expect(UGC_VIDEO_RATE).toBe(FLOW_DEFAULTS.basePayPerVideo)` — which is
+    // the tell that `UGC_VIDEO_RATE` was a DUPLICATE of this constant and never
+    // an independent figure. The duplicate is deleted; `FLOW_DEFAULTS` is the
+    // one base-pay number the earnings model and the typeform both read, and
+    // this asserts it directly.
     expect(FLOW_DEFAULTS.basePayPerVideo).toBe(25);
-    expect(UGC_VIDEO_RATE).toBe(FLOW_DEFAULTS.basePayPerVideo);
   });
 
   it("computes Lite: 3 videos/day, POSTING ONLY automated → $500/mo", () => {
@@ -92,8 +96,12 @@ describe("computePlanEarnings", () => {
 });
 
 /**
- * Locks the CURRENT prices + the UGC-video framing used on every pricing
- * surface ("Max = 14 UGC videos/mo at $25 each").
+ * Locks the CURRENT prices — the figures every pricing surface prints as its
+ * headline since 2026-09-10 (owner: *"just use the actual price"*).
+ *
+ * ⬅️ THIS DESCRIBED "the UGC-video framing ... (Max = 14 UGC videos/mo at $25
+ * each)". That framing is gone from all three surfaces and the helpers behind
+ * it are deleted; see the inverted case at the bottom of this describe.
  *
  * Updated 2026-07-31 for the V2 restructure (Lite $49 / Pro $129 / Max $349,
  * annual = 2 months free). The previous expectations pinned the 2026-07-02
@@ -102,7 +110,7 @@ describe("computePlanEarnings", () => {
  * lib/__tests__/pricing-v2-tiers.test.ts; these are the literal values, kept so
  * a price move can never land silently on the marketing surfaces.
  */
-describe("UGC-video price framing", () => {
+describe("the price framing", () => {
   it("locks the current MONTHLY list prices, and checks yearly against its own declared input", () => {
     // ⚠️ 2026-08-14: yearly prices moved to per-tier hand-entered inputs
     // (YEARLY_MONTHLY_PRICE in lib/pricing-display.ts) instead of one shared
@@ -119,11 +127,38 @@ describe("UGC-video price framing", () => {
     expect(PRICING.max.monthly).toBe(349);
   });
 
-  it("rounds monthly prices to whole UGC videos at $25", () => {
-    expect(UGC_VIDEO_RATE).toBe(25);
-    expect(vidsForPrice(PRICING.lite.monthly)).toBe(2); // $49  ≈ 2 vids
-    expect(vidsForPrice(PRICING.pro.monthly)).toBe(6); // $149 ≈ 6 vids
-    expect(vidsForPrice(PRICING.max.monthly)).toBe(14); // $349 ≈ 14 vids
-    expect(vidsForPrice(1)).toBe(1); // never advertises zero videos
+  it("⬅️ INVERTED 2026-09-10 — the headline figure is the PRICE, and it is exact", () => {
+    // This test PINNED the deleted framing:
+    //
+    //     expect(UGC_VIDEO_RATE).toBe(25);
+    //     expect(vidsForPrice(PRICING.lite.monthly)).toBe(2);   // $49  ≈ 2 vids
+    //     expect(vidsForPrice(PRICING.pro.monthly)).toBe(6);    // $149 ≈ 6 vids
+    //     expect(vidsForPrice(PRICING.max.monthly)).toBe(14);   // $349 ≈ 14 vids
+    //
+    // ⚠️ READ THE ROUNDING IN ITS OWN OLD COMMENTS. Every one of those lines
+    // says "≈". `2 × $25` is $50 and Lite is $49; `14 × $25` is $350 and Max is
+    // $349. The cards printed that approximation as a statement of fact — "the
+    // price of 14 UGC videos at $25 each" — beside the exact price it
+    // contradicted. Owner, 2026-09-04: *"instead of framing it as charging per
+    // UGC video, just use the actual price"*.
+    //
+    // So the assertion inverts: the number a surface prints IS the price, with
+    // no derivation between the constant and the glass.
+    for (const tier of ["lite", "pro", "max"] as const) {
+      expect(formatPrice(PRICING[tier].monthly)).toBe(
+        String(PRICING[tier].monthly),
+      );
+    }
+    expect(formatPrice(PRICING.max.monthly)).toBe("349");
+
+    // And the arithmetic that was being asserted as true is measurably false —
+    // in all six tier x interval cases, never off by zero.
+    const RATE = FLOW_DEFAULTS.basePayPerVideo; // $25
+    for (const tier of ["lite", "pro", "max"] as const) {
+      for (const price of [PRICING[tier].monthly, PRICING[tier].yearlyMonthly]) {
+        expect(Math.max(1, Math.round(price / RATE)) * RATE, `${tier} ${price}`)
+          .not.toBe(price);
+      }
+    }
   });
 });

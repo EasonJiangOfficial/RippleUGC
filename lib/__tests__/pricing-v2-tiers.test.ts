@@ -25,6 +25,8 @@
  *      a lapsed trial (`effectivePlan` returns FREE) and for provisioned
  *      coaching accounts. So each half is asserted explicitly.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -39,7 +41,6 @@ import {
   SOLD_TIERS,
   YEARLY_MONTHLY_PRICE,
   formatPrice,
-  vidsForPrice,
 } from "@/lib/pricing-display";
 import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { PLAN_TIERS, isPlanTier } from "@/lib/plan-tiers";
@@ -143,13 +144,53 @@ describe("annual pricing is per-tier and self-consistent", () => {
     }
   });
 
-  it("the UGC-video framing recomputes honestly off the monthly list prices", () => {
-    // "$X/mo — the price of N UGC videos at $25 each". These are the numbers
-    // the landing + decide cards print; stale video-count math was the
-    // specific failure mode called out when the prices changed.
-    expect(vidsForPrice(PRICING.lite.monthly)).toBe(2); // $49  ≈ 2 × $25
-    expect(vidsForPrice(PRICING.pro.monthly)).toBe(6); // $149 ≈ 6 × $25
-    expect(vidsForPrice(PRICING.max.monthly)).toBe(14); // $349 ≈ 14 × $25
+  it("⬅️ INVERTED 2026-09-10 — every declared discount is the truth, including the 'up to'", () => {
+    // This test PINNED the deleted UGC-video framing:
+    //
+    //     expect(vidsForPrice(PRICING.lite.monthly)).toBe(2);   // $49  ≈ 2 × $25
+    //     expect(vidsForPrice(PRICING.pro.monthly)).toBe(6);    // $149 ≈ 6 × $25
+    //     expect(vidsForPrice(PRICING.max.monthly)).toBe(14);   // $349 ≈ 14 × $25
+    //
+    // It called that "recomputes HONESTLY", and the `≈` in its own comments is
+    // the refutation: 2 × $25 is $50, not $49; 14 × $25 is $350, not $349. The
+    // cards printed the rounded count as a fact. Owner, 2026-09-04: *"just use
+    // the actual price"*, so the surfaces print `PRICING` and the helper is
+    // gone (lib/pricing-display.ts).
+    //
+    // What replaces it is the OTHER number those cards state about money and
+    // the one that was also wrong on two of the three surfaces: the "Save up to
+    // N%" badge said 29 when the true maximum is 26 (Pro's 29% dated from Pro
+    // costing $129). `ANNUAL_DISCOUNT_PERCENT_MAX` is now what they render, so
+    // this pins that it really is the ceiling and that no tier beats it.
+    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBe(26);
+    for (const tier of SOLD_TIERS) {
+      expect(PRICING[tier].annualDiscountPercent).toBeLessThanOrEqual(
+        ANNUAL_DISCOUNT_PERCENT_MAX,
+      );
+    }
+    expect(
+      SOLD_TIERS.some(
+        (t) => PRICING[t].annualDiscountPercent === ANNUAL_DISCOUNT_PERCENT_MAX,
+      ),
+    ).toBe(true);
+    // ⛔ 29 IS NOT A DISCOUNT ANY TIER CARRIES. The literal the two pages had.
+    expect(SOLD_TIERS.map((t) => PRICING[t].annualDiscountPercent)).not.toContain(29);
+  });
+
+  it("⛔ the video-count helpers are GONE from this module, not merely unused", () => {
+    // An orphaned exported helper is an invitation: the next surface imports it
+    // because it is there. `UGC_VIDEO_RATE` was also a straight duplicate of
+    // `FLOW_DEFAULTS.basePayPerVideo` (lib/landing/earnings-flow.ts), so two
+    // constants could disagree about what a UGC video pays.
+    //
+    // Asserted on the SOURCE because a deleted export cannot be imported to be
+    // asserted against — `import { vidsForPrice }` would not compile.
+    const src = readFileSync(
+      join(process.cwd(), "lib/pricing-display.ts"),
+      "utf8",
+    );
+    expect(src).not.toContain("export function vidsForPrice");
+    expect(src).not.toContain("export const UGC_VIDEO_RATE");
   });
 });
 
