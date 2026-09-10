@@ -53,7 +53,7 @@ function renderTab() {
       onDeleteBrand={noop}
       onDeleteUser={noop}
       onRestoreTrial={noop}
-      onTogglePlan={noop}
+      onSetPlan={noop}
       onToggleAdminRole={noop}
       onToggleOpsAlerts={noop}
       onToggleOnboarding={noop}

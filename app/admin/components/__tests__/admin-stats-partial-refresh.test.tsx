@@ -12,7 +12,7 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 it("the existing legacy37-error receipt renders in attention as Error, never Healthy",async()=>{
  const result=await readAllHeartbeats();
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true,json:async()=>({...result,known:["auto-refresh-views"]})}));
- render(<AdminStatsTab stats={null} usageData={null} usageRange="7" usageLoading={false} deletingId={null} togglingPlanId={null} togglingAdminRoleId={null} togglingOnboardingId={null} currentUserId={null} onSetUsageRange={()=>{}} onDeleteBrand={()=>{}} onTogglePlan={()=>{}} onToggleAdminRole={()=>{}} onToggleOnboarding={()=>{}} />);
+ render(<AdminStatsTab stats={null} usageData={null} usageRange="7" usageLoading={false} deletingId={null} togglingPlanId={null} togglingAdminRoleId={null} togglingOnboardingId={null} currentUserId={null} onSetUsageRange={()=>{}} onDeleteBrand={()=>{}} onSetPlan={()=>{}} onToggleAdminRole={()=>{}} onToggleOnboarding={()=>{}} />);
  expect(await screen.findByText("Auto View Refresh")).toBeTruthy();
  expect(screen.getByText("Error")).toBeTruthy();
  expect(screen.queryByText("Healthy")).toBeNull();

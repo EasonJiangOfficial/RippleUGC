@@ -166,8 +166,18 @@ describe("PATCH /api/admin — the plan write is JUST a plan write", () => {
   });
 
   it("a never-managed creator's plan change is folder-free too (it always was)", async () => {
+    /**
+     * ⛳ MOVED TO THE NEW RULING (2026-09-10), NOT WEAKENED. The SUBJECT — no
+     * Drive folder read on a plan write — is unchanged and still asserted
+     * below. `plan: "FREE"` now requires `confirmCancellation: true` (428
+     * without it), because it CANCELS a Stripe subscription immediately and
+     * un-prorated; see route-patch-free-cancel-safety.test.ts. This row has a
+     * null subscription id, so no Stripe call happens either way.
+     */
     h.store.user = { id: "u-1", plan: "PRO", stripeSubscriptionId: null };
-    const res = await PATCH(patchReq({ userId: "u-1", plan: "FREE" }));
+    const res = await PATCH(
+      patchReq({ userId: "u-1", plan: "FREE", confirmCancellation: true }),
+    );
     expect(res.status).toBe(200);
     expect(h.store.user.plan).toBe("FREE");
     expect(h.spies.driveFindMany).not.toHaveBeenCalled();

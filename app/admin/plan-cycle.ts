@@ -1,21 +1,34 @@
 /**
- * The admin plan badge's click-to-cycle order — ONE definition, shared by the
- * handler that performs the change and by the tooltips that describe it.
+ * The admin plan BADGE COLOURS — one definition, shared by every surface that
+ * paints a tier.
  *
- * ═══ WHY THIS IS A MODULE AND NOT TWO INLINE TERNARIES ════════════════════
- * It used to be exactly that, and they drifted. `app/admin/page.tsx` cycled
- * FREE → PRO → MAX → ADMIN → FREE while the badge's `title` in
- * AdminManageTab.tsx still promised "FREE → PRO, PRO → ADMIN, anything else →
- * FREE" — the pre-MAX order. The tooltip on a destructive control (dropping a
- * user to FREE cancels their real Stripe subscription) told the admin the wrong
- * next value. Deriving the label from the cycle makes that class of drift
- * impossible rather than merely fixed once.
+ * ═══ ⚠️ THE CYCLE THAT USED TO LIVE HERE IS GONE (2026-09-10) ═════════════
+ * This module also exported `ADMIN_PLAN_CYCLE`, `nextAdminPlan` and
+ * `adminPlanCycleTitle` — the click-to-advance order behind the plan badge —
+ * and its docblock explained that deriving the tooltip from the cycle made
+ * label/teeth drift impossible. It did not: only ONE of the four call sites
+ * ever imported it. `app/admin/page.tsx` kept an inline
+ * `{FREE:"PRO",PRO:"MAX",MAX:"ADMIN",ADMIN:"FREE"}` with no LITE in it, so no
+ * admin control could reach the entry paid tier; AdminManageTab kept the even
+ * older FREE→PRO→ADMIN tooltip; and AdminStatsTab imported
+ * `adminPlanCycleTitle` (so its tooltip said "FREE → LITE") while its click
+ * still ran the handler's FREE → PRO. The label drifted in the OPPOSITE
+ * direction from the drift this module was written to prevent, which is worse
+ * than the original bug: the tooltip on a destructive control was confidently
+ * wrong.
+ *
+ * The fix was not a fifth copy. `app/admin/components/AdminPlanControl.tsx`
+ * replaced the cycle with an EXPLICIT SELECTOR, so there is no "next plan",
+ * no order to state, and no order to drift. The three cycle exports had zero
+ * remaining callers and were deleted with it. What survives here is the part
+ * that was always genuinely shared and is still needed by the selector, by the
+ * read-only Debug pills, and by anything else that paints a tier: the colours.
  *
  * ═══ LITE ════════════════════════════════════════════════════════════════
  * LITE is Ripple V2's entry paid tier. It exists in the `Plan` enum, but no
- * admin control could reach it: it was missing from this cycle, from the PATCH
- * route's zod enum, and from every badge colour map — so a LITE user rendered
- * in the grey "unknown" style and an admin could not put anyone on the tier.
+ * admin control could reach it: it was missing from the old cycle and from
+ * every badge colour map — so a LITE user rendered in the grey "unknown" style
+ * and an admin could not put anyone on the tier.
  *
  * ⚠️ LITE IS A PAID TIER BUT IS **NOT** CREDIT-METERED (owner spec Q8). It
  * keeps the legacy plan-quota path. Do not infer metering from "paid".
@@ -29,40 +42,7 @@
  * class strings happen to appear in scanned files elsewhere. That coincidence
  * is not a guarantee. The config's own `safelist` comment records the same trap
  * from a previous incident. Caught by visual verification, not by tsc or tests.
- *
- * ═══ ORDER ═══════════════════════════════════════════════════════════════
- * Ascending by entitlement, so a click always moves "up" until it wraps at
- * ADMIN. That makes an accidental click cost an UPGRADE rather than a
- * downgrade — only the deliberate ADMIN → FREE step is destructive.
- *
- * An unknown plan maps to `null` rather than falling back to FREE. A stray
- * click on a legacy row (e.g. a surviving ULTRA, deleted by spec Q17) must
- * never silently downgrade a paying customer and cancel their subscription.
  */
-export const ADMIN_PLAN_CYCLE: Readonly<Record<string, string>> = {
-  FREE: "LITE",
-  LITE: "PRO",
-  PRO: "MAX",
-  MAX: "ADMIN",
-  ADMIN: "FREE",
-};
-
-/** The plan one click advances to, or `null` if this plan is not cyclable. */
-export function nextAdminPlan(currentPlan: string): string | null {
-  return ADMIN_PLAN_CYCLE[currentPlan] ?? null;
-}
-
-/**
- * The badge's `title`. Always derived from the cycle above, never restated —
- * that restatement is what went stale.
- */
-export function adminPlanCycleTitle(currentPlan: string): string {
-  const next = nextAdminPlan(currentPlan);
-  return next
-    ? `Plan (billing tier). Click to cycle: ${currentPlan} → ${next}`
-    : `Plan (billing tier). "${currentPlan}" is not a cyclable plan, so this button will not change it.`;
-}
-
 /**
  * Badge colours per plan. Shared so the Manage and Stats tabs cannot disagree
  * about what a tier looks like — they already had two different MAX styles.
