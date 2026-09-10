@@ -19,6 +19,15 @@ it("sends the identical stored wire body with only force changed", async () => {
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ ...body, client_reference: "original-reference", force: true });
   expect(operation.requestBody).toEqual(body);
 });
+it("consumes a strict needs_confirmation 409 without another forced request", async () => {
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+    error: { code: "needs_confirmation" },
+    warnings: [{ code: "duplicate_video" }],
+  }, { status: 409 }));
+  expect(await run(fetcher)).toEqual({ status: "UNKNOWN" });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ ...body, client_reference: "original-reference", force: true });
+});
 it.each(["scheduled", "queued", "assigned", "in progress"])("accepts the exact bound %s receipt and preserves provider IDs/time", async status => {
   const payload = receipt(); payload.data.posts[0].status = status;
   const fetcher = vi.fn<typeof fetch>(async () => Response.json(payload));
