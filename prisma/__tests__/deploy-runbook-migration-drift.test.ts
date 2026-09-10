@@ -418,13 +418,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // 157 -> 158: read-only comparison 2026-09-08 01:29 UTC confirms all 157
 // baseline migrations applied, the guarded partner-call URL migration pending,
 // and zero unresolved failures.
-// 164 directories compared with production at 2026-09-08 09:06 UTC:
-// 163 applied local names, planner properties pending, zero unresolved failures.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 164;
+// 165 candidate directories compared with production at 2026-09-09 23:22 UTC:
+// 164 applied local names, only the two-field Swello consent migration pending,
+// zero unresolved failures. Both new columns are absent; no backfill is planned.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 165;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
-  "20260908130000_planner_properties",
+  "20260909200000_swello_tiktok_account_defaults",
 ];
 
 function migrationDirs(): string[] {

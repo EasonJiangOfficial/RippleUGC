@@ -154,6 +154,7 @@ const user = { findUnique: vi.fn(async () => ({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let merged: any;
 merged = {
+  $queryRaw: vi.fn(async () => []),
   scheduledPost,
   video,
   connectedAccount,
@@ -172,7 +173,8 @@ merged = {
     return fp.client.creditKillSwitch;
   },
   get postTarget() {
-    return fp.client.postTarget;
+    // Keep the credit fake's pricing delegate; native IG has no consent row.
+    return { ...fp.client.postTarget, findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) };
   },
   get $executeRaw() {
     return fp.client.$executeRaw;

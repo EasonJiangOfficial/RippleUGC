@@ -17,6 +17,15 @@ function fixture(platform: string, settings = {}) {
   return { tx, target, read: () => buildSwelloScheduleSnapshotInTx(tx as never, { userId: "user", scheduledPostId: "post" }, now) };
 }
 beforeEach(() => vi.clearAllMocks());
+it("accepts explicit Swello TikTok account defaults and hashes consent", async () => {
+  const f = fixture("TIKTOK", { swelloUseAccountDefaults: true });
+  expect((await f.read()).targets[0]).toMatchObject({ swelloUseAccountDefaults: true });
+  Object.assign(f.target, { swelloUseAccountDefaults: false });
+  await expect(f.read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+});
+it("account defaults never remove commercial disclosure requirements", async () => {
+  await expect(fixture("TIKTOK", { swelloUseAccountDefaults: true, tiktokIsBrandedContent: true }).read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+});
 it.each(["INSTAGRAM", "YOUTUBE"])("accepts a bare %s target", async platform => {
   expect((await fixture(platform).read()).targets[0].platform).toBe(platform);
 });

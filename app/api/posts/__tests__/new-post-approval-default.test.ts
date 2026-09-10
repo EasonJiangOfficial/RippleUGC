@@ -31,6 +31,9 @@ const store = vi.hoisted(() => ({ posts: [] as Array<Record<string, unknown>>, s
 
 const txStub = vi.hoisted(() => ({
   scheduledPost: {
+    findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+      store.posts.find(post => post.id === where.id) ?? null,
+    ),
     create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
       const id = `id-${++store.seq}`;
       const rec = { id, ...data, targets: [], campaign: null, user: { name: "C", email: "c@x.com" } };
@@ -91,6 +94,9 @@ vi.mock("@/lib/prisma", () => {
   // there is no rollback to model — the rollback itself is pinned in
   // __tests__/api/posts-route-batch-idempotency.test.ts.
   const prismaStub: Record<string, unknown> = {
+    $queryRaw: vi.fn(async () => []),
+    // These native Instagram fixtures have no persisted Swello consent.
+    postTarget: { findFirst: vi.fn(async () => null) },
     user: { findUnique: vi.fn(async () => ({ id: "creator-1", plan: "FREE" })) },
     video: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; userId: string } }) =>

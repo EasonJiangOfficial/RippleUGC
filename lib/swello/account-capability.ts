@@ -1,0 +1,16 @@
+import { prisma } from "@/lib/prisma";
+
+/** Display-only snapshot. Mutations must revalidate current mapping ownership. */
+export async function loadSwelloTikTokDefaultsAvailability(userId: string, accounts: readonly { id: string; campaignId: string }[]): Promise<Set<string>> {
+  if (!userId || accounts.length === 0) return new Set();
+  const rows = await prisma.swelloAccountMapping.findMany({
+    where: {
+      platform: "TIKTOK", schedulable: true, connectedAccountId: { in: accounts.map(a => a.id) },
+      creatorMapping: { creatorUserId: userId, revokedAt: null, campaign: { userId, archivedAt: null, fulfilment: "BOOSTED" }, creator: { OR: [{ role: "CREATOR" }, { role: "BRAND", isCreatorEnabled: true }] } },
+      connectedAccount: { userId, disconnectedAt: null, provider: "PARTNER", accessToken: "", platform: "TIKTOK" },
+    },
+    select: { connectedAccountId: true, remoteAccountId: true, creatorMapping: { select: { campaignId: true } }, connectedAccount: { select: { campaignId: true, providerAccountId: true, platformUserId: true } } },
+  });
+  const visible = new Map(accounts.map(a => [a.id, a.campaignId]));
+  return new Set(rows.filter(row => row.connectedAccountId && visible.get(row.connectedAccountId) === row.creatorMapping.campaignId && row.connectedAccount?.campaignId === row.creatorMapping.campaignId && row.connectedAccount.providerAccountId === String(row.remoteAccountId) && row.connectedAccount.platformUserId === `partner:swello:${row.remoteAccountId}`).map(row => row.connectedAccountId!));
+}

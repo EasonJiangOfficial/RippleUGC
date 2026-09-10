@@ -42,12 +42,16 @@ const ACCOUNTS = vi.hoisted(() => [
   { id: "acct-partner", platform: "INSTAGRAM", username: "partner_ig", accessToken: "", provider: "PARTNER" },
 ]);
 
+const createdPosts = vi.hoisted(() => new Map<string, Record<string, unknown>>());
 const db = vi.hoisted(() => ({
+  $queryRaw: vi.fn(async () => []),
+  // These native fixtures have no persisted Swello account-default consent.
+  postTarget: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
   user: { findUnique: vi.fn() },
   video: { findFirst: vi.fn() },
   connectedAccount: { findMany: vi.fn(), count: vi.fn() },
   campaign: { findFirst: vi.fn() },
-  scheduledPost: { create: vi.fn(), update: vi.fn() },
+  scheduledPost: { create: vi.fn(), update: vi.fn(), findUnique: vi.fn(async ({ where }: { where: { id: string } }) => createdPosts.get(where.id) ?? null) },
   $transaction: async (fn: (tx: unknown) => unknown) => fn(db),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -200,13 +204,18 @@ beforeEach(() => {
     fulfilment: "BOOSTED",
   });
   db.scheduledPost.create.mockImplementation(
-    async ({ data }: { data: Record<string, unknown> }) => ({
-      id: `post-${++store.seq}`,
-      ...data,
-      campaign: null,
-      user: { name: "C", email: "c@example.com" },
-      targets: [],
-    }),
+    async ({ data }: { data: Record<string, unknown> }) => {
+      const row = {
+        publishTransport: null,
+        id: `post-${++store.seq}`,
+        ...data,
+        campaign: null,
+        user: { name: "C", email: "c@example.com" },
+        targets: [],
+      };
+      createdPosts.set(row.id, row);
+      return row;
+    },
   );
   db.scheduledPost.update.mockResolvedValue({});
   queueMocks.postQueueAdd.mockResolvedValue({});

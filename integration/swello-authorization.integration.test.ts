@@ -53,6 +53,32 @@ beforeEach(async () => {
 });
 
 describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
+  it("TikTok explicit account defaults authorize one racing send lease", async () => {
+    const accountId = "swello-atomic-8878";
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "TIKTOK" } });
+    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { platform: "TIKTOK" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { swelloUseAccountDefaults: true, tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false, tiktokAllowDuet: true } });
+    const result = await prepare();
+    const op = await db.swelloOperation.findFirstOrThrow({ where: { id: { in: result.operationIds }, accountMappingId: `${accountId}-map` } });
+    expect(JSON.stringify(op.authorizationSnapshot)).toContain('"swelloUseAccountDefaults":true');
+    expect(op.requestBody).not.toHaveProperty("swelloUseAccountDefaults");
+    expect(op.requestBody).not.toHaveProperty("tiktokAllowComment");
+    const claims = await Promise.all([claimAuthorizedSwelloSchedule(op.id, uid), claimAuthorizedSwelloSchedule(op.id, uid)]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(Number((await db.creditLedgerEntry.aggregate({ where: { userId: uid }, _sum: { amountCredits: true } }))._sum.amountCredits)).toBe(await balance());
+    expect(await balance()).toBe(9);
+  });
+  it.each([false, null])("TikTok consent revoked to %s prevents a lease", async revoked => {
+    const accountId = "swello-atomic-8878";
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "TIKTOK" } });
+    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { platform: "TIKTOK" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { swelloUseAccountDefaults: true } });
+    const result = await prepare();
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { swelloUseAccountDefaults: revoked } });
+    await expect(claimAuthorizedSwelloSchedule(result.operationIds[0], uid)).rejects.toMatchObject({ reason: "SOURCE_CHANGED" });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "INTENT" } })).toBe(2);
+    expect(Number((await db.creditLedgerEntry.aggregate({ where: { userId: uid }, _sum: { amountCredits: true } }))._sum.amountCredits)).toBe(await balance());
+  });
   it("a YouTube title survives authorization and two racing claims grant one lease", async () => {
     const accountId = "swello-atomic-8878";
     await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "YOUTUBE" } });

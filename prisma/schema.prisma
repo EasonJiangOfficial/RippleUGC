@@ -2718,6 +2718,8 @@ model PlannerRowValues {
 }
 
 model PostTarget {
+  /// Explicit creator consent to Swello account defaults. Null is not consent.
+  swelloUseAccountDefaults Boolean?
   id                 String     @id @default(cuid())
   scheduledPostId    String
   connectedAccountId String
@@ -4691,6 +4693,8 @@ model DriveWatchFolder {
   postWindowEndHour   Int?
 
   // ─── Per-platform posting defaults ──────────────────────────────────────
+  /// Explicit opt-in for future Swello TikTok imports; never inferred/backfilled.
+  swelloUseAccountDefaults Boolean?
   // YouTube: required by the publish worker's COPPA guard. Stored once per
   // watch folder so every auto-imported video gets valid PostTarget settings
   // without manual intervention.

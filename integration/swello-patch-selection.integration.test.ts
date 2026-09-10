@@ -3,12 +3,12 @@ import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "https://storage.example.invalid/recovery.mp4") }));
 import { prisma as appDb } from "@/lib/prisma";
-import { postCreditEntryInTx } from "@/lib/credits/ledger";
+import { assertCreditInvariant, postCreditEntryInTx } from "@/lib/credits/ledger";
 const db = makeTestPrisma();
 const uid = "swello-patch-owner", admin = "swello-patch-admin", cid = "swello-patch-campaign", pid = "swello-patch-post", vid = "swello-patch-video", mid = "swello-patch-map";
 async function clear() {
-  await db.swelloOperation.deleteMany({ where: { scheduledPostId: pid } });
-  await db.scheduledPost.deleteMany({ where: { id: pid } });
+  await db.swelloOperation.deleteMany({ where: { scheduledPost: { userId: uid } } });
+  await db.scheduledPost.deleteMany({ where: { userId: uid } });
   await db.video.deleteMany({ where: { id: vid } });
   await db.swelloAccountMapping.deleteMany({ where: { creatorMappingId: mid } });
   await db.swelloCreatorMapping.deleteMany({ where: { id: mid } });
@@ -49,8 +49,156 @@ vi.mock("@/lib/sheets/handoff-writer", () => ({ writeScheduledPostToHandoffSheet
 vi.mock("@/lib/notification-service", () => ({ notifyEditorsRevisionRequested: vi.fn(), notifyEditorsVideoHandedOff: vi.fn(), notifyVaVideoScheduled: vi.fn(), createNotification: vi.fn() }));
 import { NextRequest } from "next/server";
 import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
+import { POST } from "@/app/api/posts/route";
+import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 const params = Promise.resolve({ id: pid });
 const request = (body: unknown, suffix = "") => new NextRequest(`http://localhost/api/posts/${pid}${suffix}`, { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+const ttId = "swello-patch-9912";
+const accountDefaults = { mode: "SWELLO_ACCOUNT_DEFAULTS" };
+async function tikTokFixture() {
+  await db.connectedAccount.update({ where: { id: ttId }, data: { platform: "TIKTOK" } });
+  await db.swelloAccountMapping.update({ where: { id: `${ttId}-map` }, data: { platform: "TIKTOK" } });
+  await db.scheduledPost.update({ where: { id: pid }, data: { status: "PENDING_APPROVAL", creatorRequireApproval: true } });
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "PENDING_APPROVAL" } });
+}
+it("TikTok POST stores explicit defaults on a held mapped target", async () => {
+  await tikTokFixture();
+  const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "new fixture", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: true, premiumRail: true, tiktokSettings: { [ttId]: accountDefaults } }) }));
+  const body = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(201);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: body.id, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true });
+  expect(edges.submit).not.toHaveBeenCalled();
+});
+it.each(["INSTAGRAM", "YOUTUBE"] as const)("mapped %s ready POST preserves legacy funding before Swello selection", async platform => {
+  await db.connectedAccount.update({ where: { id: ttId }, data: { platform } });
+  await db.swelloAccountMapping.update({ where: { id: `${ttId}-map` }, data: { platform } });
+  const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "non-consent ready", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: false, premiumRail: true, ...(platform === "YOUTUBE" ? { youtubeSettings: { [ttId]: { title: "Fixture title", privacy: "public", madeForKids: false, categoryId: "22" } } } : {}) }) }));
+  const body = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(201);
+  expect(await db.scheduledPost.findUnique({ where: { id: body.id } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+  expect(Number((await db.creditAccount.findUnique({ where: { userId: uid } }))?.balanceCredits)).toBe(9.5);
+  const authorization = authorizeSwelloSchedule({ userId: uid, scheduledPostId: body.id, revision: 1, transport: "SWELLO" });
+  if (platform === "INSTAGRAM") expect(await authorization).toMatchObject({ operationIds: [expect.any(String)], replayed: false });
+  else await expect(authorization).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+  expect(Number((await db.creditAccount.findUnique({ where: { userId: uid } }))?.balanceCredits)).toBe(9.5);
+  await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
+});
+it.each(["dispatch off", "key absent"])("TikTok publish-ready POST retains Swello ownership with %s", async disabled => {
+  await tikTokFixture();
+  if (disabled === "dispatch off") vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+  else vi.stubEnv("SWELLO_API_KEY", "");
+  const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "ready fixture", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: false, premiumRail: true, tiktokSettings: { [ttId]: accountDefaults } }) }));
+  const body = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(201);
+  expect(await db.scheduledPost.findUnique({ where: { id: body.id } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  expect(Number((await db.creditAccount.findUnique({ where: { userId: uid } }))?.balanceCredits)).toBe(10);
+});
+it("TikTok held release retains explicit Swello ownership with dispatch disabled", async () => {
+  await tikTokFixture();
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { swelloUseAccountDefaults: true } });
+  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+  const response = await PATCH(request({ creatorRequireApproval: false }), { params });
+  expect(response.status, JSON.stringify(await response.json())).toBe(200);
+  expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ status: "SCHEDULED", publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+});
+it.each([["dispatch off", false], ["key absent", false], ["dispatch off", true], ["key absent", true]] as const)("ready TikTok target save defers debit with %s, first targets=%s", async (disabled, firstTargets) => {
+  await tikTokFixture();
+  await db.scheduledPost.update({ where: { id: pid }, data: { status: "SCHEDULED", creatorRequireApproval: false } });
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "SCHEDULED" } });
+  if (firstTargets) await db.postTarget.deleteMany({ where: { scheduledPostId: pid } });
+  vi.stubEnv(disabled === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", disabled === "dispatch off" ? "false" : "");
+  const response = await PATCH(request({ postToAccountIds: [ttId], tiktokSettings: { [ttId]: accountDefaults } }), { params });
+  expect(response.status, JSON.stringify(await response.json())).toBe(200);
+  expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  expect(Number((await db.creditAccount.findUnique({ where: { userId: uid } }))?.balanceCredits)).toBe(10);
+  expect(Number((await db.creditLedgerEntry.aggregate({ where: { userId: uid }, _sum: { amountCredits: true } }))._sum.amountCredits)).toBe(10);
+  await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+});
+it.each([false, true])("mixed TikTok/Instagram settings are atomic, injected failure=%s", async fail => {
+  await tikTokFixture();
+  const before = await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } });
+  const original = appDb.$transaction.bind(appDb);
+  const spy = fail ? vi.spyOn(appDb, "$transaction").mockImplementation(((callback: any, options: any) => original(async tx => {
+    const update = tx.postTarget.update.bind(tx.postTarget);
+    tx.postTarget.update = ((args: any) => {
+      if (args.data.igTrialReelType !== undefined) throw new Error("synthetic later target failure");
+      return update(args);
+    }) as typeof tx.postTarget.update;
+    return callback(tx);
+  }, options)) as typeof appDb.$transaction) : null;
+  try {
+    const response = await PATCH(request({ description: "mixed update", tiktokSettings: { [ttId]: accountDefaults }, instagramSettings: { "swello-patch-9913": { trialReel: false, trialReelType: "manual" } } }), { params });
+    expect(response.status, JSON.stringify(await response.json())).toBe(fail ? 500 : 200);
+  } finally { spy?.mockRestore(); }
+  const after = await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } });
+  if (fail) expect(after).toEqual(before);
+  else {
+    expect(after?.description).toBe("mixed update");
+    expect(after?.targets.find(t => t.connectedAccountId === ttId)?.swelloUseAccountDefaults).toBe(true);
+    expect(after?.targets.find(t => t.connectedAccountId !== ttId)?.igTrialReelType).toBeNull();
+  }
+});
+it("TikTok POST refuses revoked mapping without creating or charging", async () => {
+  await tikTokFixture();
+  await db.swelloCreatorMapping.update({ where: { id: mid }, data: { revokedAt: new Date() } });
+  const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "refused fixture", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: true, premiumRail: true, tiktokSettings: { [ttId]: accountDefaults } }) }));
+  expect(response.status, JSON.stringify(await response.json())).toBe(409);
+  expect(await db.scheduledPost.count({ where: { userId: uid } })).toBe(1);
+  expect(Number((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits)).toBe(10);
+});
+it("TikTok settings-only PATCH stores consent and native settings revoke it", async () => {
+  await tikTokFixture();
+  let response = await PATCH(request({ tiktokSettings: { [ttId]: accountDefaults } }), { params });
+  expect(response.status, JSON.stringify(await response.json())).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true });
+  response = await PATCH(request({ tiktokSettings: { [ttId]: { privacyLevel: "PUBLIC_TO_EVERYONE", allowComment: false, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false } } }), { params });
+  expect(response.status, JSON.stringify(await response.json())).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: false, tiktokAllowComment: false });
+});
+it("TikTok account-only retarget carries explicit consent", async () => {
+  await tikTokFixture();
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { swelloUseAccountDefaults: true } });
+  const response = await PATCH(request({ postToAccountIds: [ttId] }), { params });
+  expect(response.status, JSON.stringify(await response.json())).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true });
+});
+it("TikTok consent rechecks a mapping revoked while waiting for the user lock", async () => {
+  await tikTokFixture();
+  let held!: () => void, release!: () => void;
+  const locked = new Promise<void>(resolve => { held = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const writer = db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id=${uid} FOR UPDATE`;
+    held(); await gate;
+    await tx.swelloCreatorMapping.update({ where: { id: mid }, data: { revokedAt: new Date() } });
+  });
+  await locked;
+  const patch = PATCH(request({ tiktokSettings: { [ttId]: accountDefaults } }), { params });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  release(); await writer;
+  const response = await patch;
+  expect(response.status, JSON.stringify(await response.json())).toBe(409);
+  expect((await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } }))!.swelloUseAccountDefaults).toBeNull();
+});
+it.each(["native", "revoked", "nonboosted", "disclosure"])("TikTok PATCH refuses %s mode and preserves parent", async reason => {
+  await tikTokFixture();
+  if (reason === "native") await db.connectedAccount.update({ where: { id: ttId }, data: { provider: "POST_FOR_ME" } });
+  if (reason === "revoked") await db.swelloCreatorMapping.update({ where: { id: mid }, data: { revokedAt: new Date() } });
+  if (reason === "nonboosted") await db.scheduledPost.update({ where: { id: pid }, data: { premiumRail: false } });
+  if (reason === "disclosure") await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { tiktokIsBrandedContent: true } });
+  const response = await PATCH(request({ description: "must roll back", tiktokSettings: { [ttId]: accountDefaults } }), { params });
+  expect(response.status, JSON.stringify(await response.json())).toBe(409);
+  expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ description: "fixture" });
+  expect((await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } }))!.swelloUseAccountDefaults).toBeNull();
+});
 beforeEach(() => {
   edges.actor = uid;
   edges.submit.mockImplementation(async () => {
