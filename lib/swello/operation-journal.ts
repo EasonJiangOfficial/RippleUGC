@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma, type SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
+import { SwelloError } from "./errors";
 import {
   evaluateSwelloReplacementGrant,
   SWELLO_REPLACEMENT_GRANT_AUTHORIZED,
@@ -352,6 +353,63 @@ export async function claimSwelloOperationInTx(tx: Tx, operationId: string, user
 export const SWELLO_ATTEMPT_REFUSAL_CODES = ["REFUSED_BEFORE_SEND"] as const;
 export type SwelloAttemptRefusalCode = typeof SWELLO_ATTEMPT_REFUSAL_CODES[number];
 
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛳ ONE RULE FOR "THE CLIENT REFUSED BEFORE IT CALLED FETCH".
+//
+// There were TWO implementations of this single fact and they disagreed:
+// `dispatcher.ts` narrowed it to `kind === "INVALID_INPUT"`, while
+// `remote-cancellation.ts:515` took every `outcome === "REFUSED"` — so a
+// BACKOFF refusal was a no-write fact for a PATCH and an uncertain UNKNOWN for
+// a SCHEDULE. The fact itself is a property of the CLIENT, not of the caller:
+// `SwelloError` carries `outcome: "REFUSED"` at exactly four throw sites
+// (client.ts:86 payload validation, client.ts:124-130 backoff,
+// client.ts:306/346/369 idempotency-key validation) and every one of them is
+// reached BEFORE `fetch` is called, so no remote write can exist.
+//
+// What legitimately differs is not the fact but its PERMANENCE, and that is
+// decided here too, once:
+//   · PERMANENT — the client rejected the request's own immutable content, so
+//     it will reject it identically forever. Terminal REFUSED is honest.
+//   · TRANSIENT — a client-side backoff window. The same immutable body and key
+//     may be sent later; recording a terminal refusal would throw away a paid
+//     intent over a condition that clears on a clock.
+// ─────────────────────────────────────────────────────────────────────────────
+export function swelloPreSendRefusal(error: unknown): "PERMANENT" | "TRANSIENT" | null {
+  if (!(error instanceof SwelloError) || error.outcome !== "REFUSED") return null;
+  return error.kind === "INVALID_INPUT" ? "PERMANENT" : "TRANSIENT";
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛳ ONE RULE FOR WHAT A REMOTE POST'S STATUS MEANS.
+//
+// The dispatcher already had this list inline (dispatcher.ts:124) to decide
+// whether a 2xx schedule response was an acceptance. Both reconcilers, which
+// mint the SAME terminal receipt from the SAME provider vocabulary, did not
+// read `status` at all — so a row reading `failed` or `cancelled` minted
+// RECEIPT_CONFIRMED. One vocabulary, one classifier, every caller.
+//
+// `posted` is acceptance a fortiori: a published post was necessarily accepted.
+// It is deliberately NOT in the accepted-at-POST-time list, because a schedule
+// response that claims a post is already published is not a receipt we
+// understand.
+// ─────────────────────────────────────────────────────────────────────────────
+export const SWELLO_ACCEPTED_POST_STATUSES: ReadonlyArray<string> = ["scheduled", "queued", "assigned", "in progress"];
+export const SWELLO_UNACCEPTED_POST_STATUSES: ReadonlyArray<string> = ["failed", "cancelled"];
+export function swelloRemotePostAcceptance(status: unknown): "ACCEPTED" | "PUBLISHED" | "NOT_ACCEPTED" | "UNMODELLED" {
+  if (typeof status !== "string") return "UNMODELLED";
+  if (SWELLO_ACCEPTED_POST_STATUSES.includes(status)) return "ACCEPTED";
+  if (status === "posted") return "PUBLISHED";
+  if (SWELLO_UNACCEPTED_POST_STATUSES.includes(status)) return "NOT_ACCEPTED";
+  return "UNMODELLED";
+}
+
+/** Which observation path minted a receipt. Diagnostic only, never an
+ * authorization or a money decision — it exists so that "this receipt was never
+ * seen live" is a POSITIVE fact an operator can query, instead of being
+ * inferred from two null columns. */
+export const SWELLO_RECEIPT_OBSERVATION_PATHS = ["RECEIPT_RECONCILED_KNOWN_ID", "RECEIPT_RECONCILED_REFERENCE"] as const;
+export type SwelloReceiptObservationPath = typeof SWELLO_RECEIPT_OBSERVATION_PATHS[number];
+
 /** An observed 2xx is NOT confirmed. This intentionally stores only stable
  * identifiers; no raw provider envelope, signed media URL, or caption in errors.
  *
@@ -366,6 +424,15 @@ export async function recordSwelloAttempt(input: {
   if (!["UNKNOWN", "REFUSED", "RECEIPT_PENDING", "CONFIRMATION_REQUIRED"].includes(input.outcome) || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   if (["CONFIRMATION_REQUIRED", "REFUSED"].includes(input.outcome) && (input.remoteContentId !== undefined || input.remotePostId !== undefined)) return refuse("INVALID_INPUT");
   if (input.refusalCode !== undefined && (input.outcome !== "REFUSED" || !SWELLO_ATTEMPT_REFUSAL_CODES.includes(input.refusalCode))) return refuse("INVALID_INPUT");
+  // ⛳ REFUSED MUST NAME ITS EVIDENCE, and now the code says so as well as the
+  // comment above. REFUSED is terminal AND it is the one schedule outcome that
+  // lets `prepareSwelloOperationInTx` mint a fresh SCHEDULE with no replacement
+  // grant (a REFUSED row is neither `pending` nor `accepted` there) — i.e. it
+  // authorizes a re-POST. That is correct ONLY because every member of
+  // `SWELLO_ATTEMPT_REFUSAL_CODES` means the request provably never left this
+  // process. An unnamed REFUSED would authorize the same re-POST while proving
+  // nothing, so it is refused here rather than trusted.
+  if (input.outcome === "REFUSED" && input.refusalCode === undefined) return refuse("INVALID_INPUT");
   if (input.remoteScheduledFor !== undefined && (input.outcome !== "RECEIPT_PENDING" || !(input.remoteScheduledFor instanceof Date) || !Number.isFinite(input.remoteScheduledFor.getTime()))) return refuse("INVALID_INPUT");
   if (input.outcome === "RECEIPT_PENDING" && (!Number.isInteger(input.remoteContentId) || input.remoteContentId! < 1 || input.remoteContentId! > 2_147_483_647 || !input.remotePostId?.trim())) return refuse("INVALID_INPUT");
   return prisma.$transaction(async tx => {
@@ -431,10 +498,25 @@ export async function expireSwelloOperationLeases(now = new Date(), limit = 25) 
 
 /** Internal proof from independently verified known remote IDs in GET. A receipt
  * confirms acceptance only, never posted status, Facebook earnings, or credits.
- * PATCH/CANCEL readback semantics remain unknown and cannot be confirmed here. */
+ * PATCH/CANCEL readback semantics remain unknown and cannot be confirmed here.
+ *
+ * ⛳ WHAT A RECONCILER-MINTED RECEIPT DOES *NOT* CARRY, AND WHY THAT IS A RULE.
+ * A receipt confirmed from the posts feed has neither `remoteScheduledFor` nor
+ * `receiptObservedAt`, and both absences are now deliberate and documented:
+ *  · `remoteScheduledFor` is the PROVIDER-CHOSEN (jittered) time and its only
+ *    promised source is the schedule RESPONSE's own `scheduled_for`
+ *    (types.ts:96-111). The all-status posts feed row does NOT promise that
+ *    field at all (types.ts:41-67), so there is nothing honest to write; a
+ *    requested time copied into that column would be an invented promise.
+ *  · `receiptObservedAt` means "a live acceptance envelope was seen at POST
+ *    time" (it is written only by `recordSwelloAttempt`). A reconciled receipt
+ *    never saw one, so the column stays null and keeps its meaning.
+ * Because absence is a weak signal to query on, the provenance is also recorded
+ * POSITIVELY: `observationPath` stamps `syncReason` (diagnostic only) with the
+ * path that minted the receipt. */
 export type SwelloScheduleReceiptProof = {
   operationId: string; clientReference: string; remoteAccountId: number;
-  remoteContentId: number; remotePostId: string;
+  remoteContentId: number; remotePostId: string; observationPath?: SwelloReceiptObservationPath;
 };
 export function confirmSwelloScheduleReceipt(input: SwelloScheduleReceiptProof, now = new Date()) {
   return prisma.$transaction(tx => confirmSwelloScheduleReceiptInTx(tx, input, now), options);
@@ -442,10 +524,13 @@ export function confirmSwelloScheduleReceipt(input: SwelloScheduleReceiptProof, 
 
 export async function confirmSwelloScheduleReceiptInTx(tx: Tx, input: SwelloScheduleReceiptProof, now = new Date(), shouldContinue: () => boolean = () => true) {
   if (!Number.isFinite(now.getTime()) || !Number.isInteger(input.remoteContentId) || input.remoteContentId < 1 || input.remoteContentId > 2_147_483_647 || !input.remotePostId.trim()) return refuse("INVALID_INPUT");
+  if (input.observationPath !== undefined && !SWELLO_RECEIPT_OBSERVATION_PATHS.includes(input.observationPath)) return refuse("INVALID_INPUT");
   await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${input.operationId} FOR UPDATE`;
   const current = await tx.swelloOperation.findUniqueOrThrow({ where: { id: input.operationId } });
   if (current.action !== "SCHEDULE" || !current.firstAttemptAt || ["REFUSED", "CONFIRMATION_REQUIRED"].includes(current.state) || input.clientReference !== current.clientReference || input.remoteAccountId !== current.remoteAccountId || (current.remoteContentId !== null && (current.remoteContentId !== input.remoteContentId || current.remotePostId !== input.remotePostId))) return refuse("RECEIPT_MISMATCH");
   if (current.state === "RECEIPT_CONFIRMED") return current;
   if (!shouldContinue()) return current;
-  return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_CONFIRMED", remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptConfirmedAt: now, version: { increment: 1 } } });
+  // Never `receiptObservedAt` and never `remoteScheduledFor` here: see the
+  // proof type above. This write adds the confirmation and its provenance only.
+  return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_CONFIRMED", remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptConfirmedAt: now, ...(input.observationPath ? { syncReason: input.observationPath } : {}), version: { increment: 1 } } });
 }

@@ -12,7 +12,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({ posts: vi.fn(), transaction: vi.fn(), candidates: vi.fn(), current: vi.fn(), lock: vi.fn(), confirm: vi.fn(), update: vi.fn(), expire: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: f.transaction } }));
 vi.mock("../client", () => ({ SwelloClient: class { posts = f.posts; } }));
-vi.mock("../operation-journal", () => ({ lockSwelloOperationScopeInTx: f.lock, confirmSwelloScheduleReceiptInTx: f.confirm, expireSwelloOperationLeases: f.expire, SwelloJournalRefusal: class extends Error { reason = "SCOPE_CHANGED"; } }));
+// The real module with only the writers stubbed: the remote-status vocabulary
+// this reconciler now reads must be the journal's one, never a mock's copy.
+vi.mock("../operation-journal", async original => ({ ...await original<typeof import("../operation-journal")>(), lockSwelloOperationScopeInTx: f.lock, confirmSwelloScheduleReceiptInTx: f.confirm, expireSwelloOperationLeases: f.expire }));
 import { reconcileUnknownSwelloOperations } from "../receipt-reconciliation";
 const op = { id: "op", version: 1, scheduledPostId: "local", accountMappingId: "mapping", clientReference: "ripple-abc", remoteAccountId: 1, scheduledPost: { userId: "owner" }, accountMapping: { platform: "INSTAGRAM" } };
 const row = { ...op, state: "UNKNOWN", remoteContentId: null, remotePostId: null };
@@ -33,7 +35,12 @@ it("resolves a lost response from its own echoed reference, with no unpromised q
   // Neither client_reference filtering nor updated_since is promised by the
   // supplied exports, so neither is sent: only the documented feed fields.
   expect(f.posts).toHaveBeenCalledWith({ status: "all", limit: 500 });
-  expect(f.confirm).toHaveBeenCalledWith(expect.anything(), { operationId: "op", clientReference: "ripple-abc", remoteAccountId: 1, remoteContentId: 42, remotePostId: "instagram_9" }, expect.any(Date), expect.any(Function));
+  // ⛳ MOVED TO THE NEW RULING (this commit). The proof this reconciler passes
+  // now NAMES the path that observed it, because a receipt minted from the feed
+  // carries neither `remoteScheduledFor` nor `receiptObservedAt` and its
+  // provenance must be a positive fact rather than an inference from two nulls.
+  // Every original field of the proof is unchanged and still asserted.
+  expect(f.confirm).toHaveBeenCalledWith(expect.anything(), { operationId: "op", clientReference: "ripple-abc", remoteAccountId: 1, remoteContentId: 42, remotePostId: "instagram_9", observationPath: "RECEIPT_RECONCILED_REFERENCE" }, expect.any(Date), expect.any(Function));
 });
 
 it("expires abandoned leases first, then scans only attempted UNKNOWN rows that carry no remote IDs", async () => {

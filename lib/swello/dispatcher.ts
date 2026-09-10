@@ -4,7 +4,7 @@ import { SwelloClient } from "./client";
 import { SwelloError } from "./errors";
 import { swelloScheduleDispatchConfig, swelloShadowDispatchConfig } from "./config";
 import { isSwelloShadowTransport } from "./shadow-transport";
-import { canonicalSwelloRequest, recordSwelloAttempt } from "./operation-journal";
+import { canonicalSwelloRequest, recordSwelloAttempt, swelloPreSendRefusal, SWELLO_ACCEPTED_POST_STATUSES } from "./operation-journal";
 import type { SwelloScheduleInput } from "./types";
 import { claimAuthorizedSwelloSchedule, SwelloAuthorizedClaimRefusal } from "./authorized-claim";
 import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
@@ -30,16 +30,22 @@ function isConfirmationRequired(error: unknown): boolean {
     Object.keys(warning).every(key => ["code", "message"].includes(key)) && (warning.message === undefined || typeof warning.message === "string"));
 }
 
-/** THE ONLY DEFINITIVE REJECTION THIS DISPATCHER CAN PRODUCE, and it is not a
- * provider verdict at all: it is the case where the request provably never left
- * this process. `SwelloError` carries `outcome: "REFUSED"` exclusively where the
- * client threw BEFORE calling fetch (client.ts:86 payload validation,
- * client.ts:302-306 idempotency-key validation, client.ts:124-130 backoff), the
- * same invariant the mutation protocol already relies on
- * (remote-cancellation.ts:467). It is narrowed to INVALID_INPUT because a
- * claimed operation's body, key and reference are immutable: a client that
- * rejects them will reject them forever, so the refusal is terminal. BACKOFF is
- * transient and stays UNKNOWN.
+/** ⛳ THE PRE-SEND REFUSAL RULE NOW LIVES IN ONE PLACE ONLY
+ * (`swelloPreSendRefusal`, operation-journal.ts). This file used to carry its
+ * own copy narrowed to `kind === "INVALID_INPUT"`, while
+ * remote-cancellation.ts:515 carried an unnarrowed one — TWO rules for the one
+ * fact "the client threw before it ever called fetch", disagreeing about
+ * BACKOFF. The shared rule states that fact AND its permanence; this dispatcher
+ * acts on the permanence, which is the only part that was ever its business:
+ *   · PERMANENT — the client rejected this operation's own immutable body or
+ *     key, so it will reject it forever. REFUSED is terminal and honest.
+ *   · TRANSIENT — a client-side backoff window, which clears on a clock. It is
+ *     NOT a terminal refusal and stays UNKNOWN here.
+ * ⚠️ NOT SEEN: the TRANSIENT arm cannot be reached through this function today.
+ * `retryAt` is a per-instance field (client.ts:106) and a fresh `SwelloClient`
+ * is constructed per dispatch (below), so one attempt can never observe its own
+ * backoff. It is classified anyway because the rule is shared with callers that
+ * reuse a client.
  *
  * ⛔ PROVIDER REJECTIONS ARE DELIBERATELY NOT CLASSIFIED HERE. No supplied
  * export documents a schedule-refusal envelope, and
@@ -47,9 +53,6 @@ function isConfirmationRequired(error: unknown): boolean {
  * error — 400/409/423/429 included — stays UNKNOWN, because a 4xx never proves
  * the schedule did not land. Adding a status code here would be inventing a
  * contract, and the money moves in the wrong direction when it is wrong. */
-function isRefusedBeforeSend(error: unknown): boolean {
-  return error instanceof SwelloError && error.outcome === "REFUSED" && error.kind === "INVALID_INPUT";
-}
 
 const MIN_LEAD_MS = 2 * 60 * 60 * 1000;
 const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
@@ -121,7 +124,7 @@ export async function dispatchSwelloSchedule(
           Date.parse(post.requested_for) === scheduled &&
           // Human-run accounts use assigned / in progress in the scheduled
           // group. This records acceptance only, never publication or earnings.
-          ["scheduled", "queued", "assigned", "in progress"].includes(post.status) &&
+          SWELLO_ACCEPTED_POST_STATUSES.includes(post.status) &&
           response.data.content_id <= 2_147_483_647 &&
           (response.data.client_reference === undefined || response.data.client_reference === claimed.clientReference) &&
           (post.client_reference === undefined || post.client_reference === claimed.clientReference)) {
@@ -136,7 +139,7 @@ export async function dispatchSwelloSchedule(
     // A refusal the client raised before sending is the one certain no-write
     // failure; it carries its evidence and nothing else changes here. Recording
     // REFUSED is NOT a refund: that action is an owner ruling and is unbuilt.
-    else if (isRefusedBeforeSend(error)) outcome = "REFUSED";
+    else if (swelloPreSendRefusal(error) === "PERMANENT") outcome = "REFUSED";
     // All other errors remain uncertain. No raw envelope, force or refund.
   }
   // Do not catch persistence failure and invent success. The durable lease

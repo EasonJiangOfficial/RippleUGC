@@ -2,7 +2,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({ posts: vi.fn(), transaction: vi.fn(), candidates: vi.fn(), current: vi.fn(), lock: vi.fn(), confirm: vi.fn(), update: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: f.transaction } }));
 vi.mock("../client", () => ({ SwelloClient: class { posts = f.posts; } }));
-vi.mock("../operation-journal", () => ({ lockSwelloOperationScopeInTx: f.lock, confirmSwelloScheduleReceiptInTx: f.confirm, SwelloJournalRefusal: class extends Error {} }));
+// The real module with only the writers stubbed: the remote-status vocabulary
+// this reconciler now reads must be the journal's one, never a mock's copy.
+vi.mock("../operation-journal", async original => ({ ...await original<typeof import("../operation-journal")>(), lockSwelloOperationScopeInTx: f.lock, confirmSwelloScheduleReceiptInTx: f.confirm }));
 import { reconcileObservedSwelloReceipts } from "../receipt-reconciliation";
 const op = { id: "op", version: 1, state: "RECEIPT_PENDING", scheduledPostId: "local", accountMappingId: "mapping", clientReference: "local-ref", remoteAccountId: 1, remoteContentId: 2, remotePostId: "instagram_3", scheduledPost: { userId: "owner" }, accountMapping: { platform: "INSTAGRAM" } };
 const post = { id: "instagram_3", content_id: 2, platform: "instagram", status: "queued" };

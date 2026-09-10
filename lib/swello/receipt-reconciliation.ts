@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { SwelloClient } from "./client";
 import type { SwelloConfig } from "./config";
-import { confirmSwelloScheduleReceiptInTx, expireSwelloOperationLeases, lockSwelloOperationScopeInTx, SwelloJournalRefusal } from "./operation-journal";
+import { confirmSwelloScheduleReceiptInTx, expireSwelloOperationLeases, lockSwelloOperationScopeInTx, swelloRemotePostAcceptance, SwelloJournalRefusal } from "./operation-journal";
 import type { SwelloPost } from "./types";
 
 const txOptions = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
@@ -12,7 +12,20 @@ const DEFAULT_BUDGET = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_00
  * supplied stable remote IDs. Unknown commits without those IDs are untouched.
  * Confirmation means accepted by the provider, never published/paid/refunded.
  * The all-status feed is matched by globally unique post ID plus content and
- * platform identity. An optional account ID must not contradict the receipt. */
+ * platform identity. An optional account ID must not contradict the receipt.
+ *
+ * ⛳ IDENTITY IS NOT ACCEPTANCE. `status` is a REQUIRED field on every feed row
+ * (types.ts:48) and this loop used to ignore it, so a row reading `failed` or
+ * `cancelled` — the provider saying, in its own words, that this schedule is
+ * not going out — minted the same terminal RECEIPT_CONFIRMED as a live one.
+ * That is the stranding this work exists to end, re-created by the thing meant
+ * to end it. The vocabulary is the journal's single one
+ * (`swelloRemotePostAcceptance`), shared with the dispatcher's live check. A
+ * contradicted row is NOT confirmed, NOT refused and NOT refunded: it keeps its
+ * state and gains the observation as evidence (`remoteStatus`/`remoteObservedAt`
+ * — the columns whose schema comment is "exact-reference observations"), which
+ * is the only place a non-confirmed row's remote status is ever recorded
+ * (status-sync.ts:246 scans RECEIPT_CONFIRMED rows only). */
 export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budget = DEFAULT_BUDGET, control: { shouldContinue?: () => boolean } = {}) {
   if (!Number.isInteger(budget.maxOperations) || budget.maxOperations < 1 || budget.maxOperations > 10 || !Number.isInteger(budget.maxRequests) || budget.maxRequests < 1 || budget.maxRequests > 6 || !Number.isInteger(budget.maxDurationMs) || budget.maxDurationMs < 1 || budget.maxDurationMs > 30_000) throw new Error("Invalid receipt reconciliation budget");
   const deadline = Date.now() + budget.maxDurationMs;
@@ -22,11 +35,12 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
     select: { id: true, version: true, scheduledPostId: true, accountMappingId: true, clientReference: true, remoteAccountId: true, remoteContentId: true, remotePostId: true, scheduledPost: { select: { userId: true } }, accountMapping: { select: { platform: true } } },
     orderBy: [{ updatedAt: "asc" }, { id: "asc" }], take: budget.maxOperations + 1,
   }), txOptions);
-  const result = { checked: 0, confirmed: 0, pending: 0, stale: 0, requests: 0, capped: candidates.length > budget.maxOperations };
+  const result = { checked: 0, confirmed: 0, pending: 0, contradicted: 0, stale: 0, requests: 0, capped: candidates.length > budget.maxOperations };
   for (const operation of candidates.slice(0, budget.maxOperations)) {
     if (!canContinue() || result.requests >= budget.maxRequests) { result.capped = true; break; }
     let cursor: string | undefined;
     let matched = false, invalid = false, complete = false;
+    let matchedStatus: unknown;
     const seen = new Set<string>(), postIds = new Set<string>();
     while (canContinue() && result.requests < budget.maxRequests) {
       const client = new SwelloClient({ ...config, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) });
@@ -37,7 +51,7 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
         if (postIds.has(post.id)) invalid = true;
         postIds.add(post.id);
         if (post.id === operation.remotePostId) {
-          if ((post.account_id === undefined || post.account_id === operation.remoteAccountId) && post.content_id === operation.remoteContentId && post.platform === operation.accountMapping.platform.toLowerCase() && (!("client_reference" in post) || post.client_reference === operation.clientReference)) matched = true;
+          if ((post.account_id === undefined || post.account_id === operation.remoteAccountId) && post.content_id === operation.remoteContentId && post.platform === operation.accountMapping.platform.toLowerCase() && (!("client_reference" in post) || post.client_reference === operation.clientReference)) { matched = true; matchedStatus = post.status; }
           else invalid = true;
         }
       }
@@ -51,6 +65,9 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
     }
     if (!complete && !invalid) result.capped = true;
     result.checked++;
+    // The observed row's own verdict, read from the one shared vocabulary. An
+    // unmodelled status resolves nothing in either direction and rotates.
+    const acceptance = matched && complete && !invalid ? swelloRemotePostAcceptance(matchedStatus) : null;
     if (!canContinue()) { result.capped = true; break; }
     const outcome = await prisma.$transaction(async tx => {
       if (!canContinue()) return "pending";
@@ -65,9 +82,16 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
       const current = await tx.swelloOperation.findUnique({ where: { id: operation.id } });
       if (!canContinue()) return "pending";
       if (!current || current.state !== "RECEIPT_PENDING" || current.version !== operation.version || current.clientReference !== operation.clientReference || current.remoteAccountId !== operation.remoteAccountId || current.remoteContentId !== operation.remoteContentId || current.remotePostId !== operation.remotePostId) return "stale";
-      if (scoped && complete && matched && !invalid) {
-        const receipt = await confirmSwelloScheduleReceiptInTx(tx, { operationId: current.id, clientReference: current.clientReference, remoteAccountId: current.remoteAccountId, remoteContentId: current.remoteContentId!, remotePostId: current.remotePostId! }, new Date(), canContinue);
+      if (scoped && (acceptance === "ACCEPTED" || acceptance === "PUBLISHED")) {
+        const receipt = await confirmSwelloScheduleReceiptInTx(tx, { operationId: current.id, clientReference: current.clientReference, remoteAccountId: current.remoteAccountId, remoteContentId: current.remoteContentId!, remotePostId: current.remotePostId!, observationPath: "RECEIPT_RECONCILED_KNOWN_ID" }, new Date(), canContinue);
         return receipt.state === "RECEIPT_CONFIRMED" ? "confirmed" : "pending";
+      }
+      // The provider's own row says this schedule is not going out. Record what
+      // was seen and stop; the money question this raises is an owner ruling and
+      // no refund, cancel or resend is performed or authorized from here.
+      if (scoped && acceptance === "NOT_ACCEPTED") {
+        await tx.swelloOperation.update({ where: { id: current.id }, data: { remoteStatus: String(matchedStatus), remoteObservedAt: new Date(), updatedAt: new Date(), version: { increment: 1 } } });
+        return "contradicted";
       }
       // Rotate unresolved checks, so one missing receipt cannot starve later
       // operations. Never extend firstAttemptAt, lease or the replay window.
@@ -111,6 +135,11 @@ function rowReference(row: SwelloPost): unknown {
  *    required identifier of an accepted schedule and inventing one would be a
  *    lie. A referenced row without it stays UNRESOLVED.
  *  - `updated_since` is not promised and is not used.
+ *  - `status` IS promised (types.ts:48) and IS demanded: a referenced row that
+ *    reads `failed` or `cancelled` proves the schedule is not going out, and a
+ *    terminal RECEIPT_CONFIRMED minted from it would be the same silent
+ *    stranding this reconciler exists to end. Such a row is recorded as an
+ *    observation (`remoteStatus`/`remoteObservedAt`) and resolves nothing.
  *
  * GET only. This never re-POSTs, never refunds, never touches credits, targets
  * or publication state, and never writes REFUSED: absence of a row is not proof
@@ -121,7 +150,7 @@ export async function reconcileUnknownSwelloOperations(config: SwelloConfig, bud
   const clock = control.now ?? (() => new Date());
   const deadline = Date.now() + budget.maxDurationMs;
   const canContinue = () => Date.now() < deadline && control.shouldContinue?.() !== false;
-  const result = { checked: 0, confirmed: 0, unresolved: 0, stale: 0, requests: 0, expired: 0, capped: false };
+  const result = { checked: 0, confirmed: 0, unresolved: 0, contradicted: 0, stale: 0, requests: 0, expired: 0, capped: false };
   if (!canContinue()) return result;
   // An abandoned lease is not an outcome. Apply the journal's own rule first so
   // a dead attempt becomes a visible UNKNOWN instead of a permanent ATTEMPTING.
@@ -166,11 +195,15 @@ export async function reconcileUnknownSwelloOperations(config: SwelloConfig, bud
     result.checked++;
     // Every identifier the receipt needs must come from the referenced row
     // itself. A missing or contradicting one leaves the operation UNRESOLVED.
-    const proven = complete && !invalid && match
+    const identified = complete && !invalid && match
       && match.platform.toUpperCase() === operation.accountMapping.platform
       && (match.account_id === undefined || match.account_id === operation.remoteAccountId)
       && Number.isInteger(match.content_id) && (match.content_id ?? 0) >= 1 && (match.content_id ?? 0) <= 2_147_483_647
       && match.id.trim().length > 0 ? match : null;
+    // Identity first, then the row's own verdict. Only the provider saying the
+    // post is live or on its way is proof of an accepted schedule.
+    const acceptance = identified ? swelloRemotePostAcceptance(identified.status) : null;
+    const proven = acceptance === "ACCEPTED" || acceptance === "PUBLISHED" ? identified : null;
     if (!canContinue()) { result.capped = true; break; }
     const outcome = await prisma.$transaction(async tx => {
       if (!canContinue()) return "unresolved";
@@ -186,8 +219,15 @@ export async function reconcileUnknownSwelloOperations(config: SwelloConfig, bud
       if (!canContinue()) return "unresolved";
       if (!current || current.state !== "UNKNOWN" || current.version !== operation.version || current.clientReference !== operation.clientReference || current.remoteAccountId !== operation.remoteAccountId || current.remoteContentId !== null || current.remotePostId !== null) return "stale";
       if (scoped && proven) {
-        const receipt = await confirmSwelloScheduleReceiptInTx(tx, { operationId: current.id, clientReference: current.clientReference, remoteAccountId: current.remoteAccountId, remoteContentId: proven.content_id!, remotePostId: proven.id }, clock(), canContinue);
+        const receipt = await confirmSwelloScheduleReceiptInTx(tx, { operationId: current.id, clientReference: current.clientReference, remoteAccountId: current.remoteAccountId, remoteContentId: proven.content_id!, remotePostId: proven.id, observationPath: "RECEIPT_RECONCILED_REFERENCE" }, clock(), canContinue);
         return receipt.state === "RECEIPT_CONFIRMED" ? "confirmed" : "unresolved";
+      }
+      // Our own reference, on a row the provider says is not going out. This is
+      // the outcome and the evidence — never a receipt, never REFUSED, never a
+      // resend and never a refund (that decision is an unbuilt owner ruling).
+      if (scoped && identified && acceptance === "NOT_ACCEPTED") {
+        await tx.swelloOperation.update({ where: { id: current.id }, data: { remoteStatus: identified.status, remoteObservedAt: clock(), updatedAt: clock(), version: { increment: 1 } } });
+        return "contradicted";
       }
       // Rotate unresolved checks so one permanently lost operation cannot
       // starve later ones. Never extend firstAttemptAt, lease or replay window,
