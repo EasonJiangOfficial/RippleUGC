@@ -14,6 +14,22 @@ function receipt(account = "account", time = new Date("2026-09-08T12:17:00Z")) {
     accountMapping: { id: "mapping", platform: "INSTAGRAM", remoteAccountId: 287, connectedAccountId: account, connectedAccount: { platform: "INSTAGRAM", provider: "PARTNER", providerAccountId: "287", platformUserId: "partner:swello:287", scheduledPosts: [{ id: "target", scheduledPostId: "post", status: "PUBLISHED", publishedAt: time, providerPostId: "instagram_123" }] } } };
 }
 beforeEach(() => { find.mockReset().mockResolvedValue([]); });
+it("exposes only bound confirmation warning codes", async () => {
+  const row = receipt();
+  Object.assign(row, { state: "CONFIRMATION_REQUIRED", attemptToken: "private-attempt", version: 2, remotePostId: null, confirmationWarningEvidence: { codes: ["duplicate_video"], attemptToken: "private-attempt", version: 2, requestHash: row.requestHash } });
+  Object.assign(row.accountMapping.connectedAccount.scheduledPosts[0], { status: "SCHEDULED", publishedAt: null, providerPostId: null });
+  find.mockResolvedValue([row]);
+  expect((await loadSwelloTargetDetails([scope])).get("post")?.get("account")).toMatchObject({ confirmationWarningCodes: ["duplicate_video"] });
+});
+it.each([null, { attemptToken: "stale" }, { version: 1 }, { requestHash: "stale" }, { codes: ["unknown-private-code"] }, { message: "private-provider-message" }, { codes: [] }])("keeps malformed or stale warning evidence generic: %j", async change => {
+  const row = receipt();
+  Object.assign(row, { state: "CONFIRMATION_REQUIRED", attemptToken: "private-attempt", version: 2, remotePostId: null, confirmationWarningEvidence: change === null ? null : { codes: ["duplicate_video"], attemptToken: "private-attempt", version: 2, requestHash: row.requestHash, ...change } });
+  Object.assign(row.accountMapping.connectedAccount.scheduledPosts[0], { status: "SCHEDULED", publishedAt: null, providerPostId: null });
+  find.mockResolvedValue([row]);
+  const detail = (await loadSwelloTargetDetails([scope])).get("post")?.get("account");
+  expect(detail).toMatchObject({ submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: null });
+  expect(JSON.stringify(detail)).not.toMatch(/private|attemptToken|requestHash|version/);
+});
 it.each([
   ["INTENT", "PENDING"], ["ATTEMPTING", "PENDING"], ["UNKNOWN", "UNCONFIRMED"],
   ["CONFIRMATION_REQUIRED", "CONFIRMATION_REQUIRED"], ["REFUSED", "REFUSED"],

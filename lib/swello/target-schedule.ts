@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { safeSwelloPostUrl } from "./status-sync";
+import { readConfirmationWarningCodes } from "./confirmation-warning-codes";
 
 type VisiblePost = {
   id: string; userId: string; campaignId: string | null; publishTransport?: string | null;
@@ -15,6 +16,7 @@ const SUBMISSION_STATES: Record<string, SwelloSubmissionState> = {
 };
 export type SwelloTargetDetail = {
   submissionStatus: SwelloSubmissionState | null;
+  confirmationWarningCodes: string[] | null;
   remoteScheduledFor: string | null;
   providerStatus: string | null;
   providerPermalink: string | null;
@@ -43,6 +45,7 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[]): Pr
     },
     select: {
       id: true, state: true, revision: true, requestHash: true, authorizationSnapshot: true, remoteAccountId: true, remotePostId: true,
+      attemptToken: true, version: true, confirmationWarningEvidence: true,
       scheduledPostId: true, remoteScheduledFor: true, remoteStatus: true, remoteUrl: true, remotePostedAt: true, remoteObservedAt: true,
       accountMapping: { select: { id: true, platform: true, remoteAccountId: true, connectedAccountId: true, connectedAccount: { select: { platform: true, provider: true, providerAccountId: true, platformUserId: true, scheduledPosts: { where: { scheduledPostId: { in: scopes.map(p => p.id) } }, select: { id: true, scheduledPostId: true, status: true, publishedAt: true, providerPostId: true } } } } } },
     },
@@ -81,8 +84,10 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[]): Pr
         row.remotePostedAt.getTime() !== target.publishedAt.getTime() || row.remotePostedAt > row.remoteObservedAt! ||
         !row.remotePostId || target.providerPostId !== row.remotePostId)) status = null;
     const times = result.get(row.scheduledPostId) ?? new Map<string, SwelloTargetDetail>();
+    const submissionStatus = ["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status) || (target.providerPostId && target.providerPostId !== row.remotePostId) ? null : SUBMISSION_STATES[row.state] ?? null;
     if (!times.has(accountId)) times.set(accountId, {
-      submissionStatus: ["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status) || (target.providerPostId && target.providerPostId !== row.remotePostId) ? null : SUBMISSION_STATES[row.state] ?? null,
+      submissionStatus,
+      confirmationWarningCodes: submissionStatus === "CONFIRMATION_REQUIRED" ? readConfirmationWarningCodes(row.confirmationWarningEvidence, row) : null,
       remoteScheduledFor: receipt ? row.remoteScheduledFor?.toISOString() ?? null : null,
       providerStatus: status,
       providerPermalink: status === "posted" ? safeSwelloPostUrl(row.remoteUrl, binding.platform.toLowerCase()) : null,

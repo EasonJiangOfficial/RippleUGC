@@ -84,6 +84,7 @@ interface TargetMetrics {
 
 interface PostTarget {
   readonly submissionStatus?: SwelloSubmissionState | null;
+  readonly confirmationWarningCodes?: string[] | null;
   readonly id: string;
   readonly remoteScheduledFor?: string | null;
   readonly providerStatus?: string | null;
@@ -1269,7 +1270,7 @@ export default function PostDetailPage() {
 
               <ProviderScheduleTimes times={post.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, status: target.providerStatus, permalink: target.providerPermalink }] : [])} />
               {post.publishTransport?.startsWith("SWELLO") && !["CANCELLED", "FAILED", "PUBLISHED"].includes(post.status) && (
-                <SwelloSubmissionStatus targets={post.targets.filter(target => !["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status)).map(target => ({ label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, submissionStatus: target.submissionStatus }))} />
+                <SwelloSubmissionStatus targets={post.targets.filter(target => !["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status)).map(target => ({ label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, submissionStatus: target.submissionStatus, confirmationWarningCodes: target.confirmationWarningCodes }))} />
               )}
 
               {/* Reschedule panel */}
