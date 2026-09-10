@@ -37,7 +37,7 @@ it.each([["UNKNOWN", "valid"], ["CONFIRMATION_REQUIRED", "valid"], ["REFUSED", "
     accountMapping: { id: "mapping", platform: "INSTAGRAM", remoteAccountId: 287, connectedAccountId: "account", connectedAccount: { platform: "INSTAGRAM", provider: "PARTNER", providerAccountId: "287", platformUserId: "partner:swello:287", scheduledPosts: [target] } },
   };
   mocks.post.mockImplementation(async ({ where }) => where.userId === "owner" ? { id: "post", userId: "owner", campaignId: "campaign", publishTransport: "SWELLO", status: "SCHEDULED", description: "Caption", scheduledAt: new Date(), createdAt: new Date(), video: null, campaign: null, targets: [target], logs: [], engagementSessions: [], approvalRecords: [] } : null);
-  mocks.operations.mockImplementation(async ({ where }) => where.state.in.includes(state) ? [operation] : []);
+  mocks.operations.mockImplementation(async ({ where }) => where.action === "SCHEDULE" && where.state.in.includes(state) ? [operation] : []);
   const response = await GET(new NextRequest("http://localhost/api/posts/post"), { params: Promise.resolve({ id: "post" }) });
   expect(response.status).toBe(200);
   const body = await response.json();
