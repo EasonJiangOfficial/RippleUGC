@@ -1,8 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const findMany = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: { swelloAccountMapping: { findMany } } }));
-import { loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability } from "../account-capability";
+import { loadSwelloInstagramAvailability, loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability } from "../account-capability";
 beforeEach(() => findMany.mockReset());
+it("never exposes Facebook availability without the Instagram capability from the same display snapshot", async () => {
+  findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ connectedAccountId: "instagram", remoteAccountId: 9, creatorMapping: { campaignId: "campaign" }, connectedAccount: { campaignId: "campaign", providerAccountId: "9", platformUserId: "partner:swello:9" } }]);
+  const result = await loadSwelloInstagramAvailability("owner", [{ id: "instagram", campaignId: "campaign" }]);
+  expect(result).toEqual({ instagram: new Set(), facebook: new Set() });
+  expect(findMany.mock.calls[1][0].where).toMatchObject({ platform: "INSTAGRAM", facebookLinked: true, schedulable: true });
+});
 it("keeps YouTube mapping and account proof platform-specific", async () => {
   findMany.mockResolvedValue([{ connectedAccountId: "youtube", remoteAccountId: 9, creatorMapping: { campaignId: "campaign" }, connectedAccount: { campaignId: "campaign", providerAccountId: "9", platformUserId: "partner:swello:9" } }]);
   expect(await loadSwelloYouTubeDefaultsAvailability("owner", [{ id: "youtube", campaignId: "campaign" }])).toEqual(new Set(["youtube"]));
