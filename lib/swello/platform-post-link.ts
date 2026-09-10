@@ -15,22 +15,53 @@ export function instagramLinkIdentity(raw: string | null): string | null {
   return swelloNativePostIdentity(raw, "INSTAGRAM");
 }
 
+/** Why a published post did not get its public PlatformPost link. Silence here
+ * is the same failure mode as a silently ignored GET filter: "not linked" and
+ * "nothing to link" look identical from outside. NO_PROVIDER_URL and
+ * UNRECOGNISED_PROVIDER_URL are the two that ride on an unpromised field — the
+ * partner returns `url` as nullable and never promised a canonical public post
+ * URL shape per platform. AMBIGUOUS_CANDIDATES is a refusal on purpose: more
+ * than one local row carries this identity, and a near match never authorizes
+ * picking one (docs/integrations/SWELLO-REMAINING-CUTOVER.md, 2026-09-10). */
+export type SwelloLinkRefusal =
+  | "OPERATION_MISSING"
+  | "NO_CAMPAIGN"
+  | "OPERATION_NOT_LINKABLE"
+  | "NO_PROVIDER_URL"
+  | "UNRECOGNISED_PROVIDER_URL"
+  | "AUTHORIZATION_MISMATCH"
+  | "TARGET_SET_MISMATCH"
+  | "TARGET_NOT_PUBLISHED"
+  | "MUTATION_PRESENT"
+  | "MAPPING_MISMATCH"
+  | "NO_CANDIDATE"
+  | "AMBIGUOUS_CANDIDATES"
+  | "CANDIDATE_MISMATCH"
+  | "TARGET_ALREADY_CLAIMED";
+
 /** Lock order matches publication/cancellation. Only the relation and native
- * target ID are written; even frozen/manual rows retain every measured fact. */
+ * target ID are written; even frozen/manual rows retain every measured fact.
+ * `onRefusal` is diagnostic only and never changes the decision; it is optional
+ * so existing callers keep the same boolean contract. */
 export async function linkSwelloPlatformPostInTx(
   tx: Prisma.TransactionClient,
   operationId: string,
   version: number,
+  onRefusal?: (reason: SwelloLinkRefusal) => void,
 ): Promise<boolean> {
+  const refuse = (reason: SwelloLinkRefusal): false => {
+    onRefusal?.(reason);
+    return false;
+  };
   const initial = await tx.swelloOperation.findUnique({
     where: { id: operationId },
     include: { scheduledPost: true, accountMapping: true },
   });
-  if (!initial) return false;
+  if (!initial) return refuse("OPERATION_MISSING");
   const uid = initial.scheduledPost.userId,
     cid = initial.scheduledPost.campaignId,
     pid = initial.scheduledPostId;
-  if (!cid) return false;
+  if (!cid) return refuse("NO_CAMPAIGN");
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${uid} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${cid} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${pid} FOR UPDATE`;
@@ -61,10 +92,11 @@ export async function linkSwelloPlatformPostInTx(
     post.publishJobId ||
     ["CANCELLED", "REJECTED"].includes(post.status)
   )
-    return false;
+    return refuse("OPERATION_NOT_LINKABLE");
   const platform = initial.accountMapping.platform;
   const code = swelloNativePostIdentity(op.remoteUrl, platform);
-  if (!code) return false;
+  // The provider promises `url` as nullable and never promised its shape.
+  if (!code) return refuse(op.remoteUrl ? "UNRECOGNISED_PROVIDER_URL" : "NO_PROVIDER_URL");
   const stamp = parseSwelloScheduleAuthorization(op.authorizationSnapshot);
   if (
     !stamp ||
@@ -77,7 +109,7 @@ export async function linkSwelloPlatformPostInTx(
       .update(canonicalSwelloRequest(op.requestBody))
       .digest("hex") !== op.requestHash
   )
-    return false;
+    return refuse("AUTHORIZATION_MISMATCH");
   const source = stamp.source.targets.find(
     (row) => row.accountMappingId === op.accountMappingId,
   );
@@ -98,7 +130,7 @@ export async function linkSwelloPlatformPostInTx(
         ),
     )
   )
-    return false;
+    return refuse("TARGET_SET_MISMATCH");
   const target = targets.find((t) => t.id === source.targetId);
   if (
     !target ||
@@ -106,7 +138,7 @@ export async function linkSwelloPlatformPostInTx(
     target.providerPostId !== op.remotePostId ||
     target.publishedAt?.getTime() !== op.remotePostedAt.getTime()
   )
-    return false;
+    return refuse("TARGET_NOT_PUBLISHED");
   const mutations = await tx.swelloOperation.findMany({
     where: {
       scheduledPostId: pid,
@@ -121,7 +153,7 @@ export async function linkSwelloPlatformPostInTx(
         !["CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(m.state),
     )
   )
-    return false;
+    return refuse("MUTATION_PRESENT");
   await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE id=${initial.accountMapping.creatorMappingId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${source.connectedAccountId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "SwelloAccountMapping" WHERE id=${op.accountMappingId} FOR UPDATE`;
@@ -146,7 +178,7 @@ export async function linkSwelloPlatformPostInTx(
     mapping.connectedAccount.platformUserId !==
       `partner:swello:${op.remoteAccountId}`
   )
-    return false;
+    return refuse("MAPPING_MISMATCH");
   const urls = swelloNativePostUrlAliases(op.remoteUrl, platform);
   const matches = await tx.platformPost.findMany({
     where: {
@@ -157,7 +189,9 @@ export async function linkSwelloPlatformPostInTx(
     take: 2,
     orderBy: { id: "asc" },
   });
-  if (matches.length !== 1) return false;
+  // Never invent a match: zero is "not yet", two is a genuine ambiguity we
+  // refuse rather than resolve by proximity.
+  if (matches.length !== 1) return refuse(matches.length ? "AMBIGUOUS_CANDIDATES" : "NO_CANDIDATE");
   const id = matches[0].id;
   await tx.$queryRaw`SELECT id FROM "PlatformPost" WHERE id=${id} FOR UPDATE`;
   const row = await tx.platformPost.findUnique({ where: { id } });
@@ -171,12 +205,12 @@ export async function linkSwelloPlatformPostInTx(
     (row.scheduledPostTargetId && row.scheduledPostTargetId !== target.id) ||
     (target.platformPostId && target.platformPostId !== row.platformPostId)
   )
-    return false;
+    return refuse("CANDIDATE_MISMATCH");
   const claimed = await tx.platformPost.findUnique({
     where: { scheduledPostTargetId: target.id },
     select: { id: true },
   });
-  if (claimed && claimed.id !== id) return false;
+  if (claimed && claimed.id !== id) return refuse("TARGET_ALREADY_CLAIMED");
   if (row.scheduledPostTargetId !== target.id)
     await tx.platformPost.update({
       where: { id },
@@ -226,10 +260,14 @@ export async function reconcileSwelloPlatformPostLinks(input: {
     )
       break;
     linked += await prisma.$transaction(async (tx) => {
+      const link: { refusal: SwelloLinkRefusal | null } = { refusal: null };
       const result = await linkSwelloPlatformPostInTx(
         tx,
         candidate.id,
         candidate.version,
+        (reason) => {
+          link.refusal = reason;
+        },
       );
       // CAS also protects another process's future provider-wide cooldown.
       await tx.swelloOperation.updateMany({
@@ -238,7 +276,12 @@ export async function reconcileSwelloPlatformPostLinks(input: {
           version: candidate.version,
           OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: now } }],
         },
-        data: { statusCheckedAt: new Date(), version: { increment: 1 } },
+        data: {
+          statusCheckedAt: new Date(),
+          // A sweep that links nothing must say why, not read as "nothing to do".
+          syncReason: result ? "LINK:LINKED" : `LINK:${link.refusal ?? "UNKNOWN"}`,
+          version: { increment: 1 },
+        },
       });
       return result ? 1 : 0;
     }, TX);

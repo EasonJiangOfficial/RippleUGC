@@ -184,3 +184,70 @@ export interface SwelloPatchInput {
   title?: string;
   sound_url?: string;
 }
+
+// ── Unpromised wire surface (docs/integrations/SWELLO-REMAINING-CUTOVER.md,
+// contract correction 2026-09-10) ───────────────────────────────────────────
+// Those exports do NOT promise a `client_reference` GET filter or
+// `updated_since`, and `account_id`/`content_id` are optional on a post row
+// (see swelloPostSchema above). So the reader may not assume the server
+// filtered anything: it verifies every returned row against the local identity
+// itself, and names which path it took. A silently ignored filter otherwise
+// looks exactly like "no matching posts", i.e. it reads as "nothing to do".
+
+/** Query fields we send that the partner has not confirmed it honours. */
+export const SWELLO_UNPROMISED_QUERY_FIELDS = ["client_reference", "updated_since"] as const;
+/** Row fields the schema types as optional, so their absence is not a mismatch
+ * but also not proof of identity. */
+export const SWELLO_UNPROMISED_ROW_FIELDS = ["account_id", "content_id", "updated_at"] as const;
+
+/** The locally confirmed identifiers of one dispatched post: every one of these
+ * came from our own request or from the provider's receipt for it. */
+export interface SwelloLocalPostIdentity {
+  clientReference: string;
+  /** Local uppercase platform (INSTAGRAM/TIKTOK/YOUTUBE/FACEBOOK). */
+  platform: string;
+  remotePostId: string;
+  remoteAccountId: number;
+  remoteContentId: number;
+}
+
+/** Why a row that claims to be ours cannot be accepted as ours. Absence of an
+ * optional identifier is a REFUSAL, not a tolerated gap: a row that cannot be
+ * tied to the local post by a confirmed identifier stays unresolved. */
+export type SwelloRowRejection =
+  | "REFERENCE_COLLISION"
+  | "PLATFORM_MISMATCH"
+  | "ACCOUNT_ID_ABSENT"
+  | "ACCOUNT_ID_MISMATCH"
+  | "CONTENT_ID_ABSENT"
+  | "CONTENT_ID_MISMATCH"
+  | "CLIENT_REFERENCE_MISMATCH";
+
+export type SwelloRowVerdict =
+  /** Every confirmed identifier present on the row agrees with ours. */
+  | { kind: "MATCH" }
+  /** Some other post entirely. Only reachable when the server did not apply the
+   * filter we asked for; it is evidence about the filter, never about us. */
+  | { kind: "FOREIGN" }
+  | { kind: "REJECTED"; reason: SwelloRowRejection };
+
+/** Pure row verification. The caller must treat REJECTED as "stop, unresolved":
+ * a contradicting row means the feed disagrees with our receipt, and nearby
+ * account/time similarity does not authorize any local action. */
+export function verifySwelloPostRow(row: SwelloPost, identity: SwelloLocalPostIdentity): SwelloRowVerdict {
+  const reference = "client_reference" in row ? (row as { client_reference?: unknown }).client_reference : undefined;
+  if (row.id !== identity.remotePostId) {
+    // Our reference on somebody else's post id is a contradiction, not a
+    // foreign row we may skip past.
+    return reference !== undefined && reference === identity.clientReference
+      ? { kind: "REJECTED", reason: "REFERENCE_COLLISION" }
+      : { kind: "FOREIGN" };
+  }
+  if (row.platform.toUpperCase() !== identity.platform) return { kind: "REJECTED", reason: "PLATFORM_MISMATCH" };
+  if (row.account_id === undefined) return { kind: "REJECTED", reason: "ACCOUNT_ID_ABSENT" };
+  if (row.account_id !== identity.remoteAccountId) return { kind: "REJECTED", reason: "ACCOUNT_ID_MISMATCH" };
+  if (row.content_id === undefined) return { kind: "REJECTED", reason: "CONTENT_ID_ABSENT" };
+  if (row.content_id !== identity.remoteContentId) return { kind: "REJECTED", reason: "CONTENT_ID_MISMATCH" };
+  if (reference !== undefined && reference !== identity.clientReference) return { kind: "REJECTED", reason: "CLIENT_REFERENCE_MISMATCH" };
+  return { kind: "MATCH" };
+}

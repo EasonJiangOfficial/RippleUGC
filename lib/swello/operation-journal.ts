@@ -137,14 +137,29 @@ export async function claimSwelloOperationInTx(tx: Tx, operationId: string, user
     return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "ATTEMPTING", firstAttemptAt: now, attemptToken: randomUUID(), leaseExpiresAt: new Date(now.getTime() + LEASE_MS), version: { increment: 1 } } });
 }
 
+/** The closed vocabulary of evidence a REFUSED attempt may carry. These are
+ * OUR OWN observations, never provider free text: a raw refusal message could
+ * contain a caption, a signed media URL or a key. `REFUSED_BEFORE_SEND` is the
+ * only one produced today and it means exactly what the mutation protocol means
+ * by it (remote-cancellation.ts:467): the client threw before issuing the
+ * request, so no remote write can exist. */
+export const SWELLO_ATTEMPT_REFUSAL_CODES = ["REFUSED_BEFORE_SEND"] as const;
+export type SwelloAttemptRefusalCode = typeof SWELLO_ATTEMPT_REFUSAL_CODES[number];
+
 /** An observed 2xx is NOT confirmed. This intentionally stores only stable
- * identifiers; no raw provider envelope, signed media URL, or caption in errors. */
+ * identifiers; no raw provider envelope, signed media URL, or caption in errors.
+ *
+ * REFUSED is terminal and is the ONLY outcome a later refund decision may ever
+ * read, so it is accepted only from a caller that can name its evidence and
+ * only onto a row carrying no acceptance evidence at all. Recording it does not
+ * refund anything here: the refund action is an unbuilt owner ruling. */
 export async function recordSwelloAttempt(input: {
   operationId: string; attemptToken: string; outcome: "UNKNOWN" | "REFUSED" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED";
-  remoteContentId?: number; remotePostId?: string; remoteScheduledFor?: Date;
+  remoteContentId?: number; remotePostId?: string; remoteScheduledFor?: Date; refusalCode?: SwelloAttemptRefusalCode;
 }, now = new Date()) {
   if (!["UNKNOWN", "REFUSED", "RECEIPT_PENDING", "CONFIRMATION_REQUIRED"].includes(input.outcome) || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
-  if (input.outcome === "CONFIRMATION_REQUIRED" && (input.remoteContentId !== undefined || input.remotePostId !== undefined)) return refuse("INVALID_INPUT");
+  if (["CONFIRMATION_REQUIRED", "REFUSED"].includes(input.outcome) && (input.remoteContentId !== undefined || input.remotePostId !== undefined)) return refuse("INVALID_INPUT");
+  if (input.refusalCode !== undefined && (input.outcome !== "REFUSED" || !SWELLO_ATTEMPT_REFUSAL_CODES.includes(input.refusalCode))) return refuse("INVALID_INPUT");
   if (input.remoteScheduledFor !== undefined && (input.outcome !== "RECEIPT_PENDING" || !(input.remoteScheduledFor instanceof Date) || !Number.isFinite(input.remoteScheduledFor.getTime()))) return refuse("INVALID_INPUT");
   if (input.outcome === "RECEIPT_PENDING" && (!Number.isInteger(input.remoteContentId) || input.remoteContentId! < 1 || input.remoteContentId! > 2_147_483_647 || !input.remotePostId?.trim())) return refuse("INVALID_INPUT");
   return prisma.$transaction(async tx => {
@@ -154,11 +169,43 @@ export async function recordSwelloAttempt(input: {
     if (input.outcome === "CONFIRMATION_REQUIRED" && current.action !== "SCHEDULE") return refuse("INVALID_INPUT");
     if (["RECEIPT_CONFIRMED", "REFUSED", "CONFIRMATION_REQUIRED"].includes(current.state)) return current;
     if (current.state === "RECEIPT_PENDING" && input.outcome !== "RECEIPT_PENDING") return current;
-    if (input.outcome === "CONFIRMATION_REQUIRED" && (!current.firstAttemptAt || !["ATTEMPTING", "UNKNOWN"].includes(current.state) || current.remoteContentId !== null || current.remotePostId !== null || current.remoteScheduledFor !== null || current.receiptObservedAt !== null || current.receiptConfirmedAt !== null)) return refuse("RECEIPT_MISMATCH");
+    // A definitive no-write outcome may never land on a row that already holds
+    // acceptance evidence: that would turn an accepted schedule into a refund.
+    if (["CONFIRMATION_REQUIRED", "REFUSED"].includes(input.outcome) && (!current.firstAttemptAt || !["ATTEMPTING", "UNKNOWN"].includes(current.state) || current.remoteContentId !== null || current.remotePostId !== null || current.remoteScheduledFor !== null || current.receiptObservedAt !== null || current.receiptConfirmedAt !== null)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteContentId !== null && (input.remoteContentId !== current.remoteContentId || input.remotePostId !== current.remotePostId)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteScheduledFor && input.remoteScheduledFor && current.remoteScheduledFor.getTime() !== input.remoteScheduledFor.getTime()) return refuse("RECEIPT_MISMATCH");
-    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION" } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
+    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION" } : {}), ...(input.outcome === "REFUSED" && input.refusalCode ? { refusalCode: input.refusalCode } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
   }, options);
+}
+
+/** The abandoned-lease sweep, applying the SAME rule as the claim path
+ * (`claimSwelloOperationInTx` above) on a clock instead of on a claimer: an
+ * ATTEMPTING row whose lease is gone becomes UNKNOWN. Nothing else ever runs for
+ * an operation whose caller died between the lease and `recordSwelloAttempt`, so
+ * without this the row sits in ATTEMPTING forever and no reconciler can see it.
+ *
+ * UNKNOWN is not a failure, a refusal or a refund: it only says the outcome was
+ * never observed. It never re-POSTs, never touches money, and never clears
+ * firstAttemptAt (which would mint a fresh attempt out of a lost one). */
+export async function expireSwelloOperationLeases(now = new Date(), limit = 25) {
+  if (!Number.isFinite(now.getTime()) || !Number.isInteger(limit) || limit < 1 || limit > 100) return refuse("INVALID_INPUT");
+  const rows = await prisma.swelloOperation.findMany({
+    where: { state: "ATTEMPTING", OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lte: now } }] },
+    select: { id: true }, orderBy: { id: "asc" }, take: limit,
+  });
+  let expired = 0;
+  for (const row of rows) {
+    expired += await prisma.$transaction(async tx => {
+      // Re-read under the row lock. Between the scan and this transaction the
+      // live attempt may have finished, or a new lease may have been granted.
+      await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${row.id} FOR UPDATE`;
+      const current = await tx.swelloOperation.findUnique({ where: { id: row.id } });
+      if (!current || current.state !== "ATTEMPTING" || swelloRecoveryPolicy(current, now) === "IN_FLIGHT") return 0;
+      await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "UNKNOWN", version: { increment: 1 } } });
+      return 1;
+    }, options);
+  }
+  return { scanned: rows.length, expired };
 }
 
 /** Internal proof from independently verified known remote IDs in GET. A receipt

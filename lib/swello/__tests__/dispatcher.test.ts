@@ -102,7 +102,50 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
  });
  it("echoed conflicting client reference stays UNKNOWN",async()=>{fetcher.mockImplementation(async()=>response({client_reference:"foreign"}));expect(await run()).toEqual({status:"UNKNOWN"});});
  it("changed body after preflight never sends",async()=>{mocks.claim.mockResolvedValue({...make({...body,caption:"changed"}),attemptToken:"lease-token"});expect(await run()).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();});
- it("unknown local input after claim is not a refund or retry",async()=>{const invalid={...body,video_url:"not-a-url"};mocks.find.mockResolvedValue(make(invalid));mocks.claim.mockResolvedValue({...make(invalid),attemptToken:"lease-token"});expect(await run()).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();});
+ /** ⛳ MOVED FROM UNKNOWN TO REFUSED (this commit). This case used to pin
+  * "local client input rejected after the claim stays UNKNOWN". UNKNOWN never
+  * reconciles and never releases, so a body the client will reject forever sat
+  * charged and un-replaceable for good. The client raises outcome REFUSED only
+  * before it calls fetch, so nothing can have landed remotely — the one
+  * definitive no-write verdict this dispatcher can reach. What the old case
+  * really guarded is unchanged and still asserted here: no resend, and no
+  * refund (there is no refund action to reach; the row only carries evidence). */
+ const unsendable=(patch:Record<string,unknown>)=>{const invalid={...body,...patch};mocks.find.mockResolvedValue(make(invalid));mocks.claim.mockResolvedValue({...make(invalid),attemptToken:"lease-token"});};
+ it.each([{caption:"   "},{unsupported_field:"x"}])("a locally rejected immutable payload %j is a definitive refusal, not a silent charge",async patch=>{
+  unsendable(patch);mocks.record.mockResolvedValue({state:"REFUSED"});
+  expect(await run()).toEqual({status:"REFUSED"});expect(fetcher).not.toHaveBeenCalled();
+  expect(mocks.record).toHaveBeenCalledWith({operationId:"operation",attemptToken:"lease-token",outcome:"REFUSED",remoteContentId:undefined,remotePostId:undefined,refusalCode:"REFUSED_BEFORE_SEND"},now);
+  mocks.claim.mockResolvedValue(null);await run();expect(fetcher).not.toHaveBeenCalled();
+ });
+ it("a refusal never overwrites retained acceptance evidence",async()=>{
+  unsendable({caption:"   "});mocks.record.mockResolvedValue({state:"RECEIPT_PENDING"});
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});
+ });
+ /** ⚠️ NOT A REFUSAL, ON PURPOSE. `lib/swello/client.ts:23-29` lets a raw
+  * TypeError ("Invalid URL") escape `safeParse` for a malformed `video_url`,
+  * because the zod refinement still runs `new URL(value)` after `.url()` has
+  * already failed. That error is not the client's typed no-send verdict, so it
+  * proves nothing and stays UNKNOWN. The client fix is outside this lane; this
+  * case pins the safe direction until it lands. */
+ it("a raw local exception is not evidence and stays UNKNOWN",async()=>{
+  unsendable({video_url:"not-a-url"});
+  expect(await run()).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();
+  expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"UNKNOWN"}),now);
+ });
+ /** ⛔ NO GENERIC 4xx AUTHORIZES A REFUND (docs/integrations/SWELLO-DISPATCHER-VERIFICATION.md:11).
+  * Every one of these could mean the schedule landed, so every one stays UNKNOWN
+  * and carries no refusal evidence at all. */
+ it.each([400,401,403,404,409,422,423,429,500,502,503])("HTTP %s stays UNKNOWN and never records a refusal",async status=>{
+  fetcher.mockResolvedValue(new Response(JSON.stringify({error:{code:"rejected",message:"private"}}),{status,...(status===429?{headers:{"retry-after":"5"}}:{})}));
+  expect(await run()).toEqual({status:"UNKNOWN"});
+  expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"UNKNOWN"}),now);
+  expect(JSON.stringify(mocks.record.mock.calls)).not.toMatch(/REFUSED|private/);
+ });
+ it.each(["transport","malformed 2xx"])("an uncertain %s outcome stays UNKNOWN",async kind=>{
+  fetcher.mockImplementation(kind==="transport"?async()=>{throw new TypeError("network down");}:async()=>new Response("{}",{status:200}));
+  expect(await run()).toEqual({status:"UNKNOWN"});
+  expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"UNKNOWN"}),now);
+ });
  it("local persistence failure after HTTP success is thrown, never false receipt success",async()=>{
   mocks.record.mockRejectedValue(new Error("synthetic commit failure"));await expect(run()).rejects.toThrow("synthetic commit failure");expect(fetcher).toHaveBeenCalledTimes(1);
  });

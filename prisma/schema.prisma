@@ -11104,6 +11104,14 @@ model SwelloOperation {
   receiptObservedAt DateTime?
   receiptConfirmedAt DateTime?
   refusalCode String?
+  /// Which observation path the last status/metrics read actually took, including
+  /// the degraded ones. The partner does not promise `client_reference` GET
+  /// filtering, `updated_since`, or the presence of `account_id`/`content_id`
+  /// (docs/integrations/SWELLO-REMAINING-CUTOVER.md, 2026-09-10 correction), and
+  /// an ignored filter is otherwise indistinguishable from "no matching posts",
+  /// i.e. it reads as "nothing to do". Diagnostic only: never an authorization,
+  /// an identity, a money decision or a measured metric.
+  syncReason String?
   version Int @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

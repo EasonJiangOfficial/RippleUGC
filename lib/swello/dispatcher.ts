@@ -10,7 +10,7 @@ import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from 
 
 export type SwelloDispatchResult =
   | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" | "NOT_AUTHORIZED" }
-  | { status: "RECEIPT_PENDING" | "UNKNOWN" | "CONFIRMATION_REQUIRED" };
+  | { status: "RECEIPT_PENDING" | "UNKNOWN" | "CONFIRMATION_REQUIRED" | "REFUSED" };
 
 const WARNING_CODES = new Set(["posts_too_close", "outside_posting_window", "drive_url", "facebook_not_linked", "duplicate_video"]);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -29,6 +29,27 @@ function isConfirmationRequired(error: unknown): boolean {
     Object.keys(warning).every(key => ["code", "message"].includes(key)) && (warning.message === undefined || typeof warning.message === "string"));
 }
 
+/** THE ONLY DEFINITIVE REJECTION THIS DISPATCHER CAN PRODUCE, and it is not a
+ * provider verdict at all: it is the case where the request provably never left
+ * this process. `SwelloError` carries `outcome: "REFUSED"` exclusively where the
+ * client threw BEFORE calling fetch (client.ts:86 payload validation,
+ * client.ts:302-306 idempotency-key validation, client.ts:124-130 backoff), the
+ * same invariant the mutation protocol already relies on
+ * (remote-cancellation.ts:467). It is narrowed to INVALID_INPUT because a
+ * claimed operation's body, key and reference are immutable: a client that
+ * rejects them will reject them forever, so the refusal is terminal. BACKOFF is
+ * transient and stays UNKNOWN.
+ *
+ * ⛔ PROVIDER REJECTIONS ARE DELIBERATELY NOT CLASSIFIED HERE. No supplied
+ * export documents a schedule-refusal envelope, and
+ * docs/integrations/SWELLO-DISPATCHER-VERIFICATION.md:11 rules that every HTTP
+ * error — 400/409/423/429 included — stays UNKNOWN, because a 4xx never proves
+ * the schedule did not land. Adding a status code here would be inventing a
+ * contract, and the money moves in the wrong direction when it is wrong. */
+function isRefusedBeforeSend(error: unknown): boolean {
+  return error instanceof SwelloError && error.outcome === "REFUSED" && error.kind === "INVALID_INPUT";
+}
+
 const MIN_LEAD_MS = 2 * 60 * 60 * 1000;
 const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
@@ -36,7 +57,9 @@ const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
  * this yet. The claim checks atomic source authorization and credit lineage
  * under locks; unclaimed generic journal intents cannot dispatch.
  * No HTTP runs inside a database transaction. An uncertain attempt never sends
- * again automatically, refunds money, or changes publication/earnings state. */
+ * again automatically, refunds money, or changes publication/earnings state.
+ * REFUSED is reserved for the provably-unsent case above and moves no money
+ * either; it only stops a request that can never land from sitting UNKNOWN. */
 export async function dispatchSwelloSchedule(
   input: { operationId: string; userId: string },
   dependencies: { fetch?: typeof fetch; now?: () => Date } = {},
@@ -73,7 +96,7 @@ export async function dispatchSwelloSchedule(
     throw error;
   }
   if (!claimed) return { status: "SKIPPED", reason: "NOT_CLAIMED" };
-  let outcome: "UNKNOWN" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED" = "UNKNOWN";
+  let outcome: "UNKNOWN" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED" | "REFUSED" = "UNKNOWN";
   let remoteContentId: number | undefined, remotePostId: string | undefined;
   let remoteScheduledFor: Date | undefined;
   try {
@@ -105,13 +128,17 @@ export async function dispatchSwelloSchedule(
     }
   } catch (error) {
     if (isConfirmationRequired(error)) outcome = "CONFIRMATION_REQUIRED";
+    // A refusal the client raised before sending is the one certain no-write
+    // failure; it carries its evidence and nothing else changes here. Recording
+    // REFUSED is NOT a refund: that action is an owner ruling and is unbuilt.
+    else if (isRefusedBeforeSend(error)) outcome = "REFUSED";
     // All other errors remain uncertain. No raw envelope, force or refund.
   }
   // Do not catch persistence failure and invent success. The durable lease
   // survives; a later invocation makes it UNKNOWN and never re-POSTs it.
-  const saved = await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(remoteScheduledFor ? { remoteScheduledFor } : {}) }, clock());
-  // A concurrent receipt wins over a late warning; never claim no remote write
-  // when the journal retained stronger acceptance evidence.
-  if (outcome === "CONFIRMATION_REQUIRED" && saved.state !== "CONFIRMATION_REQUIRED") return { status: ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(saved.state) ? "RECEIPT_PENDING" : "UNKNOWN" };
+  const saved = await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(remoteScheduledFor ? { remoteScheduledFor } : {}), ...(outcome === "REFUSED" ? { refusalCode: "REFUSED_BEFORE_SEND" as const } : {}) }, clock());
+  // A concurrent receipt wins over a late warning or refusal; never claim no
+  // remote write when the journal retained stronger acceptance evidence.
+  if (["CONFIRMATION_REQUIRED", "REFUSED"].includes(outcome) && saved.state !== outcome) return { status: ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(saved.state) ? "RECEIPT_PENDING" : "UNKNOWN" };
   return { status: outcome };
 }

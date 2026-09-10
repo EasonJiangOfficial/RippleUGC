@@ -5,6 +5,34 @@ import { SwelloError } from "./errors";
 import { readSwelloMetrics } from "./metrics-read";
 import type { SwelloPost } from "./types";
 
+/** Why one metrics candidate produced no measurement. Nothing here is a value:
+ * an unconfirmed or absent counter stays UNKNOWN and is never written as a
+ * measured zero. `lib/swello/metrics-policy.ts` already decides that — it
+ * refuses an unparsable/absent `metrics_as_of`, a missing `stats` object, and
+ * an all-null counter set, while a literal 0 from a timestamped envelope is a
+ * real measured zero. These codes name which of those happened instead of
+ * leaving an unresolved candidate indistinguishable from "nothing to do". */
+export type SwelloMetricsSyncReason =
+  | "APPLIED"
+  | "STALE"
+  | "REFUSED"
+  | "NO_MATCH"
+  | "SCAN_INCOMPLETE"
+  | "MEASUREMENT_TIME_ABSENT"
+  | "STATS_ABSENT"
+  | "STATS_UNKNOWN"
+  | "PROVIDER_COOLDOWN"
+  | "STOPPED";
+
+/** Shape-only classification. It never substitutes a value for an absent one. */
+function classifyMetricsObservation(observation: SwelloPost, metricsAsOf: string | null): SwelloMetricsSyncReason | null {
+  if (metricsAsOf === null) return "MEASUREMENT_TIME_ABSENT";
+  const stats = observation.stats;
+  if (!stats) return "STATS_ABSENT";
+  if (stats.views === null && stats.likes === null && stats.comments === null) return "STATS_UNKNOWN";
+  return null;
+}
+
 export type MetricsImporter = (input: { operationId: string; userId: string; observation: SwelloPost; metricsAsOf: string | null; expectedVersion?: number }) => Promise<{ status: "APPLIED" | "STALE" | "REFUSED" }>;
 export async function syncSwelloMetrics(
   dependencies: { importMetrics: MetricsImporter; fetch?: typeof fetch; shouldContinue?: () => boolean },
@@ -32,6 +60,7 @@ export async function syncSwelloMetrics(
     if (!enabled() || Date.now() >= deadline || result.requests >= budget.maxRequests || await cooldown()) { result.capped = true; break; }
     const checkedAt = new Date();
     let observation: SwelloPost | null = null, metricsAsOf: string | null = null;
+    let reason: SwelloMetricsSyncReason = "NO_MATCH";
     try {
       const config = swelloConfig();
       if (!config || !enabled()) break;
@@ -42,7 +71,7 @@ export async function syncSwelloMetrics(
         onRequest: () => { result.requests++; },
       });
       observation = read.observation; metricsAsOf = read.metricsAsOf;
-      if (!read.complete) result.capped = true;
+      if (!read.complete) { result.capped = true; reason = "SCAN_INCOMPLETE"; }
     } catch (error) {
       if (!(error instanceof SwelloError)) throw error;
       if (error.status === 429 || error.retryAfterMs !== null) {
@@ -50,19 +79,24 @@ export async function syncSwelloMetrics(
         const until = new Date(Math.min(8640000000000000, Date.now() + delay));
         // Backoff is provider-wide, not an observation of this version. A
         // concurrent link/status update must not erase the rate-limit signal.
-        await prisma.swelloOperation.updateMany({ where: { id: candidate.id, action: "SCHEDULE", OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: until } }] }, data: { statusCheckedAt: until, version: { increment: 1 } } });
+        await prisma.swelloOperation.updateMany({ where: { id: candidate.id, action: "SCHEDULE", OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: until } }] }, data: { statusCheckedAt: until, syncReason: "METRICS:PROVIDER_COOLDOWN", version: { increment: 1 } } });
         result.checked++; result.capped = true;
         return result;
       }
       throw error;
     }
     if (observation && enabled() && Date.now() < deadline) {
+      // The unknown/zero verdict belongs to metrics-policy; we only report it.
+      const shape = classifyMetricsObservation(observation, metricsAsOf);
       const imported = await dependencies.importMetrics({ operationId: candidate.id, userId: candidate.scheduledPost.userId, expectedVersion: candidate.version, observation, metricsAsOf });
       if (imported.status === "APPLIED") result.applied++;
-    }
+      // A refusal keeps the SHAPE reason: "refused" alone hides whether the
+      // provider sent an unknown counter or we lost a CAS race.
+      reason = imported.status === "APPLIED" ? "APPLIED" : shape ?? imported.status;
+    } else if (observation) reason = "STOPPED";
     // CAS retains newer identity/state and a longer provider cooldown. A crash
     // after metric commit only retries the writer's deterministic receipt.
-    await prisma.swelloOperation.updateMany({ where: { id: candidate.id, version: candidate.version, OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: checkedAt } }] }, data: { statusCheckedAt: checkedAt, version: { increment: 1 } } });
+    await prisma.swelloOperation.updateMany({ where: { id: candidate.id, version: candidate.version, OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: checkedAt } }] }, data: { statusCheckedAt: checkedAt, syncReason: `METRICS:${reason}`, version: { increment: 1 } } });
     result.checked++;
   }
   return result;

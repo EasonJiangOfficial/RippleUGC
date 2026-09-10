@@ -5,7 +5,7 @@ import { swelloConfig } from "./config";
 import { SwelloError } from "./errors";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
-import type { SwelloPost } from "./types";
+import { verifySwelloPostRow, type SwelloLocalPostIdentity, type SwelloPost, type SwelloPlatform, type SwelloRowRejection } from "./types";
 import { createHash } from "node:crypto";
 import { linkSwelloPlatformPostInTx } from "./platform-post-link";
 
@@ -43,7 +43,10 @@ const candidateSelect = {
 } as const;
 type Candidate = Prisma.SwelloOperationGetPayload<{ select: typeof candidateSelect }>;
 
-async function persistObservation(candidate: Candidate, observation: SwelloPost | null, checkedAt: Date, observedAt: Date, providerCooldown = false) {
+async function persistObservation(candidate: Candidate, observation: SwelloPost | null, checkedAt: Date, observedAt: Date, providerCooldown = false, readReason = "UNKNOWN") {
+  // Diagnostic only. It records which observation path ran, never authorizes
+  // one: an unresolved row stays unresolved no matter what it says.
+  const syncReason = `STATUS:${readReason}`.slice(0, 200);
   return prisma.$transaction(async tx => {
     const uid = candidate.scheduledPost.userId, cid = candidate.scheduledPost.campaignId;
     await tx.$queryRaw`SELECT id FROM "User" WHERE id=${uid} FOR UPDATE`;
@@ -56,14 +59,14 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     // deadline even if another writer advanced this operation's version while
     // HTTP was in flight. Only bookkeeping changes; stale facts stay untouched.
     if (providerCooldown && op && op.scheduledPostId === candidate.scheduledPostId && op.action === "SCHEDULE") {
-      if (!op.statusCheckedAt || op.statusCheckedAt < checkedAt) await tx.swelloOperation.update({ where: { id: op.id }, data: { statusCheckedAt: checkedAt, version: { increment: 1 } } });
+      if (!op.statusCheckedAt || op.statusCheckedAt < checkedAt) await tx.swelloOperation.update({ where: { id: op.id }, data: { statusCheckedAt: checkedAt, syncReason, version: { increment: 1 } } });
       return op.version === candidate.version ? "unresolved" as const : "stale" as const;
     }
     if (!op || op.scheduledPostId !== candidate.scheduledPostId || op.accountMappingId !== candidate.accountMappingId || op.version !== candidate.version || op.state !== "RECEIPT_CONFIRMED" || op.action !== "SCHEDULE" || op.remoteAccountId !== candidate.remoteAccountId || op.remoteContentId !== candidate.remoteContentId || op.remotePostId !== candidate.remotePostId || op.clientReference !== candidate.clientReference) return "stale" as const;
     // Rotation is local bookkeeping, not a provider updated_since watermark.
     // It also rotates invalid/unavailable rows so they cannot starve siblings.
     const rotate = async () => {
-      await tx.swelloOperation.update({ where: { id: op.id }, data: { statusCheckedAt: checkedAt, version: { increment: 1 } } });
+      await tx.swelloOperation.update({ where: { id: op.id }, data: { statusCheckedAt: checkedAt, syncReason, version: { increment: 1 } } });
       return "unresolved" as const;
     };
     if (!observation) return rotate();
@@ -97,7 +100,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       ...(publishedAt ? { remotePostedAt: publishedAt } : {}),
       // Preserve the first terminal observation to bound missing-link retries.
       remoteObservedAt: op.remoteStatus === "posted" && op.remoteObservedAt ? op.remoteObservedAt : observedAt,
-      statusCheckedAt: checkedAt, version: { increment: 1 },
+      statusCheckedAt: checkedAt, syncReason, version: { increment: 1 },
     } });
     if (["SCHEDULED", "PUBLISHING", "FAILED"].includes(target.status) && observation.status === "posted") {
       await tx.postTarget.update({ where: { id: target.id }, data: { status: "PUBLISHED", publishedAt, providerPostId: op.remotePostId } });
@@ -112,9 +115,116 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       // All-cancelled is owned exclusively by the cancellation/refund flow.
       if (freshTargets.some(row => row.status !== "CANCELLED")) await tx.scheduledPost.update({ where: { id: post.id }, data: { status } });
     }
-    if (observation.status === "posted") await linkSwelloPlatformPostInTx(tx, op.id, op.version + 1);
+    if (observation.status === "posted") {
+      // The public-link step has its own unpromised dependency (a usable public
+      // `url` on the row). Record why it did not link instead of leaving a
+      // published post silently unlinked.
+      const link: { reason: string | null } = { reason: null };
+      const linked = await linkSwelloPlatformPostInTx(tx, op.id, op.version + 1, code => { link.reason = code; });
+      if (!linked && link.reason) await tx.swelloOperation.update({ where: { id: op.id }, data: { syncReason: `${syncReason}/LINK:${link.reason}`.slice(0, 200) } });
+    }
     return "applied" as const;
   }, TX);
+}
+
+/** ── Degraded read paths ───────────────────────────────────────────────────
+ * The 2026-09-10 contract correction says the supplied exports do NOT promise
+ * `client_reference` GET filtering. We still send it (it costs nothing and the
+ * partner may honour it), but the client verifies every returned row itself and
+ * records which of these it actually got. Without this, a silently ignored
+ * filter is byte-identical to "no matching posts": the scan reads as "nothing
+ * to do" while nothing is ever resolved. */
+export type SwelloStatusReadReason =
+  /** Filter apparently honoured; the verified row was found. */
+  | "MATCH_FILTERED"
+  /** Filter NOT honoured (foreign rows came back); found by client verification. */
+  | "MATCH_UNFILTERED"
+  /** Filter apparently honoured and the feed genuinely has no such post. */
+  | "NO_MATCH_FILTERED"
+  /** Filter NOT honoured; whole feed observed and our post is not in it. */
+  | "NO_MATCH_UNFILTERED"
+  /** Filter NOT honoured and the request budget ran out first. This is NOT
+   * "nothing to do": we never saw enough of the feed to say anything. */
+  | "UNFILTERED_SCAN_INCOMPLETE"
+  /** Filter apparently honoured but the page budget ran out mid-pagination. */
+  | "SCAN_INCOMPLETE"
+  /** A row claimed our post id and contradicted a confirmed identifier. */
+  | "ROW_REJECTED"
+  /** The feed repeated a post id: it is not a trustworthy exact lookup. */
+  | "DUPLICATE_ROW"
+  /** has_more with a missing or repeated cursor. */
+  | "PAGINATION_UNUSABLE"
+  /** Shutdown, flag flip or config loss between pages. */
+  | "STOPPED";
+
+export interface SwelloStatusReadResult {
+  requests: number;
+  /** Only ever set when the whole filtered/unfiltered scan completed with no
+   * rejected row. Never a partial-scan guess. */
+  observation: SwelloPost | null;
+  complete: boolean;
+  invalid: boolean;
+  stopped: boolean;
+  /** False as soon as one row for another post comes back: proof the server did
+   * not apply the `client_reference` filter we asked for. */
+  filterHonoured: boolean;
+  reason: SwelloStatusReadReason;
+  rejection: SwelloRowRejection | null;
+}
+
+const WIRE_PLATFORMS: readonly string[] = ["instagram", "tiktok", "youtube", "facebook"];
+
+/** One bounded exact-reference read, with an explicit fallback for a filter the
+ * partner never promised. Foreign rows no longer poison the read (under the
+ * corrected contract they are the EXPECTED result of an ignored filter, and
+ * refusing on them means status never resolves and never says why); a row that
+ * contradicts a confirmed identifier still stops everything, and a match is
+ * still only accepted from a fully observed scan. */
+export async function readSwelloStatusObservation(input: {
+  clientFor: () => Pick<SwelloClient, "posts"> | null;
+  identity: SwelloLocalPostIdentity;
+  deadline: number;
+  maxRequests: number;
+  onRequest?: () => void;
+}): Promise<SwelloStatusReadResult> {
+  if (!Number.isInteger(input.maxRequests) || input.maxRequests < 1 || input.maxRequests > 6 || !Number.isFinite(input.deadline)) throw new Error("Invalid status read budget");
+  let match: SwelloPost | null = null, complete = false, invalid = false, stopped = false, filterHonoured = true;
+  let rejection: SwelloRowRejection | null = null;
+  let duplicate = false, pagination = false;
+  let requests = 0, cursor: string | undefined;
+  const cursors = new Set<string>(), ids = new Set<string>();
+  // The platform filter comes from the older supplied Posts export and is
+  // already relied on by the metrics read. Narrowing costs nothing when the
+  // reference filter works and shrinks the fallback scan when it does not.
+  const wire = input.identity.platform.toLowerCase();
+  const platform = WIRE_PLATFORMS.includes(wire) ? ([wire] as SwelloPlatform[]) : undefined;
+  while (Date.now() < input.deadline && requests < input.maxRequests) {
+    const client = input.clientFor();
+    if (!client) { stopped = true; break; }
+    requests++;
+    input.onRequest?.();
+    const page = await client.posts({ client_reference: input.identity.clientReference, status: "all", limit: 500, ...(platform ? { platform } : {}), ...(cursor ? { cursor } : {}) });
+    for (const row of page.data.posts) {
+      if (ids.has(row.id)) { invalid = true; duplicate = true; }
+      ids.add(row.id);
+      const verdict = verifySwelloPostRow(row, input.identity);
+      if (verdict.kind === "MATCH") match = row;
+      else if (verdict.kind === "FOREIGN") filterHonoured = false;
+      else { invalid = true; rejection ??= verdict.reason; }
+    }
+    if (!page.data.has_more) { complete = true; break; }
+    const next = page.data.next_cursor;
+    if (!next || cursors.has(next)) { invalid = true; pagination = true; break; }
+    cursors.add(next); cursor = next;
+  }
+  const reason: SwelloStatusReadReason = duplicate ? "DUPLICATE_ROW"
+    : pagination ? "PAGINATION_UNUSABLE"
+    : rejection ? "ROW_REJECTED"
+    : stopped ? "STOPPED"
+    : !complete ? (filterHonoured ? "SCAN_INCOMPLETE" : "UNFILTERED_SCAN_INCOMPLETE")
+    : match ? (filterHonoured ? "MATCH_FILTERED" : "MATCH_UNFILTERED")
+    : filterHonoured ? "NO_MATCH_FILTERED" : "NO_MATCH_UNFILTERED";
+  return { requests, observation: complete && !invalid ? match : null, complete, invalid, stopped, filterHonoured, reason, rejection };
 }
 
 /** Bounded exact-reference polling; no shared changed-feed watermark needed.
@@ -145,40 +255,34 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
   result.capped = candidates.length > budget.maxOperations;
   for (const candidate of candidates.slice(0, budget.maxOperations)) {
     if (Date.now() >= deadline || result.requests >= budget.maxRequests || process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) { result.capped = true; break; }
-    let match: SwelloPost | null = null, complete = false, invalid = false, stop = false, providerCooldown = false;
-    let cursor: string | undefined;
-    const cursors = new Set<string>(), ids = new Set<string>();
+    let read: SwelloStatusReadResult | null = null, stop = false, providerCooldown = false;
+    let reason: string = "READ_FAILED";
     let checkedAt = new Date();
     try {
-      while (Date.now() < deadline && result.requests < budget.maxRequests) {
-        const pageConfig = swelloConfig();
-        if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || !pageConfig || dependencies.shouldContinue?.() === false) { stop = true; break; }
-        const client = new SwelloClient({ ...pageConfig, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) }, dependencies);
-        result.requests++;
-        const page = await client.posts({ client_reference: candidate.clientReference, status: "all", limit: 500, ...(cursor ? { cursor } : {}) });
-        for (const row of page.data.posts) {
-          if (ids.has(row.id)) invalid = true;
-          ids.add(row.id);
-          if (row.id !== candidate.remotePostId || row.account_id !== candidate.remoteAccountId || row.content_id !== candidate.remoteContentId || row.platform.toUpperCase() !== candidate.accountMapping.platform || ("client_reference" in row && row.client_reference !== candidate.clientReference)) invalid = true;
-          else match = row;
-        }
-        if (!page.data.has_more) { complete = true; break; }
-        const next = page.data.next_cursor;
-        if (!next || cursors.has(next)) { invalid = true; break; }
-        cursors.add(next); cursor = next;
-      }
+      read = await readSwelloStatusObservation({
+        clientFor: () => {
+          const pageConfig = swelloConfig();
+          if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || !pageConfig || dependencies.shouldContinue?.() === false) return null;
+          return new SwelloClient({ ...pageConfig, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) }, dependencies);
+        },
+        identity: { clientReference: candidate.clientReference, platform: candidate.accountMapping.platform, remotePostId: candidate.remotePostId!, remoteAccountId: candidate.remoteAccountId, remoteContentId: candidate.remoteContentId! },
+        deadline, maxRequests: budget.maxRequests - result.requests,
+        onRequest: () => { result.requests++; },
+      });
+      reason = read.rejection ? `${read.reason}:${read.rejection}` : read.reason;
+      stop = read.stopped;
     } catch (error) {
-      invalid = true;
       if (error instanceof SwelloError && (error.status === 429 || error.retryAfterMs !== null)) {
         providerCooldown = true;
+        reason = "PROVIDER_COOLDOWN";
         const delay = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) ? Math.max(0, error.retryAfterMs) : 300_000;
         checkedAt = new Date(Math.min(8_640_000_000_000_000, Date.now() + delay));
         stop = true;
       }
     }
     result.checked++;
-    result[await persistObservation(candidate, complete && !invalid ? match : null, checkedAt, new Date(), providerCooldown)]++;
-    if (!complete && !invalid) result.capped = true;
+    result[await persistObservation(candidate, read?.observation ?? null, checkedAt, new Date(), providerCooldown, reason)]++;
+    if (read && !read.complete && !read.invalid) result.capped = true;
     if (stop) { result.capped = true; break; }
   }
   return result;

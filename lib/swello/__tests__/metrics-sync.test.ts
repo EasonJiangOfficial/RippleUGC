@@ -67,3 +67,52 @@ it("rechecks global cooldown between candidates", async () => {
   await syncSwelloMetrics({ importMetrics: vi.fn().mockResolvedValue({ status: "STALE" }) }, budget);
   expect(m.read).toHaveBeenCalledTimes(1);
 });
+
+// ── Degraded metrics paths (contract correction 2026-09-10) ─────────────────
+// A candidate that produced no measurement used to rotate exactly like one that
+// produced a measurement, so "the provider sent us an unknown counter" and
+// "there was nothing to do" were indistinguishable. The reason now says which.
+// The unknown-vs-zero verdict itself stays in lib/swello/metrics-policy.ts,
+// which preserves a measured zero and refuses an unknown one; nothing here
+// substitutes a value for an absent one.
+const reasonOf = () => m.updateMany.mock.calls.at(-1)![0].data.syncReason;
+it("records the applied path on the row", async () => {
+  await syncSwelloMetrics({ importMetrics: vi.fn().mockResolvedValue({ status: "APPLIED" }) }, budget);
+  expect(reasonOf()).toBe("METRICS:APPLIED");
+});
+it("names an absent measurement time instead of a bare refusal", async () => {
+  m.read.mockImplementation(async input => { input.onRequest(); return { requests: 1, complete: true, observation: { id: "post", stats: { views: 0, likes: 0, comments: 0 } }, metricsAsOf: null }; });
+  await syncSwelloMetrics({ importMetrics: vi.fn().mockResolvedValue({ status: "REFUSED" }) }, budget);
+  // Zeros with no envelope timestamp are an UNCONFIRMED source: metrics-policy
+  // refuses them, and the row says why rather than implying a measured zero.
+  expect(reasonOf()).toBe("METRICS:MEASUREMENT_TIME_ABSENT");
+});
+it.each([
+  ["METRICS:STATS_ABSENT", null],
+  ["METRICS:STATS_UNKNOWN", { views: null, likes: null, comments: null }],
+])("names %s so an unknown counter is not read as nothing to do", async (reason, stats) => {
+  m.read.mockImplementation(async input => { input.onRequest(); return { requests: 1, complete: true, observation: { id: "post", stats }, metricsAsOf: "2026-09-08T01:00:00Z" }; });
+  await syncSwelloMetrics({ importMetrics: vi.fn().mockResolvedValue({ status: "REFUSED" }) }, budget);
+  expect(reasonOf()).toBe(reason);
+});
+it("keeps a timestamped zero as an applied measurement, not an unknown", async () => {
+  m.read.mockImplementation(async input => { input.onRequest(); return { requests: 1, complete: true, observation: { id: "post", stats: { views: 0, likes: null, comments: 2 } }, metricsAsOf: "2026-09-08T01:00:00Z" }; });
+  await syncSwelloMetrics({ importMetrics: vi.fn().mockResolvedValue({ status: "APPLIED" }) }, budget);
+  expect(reasonOf()).toBe("METRICS:APPLIED");
+});
+it("distinguishes an incomplete scan and a lost CAS race from an empty feed", async () => {
+  m.read.mockResolvedValue({ observation: null, complete: false, requests: 0 });
+  await syncSwelloMetrics({ importMetrics: vi.fn() }, budget);
+  expect(reasonOf()).toBe("METRICS:SCAN_INCOMPLETE");
+  m.read.mockResolvedValue({ observation: null, complete: true, requests: 0 });
+  await syncSwelloMetrics({ importMetrics: vi.fn() }, budget);
+  expect(reasonOf()).toBe("METRICS:NO_MATCH");
+  m.read.mockImplementation(async input => { input.onRequest(); return { requests: 1, complete: true, observation: { id: "post", stats: { views: 1, likes: 1, comments: 1 } }, metricsAsOf: "2026-09-08T01:00:00Z" }; });
+  await syncSwelloMetrics({ importMetrics: vi.fn().mockResolvedValue({ status: "STALE" }) }, budget);
+  expect(reasonOf()).toBe("METRICS:STALE");
+});
+it("marks the provider cooldown on the row it stopped at", async () => {
+  m.read.mockImplementation(async input => { input.onRequest(); throw new SwelloError("HTTP", "READ_FAILED", 429, 60000); });
+  await syncSwelloMetrics({ importMetrics: vi.fn() }, budget);
+  expect(m.updateMany.mock.calls[0][0].data.syncReason).toBe("METRICS:PROVIDER_COOLDOWN");
+});
