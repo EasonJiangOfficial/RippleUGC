@@ -25,6 +25,19 @@ afterEach(() => {
 });
 
 describe("buildDriveTargetSeeds", () => {
+  it("persists explicit Swello consent without substituting native settings", () => {
+    expect(buildDriveTargetSeeds({ ...folder, swelloUseAccountDefaults: true }, [
+      { id: "tt", platform: "TIKTOK", username: "tt" },
+    ], "PENDING_APPROVAL", "Title", "[test]")).toEqual([
+      { connectedAccountId: "tt", status: "PENDING_APPROVAL", swelloUseAccountDefaults: true },
+    ]);
+  });
+
+  it.each([null, false, undefined])("never infers consent from native defaults (%s)", consent => {
+    expect(buildDriveTargetSeeds({ ...folder, swelloUseAccountDefaults: consent }, [
+      { id: "tt", platform: "TIKTOK", username: "tt" },
+    ], "SCHEDULED", "Title", "[test]")[0]).not.toHaveProperty("swelloUseAccountDefaults", true);
+  });
   it("stamps per-platform defaults onto each account", () => {
     const seeds = buildDriveTargetSeeds(
       folder,
