@@ -1,8 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const findMany = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: { swelloAccountMapping: { findMany } } }));
-import { loadSwelloTikTokDefaultsAvailability } from "../account-capability";
+import { loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability } from "../account-capability";
 beforeEach(() => findMany.mockReset());
+it("keeps YouTube mapping and account proof platform-specific", async () => {
+  findMany.mockResolvedValue([{ connectedAccountId: "youtube", remoteAccountId: 9, creatorMapping: { campaignId: "campaign" }, connectedAccount: { campaignId: "campaign", providerAccountId: "9", platformUserId: "partner:swello:9" } }]);
+  expect(await loadSwelloYouTubeDefaultsAvailability("owner", [{ id: "youtube", campaignId: "campaign" }])).toEqual(new Set(["youtube"]));
+  expect(findMany.mock.calls[0][0].where).toMatchObject({ platform: "YOUTUBE", schedulable: true, connectedAccount: { platform: "YOUTUBE", userId: "owner", provider: "PARTNER", accessToken: "", disconnectedAt: null }, creatorMapping: { revokedAt: null, creatorUserId: "owner" } });
+  expect(await loadSwelloYouTubeDefaultsAvailability("owner", [{ id: "youtube", campaignId: "foreign" }])).toEqual(new Set());
+});
 it("returns only matching account identity from one scoped batch without exposing provider IDs", async () => {
   findMany.mockResolvedValue([{ connectedAccountId: "account", remoteAccountId: 9, creatorMapping: { campaignId: "campaign" }, connectedAccount: { campaignId: "campaign", providerAccountId: "9", platformUserId: "partner:swello:9" } }]);
   expect(await loadSwelloTikTokDefaultsAvailability("owner", [{ id: "account", campaignId: "campaign" }])).toEqual(new Set(["account"]));

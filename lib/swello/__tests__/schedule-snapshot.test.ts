@@ -29,6 +29,14 @@ it("account defaults never remove commercial disclosure requirements", async () 
 it.each(["INSTAGRAM", "YOUTUBE"])("accepts a bare %s target", async platform => {
   expect((await fixture(platform).read()).targets[0].platform).toBe(platform);
 });
+it("explicit YouTube consent supersedes retained privacy/category but requires a real false kids confirmation", async () => {
+  const f = fixture("YOUTUBE", { swelloUseAccountDefaults: true, youtubeTitle: "Title", youtubePrivacy: "private", youtubeCategoryId: "22", youtubeMadeForKids: false });
+  expect((await f.read()).targets[0]).toMatchObject({ title: "Title", swelloUseAccountDefaults: true });
+  Object.assign(f.target, { youtubeMadeForKids: null });
+  await expect(f.read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+  Object.assign(f.target, { youtubeMadeForKids: true });
+  await expect(f.read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+});
 it("retains the YouTube title in immutable publishing facts", async () => {
   const f = fixture("YOUTUBE", { youtubeTitle: "A title", youtubePrivacy: "public", youtubeMadeForKids: false });
   const first = await f.read();

@@ -26,7 +26,7 @@ export function tikTokTargetFields(value: TikTokPostInput) {
   };
 }
 export class SwelloTikTokSettingsRefusal extends Error {
-  constructor() { super("Swello account defaults require a current, owned Swello TikTok account on the boosted rail, without a commercial disclosure selection."); }
+  constructor() { super("Swello account defaults require a current, owned matching Swello account on the boosted rail, without a commercial disclosure selection."); }
 }
 export function swelloTikTokDefaultsAccountIds(settings: Record<string, TikTokPostInput> | undefined, selectedIds: readonly string[]) {
   const ids = Object.entries(settings ?? {}).filter(([, value]) => usesSwelloTikTokDefaults(value)).map(([id]) => id).sort();
@@ -39,9 +39,10 @@ export function swelloTikTokDefaultsAccountIds(settings: Record<string, TikTokPo
  * This grants only a stored preference, never a provider request or credit spend.
  */
 export async function lockSwelloTikTokDefaultsInTx(tx: Prisma.TransactionClient, input: {
-  userId: string; campaignId: string | null; premiumRail: boolean; accountIds: readonly string[]; scheduledPostId?: string; expectedPremiumRail?: boolean;
+  userId: string; campaignId: string | null; premiumRail: boolean; accountIds: readonly string[]; scheduledPostId?: string; expectedPremiumRail?: boolean; platform?: "TIKTOK" | "YOUTUBE";
 }) {
   if (!input.accountIds.length) return;
+  const platform = input.platform ?? "TIKTOK";
   const refuse = () => { throw new SwelloTikTokSettingsRefusal(); };
   if (!input.campaignId || !input.premiumRail) return refuse();
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${input.userId} FOR UPDATE`;
@@ -63,6 +64,6 @@ export async function lockSwelloTikTokDefaultsInTx(tx: Prisma.TransactionClient,
     await tx.$queryRaw`SELECT id FROM "SwelloAccountMapping" WHERE id=${first.id} FOR UPDATE`;
     const current = await tx.swelloAccountMapping.findUnique({ where: { id: first.id }, include: { creatorMapping: true, connectedAccount: true } });
     const owner = current?.creatorMapping, account = current?.connectedAccount;
-    if (!current || current.creatorMappingId !== first.creatorMappingId || current.connectedAccountId !== accountId || current.platform !== "TIKTOK" || !owner || owner.revokedAt || owner.creatorUserId !== input.userId || owner.campaignId !== input.campaignId || !account || account.userId !== input.userId || account.campaignId !== input.campaignId || account.disconnectedAt || account.platform !== "TIKTOK" || account.provider !== "PARTNER" || account.accessToken !== "" || account.providerAccountId !== String(current.remoteAccountId) || account.platformUserId !== `partner:swello:${current.remoteAccountId}`) return refuse();
+    if (!current || current.creatorMappingId !== first.creatorMappingId || current.connectedAccountId !== accountId || current.platform !== platform || !owner || owner.revokedAt || owner.creatorUserId !== input.userId || owner.campaignId !== input.campaignId || !account || account.userId !== input.userId || account.campaignId !== input.campaignId || account.disconnectedAt || account.platform !== platform || account.provider !== "PARTNER" || account.accessToken !== "" || account.providerAccountId !== String(current.remoteAccountId) || account.platformUserId !== `partner:swello:${current.remoteAccountId}`) return refuse();
   }
 }
