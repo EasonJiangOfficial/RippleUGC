@@ -172,6 +172,9 @@ function mockTransactions() {
   h.$transaction.mockImplementation(
     async (fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
+        driveWatchFolder: { findUnique: () => h.findFirstFolder() },
+        connectedAccount: { findMany: () => h.findManyAccounts() },
+        campaign: { findUnique: async () => ({ userId: "user-1", archivedAt: null, fulfilment: "NORMAL" }) },
         $queryRaw: (...a: unknown[]) => h.txQueryRaw(...a),
         scheduledPost: {
           findFirst: (...a: unknown[]) => h.txFindFirst(...a),
@@ -210,6 +213,7 @@ beforeEach(() => {
   ]);
   h.findFirstFolder.mockResolvedValue({
     id: "folder-1",
+    userId: "user-1", campaignId: "camp-1", updatedAt: new Date(NOW), isActive: true, premiumRail: null,
     postToAccountIds: ["acc-ig"],
     youtubePrivacy: null,
     youtubeCategoryId: null,
@@ -225,6 +229,16 @@ beforeEach(() => {
 });
 
 describe("recoverDriveTargetlessShells", () => {
+  it("holds unknown historical intent instead of inheriting current folder consent", async () => {
+    h.findManyPosts.mockResolvedValue([orphan()]);
+    const folder = await h.findFirstFolder();
+    h.findFirstFolder.mockResolvedValue({ ...folder, swelloUseAccountDefaults: true });
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.skippedIdentityUnknown).toBe(1);
+    expect(h.txCreateMany).not.toHaveBeenCalled();
+    expect(h.reEnqueue).not.toHaveBeenCalled();
+    expect(h.deleteStorageObject).not.toHaveBeenCalled();
+  });
   it("restores targets from the watch folder and re-enqueues a fresh SCHEDULED post", async () => {
     h.findManyPosts.mockResolvedValue([orphan()]);
     mockGuardedInsertTransaction(1);

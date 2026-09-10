@@ -107,6 +107,7 @@ import {
   buildDriveTargetSeeds,
   type DriveTargetSeed,
 } from "@/lib/drive/target-seeds";
+import { lockDriveImportSettingsInTx, DriveSwelloSettingsRefusal } from "@/lib/swello/drive-settings";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
 import {
   recoverPendingSheetHandoffs,
@@ -5470,7 +5471,7 @@ async function processDriveWatchFolder(
       // Empty-targets check BEFORE creating the post — previously we created
       // the ScheduledPost first and relied on Video-cascade delete to clean it
       // up, which opened a crash window with a target-less shell (#42).
-      if (targetSeeds.length === 0) {
+      if (targetSeeds.length === 0 && folder.swelloUseAccountDefaults !== true) {
         // All accounts were skipped (missing platform settings). Clear the
         // `driveFileId` dedup marker the poll reads at the top of this function
         // so once the user configures the folder's YouTube/TikTok defaults, a
@@ -5510,6 +5511,8 @@ async function processDriveWatchFolder(
       const post = await prisma
         .$transaction(
           async (tx) => {
+            const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
+            const lockedTargetSeeds = buildDriveTargetSeeds(folder, lockedAccounts, status, youtubeTitle, label);
             // Shared scheduling layer (lib/scheduling/create.ts) — same tx,
             // same payload, same returned row. lib/scheduling is Prisma-only,
             // so this adds NO Next.js import to the worker's graph.
@@ -5554,8 +5557,8 @@ async function processDriveWatchFolder(
                 userId: folder.userId,
                 campaignId: folder.campaignId,
                 hasVideo: true,
-                hasTargets: targetSeeds.length > 0,
-                willPublish: !needsApproval,
+                hasTargets: lockedTargetSeeds.length > 0,
+                willPublish: !needsApproval && !(folder.swelloUseAccountDefaults === true && !lockedTargetSeeds.some(seed => seed.swelloUseAccountDefaults === true)),
                 premiumRail: driveStampedPremiumRail,
                 campaignBoosted: driveCampaignBoosted,
                 tx,
@@ -5602,16 +5605,12 @@ async function processDriveWatchFolder(
                     // follow the campaign, so every existing folder keeps
                     // stamping exactly what it stamps today.
                     premiumRail: driveStampedPremiumRail,
+                    ...(folder.swelloUseAccountDefaults === true && (!needsApproval || !lockedTargetSeeds.some(seed => seed.swelloUseAccountDefaults === true)) ? { publishTransport: "SWELLO_PENDING" } : {}),
+                    targets: { create: lockedTargetSeeds },
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
                   },
                 }),
             );
-            await tx.postTarget.createMany({
-              data: targetSeeds.map((seed) => ({
-                ...seed,
-                scheduledPostId: created.id,
-              })),
-            });
             return created;
           },
           { maxWait: 5_000, timeout: 10_000 },
@@ -5955,7 +5954,7 @@ async function fillPlannedSlot(args: {
   // back to the pre-claim state and rethrow (the per-file catch in
   // processDriveWatchFolder keeps the sweep fail-soft).
   try {
-    if (!hasOwnTargets && args.targetSeeds.length === 0) {
+    if (!hasOwnTargets && args.targetSeeds.length === 0 && folder.swelloUseAccountDefaults !== true) {
       // Neither the row nor the folder config yields a publishable target.
       // Release the claim untouched so the new-row path runs and its existing
       // empty-targets cleanup deletes the Video (clearing the dedup marker for
@@ -6016,8 +6015,19 @@ async function fillPlannedSlot(args: {
     // outer try/catch's rollbackDriveSlotFill — this addition is ONLY about
     // not relying on Prisma's 2s default maxWait under pool pressure).
     const updated = await prisma.$transaction(async (tx) => {
+      const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
+      const lockedTargetSeeds = buildDriveTargetSeeds(folder, lockedAccounts, rowStatus, args.fileName.replace(/\.[^/.]+$/, "").slice(0, 100), label);
+      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${claimed.id} FOR UPDATE`;
+      const currentTargets = await tx.postTarget.findMany({ where: { scheduledPostId: claimed.id }, include: { connectedAccount: true } });
+      if (currentTargets.length !== claimed.targets.length || currentTargets.some(target =>
+        !claimed.targets.some(prior => prior.id === target.id) || target.connectedAccount.userId !== folder.userId ||
+        (target.swelloUseAccountDefaults === true && target.connectedAccount.campaignId !== folder.campaignId) ||
+        (target.swelloUseAccountDefaults === true && !driveFolderRail(folder)) ||
+        (folder.swelloUseAccountDefaults === true && target.connectedAccount.platform === "TIKTOK" && target.swelloUseAccountDefaults !== true))) {
+        throw new DriveSwelloSettingsRefusal("Planned targets changed or carry different TikTok consent. Review the planned post before filling it from Drive.");
+      }
       const rowWrite = await tx.scheduledPost.updateMany({
-        where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
+        where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED", publishTransport: null },
         data: {
           // Same helper as new-row ingest. Custom mode overwrites the
           // planned caption; filename mode keeps a non-blank planned caption.
@@ -6084,12 +6094,18 @@ async function fillPlannedSlot(args: {
         // said SCHEDULED would be claimed by the publish worker's per-target
         // sweep and go out while the post itself was still waiting.
         await tx.postTarget.createMany({
-          data: args.targetSeeds.map((seed) => ({
+          data: lockedTargetSeeds.map((seed) => ({
             ...seed,
             status: rowStatus,
             scheduledPostId: claimed.id,
           })),
         });
+      }
+      const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(target => target.swelloUseAccountDefaults === true);
+      // Held rows normally retain intent on their targets. When none carries
+      // consent, reserve transport now so future folder edits cannot erase it.
+      if ((folder.swelloUseAccountDefaults === true && (!needsApproval || !hasPersistedConsent)) || (!needsApproval && hasPersistedConsent)) {
+        await tx.scheduledPost.update({ where: { id: row.id, publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" } });
       }
       return row;
     }, { maxWait: 5_000, timeout: 10_000 });

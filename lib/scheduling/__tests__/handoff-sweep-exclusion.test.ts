@@ -43,6 +43,7 @@ interface FakeRow {
   publishJobId: string | null;
   videoId: string | null;
   targetCount: number;
+  targetConsents?: Array<boolean | null>;
   publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
   publishTransport: string | null;
   campaignId: string | null;
@@ -145,9 +146,16 @@ const evaluate = vi.hoisted(() => {
       }
       if (key === "targets") {
         const t = cond as Record<string, unknown>;
-        if ("some" in t) return row.targetCount > 0;
-        if ("none" in t) return row.targetCount === 0;
-        throw new Error("fake prisma: unsupported targets filter");
+        const mode = "some" in t ? "some" : "none" in t ? "none" : null;
+        if (!mode) throw new Error("fake prisma: unsupported targets filter");
+        const predicate = t[mode] as Record<string, unknown>;
+        const hit = Array.from({ length: row.targetCount }, (_, index) => ({ swelloUseAccountDefaults: row.targetConsents?.[index] ?? null })).some(target =>
+          Object.entries(predicate).every(([field, value]) => {
+            if (!(field in target)) throw new Error(`fake prisma: unsupported target field "${field}"`);
+            return matchScalar(value, target[field as keyof typeof target]);
+          }),
+        );
+        return mode === "some" ? hit : !hit;
       }
       if (key === "plannedEditRequests") {
         // The auto-edit exclusion, evaluated for real. The inner predicate is
@@ -288,6 +296,24 @@ beforeEach(() => {
 });
 
 describe("recovery excludes all non-null stored transports", () => {
+  it("CAS excludes explicit consent even with null transport, but recovers false/null native targets", async () => {
+    seed([row({ id: "consented", targetConsents: [true] }), row({ id: "native-false", targetConsents: [false] }), row({ id: "native-null", targetConsents: [null] })]);
+    const result = await recoverOverdueScheduledPosts(NOW);
+    expect(result.recoveredIds).toEqual(["native-false", "native-null"]);
+    expect(queue.add).toHaveBeenCalledTimes(2);
+    expect(db.scheduledPost.updateMany.mock.calls.every(([args]) => args.where.targets.none.swelloUseAccountDefaults === true)).toBe(true);
+  });
+  it("does not queue when consent appears after the read but before the claim", async () => {
+    seed([row({ id: "racing" })]);
+    const claim = db.scheduledPost.updateMany.getMockImplementation()!;
+    db.scheduledPost.updateMany.mockImplementationOnce(async args => {
+      (store.rows as FakeRow[])[0].targetConsents = [true];
+      return claim(args);
+    });
+    const result = await recoverOverdueScheduledPosts(NOW);
+    expect(result.recoveredIds).toEqual([]); expect(queue.add).not.toHaveBeenCalled();
+    expect((store.rows as FakeRow[])[0].publishJobId).toBe("job-racing");
+  });
   it("queues only legacy rows even with no Sheet marker on Swello rows", async () => {
     seed([row({ id: "legacy" }), row({ id: "swello", publishTransport: "SWELLO" }), row({ id: "unknown", publishTransport: "FUTURE" })]);
     const result = await recoverOverdueScheduledPosts(NOW);
