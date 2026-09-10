@@ -1,17 +1,17 @@
 # V2 DEPLOY RUNBOOK
 
-**Current snapshot — 2026-09-09 23:22 UTC:** V2 has launched. The
-prior Swello and planner properties migrations are applied. Only the approved
-Swello TikTok account-defaults consent migration is pending. A read-only query through the
+**Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
+prior Swello and planner properties migrations, including the approved
+Swello TikTok account-defaults consent migration, are applied. A read-only query through the
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
-records: **165** directories, **164 applied**, **1 pending**, **0 unresolved**.
-The exact pending name and scope are in §1. This is a pre-deploy snapshot;
-read back migration completion and exact application/worker deployments after
-shipping. No migration or account write was performed to produce this snapshot.
-The owner approved the two nullable consent fields after checks pass, with no
-backfill or deletion and Swello sending still off. The replacement planner and
-its editor-handoff migration remain excluded from this release.
+records: **165** directories, **165 applied**, **0 pending**, **0 unresolved**.
+The applied consent migration and scope are in §1. The manual YouTube batch
+adds no migration. Read back exact application/worker deployments after shipping.
+No migration or account write was performed to produce this read-only snapshot.
+The owner-approved two-field migration applied through PR1665 with no backfill
+or deletion; Swello sending remains off. The replacement planner, its editor-handoff
+migration, and the separately proposed Facebook migration remain excluded.
 
 The original first-deploy instructions, SHA table and migration history below
 are retained as **historical context**. They do not describe current launch
@@ -133,8 +133,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-09 23:22 UTC this tree carries 165 migration
-   directories and 1 pending** (the figures §1 states, and the two
+   both move. **As of 2026-09-10 00:29 UTC this tree carries 165 migration
+   directories and 0 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -432,30 +432,27 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-09 23:22 UTC
+### Current production snapshot — 2026-09-10 00:29 UTC
 
 `prisma/migrations/` has **165** migration directories in this branch. The verified
-main baseline has all 164 of its directories applied successfully.
-**1 is pending**, in Prisma's filesystem/lexical apply order:
+main baseline has all 165 of its directories applied successfully.
+**0 are pending**. The manual YouTube batch adds no migration.
 
-```
-20260909200000_swello_tiktok_account_defaults
-```
-
-This migration adds one nullable, defaultless BOOLEAN named
+The applied `20260909200000_swello_tiktok_account_defaults` migration added one nullable, defaultless BOOLEAN named
 `swelloUseAccountDefaults` to each of `PostTarget` and `DriveWatchFolder`.
 It has no backfill, deletion, grant or policy change. Existing NULL values are
 not consent. It changes no existing post, schedule, credits, media or provider
 dispatch flags. The Drive field is preparatory; Drive UI/worker wiring is not
-part of this batch. Vercel's existing production Prisma migration step applies
-the exact pending file before application build; do not manually replay it.
+part of this batch. The existing production Prisma migration step applied it
+at 2026-09-10 00:16:27 UTC; do not manually replay it.
 Migration SHA256: `89608fb7bbea33513029fa02751099a0cc25c6d4f5fea36921d2555dce783d93`.
 
-The read-only comparison at 2026-09-09 23:22 UTC found all 164 baseline names
+The read-only comparison at 2026-09-10 00:29 UTC found all 165 baseline names
 in the successful, non-rolled-back history and zero unresolved failures. The
-production ledger has 372 successful rows; that is not the number of directories
-in this checkout. Both new consent columns are absent, and the paused
-`20260908193000_editor_handoff_marker` migration is not applied. Historical
+production ledger has 373 successful rows; that is not the number of directories
+in this checkout. Both consent columns were read back as nullable BOOLEAN with
+no default and the migration checksum matches. The paused
+`20260908193000_editor_handoff_marker` and separate Facebook migration are not applied. Historical
 verification identified five older migration file checksums that differ
 from their recorded history: `20260809140000_discord_user_link`,
 `20260820180000_editor_workflow_and_identity`, `20260822120000_batch_operation`,

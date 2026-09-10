@@ -1,6 +1,6 @@
 # Swello: remaining cutover work
 
-## Contract correction — September 9, 2026
+## Contract correction — September 10, 2026 UTC
 
 The checkpoint below is historical, not the current contract or completion list.
 The owner supplied the Posts API and September 7 scheduling handoff exports;
@@ -21,13 +21,15 @@ is linked Instagram crossposting, not a standalone Facebook account identity.
 Provider-ignored settings must not be presented as supported per-post controls.
 
 Metrics, YouTube payload and known-ID receipt corrections shipped in PR1664.
-Manual TikTok consent is the current candidate; Drive wiring, Facebook linkage,
-warning confirmation and remote changes still require completion and verification.
-Manual YouTube scheduling is also incomplete: its native POST input requires a
-category, which Swello authorization explicitly refuses as unsupported. The
-payload/title release does not establish a working manual YouTube flow; a
-provider-specific input and UI path must resolve this without silently dropping
-chosen native settings.
+Manual TikTok consent shipped in PR1665 with its approved two-field migration.
+This batch adds the manual YouTube input and UI path: explicit public/not-made-for-kids
+confirmation and a required title for a currently verified Swello account. Category
+is not configurable through Swello; native settings remain intact and native
+category-bearing input is not silently converted. Consent and title are bound to
+the immutable schedule snapshot, including stale-account/title refusal. Held posts
+with unavailable capability keep their saved intent and cannot silently use native delivery.
+Drive wiring, Facebook linkage, warning confirmation and remote changes still
+require completion and verification. This manual path does not prove those flows.
 All live sending/sync flags remain off. Code deployment is not a tested provider
 pilot or a completed cutover.
 
