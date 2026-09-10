@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal, tikTokTargetFields, type TikTokPostInput, usesSwelloTikTokDefaults } from "./tiktok-settings";
+import { hasExplicitSwelloIntent, instagramTargetFields, lockSwelloInstagramInTx, type InstagramPostInput } from "./instagram-settings";
 
 const nativeFields = ["tiktokPrivacyLevel", "tiktokAllowComment", "tiktokAllowDuet", "tiktokAllowStitch", "tiktokIsBrandOrganic", "tiktokIsBrandedContent"] as const;
 export class DriveSwelloSettingsRefusal extends Error {
@@ -19,9 +20,16 @@ export function driveTikTokFields(input: Record<string, unknown> & { tiktokSetti
   return hasNative ? { swelloUseAccountDefaults: false } : {};
 }
 
+export function driveInstagramFields(input: Record<string, unknown> & { instagramSettings?: InstagramPostInput }) {
+  if (input.instagramSettings !== undefined && input.igTrialReelType !== undefined) throw new DriveSwelloSettingsRefusal("Choose either Swello Instagram settings or native Trial Reel settings, not both.");
+  if (input.instagramSettings !== undefined) return instagramTargetFields(input.instagramSettings);
+  return input.igTrialReelType !== undefined ? { igFacebookCrosspost: null } : {};
+}
+
 type FolderSnapshot = {
   id: string; userId: string; campaignId: string; updatedAt: Date;
   swelloUseAccountDefaults?: boolean | null; premiumRail: boolean | null; postToAccountIds: string[];
+  igFacebookCrosspost?: boolean | null;
 };
 
 /** Same user/campaign lock order as manual settings. Do not hold locks over Drive I/O. */
@@ -43,24 +51,27 @@ export async function validateDriveSwelloSettingsInTx(tx: Prisma.TransactionClie
 }) {
   const current = await lockDriveFolderInTx(tx, input);
   const effective = { ...current, ...input.data };
-  if (effective.swelloUseAccountDefaults !== true) return;
+  if (!hasExplicitSwelloIntent(effective)) return;
   // Stopping imports must remain possible after capability loss.
-  if (current?.swelloUseAccountDefaults === true && input.data.isActive === false && Object.keys(input.data).every(key => key === "isActive")) return;
-  if (effective.tiktokIsBrandOrganic === true || effective.tiktokIsBrandedContent === true) throw new DriveSwelloSettingsRefusal("Clear commercial disclosures before choosing Swello account defaults.");
+  if (current && hasExplicitSwelloIntent(current) && input.data.isActive === false && Object.keys(input.data).every(key => key === "isActive")) return;
+  if (effective.swelloUseAccountDefaults === true && (effective.tiktokIsBrandOrganic === true || effective.tiktokIsBrandedContent === true)) throw new DriveSwelloSettingsRefusal("Clear commercial disclosures before choosing Swello account defaults.");
   const campaign = await tx.campaign.findUnique({ where: { id: input.campaignId } });
   const premiumRail = stampPremiumRail(campaign?.fulfilment === "BOOSTED", effective.premiumRail as boolean | null);
   const ids = effective.postToAccountIds as string[];
   const accounts = await tx.connectedAccount.findMany({ where: { id: { in: ids }, userId: input.userId, campaignId: input.campaignId, disconnectedAt: null }, select: { id: true, platform: true, provider: true } });
-  const tiktok = accounts.filter(account => account.platform === "TIKTOK");
-  if (accounts.length !== new Set(ids).size || !tiktok.length || tiktok.some(account => account.provider !== "PARTNER")) throw new DriveSwelloSettingsRefusal();
+  if (accounts.length !== new Set(ids).size) throw new DriveSwelloSettingsRefusal();
+  const tiktok = effective.swelloUseAccountDefaults === true ? accounts.filter(account => account.platform === "TIKTOK") : [];
+  const instagram = typeof effective.igFacebookCrosspost === "boolean" ? accounts.filter(account => account.platform === "INSTAGRAM") : [];
+  if ((effective.swelloUseAccountDefaults === true && !tiktok.length) || (typeof effective.igFacebookCrosspost === "boolean" && !instagram.length) || [...tiktok, ...instagram].some(account => account.provider !== "PARTNER")) throw new DriveSwelloSettingsRefusal("All selected accounts for each Swello folder mode must be verified Swello accounts on the boosted rail; mixed native accounts are not supported.");
   try {
     await lockSwelloTikTokDefaultsInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: tiktok.map(account => account.id) });
+    await lockSwelloInstagramInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: instagram.map(account => account.id), settings: Object.fromEntries(instagram.map(account => [account.id, { mode: "SWELLO", facebookCrosspost: effective.igFacebookCrosspost as boolean }])) });
   } catch (error) {
     if (error instanceof SwelloTikTokSettingsRefusal) throw new DriveSwelloSettingsRefusal();
     throw error;
   }
-  const available = await tx.swelloAccountMapping.count({ where: { connectedAccountId: { in: tiktok.map(account => account.id) }, schedulable: true } });
-  if (available !== tiktok.length) throw new DriveSwelloSettingsRefusal();
+  const available = await tx.swelloAccountMapping.count({ where: { connectedAccountId: { in: [...tiktok, ...instagram].map(account => account.id) }, schedulable: true } });
+  if (available !== tiktok.length + instagram.length) throw new DriveSwelloSettingsRefusal();
 }
 
 /** Imports retain consent even after capability loss. Authorization owns the
@@ -70,9 +81,10 @@ export async function lockDriveImportSettingsInTx(tx: Prisma.TransactionClient, 
   const campaign = await tx.campaign.findUnique({ where: { id: folder.campaignId } });
   if (!current?.isActive || !campaign || campaign.userId !== folder.userId || campaign.archivedAt ||
       current.swelloUseAccountDefaults !== folder.swelloUseAccountDefaults ||
+      current.igFacebookCrosspost !== folder.igFacebookCrosspost ||
       current.premiumRail !== folder.premiumRail ||
       JSON.stringify(current.postToAccountIds) !== JSON.stringify(folder.postToAccountIds) ||
-      (folder.swelloUseAccountDefaults === true && !stampPremiumRail(campaign.fulfilment === "BOOSTED", current.premiumRail))) {
+      (hasExplicitSwelloIntent(folder) && !stampPremiumRail(campaign.fulfilment === "BOOSTED", current.premiumRail))) {
     throw new DriveSwelloSettingsRefusal("Drive ownership, rail or settings changed during import. Import remains blocked.");
   }
   for (const accountId of [...folder.postToAccountIds].sort()) {
@@ -80,11 +92,11 @@ export async function lockDriveImportSettingsInTx(tx: Prisma.TransactionClient, 
   }
   const accounts = await tx.connectedAccount.findMany({ where: {
     id: { in: folder.postToAccountIds }, userId: folder.userId, disconnectedAt: null,
-    ...(folder.swelloUseAccountDefaults === true ? { campaignId: folder.campaignId } : {}),
+    ...(hasExplicitSwelloIntent(folder) ? { campaignId: folder.campaignId } : {}),
     ...sameRailWhere(!stampPremiumRail(campaign.fulfilment === "BOOSTED", current.premiumRail)),
   }, select: { id: true, platform: true, username: true } });
   if (accounts.length !== new Set(folder.postToAccountIds).size) {
-    if (folder.swelloUseAccountDefaults === true) return [];
+    if (hasExplicitSwelloIntent(folder)) return [];
     throw new DriveSwelloSettingsRefusal("Drive posting accounts changed during import. Please review the folder settings.");
   }
   return accounts;

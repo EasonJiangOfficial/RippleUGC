@@ -25,6 +25,13 @@ afterEach(() => {
 });
 
 describe("buildDriveTargetSeeds", () => {
+  it.each([false, true])("retains explicit Instagram crosspost %s without native Trial Reel defaults", igFacebookCrosspost => {
+    expect(buildDriveTargetSeeds({ ...folder, igFacebookCrosspost, igTrialReelType: "manual" }, [
+      { id: "ig", platform: "INSTAGRAM", username: "ig" },
+    ], "PENDING_APPROVAL", "Title", "[test]")).toEqual([
+      { connectedAccountId: "ig", status: "PENDING_APPROVAL", igFacebookCrosspost },
+    ]);
+  });
   it("persists explicit Swello consent without substituting native settings", () => {
     expect(buildDriveTargetSeeds({ ...folder, swelloUseAccountDefaults: true }, [
       { id: "tt", platform: "TIKTOK", username: "tt" },

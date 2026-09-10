@@ -47,12 +47,13 @@ import {
 import { z } from "zod";
 import type { DriveWatchFolder, Prisma } from "@prisma/client";
 import { tikTokSettingsSchema } from "@/lib/swello/tiktok-settings";
-import { driveTikTokFields, DriveSwelloSettingsRefusal, validateDriveSwelloSettingsInTx } from "@/lib/swello/drive-settings";
+import { driveTikTokFields, driveInstagramFields, DriveSwelloSettingsRefusal, validateDriveSwelloSettingsInTx } from "@/lib/swello/drive-settings";
+import { hasExplicitSwelloIntent, instagramSettingsSchema } from "@/lib/swello/instagram-settings";
 
 async function withDriveConsentValidation<T>(existing: DriveWatchFolder | null, userId: string, campaignId: string, data: Record<string, unknown>, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   // The legacy fast path's UPDATE also compares the observed consent marker.
   // A concurrent grant must not let this stale snapshot repoint its consent.
-  if (existing?.swelloUseAccountDefaults !== true && data.swelloUseAccountDefaults !== true) return write(prisma);
+  if (!hasExplicitSwelloIntent(existing ?? {}) && !hasExplicitSwelloIntent(data)) return write(prisma);
   return prisma.$transaction(async tx => {
     await validateDriveSwelloSettingsInTx(tx, { existing, userId, campaignId, data });
     return write(tx);
@@ -198,6 +199,7 @@ function sanitizeWatchFolder(wf: {
   youtubeMadeForKids: boolean | null;
   tiktokPrivacyLevel: string | null;
   swelloUseAccountDefaults?: boolean | null;
+  igFacebookCrosspost?: boolean | null;
   tiktokAllowComment: boolean;
   tiktokAllowDuet: boolean;
   tiktokAllowStitch: boolean;
@@ -236,6 +238,7 @@ function sanitizeWatchFolder(wf: {
     youtubeMadeForKids: wf.youtubeMadeForKids,
     tiktokPrivacyLevel: wf.tiktokPrivacyLevel,
     swelloUseAccountDefaults: wf.swelloUseAccountDefaults ?? null,
+    igFacebookCrosspost: wf.igFacebookCrosspost ?? null,
     tiktokAllowComment: wf.tiktokAllowComment,
     tiktokAllowDuet: wf.tiktokAllowDuet,
     tiktokAllowStitch: wf.tiktokAllowStitch,
@@ -345,6 +348,7 @@ const youtubeDefaultsSchema = z.object({
 
 const tiktokDefaultsSchema = z.object({
   tiktokSettings: tikTokSettingsSchema.optional(),
+  instagramSettings: instagramSettingsSchema.optional(),
   tiktokPrivacyLevel: z
     .enum([
       "PUBLIC_TO_EVERYONE",
@@ -544,7 +548,7 @@ export async function POST(
 
   // Build the per-platform defaults object (only include if provided)
   let consentFields;
-  try { consentFields = driveTikTokFields(parsed.data); }
+  try { consentFields = { ...driveTikTokFields(parsed.data), ...driveInstagramFields(parsed.data) }; }
   catch (error) { if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error; }
   const platformDefaults = {
     ...consentFields,
@@ -652,7 +656,7 @@ export async function POST(
   if (existing) {
     try {
       watchFolder = await withDriveConsentValidation(existing, userId!, id, { ...platformDefaults, postToAccountIds }, tx => tx.driveWatchFolder.update({
-        where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, ...postCredentialGuard },
+        where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, ...postCredentialGuard },
         data: {
           folderId,
           folderName,
@@ -711,6 +715,7 @@ export async function POST(
 
 const patchSchema = z.object({
   tiktokSettings: tikTokSettingsSchema.optional(),
+  instagramSettings: instagramSettingsSchema.optional(),
   folderId: DRIVE_FOLDER_ID.optional(),
   folderName: FOLDER_NAME.optional(),
   // ULTRA two-folder flow (null clears → back to single-folder behavior).
@@ -1107,7 +1112,7 @@ export async function PATCH(
   }
 
   const data: Record<string, unknown> = {};
-  const { customTimes, tiktokSettings: _tiktokSettings, ...rest } = parsed.data;
+  const { customTimes, tiktokSettings: _tiktokSettings, instagramSettings: _instagramSettings, ...rest } = parsed.data;
 
   // Only include explicitly provided fields
   for (const [key, value] of Object.entries(rest)) {
@@ -1115,7 +1120,7 @@ export async function PATCH(
       data[key] = value;
     }
   }
-  try { Object.assign(data, driveTikTokFields(parsed.data)); }
+  try { Object.assign(data, driveTikTokFields(parsed.data), driveInstagramFields(parsed.data)); }
   catch (error) { if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error; }
 
   if (customTimes !== undefined) {
@@ -1215,7 +1220,7 @@ export async function PATCH(
   let updated;
   try {
     updated = await withDriveConsentValidation(existing, userId!, id, data, tx => tx.driveWatchFolder.update({
-      where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, ...patchCredentialGuard },
+      where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, ...patchCredentialGuard },
       data,
     }));
   } catch (err) {

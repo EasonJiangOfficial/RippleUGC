@@ -119,7 +119,7 @@ export interface OpenSlotQueryArgs {
      * the fill cannot ask the question at all.
      */
     readonly creatorRequireApproval: true;
-    readonly targets: { readonly select: { readonly id: true } };
+    readonly targets: { readonly select: { readonly id: true; readonly swelloUseAccountDefaults: true; readonly igFacebookCrosspost: true } };
   };
   readonly take: number;
   readonly skip: number;
@@ -156,7 +156,7 @@ export function openSlotQueryArgs(input: OpenSlotQueryInput): OpenSlotQueryArgs 
       hashtags: true,
       scheduledAt: true,
       creatorRequireApproval: true,
-      targets: { select: { id: true } },
+      targets: { select: { id: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true } },
     },
     take: input.take ?? FILL_CANDIDATE_TAKE,
     skip: input.skip ?? 0,
@@ -312,7 +312,7 @@ export interface SlotCandidate {
    * matcher selects, so it is the COMMON case here, not an edge one.
    */
   readonly creatorRequireApproval: boolean | null;
-  readonly targets: ReadonlyArray<{ readonly id: string }>;
+  readonly targets: ReadonlyArray<{ readonly id: string; readonly swelloUseAccountDefaults: boolean | null; readonly igFacebookCrosspost: boolean | null }>;
 }
 
 /**
