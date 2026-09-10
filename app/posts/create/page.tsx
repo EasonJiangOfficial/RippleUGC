@@ -116,6 +116,8 @@ import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counte
 interface CampaignAccount {
   swelloTikTokDefaultsAvailable?: boolean;
   swelloYouTubeDefaultsAvailable?: boolean;
+  swelloInstagramAvailable?: boolean;
+  swelloFacebookCrosspostAvailable?: boolean;
   id: string;
   platform: string;
   username: string;
@@ -992,6 +994,8 @@ function AutoPosterPageInner() {
             campaignAccounts={(campaign?.connectedAccounts ?? []).map((a) => ({
               swelloTikTokDefaultsAvailable: a.swelloTikTokDefaultsAvailable === true,
               swelloYouTubeDefaultsAvailable: a.swelloYouTubeDefaultsAvailable === true,
+              swelloInstagramAvailable: a.swelloInstagramAvailable === true,
+              swelloFacebookCrosspostAvailable: a.swelloFacebookCrosspostAvailable === true,
               id: a.id,
               platform: a.platform,
               username: a.username,
@@ -1006,6 +1010,8 @@ function AutoPosterPageInner() {
               connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
                 swelloTikTokDefaultsAvailable: a.swelloTikTokDefaultsAvailable === true,
                 swelloYouTubeDefaultsAvailable: a.swelloYouTubeDefaultsAvailable === true,
+                swelloInstagramAvailable: a.swelloInstagramAvailable === true,
+                swelloFacebookCrosspostAvailable: a.swelloFacebookCrosspostAvailable === true,
                 id: a.id,
                 platform: a.platform,
                 username: a.username,

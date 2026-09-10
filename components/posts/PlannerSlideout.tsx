@@ -129,6 +129,7 @@ import {
   type IgTrialReelType,
 } from "@/components/posts/InstagramPostSettings";
 import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
 // Communities (brand orgType === "COMMUNITY") are metrics-only — a creator
 // can view them but cannot post into them, so they're excluded from the
 // postable "Campaign" picker. The helper imports the COMMUNITY discriminator
@@ -157,6 +158,8 @@ import {
 interface CampaignAccountInfo {
   swelloTikTokDefaultsAvailable?: boolean;
   swelloYouTubeDefaultsAvailable?: boolean;
+  swelloInstagramAvailable?: boolean;
+  swelloFacebookCrosspostAvailable?: boolean;
   id: string;
   platform: string;
   username: string;
@@ -348,6 +351,7 @@ interface ExistingPost {
   premiumRail?: boolean;
   targets: Array<{
     swelloUseAccountDefaults?: boolean | null;
+    igFacebookCrosspost?: boolean | null;
     youtubeTitle?: string | null;
     id: string;
     remoteScheduledFor?: string | null;
@@ -492,6 +496,25 @@ export function parsePlannerYouTubeDraft(json: string): { native: Record<string,
     if (Object.keys(entry).length === 3 && entry.mode === "SWELLO_ACCOUNT_DEFAULTS" && typeof entry.title === "string" && entry.madeForKids === false) {
       result.native[id] = { ...DEFAULT_YOUTUBE_SETTINGS, title: entry.title }; result.swello[id] = true;
     } else if (Object.keys(entry).every(key => ["title", "privacy", "categoryId", "madeForKids"].includes(key)) && typeof entry.title === "string" && ["public", "unlisted", "private"].includes(String(entry.privacy)) && typeof entry.categoryId === "string" && (entry.madeForKids === null || typeof entry.madeForKids === "boolean")) result.native[id] = entry as unknown as YouTubeSettings;
+  }
+  return result;
+}
+
+export function parsePlannerInstagramDraft(json: string): { native: Record<string, InstagramSettings>; swello: Record<string, boolean> } {
+  const result: { native: Record<string, InstagramSettings>; swello: Record<string, boolean> } = { native: {}, swello: {} };
+  let value: unknown;
+  try { value = JSON.parse(json); } catch { return result; }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return result;
+  for (const [id, item] of Object.entries(value)) {
+    if (["__proto__", "constructor", "prototype"].includes(id) || !item || typeof item !== "object" || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    const wrapped = entry.version === 1 && Object.keys(entry).length === 3 && typeof entry.facebookCrosspost === "boolean";
+    const native = wrapped ? entry.native : entry;
+    if (!native || typeof native !== "object" || Array.isArray(native)) continue;
+    const settings = native as Record<string, unknown>;
+    if (Object.keys(settings).length !== 2 || typeof settings.trialReel !== "boolean" || !["manual", "performance"].includes(String(settings.trialReelType))) continue;
+    result.native[id] = settings as unknown as InstagramSettings;
+    if (wrapped) result.swello[id] = entry.facebookCrosspost as boolean;
   }
   return result;
 }
@@ -706,6 +729,10 @@ export function PlannerSlideout({
     Record<string, InstagramSettings>
   >({});
   const [isSavingInstagram, setIsSavingInstagram] = useState(false);
+  const [editSwelloInstagram, setEditSwelloInstagram] = useState<Record<string, boolean | null>>({});
+  const existingInstagramAccount = (accountId: string) => (allCampaigns?.find(c => c.id === existingPost?.campaign?.id)?.connectedAccounts ?? (existingPost?.campaign?.id === initialCampaignId ? initialAccounts : [])).find(account => account.id === accountId && account.platform === "INSTAGRAM");
+  const existingInstagramAvailable = (accountId: string) => existingPost?.premiumRail === true && existingInstagramAccount(accountId)?.swelloInstagramAvailable === true;
+  const existingFacebookAvailable = (accountId: string) => existingInstagramAvailable(accountId) && existingInstagramAccount(accountId)?.swelloFacebookCrosspostAvailable === true;
   const [isEditingYouTube, setIsEditingYouTube] = useState(false);
   const [isSavingYouTube, setIsSavingYouTube] = useState(false);
   const [editYouTube, setEditYouTube] = useState<Record<string, { title: string; checked: boolean }>>({});
@@ -965,6 +992,8 @@ export function PlannerSlideout({
   const [instagramSettingsByAccount, setInstagramSettingsByAccount] = useState<
     Record<string, InstagramSettings>
   >({});
+  const [swelloInstagramByAccount, setSwelloInstagramByAccount] = useState<Record<string, boolean | null>>({});
+  const instagramSwelloAvailable = (account: CampaignAccountInfo) => premiumRail && boostLive && account.swelloInstagramAvailable === true;
 
   // ─── Record Warmup state ───────────────────────────────────────────────────
   // (hidden: auto-warmup feature disabled in UI — the "Record Warmup" toggle
@@ -1239,6 +1268,7 @@ export function PlannerSlideout({
     if (railSeedRef.current === rail) return;
     railSeedRef.current = rail;
     setSwelloDefaultsByAccount({});
+    setSwelloInstagramByAccount({});
     setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
     toast.info(railSwitchNotice(rail));
     // `validAccounts` is a fresh array each render; the ref guard above is what
@@ -1280,6 +1310,8 @@ export function PlannerSlideout({
     // session in the same slideout instance leaks into a new post (and a
     // draft without IG settings would keep the stale map too). Codex review.
     setInstagramSettingsByAccount({});
+    setSwelloInstagramByAccount({});
+    setEditSwelloInstagram({});
     setPersistedVideoId(null);
     setPersistedVideoFilename(null);
     // Back to the default-ON new-post state. Without this, a slide-out instance
@@ -1359,12 +1391,9 @@ export function PlannerSlideout({
       // Restore Instagram per-account settings (Trial Reel toggle) if saved.
       if (draft.instagramSettingsByAccountJson) {
         try {
-          const parsed = JSON.parse(
-            draft.instagramSettingsByAccountJson,
-          ) as Record<string, InstagramSettings>;
-          if (parsed && typeof parsed === "object") {
-            setInstagramSettingsByAccount(parsed);
-          }
+          const parsed = parsePlannerInstagramDraft(draft.instagramSettingsByAccountJson);
+          setInstagramSettingsByAccount(parsed.native);
+          setSwelloInstagramByAccount(parsed.swello);
         } catch {
           /* corrupt entry — ignore, defaults (trial off) stay */
         }
@@ -1475,7 +1504,7 @@ export function PlannerSlideout({
       !!persistedVideoId ||
       Object.keys(tiktokSettingsByAccount).length > 0 || Object.keys(swelloDefaultsByAccount).length > 0 ||
       Object.keys(youtubeSettingsByAccount).length > 0 ||
-      Object.keys(instagramSettingsByAccount).length > 0;
+      Object.keys(instagramSettingsByAccount).length > 0 || Object.keys(swelloInstagramByAccount).length > 0;
     if (!hasMeaningfulContent) return;
 
     persistDraftFields({
@@ -1496,8 +1525,12 @@ export function PlannerSlideout({
           ? JSON.stringify(Object.fromEntries(Object.entries(youtubeSettingsByAccount).map(([id, settings]) => [id, swelloYouTubeByAccount[id] === true ? { mode: "SWELLO_ACCOUNT_DEFAULTS", title: settings.title, madeForKids: false } : settings])))
           : undefined,
       instagramSettingsByAccountJson:
-        Object.keys(instagramSettingsByAccount).length > 0
-          ? JSON.stringify(instagramSettingsByAccount)
+        Object.keys(instagramSettingsByAccount).length > 0 || Object.keys(swelloInstagramByAccount).length > 0
+          ? JSON.stringify(Object.fromEntries([...new Set([...Object.keys(instagramSettingsByAccount), ...Object.keys(swelloInstagramByAccount)])].map(id => {
+              const native = instagramSettingsByAccount[id] ?? DEFAULT_INSTAGRAM_SETTINGS;
+              const choice = swelloInstagramByAccount[id];
+              return [id, typeof choice === "boolean" ? { version: 1, native, facebookCrosspost: choice } : native];
+            })))
           : undefined,
     });
   }, [
@@ -1516,6 +1549,7 @@ export function PlannerSlideout({
     youtubeSettingsByAccount,
     swelloYouTubeByAccount,
     instagramSettingsByAccount,
+    swelloInstagramByAccount,
     persistDraftFields,
   ]);
 
@@ -1775,12 +1809,17 @@ export function PlannerSlideout({
 
   const handleSaveInstagram = async () => {
     if (!existingPost) return;
+    for (const [id, choice] of Object.entries(editSwelloInstagram)) {
+      if (typeof choice !== "boolean") continue;
+      if (!existingInstagramAvailable(id)) return toast.error("Swello Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
+      if (choice && !existingFacebookAvailable(id)) return toast.error("Facebook crossposting is unavailable for this account. Your saved choice has not changed.");
+    }
     setIsSavingInstagram(true);
     try {
       const res = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ instagramSettings: editInstagramByAccount }),
+        body: JSON.stringify({ instagramSettings: Object.fromEntries(Object.entries(editInstagramByAccount).map(([id, native]) => [id, typeof editSwelloInstagram[id] === "boolean" ? { mode: "SWELLO", facebookCrosspost: editSwelloInstagram[id] } : native])) }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -2190,6 +2229,7 @@ export function PlannerSlideout({
       };
       setPersistedVideoId(null);
       setPersistedVideoFilename(null);
+      setSwelloInstagramByAccount({});
       setExistingPost((prev) =>
         prev
           ? { ...prev, video: null, reviewLink: patchBody.reviewLink ?? null }
@@ -2341,6 +2381,7 @@ export function PlannerSlideout({
       next.delete(id);
       setSwelloDefaultsByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
       setSwelloYouTubeByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
+      setSwelloInstagramByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
       // Drop TikTok settings for an account that's no longer selected
       setTiktokSettingsByAccount((prev) => {
         if (!(id in prev)) return prev;
@@ -2384,6 +2425,7 @@ export function PlannerSlideout({
     setIsDragging(false);
     const droppedFile = e.dataTransfer.files[0];
     if (droppedFile?.type.startsWith("video/")) {
+      setSwelloInstagramByAccount({});
       // Blank-draft: attach immediately so the public review URL mints under
       // the upload. Brand-new composer (no draft id) keeps the File local
       // until Schedule submit, unchanged.
@@ -2405,6 +2447,7 @@ export function PlannerSlideout({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
     if (selectedFile?.type.startsWith("video/")) {
+      setSwelloInstagramByAccount({});
       if (isBlankDraftMode) {
         void handleBlankDraftFileUpload(selectedFile);
         return;
@@ -2545,6 +2588,13 @@ export function PlannerSlideout({
       const acc = validAccounts.find((a) => a.id === id);
       return !!acc && shouldShowInstagramSettings(acc.platform);
     });
+    for (const id of instagramAccountIds) {
+      const choice = swelloInstagramByAccount[id];
+      const account = validAccounts.find(a => a.id === id)!;
+      if (typeof choice !== "boolean") continue;
+      if (!instagramSwelloAvailable(account)) return toast.error("Swello Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
+      if (choice && account.swelloFacebookCrosspostAvailable !== true) return toast.error("Facebook crossposting is unavailable for this account. Your saved choice has not changed.");
+    }
     for (const id of youtubeAccountIds) {
       const acc = validAccounts.find((a) => a.id === id);
       const s = youtubeSettingsByAccount[id] ?? {
@@ -2716,7 +2766,7 @@ export function PlannerSlideout({
                       (id) =>
                         [
                           id,
-                          instagramSettingsByAccount[id] ?? {
+                          typeof swelloInstagramByAccount[id] === "boolean" ? { mode: "SWELLO", facebookCrosspost: swelloInstagramByAccount[id] } : instagramSettingsByAccount[id] ?? {
                             ...DEFAULT_INSTAGRAM_SETTINGS,
                           },
                         ] as const,
@@ -4001,6 +4051,7 @@ export function PlannerSlideout({
                           instagramSettingsFromTarget(t);
                       }
                       setEditInstagramByAccount(seed);
+                      setEditSwelloInstagram(Object.fromEntries(igTargets.map(t => [t.connectedAccount.id, t.igFacebookCrosspost ?? null])));
                       setIsEditingInstagram(true);
                     }}
                     className="text-xs text-[var(--link)] hover:underline transition-colors"
@@ -4013,8 +4064,9 @@ export function PlannerSlideout({
               {isEditingInstagram ? (
                 <div className="space-y-3">
                   {igTargets.map((t) => (
-                    <InstagramPostSettings
-                      key={t.connectedAccount.id}
+                    <div key={t.connectedAccount.id} className="space-y-3">
+                    {(existingInstagramAvailable(t.connectedAccount.id) || typeof editSwelloInstagram[t.connectedAccount.id] === "boolean") && <SwelloInstagramSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} value={editSwelloInstagram[t.connectedAccount.id] ?? null} available={existingInstagramAvailable(t.connectedAccount.id)} facebookAvailable={existingFacebookAvailable(t.connectedAccount.id)} disabled={isSavingInstagram} onChange={value => setEditSwelloInstagram(prev => ({ ...prev, [t.connectedAccount.id]: value }))} />}
+                    {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && <InstagramPostSettings
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
                       settings={
@@ -4028,7 +4080,8 @@ export function PlannerSlideout({
                           [t.connectedAccount.id]: next,
                         }))
                       }
-                    />
+                    />}
+                    </div>
                   ))}
                   <div className="flex items-center gap-2 pt-1">
                     <button
@@ -4057,7 +4110,7 @@ export function PlannerSlideout({
                       <Instagram className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
                         {formatHandle(t.connectedAccount.username)}:{" "}
-                        {instagramSummaryLine(t)}
+                        {typeof t.igFacebookCrosspost === "boolean" ? `Swello · standard Reel · ${t.igFacebookCrosspost ? "Facebook on" : "Instagram only"}${!existingInstagramAvailable(t.connectedAccount.id) || (t.igFacebookCrosspost && !existingFacebookAvailable(t.connectedAccount.id)) ? " · settings unavailable; choice retained" : ""}` : instagramSummaryLine(t)}
                       </span>
                     </div>
                   ))}
@@ -4354,6 +4407,7 @@ export function PlannerSlideout({
                 setTiktokSettingsByAccount({});
                 setYoutubeSettingsByAccount({});
                 setInstagramSettingsByAccount({});
+                setSwelloInstagramByAccount({});
                 setNeedsReattachVideo(false);
               }}
               className="text-xs font-medium text-[var(--link)] hover:underline transition-colors px-2 py-1"
@@ -4433,6 +4487,7 @@ export function PlannerSlideout({
                   const c = postableCampaigns.find((option) => option.id === id);
                   if (!c) return;
                   setSelectedCampaignId(c.id);
+                  setSwelloInstagramByAccount({});
                   setHashtags(c.defaultHashtags ?? "");
                   setSelectedAccounts(
                     new Set(
@@ -4816,7 +4871,7 @@ export function PlannerSlideout({
           <div className="flex gap-2 mb-3">
             <button
               type="button"
-              onClick={() => setUploadMode("file")}
+              onClick={() => { if (uploadMode !== "file") setSwelloInstagramByAccount({}); setUploadMode("file"); }}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "file"
                   ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]"
@@ -4828,7 +4883,7 @@ export function PlannerSlideout({
             </button>
             <button
               type="button"
-              onClick={() => setUploadMode("drive")}
+              onClick={() => { if (uploadMode !== "drive") setSwelloInstagramByAccount({}); setUploadMode("drive"); }}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "drive"
                   ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]"
@@ -4963,7 +5018,7 @@ export function PlannerSlideout({
                         sent stop being billed. */}
                     <button
                       type="button"
-                      onClick={() => (isUploading ? cancelUpload() : setFile(null))}
+                      onClick={() => { setSwelloInstagramByAccount({}); if (isUploading) cancelUpload(); else setFile(null); }}
                       aria-label={isUploading ? "Cancel upload" : "Remove selected video"}
                       title={isUploading ? "Cancel upload" : "Remove selected video"}
                       className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors"
@@ -4980,7 +5035,7 @@ export function PlannerSlideout({
                 type="url"
                 placeholder="https://drive.google.com/file/d/..."
                 value={driveUrl}
-                onChange={(e) => setDriveUrl(e.target.value)}
+                onChange={(e) => { setDriveUrl(e.target.value); setSwelloInstagramByAccount({}); }}
                 className="w-full"
                 disabled={isUploading}
               />
@@ -5479,8 +5534,9 @@ export function PlannerSlideout({
               !!a && shouldShowInstagramSettings(a.platform),
           )
           .map((acc) => (
-            <InstagramPostSettings
-              key={acc.id}
+            <div key={acc.id} className="space-y-3">
+            {(instagramSwelloAvailable(acc) || typeof swelloInstagramByAccount[acc.id] === "boolean") && <SwelloInstagramSettings accountId={acc.id} username={acc.username} value={swelloInstagramByAccount[acc.id] ?? null} available={instagramSwelloAvailable(acc)} facebookAvailable={acc.swelloFacebookCrosspostAvailable === true} disabled={isSubmitting} onChange={value => setSwelloInstagramByAccount(prev => ({ ...prev, [acc.id]: value }))} />}
+            {typeof swelloInstagramByAccount[acc.id] !== "boolean" && <InstagramPostSettings
               accountId={acc.id}
               username={acc.username}
               settings={
@@ -5494,7 +5550,8 @@ export function PlannerSlideout({
                   [acc.id]: next,
                 }))
               }
-            />
+            />}
+            </div>
           ))}
 
         {/* (hidden: auto-warmup feature disabled in UI — "Record Warmup"
