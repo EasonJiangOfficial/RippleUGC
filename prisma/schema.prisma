@@ -11106,6 +11106,8 @@ model SwelloOperation {
   receiptObservedAt DateTime?
   receiptConfirmedAt DateTime?
   refusalCode String?
+  /// Allowlisted warning codes bound to the observed attempt; data, not retry authority.
+  confirmationWarningEvidence Json?
   version Int @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

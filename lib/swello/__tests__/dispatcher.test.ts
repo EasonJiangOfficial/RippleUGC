@@ -33,8 +33,8 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   fetcher.mockResolvedValue(new Response(JSON.stringify({error:{code:"needs_confirmation",message:"private"},warnings:[{code,message:"secret"}]}),{status:409}));
   mocks.record.mockResolvedValue({state:"CONFIRMATION_REQUIRED"});
   expect(await run()).toEqual({status:"CONFIRMATION_REQUIRED"});
-  expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"CONFIRMATION_REQUIRED"}),now);
-  expect(JSON.stringify(mocks.record.mock.calls)).not.toMatch(/private|secret|posts_too_close/);
+  expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"CONFIRMATION_REQUIRED",warningCodes:[code],expectedRequestHash:make().requestHash,expectedVersion:1}),now);
+  expect(JSON.stringify(mocks.record.mock.calls)).not.toMatch(/private|secret/);
   mocks.claim.mockResolvedValue(null);await run();expect(fetcher).toHaveBeenCalledTimes(1);
  });
  it("reports retained receipt evidence instead of a late no-write warning",async()=>{
