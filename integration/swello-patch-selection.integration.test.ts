@@ -52,6 +52,8 @@ import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
 import { POST } from "@/app/api/posts/route";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { claimAuthorizedSwelloSchedule } from "@/lib/swello/authorized-claim";
+import { PREMIUM_POST_CREDITS } from "@/lib/scheduling/hooks";
+import { handleApprovalDecision } from "@/lib/messaging";
 const params = Promise.resolve({ id: pid });
 const request = (body: unknown, suffix = "") => new NextRequest(`http://localhost/api/posts/${pid}${suffix}`, { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
 const ttId = "swello-patch-9912";
@@ -96,6 +98,156 @@ it("TikTok retarget refuses a sound changed after its carryover read", async () 
   } finally { spy.mockRestore(); }
 });
 const youtubeDefaults = { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Explicit YouTube title", madeForKids: false };
+const instagramChoice = (facebookCrosspost: boolean) => ({ mode: "SWELLO", facebookCrosspost });
+async function heldInstagram() {
+  await db.swelloAccountMapping.updateMany({ where: { creatorMappingId: mid }, data: { facebookLinked: true } });
+  await db.scheduledPost.update({ where: { id: pid }, data: { status: "PENDING_APPROVAL", creatorRequireApproval: true } });
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "PENDING_APPROVAL", igTrialReelType: "manual" } });
+}
+it.each([false,true].flatMap(choice => ["footage", "campaign"].map(action => ({ choice, action }))))("explicit IG=$choice plus $action action refuses before all writes", async ({ choice, action }) => {
+  await heldInstagram();
+  const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } });
+  const revisions = await db.postRevisionEvent.count({ where: { scheduledPostId: pid } });
+  const response = await PATCH(request({ instagramSettings: { [ttId]: instagramChoice(choice) }, ...(action === "footage" ? { footageAction: "REQUEST_REVISION" } : { campaignId: "synthetic-other-campaign" }) }), { params });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: action === "footage" ? "Save Swello posting settings separately from a footage workflow action." : "Save Swello posting settings after moving this post to its campaign." });
+  expect(await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } })).toEqual(before);
+  expect(await db.postRevisionEvent.count({ where: { scheduledPostId: pid } })).toBe(revisions);
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+});
+it.each([false, true].flatMap(choice => ["dispatch off", "key absent"].map(mode => ({ choice, mode }))))("brand approval for Instagram choice=$choice with $mode keeps Swello ownership and no debit", async ({ choice, mode }) => {
+  await heldInstagram();
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { igFacebookCrosspost: choice } });
+  vi.stubEnv(mode === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", mode === "dispatch off" ? "false" : "");
+  const result = await handleApprovalDecision(pid, null, "APPROVED", admin, "Synthetic reviewer");
+  expect(result.success, JSON.stringify(result)).toBe(true);
+  expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  expect(Number((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits)).toBe(10);
+  await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+});
+it.each([false, true].flatMap(choice => [false, true].flatMap(firstTargets => ["dispatch off", "key absent"].map(mode => ({ choice, firstTargets, mode })))))("Instagram ready retarget choice=$choice first=$firstTargets with $mode never charges or falls back", async ({ choice, firstTargets, mode }) => {
+  await db.swelloAccountMapping.updateMany({ where: { creatorMappingId: mid }, data: { facebookLinked: true } });
+  if (firstTargets) await db.postTarget.deleteMany({ where: { scheduledPostId: pid } });
+  vi.stubEnv(mode === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", mode === "dispatch off" ? "false" : "");
+  const response = await PATCH(request({ postToAccountIds: [ttId], instagramSettings: { [ttId]: instagramChoice(choice) } }), { params });
+  expect(response.status, JSON.stringify(await response.json())).toBe(200);
+  expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  expect(Number((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits)).toBe(10);
+  await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+});
+it("Instagram linked capability is rechecked after waiting for the owner lock", async () => {
+  await heldInstagram();
+  let held!: () => void, release!: () => void;
+  const locked = new Promise<void>(resolve => { held = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const writer = db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id=${uid} FOR UPDATE`;
+    held(); await gate;
+    await tx.swelloAccountMapping.update({ where: { id: `${ttId}-map` }, data: { facebookLinked: false } });
+  });
+  await locked;
+  const patch = PATCH(request({ instagramSettings: { [ttId]: instagramChoice(true) } }), { params });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  release(); await writer;
+  expect((await patch).status).toBe(409);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: null });
+});
+it.each([false, true])("mixed explicit Instagram/YouTube settings rollback and retry, fail=%s", async fail => {
+  await youTubeFixture();
+  const igId = "swello-patch-9913";
+  await db.swelloAccountMapping.update({ where: { id: `${igId}-map` }, data: { facebookLinked: true } });
+  const before = await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } });
+  const original = appDb.$transaction.bind(appDb);
+  const spy = fail ? vi.spyOn(appDb, "$transaction").mockImplementation(((callback: any, options: any) => original(async tx => {
+    const update = tx.postTarget.update.bind(tx.postTarget);
+    tx.postTarget.update = ((args: any) => {
+      if (args.data.igFacebookCrosspost !== undefined) throw new Error("synthetic later Instagram target failure");
+      return update(args);
+    }) as typeof tx.postTarget.update;
+    return callback(tx);
+  }, options)) as typeof appDb.$transaction) : null;
+  const body = { description: "atomic Instagram", youtubeSettings: { [ttId]: youtubeDefaults }, instagramSettings: { [igId]: instagramChoice(true) } };
+  try { expect((await PATCH(request(body), { params })).status).toBe(fail ? 500 : 200); }
+  finally { spy?.mockRestore(); }
+  const after = await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } });
+  if (fail) {
+    expect(after).toEqual(before);
+    expect((await PATCH(request(body), { params })).status).toBe(200);
+  }
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: igId } })).toMatchObject({ igFacebookCrosspost: true });
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
+});
+it.each([false, true].flatMap(choice => ["enabled", "dispatch off", "key absent"].map(mode => ({ choice, mode }))))("Instagram POST crosspost=$choice with $mode retains transport and charges only one authorized IG target", async ({ choice, mode }) => {
+  await db.swelloAccountMapping.updateMany({ where: { creatorMappingId: mid }, data: { facebookLinked: true } });
+  if (mode !== "enabled") vi.stubEnv(mode === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", mode === "dispatch off" ? "false" : "");
+  const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "explicit Instagram", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: false, premiumRail: true, instagramSettings: { [ttId]: instagramChoice(choice) } }) }));
+  const body = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(201);
+  expect(await db.scheduledPost.findUnique({ where: { id: body.id }, include: { targets: true } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null, targets: [{ igFacebookCrosspost: choice }] });
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+  if (mode === "enabled") {
+    const authorized = await authorizeSwelloSchedule({ userId: uid, scheduledPostId: body.id, revision: 1, transport: "SWELLO" });
+    expect(authorized.operationIds).toHaveLength(1);
+    const operation = await db.swelloOperation.findUniqueOrThrow({ where: { id: authorized.operationIds[0] } });
+    expect(operation.requestBody).toMatchObject({ facebook_crosspost: choice, accounts: [9912] });
+    expect(JSON.stringify(operation.authorizationSnapshot)).toContain(`"facebookCrosspost":${choice}`);
+    expect(await claimAuthorizedSwelloSchedule(operation.id, uid)).toBeTruthy();
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+    expect((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber()).toBe(10 - PREMIUM_POST_CREDITS);
+  } else expect((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber()).toBe(10);
+  await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
+});
+it.each([false, true])("Instagram settings retain native trial, same-account consent=%s, then native save revokes it", async choice => {
+  await heldInstagram();
+  expect((await PATCH(request({ instagramSettings: { [ttId]: instagramChoice(choice) } }), { params })).status).toBe(200);
+  expect((await PATCH(request({ postToAccountIds: [ttId] }), { params })).status).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: choice, igTrialReelType: "manual" });
+  expect((await PATCH(request({ instagramSettings: { [ttId]: { trialReel: true, trialReelType: "performance" } } }), { params })).status).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: null, igTrialReelType: "performance" });
+});
+it.each([false, true])("Instagram held consent=%s survives lost mapping without fallback or debit on release", async choice => {
+  await heldInstagram();
+  // Keep only this target; unrelated retained Trial Reel would correctly refuse authorization.
+  expect((await PATCH(request({ postToAccountIds: [ttId], instagramSettings: { [ttId]: instagramChoice(choice) } }), { params })).status).toBe(200);
+  await db.swelloCreatorMapping.update({ where: { id: mid }, data: { revokedAt: new Date() } });
+  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+  expect((await PATCH(request({ creatorRequireApproval: false }), { params })).status).toBe(200);
+  expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+  await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
+});
+it.each([false, null])("Instagram Facebook-on refuses current linked=%s without partial settings writes", async linked => {
+  await heldInstagram();
+  await db.swelloAccountMapping.update({ where: { id: `${ttId}-map` }, data: { facebookLinked: linked } });
+  const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid } });
+  expect((await PATCH(request({ description: "must rollback", instagramSettings: { [ttId]: instagramChoice(true) } }), { params })).status).toBe(409);
+  expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toEqual(before);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: null });
+});
+it.each([null, false, true])("Instagram carryover refuses a concurrent change from %s", async beforeChoice => {
+  await heldInstagram();
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { igFacebookCrosspost: beforeChoice } });
+  const original = appDb.postTarget.findMany.bind(appDb.postTarget);
+  let changed = false;
+  const spy = vi.spyOn(appDb.postTarget, "findMany").mockImplementation((async (args: any) => {
+    const result = await original(args);
+    if (!changed && args.where?.connectedAccount?.platform === "INSTAGRAM") {
+      changed = true;
+      await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { igFacebookCrosspost: beforeChoice === null ? false : null } });
+    }
+    return result;
+  }) as typeof appDb.postTarget.findMany);
+  try { expect((await PATCH(request({ postToAccountIds: [ttId] }), { params })).status).toBe(409); }
+  finally { spy.mockRestore(); }
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: beforeChoice === null ? false : null });
+});
 async function youTubeFixture() {
   await db.connectedAccount.update({ where: { id: ttId }, data: { platform: "YOUTUBE" } });
   await db.swelloAccountMapping.update({ where: { id: `${ttId}-map` }, data: { platform: "YOUTUBE" } });

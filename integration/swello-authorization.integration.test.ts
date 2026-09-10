@@ -19,6 +19,21 @@ const db = makeTestPrisma();
 const uid = "swello-atomic-creator", admin = "swello-atomic-admin", cid = "swello-atomic-campaign", postId = "swello-atomic-post", videoId = "swello-atomic-video", creatorMapId = "swello-atomic-creator-map";
 const input = () => ({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" as const });
 const prepare = () => authorizeSwelloSchedule(input());
+it.each(["consent", "linked", "mapping"])("Facebook crosspost authorization blocks a stale %s before claim", async changed => {
+  const accountId = "swello-atomic-8878";
+  await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { facebookLinked: true } });
+  await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { igFacebookCrosspost: true, igTrialReelType: "manual" } });
+  const authorized = await prepare();
+  const operation = await db.swelloOperation.findFirstOrThrow({ where: { id: { in: authorized.operationIds }, accountMappingId: `${accountId}-map` } });
+  expect(operation.requestBody).toMatchObject({ facebook_crosspost: true, accounts: [8878] });
+  const other = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, id: { not: operation.id } } });
+  expect(other.requestBody).not.toHaveProperty("facebook_crosspost");
+  if (changed === "consent") await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { igFacebookCrosspost: false } });
+  else if (changed === "linked") await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { facebookLinked: false } });
+  else await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: new Date() } });
+  await expect(claimAuthorizedSwelloSchedule(operation.id, uid)).rejects.toBeTruthy();
+  expect(await db.swelloOperation.findUnique({ where: { id: operation.id } })).toMatchObject({ state: "INTENT", firstAttemptAt: null });
+});
 async function clear() {
   await db.swelloOperation.deleteMany({ where: { scheduledPostId: postId } });
   await db.scheduledPost.deleteMany({ where: { id: postId } });
@@ -141,6 +156,20 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
       return new Response(JSON.stringify({ data: { object: "schedule", content_id: 10001, video: { url: body.video_url, bytes: 1000, source_url: null }, posts: [{ id: `instagram_${body.accounts[0]}`, platform: "instagram", account: "synthetic", account_id: body.accounts[0], status: "queued", scheduled_for: body.scheduled_for, requested_for: body.scheduled_for, jitter_minutes: 0, post_date: body.scheduled_for.slice(0, 10) }], warnings: [] } }), { status: 200 });
     });
   }
+  it.each([false,true])("dispatches explicit Facebook=%s through exactly one authorized Instagram operation", async facebookCrosspost => {
+    const accountId = "swello-atomic-8878";
+    await db.postTarget.deleteMany({ where: { scheduledPostId: postId, connectedAccountId: { not: accountId } } });
+    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { facebookLinked: true } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { igFacebookCrosspost: facebookCrosspost, igTrialReelType: "manual" } });
+    const result = await prepare(); const fetcher = provider();
+    expect(result.operationIds).toHaveLength(1);
+    const outcomes = await Promise.all([dispatch(result.operationIds[0], fetcher), dispatch(result.operationIds[0], fetcher)]);
+    expect(outcomes.map(o => o.status).sort()).toEqual(["RECEIPT_PENDING", "SKIPPED"]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ accounts: [8878], facebook_crosspost: facebookCrosspost });
+    expect(await balance()).toBe(9.5);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+  });
   it("review-link mint changes metadata without invalidating the publishing authorization", async () => {
     const result = await prepare();
     const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });

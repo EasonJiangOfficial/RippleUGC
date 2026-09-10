@@ -46,6 +46,7 @@ export function buildAuthorizedSwelloScheduleBody(source: Pick<Source, "caption"
     accounts: [target.remoteAccountId], caption: source.caption, scheduled_for: source.scheduledAt,
     video_url: videoUrl, ...(target.title !== undefined ? { title: target.title } : {}),
     ...(target.platform === "TIKTOK" && target.soundUrl !== undefined ? { sound_url: target.soundUrl } : {}),
+    ...(target.platform === "INSTAGRAM" && typeof target.facebookCrosspost === "boolean" ? { facebook_crosspost: target.facebookCrosspost } : {}),
     client_reference: "internal-authorization-validation",
   });
   return body;

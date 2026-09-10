@@ -29,6 +29,23 @@ it("includes a creator-selected TikTok sound but preserves the old no-sound repr
   expect((await f.read()).targets[0]).toMatchObject({ soundUrl: "https://www.tiktok.com/music/synthetic-1234567890" });
   expect(await f.read()).not.toEqual(old);
 });
+it.each([false, true])("hashes explicit Instagram Facebook crosspost=%s and supersedes retained Trial Reel choice", async facebook => {
+  const f = fixture("INSTAGRAM", { igFacebookCrosspost: facebook, igTrialReelType: "manual" });
+  vi.mocked(lockSwelloOperationScopeInTx).mockResolvedValue({ id: "mapping", remoteAccountId: 287, platform: "INSTAGRAM", facebookLinked: true } as never);
+  const source = await f.read();
+  expect(source.targets[0]).toMatchObject({ facebookCrosspost: facebook });
+  expect(source.targets).toHaveLength(1);
+  Object.assign(f.target, { igFacebookCrosspost: null });
+  await expect(f.read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+});
+it.each([false, null])("refuses Facebook on when current linked capability is %s", async facebookLinked => {
+  const f = fixture("INSTAGRAM", { igFacebookCrosspost: true });
+  vi.mocked(lockSwelloOperationScopeInTx).mockResolvedValue({ id: "mapping", remoteAccountId: 287, platform: "INSTAGRAM", facebookLinked } as never);
+  await expect(f.read()).rejects.toMatchObject({ reason: "TARGET_NOT_READY" });
+});
+it("refuses crosspost settings attached to another platform", async () => {
+  await expect(fixture("YOUTUBE", { igFacebookCrosspost: false }).read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+});
 it("accepts explicit Swello TikTok account defaults and hashes consent", async () => {
   const f = fixture("TIKTOK", { swelloUseAccountDefaults: true });
   expect((await f.read()).targets[0]).toMatchObject({ swelloUseAccountDefaults: true });

@@ -797,10 +797,10 @@ export async function handleApprovalDecision(
           await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
           if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
           await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
-          const currentOwner = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, targets: { where: { swelloUseAccountDefaults: true }, select: { swelloUseAccountDefaults: true }, take: 1 } } });
+          const currentOwner = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } } });
           if (!currentOwner) throw new ApprovalClaimLostError();
           if (!isLegacyPublishTransport(currentOwner)) throw new ApprovalTransportRefusal();
-          const explicitSwelloDefaults = currentOwner.targets?.some(target => target.swelloUseAccountDefaults === true);
+          const explicitSwelloDefaults = currentOwner.targets?.some(hasExplicitSwelloIntent);
           // Explicit Swello consent is charged only by immutable authorization,
           // never by the legacy approval hook while sending may be disabled.
           if (!explicitSwelloDefaults) await recordScheduledPostPublishable(
@@ -814,7 +814,7 @@ export async function handleApprovalDecision(
             postId,
             handOffToSheet ? "EXTERNAL_SHEET" : "PUBLISH_QUEUE",
           );
-          const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || currentOwner.targets?.some(target => target.swelloUseAccountDefaults === true);
+          const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || explicitSwelloDefaults;
           const claimed = await claimPost(tx, swelloSelectionEnabled);
           // ⛳ THE CLAIM MUST DECIDE THE CHARGE, NOT FOLLOW IT.
           // `updateMany` matching zero rows is NOT an error, so without this
@@ -1204,3 +1204,4 @@ export async function openSlackRejectModal(
     };
   }
 }
+import { explicitSwelloIntentWhere, hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
