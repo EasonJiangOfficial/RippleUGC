@@ -6,14 +6,28 @@ import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { refundableCredits, refundCreditsInTx } from "@/lib/credits/refund";
 import { isHalfCreditMultiple } from "@/lib/credits/rates";
 import { parseSwelloScheduleAuthorization } from "./authorization";
-import { canonicalSwelloRequest, prepareSwelloOperationInTx } from "./operation-journal";
+import {
+  canonicalSwelloRequest,
+  openSwelloReplacementGrantInTx,
+  prepareSwelloOperationInTx,
+  SWELLO_REPLACE_ACTION,
+  swelloExpiredLeaseState,
+  SwelloJournalRefusal,
+  swelloReplacementFingerprint,
+} from "./operation-journal";
 import {
   authorizeSwelloReplacement,
   buildSwelloPatchIntent,
   evaluateSwelloCancellationReadback,
   evaluateSwelloPatchReadback,
+  evaluateSwelloRevisionOutcome,
   nextSwelloMutationRevision,
+  SWELLO_REPLACEMENT_AUTHORIZATION_TTL_MS,
+  SWELLO_REPLACEMENT_GRANT_AUTHORIZED,
+  SWELLO_REPLACEMENT_GRANT_CONSUMED,
+  SWELLO_TERMINAL_PATCH_STATES,
   SwelloMutationRefusal,
+  swelloRemoteMutationClosed,
   type SwelloMutationVerdict,
   type SwelloPatchIntent,
 } from "./post-mutation-policy";
@@ -28,13 +42,15 @@ const proofSchema = z.object({ kind: z.literal("swello-cancel-proof-v1"), outcom
 type Proof = z.infer<typeof proofSchema>;
 type Scope = { userId: string; scheduledPostId: string; emptyOnly?: boolean };
 export class SwelloCancellationRefusal extends Error {
-  constructor(readonly reason: "NOT_FOUND" | "NOT_SWELLO" | "GROUP_NOT_CONFIRMED" | "INVALID_GROUP" | "FUNDING_CHANGED" | "TARGET_CHANGED" | "MUTATION_PENDING" | "MUTATION_STALE" | "CANCELLATION_STARTED" | "HAS_FOOTAGE" | "EDITOR_ACTIVE") { super(`Swello cancellation refused: ${reason}`); }
+  constructor(readonly reason: "NOT_FOUND" | "NOT_SWELLO" | "GROUP_NOT_CONFIRMED" | "INVALID_GROUP" | "FUNDING_CHANGED" | "TARGET_CHANGED" | "MUTATION_PENDING" | "MUTATION_STALE" | "CANCELLATION_STARTED" | "HAS_FOOTAGE" | "EDITOR_ACTIVE" | "POST_PUBLISHED") { super(`Swello cancellation refused: ${reason}`); }
 }
 const refuse = (reason: SwelloCancellationRefusal["reason"]): never => { throw new SwelloCancellationRefusal(reason); };
 const options = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 
-/** A PATCH operation that has reached a verdict. Everything else is in flight. */
-const TERMINAL_PATCH_STATES = new Set(["RECEIPT_CONFIRMED", "REFUSED"]);
+/** A PATCH operation that has reached a verdict. Everything else is in flight.
+ * Shared with the policy module so the protocol and its pure evaluator can never
+ * disagree about what "finished" means. */
+const TERMINAL_PATCH_STATES = SWELLO_TERMINAL_PATCH_STATES;
 
 /**
  * ⛳ THE FENCE BETWEEN THE TWO PROTOCOLS, in one testable predicate.
@@ -54,6 +70,11 @@ export function pendingSwelloMutationBlocks(
   allowPendingMutation = false,
 ): boolean {
   return operations.some(op => op.action !== "SCHEDULE" && op.action !== "CANCEL"
+    // A REPLACE row is a decided grant, not work in flight — it records that a
+    // replacement was authorized (and whether it was consumed). It has no remote
+    // effect of its own, so it can never make a refund's arithmetic uncertain,
+    // and blocking on it would freeze the very post it exists to replace.
+    && op.action !== SWELLO_REPLACE_ACTION
     && !(op.action === "PATCH" && (allowPendingMutation || TERMINAL_PATCH_STATES.has(op.state))));
 }
 const PATCH_KIND = "ripple-swello-patch-v1";
@@ -86,6 +107,13 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   const post = await tx.scheduledPost.findUniqueOrThrow({ where: { id: input.scheduledPostId } });
   if (post.userId !== input.userId || post.campaignId !== initial.campaignId) return refuse("NOT_FOUND");
   if (post.publishTransport !== "SWELLO" || post.publishJobId || post.publishHandoff) return refuse("NOT_SWELLO");
+  // ⛳ THE STATUS THIS FUNCTION NEVER READ. Every other identity, funding and
+  // journal check passed for a post the publishing pipeline had ALREADY TAKEN,
+  // so a PUBLISHED post could be PATCHed at the provider — rewriting the caption
+  // of a live post — and could be "cancelled" and refunded after it had gone
+  // out. One guard here covers every caller: the mutation protocol, both
+  // cancellation paths and the replacement authorization all route through it.
+  if (swelloRemoteMutationClosed(post.status)) return refuse("POST_PUBLISHED");
   const campaign = await tx.campaign.findUnique({ where: { id: initial.campaignId }, select: { userId: true } });
   if (campaign?.userId !== input.userId) return refuse("NOT_FOUND");
   if (beforeSend) {
@@ -245,8 +273,12 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
           const resumed = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_ATTEMPTING", firstAttemptAt: new Date(), attemptToken: randomUUID(), leaseExpiresAt: new Date(Date.now() + 30_000), refusalCode: null, version: { increment: 1 } } });
           return { op: resumed, send: true };
         }
-        if (existing.state === "CANCEL_ATTEMPTING" && existing.leaseExpiresAt && existing.leaseExpiresAt.getTime() <= Date.now()) {
-          const expired = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_UNKNOWN", version: { increment: 1 } } });
+        // The SAME rule the clock-driven sweep applies (`LEASE_RULES`,
+        // operation-journal.ts). One row, one expiry rule, one place.
+        const dead = existing.leaseExpiresAt && existing.leaseExpiresAt.getTime() <= Date.now()
+          ? swelloExpiredLeaseState(existing.action, existing.state) : null;
+        if (dead) {
+          const expired = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: dead, version: { increment: 1 } } });
           return { op: expired, send: false };
         }
         return { op: existing, send: false };
@@ -333,17 +365,25 @@ function confirmedRemoteState(scope: MutationScope, accountMappingId: string): {
  * revision on top of an unknown one would leave the unknown one free to land
  * afterwards and silently undo the newer edit.
  *
- * Sibling revisions that have drifted apart are refused rather than reconciled:
- * a half-applied earlier mutation must be resolved before a new one is minted.
+ * ⚠️ THE REVISION IS THE GROUP'S, NOT EACH ACCOUNT'S — AND THIS IS A FIX.
+ * It used to take the highest revision PER ACCOUNT and refuse MUTATION_STALE
+ * unless every account agreed. But `applySwelloPostMutation` deliberately mints
+ * NO row for an account with nothing to change (the NO_CHANGE skip below): fix a
+ * caption that only differs on one of two accounts and the accounts are left at
+ * revisions 1 and 0 — a divergence this function then refused FOREVER, with no
+ * path out. The post's whole mutation protocol was bricked by a successful edit.
+ *
+ * Per-account divergence is not a danger, because the DIFF is per account:
+ * `confirmedRemoteState` replays only that account's CONFIRMED history, so an
+ * account that sat out revision 3 still gets a correct diff at revision 4 — that
+ * is exactly how a torn revision re-converges. What must not be built on is an
+ * UNRESOLVED revision, and that is the check below, unchanged.
  */
 function mutationRevision(scope: MutationScope, baseRevision?: number): number {
-  const perAccount = scope.confirmed.map(schedule => scope.all
-    .filter(row => row.action === "PATCH" && row.accountMappingId === schedule.accountMappingId)
-    .reduce((highest, row) => Math.max(highest, row.revision), 0));
-  if (!perAccount.length) return refuse("GROUP_NOT_CONFIRMED");
-  if (new Set(perAccount).size !== 1) return refuse("MUTATION_STALE");
-  const latestRevision = perAccount[0];
-  const unresolved = scope.all.some(row => row.action === "PATCH" && row.revision === latestRevision && !TERMINAL_PATCH_STATES.has(row.state));
+  if (!scope.confirmed.length) return refuse("GROUP_NOT_CONFIRMED");
+  const patches = scope.all.filter(row => row.action === "PATCH");
+  const latestRevision = patches.reduce((highest, row) => Math.max(highest, row.revision), 0);
+  const unresolved = patches.some(row => row.revision === latestRevision && !TERMINAL_PATCH_STATES.has(row.state));
   if (unresolved) {
     if (baseRevision !== undefined && baseRevision !== latestRevision) return refuse("MUTATION_STALE");
     return latestRevision;
@@ -351,7 +391,11 @@ function mutationRevision(scope: MutationScope, baseRevision?: number): number {
   return nextSwelloMutationRevision({ latestRevision, baseRevision: baseRevision ?? latestRevision });
 }
 
-export type SwelloPostMutationOutcome = { operationId: string; state: string; verdict: SwelloMutationVerdict | null };
+/** A revision that ended with its siblings disagreeing: the same post now carries
+ * different captions/times on different accounts at the provider. Never `null`
+ * silently — see `confirmSwelloPostMutation`. */
+export type SwelloRevisionDivergence = { revision: number; confirmed: string[]; contradicted: string[] };
+export type SwelloPostMutationOutcome = { operationId: string; state: string; verdict: SwelloMutationVerdict | null; divergence: SwelloRevisionDivergence | null };
 export type SwelloPostMutationResult =
   | { status: "DISABLED" | "NO_CHANGE"; revision: null; results: [] }
   | { status: "RESULTS"; revision: number; results: SwelloPostMutationOutcome[] };
@@ -434,9 +478,13 @@ export async function applySwelloPostMutation(
         return { op: leased, send: true };
       }
       // A lease that ran out is UNKNOWN, never INTENT: a crash just before the
-      // request is deliberately indistinguishable from one just after it.
-      if (current.state === "PATCH_ATTEMPTING" && current.leaseExpiresAt && current.leaseExpiresAt.getTime() <= Date.now()) {
-        const expired = await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "PATCH_UNKNOWN", version: { increment: 1 } } });
+      // request is deliberately indistinguishable from one just after it. The
+      // rule is the shared one (`LEASE_RULES`, operation-journal.ts), so the
+      // sweep on a clock and this claim on a caller can never disagree.
+      const dead = current.leaseExpiresAt && current.leaseExpiresAt.getTime() <= Date.now()
+        ? swelloExpiredLeaseState(current.action, current.state) : null;
+      if (dead) {
+        const expired = await tx.swelloOperation.update({ where: { id: current.id }, data: { state: dead, version: { increment: 1 } } });
         return { op: expired, send: false };
       }
       // PATCH_UNKNOWN keeps the same immutable key and request hash. It is
@@ -494,7 +542,7 @@ export async function confirmSwelloPostMutation(
   const config = swelloScheduleDispatchConfig();
   const operation = await prisma.swelloOperation.findUnique({ where: { id: operationId } });
   if (!operation || operation.action !== "PATCH" || operation.scheduledPostId !== input.scheduledPostId) return refuse("INVALID_GROUP");
-  if (!config || TERMINAL_PATCH_STATES.has(operation.state) || operation.state === "INTENT") return { operationId, state: operation.state, verdict: null };
+  if (!config || TERMINAL_PATCH_STATES.has(operation.state) || operation.state === "INTENT") return { operationId, state: operation.state, verdict: null, divergence: null };
   const body = patchBodySchema.parse(operation.requestBody);
   let readback: Record<string, unknown> | null = null;
   try {
@@ -502,10 +550,10 @@ export async function confirmSwelloPostMutation(
     readback = await client.findPostById(body.remotePostId, { remoteAccountId: operation.remoteAccountId }) as unknown as Record<string, unknown> | null;
   } catch {
     // A failed read is not a failed mutation. Stay UNKNOWN and retryable.
-    return { operationId, state: operation.state, verdict: null };
+    return { operationId, state: operation.state, verdict: null, divergence: null };
   }
   const verdict = evaluateSwelloPatchReadback({ remotePostId: body.remotePostId, intent: body.patch, previous: body.previous, readback });
-  if (verdict === "INDETERMINATE") return { operationId, state: operation.state, verdict };
+  if (verdict === "INDETERMINATE") return { operationId, state: operation.state, verdict, divergence: null };
   const proof = patchProofSchema.parse({
     kind: "swello-patch-proof-v1", verdict,
     remoteContentId: body.remoteContentId, remotePostId: body.remotePostId,
@@ -515,32 +563,77 @@ export async function confirmSwelloPostMutation(
     const scope = await scopeInTx(tx, input, true, false, true);
     await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${operationId} FOR UPDATE`;
     const current = await tx.swelloOperation.findUniqueOrThrow({ where: { id: operationId } });
-    if (current.version !== operation.version || current.requestHash !== operation.requestHash) return { operationId, state: current.state, verdict: null };
-    if (TERMINAL_PATCH_STATES.has(current.state)) return { operationId, state: current.state, verdict: null };
-    if (verdict === "CONTRADICTED") {
-      await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "REFUSED", refusalCode: "MUTATION_NOT_APPLIED", authorizationSnapshot: proof, version: { increment: 1 } } });
-      return { operationId, state: "REFUSED", verdict };
-    }
-    await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_CONFIRMED", receiptConfirmedAt: new Date(), remoteStatus: proof.remoteStatus, remoteObservedAt: new Date(), authorizationSnapshot: proof, version: { increment: 1 } } });
+    if (current.version !== operation.version || current.requestHash !== operation.requestHash) return { operationId, state: current.state, verdict: null, divergence: null };
+    if (TERMINAL_PATCH_STATES.has(current.state)) return { operationId, state: current.state, verdict: null, divergence: null };
+    const settled = verdict === "CONTRADICTED" ? "REFUSED" : "RECEIPT_CONFIRMED";
+    await tx.swelloOperation.update({
+      where: { id: current.id },
+      data: settled === "REFUSED"
+        ? { state: settled, refusalCode: "MUTATION_NOT_APPLIED", authorizationSnapshot: proof, version: { increment: 1 } }
+        : { state: settled, receiptConfirmedAt: new Date(), remoteStatus: proof.remoteStatus, remoteObservedAt: new Date(), authorizationSnapshot: proof, version: { increment: 1 } },
+    });
     // Local state moves ONLY when the whole revision is confirmed: a post whose
     // caption changed on one account and not another must not display either
     // caption as if it were the truth on both.
-    const siblings = scope.all.filter(row => row.action === "PATCH" && row.revision === current.revision && row.id !== current.id);
-    if (siblings.every(row => row.state === "RECEIPT_CONFIRMED")) {
+    //
+    // ⛳ AND THE OTHER HALF OF THAT SENTENCE, WHICH USED TO BE MISSING. When the
+    // revision finishes with its siblings DISAGREEING — one confirmed, one
+    // CONTRADICTED — the accounts are torn at the provider. The old code just
+    // evaluated `siblings.every(...)` to `false` and returned, leaving no marker
+    // on the journal and no signal anyone could ever see.
+    //
+    // ⚠️ THE CHECK RUNS ON BOTH VERDICTS, DELIBERATELY. The row that settles
+    // LAST is as likely to be the contradicted one as the confirmed one, and a
+    // divergence noticed only when the confirmation happens to come last is a
+    // divergence missed half the time.
+    //
+    // The path out is the NEXT revision: `confirmedRemoteState` replays each
+    // account's OWN confirmed history, so the following mutation sends the
+    // account-specific diff that re-converges them.
+    const revisionRows = [
+      ...scope.all.filter(row => row.action === "PATCH" && row.revision === current.revision && row.id !== current.id)
+        .map(row => ({ id: row.id, state: row.state })),
+      { id: current.id, state: settled },
+    ];
+    const outcome = evaluateSwelloRevisionOutcome(revisionRows);
+    if (outcome === "APPLIED") {
       const applied = await tx.scheduledPost.updateMany({
         where: { id: input.scheduledPostId, userId: input.userId, publishTransport: "SWELLO", status: "SCHEDULED" },
         data: { description: body.local.description, hashtags: body.local.hashtags, scheduledAt: new Date(body.local.scheduledAt) },
       });
       if (applied.count !== 1) return refuse("TARGET_CHANGED");
     }
-    return { operationId, state: "RECEIPT_CONFIRMED", verdict };
+    if (outcome === "DIVERGED") {
+      const divergence: SwelloRevisionDivergence = {
+        revision: current.revision,
+        confirmed: revisionRows.filter(row => row.state === "RECEIPT_CONFIRMED").map(row => row.id).sort(),
+        contradicted: revisionRows.filter(row => row.state !== "RECEIPT_CONFIRMED").map(row => row.id).sort(),
+      };
+      // Diagnostic, durable and idempotent: only rows that carry no refusal
+      // evidence of their own are stamped, so a CONTRADICTED sibling keeps its
+      // `MUTATION_NOT_APPLIED` and nothing is overwritten on a re-run.
+      await tx.swelloOperation.updateMany({
+        where: { scheduledPostId: input.scheduledPostId, action: "PATCH", revision: current.revision, state: "RECEIPT_CONFIRMED", refusalCode: null },
+        data: { refusalCode: "REVISION_DIVERGED", version: { increment: 1 } },
+      });
+      return { operationId, state: settled, verdict, divergence };
+    }
+    return { operationId, state: settled, verdict, divergence: null };
   }, options);
 }
 
 export type SwelloReplacementAuthorization =
   | { status: "DISABLED" }
-  | { status: "REFUSED"; reason: "NO_SIBLINGS" | "CANCELLATION_NOT_CONFIRMED"; unconfirmed: string[] }
-  | { status: "AUTHORIZED"; confirmed: string[] };
+  | { status: "REFUSED"; reason: "NO_SIBLINGS" | "CANCELLATION_NOT_CONFIRMED" | "STATE_MOVED" | "ALREADY_AUTHORIZED"; unconfirmed: string[] }
+  | { status: "AUTHORIZED"; confirmed: string[]; grant: { fingerprint: string; revision: number; expiresAt: Date; operationIds: string[] } };
+
+/** A grant that can still authorize something: live, or already spent. An
+ * EXPIRED grant is neither — it is a dead record, and a fresh authorization may
+ * be minted over it at the next grant revision. */
+function grantStillCounts(op: { state: string; leaseExpiresAt: Date | null }, now: Date): boolean {
+  if (op.state === SWELLO_REPLACEMENT_GRANT_CONSUMED) return true;
+  return op.state === SWELLO_REPLACEMENT_GRANT_AUTHORIZED && !!op.leaseExpiresAt && op.leaseExpiresAt.getTime() > now.getTime();
+}
 
 /**
  * ⛳ THE DOUBLE-POST GATE. A replacement (new video, new accounts — anything the
@@ -554,6 +647,26 @@ export type SwelloReplacementAuthorization =
  *
  * This authorizes; it does not create. Minting the replacement post belongs to
  * the scheduling creation path, which owns the credit lineage.
+ *
+ * ⚠️ AND AUTHORIZING IS A WRITE, NOT A RETURN VALUE. This function used to open
+ * a transaction only to snapshot the group, CLOSE it, perform N provider GETs
+ * with NO LOCK HELD, and hand back `{status:'AUTHORIZED'}` — a value bound to
+ * nothing, expiring never, recorded nowhere. Two concurrent callers therefore
+ * both received one, each minted a replacement, and the creator's video went out
+ * TWICE. Three things fix that, and all three are required:
+ *
+ *  1. BOUND. The readbacks are taken against a fingerprint of the exact journal
+ *     rows they describe. Before anything is written, the fingerprint is
+ *     recomputed under the post lock; if the state moved while the GETs ran, the
+ *     evidence no longer describes this post and the authorization is REFUSED.
+ *  2. SINGLE-USE AND DURABLE. The authorization is a journal row per sibling
+ *     (`openSwelloReplacementGrantInTx`), so the database's unique
+ *     `(post, mapping, action, revision)` — not luck — makes the SECOND
+ *     concurrent authorization impossible, and a crash between authorizing and
+ *     minting leaves a row rather than nothing. `prepareSwelloOperationInTx`
+ *     CONSUMES it by compare-and-set, so one grant mints at most one schedule.
+ *  3. EXPIRING. `SWELLO_REPLACEMENT_AUTHORIZATION_TTL_MS`. An expired grant is
+ *     REFUSED at consume time, never silently honoured.
  */
 export async function authorizeSwelloPostReplacement(
   input: Scope,
@@ -561,13 +674,25 @@ export async function authorizeSwelloPostReplacement(
 ): Promise<SwelloReplacementAuthorization> {
   const config = swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED" };
-  const group = await prisma.$transaction(async tx => {
+  const openedAt = new Date();
+  const snapshot = await prisma.$transaction(async tx => {
     const scope = await scopeInTx(tx, input);
-    return scope.group.map(op => ({ remotePostId: op.remotePostId, remoteAccountId: op.remoteAccountId, state: op.state }));
+    const grants = scope.all.filter(op => op.action === SWELLO_REPLACE_ACTION);
+    return {
+      fingerprint: swelloReplacementFingerprint(scope.all),
+      // A live or already-spent grant means someone else holds (or held) this
+      // post's replacement authority. Never issue a second one beside it.
+      blocked: grants.some(op => grantStillCounts(op, openedAt)),
+      // Grants get their own revision line, so a grant that EXPIRED unused can
+      // be superseded without colliding with its own dead row.
+      grantRevision: grants.reduce((highest, op) => Math.max(highest, op.revision), 0) + 1,
+      siblings: scope.group.map(op => ({ operationId: op.id, accountMappingId: op.accountMappingId, remotePostId: op.remotePostId, remoteAccountId: op.remoteAccountId })),
+    };
   }, options);
+  if (snapshot.blocked) return { status: "REFUSED", reason: "ALREADY_AUTHORIZED", unconfirmed: [] };
   const client = new SwelloClient({ ...config, timeoutMs: 10_000 }, dependencies);
   const siblings: Array<{ remotePostId: string; verdict: SwelloMutationVerdict }> = [];
-  for (const op of group) {
+  for (const op of snapshot.siblings) {
     // A sibling with no remote id was never observed at the provider. It is
     // UNRESOLVED, not cancelled, so it can never authorize a replacement.
     if (!op.remotePostId) return { status: "REFUSED", reason: "CANCELLATION_NOT_CONFIRMED", unconfirmed: [] };
@@ -581,7 +706,34 @@ export async function authorizeSwelloPostReplacement(
     siblings.push({ remotePostId: op.remotePostId, verdict });
   }
   const decision = authorizeSwelloReplacement(siblings);
-  return decision.allowed
-    ? { status: "AUTHORIZED", confirmed: decision.confirmed }
-    : { status: "REFUSED", reason: decision.reason, unconfirmed: decision.unconfirmed };
+  if (!decision.allowed) return { status: "REFUSED", reason: decision.reason, unconfirmed: decision.unconfirmed };
+  const expiresAt = new Date(Date.now() + SWELLO_REPLACEMENT_AUTHORIZATION_TTL_MS);
+  try {
+    const operationIds = await prisma.$transaction(async tx => {
+      const scope = await scopeInTx(tx, input);
+      // The gate's whole point: what the GETs proved must still be true HERE,
+      // under the lock, before a single grant row exists.
+      if (swelloReplacementFingerprint(scope.all) !== snapshot.fingerprint) return null;
+      if (scope.all.some(op => op.action === SWELLO_REPLACE_ACTION && grantStillCounts(op, new Date()))) return "ALREADY" as const;
+      const ids: string[] = [];
+      for (const sibling of snapshot.siblings) {
+        const grant = await openSwelloReplacementGrantInTx(tx, {
+          userId: input.userId, scheduledPostId: input.scheduledPostId,
+          accountMappingId: sibling.accountMappingId, revision: snapshot.grantRevision,
+          scheduleOperationId: sibling.operationId, fingerprint: snapshot.fingerprint,
+          confirmed: decision.confirmed, expiresAt,
+        });
+        ids.push(grant.id);
+      }
+      return ids;
+    }, options);
+    if (operationIds === null) return { status: "REFUSED", reason: "STATE_MOVED", unconfirmed: [] };
+    if (operationIds === "ALREADY") return { status: "REFUSED", reason: "ALREADY_AUTHORIZED", unconfirmed: [] };
+    return { status: "AUTHORIZED", confirmed: decision.confirmed, grant: { fingerprint: snapshot.fingerprint, revision: snapshot.grantRevision, expiresAt, operationIds } };
+  } catch (error) {
+    // Losing the INSERT race is the gate working, not a fault. Everything else
+    // is a real failure and must not be turned into a quiet refusal.
+    if (error instanceof SwelloJournalRefusal && error.reason === "REPLACEMENT_IN_FLIGHT") return { status: "REFUSED", reason: "ALREADY_AUTHORIZED", unconfirmed: [] };
+    throw error;
+  }
 }

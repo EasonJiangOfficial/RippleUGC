@@ -2,15 +2,27 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma, type SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
+import {
+  evaluateSwelloReplacementGrant,
+  SWELLO_REPLACEMENT_GRANT_AUTHORIZED,
+  SWELLO_REPLACEMENT_GRANT_CONSUMED,
+  SWELLO_REPLACEMENT_GRANT_EXPIRED,
+} from "./post-mutation-policy";
 
 // No transport, credits, notifications, or legacy handoff imports. Callers must
 // still enforce final-video/approval/plan/capability gates before any dispatch.
 export const SWELLO_REPLAY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const LEASE_MS = 30_000;
-const ACTIONS = ["SCHEDULE", "PATCH", "CANCEL"] as const;
+/** `REPLACE` is not a request to the provider: it is the durable, single-use
+ * REPLACEMENT GRANT (see `openSwelloReplacementGrantInTx`). It lives in this
+ * table so the journal's `@@unique([scheduledPostId, accountMappingId, action,
+ * revision])` is the thing that makes two concurrent authorizations impossible —
+ * a database constraint, not a hope about timing. */
+const ACTIONS = ["SCHEDULE", "PATCH", "CANCEL", "REPLACE"] as const;
+export const SWELLO_REPLACE_ACTION = "REPLACE";
 export type SwelloOperationAction = typeof ACTIONS[number];
 export class SwelloJournalRefusal extends Error {
-  constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "PAYLOAD_CHANGED" | "OPERATION_PENDING" | "STALE_ATTEMPT" | "RECEIPT_MISMATCH") {
+  constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "PAYLOAD_CHANGED" | "OPERATION_PENDING" | "STALE_ATTEMPT" | "RECEIPT_MISMATCH" | "REPLACEMENT_NOT_AUTHORIZED" | "REPLACEMENT_EXPIRED" | "REPLACEMENT_CONSUMED" | "REPLACEMENT_STATE_MOVED" | "REPLACEMENT_IN_FLIGHT") {
     super(`Swello journal refused: ${reason}`);
   }
 }
@@ -37,6 +49,47 @@ export function canonicalSwelloRequest(value: unknown): string {
   const result = encode(value);
   if (Buffer.byteLength(result) > 64 * 1024) return refuse("INVALID_INPUT");
   return result;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛳ ONE EXPIRY RULE PER ROW, KEYED BY THE ROW'S OWN ACTION.
+//
+// There used to be TWO rules for the same row and they disagreed. The claim
+// paths in the mutation protocol move a dead lease to `PATCH_UNKNOWN` /
+// `CANCEL_UNKNOWN` (remote-cancellation.ts:248,438), while the clock-driven
+// sweep below matched `state: "ATTEMPTING"` with NO action filter and wrote
+// `UNKNOWN`. So a PATCH row could be resolved two different ways depending on
+// who got there first, and — worse — the sweep's own liveness check went through
+// `swelloRecoveryPolicy`, which only ever answers IN_FLIGHT for the literal
+// state `ATTEMPTING`: a PATCH row with a LIVE lease would have been swept out
+// from under the caller that was mid-request.
+//
+// This table is now the single rule, used by the sweep AND by the two claim
+// paths. Adding an action means adding one row here, not a second policy.
+// ─────────────────────────────────────────────────────────────────────────────
+const LEASE_RULES: ReadonlyArray<{ action: SwelloOperationAction; attempting: string; expired: string }> = [
+  { action: "SCHEDULE", attempting: "ATTEMPTING", expired: "UNKNOWN" },
+  { action: "PATCH", attempting: "PATCH_ATTEMPTING", expired: "PATCH_UNKNOWN" },
+  { action: "CANCEL", attempting: "CANCEL_ATTEMPTING", expired: "CANCEL_UNKNOWN" },
+  // A replacement grant's `leaseExpiresAt` IS its authorization expiry. The
+  // sweep only marks it; refusing an expired grant is `prepareSwelloOperationInTx`'s
+  // job and does not depend on the sweep having run (a grant nobody swept is
+  // still refused on its own expiry stamp).
+  { action: "REPLACE", attempting: SWELLO_REPLACEMENT_GRANT_AUTHORIZED, expired: SWELLO_REPLACEMENT_GRANT_EXPIRED },
+];
+
+/** The state an abandoned row of THIS action and THIS state must become, or
+ * `null` if the pair is not an expirable lease at all. Never `INTENT`: a crash
+ * just before HTTP stays indistinguishable from one just after it. */
+export function swelloExpiredLeaseState(action: string, state: string): string | null {
+  const rule = LEASE_RULES.find(entry => entry.action === action);
+  return rule && rule.attempting === state ? rule.expired : null;
+}
+
+/** True when the row is holding a lease that has NOT run out yet. A missing
+ * expiry stamp is not liveness: an unbounded lease would pin the row forever. */
+export function swelloLeaseIsLive(operation: { leaseExpiresAt: Date | null }, now: Date): boolean {
+  return !!operation.leaseExpiresAt && Number.isFinite(operation.leaseExpiresAt.getTime()) && operation.leaseExpiresAt.getTime() > now.getTime();
 }
 
 export function swelloRecoveryPolicy(operation: Pick<SwelloOperation, "state" | "firstAttemptAt" | "leaseExpiresAt">, now: Date) {
@@ -75,6 +128,146 @@ export async function lockSwelloOperationScopeInTx(tx: Tx, postId: string, mappi
   return current;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛳ THE REPLACEMENT GRANT: WHAT THE AUTHORIZATION IS BOUND TO, AND HOW IT DIES
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The rows a replacement authorization is a statement ABOUT: the paid schedule
+ * group and its cancellations. The grant rows themselves are excluded — a
+ * fingerprint that included them could never be recomputed at consume time. */
+export const SWELLO_FINGERPRINTED_ACTIONS: ReadonlyArray<string> = ["SCHEDULE", "CANCEL"];
+export type SwelloFingerprintRow = Pick<SwelloOperation, "id" | "action" | "revision" | "state" | "version" | "remoteContentId" | "remotePostId">;
+
+/**
+ * ⛳ WHAT "THE EXACT STATE IT VERIFIED" MEANS, AS ONE STRING.
+ *
+ * `authorizeSwelloPostReplacement` proves one thing: every original sibling's
+ * remote post reads back as cancelled. That proof is a statement about the
+ * schedule rows (which remote post ids exist and in what state) and their cancel
+ * rows. This digest is exactly those rows and nothing else, so:
+ *
+ *   · it changes if any of them moves — a re-attempt, a new receipt, a cancel
+ *     row that flipped verdict, a sibling that gained a remote id — and a moved
+ *     state means the readbacks no longer describe the post being replaced;
+ *   · it does NOT change when the replacement mint legitimately adds new rows or
+ *     flips the post's own status, so an honest minter is never refused for
+ *     doing its own job.
+ *
+ * ⚠️ `version` is in the digest deliberately. Two rows can hold the same visible
+ * state after a write-and-revert; the monotonic counter cannot.
+ */
+export function swelloReplacementFingerprint(rows: ReadonlyArray<SwelloFingerprintRow>): string {
+  const relevant = rows
+    .filter(row => SWELLO_FINGERPRINTED_ACTIONS.includes(row.action))
+    .map(row => ({ id: row.id, action: row.action, revision: row.revision, state: row.state, version: row.version, remoteContentId: row.remoteContentId, remotePostId: row.remotePostId }))
+    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+  if (!relevant.length) return refuse("INVALID_INPUT");
+  if (new Set(relevant.map(row => row.id)).size !== relevant.length) return refuse("INVALID_INPUT");
+  return createHash("sha256").update(canonicalSwelloRequest({ kind: "swello-replacement-fingerprint-v1", rows: relevant })).digest("hex");
+}
+
+/**
+ * States in which an operation has REACHED A VERDICT and no longer blocks the
+ * minting of the next one.
+ *
+ * ⚠️ This is a widening of exactly one case and it is not a weakening. The scan
+ * used to be `notIn ["REFUSED","RECEIPT_CONFIRMED"]`, so a CANCEL row that had
+ * reached its verdict (`CANCEL_${outcome}`, remote-cancellation.ts:190,210)
+ * still read as in-flight forever — which would have made the replacement mint
+ * below unreachable in every real case, since a replacement by definition
+ * follows a completed cancellation. Everything genuinely unresolved —
+ * `INTENT`, `ATTEMPTING`, `CANCEL_OBSERVED`, `CANCEL_UNKNOWN`, `PATCH_*`,
+ * `RECEIPT_PENDING`, `UNKNOWN`, `CONFIRMATION_REQUIRED` — still blocks.
+ */
+export const SWELLO_TERMINAL_OPERATION_STATES: ReadonlyArray<string> = ["REFUSED", "RECEIPT_CONFIRMED", "CANCEL_CONFIRMED", "CANCEL_UNCHANGED", "CANCEL_LOCKED"];
+
+const GRANT_KIND = "ripple-swello-replacement-grant-v1";
+export type SwelloReplacementGrantBody = { kind: typeof GRANT_KIND; fingerprint: string; confirmed: string[]; scheduleOperationId: string };
+
+/** Read the grant body back defensively. A row whose body is not a v1 grant is
+ * not a grant, and a non-grant can never authorize anything. */
+export function parseSwelloReplacementGrantBody(body: unknown): SwelloReplacementGrantBody | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  if (record.kind !== GRANT_KIND || typeof record.fingerprint !== "string" || !record.fingerprint.trim()) return null;
+  if (typeof record.scheduleOperationId !== "string" || !record.scheduleOperationId.trim()) return null;
+  if (!Array.isArray(record.confirmed) || record.confirmed.some(id => typeof id !== "string" || !id.trim())) return null;
+  return { kind: GRANT_KIND, fingerprint: record.fingerprint, confirmed: record.confirmed as string[], scheduleOperationId: record.scheduleOperationId };
+}
+
+/**
+ * ⛳ THE ONE WRITE THAT MAKES TWO CONCURRENT AUTHORIZATIONS IMPOSSIBLE.
+ *
+ * The caller has already proven, by provider readback, that every sibling's
+ * cancellation is CONFIRMED. This turns that proof into a durable, single-use,
+ * expiring grant — one row per sibling mapping, all in the caller's ONE
+ * transaction. The journal's `@@unique([scheduledPostId, accountMappingId,
+ * action, revision])` does the rest: the second concurrent authorization's
+ * INSERT collides, its whole transaction rolls back, and it is refused. Neither
+ * caller can proceed on the belief that it alone holds the authorization.
+ *
+ * ⚠️ Nothing here is a replacement. This authorizes; the SCHEDULE mint is still
+ * `prepareSwelloOperationInTx`, which CONSUMES the grant under the same locks.
+ */
+export async function openSwelloReplacementGrantInTx(tx: Tx, input: {
+  userId: string; scheduledPostId: string; accountMappingId: string; revision: number;
+  scheduleOperationId: string; fingerprint: string; confirmed: string[]; expiresAt: Date;
+}) {
+  if (!input.fingerprint.trim() || !Number.isFinite(input.expiresAt.getTime()) || !input.confirmed.length) return refuse("INVALID_INPUT");
+  if (!Number.isSafeInteger(input.revision) || input.revision < 1) return refuse("INVALID_INPUT");
+  const mapping = await lockSwelloOperationScopeInTx(tx, input.scheduledPostId, input.accountMappingId, input.userId);
+  await lockTarget(tx, input.scheduledPostId, input.accountMappingId);
+  const scope = { scheduledPostId: input.scheduledPostId, accountMappingId: input.accountMappingId };
+  const body: SwelloReplacementGrantBody = { kind: GRANT_KIND, fingerprint: input.fingerprint, confirmed: [...input.confirmed], scheduleOperationId: input.scheduleOperationId };
+  const requestBody = canonicalSwelloRequest(body);
+  try {
+    return await tx.swelloOperation.create({
+      data: {
+        ...scope, action: SWELLO_REPLACE_ACTION, revision: input.revision,
+        requestHash: createHash("sha256").update(requestBody).digest("hex"),
+        requestBody: JSON.parse(requestBody), remoteAccountId: mapping.remoteAccountId,
+        state: SWELLO_REPLACEMENT_GRANT_AUTHORIZED, leaseExpiresAt: input.expiresAt,
+        clientReference: `ripple-replace-${randomUUID()}`, idempotencyKey: randomUUID(),
+      },
+    });
+  } catch (error) {
+    // A unique violation here IS the second authorization losing the race. It is
+    // not a fault to report: it is the gate doing its only job.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return refuse("REPLACEMENT_IN_FLIGHT");
+    throw error;
+  }
+}
+
+/**
+ * Consume the grant for ONE mapping, or refuse. Called only from
+ * `prepareSwelloOperationInTx`, inside the transaction that mints the
+ * replacement SCHEDULE row, with the scope and target locks already held.
+ *
+ * ⚠️ The compare-and-set is on `(id, state, version)`. A second minter that read
+ * the same AUTHORIZED row updates zero rows and is refused — it never reaches
+ * the `create` below it.
+ */
+async function consumeSwelloReplacementGrantInTx(tx: Tx, scope: { scheduledPostId: string; accountMappingId: string }, fingerprint: string, now: Date) {
+  const grant = await tx.swelloOperation.findFirst({ where: { ...scope, action: SWELLO_REPLACE_ACTION }, orderBy: { revision: "desc" } });
+  const body = grant ? parseSwelloReplacementGrantBody(grant.requestBody) : null;
+  const verdict = evaluateSwelloReplacementGrant({
+    grant: grant && body ? { state: grant.state, fingerprint: body.fingerprint, expiresAt: grant.leaseExpiresAt } : null,
+    fingerprint, now,
+  });
+  if (!verdict.usable) {
+    return refuse(verdict.reason === "EXPIRED" ? "REPLACEMENT_EXPIRED"
+      : verdict.reason === "CONSUMED" ? "REPLACEMENT_CONSUMED"
+      : verdict.reason === "STATE_MOVED" ? "REPLACEMENT_STATE_MOVED"
+      : "REPLACEMENT_NOT_AUTHORIZED");
+  }
+  const consumed = await tx.swelloOperation.updateMany({
+    where: { id: grant!.id, state: SWELLO_REPLACEMENT_GRANT_AUTHORIZED, version: grant!.version },
+    data: { state: SWELLO_REPLACEMENT_GRANT_CONSUMED, receiptConfirmedAt: now, version: { increment: 1 } },
+  });
+  if (consumed.count !== 1) return refuse("REPLACEMENT_CONSUMED");
+  return grant!;
+}
+
 export type PrepareSwelloOperationInput = {
   userId: string; scheduledPostId: string; accountMappingId: string;
   action: SwelloOperationAction; revision: number; requestBody: Prisma.InputJsonObject;
@@ -85,8 +278,11 @@ export function prepareSwelloOperation(input: PrepareSwelloOperationInput) {
 }
 
 /** Caller owns the transaction; acquire User→Campaign→Post before child/credit locks. */
-export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOperationInput) {
+export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOperationInput, now = new Date()) {
   if (!input.userId || !input.scheduledPostId || !input.accountMappingId || !ACTIONS.includes(input.action) || !Number.isSafeInteger(input.revision) || input.revision < 1 || input.revision > 2_147_483_647) return refuse("INVALID_INPUT");
+  // A grant is opened by `openSwelloReplacementGrantInTx`, never here: this
+  // function MINTS work, and a grant must be minted only from proven readbacks.
+  if (input.action === SWELLO_REPLACE_ACTION || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   if (!input.requestBody || Array.isArray(input.requestBody) || typeof input.requestBody !== "object") return refuse("INVALID_INPUT");
   const body = canonicalSwelloRequest(input.requestBody);
   const requestHash = createHash("sha256").update(body).digest("hex");
@@ -98,13 +294,23 @@ export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOpe
     if (previous.requestHash !== requestHash || previous.remoteAccountId !== mapping.remoteAccountId) return refuse("PAYLOAD_CHANGED");
     return previous;
   }
-  const pending = await tx.swelloOperation.findFirst({ where: { ...scope, state: { notIn: ["REFUSED", "RECEIPT_CONFIRMED"] } } });
+  // A replacement grant is a decision, not in-flight work: it must not read as
+  // an operation still running. Its own single-use gate is below.
+  const pending = await tx.swelloOperation.findFirst({ where: { ...scope, action: { not: SWELLO_REPLACE_ACTION }, state: { notIn: [...SWELLO_TERMINAL_OPERATION_STATES] } } });
   if (pending) return refuse("OPERATION_PENDING");
-  // A fresh revision is not permission to create a second remote publication.
-  // Replacement requires a future verified cancellation workflow. Until that
-  // contract exists, a confirmed schedule permanently blocks another schedule.
   const accepted = await tx.swelloOperation.findFirst({ where: { ...scope, action: "SCHEDULE", state: "RECEIPT_CONFIRMED" } });
-  if ((input.action === "SCHEDULE" && accepted) || (input.action !== "SCHEDULE" && !accepted)) return refuse("OPERATION_PENDING");
+  if (input.action !== "SCHEDULE" && !accepted) return refuse("OPERATION_PENDING");
+  if (input.action === "SCHEDULE" && accepted) {
+    // ⛳ THE DOUBLE-POST DOOR. A confirmed schedule used to block another
+    // schedule FOREVER, with a comment promising "a future verified
+    // cancellation workflow". This is that workflow, and it is the ONLY way
+    // through: a live, unexpired, unconsumed grant whose fingerprint still
+    // matches the journal, consumed by compare-and-set in THIS transaction.
+    // Absent or unusable, the old permanent refusal is exactly what happens.
+    if (input.revision <= accepted.revision) return refuse("REPLACEMENT_STATE_MOVED");
+    const rows = await tx.swelloOperation.findMany({ where: { scheduledPostId: input.scheduledPostId }, orderBy: { id: "asc" } });
+    await consumeSwelloReplacementGrantInTx(tx, scope, swelloReplacementFingerprint(rows), now);
+  }
   return tx.swelloOperation.create({ data: { ...scope, action: input.action, revision: input.revision, requestHash, requestBody: JSON.parse(body), remoteAccountId: mapping.remoteAccountId, ...(input.action !== "SCHEDULE" && accepted ? { remoteContentId: accepted.remoteContentId, remotePostId: accepted.remotePostId } : {}), clientReference: `ripple-${randomUUID()}`, idempotencyKey: randomUUID() } });
 }
 
@@ -178,19 +384,30 @@ export async function recordSwelloAttempt(input: {
   }, options);
 }
 
-/** The abandoned-lease sweep, applying the SAME rule as the claim path
- * (`claimSwelloOperationInTx` above) on a clock instead of on a claimer: an
- * ATTEMPTING row whose lease is gone becomes UNKNOWN. Nothing else ever runs for
- * an operation whose caller died between the lease and `recordSwelloAttempt`, so
- * without this the row sits in ATTEMPTING forever and no reconciler can see it.
+/** The abandoned-lease sweep, applying the SAME rule as the claim paths on a
+ * clock instead of on a claimer: a row holding a lease that has run out leaves
+ * the attempting state. Nothing else ever runs for an operation whose caller
+ * died between the lease and `recordSwelloAttempt`, so without this the row sits
+ * there forever and no reconciler can see it.
  *
- * UNKNOWN is not a failure, a refusal or a refund: it only says the outcome was
- * never observed. It never re-POSTs, never touches money, and never clears
- * firstAttemptAt (which would mint a fresh attempt out of a lost one). */
+ * ⚠️ THE RULE IS NOW THE ROW'S OWN, NOT ONE RULE FOR EVERY ROW (`LEASE_RULES`).
+ * This scan used to match `state: "ATTEMPTING"` with NO action filter and write
+ * `UNKNOWN` — a second, disagreeing copy of the mutation protocol's own expiry
+ * (`PATCH_ATTEMPTING → PATCH_UNKNOWN`, `CANCEL_ATTEMPTING → CANCEL_UNKNOWN`),
+ * which meant PATCH and CANCEL leases were never swept at all while a PATCH row
+ * that ever reached `ATTEMPTING` would have been resolved into a state its own
+ * protocol does not use. One row, one rule, one place.
+ *
+ * The expired state is never a failure, a refusal or a refund: it only says the
+ * outcome was never observed. It never re-POSTs, never touches money, and never
+ * clears firstAttemptAt (which would mint a fresh attempt out of a lost one). */
 export async function expireSwelloOperationLeases(now = new Date(), limit = 25) {
   if (!Number.isFinite(now.getTime()) || !Number.isInteger(limit) || limit < 1 || limit > 100) return refuse("INVALID_INPUT");
   const rows = await prisma.swelloOperation.findMany({
-    where: { state: "ATTEMPTING", OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lte: now } }] },
+    where: {
+      OR: LEASE_RULES.map(rule => ({ action: rule.action, state: rule.attempting })),
+      AND: [{ OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lte: now } }] }],
+    },
     select: { id: true }, orderBy: { id: "asc" }, take: limit,
   });
   let expired = 0;
@@ -200,8 +417,12 @@ export async function expireSwelloOperationLeases(now = new Date(), limit = 25) 
       // live attempt may have finished, or a new lease may have been granted.
       await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${row.id} FOR UPDATE`;
       const current = await tx.swelloOperation.findUnique({ where: { id: row.id } });
-      if (!current || current.state !== "ATTEMPTING" || swelloRecoveryPolicy(current, now) === "IN_FLIGHT") return 0;
-      await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "UNKNOWN", version: { increment: 1 } } });
+      if (!current) return 0;
+      const state = swelloExpiredLeaseState(current.action, current.state);
+      // A live lease is a caller mid-request. Sweeping it would resolve an
+      // operation out from under the process that is still performing it.
+      if (!state || swelloLeaseIsLive(current, now)) return 0;
+      await tx.swelloOperation.update({ where: { id: current.id }, data: { state, version: { increment: 1 } } });
       return 1;
     }, options);
   }
