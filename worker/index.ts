@@ -4422,16 +4422,98 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
 
 // Recovery owns its renewable lease and durable cursor; default-off returns
 // before Redis, database or provider calls. Never dispatch uncertain attempts.
+//
+// ⚠️ THE OUTER LOCK NAME IS NOT THE CRON NAME, ON PURPOSE. `withCronLock` is
+// NOT REENTRANT — it acquires with `SET lock:cron:<name> NX`, so an outer
+// `safeWithCronLock("swello-intent-recovery", …)` would hold the very key the
+// callee's own `withCronLock("swello-intent-recovery", 120_000, …)` then tries
+// to take, the inner acquire would return `{ ran: false }` on EVERY tick, and
+// THE OUTBOX FOR MONEY ALREADY DEBITED WOULD NEVER RUN AGAIN — silently, since
+// a skipped lock is by design not an error. The `-tick` suffix keeps the two
+// keyspaces disjoint. Nesting is the anticipated shape here: see
+// `observePrimaryCronLock` ("First (outer) lock owns the scheduled invocation;
+// nested locks do not close it") — the outer lock becomes the cron-observation
+// primary and the callee's lock stays the one that actually serialises work.
+//
+// The wrapper earns its place three ways the bare `.catch(console.error)` did
+// not: it can never produce an unhandledRejection, a throwing tick files a
+// WORKER_UNHANDLED_ERROR alert naming the cron, and a tick that RETURNS closes
+// that alert (`noteAlertRecovery`).
 if (roles.has("publish")) cron.schedule("*/2 * * * *", () => {
-  void runSwelloIntentRecovery().catch(() => {
-    console.error("[swello-intent-recovery] recovery tick failed");
+  void safeWithCronLock("swello-intent-recovery-tick", 120_000, async () => {
+    const start = Date.now();
+    try {
+      // Annotated (not inferred) so the union of the callee's early `{ ran:
+      // false }` and its `withCronLock` outcome reads without narrowing.
+      const outcome: { ran: boolean; result?: { status: string; examined?: number } } =
+        await runSwelloIntentRecovery();
+      // EVERY tick stamps, no-ops included — the `refresh-orchestrator` note in
+      // lib/worker-heartbeat.ts is the ruling: a heartbeat that only moves when
+      // there is work is indistinguishable from a dead cron, and with dispatch
+      // OFF every tick here is a no-op, which is exactly the state a silent
+      // outage imitates. `ran: false` is deliberately reported as ambiguous:
+      // the callee returns that shape both for "dispatch disabled" and for
+      // "another replica holds the lock", and this site cannot tell them apart.
+      const message = !outcome.ran
+        ? "no-op tick: dispatch disabled, or lock held by another replica"
+        : outcome.result === undefined || outcome.result.status === "DISABLED"
+          ? "no-op tick: dispatch disabled at lock acquisition"
+          : `${outcome.result.status}: ${outcome.result.examined ?? 0} intent(s) examined`;
+      await heartbeat("swello-intent-recovery", "ok", message, Date.now() - start);
+    } catch (error) {
+      console.error("[swello-intent-recovery] recovery tick failed");
+      // A FRESH heartbeat that says `error` is what `checkHeartbeatStaleness`
+      // reads to alert a cron that ticks and fails forever (QA D7) — staleness
+      // alone can never see it, because a failing tick keeps `lastRunAt` new.
+      await heartbeat(
+        "swello-intent-recovery",
+        "error",
+        error instanceof Error ? error.message : "Unknown error",
+        Date.now() - start,
+      );
+      throw error;
+    }
   });
 }, { name: "swello-intent-recovery" });
 
 // Independently default-off; no creator-import dependency and no remote writes.
+// Same non-reentrancy hazard and the same `-tick` suffix as the outbox above:
+// the observer's own body runs inside `withCronLock("swello-status-sync", …)`.
 if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
-  void swelloStatusObserver!.run().catch(() => {
-    console.error("[swello-status-sync] observation tick failed");
+  void safeWithCronLock("swello-status-sync-tick", 120_000, async () => {
+    const start = Date.now();
+    try {
+      const outcome: {
+        ran: boolean;
+        result?: {
+          skipped?: boolean;
+          checked?: number;
+          applied?: number;
+          requests?: number;
+          capped?: boolean;
+          status?: { checked: number; applied: number } | null;
+          metrics?: { checked: number; applied: number };
+        };
+      } = await swelloStatusObserver!.run();
+      const r = outcome.result;
+      const message = !outcome.ran
+        ? "no-op tick: status+metrics sync off, a scan already active, or lock held by another replica"
+        : r === undefined || r.skipped === true
+          ? "no-op tick: sync off or budget exhausted before any provider call"
+          : r.status !== undefined || r.metrics !== undefined
+            ? `observed ${r.status ? `${r.status.checked} status/${r.status.applied} applied` : "status lane off"}, ${r.metrics ? `${r.metrics.checked} metrics/${r.metrics.applied} applied` : "metrics lane off"}`
+            : `observed ${r.checked ?? 0} checked, ${r.applied ?? 0} applied, ${r.requests ?? 0} request(s)${r.capped ? " (capped)" : ""}`;
+      await heartbeat("swello-status-sync", "ok", message, Date.now() - start);
+    } catch (error) {
+      console.error("[swello-status-sync] observation tick failed");
+      await heartbeat(
+        "swello-status-sync",
+        "error",
+        error instanceof Error ? error.message : "Unknown error",
+        Date.now() - start,
+      );
+      throw error;
+    }
   });
 }, { name: "swello-status-sync" });
 

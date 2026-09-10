@@ -62,7 +62,22 @@ export type ServiceName =
   // claimed. It had no heartbeat and no ServiceName, so a housekeeping replica
   // that never booted was indistinguishable from a quiet five minutes — and
   // the creator is simply 4 credits short with nothing told to anyone.
-  | "edit-request-timeout-sweep";
+  | "edit-request-timeout-sweep"
+  // ── The Swello outbox pair (2026-09-10) ───────────────────────────────────
+  // `swello-intent-recovery` IS THE OUTBOX FOR MONEY ALREADY DEBITED: it walks
+  // authorized-but-unconfirmed Swello intents a durable page at a time and
+  // finishes them. `swello-status-sync` is the observation lane that learns
+  // what the provider actually did with a post. Both were registered with a
+  // bare `void fn().catch(console.error)` — no heartbeat, no ServiceName, and
+  // (in worker/index.ts) no `safeWithCronLock`, so nothing on the outside of
+  // the process could tell "the replica never booted" from "there was nothing
+  // to recover". That is the SAME ruling `edit-request-timeout-sweep` above
+  // records: a rejected tick is a tick that RAN and lost the lock; a role that
+  // never booted rejects nothing, logs nothing and alerts nothing. The one
+  // difference is that these two were even quieter — their callee-side
+  // `withCronLock` never even reached the cron site's `.catch`.
+  | "swello-intent-recovery"
+  | "swello-status-sync";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -212,6 +227,47 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // alerts a rejected tick — that reasoning only covers a tick that RAN and
   // lost the lock, never a role that never booted at all.
   "edit-request-timeout-sweep": 30 * 60 * 1000,
+  // ── The Swello outbox pair (2026-09-10) ───────────────────────────────────
+  //
+  // THE OUTBOX FOR MONEY ALREADY DEBITED — `*/2 * * * *` under the `publish`
+  // role (worker/index.ts), one durable page of authorized-but-unconfirmed
+  // intents per tick. Derivation, term by term:
+  //   ·  2 min — the cadence itself.
+  //   ·  8 min — four missed ticks. Cross-replica lock contention (three
+  //              replicas race every tick and only the winner runs) and the
+  //              CPU starvation that has cost this repo whole test runs. This
+  //              is the same class of slack `edit-request-timeout-sweep`
+  //              above buys with five missed ticks on a 5-minute cadence.
+  //   ·  5 min — one Railway redeploy of the publish service: the old replica
+  //              drains and the new one boots Prisma + BullMQ + its Redis
+  //              clients before its first tick. ⚠️ BUDGETED, NOT MEASURED —
+  //              no redeploy was timed for this entry.
+  //   = 15 min.
+  // Two cross-checks, both of which land on 15: `checkHeartbeatStaleness` is
+  // itself a 15-minute cron (worker/index.ts:4333 registers `*/15 * * * *` ->
+  // `runHeartbeatMonitor` -> lib/alerts/heartbeat-monitor.ts:25), so anything
+  // tighter than its own scan cadence cannot buy a full extra scan
+  // of detection latency while it doubles the false-CRITICAL surface — the
+  // tight-margin trap health-sweep finding 4 fixed (see the TOMBSTONE above).
+  // And it sits deliberately ABOVE `CRON_REGISTRY["swello-intent-recovery"]`'s
+  // 12-minute `maxGapMs`: those two are an escalation ladder, not a
+  // contradiction — cron-observations flags a late tick first, this flags a
+  // role that is not there at all. Do not narrow it to the cadence.
+  "swello-intent-recovery": 15 * 60 * 1000,
+  // The observation lane — `*/15 * * * *` under `housekeeping`, bounded to six
+  // provider GETs and a ~10 s budget per tick. Derivation:
+  //   · 15 min — the cadence itself.
+  //   · 30 min — two missed ticks, covering a Railway housekeeping redeploy
+  //              that straddles a quarter-hour boundary plus cross-replica
+  //              lock contention.
+  //   = 45 min, which is exactly what the `heartbeat-monitor-*` entries at the
+  //     top of this map already carry — they are the OTHER 15-minute crons
+  //     (worker/index.ts:4333) — and exactly
+  //     `CRON_REGISTRY["swello-status-sync"]`'s 2,700,000 ms.
+  // Do NOT widen it because the feature flags are off: the tick writes a
+  // heartbeat whether or not `SWELLO_STATUS_SYNC_ENABLED` is set, so the only
+  // thing that can make this stale is the role not ticking at all.
+  "swello-status-sync": 45 * 60 * 1000,
 };
 
 /**

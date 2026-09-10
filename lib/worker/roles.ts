@@ -286,4 +286,13 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole | "vercel-cron"> = 
   // The third money cron — the 5-minute edit-request refund sweep, registered
   // under `roles.has("housekeeping")` in worker/index.ts.
   "edit-request-timeout-sweep": "housekeeping",
+  // The Swello outbox pair. The two roles differ, and that is the point: the
+  // money outbox rides the PUBLISH replica (`roles.has("publish")`,
+  // `*/2 * * * *`) while the observation lane rides HOUSEKEEPING
+  // (`roles.has("housekeeping")`, `*/15 * * * *`). A deployment that scaled
+  // publish to zero would take the outbox with it and leave housekeeping still
+  // stamping, which is precisely the per-role blind spot the `stale` flags
+  // exist to surface.
+  "swello-intent-recovery": "publish",
+  "swello-status-sync": "housekeeping",
 };
