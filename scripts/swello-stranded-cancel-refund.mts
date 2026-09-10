@@ -444,41 +444,97 @@ export function renderStrandedReport(report: StrandedSweepReport, applied: boole
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// THE COMMAND LINE. Guarded so importing this module for tests runs no I/O.
+// ARGUMENT PARSING — pure, exported, and therefore testable.
+//
+// ⛔ THIS LIVES OUT HERE FOR A REASON. It was inline in the entrypoint below,
+// where no test could reach it, and it shipped a bug that turned
+// `--apply=false` into a REAL apply: the flag lookup matched both `--apply`
+// and `--apply=<anything>`, and the resulting STRING is truthy. On a script
+// that cancels live creator posts and mints refunds, the safest-looking
+// spelling an operator could type was the one that wrote to production.
+// A money switch that cannot be unit tested is a money switch that is wrong.
 // ═══════════════════════════════════════════════════════════════════════════
-if (process.argv[1]?.includes("swello-stranded-cancel-refund")) {
-  const argv = process.argv.slice(2);
-  const flag = (name: string) => argv.find(a => a === `--${name}` || a.startsWith(`--${name}=`));
-  const value = (name: string) => flag(name)?.split("=")[1];
 
-  const fail = (msg: string): never => {
-    console.error(`\nREFUSING TO RUN.\n  ${msg}\n`);
-    process.exit(1);
-  };
+export type StrandedCliMode = "size" | "plan" | "apply";
 
-  const mode = value("mode") ?? (flag("apply") ? "apply" : "plan");
-  if (!["size", "plan", "apply"].includes(mode)) {
-    fail(`unknown --mode=${mode}. Use size | plan | apply.`);
+export interface StrandedCliArgs {
+  mode: StrandedCliMode;
+  /** True ONLY when the write branch is fully authorized. */
+  apply: boolean;
+  limit?: number;
+  expect?: number;
+}
+
+/**
+ * Parse the CLI. Returns `{ error }` rather than exiting, so the caller owns
+ * the process and tests do not have to trap `process.exit`.
+ */
+export function parseStrandedCliArgs(
+  argv: readonly string[],
+): { args: StrandedCliArgs } | { error: string } {
+  const err = (error: string) => ({ error });
+  const valued = (name: string) => argv.find((a) => a.startsWith(`--${name}=`));
+  const value = (name: string) => valued(name)?.slice(name.length + 3);
+
+  // `--apply` is a BARE switch. There is no honest reading of `--apply=false`
+  // on a script that cancels posts, so it is refused loudly rather than
+  // silently reinterpreted in either direction.
+  const applyWithValue = valued("apply");
+  if (applyWithValue) {
+    return err(
+      `--apply takes no value; it is a bare switch. You wrote "${applyWithValue}".\n` +
+        "  To WRITE:          pass --apply (and --expect=<n>).\n" +
+        "  To change NOTHING: omit --apply entirely.\n" +
+        "  Refusing, because this spelling used to mean APPLY regardless of the value.",
+    );
   }
-  // `--apply` is the ONLY way to reach the write branch, and it must be spelled
-  // both ways round so neither a stray `--mode=apply` nor a stray `--apply`
-  // alone is enough on its own to surprise anyone reading the command line.
-  const APPLY = mode === "apply" && Boolean(flag("apply"));
-  if (mode === "apply" && !APPLY) fail("--mode=apply also requires the explicit --apply flag.");
+  const applySwitch = argv.includes("--apply");
+
+  const mode = (value("mode") ?? (applySwitch ? "apply" : "plan")) as StrandedCliMode;
+  if (!["size", "plan", "apply"].includes(mode)) {
+    return err(`unknown --mode=${mode}. Use size | plan | apply.`);
+  }
+
+  // Both spellings must agree, so neither a stray `--mode=apply` nor a stray
+  // `--apply` is enough on its own to reach the write branch.
+  const apply = mode === "apply" && applySwitch;
+  if (mode === "apply" && !apply) {
+    return err("--mode=apply also requires the explicit --apply flag.");
+  }
 
   const limitRaw = value("limit");
   const limit = limitRaw ? Number(limitRaw) : undefined;
-  if (limitRaw && (!Number.isInteger(limit) || limit! <= 0)) fail(`--limit must be a positive integer, got ${limitRaw}`);
+  if (limitRaw && (!Number.isInteger(limit) || limit! <= 0)) {
+    return err(`--limit must be a positive integer, got ${limitRaw}`);
+  }
 
   const expectRaw = value("expect");
   const expect = expectRaw ? Number(expectRaw) : undefined;
-  if (APPLY && (expectRaw === undefined || !Number.isInteger(expect) || expect! < 0)) {
-    fail(
+  if (apply && (expectRaw === undefined || !Number.isInteger(expect) || expect! < 0)) {
+    return err(
       "--apply requires --expect=<n>, the number of rows the dry run said it would cancel.\n" +
         "  Run the dry run first and pass its 'posts that would cancel' figure back in.\n" +
         "  A mismatch means the population moved since you read it, and the sweep stops.",
     );
   }
+
+  return { args: { mode, apply, limit, expect } };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE COMMAND LINE. Guarded so importing this module for tests runs no I/O.
+// ═══════════════════════════════════════════════════════════════════════════
+if (process.argv[1]?.includes("swello-stranded-cancel-refund")) {
+  const fail = (msg: string): never => {
+    console.error(`\nREFUSING TO RUN.\n  ${msg}\n`);
+    process.exit(1);
+  };
+
+  // ONE parser, the same one the tests exercise. Nothing about which arguments
+  // authorize a write is decided here any more.
+  const parsed = parseStrandedCliArgs(process.argv.slice(2));
+  if ("error" in parsed) fail(parsed.error);
+  const { mode, apply: APPLY, limit, expect } = (parsed as { args: StrandedCliArgs }).args;
 
   if (!process.env.DATABASE_URL) fail("DATABASE_URL is not set.");
 

@@ -33,6 +33,7 @@ import {
   renderStrandedRow,
   renderStrandedReport,
   renderStrandedSizing,
+  parseStrandedCliArgs,
   type StrandedCancelExecutor,
   type StrandedSizingRow,
 } from "@/scripts/swello-stranded-cancel-refund.mjs";
@@ -367,5 +368,72 @@ describe("the report an operator has to believe", () => {
       expect(text).toContain(heading);
     }
     expect(text.match(/\(none\)/g)).toHaveLength(5);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE ARGUMENT PARSER — the money switch
+//
+// The first cut of this script decided `APPLY` with `Boolean(flag("apply"))`,
+// where `flag()` matched BOTH `--apply` and anything starting `--apply=`. The
+// returned STRING is truthy, so `--apply=false` — the safest-looking spelling
+// an operator could type — performed a REAL cancel-and-refund across live
+// creator posts. It survived because the parser was inline in the entrypoint
+// where no test could reach it. It is exported now, and these are the cases.
+// ═══════════════════════════════════════════════════════════════════════════
+describe("parseStrandedCliArgs — nothing writes unless it unambiguously says so", () => {
+  const ok = (r: ReturnType<typeof parseStrandedCliArgs>) => {
+    if ("error" in r) throw new Error(`expected args, got error: ${r.error}`);
+    return r.args;
+  };
+
+  it("defaults to a DRY RUN when given nothing at all", () => {
+    const a = ok(parseStrandedCliArgs([]));
+    expect(a.mode).toBe("plan");
+    expect(a.apply).toBe(false);
+  });
+
+  it("REFUSES --apply=false rather than treating it as apply (the money bug)", () => {
+    for (const spelling of ["--apply=false", "--apply=0", "--apply=no", "--apply="]) {
+      const r = parseStrandedCliArgs([spelling, "--expect=3"]);
+      expect("error" in r, `${spelling} must be refused`).toBe(true);
+      if ("error" in r) expect(r.error).toContain("bare switch");
+    }
+  });
+
+  it("a bare --apply with --expect is the ONLY way to reach the write branch", () => {
+    const a = ok(parseStrandedCliArgs(["--apply", "--expect=17"]));
+    expect(a.mode).toBe("apply");
+    expect(a.apply).toBe(true);
+    expect(a.expect).toBe(17);
+  });
+
+  it("--apply without --expect is refused — the dry-run count is mandatory", () => {
+    const r = parseStrandedCliArgs(["--apply"]);
+    expect("error" in r).toBe(true);
+    if ("error" in r) expect(r.error).toContain("--expect");
+  });
+
+  it("--mode=apply alone does NOT write; both spellings must agree", () => {
+    const r = parseStrandedCliArgs(["--mode=apply", "--expect=3"]);
+    expect("error" in r).toBe(true);
+    if ("error" in r) expect(r.error).toContain("explicit --apply");
+  });
+
+  it("size and plan never carry apply, even alongside --expect", () => {
+    expect(ok(parseStrandedCliArgs(["--mode=size", "--expect=3"])).apply).toBe(false);
+    expect(ok(parseStrandedCliArgs(["--mode=plan"])).apply).toBe(false);
+  });
+
+  it("rejects a non-positive or non-integer --limit instead of silently ignoring it", () => {
+    for (const bad of ["--limit=0", "--limit=-4", "--limit=abc", "--limit=1.5"]) {
+      expect("error" in parseStrandedCliArgs([bad])).toBe(true);
+    }
+    expect(ok(parseStrandedCliArgs(["--limit=25"])).limit).toBe(25);
+  });
+
+  it("rejects an unknown mode rather than falling through to a default", () => {
+    const r = parseStrandedCliArgs(["--mode=nuke"]);
+    expect("error" in r).toBe(true);
   });
 });
