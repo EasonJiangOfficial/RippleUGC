@@ -69,9 +69,16 @@ describe("readSwelloStatusObservation", () => {
     }));
   });
 
-  it("reports a filtered match as such", async () => {
+  // MOVED (2026-09-10), not weakened: `filterHonoured` / `MATCH_FILTERED` /
+  // `NO_MATCH_FILTERED` claimed the server applied the filter on the ABSENCE of
+  // a foreign row, which is not evidence of anything. The field and the two
+  // reasons now say only what the scan can prove, and every assertion that
+  // pinned the old vocabulary is restated below against the new ruling. The
+  // PROVEN side of the pair (`filterIgnored: true` / `*_UNFILTERED`) is
+  // unchanged — a foreign row really is proof.
+  it("reports a match found with no proof either way as such", async () => {
     expect(await reader([page([ours()])]).run()).toMatchObject({
-      observation: ours(), complete: true, invalid: false, filterHonoured: true, reason: "MATCH_FILTERED", rejection: null,
+      observation: ours(), complete: true, invalid: false, filterIgnored: false, reason: "MATCH_FILTER_UNPROVEN", rejection: null,
     });
   });
 
@@ -79,7 +86,7 @@ describe("readSwelloStatusObservation", () => {
     // The server ignored client_reference and returned the whole feed. The row
     // is still accepted, but the read says which path found it.
     const result = await reader([page([foreign("a"), ours(), foreign("b")])]).run();
-    expect(result).toMatchObject({ observation: ours(), complete: true, filterHonoured: false, reason: "MATCH_UNFILTERED" });
+    expect(result).toMatchObject({ observation: ours(), complete: true, filterIgnored: true, reason: "MATCH_UNFILTERED" });
   });
 
   it("rejects deliberately non-matching rows instead of accepting a nearby one", async () => {
@@ -87,16 +94,16 @@ describe("readSwelloStatusObservation", () => {
     // explicit that a nearby account/time match authorizes nothing.
     const near = ours({ id: "instagram_11", client_reference: "someone-else" });
     const result = await reader([page([near, foreign("z")])]).run();
-    expect(result).toMatchObject({ observation: null, complete: true, filterHonoured: false, reason: "NO_MATCH_UNFILTERED", rejection: null });
+    expect(result).toMatchObject({ observation: null, complete: true, filterIgnored: true, reason: "NO_MATCH_UNFILTERED", rejection: null });
   });
 
   it("separates an ignored filter that ran out of budget from an empty result", async () => {
     const empty = await reader([page([])]).run();
-    expect(empty).toMatchObject({ observation: null, filterHonoured: true, reason: "NO_MATCH_FILTERED" });
+    expect(empty).toMatchObject({ observation: null, filterIgnored: false, reason: "NO_MATCH_FILTER_UNPROVEN" });
     // Same observable outcome (no observation) — different truth, and the code
     // now says so instead of looking idle.
     const starved = await reader([page([foreign("a")], true, "c2"), page([foreign("b")], true, "c3")], 2).run();
-    expect(starved).toMatchObject({ observation: null, complete: false, filterHonoured: false, reason: "UNFILTERED_SCAN_INCOMPLETE" });
+    expect(starved).toMatchObject({ observation: null, complete: false, filterIgnored: true, reason: "UNFILTERED_SCAN_INCOMPLETE" });
   });
 
   it("never applies a match from a scan that did not finish", async () => {
@@ -159,5 +166,51 @@ describe("readSwelloStatusObservation", () => {
     for (const maxRequests of [0, 7, 1.5])
       await expect(readSwelloStatusObservation({ clientFor: () => ({ posts }), identity, deadline: Date.now() + 1000, maxRequests })).rejects.toThrow("Invalid status read budget");
     expect(posts).not.toHaveBeenCalled();
+  });
+});
+
+// ── What the read may CLAIM, and what a live feed does to it ────────────────
+describe("readSwelloStatusObservation — no claim beyond the evidence", () => {
+  it("does not condemn a live feed that re-emits a row on a later page", async () => {
+    // A shared post-id set across pages made an ordinary cross-page repeat —
+    // the normal consequence of a feed that gains rows while it is paginated —
+    // latch the candidate into DUPLICATE_ROW on every future tick. A repeat
+    // INSIDE one page is still a contract violation; across pages it is not.
+    const pages = [page([foreign("a"), ours()], true, "c2"), page([foreign("a")])];
+    expect(await reader(pages).run()).toMatchObject({
+      observation: ours(), complete: true, invalid: false, reason: "MATCH_UNFILTERED",
+    });
+  });
+
+  it("refuses to call a feed that shifted under it a NO_MATCH", async () => {
+    // Absence from a scan whose pagination window moved is not absence from the
+    // feed: a row can slide from page 2 to page 1 after page 1 was read and
+    // never be seen at all. Not fatal, and not a licence to say "not there".
+    const pages = [page([foreign("a")], true, "c2"), page([foreign("a"), foreign("b")])];
+    expect(await reader(pages).run()).toMatchObject({
+      observation: null, complete: true, invalid: false, rejection: null, reason: "FEED_SHIFTED",
+    });
+  });
+
+  it("still refuses a page that repeats a post id inside itself", async () => {
+    expect(await reader([page([foreign("dup"), foreign("dup")])]).run()).toMatchObject({
+      observation: null, invalid: true, reason: "DUPLICATE_ROW",
+    });
+  });
+
+  it("never claims the filter was honoured on the ABSENCE of a foreign row", async () => {
+    // `filterHonoured` started true and was only ever falsified by a foreign
+    // row, so an empty feed — or a feed holding exactly our post — reported
+    // MATCH_FILTERED / NO_MATCH_FILTERED. Both are consistent with a server
+    // that ignored the filter entirely. The only fact this read has is whether
+    // it saw PROOF the filter was ignored.
+    const empty = await reader([page([])]).run();
+    expect(empty).toMatchObject({ filterIgnored: false, reason: "NO_MATCH_FILTER_UNPROVEN" });
+    expect(empty).not.toHaveProperty("filterHonoured");
+    const onlyOurs = await reader([page([ours()])]).run();
+    expect(onlyOurs).toMatchObject({ filterIgnored: false, reason: "MATCH_FILTER_UNPROVEN" });
+    // A foreign row IS proof, and that side of the pair keeps saying so.
+    const proven = await reader([page([foreign("a"), ours()])]).run();
+    expect(proven).toMatchObject({ filterIgnored: true, reason: "MATCH_UNFILTERED" });
   });
 });

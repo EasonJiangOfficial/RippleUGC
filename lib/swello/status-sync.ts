@@ -11,8 +11,18 @@ import { linkSwelloPlatformPostInTx } from "./platform-post-link";
 
 const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const MIN_POLL_MS = 60_000;
-const DEFAULT_BUDGET = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_000 };
-type Budget = typeof DEFAULT_BUDGET;
+/** ⛳ ONE definition of the per-tick ceilings, for BOTH the read and the sweep.
+ * The `6` used to be written twice — once in `readSwelloStatusObservation`'s
+ * guard and once in `syncSwelloPostStatuses`'s. A disagreement between them was
+ * unobservable: the inner `throw` landed in the sweep's own `catch`, which
+ * treats everything it catches as a provider read failure, so the row rotated
+ * with `STATUS:READ_FAILED` forever and nothing ever said the budget was wrong.
+ * The catch below now rethrows anything that is not a `SwelloError`, the same
+ * line `lib/swello/metrics-sync.ts` already draws. */
+export const SWELLO_STATUS_BUDGET_LIMITS = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_000 } as const;
+type Budget = { maxOperations: number; maxRequests: number; maxDurationMs: number };
+const DEFAULT_BUDGET: Budget = { ...SWELLO_STATUS_BUDGET_LIMITS };
+const withinLimit = (value: number, limit: number) => Number.isInteger(value) && value >= 1 && value <= limit;
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 
 /** Only public post paths. Never retain userinfo, fragments, arbitrary paths,
@@ -135,12 +145,15 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
  * filter is byte-identical to "no matching posts": the scan reads as "nothing
  * to do" while nothing is ever resolved. */
 export type SwelloStatusReadReason =
-  /** Filter apparently honoured; the verified row was found. */
-  | "MATCH_FILTERED"
-  /** Filter NOT honoured (foreign rows came back); found by client verification. */
+  /** The verified row was found, and no foreign row proved the filter was
+   * ignored. NOT a claim that it was applied — see `filterIgnored`. */
+  | "MATCH_FILTER_UNPROVEN"
+  /** Filter PROVEN ignored (foreign rows came back); found by client verification. */
   | "MATCH_UNFILTERED"
-  /** Filter apparently honoured and the feed genuinely has no such post. */
-  | "NO_MATCH_FILTERED"
+  /** No such post in what came back, and no foreign row proved the filter was
+   * ignored. The weakest of the negatives: it cannot tell a genuinely empty
+   * result from a filtered one. */
+  | "NO_MATCH_FILTER_UNPROVEN"
   /** Filter NOT honoured; whole feed observed and our post is not in it. */
   | "NO_MATCH_UNFILTERED"
   /** Filter NOT honoured and the request budget ran out first. This is NOT
@@ -150,8 +163,14 @@ export type SwelloStatusReadReason =
   | "SCAN_INCOMPLETE"
   /** A row claimed our post id and contradicted a confirmed identifier. */
   | "ROW_REJECTED"
-  /** The feed repeated a post id: it is not a trustworthy exact lookup. */
+  /** ONE PAGE repeated a post id: that page is not a trustworthy exact lookup. */
   | "DUPLICATE_ROW"
+  /** A later page re-emitted a row an earlier page already had. A live feed
+   * gains rows while it is paginated, so this is NOT a contract violation and
+   * never fatal — but the window moved, so a row could have slid from page 2
+   * to page 1 after page 1 was read and never been seen. Absence from a scan
+   * like that is not absence from the feed. */
+  | "FEED_SHIFTED"
   /** has_more with a missing or repeated cursor. */
   | "PAGINATION_UNUSABLE"
   /** Shutdown, flag flip or config loss between pages. */
@@ -165,9 +184,12 @@ export interface SwelloStatusReadResult {
   complete: boolean;
   invalid: boolean;
   stopped: boolean;
-  /** False as soon as one row for another post comes back: proof the server did
-   * not apply the `client_reference` filter we asked for. */
-  filterHonoured: boolean;
+  /** True only once a row for ANOTHER post comes back: that row is PROOF the
+   * server did not apply the `client_reference` filter we asked for. False is
+   * the ABSENCE of that proof and nothing more — a feed holding only our post,
+   * or no posts at all, is byte-identical whether the filter ran or not, so
+   * this field must never be read as "the filter was honoured". */
+  filterIgnored: boolean;
   reason: SwelloStatusReadReason;
   rejection: SwelloRowRejection | null;
 }
@@ -187,12 +209,12 @@ export async function readSwelloStatusObservation(input: {
   maxRequests: number;
   onRequest?: () => void;
 }): Promise<SwelloStatusReadResult> {
-  if (!Number.isInteger(input.maxRequests) || input.maxRequests < 1 || input.maxRequests > 6 || !Number.isFinite(input.deadline)) throw new Error("Invalid status read budget");
-  let match: SwelloPost | null = null, complete = false, invalid = false, stopped = false, filterHonoured = true;
+  if (!withinLimit(input.maxRequests, SWELLO_STATUS_BUDGET_LIMITS.maxRequests) || !Number.isFinite(input.deadline)) throw new Error("Invalid status read budget");
+  let match: SwelloPost | null = null, complete = false, invalid = false, stopped = false, filterIgnored = false;
   let rejection: SwelloRowRejection | null = null;
-  let duplicate = false, pagination = false;
+  let duplicate = false, pagination = false, shifted = false;
   let requests = 0, cursor: string | undefined;
-  const cursors = new Set<string>(), ids = new Set<string>();
+  const cursors = new Set<string>(), seen = new Set<string>();
   // The platform filter comes from the older supplied Posts export and is
   // already relied on by the metrics read. Narrowing costs nothing when the
   // reference filter works and shrinks the fallback scan when it does not.
@@ -204,12 +226,21 @@ export async function readSwelloStatusObservation(input: {
     requests++;
     input.onRequest?.();
     const page = await client.posts({ client_reference: input.identity.clientReference, status: "all", limit: 500, ...(platform ? { platform } : {}), ...(cursor ? { cursor } : {}) });
+    // Duplicate detection is PER PAGE. `seen` used to be one set for the whole
+    // scan, so an ordinary cross-page repeat — six pages of five hundred rows
+    // against a feed that is still being written to — latched the candidate
+    // into DUPLICATE_ROW on that tick and every tick after it. Inside one page
+    // a repeated id is still the provider contradicting itself; across pages it
+    // is just a feed that moved, and it costs the scan its right to say "not
+    // there", not its right to exist.
+    const pageIds = new Set<string>();
     for (const row of page.data.posts) {
-      if (ids.has(row.id)) { invalid = true; duplicate = true; }
-      ids.add(row.id);
+      if (pageIds.has(row.id)) { invalid = true; duplicate = true; }
+      else if (seen.has(row.id)) shifted = true;
+      pageIds.add(row.id); seen.add(row.id);
       const verdict = verifySwelloPostRow(row, input.identity);
       if (verdict.kind === "MATCH") match = row;
-      else if (verdict.kind === "FOREIGN") filterHonoured = false;
+      else if (verdict.kind === "FOREIGN") filterIgnored = true;
       else { invalid = true; rejection ??= verdict.reason; }
     }
     if (!page.data.has_more) { complete = true; break; }
@@ -217,14 +248,17 @@ export async function readSwelloStatusObservation(input: {
     if (!next || cursors.has(next)) { invalid = true; pagination = true; break; }
     cursors.add(next); cursor = next;
   }
+  // A found row is verified against five identifiers, so a shifted window does
+  // not weaken it; an ABSENCE from a shifted window proves nothing at all.
   const reason: SwelloStatusReadReason = duplicate ? "DUPLICATE_ROW"
     : pagination ? "PAGINATION_UNUSABLE"
     : rejection ? "ROW_REJECTED"
     : stopped ? "STOPPED"
-    : !complete ? (filterHonoured ? "SCAN_INCOMPLETE" : "UNFILTERED_SCAN_INCOMPLETE")
-    : match ? (filterHonoured ? "MATCH_FILTERED" : "MATCH_UNFILTERED")
-    : filterHonoured ? "NO_MATCH_FILTERED" : "NO_MATCH_UNFILTERED";
-  return { requests, observation: complete && !invalid ? match : null, complete, invalid, stopped, filterHonoured, reason, rejection };
+    : !complete ? (filterIgnored ? "UNFILTERED_SCAN_INCOMPLETE" : "SCAN_INCOMPLETE")
+    : match ? (filterIgnored ? "MATCH_UNFILTERED" : "MATCH_FILTER_UNPROVEN")
+    : shifted ? "FEED_SHIFTED"
+    : filterIgnored ? "NO_MATCH_UNFILTERED" : "NO_MATCH_FILTER_UNPROVEN";
+  return { requests, observation: complete && !invalid ? match : null, complete, invalid, stopped, filterIgnored, reason, rejection };
 }
 
 /** Bounded exact-reference polling; no shared changed-feed watermark needed.
@@ -235,7 +269,7 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
   if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) return result;
   const config = swelloConfig();
   if (!config) return result;
-  if (!Number.isInteger(budget.maxOperations) || budget.maxOperations < 1 || budget.maxOperations > 10 || !Number.isInteger(budget.maxRequests) || budget.maxRequests < 1 || budget.maxRequests > 6 || !Number.isInteger(budget.maxDurationMs) || budget.maxDurationMs < 1 || budget.maxDurationMs > 30_000) throw new Error("Invalid status sync budget");
+  if (!withinLimit(budget.maxOperations, SWELLO_STATUS_BUDGET_LIMITS.maxOperations) || !withinLimit(budget.maxRequests, SWELLO_STATUS_BUDGET_LIMITS.maxRequests) || !withinLimit(budget.maxDurationMs, SWELLO_STATUS_BUDGET_LIMITS.maxDurationMs)) throw new Error("Invalid status sync budget");
   const deadline = Date.now() + budget.maxDurationMs;
   const candidates = await prisma.$transaction(async tx => {
     // A future checkedAt is a durable provider-wide Retry-After deadline, not
@@ -253,8 +287,21 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
     }, select: candidateSelect, orderBy: [{ statusCheckedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }], take: budget.maxOperations + 1 });
   }, TX);
   result.capped = candidates.length > budget.maxOperations;
-  for (const candidate of candidates.slice(0, budget.maxOperations)) {
+  const batch = candidates.slice(0, budget.maxOperations);
+  for (let index = 0; index < batch.length; index++) {
+    const candidate = batch[index];
     if (Date.now() >= deadline || result.requests >= budget.maxRequests || process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) { result.capped = true; break; }
+    // ⛳ FAIR SHARE. `budget.maxRequests` is the PROVIDER ceiling for the whole
+    // tick, not this row's allowance. Handed the remaining budget outright, a
+    // candidate whose unfiltered fallback paginates spends every request in the
+    // tick and no sibling is looked at at all. Rotation by `statusCheckedAt`
+    // does reach them on later ticks — this is fairness inside a tick, not
+    // starvation across them — but a tick that can afford six reads should not
+    // spend all six on one row. The share is what is left divided by the rows
+    // still to try, so a lone candidate still gets the whole ceiling and a
+    // candidate that finishes in one request hands its unused share onward.
+    const remaining = budget.maxRequests - result.requests;
+    const share = Math.max(1, Math.floor(remaining / (batch.length - index)));
     let read: SwelloStatusReadResult | null = null, stop = false, providerCooldown = false;
     let reason: string = "READ_FAILED";
     let checkedAt = new Date();
@@ -266,13 +313,18 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
           return new SwelloClient({ ...pageConfig, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) }, dependencies);
         },
         identity: { clientReference: candidate.clientReference, platform: candidate.accountMapping.platform, remotePostId: candidate.remotePostId!, remoteAccountId: candidate.remoteAccountId, remoteContentId: candidate.remoteContentId! },
-        deadline, maxRequests: budget.maxRequests - result.requests,
+        deadline, maxRequests: share,
         onRequest: () => { result.requests++; },
       });
       reason = read.rejection ? `${read.reason}:${read.rejection}` : read.reason;
       stop = read.stopped;
     } catch (error) {
-      if (error instanceof SwelloError && (error.status === 429 || error.retryAfterMs !== null)) {
+      // A PROVIDER failure rotates the row and the sweep carries on. Anything
+      // else — a budget invariant, a client bug — is ours, and laundering it
+      // into `STATUS:READ_FAILED` is how a broken sweep looks like a flaky
+      // partner forever. Same line metrics-sync.ts draws.
+      if (!(error instanceof SwelloError)) throw error;
+      if (error.status === 429 || error.retryAfterMs !== null) {
         providerCooldown = true;
         reason = "PROVIDER_COOLDOWN";
         const delay = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) ? Math.max(0, error.retryAfterMs) : 300_000;

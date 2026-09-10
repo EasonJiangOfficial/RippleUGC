@@ -116,3 +116,35 @@ it("marks the provider cooldown on the row it stopped at", async () => {
   await syncSwelloMetrics({ importMetrics: vi.fn() }, budget);
   expect(m.updateMany.mock.calls[0][0].data.syncReason).toBe("METRICS:PROVIDER_COOLDOWN");
 });
+
+// ── The reason must name what actually happened ─────────────────────────────
+it("records a lost CAS race as STALE, never as a provider shape problem", async () => {
+  // The comment above the precedence says a REFUSAL keeps the shape reason,
+  // because "refused" alone hides whether the provider sent an unknown counter
+  // or we lost a CAS race. The code did the opposite: `shape ?? imported.status`
+  // let the shape win over BOTH, so a lost race was filed as the provider's
+  // fault. `STALE` is a fact about us; the shape codes are facts about them.
+  m.read.mockImplementation(async input => { input.onRequest(); return { requests: 1, complete: true, observation: { id: "post", stats: { views: null, likes: null, comments: null } }, metricsAsOf: null }; });
+  await syncSwelloMetrics({ importMetrics: vi.fn().mockResolvedValue({ status: "STALE" }) }, budget);
+  expect(reasonOf()).toBe("METRICS:STALE");
+  // ...and a refusal with nothing wrong in the shape still says REFUSED.
+  m.read.mockImplementation(async input => { input.onRequest(); return { requests: 1, complete: true, observation: { id: "post", stats: { views: 1, likes: 1, comments: 1 } }, metricsAsOf: "2026-09-08T01:00:00Z" }; });
+  await syncSwelloMetrics({ importMetrics: vi.fn().mockResolvedValue({ status: "REFUSED" }) }, budget);
+  expect(reasonOf()).toBe("METRICS:REFUSED");
+});
+
+it("says STOPPED, not NO_MATCH, when the tick was switched off mid-flight", async () => {
+  // NO_MATCH is a claim about the FEED ("the post is not in it"). A tick that
+  // was shut down, or ran past its deadline, before it observed anything made
+  // no such observation — and the row must not read as "nothing to do".
+  let live = true;
+  m.read.mockImplementation(async input => { input.onRequest(); live = false; return { requests: 1, complete: true, observation: null, metricsAsOf: null }; });
+  await syncSwelloMetrics({ importMetrics: vi.fn(), shouldContinue: () => live }, budget);
+  expect(reasonOf()).toBe("METRICS:STOPPED");
+});
+
+it("keeps NO_MATCH for a complete scan of a live lane that simply has no such post", async () => {
+  m.read.mockImplementation(async input => { input.onRequest(); return { requests: 1, complete: true, observation: null, metricsAsOf: null }; });
+  await syncSwelloMetrics({ importMetrics: vi.fn() }, budget);
+  expect(reasonOf()).toBe("METRICS:NO_MATCH");
+});

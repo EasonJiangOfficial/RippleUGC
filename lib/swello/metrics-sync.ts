@@ -60,6 +60,9 @@ export async function syncSwelloMetrics(
     if (!enabled() || Date.now() >= deadline || result.requests >= budget.maxRequests || await cooldown()) { result.capped = true; break; }
     const checkedAt = new Date();
     let observation: SwelloPost | null = null, metricsAsOf: string | null = null;
+    // NO_MATCH is a claim about the FEED. It is the right default only for a
+    // scan that finished and looked; the branches below take it back for a scan
+    // that was cut short and for a tick that was stopped before it saw anything.
     let reason: SwelloMetricsSyncReason = "NO_MATCH";
     try {
       const config = swelloConfig();
@@ -85,15 +88,25 @@ export async function syncSwelloMetrics(
       }
       throw error;
     }
-    if (observation && enabled() && Date.now() < deadline) {
+    // Switched off, or out of time. Whatever the read did or did not find, this
+    // tick made no observation — and "the post is not in the feed" is not the
+    // fact to write down about a tick that stopped before it could look.
+    const stopped = !enabled() || Date.now() >= deadline;
+    if (observation && !stopped) {
       // The unknown/zero verdict belongs to metrics-policy; we only report it.
       const shape = classifyMetricsObservation(observation, metricsAsOf);
       const imported = await dependencies.importMetrics({ operationId: candidate.id, userId: candidate.scheduledPost.userId, expectedVersion: candidate.version, observation, metricsAsOf });
       if (imported.status === "APPLIED") result.applied++;
-      // A refusal keeps the SHAPE reason: "refused" alone hides whether the
-      // provider sent an unknown counter or we lost a CAS race.
-      reason = imported.status === "APPLIED" ? "APPLIED" : shape ?? imported.status;
-    } else if (observation) reason = "STOPPED";
+      // A REFUSAL keeps the SHAPE reason: "refused" alone hides whether the
+      // provider sent an unknown counter or we lost a CAS race. That is what
+      // this comment always said, and what the code did was the opposite —
+      // `shape ?? imported.status` let the shape win over STALE too, so a lost
+      // CAS race (a fact about US) was filed as a provider shape problem (a
+      // fact about THEM). STALE is now reported as STALE.
+      reason = imported.status === "APPLIED" ? "APPLIED"
+        : imported.status === "REFUSED" ? shape ?? "REFUSED"
+        : "STALE";
+    } else if (stopped) reason = "STOPPED";
     // CAS retains newer identity/state and a longer provider cooldown. A crash
     // after metric commit only retries the writer's deterministic receipt.
     await prisma.swelloOperation.updateMany({ where: { id: candidate.id, version: candidate.version, OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: checkedAt } }] }, data: { statusCheckedAt: checkedAt, syncReason: `METRICS:${reason}`, version: { increment: 1 } } });
