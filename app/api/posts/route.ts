@@ -4,6 +4,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { youtubeCreateSettingsSchema, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
 import {
   EDIT_HOLD_REQUEST_SELECT,
   EDIT_REQUEST_OPEN_STATUSES,
@@ -36,7 +37,6 @@ import {
 } from "@/lib/trial-gate";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
-import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { TERMINAL_PHASES } from "@/lib/planner/creative-phase";
@@ -217,18 +217,7 @@ const createSchema = z.object({
   youtubeSettings: z
     .record(
       z.string(),
-      z.object({
-        title: z.string().trim().min(1, "Title is required").max(100),
-        privacy: z.enum(["public", "unlisted", "private"]),
-        // Must be one of the curated videoCategory ids — rejecting unknown
-        // ids here keeps a crafted request from scheduling a post that only
-        // fails later inside the worker / YouTube Data API call.
-        categoryId: z
-          .string()
-          .min(1)
-          .refine(isValidYouTubeCategoryId, "Unknown YouTube category"),
-        madeForKids: z.boolean(),
-      }),
+      youtubeCreateSettingsSchema,
     )
     .optional(),
   // Per-account Instagram settings keyed by connectedAccountId. OPTIONAL for
@@ -697,6 +686,7 @@ export async function POST(req: NextRequest) {
 
   const youtubeAccounts = accounts.filter((a) => a.platform === "YOUTUBE");
   const youtubeSettingsMap = parsed.data.youtubeSettings ?? {};
+  const swelloYouTubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettingsMap, youtubeAccounts.map(a => a.id));
   for (const a of youtubeAccounts) {
     const s = youtubeSettingsMap[a.id];
     if (!s) {
@@ -764,12 +754,7 @@ export async function POST(req: NextRequest) {
               ? tikTokTargetFields(tiktok)
               : {}),
             ...(youtube
-              ? {
-                  youtubeTitle: youtube.title,
-                  youtubePrivacy: youtube.privacy,
-                  youtubeCategoryId: youtube.categoryId,
-                  youtubeMadeForKids: youtube.madeForKids,
-                }
+              ? youtubeTargetFields(youtube)
               : {}),
             ...(instagram?.trialReel
               ? { igTrialReelType: instagram.trialReelType }
@@ -834,6 +819,7 @@ export async function POST(req: NextRequest) {
       },
       async () => {
         await lockSwelloTikTokDefaultsInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloDefaultsIds });
+        await lockSwelloYouTubeDefaultsInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloYouTubeDefaultsIds });
         const created = await db.scheduledPost.create({
           data: buildCreateData(scheduledAt),
           include: createInclude,
