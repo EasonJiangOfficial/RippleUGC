@@ -1737,6 +1737,57 @@ async function patchHandler(
   if (footageAction && (Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults))) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
   if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && (Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults))) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
 
+  // ⚠️ HOISTED ABOVE THE SWELLO-OWNED DOOR (2026-09-10). The comment below says
+  // this guard sits "IMMEDIATELY AFTER THE PARSE" — and it did, until the Swello
+  // mutation door was inserted above it. That door handles `scheduledAt` and
+  // returns, so a boosted Swello post could be moved INSIDE the three-hour
+  // freeze the moment dispatch is enabled: the freeze was 76 lines too late to
+  // see it. The owner restated the rule today — "If it's within 3 hours of the
+  // posting time, everything should lock up" — so the freeze goes back in front
+  // of every mutation path, which is the only position that makes it true.
+  // ⛳ THE BOOSTED CHANGE FREEZE — REFUSED HERE, BEFORE ANY WRITE (2026-08-15).
+  //
+  // Owner: *"if a creator is posting with boosted they should be able to change
+  // the posting time 3 hours before, after it's within 3 hours they can't cancel
+  // or switch to normal posting or change the posting time"*. A boosted post is
+  // published BY HAND by partner staff on a real device; inside the window a
+  // person may already have it open. See `boostedChangeFrozenFrom`.
+  //
+  // PLACED IMMEDIATELY AFTER THE PARSE, ~1,100 lines above the first write, so
+  // there is no half-applied edit to undo and no Sheet call to walk back. Every
+  // refusal below carries its OWN `reason`, distinguishable from the CAS 409s,
+  // the credits 402 and the rail-exit 409s that share this route.
+  //
+  // ⚠️ THE THREE THE OWNER NAMED, PLUS DELETE. A hard delete is a cancel that
+  // also destroys the video the staff row points at, and leaving it open would
+  // make the cancel refusal a formality the creator routes around with the next
+  // button along. The other half of that pair is in `deleteHandler`.
+  const boostedFrozenFrom = boostedChangeFrozenFrom(post);
+  if (boostedFrozenFrom && post.scheduledAt && !isExistingTutorialPost) {
+    const freeze = { frozenFrom: boostedFrozenFrom, scheduledAt: post.scheduledAt };
+    if (scheduledAt !== undefined) {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-reschedule",
+        attempted: "moved to a different time",
+      });
+    }
+    if (nextStatus === "CANCELLED") {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-cancel",
+        attempted: "cancelled",
+      });
+    }
+    if (requestedPremiumRail === false) {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-unboost",
+        attempted: "switched back to normal posting",
+      });
+    }
+  }
+
   // Stored ownership, never the rollout flag, decides whether legacy mutation
   // code may run. Harmless board edits have no release/enqueue fallthrough.
   if (post.publishTransport !== null) {
@@ -1825,49 +1876,6 @@ async function patchHandler(
     return NextResponse.json(postingPausedResponseBody(), {
       status: POSTING_PAUSED_STATUS,
     });
-  }
-
-  // ⛳ THE BOOSTED CHANGE FREEZE — REFUSED HERE, BEFORE ANY WRITE (2026-08-15).
-  //
-  // Owner: *"if a creator is posting with boosted they should be able to change
-  // the posting time 3 hours before, after it's within 3 hours they can't cancel
-  // or switch to normal posting or change the posting time"*. A boosted post is
-  // published BY HAND by partner staff on a real device; inside the window a
-  // person may already have it open. See `boostedChangeFrozenFrom`.
-  //
-  // PLACED IMMEDIATELY AFTER THE PARSE, ~1,100 lines above the first write, so
-  // there is no half-applied edit to undo and no Sheet call to walk back. Every
-  // refusal below carries its OWN `reason`, distinguishable from the CAS 409s,
-  // the credits 402 and the rail-exit 409s that share this route.
-  //
-  // ⚠️ THE THREE THE OWNER NAMED, PLUS DELETE. A hard delete is a cancel that
-  // also destroys the video the staff row points at, and leaving it open would
-  // make the cancel refusal a formality the creator routes around with the next
-  // button along. The other half of that pair is in `deleteHandler`.
-  const boostedFrozenFrom = boostedChangeFrozenFrom(post);
-  if (boostedFrozenFrom && post.scheduledAt && !isExistingTutorialPost) {
-    const freeze = { frozenFrom: boostedFrozenFrom, scheduledAt: post.scheduledAt };
-    if (scheduledAt !== undefined) {
-      return boostedFreezeResponse({
-        ...freeze,
-        reason: "boosted-freeze-reschedule",
-        attempted: "moved to a different time",
-      });
-    }
-    if (nextStatus === "CANCELLED") {
-      return boostedFreezeResponse({
-        ...freeze,
-        reason: "boosted-freeze-cancel",
-        attempted: "cancelled",
-      });
-    }
-    if (requestedPremiumRail === false) {
-      return boostedFreezeResponse({
-        ...freeze,
-        reason: "boosted-freeze-unboost",
-        attempted: "switched back to normal posting",
-      });
-    }
   }
 
   // ⛳ AND THE OTHER END OF THE SAME RULE: STAFF ALREADY POSTED IT (2026-09-05).
