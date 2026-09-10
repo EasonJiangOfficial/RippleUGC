@@ -688,7 +688,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     platformPosts.map((pp) => [`${pp.connectedAccountId}:${pp.platformPostId}`, pp]),
   );
 
-  const providerTimes = await loadSwelloTargetDetails([{ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) }]);
+  const providerTimes = await loadSwelloTargetDetails([{ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) }], impersonating ? undefined : userId ?? undefined);
   // Build enriched targets with metrics
   const enrichedTargets = post.targets.map((t) => {
     const metrics = t.platformPostId

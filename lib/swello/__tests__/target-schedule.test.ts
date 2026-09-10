@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { canonicalSwelloRequest } from "../operation-journal";
 const find = vi.hoisted(() => vi.fn());
@@ -14,6 +14,16 @@ function receipt(account = "account", time = new Date("2026-09-08T12:17:00Z")) {
     accountMapping: { id: "mapping", platform: "INSTAGRAM", remoteAccountId: 287, connectedAccountId: account, connectedAccount: { platform: "INSTAGRAM", provider: "PARTNER", providerAccountId: "287", platformUserId: "partner:swello:287", scheduledPosts: [{ id: "target", scheduledPostId: "post", status: "PUBLISHED", publishedAt: time, providerPostId: "instagram_123" }] } } };
 }
 beforeEach(() => { find.mockReset().mockResolvedValue([]); });
+afterEach(() => vi.unstubAllEnvs());
+it.each(["eligible", "disabled", "consumed", "foreign", "unspecified", "stale"])("only exposes owner action for %s evidence", async mode => {
+  vi.stubEnv("SWELLO_API_KEY", "synthetic"); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", mode === "disabled" ? "false" : "true");
+  const row = receipt();
+  Object.assign(row, { state: "CONFIRMATION_REQUIRED", attemptToken: "private-attempt", version: 2, remotePostId: null, confirmationAttempt: mode === "consumed" ? { id: "private-attempt-row" } : null, confirmationWarningEvidence: { codes: ["duplicate_video"], attemptToken: "private-attempt", version: mode === "stale" ? 1 : 2, requestHash: row.requestHash } });
+  Object.assign(row.accountMapping.connectedAccount.scheduledPosts[0], { status: "SCHEDULED", publishedAt: null, providerPostId: null }); find.mockResolvedValue([row]);
+  const detail = (await loadSwelloTargetDetails([scope], mode === "foreign" ? "other" : mode === "unspecified" ? undefined : "owner")).get("post")?.get("account");
+  expect(detail?.confirmationAction).toEqual(mode === "eligible" ? { operationId: "operation", expectedVersion: 2 } : null);
+  expect(JSON.stringify(detail)).not.toMatch(/private-attempt|requestHash|attemptToken/);
+});
 it("exposes only bound confirmation warning codes", async () => {
   const row = receipt();
   Object.assign(row, { state: "CONFIRMATION_REQUIRED", attemptToken: "private-attempt", version: 2, remotePostId: null, confirmationWarningEvidence: { codes: ["duplicate_video"], attemptToken: "private-attempt", version: 2, requestHash: row.requestHash } });

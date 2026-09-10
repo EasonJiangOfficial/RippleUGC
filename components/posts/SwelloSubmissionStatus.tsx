@@ -1,7 +1,13 @@
+"use client";
+import { useId, useRef, useState } from "react";
+import { Checkbox } from "@/components/shadcn/checkbox";
+import { Button } from "@/components/shadcn/button";
 import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
 import { normalizeConfirmationWarningCodes } from "@/lib/swello/confirmation-warning-codes";
 
-type Target = { label?: string; submissionStatus?: SwelloSubmissionState | null; confirmationWarningCodes?: readonly string[] | null };
+export type SwelloConfirmationAction = { operationId: string; expectedVersion: number };
+type Confirm = (action: SwelloConfirmationAction) => Promise<string>;
+type Target = { label?: string; submissionStatus?: SwelloSubmissionState | null; confirmationWarningCodes?: readonly string[] | null; confirmationAction?: SwelloConfirmationAction | null };
 const WARNING_COPY: Record<string, string> = {
   posts_too_close: "This account has another post within six hours of this time.",
   outside_posting_window: "This time is outside the 8 AM–2 AM Eastern posting window.",
@@ -27,8 +33,39 @@ export function swelloSubmissionLabel(targets: readonly Target[]): string {
   return COPY.UNCONFIRMED.title;
 }
 
-/** Read-only local journal status. No provider text, identifiers or actions. */
-export function SwelloSubmissionStatus({ targets }: { targets: readonly Target[] }) {
+type AttemptView = { pending: boolean; result: string | null };
+function ConfirmationControl({ action, onConfirm, attempt }: { action: SwelloConfirmationAction; onConfirm: Confirm; attempt?: AttemptView }) {
+  const id = useId();
+  const [checked, setChecked] = useState(false);
+  const result = attempt?.result;
+  const pending = attempt?.pending ?? false;
+  const submit = async () => {
+    if (!checked || attempt) return;
+    await onConfirm(action);
+  };
+  if (result) return <p role="status" className="mt-3 text-themed-muted">{result === "RECEIPT_PENDING" ? "Schedule received; acceptance has not been verified." : result === "IN_PROGRESS" ? "Confirmation is being processed. Status will refresh without sending again." : "Scheduling is not confirmed. Status will refresh without sending again."}</p>;
+  return <div className="mt-3 space-y-3">
+    <div className="flex items-start gap-2"><Checkbox id={id} checked={checked} disabled={pending} onCheckedChange={value => setChecked(value === true)} /><label htmlFor={id} className="min-w-0 text-xs leading-relaxed text-themed">I understand these warnings and want to schedule this post anyway.</label></div>
+    <Button size="sm" disabled={!checked || pending} onClick={submit}>{pending ? "Confirming…" : "Confirm and schedule"}</Button>
+  </div>;
+}
+
+/** Warning text is app-owned; action metadata remains only a server candidate. */
+export function SwelloSubmissionStatus({ targets, onConfirm }: { targets: readonly Target[]; onConfirm?: Confirm }) {
+  // Keep consumed attempts above target cards: reorder/removal or a temporary
+  // missing descriptor must never offer another send for the same version.
+  const consumed = useRef(new Set<string>());
+  const [attempts, setAttempts] = useState<Record<string, AttemptView>>({});
+  const confirm: Confirm = async action => {
+    const key = `${action.operationId}:${action.expectedVersion}`;
+    if (consumed.current.has(key) || !onConfirm) return "UNKNOWN";
+    consumed.current.add(key);
+    setAttempts(previous => ({ ...previous, [key]: { pending: true, result: null } }));
+    let result = "UNKNOWN";
+    try { result = await onConfirm(action); } catch { /* Never resend uncertainty. */ }
+    setAttempts(previous => ({ ...previous, [key]: { pending: false, result } }));
+    return result;
+  };
   if (!targets.length) return null;
   return (
     <div className="space-y-2" aria-label="Swello submission status">
@@ -43,6 +80,7 @@ export function SwelloSubmissionStatus({ targets }: { targets: readonly Target[]
               <p className="font-medium text-themed">{target.label && <span>{target.label} · </span>}{copy.title}</p>
               <p className="mt-1 text-themed-muted">{copy.detail}</p>
               {warnings && <ul aria-label="Scheduling warnings" className="mt-2 list-disc space-y-1 pl-4 text-themed-muted">{warnings.map(code => <li key={code}>{WARNING_COPY[code]}</li>)}</ul>}
+              {warnings && target.confirmationAction && onConfirm && <ConfirmationControl key={`${target.confirmationAction.operationId}:${target.confirmationAction.expectedVersion}`} action={target.confirmationAction} onConfirm={confirm} attempt={attempts[`${target.confirmationAction.operationId}:${target.confirmationAction.expectedVersion}`]} />}
             </div>
           );
         })}
