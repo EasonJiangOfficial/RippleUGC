@@ -8,7 +8,7 @@ import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swe
 import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
 import { z } from "zod";
 import { classifySwelloPostMutation, isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE, SwelloMutationRefusal, type SwelloMutationKind } from "@/lib/swello/post-mutation-policy";
-import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
+import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT, swelloTransportSelectionEnabled } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
 import { applySwelloPostMutation, cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
@@ -3919,7 +3919,10 @@ async function patchHandler(
           if (ig && target.connectedAccount.platform === "INSTAGRAM") await tx.postTarget.update({ where: { id: target.id }, data: { igTrialReelType: ig.trialReel ? ig.trialReelType : null } });
         }
         tikTokSettingsApplied = true;
-        if (defaultsIds.length || youtubeDefaultsIds.length) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
+        // Ownership is never a consequence of a settings change: consent said
+        // WHICH settings to use, not WHO delivers. The one selector decides,
+        // and only while Swello can actually deliver.
+        if (swelloTransportSelectionEnabled()) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
         return result;
       });
     } else {
@@ -4198,7 +4201,6 @@ async function patchHandler(
     const retarget = await prisma.$transaction(async (tx) => {
       const tikTokDefaultsIds = swelloTikTokDefaultsAccountIds(Object.fromEntries(ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => [a.id, effectiveTikTok(a.id)!])), ownedAccounts.map(a => a.id));
       const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettingsMap, ownedAccounts.filter(a => a.platform === "YOUTUBE").map(a => a.id));
-      const defaultsIds = [...tikTokDefaultsIds, ...youtubeDefaultsIds];
       swelloTikTokDefaultsAccountIds(tiktokSettings, ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => a.id));
       await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: tikTokDefaultsIds, scheduledPostId: id });
       await lockSwelloYouTubeDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: youtubeDefaultsIds, scheduledPostId: id });
@@ -4294,7 +4296,14 @@ async function patchHandler(
       // ⚠️ IF THE true → false FLIP IS EVER UNLOCKED FOR A CHARGED ROW, that
       // path must run its own reconcile (with `onPremiumRail: false`) rather
       // than relying on a later retarget to notice — this gate will not see it.
-      const money = row.premiumRail && !defaultsIds.length
+      // ⛳ AND THE CONSENTING ROW PAYS THE SAME PRICE. `!defaultsIds.length`
+      // used to skip this reconcile for a post whose targets consented to
+      // Swello account defaults, deferring the money to an authorization that
+      // (dispatch off) never ran — so a retarget silently re-priced nothing.
+      // The row is legacy at this line (asserted above), so it is reconciled as
+      // one; selection runs after the money, and Swello authorization reconciles
+      // against the same idempotency key if it ever takes the post.
+      const money = row.premiumRail
         ? await reconcilePremiumPostCharge({
         tx,
         userId: userId!,
@@ -4310,7 +4319,7 @@ async function patchHandler(
         origin: "CREATOR_API",
           })
         : { charged: 0, refunded: 0, netCredits: 0 };
-      if (defaultsIds.length && await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id })) row = { ...row, publishTransport: SWELLO_PENDING_TRANSPORT };
+      if (swelloTransportSelectionEnabled() && await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id })) row = { ...row, publishTransport: SWELLO_PENDING_TRANSPORT };
       return { ok: true as const, row, money };
     }).catch((err: unknown) => {
       // Same shape as the release-from-hold block below: a credits refusal is a
@@ -4837,11 +4846,13 @@ async function patchHandler(
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true, targets: { where: { swelloUseAccountDefaults: true }, select: { swelloUseAccountDefaults: true }, take: 1 } },
+        select: { status: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
       if (locked.publishTransport !== null) throw new PostTransportOwnedError();
-      const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || locked.targets?.some(target => target.swelloUseAccountDefaults === true);
+      // Consent is not ownership — lib/swello/transport-selection.ts. A release
+      // never enters the Swello branch because a target prefers Swello settings.
+      const swelloSelectionEnabled = swelloTransportSelectionEnabled();
       if (swelloSelectionEnabled &&
           (locked.userId !== updated.userId || locked.campaignId !== updated.campaignId)) {
         return { ok: false as const, reason: "stale" as const };

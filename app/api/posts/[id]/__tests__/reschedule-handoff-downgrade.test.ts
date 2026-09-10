@@ -365,6 +365,12 @@ afterEach(() => {
 describe("Swello selection at PATCH placement seams", () => {
   beforeEach(() => {
     process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = "true";
+    // Selection asks whether Swello can ACTUALLY deliver — the dispatch flag
+    // AND a credential, the same config the dispatcher reads
+    // (`swelloTransportSelectionEnabled`). A flag alone used to be enough here,
+    // which meant a key-less deployment selected a transport that could then
+    // only answer DISABLED, i.e. the same strand by another route.
+    process.env.SWELLO_API_KEY = "synthetic-selection-key";
     currentRow = handedOffRow({ publishHandoff: null, publishHandoffAt: null });
     prismaMock.postTarget.findMany.mockImplementation(async (args: { where?: { status?: unknown } }) => args.where?.status ? [] : [{ connectedAccountId: "mapped-account" }]);
   });

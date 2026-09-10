@@ -259,7 +259,7 @@ describe("POST /api/posts — publish-enqueue sequence (non-managed)", () => {
 
     expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
     expect(db.scheduledPost.updateMany.mock.calls[0][0]).toEqual({
-      where: { id: "post-1", publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } },
+      where: { id: "post-1", publishTransport: null },
       data: { publishJobId: expectedJobId },
     });
 

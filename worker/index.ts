@@ -5553,7 +5553,14 @@ async function processDriveWatchFolder(
       // Empty-targets check BEFORE creating the post — previously we created
       // the ScheduledPost first and relied on Video-cascade delete to clean it
       // up, which opened a crash window with a target-less shell (#42).
-      if (targetSeeds.length === 0 && folder.swelloUseAccountDefaults !== true) {
+      // ⛳ NO EXEMPTION FOR A CONSENTING FOLDER (2026-09-10). This used to read
+      // `&& folder.swelloUseAccountDefaults !== true`, i.e. a consenting folder
+      // was allowed to create a post with ZERO targets on the theory that Swello
+      // owned it and would sort it out. With dispatch off nothing did: the row
+      // sat target-less and unpublishable forever. A folder that yields no
+      // publishable target now always takes the clean-up-and-retry path below,
+      // whatever its posting preferences say.
+      if (targetSeeds.length === 0) {
         // All accounts were skipped (missing platform settings). Clear the
         // `driveFileId` dedup marker the poll reads at the top of this function
         // so once the user configures the folder's YouTube/TikTok defaults, a
@@ -5640,7 +5647,11 @@ async function processDriveWatchFolder(
                 campaignId: folder.campaignId,
                 hasVideo: true,
                 hasTargets: lockedTargetSeeds.length > 0,
-                willPublish: !needsApproval && !(folder.swelloUseAccountDefaults === true && !lockedTargetSeeds.some(seed => seed.swelloUseAccountDefaults === true)),
+                // A held post does not publish; everything else does. Consent
+                // once suppressed this too (and with it the creation charge),
+                // which is half of how a consenting Drive import ended up
+                // neither published nor billed. See lib/scheduling/create.ts.
+                willPublish: !needsApproval,
                 premiumRail: driveStampedPremiumRail,
                 campaignBoosted: driveCampaignBoosted,
                 tx,
@@ -5687,7 +5698,14 @@ async function processDriveWatchFolder(
                     // follow the campaign, so every existing folder keeps
                     // stamping exactly what it stamps today.
                     premiumRail: driveStampedPremiumRail,
-                    ...(folder.swelloUseAccountDefaults === true && (!needsApproval || !lockedTargetSeeds.some(seed => seed.swelloUseAccountDefaults === true)) ? { publishTransport: "SWELLO_PENDING" } : {}),
+                    // ⛔ NO INLINE `publishTransport` STAMP. This row used to be
+                    // born SWELLO_PENDING whenever the folder consented, which
+                    // handed ownership to a service that (dispatch off) could
+                    // not send it and left the post refused by both rails.
+                    // `createScheduledPostRow` runs the ONE selector
+                    // (lib/swello/transport-selection.ts) immediately after the
+                    // charge, inside this same transaction, and it stamps only
+                    // when Swello can actually deliver.
                     targets: { create: lockedTargetSeeds },
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
                   },
@@ -6036,7 +6054,8 @@ async function fillPlannedSlot(args: {
   // back to the pre-claim state and rethrow (the per-file catch in
   // processDriveWatchFolder keeps the sweep fail-soft).
   try {
-    if (!hasOwnTargets && args.targetSeeds.length === 0 && folder.swelloUseAccountDefaults !== true) {
+    // No consent exemption here either — see the new-row site above.
+    if (!hasOwnTargets && args.targetSeeds.length === 0) {
       // Neither the row nor the folder config yields a publishable target.
       // Release the claim untouched so the new-row path runs and its existing
       // empty-targets cleanup deletes the Video (clearing the dedup marker for
@@ -6183,12 +6202,13 @@ async function fillPlannedSlot(args: {
           })),
         });
       }
-      const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(target => target.swelloUseAccountDefaults === true);
-      // Held rows normally retain intent on their targets. When none carries
-      // consent, reserve transport now so future folder edits cannot erase it.
-      if ((folder.swelloUseAccountDefaults === true && (!needsApproval || !hasPersistedConsent)) || (!needsApproval && hasPersistedConsent)) {
-        await tx.scheduledPost.update({ where: { id: row.id, publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" } });
-      }
+      // ⛔ NO INLINE `publishTransport` STAMP — same ruling as the new-row site.
+      // A fill used to reserve SWELLO_PENDING from the folder's consent alone,
+      // so a filled row was owned by a service that could not send it. The
+      // consent the targets carry is preserved above and is all that needs to
+      // survive a later folder edit; ownership is decided once, by the shared
+      // selector, when this post is enqueued (lib/scheduling/enqueue.ts) — and
+      // only when Swello can actually deliver.
       return row;
     }, { maxWait: 5_000, timeout: 10_000 });
 

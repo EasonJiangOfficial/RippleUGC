@@ -296,18 +296,26 @@ beforeEach(() => {
 });
 
 describe("recovery excludes all non-null stored transports", () => {
-  it("CAS excludes explicit consent even with null transport, but recovers false/null native targets", async () => {
+  // ⛳ MOVED TO THE NEW RULING (2026-09-10). This pair used to assert the
+  // opposite: that the re-enqueue CAS excluded any row whose targets carried
+  // `swelloUseAccountDefaults`, and that consent appearing mid-claim withdrew
+  // the row from recovery. That is how an overdue consenting post became
+  // invisible to the ONE sweep that exists to rescue it, while Swello (dispatch
+  // off) would not send it either. Ownership is `publishTransport` and nothing
+  // else — lib/swello/transport-selection.ts.
+  it("recovers a consenting row exactly like a native one — consent is not ownership", async () => {
     seed([row({ id: "consented", targetConsents: [true] }), row({ id: "native-false", targetConsents: [false] }), row({ id: "native-null", targetConsents: [null] })]);
     const result = await recoverOverdueScheduledPosts(NOW);
-    expect(result.recoveredIds).toEqual(["native-false", "native-null"]);
-    expect(queue.add).toHaveBeenCalledTimes(2);
-    expect(db.scheduledPost.updateMany.mock.calls.every(([args]) => args.where.targets.none.swelloUseAccountDefaults === true)).toBe(true);
+    expect(result.recoveredIds).toEqual(["consented", "native-false", "native-null"]);
+    expect(queue.add).toHaveBeenCalledTimes(3);
+    // …and no claim asks about a target at all.
+    expect(db.scheduledPost.updateMany.mock.calls.some(([args]) => "targets" in args.where)).toBe(false);
   });
-  it("does not queue when consent appears after the read but before the claim", async () => {
+  it("does not queue when a TRANSPORT appears after the read but before the claim", async () => {
     seed([row({ id: "racing" })]);
     const claim = db.scheduledPost.updateMany.getMockImplementation()!;
     db.scheduledPost.updateMany.mockImplementationOnce(async args => {
-      (store.rows as FakeRow[])[0].targetConsents = [true];
+      (store.rows as FakeRow[])[0].publishTransport = "SWELLO_PENDING";
       return claim(args);
     });
     const result = await recoverOverdueScheduledPosts(NOW);

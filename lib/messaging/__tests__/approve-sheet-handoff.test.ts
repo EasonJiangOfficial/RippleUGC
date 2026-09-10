@@ -32,7 +32,12 @@ const sheetWrite = vi.hoisted(() =>
 const chargeMock = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
 const selectSwello = vi.hoisted(() => vi.fn());
 const submitSwello = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/swello/transport-selection", () => ({ selectSwelloTransportInTx: selectSwello }));
+// The REAL `swelloTransportSelectionEnabled` (dispatch flag + credential), so
+// this file's dispatch-state cases exercise the same predicate production does.
+vi.mock("@/lib/swello/transport-selection", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/swello/transport-selection")>()),
+  selectSwelloTransportInTx: selectSwello,
+}));
 vi.mock("@/lib/swello/ready-post", () => ({ submitReadySwelloPost: submitSwello }));
 
 vi.mock("@/lib/prisma", () => {
@@ -212,10 +217,17 @@ afterEach(() => {
 describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queue", () => {
   beforeEach(configureSheet);
 
-  it.each([false, true, "disabled"])("selected approval never falls back when dispatch state=%s", async (throws) => {
-    process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = throws === "disabled" ? "false" : "true";
+  // ⛳ MOVED TO THE NEW RULING (2026-09-10). This used to run a third case,
+  // `state="disabled"`, which asserted that a post whose TARGET CONSENTED was
+  // selected for Swello and charged nothing WHILE DISPATCH WAS OFF. That is the
+  // stranding bug itself: nothing could then send the post, and nothing billed
+  // it. Consent is a settings preference, not ownership
+  // (lib/swello/transport-selection.ts), so that case now lives below as
+  // "approves a CONSENTING post onto the legacy rail while dispatch is off".
+  it.each([false, true])("selected approval never falls back when dispatch state=%s", async (throws) => {
+    process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = "true";
+    process.env.SWELLO_API_KEY = "synthetic-selection-key";
     store.users.set(CREATOR, PAID); seedHeldPost("swello-held");
-    if (throws === "disabled") store.posts.get("swello-held")!.targets = [{ swelloUseAccountDefaults: true, connectedAccount: { platform: "TIKTOK" } }];
     selectSwello.mockImplementation(async () => {
       const row = store.posts.get("swello-held")!;
       expect(row.status).toBe("SCHEDULED");
@@ -229,10 +241,38 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
     });
     expect((await handleApprovalDecision("swello-held", null, "APPROVED", "brand-1", "Acme")).success).toBe(true);
     expect(submitSwello).toHaveBeenCalledOnce();
-    if (throws === "disabled") expect(chargeMock).not.toHaveBeenCalled();
     expect(queueAdd).not.toHaveBeenCalled(); expect(sheetWrite).not.toHaveBeenCalled();
     expect(store.posts.get("swello-held")!.publishTransport).toBe("SWELLO_PENDING");
     expect(publishEvent).toHaveBeenCalled();
+  });
+
+  // ⛳ THE LIVE, UNFLAGGED REGRESSION. With dispatch OFF, a post whose target
+  // carries `swelloUseAccountDefaults` entered the Swello branch anyway, its
+  // selection (correctly) refused, and the refusal was rethrown — so approving
+  // a consented post from Discord/Slack hard-failed for the brand, and the row
+  // was released free of charge when it did not. It is an ordinary legacy post.
+  it.each([undefined, "false"])("approves a CONSENTING post onto the legacy rail while dispatch is %s", async flag => {
+    if (flag === undefined) delete process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED;
+    else process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = flag;
+    delete process.env.SWELLO_API_KEY;
+    store.users.set(CREATOR, PAID); seedHeldPost("consented");
+    store.posts.get("consented")!.targets = [{ swelloUseAccountDefaults: true, connectedAccount: { platform: "TIKTOK" } }];
+
+    const res = await handleApprovalDecision("consented", null, "APPROVED", "brand-1", "Acme");
+
+    expect(res).toMatchObject({ success: true });
+    expect(selectSwello).not.toHaveBeenCalled();
+    expect(submitSwello).not.toHaveBeenCalled();
+    // Charged like the legacy row it is, and delivered on a legacy rail.
+    expect(chargeMock).toHaveBeenCalledOnce();
+    expect(sheetWrite).toHaveBeenCalledWith("consented");
+    const row = store.posts.get("consented")!;
+    expect(row.status).toBe("SCHEDULED");
+    expect(row.publishTransport).toBeNull();
+    expect(row.publishHandoff).toBe("SHEET_PENDING");
+    // The consent itself is untouched — it still describes the settings Swello
+    // must use on the day dispatch is enabled.
+    expect(row.targets[0].swelloUseAccountDefaults).toBe(true);
   });
 
   it("enqueues NOTHING and marks the row handed off, inside the atomic claim", async () => {

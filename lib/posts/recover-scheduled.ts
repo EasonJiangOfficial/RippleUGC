@@ -44,6 +44,7 @@ import {
   NOT_HANDED_OFF_WHERE,
   resolvePublishDestination,
 } from "@/lib/scheduling/destination";
+import { LEGACY_TRANSPORT_WHERE } from "@/lib/swello/transport-selection";
 import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
 import { notTrialLapsedWhere } from "@/lib/posts/trial-hold";
 import {
@@ -261,13 +262,19 @@ export async function reEnqueueScheduledPublish(opts: {
 
   // CAS: only claim a row still SCHEDULED with the publishJobId we saw. This is
   // what makes a duplicate post impossible — see the module docblock.
+  //
+  // ⛳ AND THE OWNERSHIP HALF OF THAT CLAIM IS `LEGACY_TRANSPORT_WHERE` ALONE.
+  // It also excluded any row whose targets carried `swelloUseAccountDefaults`,
+  // which meant an overdue post that Swello was never going to send (dispatch
+  // off) was invisible to the one sweep that exists to rescue it. Consent is a
+  // settings preference; `publishTransport` is ownership. See
+  // `lib/swello/transport-selection.ts`.
   const claim = await prisma.scheduledPost.updateMany({
     where: {
       id: postId,
       status: "SCHEDULED",
       publishJobId: expectedPublishJobId,
-      publishTransport: null,
-      targets: { none: { swelloUseAccountDefaults: true } },
+      ...LEGACY_TRANSPORT_WHERE,
     },
     data: { publishJobId: newJobId },
   });

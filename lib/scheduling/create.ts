@@ -68,16 +68,22 @@ export async function createScheduledPostRow<R extends { id: string }>(
 ): Promise<R> {
   await assertSchedulingAllowed(intent);
   const row = await create();
-  // Explicit provider-default consent defers its debit to immutable Swello
-  // authorization. Other rows keep the existing creation charge. Selection and
-  // either choice remain in the caller transaction; held rows select on release.
-  if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
-    const explicitDefaults = await intent.tx.postTarget.findFirst({ where: { scheduledPostId: row.id, swelloUseAccountDefaults: true }, select: { id: true } });
-    if (explicitDefaults) {
-      if (!await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) throw new Error("Explicit Swello consent could not retain its publishing transport.");
-      return row;
-    }
-  }
+  // ⛳ CHARGE FIRST, SELECT SECOND — AND THE ORDER IS NOT NEGOTIABLE.
+  //
+  // `lib/credits/debit.ts` fails CLOSED on a post that already carries a
+  // transport (`ScheduledPostDebitRefusal("TRANSPORT_OWNED")`), so stamping
+  // before charging throws INSIDE this transaction and rolls the whole post
+  // creation back. Charging first cannot double-bill either: Swello
+  // authorization reads `premiumPostChargeState` for the SAME idempotency key
+  // and reconciles what creation already took (lib/swello/authorization.ts) —
+  // it debits only what is still outstanding.
+  //
+  // ⛔ THIS USED TO SKIP THE CHARGE FOR A CONSENTING ROW, on the premise that
+  // consent meant Swello owned the post and authorization would bill it. It did
+  // not: with dispatch off nothing ever authorized the row, so the post was
+  // never charged AND never published. Consent is a settings preference, not
+  // ownership — `lib/swello/transport-selection.ts` carries the full argument.
+  // Every row is charged as the legacy row it is until selection says otherwise.
   await recordScheduledPostsCreated(intent, [row.id]);
   if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
     await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId });

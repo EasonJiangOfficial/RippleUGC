@@ -25,12 +25,45 @@ afterEach(() => {
 });
 
 describe("buildDriveTargetSeeds", () => {
-  it("persists explicit Swello consent without substituting native settings", () => {
+  // ⛳ MOVED TO THE NEW RULING (2026-09-10). This used to assert a consenting
+  // TikTok seed carried ONLY the consent flag — no `tiktokPrivacyLevel` at all,
+  // because Swello was to supply the account's defaults. With dispatch off
+  // Swello supplies nothing and all three legacy publishers refuse a TikTok
+  // target with a null privacy level, so that seed was unpublishable on every
+  // rail. Consent is a settings preference, not ownership
+  // (lib/swello/transport-selection.ts): the seed now carries the folder's
+  // privacy level too, which the legacy rail needs and Swello's snapshot
+  // builder tolerates and does not send (lib/swello/schedule-snapshot.ts:72).
+  it("persists explicit Swello consent alongside a legacy-publishable privacy level", () => {
     expect(buildDriveTargetSeeds({ ...folder, swelloUseAccountDefaults: true }, [
       { id: "tt", platform: "TIKTOK", username: "tt" },
     ], "PENDING_APPROVAL", "Title", "[test]")).toEqual([
-      { connectedAccountId: "tt", status: "PENDING_APPROVAL", swelloUseAccountDefaults: true },
+      { connectedAccountId: "tt", status: "PENDING_APPROVAL", swelloUseAccountDefaults: true, tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" },
     ]);
+  });
+
+  // ⛔ AND THE MISSING VALUE IS NEVER GUESSED. A privacy level is the post's
+  // audience; the folder's own unconfigured-TikTok ruling (skip + warn + retry
+  // once configured) is the answer for a consenting folder too.
+  it("skips a consenting TikTok account when the folder has no privacy level, and says why", () => {
+    const warn = vi.spyOn(console, "warn");
+    expect(buildDriveTargetSeeds({ ...folder, swelloUseAccountDefaults: true, tiktokPrivacyLevel: null }, [
+      { id: "tt", platform: "TIKTOK", username: "tt" },
+    ], "SCHEDULED", "Title", "[test]")).toEqual([]);
+    expect(warn.mock.calls[0][0]).toContain("no TikTok privacy level configured");
+    expect(warn.mock.calls[0][0]).toContain("Swello account defaults are a posting preference");
+  });
+
+  // The commercial-disclosure flags are refused OUTRIGHT by Swello's snapshot
+  // builder, so a consenting seed must not carry the folder's copies of them.
+  it("keeps the folder's commercial-disclosure flags off a consenting seed", () => {
+    const [seed] = buildDriveTargetSeeds(
+      { ...folder, swelloUseAccountDefaults: true, tiktokIsBrandOrganic: true, tiktokIsBrandedContent: true, tiktokAllowComment: true },
+      [{ id: "tt", platform: "TIKTOK", username: "tt" }], "SCHEDULED", "Title", "[test]",
+    );
+    expect(seed).not.toHaveProperty("tiktokIsBrandOrganic");
+    expect(seed).not.toHaveProperty("tiktokIsBrandedContent");
+    expect(seed).not.toHaveProperty("tiktokAllowComment");
   });
 
   it.each([null, false, undefined])("never infers consent from native defaults (%s)", consent => {

@@ -1,5 +1,5 @@
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
-import { selectSwelloTransportInTx } from "@/lib/swello/transport-selection";
+import { selectSwelloTransportInTx, swelloTransportSelectionEnabled } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 /**
  * Provider-agnostic messaging dispatcher for Auto Feedback (pre-publish brand
@@ -797,13 +797,18 @@ export async function handleApprovalDecision(
           await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
           if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
           await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
-          const currentOwner = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, targets: { where: { swelloUseAccountDefaults: true }, select: { swelloUseAccountDefaults: true }, take: 1 } } });
+          const currentOwner = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true } });
           if (!currentOwner) throw new ApprovalClaimLostError();
           if (!isLegacyPublishTransport(currentOwner)) throw new ApprovalTransportRefusal();
-          const explicitSwelloDefaults = currentOwner.targets?.some(target => target.swelloUseAccountDefaults === true);
-          // Explicit Swello consent is charged only by immutable authorization,
-          // never by the legacy approval hook while sending may be disabled.
-          if (!explicitSwelloDefaults) await recordScheduledPostPublishable(
+          // ⛳ A LEGACY ROW IS CHARGED LIKE A LEGACY ROW. This used to skip the
+          // charge whenever a target carried `swelloUseAccountDefaults`, on the
+          // premise that Swello authorization would bill it — but with dispatch
+          // off nothing authorized it, so approving a consenting post released
+          // it for free and (below) then refused to release it at all. The row
+          // is legacy at this line by the check above; selection may take it
+          // afterwards, and authorization reconciles what was already paid
+          // (lib/swello/authorization.ts).
+          await recordScheduledPostPublishable(
             {
               ...railIntent,
               origin: "CREATOR_API",
@@ -814,7 +819,12 @@ export async function handleApprovalDecision(
             postId,
             handOffToSheet ? "EXTERNAL_SHEET" : "PUBLISH_QUEUE",
           );
-          const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || currentOwner.targets?.some(target => target.swelloUseAccountDefaults === true);
+          // ⛳ ONE PREDICATE, AND IT IS ABOUT SWELLO, NOT ABOUT THE POST. The
+          // "…or a target consents" half of this line is what broke Discord/Slack
+          // approval of a consenting post with dispatch OFF: it entered the
+          // Swello branch, selection (correctly) refused, and the refusal was
+          // rethrown as a hard ApprovalTransportRefusal.
+          const swelloSelectionEnabled = swelloTransportSelectionEnabled();
           const claimed = await claimPost(tx, swelloSelectionEnabled);
           // ⛳ THE CLAIM MUST DECIDE THE CHARGE, NOT FOLLOW IT.
           // `updateMany` matching zero rows is NOT an error, so without this
@@ -831,7 +841,11 @@ export async function handleApprovalDecision(
             if (swelloSelected) {
               await tx.postTarget.updateMany({ where: { scheduledPostId: postId, status: "PENDING_APPROVAL" }, data: { status: "SCHEDULED" } });
             } else {
-              if (explicitSwelloDefaults) throw new ApprovalTransportRefusal();
+              // Selection declining is an ORDINARY outcome, not a failure: the
+              // post is simply a legacy post, so it gets the legacy marker the
+              // deferred claim above left off. It used to throw here when a
+              // target consented, which turned "Swello is off today" into a
+              // hard approval failure with no way forward for the brand.
               await tx.scheduledPost.update({ where: { id: postId, publishTransport: null }, data: handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId } });
             }
           }

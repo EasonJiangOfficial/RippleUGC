@@ -322,7 +322,6 @@ describe("reEnqueueScheduledPublish", () => {
       status: "SCHEDULED",
       publishJobId: "old-job-1",
       publishTransport: null,
-      targets: { none: { swelloUseAccountDefaults: true } },
     });
     const newJobId = cas.data.publishJobId;
     expect(newJobId).toBe(`post-p1-recover-${NOW}`);

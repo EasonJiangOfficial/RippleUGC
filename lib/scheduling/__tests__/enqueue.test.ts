@@ -137,7 +137,7 @@ describe("enqueueScheduledPublish — the collapsed enqueue sequence", () => {
 
     expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
     expect(db.scheduledPost.updateMany.mock.calls[0][0]).toEqual({
-      where: { id: "post-1", publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } },
+      where: { id: "post-1", publishTransport: null },
       data: { publishJobId: expectedJobId },
     });
 
@@ -269,7 +269,7 @@ describe("enqueueScheduledPublish — EXTERNAL_SHEET handoff", () => {
 
     expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
     expect(db.scheduledPost.updateMany.mock.calls[0][0]).toEqual({
-      where: { id: "post-1", publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } },
+      where: { id: "post-1", publishTransport: null },
       // `publishJobId: null` joined the marker when the four other job-minting
       // paths (brand approve / release / reschedule / managed dispatch) started
       // sharing this fragment: two of them can be acting on a row that ALREADY
