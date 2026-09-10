@@ -32,6 +32,7 @@
  *   7. un-boosting refunds nothing, and that is written down as a value.
  */
 import { describe, it, expect } from "vitest";
+import * as ts from "typescript";
 import { $Enums } from "@prisma/client";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -847,6 +848,87 @@ describe("⛔ UN-BOOSTING REFUNDS NOTHING — a decision, written down as a valu
   });
 });
 
+function hasForbiddenFulfilmentWrite(source: string, fileName = "guard.ts"): boolean {
+  const candidate = /fulfilment\s*:\s*(?:CAMPAIGN_FULFILMENT\.)?["']?(BOOSTED|NORMAL)["']?/g;
+  const candidates = [...source.matchAll(candidate)];
+  // Parse only the handful of files containing the original guard's pattern.
+  if (candidates.length === 0) return false;
+  const scriptKind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  // Public compiler diagnostics keep malformed/unsupported syntax fail-closed;
+  // never exempt a filter using a parser-recovered, incomplete syntax tree.
+  const diagnostics = ts.transpileModule(source, { fileName, reportDiagnostics: true, compilerOptions: { target: ts.ScriptTarget.Latest, jsx: ts.JsxEmit.Preserve } }).diagnostics ?? [];
+  if (diagnostics.some(diagnostic => diagnostic.category === ts.DiagnosticCategory.Error)) return true;
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, scriptKind);
+  const propertyName = (node: ts.PropertyAssignment) => ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : "";
+  const isReadFilter = (node: ts.Node): boolean => {
+    let where = false;
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (ts.isPropertyAssignment(parent)) {
+        const name = propertyName(parent);
+        if (["data", "create", "update", "upsert", "connectOrCreate"].includes(name)) return false;
+        if (name === "where") where = true;
+      }
+      if (ts.isCallExpression(parent)) {
+        if (!where || !ts.isPropertyAccessExpression(parent.expression)) return false;
+        const call = parent.expression;
+        // A where argument is a filter even on update/delete. A sibling data
+        // write is classified separately; nested write payloads fail above.
+        if (!["findMany", "findFirst", "findFirstOrThrow", "findUnique", "findUniqueOrThrow", "count", "aggregate", "groupBy", "update", "updateMany", "delete", "deleteMany", "upsert"].includes(call.name.text)) return false;
+        let receiver: ts.Expression = call.expression;
+        while (ts.isPropertyAccessExpression(receiver)) receiver = receiver.expression;
+        return ts.isIdentifier(receiver) && ["prisma", "tx"].includes(receiver.text);
+      }
+    }
+    return false;
+  };
+  const safeStarts = new Set<number>();
+  const visit = (node: ts.Node) => {
+    if (ts.isPropertyAssignment(node) && propertyName(node) === "fulfilment" && isReadFilter(node)) {
+      // Exempt only this exact property occurrence, never another candidate
+      // nested in its value or a type annotation outside the filter.
+      for (const match of candidates) {
+        if (match.index === node.getStart(file) && match.index + match[0].length <= node.end) safeStarts.add(match.index);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return candidates.some(match => !safeStarts.has(match.index));
+}
+
+describe("fulfilment writer guard classification", () => {
+  it("allows a nested read-only where filter", () => {
+    expect(hasForbiddenFulfilmentWrite('prisma.swelloAccountMapping.findMany({ where: { creatorMapping: { campaign: { fulfilment: "BOOSTED" } } } });')).toBe(false);
+  });
+  it("allows an update filter when its data does not write fulfilment", () => {
+    expect(hasForbiddenFulfilmentWrite('tx.campaign.updateMany({ where: { fulfilment: "NORMAL" }, data: { name: "Renamed" } });')).toBe(false);
+  });
+  it("detects a write inside a valid TypeScript generic arrow", () => {
+    expect(hasForbiddenFulfilmentWrite('const write = <T>(value: T) => prisma.campaign.update({ data: { fulfilment: "BOOSTED" } });')).toBe(true);
+  });
+  it("fails closed when candidate syntax cannot be parsed", () => {
+    expect(hasForbiddenFulfilmentWrite('const write = <T>(value: T) => prisma.campaign.update({ data: { fulfilment: "BOOSTED" } });', "guard.tsx")).toBe(true);
+  });
+  it("allows a proven read filter in a valid TSX file", () => {
+    expect(hasForbiddenFulfilmentWrite('const view = <div />; prisma.campaign.findMany({ where: { fulfilment: "BOOSTED" } });', "guard.tsx")).toBe(false);
+  });
+  it.each([
+    'const data: { fulfilment: "BOOSTED" } = getData(); prisma.campaign.update({ data });',
+    'prisma.campaign.findMany({ where: { fulfilment: "NORMAL" } }); const data: { fulfilment: "BOOSTED" } = getData(); prisma.campaign.update({ data });',
+  ])("retains unmatched type-annotation candidates: %s", source => {
+    expect(hasForbiddenFulfilmentWrite(source)).toBe(true);
+  });
+  it.each([
+    'prisma.campaign.update({ where: { id }, data: { fulfilment: "BOOSTED" } });',
+    'prisma.campaign.update({ where: { fulfilment: "NORMAL" }, data: { fulfilment: "BOOSTED" } });',
+    'prisma.campaign.update({ data: { children: { create: { fulfilment: CAMPAIGN_FULFILMENT.BOOSTED } } } });',
+    'prisma.campaign.update({ data: { payload: { where: { fulfilment: "BOOSTED" } } } });',
+    'const data = { fulfilment: "BOOSTED" }; prisma.campaign.update({ data });',
+  ])("still catches a real or unproven write: %s", source => {
+    expect(hasForbiddenFulfilmentWrite(source)).toBe(true);
+  });
+});
+
 describe("⛳ THE DRIVER IS WIRED — an engine with no caller is not a feature", () => {
   it("⛔ the recurring charge has a CRON caller", async () => {
     // This repo has already shipped this exact failure once: `grantCycleCredits`
@@ -895,10 +977,9 @@ describe("⛳ THE DRIVER IS WIRED — an engine with no caller is not a feature"
       const rel = file.slice(root.length).replace(/\\/g, "/");
       if (ALLOWED.has(rel)) continue;
       const src = stripComments(readFileSync(file, "utf8"));
-      // A write is `fulfilment:` appearing in a Prisma `data` position. The
-      // cheap, honest approximation: the token followed by a BOOSTED/NORMAL
-      // value anywhere outside the two owning modules.
-      if (/fulfilment\s*:\s*(?:CAMPAIGN_FULFILMENT\.)?["']?(BOOSTED|NORMAL)["']?/.test(src)) {
+      // Exempt only proven Prisma where-filter ancestry. Data/nested writes
+      // and unproven standalone objects retain the original fail-closed guard.
+      if (hasForbiddenFulfilmentWrite(src, file)) {
         writers.push(rel);
       }
     }
