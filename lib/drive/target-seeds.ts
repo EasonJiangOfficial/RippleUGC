@@ -6,6 +6,7 @@
  * required / stamped onto each target.
  */
 export type DriveTargetSeed = {
+  swelloUseAccountDefaults?: boolean;
   connectedAccountId: string;
   status: "PENDING_APPROVAL" | "SCHEDULED";
   tiktokPrivacyLevel?: string;
@@ -23,6 +24,7 @@ export type DriveTargetSeed = {
 
 /** Folder fields the seed builder reads (subset of DriveWatchFolder). */
 export type DriveFolderPlatformDefaults = {
+  swelloUseAccountDefaults?: boolean | null;
   youtubePrivacy: string | null;
   youtubeCategoryId: string | null;
   youtubeMadeForKids: boolean | null | undefined;
@@ -72,6 +74,10 @@ export function buildDriveTargetSeeds(
         youtubeMadeForKids: folder.youtubeMadeForKids,
       });
     } else if (account.platform === "TIKTOK") {
+      if (folder.swelloUseAccountDefaults === true) {
+        seeds.push({ connectedAccountId: account.id, status, swelloUseAccountDefaults: true });
+        continue;
+      }
       if (!folder.tiktokPrivacyLevel) {
         console.warn(
           `${label} Skipping TikTok @${account.username}: folder has no TikTok privacy level configured. Configure it in the Drive watch folder settings.`,

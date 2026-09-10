@@ -1,0 +1,91 @@
+import type { Prisma } from "@prisma/client";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+import { lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal, tikTokTargetFields, type TikTokPostInput, usesSwelloTikTokDefaults } from "./tiktok-settings";
+
+const nativeFields = ["tiktokPrivacyLevel", "tiktokAllowComment", "tiktokAllowDuet", "tiktokAllowStitch", "tiktokIsBrandOrganic", "tiktokIsBrandedContent"] as const;
+export class DriveSwelloSettingsRefusal extends Error {
+  constructor(message = "Swello TikTok defaults require current owned Swello TikTok accounts on the boosted rail. Native and Swello TikTok accounts cannot share one folder mode.") { super(message); }
+}
+
+/** Only an explicit request changes consent; omitted settings preserve NULL. */
+export function driveTikTokFields(input: Record<string, unknown> & { tiktokSettings?: TikTokPostInput }) {
+  const hasNative = nativeFields.some(key => input[key] !== undefined);
+  if (input.tiktokSettings !== undefined && hasNative) throw new DriveSwelloSettingsRefusal("Choose either TikTok account defaults or native TikTok settings, not both.");
+  if (input.tiktokSettings !== undefined) {
+    if (usesSwelloTikTokDefaults(input.tiktokSettings)) return { swelloUseAccountDefaults: true };
+    return tikTokTargetFields(input.tiktokSettings);
+  }
+  return hasNative ? { swelloUseAccountDefaults: false } : {};
+}
+
+type FolderSnapshot = {
+  id: string; userId: string; campaignId: string; updatedAt: Date;
+  swelloUseAccountDefaults?: boolean | null; premiumRail: boolean | null; postToAccountIds: string[];
+};
+
+/** Same user/campaign lock order as manual settings. Do not hold locks over Drive I/O. */
+export async function lockDriveFolderInTx(tx: Prisma.TransactionClient, input: {
+  userId: string; campaignId: string; existing: FolderSnapshot | null;
+}) {
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id=${input.userId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${input.campaignId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM "DriveWatchFolder" WHERE "campaignId"=${input.campaignId} FOR UPDATE`;
+  const current = await tx.driveWatchFolder.findUnique({ where: { campaignId: input.campaignId } });
+  if (input.existing ? !current || current.id !== input.existing.id || current.userId !== input.userId || current.updatedAt.getTime() !== input.existing.updatedAt.getTime() : current !== null) {
+    throw new DriveSwelloSettingsRefusal("Drive settings changed during this operation. Please retry.");
+  }
+  return current;
+}
+
+export async function validateDriveSwelloSettingsInTx(tx: Prisma.TransactionClient, input: {
+  userId: string; campaignId: string; existing: FolderSnapshot | null; data: Record<string, unknown>;
+}) {
+  const current = await lockDriveFolderInTx(tx, input);
+  const effective = { ...current, ...input.data };
+  if (effective.swelloUseAccountDefaults !== true) return;
+  // Stopping imports must remain possible after capability loss.
+  if (current?.swelloUseAccountDefaults === true && input.data.isActive === false && Object.keys(input.data).every(key => key === "isActive")) return;
+  if (effective.tiktokIsBrandOrganic === true || effective.tiktokIsBrandedContent === true) throw new DriveSwelloSettingsRefusal("Clear commercial disclosures before choosing Swello account defaults.");
+  const campaign = await tx.campaign.findUnique({ where: { id: input.campaignId } });
+  const premiumRail = stampPremiumRail(campaign?.fulfilment === "BOOSTED", effective.premiumRail as boolean | null);
+  const ids = effective.postToAccountIds as string[];
+  const accounts = await tx.connectedAccount.findMany({ where: { id: { in: ids }, userId: input.userId, campaignId: input.campaignId, disconnectedAt: null }, select: { id: true, platform: true, provider: true } });
+  const tiktok = accounts.filter(account => account.platform === "TIKTOK");
+  if (accounts.length !== new Set(ids).size || !tiktok.length || tiktok.some(account => account.provider !== "PARTNER")) throw new DriveSwelloSettingsRefusal();
+  try {
+    await lockSwelloTikTokDefaultsInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: tiktok.map(account => account.id) });
+  } catch (error) {
+    if (error instanceof SwelloTikTokSettingsRefusal) throw new DriveSwelloSettingsRefusal();
+    throw error;
+  }
+  const available = await tx.swelloAccountMapping.count({ where: { connectedAccountId: { in: tiktok.map(account => account.id) }, schedulable: true } });
+  if (available !== tiktok.length) throw new DriveSwelloSettingsRefusal();
+}
+
+/** Imports retain consent even after capability loss. Authorization owns the
+ * later refusal/debit; this lock only verifies that saved intent did not change. */
+export async function lockDriveImportSettingsInTx(tx: Prisma.TransactionClient, folder: FolderSnapshot) {
+  const current = await lockDriveFolderInTx(tx, { userId: folder.userId, campaignId: folder.campaignId, existing: folder });
+  const campaign = await tx.campaign.findUnique({ where: { id: folder.campaignId } });
+  if (!current?.isActive || !campaign || campaign.userId !== folder.userId || campaign.archivedAt ||
+      current.swelloUseAccountDefaults !== folder.swelloUseAccountDefaults ||
+      current.premiumRail !== folder.premiumRail ||
+      JSON.stringify(current.postToAccountIds) !== JSON.stringify(folder.postToAccountIds) ||
+      (folder.swelloUseAccountDefaults === true && !stampPremiumRail(campaign.fulfilment === "BOOSTED", current.premiumRail))) {
+    throw new DriveSwelloSettingsRefusal("Drive ownership, rail or settings changed during import. Import remains blocked.");
+  }
+  for (const accountId of [...folder.postToAccountIds].sort()) {
+    await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${accountId} FOR UPDATE`;
+  }
+  const accounts = await tx.connectedAccount.findMany({ where: {
+    id: { in: folder.postToAccountIds }, userId: folder.userId, disconnectedAt: null,
+    ...(folder.swelloUseAccountDefaults === true ? { campaignId: folder.campaignId } : {}),
+    ...sameRailWhere(!stampPremiumRail(campaign.fulfilment === "BOOSTED", current.premiumRail)),
+  }, select: { id: true, platform: true, username: true } });
+  if (accounts.length !== new Set(folder.postToAccountIds).size) {
+    if (folder.swelloUseAccountDefaults === true) return [];
+    throw new DriveSwelloSettingsRefusal("Drive posting accounts changed during import. Please review the folder settings.");
+  }
+  return accounts;
+}

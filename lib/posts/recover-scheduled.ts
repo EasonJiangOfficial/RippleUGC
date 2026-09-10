@@ -267,6 +267,7 @@ export async function reEnqueueScheduledPublish(opts: {
       status: "SCHEDULED",
       publishJobId: expectedPublishJobId,
       publishTransport: null,
+      targets: { none: { swelloUseAccountDefaults: true } },
     },
     data: { publishJobId: newJobId },
   });
