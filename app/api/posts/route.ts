@@ -3,7 +3,8 @@
  * GET  /api/posts  — list all scheduled posts for the user
  */
 import { NextRequest, NextResponse } from "next/server";
-import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
 import { youtubeCreateSettingsSchema, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
 import {
   EDIT_HOLD_REQUEST_SELECT,

@@ -45,6 +45,7 @@ export function buildAuthorizedSwelloScheduleBody(source: Pick<Source, "caption"
   const { client_reference: _reference, ...body } = validateSwelloScheduleInput({
     accounts: [target.remoteAccountId], caption: source.caption, scheduled_for: source.scheduledAt,
     video_url: videoUrl, ...(target.title !== undefined ? { title: target.title } : {}),
+    ...(target.platform === "TIKTOK" && target.soundUrl !== undefined ? { sound_url: target.soundUrl } : {}),
     client_reference: "internal-authorization-validation",
   });
   return body;

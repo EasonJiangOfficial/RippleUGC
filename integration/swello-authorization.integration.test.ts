@@ -53,6 +53,20 @@ beforeEach(async () => {
 });
 
 describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
+  it.each([null, "https://www.tiktok.com/music/changed-9876543210"])("changed TikTok sound %s refuses the old paid claim", async changed => {
+    const accountId = "swello-atomic-8878";
+    const sound = "https://www.tiktok.com/music/synthetic-1234567890";
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "TIKTOK" } });
+    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { platform: "TIKTOK" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { swelloUseAccountDefaults: true, tiktokSoundUrl: sound } });
+    const result = await prepare();
+    const op = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, accountMappingId: `${accountId}-map` } });
+    expect(op.requestBody).toMatchObject({ sound_url: sound });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { tiktokSoundUrl: changed } });
+    await expect(claimAuthorizedSwelloSchedule(result.operationIds[0], uid)).rejects.toMatchObject({ reason: "SOURCE_CHANGED" });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "INTENT" } })).toBe(2);
+    expect(await balance()).toBe(9);
+  });
   it("TikTok explicit account defaults authorize one racing send lease", async () => {
     const accountId = "swello-atomic-8878";
     await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "TIKTOK" } });

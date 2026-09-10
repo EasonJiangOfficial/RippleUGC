@@ -56,6 +56,45 @@ const params = Promise.resolve({ id: pid });
 const request = (body: unknown, suffix = "") => new NextRequest(`http://localhost/api/posts/${pid}${suffix}`, { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
 const ttId = "swello-patch-9912";
 const accountDefaults = { mode: "SWELLO_ACCOUNT_DEFAULTS" };
+const selectedSound = "https://www.tiktok.com/music/synthetic-1234567890";
+it("TikTok replacement account never inherits another account's sound", async () => {
+  await tikTokFixture();
+  const replacement = "swello-patch-9913";
+  await db.connectedAccount.update({ where: { id: replacement }, data: { platform: "TIKTOK" } });
+  await db.swelloAccountMapping.update({ where: { id: `${replacement}-map` }, data: { platform: "TIKTOK" } });
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { swelloUseAccountDefaults: true, tiktokSoundUrl: selectedSound } });
+  const response = await PATCH(request({ postToAccountIds: [replacement], tiktokSettings: { [replacement]: accountDefaults } }), { params });
+  expect(response.status, JSON.stringify(await response.json())).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: replacement } })).toMatchObject({ swelloUseAccountDefaults: true, tiktokSoundUrl: null });
+});
+it.each([false, true])("TikTok sound omission preserves the same account, retarget=%s", async retarget => {
+  await tikTokFixture();
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { swelloUseAccountDefaults: true, tiktokSoundUrl: selectedSound } });
+  const response = await PATCH(request({ ...(retarget ? { postToAccountIds: [ttId] } : {}), tiktokSettings: { [ttId]: accountDefaults } }), { params });
+  expect(response.status, JSON.stringify(await response.json())).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ tiktokSoundUrl: selectedSound });
+  const clearSound = await PATCH(request({ tiktokSettings: { [ttId]: { ...accountDefaults, soundUrl: null } } }), { params });
+  expect(clearSound.status, JSON.stringify(await clearSound.json())).toBe(200);
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ tiktokSoundUrl: null, swelloUseAccountDefaults: true });
+});
+it("TikTok retarget refuses a sound changed after its carryover read", async () => {
+  await tikTokFixture();
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { swelloUseAccountDefaults: true, tiktokSoundUrl: selectedSound } });
+  const original = appDb.postTarget.findMany.bind(appDb.postTarget);
+  let changed = false;
+  const spy = vi.spyOn(appDb.postTarget, "findMany").mockImplementation((async (args: any) => {
+    const result = await original(args);
+    if (!changed && args.where?.connectedAccount?.platform === "TIKTOK") {
+      changed = true;
+      await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { tiktokSoundUrl: null } });
+    }
+    return result;
+  }) as typeof appDb.postTarget.findMany);
+  try {
+    expect((await PATCH(request({ postToAccountIds: [ttId] }), { params })).status).toBe(409);
+    expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ tiktokSoundUrl: null });
+  } finally { spy.mockRestore(); }
+});
 const youtubeDefaults = { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Explicit YouTube title", madeForKids: false };
 async function youTubeFixture() {
   await db.connectedAccount.update({ where: { id: ttId }, data: { platform: "YOUTUBE" } });
@@ -134,12 +173,12 @@ async function tikTokFixture() {
   await db.scheduledPost.update({ where: { id: pid }, data: { status: "PENDING_APPROVAL", creatorRequireApproval: true } });
   await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "PENDING_APPROVAL" } });
 }
-it("TikTok POST stores explicit defaults on a held mapped target", async () => {
+it.each([undefined, null, selectedSound])("TikTok POST stores explicit defaults and sound %s on a held mapped target", async soundUrl => {
   await tikTokFixture();
-  const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "new fixture", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: true, premiumRail: true, tiktokSettings: { [ttId]: accountDefaults } }) }));
+  const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "new fixture", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: true, premiumRail: true, tiktokSettings: { [ttId]: { ...accountDefaults, soundUrl } } }) }));
   const body = await response.json();
   expect(response.status, JSON.stringify(body)).toBe(201);
-  expect(await db.postTarget.findFirst({ where: { scheduledPostId: body.id, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true });
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: body.id, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true, tiktokSoundUrl: soundUrl ?? null });
   expect(edges.submit).not.toHaveBeenCalled();
 });
 it.each(["INSTAGRAM", "YOUTUBE"] as const)("mapped %s ready POST preserves legacy funding before Swello selection", async platform => {
@@ -229,12 +268,12 @@ it("TikTok POST refuses revoked mapping without creating or charging", async () 
 });
 it("TikTok settings-only PATCH stores consent and native settings revoke it", async () => {
   await tikTokFixture();
-  let response = await PATCH(request({ tiktokSettings: { [ttId]: accountDefaults } }), { params });
+  let response = await PATCH(request({ tiktokSettings: { [ttId]: { ...accountDefaults, soundUrl: selectedSound } } }), { params });
   expect(response.status, JSON.stringify(await response.json())).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true });
   response = await PATCH(request({ tiktokSettings: { [ttId]: { privacyLevel: "PUBLIC_TO_EVERYONE", allowComment: false, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false } } }), { params });
   expect(response.status, JSON.stringify(await response.json())).toBe(200);
-  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: false, tiktokAllowComment: false });
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: false, tiktokAllowComment: false, tiktokSoundUrl: null });
 });
 it("TikTok account-only retarget carries explicit consent", async () => {
   await tikTokFixture();

@@ -4,7 +4,8 @@
  * DELETE /api/posts/[id] — cancel a scheduled post
  */
 import { NextRequest, NextResponse } from "next/server";
-import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
 import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
 import { z } from "zod";
 import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
@@ -3920,6 +3921,7 @@ async function patchHandler(
           select: {
             connectedAccountId: true,
             swelloUseAccountDefaults: true,
+            tiktokSoundUrl: true,
             tiktokPrivacyLevel: true,
             tiktokAllowComment: true,
             tiktokAllowDuet: true,
@@ -3934,7 +3936,7 @@ async function patchHandler(
         .filter((t) => t.swelloUseAccountDefaults === true || t.tiktokPrivacyLevel)
         .map((t): [string, TikTokTargetSettings] => [
           t.connectedAccountId,
-          t.swelloUseAccountDefaults === true ? { mode: "SWELLO_ACCOUNT_DEFAULTS" } : {
+          t.swelloUseAccountDefaults === true ? { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: t.tiktokSoundUrl ?? null } : {
             privacyLevel:
               t.tiktokPrivacyLevel as "PUBLIC_TO_EVERYONE",
             allowComment: t.tiktokAllowComment,
@@ -3950,10 +3952,14 @@ async function patchHandler(
     );
     // Body settings win (the user touched the TikTok section); else carry over
     // the saved ones (the user only changed something else, e.g. YouTube).
-    const effectiveTikTok = (
-      accountId: string,
-    ): TikTokTargetSettings | undefined =>
-      tiktokSettingsMap[accountId] ?? existingTikTokByAccount.get(accountId);
+    const effectiveTikTok = (accountId: string): TikTokTargetSettings | undefined => {
+      const requested = tiktokSettingsMap[accountId];
+      const prior = existingTikTokByAccount.get(accountId);
+      if (requested && usesSwelloTikTokDefaults(requested) && requested.soundUrl === undefined) {
+        return { ...requested, soundUrl: prior && usesSwelloTikTokDefaults(prior) ? prior.soundUrl ?? null : null };
+      }
+      return requested ?? prior;
+    };
     for (const a of ownedAccounts.filter((x) => x.platform === "TIKTOK")) {
       const s = effectiveTikTok(a.id);
       if (!s) {
@@ -4159,7 +4165,15 @@ async function patchHandler(
         const fresh = freshYouTubeTargets.find(t => t.connectedAccountId === account.id);
         if ((before?.swelloUseAccountDefaults === true || fresh?.swelloUseAccountDefaults === true) && JSON.stringify(before) !== JSON.stringify(fresh)) throw new SwelloTikTokSettingsRefusal();
       }
-      const freshTikTokTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: { in: ["TIKTOK", "YOUTUBE"] } } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true } });
+      const freshTikTokTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: { in: ["TIKTOK", "YOUTUBE"] } } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true, tiktokSoundUrl: true } });
+      for (const account of ownedAccounts.filter(a => a.platform === "TIKTOK")) {
+        const requested = tiktokSettings?.[account.id];
+        if (requested && (!usesSwelloTikTokDefaults(requested) || requested.soundUrl !== undefined)) continue;
+        const before = existingTikTokByAccount.get(account.id);
+        const fresh = freshTikTokTargets.find(t => t.connectedAccountId === account.id);
+        const beforeConsent = !!before && usesSwelloTikTokDefaults(before);
+        if (beforeConsent !== (fresh?.swelloUseAccountDefaults === true) || (beforeConsent ? before.soundUrl ?? null : null) !== (fresh?.tiktokSoundUrl ?? null)) throw new SwelloTikTokSettingsRefusal();
+      }
       for (const target of targetRows) {
         if (tiktokSettings?.[target.connectedAccountId] !== undefined || youtubeSettings?.[target.connectedAccountId] !== undefined) continue;
         const prior = freshTikTokTargets.find(t => t.connectedAccountId === target.connectedAccountId);

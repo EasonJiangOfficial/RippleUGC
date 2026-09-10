@@ -2720,6 +2720,8 @@ model PlannerRowValues {
 model PostTarget {
   /// Explicit creator consent to Swello account defaults. Null is not consent.
   swelloUseAccountDefaults Boolean?
+  /// Creator-selected Swello TikTok music link; null keeps the video's sound.
+  tiktokSoundUrl String?
   id                 String     @id @default(cuid())
   scheduledPostId    String
   connectedAccountId String
