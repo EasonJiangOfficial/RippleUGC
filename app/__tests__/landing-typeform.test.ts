@@ -403,9 +403,24 @@ describe("localStorage is the store, and nothing server-side crept back in", () 
     expect(decide.indexOf(stamp)).toBeLessThan(exit);
   });
 
-  it("reads the ONE key, after mount, and never during render", () => {
-    // Reading storage during render is a hydration mismatch.
-    expect(pageCode).toMatch(/useEffect\(\(\) => \{\s*const saved = readAnswers\(\);/);
+  // MOVED TO THE NEW RULING (2026-09-10), not weakened. Both of this test's
+  // original guarantees survive verbatim below — the read is still after mount
+  // and stale answers are still not shown as current. What changed is the
+  // "ONE key" half: the store is now SCOPED PER CREATOR, because the single
+  // shared key meant that on a shared browser the next account to sign in
+  // adopted the previous creator's income projection. /pricing/decide adopts an
+  // anonymous set into a per-user key and deletes the original, so this page
+  // must pass an identity or it would show a creator who HAS answered the
+  // generic ceilings — their answers intact but invisible to this surface.
+  it("reads after mount and never during render, now scoped to the signed-in creator", () => {
+    // Reading storage during render is a hydration mismatch. Still an effect.
+    expect(pageCode).toMatch(/useEffect\(\(\) => \{[\s\S]{0,400}?const saved = readAnswers\(/);
+    // The read is IDENTITY-AWARE — not the bare anonymous key it used to be.
+    expect(pageCode).toMatch(/const saved = readAnswers\(landingUserId\);/);
+    // ⚠️ AND IT WAITS FOR THE SESSION. Reading while `status === "loading"`
+    // would race an unresolved id to a false "no answers" and boot the form at
+    // question one for somebody who already answered.
+    expect(pageCode).toContain('if (landingSessionStatus === "loading") return;');
     // ⛔ STALE ANSWERS ARE NOT SHOWN AS CURRENT.
     expect(pageCode).toContain("if (saved && !isStale(saved.answeredAt))");
   });

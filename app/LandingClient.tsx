@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { useSession } from "next-auth/react";
 // (removed: the "How we stack up" competitor comparison section — owner
 // request 2026-07-24, LANDING PAGE ONLY. components/CompetitorComparisonTable
 // stays in the tree and is still imported/rendered by app/pricing/page.tsx;
@@ -463,8 +464,24 @@ function LandingPageBody() {
     | { startOnReveal: false }
     | undefined
   >(undefined);
+  // ⛳ IDENTITY-AWARE, BECAUSE THE STORE IS NOW SCOPED PER CREATOR.
+  //
+  // `readAnswers()` with no id reads the ANONYMOUS key — which is exactly right
+  // for the logged-out visitor this page is built for. But /pricing/decide now
+  // ADOPTS an anonymous set into a per-user key on first signed-in read and
+  // DELETES the original, because leaving it there let the next account to sign
+  // in on a shared browser adopt a stranger's income projection.
+  //
+  // Without an id here, a creator who has answered would come back to the
+  // landing page and find the generic ceilings again — their answers are safe,
+  // this page simply could not see them. `status` is read so the read WAITS for
+  // the session rather than racing it to a false "no answers".
+  const { data: landingSession, status: landingSessionStatus } = useSession();
+  const landingUserId =
+    (landingSession?.user as { id?: string } | undefined)?.id ?? null;
   useEffect(() => {
-    const saved = readAnswers();
+    if (landingSessionStatus === "loading") return;
+    const saved = readAnswers(landingUserId);
     // ⚠️ STALE ANSWERS ARE NOT SHOWN AS CURRENT. Over 90 days old and the
     // badges stay generic until the visitor re-runs the flow, rather than
     // presenting a projection from a job they may no longer have — so a stale
@@ -481,7 +498,7 @@ function LandingPageBody() {
       return;
     }
     setFlowBoot({ startOnReveal: false });
-  }, []);
+  }, [landingUserId, landingSessionStatus]);
   const [showContact, setShowContact] = useState(false);
   // Earning-potential headline uses the Max plan (highest capacity).
   const maxEarnings = computePlanEarnings("max");

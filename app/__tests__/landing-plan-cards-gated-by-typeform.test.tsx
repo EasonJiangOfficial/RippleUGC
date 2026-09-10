@@ -32,6 +32,16 @@ import { NEED_DEFAULTS } from "@/components/pricing/flow/recommend";
 import { PRICING } from "@/lib/pricing-display";
 
 /* ── The decorative half of the page, stubbed ──────────────────────────── */
+// The landing page reads the answer store scoped to the signed-in creator, so
+// it calls useSession(). These tests mount LandingClient in isolation, outside
+// the root layout's <AuthProvider>, where next-auth throws rather than
+// returning "unauthenticated". Mocking it as a LOGGED-OUT visitor keeps every
+// assertion below meaning exactly what it meant before: an anonymous visitor
+// reading the anonymous key.
+vi.mock("next-auth/react", () => ({
+  useSession: () => ({ data: null, status: "unauthenticated" as const }),
+}));
+
 vi.mock("next/dynamic", () => ({
   default: () => {
     const Stub = () => null;
