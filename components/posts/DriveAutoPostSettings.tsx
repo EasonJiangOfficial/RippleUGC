@@ -133,6 +133,7 @@ import {
 import { formatHandle } from "@/lib/platform-display";
 import { TimeField } from "@/components/ui/TimeField";
 import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
+import { tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -177,6 +178,7 @@ interface Campaign {
 
 interface DriveWatchConfig {
   swelloUseAccountDefaults?: boolean | null;
+  tiktokSoundUrl?: string | null;
   igFacebookCrosspost?: boolean | null;
   id: string;
   campaignId: string;
@@ -586,6 +588,7 @@ export function DriveAutoPostSettings({
   // "is either brand flag set" (the DB stores only the two brand booleans).
   const [driveTiktok, setDriveTiktok] = useState<TikTokSettings>(DEFAULT_TIKTOK_SETTINGS);
   const [driveSwelloConsent, setDriveSwelloConsent] = useState(false);
+  const [driveTikTokSound, setDriveTikTokSound] = useState("");
   const [driveSwelloReconfirmationRequired, setDriveSwelloReconfirmationRequired] = useState(false);
   const [driveSwelloInstagram, setDriveSwelloInstagram] = useState<boolean | null>(null);
   const [driveInstagramReconfirmationRequired, setDriveInstagramReconfirmationRequired] = useState(false);
@@ -714,6 +717,13 @@ export function DriveAutoPostSettings({
   const driveSwelloMode = driveSwelloConsent || driveSwelloReconfirmationRequired || driveWatch?.swelloUseAccountDefaults === true || selectedTikTokAccounts.some(account => account.swelloTikTokDefaultsAvailable === true);
   const driveSwelloAvailable = driveRail === "BOOSTED" && selectedTikTokAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => driveAccountsOnCampaign.some(account => account.id === id)) && selectedTikTokAccounts.every(account => account.swelloTikTokDefaultsAvailable === true && selectableDriveAccountIds.has(account.id));
   const driveSwelloUnavailableCopy = "Swello posting defaults require Boosted posting and verified Swello accounts for every selected TikTok account. Mixed native and Swello TikTok accounts cannot share these folder settings.";
+  const resetTikTokConsent = () => {
+    setDriveTikTokSound("");
+    if (driveSwelloMode) {
+      setDriveSwelloConsent(false);
+      setDriveSwelloReconfirmationRequired(true);
+    }
+  };
   const selectedInstagramAccounts = driveAccountsOnCampaign.filter(account => account.platform === "INSTAGRAM" && driveSelectedAccounts.has(account.id));
   const driveInstagramIntent = driveSwelloInstagram !== null || driveInstagramReconfirmationRequired;
   const driveInstagramAvailable = driveRail === "BOOSTED" && selectedInstagramAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => selectableDriveAccountIds.has(id)) && selectedInstagramAccounts.every(account => account.provider === "PARTNER" && account.swelloInstagramAvailable === true);
@@ -746,6 +756,7 @@ export function DriveAutoPostSettings({
   // ─── Fetch drive watch config when campaign changes ────────────────────────
   useEffect(() => {
     let cancelled = false;
+    setDriveTikTokSound("");
     setDriveSwelloInstagram(null);
     setDriveInstagramReconfirmationRequired(false);
     if (!driveCampaignId) {
@@ -776,6 +787,7 @@ export function DriveAutoPostSettings({
           );
           setDriveTiktok(tiktokSettingsFromWatch(data));
           setDriveSwelloConsent(data.swelloUseAccountDefaults === true);
+          setDriveTikTokSound(data.swelloUseAccountDefaults === true ? data.tiktokSoundUrl ?? "" : "");
           setDriveSwelloReconfirmationRequired(false);
           setDriveYoutube(youtubeSettingsFromWatch(data));
           setDriveInstagram(instagramSettingsFromWatch(data));
@@ -924,6 +936,7 @@ export function DriveAutoPostSettings({
                 }
                 setDriveTiktok(tiktokSettingsFromWatch(data));
                 setDriveSwelloConsent(data.swelloUseAccountDefaults === true);
+                setDriveTikTokSound(data.swelloUseAccountDefaults === true ? data.tiktokSoundUrl ?? "" : "");
                 setDriveSwelloReconfirmationRequired(false);
                 setDriveYoutube(youtubeSettingsFromWatch(data));
                 setDriveInstagram(instagramSettingsFromWatch(data));
@@ -989,6 +1002,7 @@ export function DriveAutoPostSettings({
                 }
                 setDriveTiktok(tiktokSettingsFromWatch(data));
                 setDriveSwelloConsent(data.swelloUseAccountDefaults === true);
+                setDriveTikTokSound(data.swelloUseAccountDefaults === true ? data.tiktokSoundUrl ?? "" : "");
                 setDriveSwelloReconfirmationRequired(false);
                 setDriveYoutube(youtubeSettingsFromWatch(data));
                 setDriveInstagram(instagramSettingsFromWatch(data));
@@ -1070,6 +1084,7 @@ export function DriveAutoPostSettings({
         return;
       }
       setDriveWatch(null);
+      setDriveTikTokSound("");
       setDriveSwelloInstagram(null);
       setDriveInstagramReconfirmationRequired(false);
       setSelectedFolderId("");
@@ -1096,6 +1111,7 @@ export function DriveAutoPostSettings({
       next.add(id);
     }
     setDriveSelectedAccounts(next);
+    setDriveTikTokSound("");
     resetInstagramConsent();
     if (driveSwelloMode) { setDriveSwelloConsent(false); setDriveSwelloReconfirmationRequired(true); }
   };
@@ -1112,6 +1128,7 @@ export function DriveAutoPostSettings({
    * does for a fresh folder — every visible target on, nothing hidden and armed.
    */
   const handleDriveRailChange = (next: PostRail) => {
+    if (next !== driveRail) resetTikTokConsent();
     if (next !== driveRail) resetInstagramConsent();
     setDrivePremiumRail(next === "BOOSTED");
     const nextAccounts = new Set(driveAccountsOnCampaign.filter(a => accountMatchesRail(a, next)).map(a => a.id));
@@ -1169,6 +1186,7 @@ export function DriveAutoPostSettings({
     );
     if (driveSwelloMode && !driveSwelloAvailable) { toast.error(driveSwelloUnavailableCopy); return; }
     if (driveSwelloMode && !driveSwelloConsent) { toast.error("Confirm the TikTok accounts’ posting defaults before saving."); return; }
+    if (driveSwelloMode && driveTikTokSound !== "" && !tikTokSoundUrlSchema.safeParse(driveTikTokSound).success) { toast.error("Use a canonical HTTPS TikTok music link, or leave this empty."); return; }
     if (hasTikTok && !driveSwelloMode && !isTikTokSettingsValid(driveTiktok)) {
       toast.error(
         "Finish the TikTok settings below: pick who can view, and if disclosure is on choose at least one content type.",
@@ -1252,7 +1270,7 @@ export function DriveAutoPostSettings({
       // brand booleans (cleared when disclosure is off, since toggling it off
       // already resets them in the TikTokPostSettings component).
       if (driveSwelloMode) {
-        body.tiktokSettings = { mode: "SWELLO_ACCOUNT_DEFAULTS" };
+        body.tiktokSettings = { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: driveTikTokSound || null };
       } else if (hasTikTok) {
         body.tiktokPrivacyLevel = driveTiktok.privacyLevel || null;
         body.tiktokAllowComment = driveTiktok.allowComment;
@@ -1389,13 +1407,16 @@ export function DriveAutoPostSettings({
   // includes every field that is not `undefined`.
   const handleClearReadyFolder = async () => {
     if (!driveCampaignId || !driveWatch) return;
-    if (driveInstagramIntent || typeof driveWatch.igFacebookCrosspost === "boolean") {
+    if (driveInstagramIntent || typeof driveWatch.igFacebookCrosspost === "boolean" || driveSwelloMode) {
       // READY selects the import source. Stage this change with the other
       // settings so the existing Swello choice cannot authorize a new source.
       setReadyFolderInput("");
-      setDriveSwelloInstagram(null);
-      setDriveInstagramReconfirmationRequired(true);
-      toast.info("READY clearing is pending. Confirm Instagram settings and save to import from the linked folder.");
+      if (driveInstagramIntent || typeof driveWatch.igFacebookCrosspost === "boolean") {
+        setDriveSwelloInstagram(null);
+        setDriveInstagramReconfirmationRequired(true);
+      }
+      resetTikTokConsent();
+      toast.info("READY clearing is pending. Confirm posting settings and save to import from the linked folder.");
       return;
     }
     setClearingReady(true);
@@ -1957,7 +1978,7 @@ export function DriveAutoPostSettings({
                                 folders={driveFolders}
                                 selectedId={selectedFolderId}
                                 onSelect={(id, name) => {
-                                  if (id !== selectedFolderId) resetInstagramConsent();
+                                  if (id !== selectedFolderId) { resetInstagramConsent(); resetTikTokConsent(); }
                                   setSelectedFolderId(id);
                                   setSelectedFolderName(name);
                                   setShowFolderPicker(false);
@@ -1980,7 +2001,7 @@ export function DriveAutoPostSettings({
                                   const match = val.trim().match(/\/folders\/([a-zA-Z0-9_-]+)/);
                                   if (match) {
                                     const folderId = match[1];
-                                    if (folderId !== selectedFolderId) resetInstagramConsent();
+                                    if (folderId !== selectedFolderId) { resetInstagramConsent(); resetTikTokConsent(); }
                                     const existing = driveFolders.find((f) => f.id === folderId);
                                     setSelectedFolderId(folderId);
                                     setSelectedFolderName(existing?.name ?? `Folder (${folderId.slice(0, 8)}...)`);
@@ -2009,7 +2030,7 @@ export function DriveAutoPostSettings({
                         readyFolderId={driveWatch?.readyFolderId ?? null}
                         readyFolderName={driveWatch?.readyFolderName ?? null}
                         value={readyFolderInput}
-                        onChange={value => { if (value !== readyFolderInput) resetInstagramConsent(); setReadyFolderInput(value); }}
+                        onChange={value => { if (value !== readyFolderInput) { resetInstagramConsent(); resetTikTokConsent(); } setReadyFolderInput(value); }}
                         onClear={handleClearReadyFolder}
                         clearing={clearingReady}
                       />
@@ -2300,7 +2321,8 @@ export function DriveAutoPostSettings({
                               : "."}
                           </p>
                           {driveSwelloMode ? <>
-                            <SwelloTikTokSettings accountId={rep?.id ?? "saved-folder"} username={rep?.username ?? "Saved TikTok accounts"} checked={driveSwelloConsent} onChange={setDriveSwelloConsent} disabled={driveSaving || !driveSwelloAvailable} />
+                            <SwelloTikTokSettings accountId={rep?.id ?? "saved-folder"} username={rep?.username ?? "Saved TikTok accounts"} checked={driveSwelloConsent} onChange={checked => { setDriveSwelloConsent(checked); if (!checked) setDriveTikTokSound(""); }} disabled={driveSaving || !driveSwelloAvailable} soundUrl={driveTikTokSound} onSoundUrlChange={setDriveTikTokSound} />
+                            <p className="text-xs text-themed-muted">This optional sound applies to future TikTok videos imported from this folder.</p>
                             {!driveSwelloAvailable && <p role="alert" className="text-xs text-themed-muted">{driveSwelloUnavailableCopy}</p>}
                           </> : <TikTokPostSettings
                             key={rep.id}

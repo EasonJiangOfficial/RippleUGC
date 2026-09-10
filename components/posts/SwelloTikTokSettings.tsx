@@ -12,7 +12,7 @@ export interface SwelloTikTokSettingsProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
-  /** Manual composer only; omit the callback to keep Drive unchanged. */
+  /** Optional sound input shared by manual and Drive posting settings. */
   soundUrl?: string;
   onSoundUrlChange?: (value: string) => void;
 }
