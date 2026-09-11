@@ -1,7 +1,11 @@
-# Current handoff — creator rollout and resumed app work
+# Current handoff — Swello correctness, V2 admin, and the product backlog
 
-Read [the current dated snapshot](handoffs/2026-09-06-resumed/HANDOFF.md) first.
+Read [the current dated snapshot](handoffs/2026-09-10-swello-and-v2-admin/HANDOFF.md) first.
 
-The owner resumed work. Priority: every creator sees Decide from September7 midnight Pacific; free MAX trial, Catalyst10%first-month offer, legacy proration, and trial Discord chats with Lite downgrade removal. Worker/email repair is verified live; app rollout is still in review/integration.
+**Swello is NOT on production.** Only PR #1660 (the VA heartbeat retirement) merged
+today. 23 commits sit unmerged on `claude/charming-bardeen-k6bcei` with eight open
+HIGH findings, and the integration suites have never run against any of it.
 
-The snapshot links the full prior paused-work inventory and repair plan. Those items are preserved, not completed. Do not use this checkout's older design branch as the production codebase; integration is in `/private/tmp/ripple-resume-rollout` from `origin/main`.
+The previous snapshot (`handoffs/2026-09-06-resumed/`) describes V2 as "not
+production yet". That is STALE — the owner confirmed on 2026-09-10 that V2 is live,
+which is why the admin panel's pre-V2 tier surfaces became the urgent work.
