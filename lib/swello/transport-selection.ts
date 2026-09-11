@@ -75,6 +75,31 @@ export async function selectSwelloTransportInTx(
   tx: Prisma.TransactionClient,
   input: { scheduledPostId: string; userId: string },
 ): Promise<boolean> {
+  // ⛳ THE GATE IS READ BEFORE ANY ROW LOCK, AND THAT ORDERING IS THE POINT.
+  //
+  // This used to be `process.env` — free, synchronous, and connection-less — so
+  // asking it in the middle of the locked section cost nothing. It is a
+  // SiteSettings read now, which on a cache miss acquires a SECOND POOLED
+  // CONNECTION. Asking it after the `FOR UPDATE` below meant holding a row lock
+  // on this transaction's connection while waiting for another one out of the
+  // same pool: under saturation every connection can end up holding a lock and
+  // waiting for a peer that will never be freed.
+  //
+  // Read first, lock second. `getSiteSettings` caches for 30 s, so this is
+  // usually not a query at all.
+  //
+  // ⚠️ IT CANNOT MOVE FURTHER DOWN, AND IT DOES NOT NEED TO MOVE FURTHER UP.
+  // The ownership answer below (`publishTransport !== null`) must still be read
+  // under the lock and must still be returned even when the switch is OFF — a
+  // post already stamped mid-flight is owned by Swello whatever the switch says
+  // now, and reporting otherwise would hand a live Swello post to a legacy rail.
+  //
+  // The cost of reading marginally early is a microsecond window in which an
+  // operator flips the switch OFF between this read and the stamp. That post is
+  // caught downstream: `dispatchSwelloSchedule` re-gates FRESH immediately
+  // before sending, so it is stamped-but-never-sent, which is the same state as
+  // any post awaiting dispatch.
+  const selectionEnabled = await swelloTransportSelectionEnabled();
   await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${input.scheduledPostId} FOR UPDATE`;
   const post = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: {
     userId: true, premiumRail: true, status: true, publishTransport: true, publishJobId: true, publishHandoff: true,
@@ -82,8 +107,9 @@ export async function selectSwelloTransportInTx(
   if (!post || post.userId !== input.userId) return false;
   if (post.publishTransport !== null) return post.publishTransport === SWELLO_PENDING_TRANSPORT || post.publishTransport === "SWELLO";
   // Nothing may be selected while Swello cannot send. A post that stays here is
-  // a complete legacy post, not a deferred Swello one.
-  if (!(await swelloTransportSelectionEnabled())) return false;
+  // a complete legacy post, not a deferred Swello one. (Read above the lock —
+  // see the note at the top of this function.)
+  if (!selectionEnabled) return false;
   if (!post.premiumRail || post.status !== "SCHEDULED" || post.publishJobId || post.publishHandoff) return false;
   const targets = await tx.postTarget.findMany({ where: { scheduledPostId: input.scheduledPostId }, select: { connectedAccountId: true } });
   if (!targets.length) return false;

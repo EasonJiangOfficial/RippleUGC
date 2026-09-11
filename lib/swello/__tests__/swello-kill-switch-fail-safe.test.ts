@@ -142,13 +142,34 @@ describe("a settings read that THROWS is OFF", () => {
     expect(await swelloShadowDispatchConfig()).not.toBeNull();
   });
 
-  it("the fresh dispatch read retries nothing and asks every time", async () => {
-    db.findUnique.mockRejectedValue(brownout());
+  it("the dispatch read is FRESH — a cached answer cannot outlive an operator's flip", async () => {
+    // ⚠️ THIS TEST USED TO PROVE NOTHING, and it is worth saying why so it is
+    // not rewritten back. It rejected the read with `brownout()` and then
+    // asserted the call count grew. A REJECTED read never populates the 30 s
+    // cache, so the count grows whether or not `{ fresh: true }` is passed —
+    // the assertion passed identically against a fully cached implementation.
+    // Caught by adversarial verification, 2026-09-11.
+    //
+    // A SUCCEEDING read is the whole point: only then does a cache exist to
+    // bypass.
+    invalidateSettingsCache();
+    db.findUnique.mockResolvedValue({ swelloEnabled: true });
+
     await swelloScheduleDispatchConfig();
-    const first = db.findUnique.mock.calls.length;
+    const afterFirst = db.findUnique.mock.calls.length;
+    expect(afterFirst).toBeGreaterThan(0);
+
     await swelloScheduleDispatchConfig();
     // `{ fresh: true }` bypasses the 30 s cache: an operator's flip must be seen
     // within one dispatch, not up to 30 s and one more published post later.
-    expect(db.findUnique.mock.calls.length).toBeGreaterThan(first);
+    expect(db.findUnique.mock.calls.length).toBeGreaterThan(afterFirst);
+
+    // ⛳ AND THE OTHER DIRECTION, so the assertion above cannot pass for the
+    // uninteresting reason that nothing caches at all: a NON-fresh read of the
+    // same settings must NOT re-query. If this ever fails, the test above has
+    // stopped proving freshness and started proving the absence of a cache.
+    const beforeCached = db.findUnique.mock.calls.length;
+    await getSwelloEnabled();
+    expect(db.findUnique.mock.calls.length).toBe(beforeCached);
   });
 });

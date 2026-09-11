@@ -38,6 +38,7 @@
 import { pathToFileURL } from "node:url";
 import { SwelloClient } from "../lib/swello/client";
 import { swelloConfig } from "../lib/swello/config";
+import { getSwelloEnabled } from "../lib/site-settings";
 import { SwelloError } from "../lib/swello/errors";
 import { previewSwelloScheduleRequest, SwelloShadowRefused } from "../lib/swello/shadow-transport";
 
@@ -48,6 +49,36 @@ export async function checkSwelloReadiness() {
     process.exitCode = 2;
     return;
   }
+  // ⛳ THE KILL SWITCH IS REPORTED HERE, NOT ENFORCED HERE, AND THAT IS A
+  // DELIBERATE EXCEPTION TO "nothing reaches Swello while the switch is off".
+  //
+  // This script's whole purpose is to answer "is Swello ready?" BEFORE an
+  // operator turns it on. Gating it on the switch makes that impossible —
+  // the check you run to decide whether to flip the switch cannot itself
+  // require the switch. Two further facts make the exception safe: reaching
+  // here at all requires an explicit `--live` (the default mode sends
+  // NOTHING), and these three calls are read-only GETs that publish nothing,
+  // mutate nothing and charge nothing.
+  //
+  // What it must never be is SILENT. An operator who killed Swello and then
+  // sees provider traffic deserves to know why, so the switch state and the
+  // bypass travel in the output. Best-effort: this script is routinely run
+  // without a database, and a missing DATABASE_URL must not turn a readiness
+  // probe into a crash, so an unreadable switch reports UNKNOWN.
+  let killSwitch: "ON" | "OFF" | "UNKNOWN" = "UNKNOWN";
+  try {
+    killSwitch = (await getSwelloEnabled({ fresh: true })) ? "ON" : "OFF";
+  } catch {
+    killSwitch = "UNKNOWN";
+  }
+  console.log(JSON.stringify({
+    mode: "LIVE_READINESS",
+    killSwitch,
+    bypassedKillSwitch: killSwitch !== "ON",
+    note: killSwitch === "ON"
+      ? "Swello is enabled; these reads reflect the live integration."
+      : "Read-only readiness probe run with --live while Swello is not enabled. Nothing was published, mutated or charged.",
+  }));
   const client = new SwelloClient({ ...config, timeoutMs: 10_000, maxPages: 1 });
   const checks = [
     ["capabilities", async () => {
