@@ -244,7 +244,7 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
  * group; only independently confirmed IDs get cancellation authority.
  * Retrying this coordinator only finalizes stored proof, never repeats DELETE. */
 export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch?: typeof fetch } = {}) {
-  const config = swelloScheduleDispatchConfig();
+  const config = await swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED" as const, results: [] };
   const ids = await prisma.$transaction(async tx => {
     const scope = await scopeInTx(tx, input, true);
@@ -263,7 +263,7 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
   const results: Array<{ operationId: string; status: string }> = [];
   let stopped = false;
   for (const scheduleId of ids) {
-    if (!swelloScheduleDispatchConfig()) { stopped = true; break; }
+    if (!(await swelloScheduleDispatchConfig())) { stopped = true; break; }
     const claimed = await prisma.$transaction(async tx => {
       const scope = await scopeInTx(tx, input, true);
       const schedule = scope.group.find(op => op.id === scheduleId)!;
@@ -286,7 +286,7 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
       return refuse("INVALID_GROUP");
     }, options);
     if (claimed.send) {
-      const sendConfig = swelloScheduleDispatchConfig();
+      const sendConfig = await swelloScheduleDispatchConfig();
       if (!sendConfig) {
         // No HTTP was invoked: persist an explicitly unsent intent, not an
         // uncertain attempt. Only this exact no-send marker may be resumed.
@@ -413,7 +413,7 @@ export async function applySwelloPostMutation(
   input: Scope & { next: { description?: string; hashtags?: string | null; scheduledAt?: string }; baseRevision?: number },
   dependencies: { fetch?: typeof fetch } = {},
 ): Promise<SwelloPostMutationResult> {
-  const config = swelloScheduleDispatchConfig();
+  const config = await swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED", revision: null, results: [] };
   const prepared = await prisma.$transaction(async tx => {
     const scope = await scopeInTx(tx, input, true, false, true);
@@ -467,7 +467,7 @@ export async function applySwelloPostMutation(
 
   const results: SwelloPostMutationOutcome[] = [];
   for (const operationId of prepared.operationIds) {
-    if (!swelloScheduleDispatchConfig()) break;
+    if (!(await swelloScheduleDispatchConfig())) break;
     const claimed = await prisma.$transaction(async tx => {
       await scopeInTx(tx, input, true, false, true);
       await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${operationId} FOR UPDATE`;
@@ -492,7 +492,7 @@ export async function applySwelloPostMutation(
       return { op: current, send: false };
     }, options);
     if (claimed.send) {
-      const sendConfig = swelloScheduleDispatchConfig();
+      const sendConfig = await swelloScheduleDispatchConfig();
       if (!sendConfig) {
         // Provably no HTTP ran: persist an explicitly unsent intent so the same
         // immutable key can be resumed, not an uncertain attempt.
@@ -539,7 +539,7 @@ export async function confirmSwelloPostMutation(
   operationId: string,
   dependencies: { fetch?: typeof fetch } = {},
 ): Promise<SwelloPostMutationOutcome> {
-  const config = swelloScheduleDispatchConfig();
+  const config = await swelloScheduleDispatchConfig();
   const operation = await prisma.swelloOperation.findUnique({ where: { id: operationId } });
   if (!operation || operation.action !== "PATCH" || operation.scheduledPostId !== input.scheduledPostId) return refuse("INVALID_GROUP");
   if (!config || TERMINAL_PATCH_STATES.has(operation.state) || operation.state === "INTENT") return { operationId, state: operation.state, verdict: null, divergence: null };
@@ -672,7 +672,7 @@ export async function authorizeSwelloPostReplacement(
   input: Scope,
   dependencies: { fetch?: typeof fetch } = {},
 ): Promise<SwelloReplacementAuthorization> {
-  const config = swelloScheduleDispatchConfig();
+  const config = await swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED" };
   const openedAt = new Date();
   const snapshot = await prisma.$transaction(async tx => {

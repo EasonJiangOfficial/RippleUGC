@@ -57,6 +57,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     // operator has explicitly pulled the brake.
     paypalAllSendsEnabled: true,
     trendingDropsEnabled: false,
+    swelloEnabled: false,
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,
     inspirationMaxScrapePerRun: 50,

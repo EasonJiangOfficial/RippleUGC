@@ -25,7 +25,7 @@ export async function submitReadySwelloPost(
   input: { userId: string; scheduledPostId: string },
   dependencies: { fetch?: typeof fetch; now?: () => Date } = {},
 ): Promise<SwelloReadyPostResult> {
-  if (!swelloScheduleDispatchConfig()) return { status: "DISABLED" };
+  if (!(await swelloScheduleDispatchConfig())) return { status: "DISABLED" };
   let authorized;
   try {
     // Replacements/edits need their own confirmed protocol. This coordinator

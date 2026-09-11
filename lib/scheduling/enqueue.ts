@@ -196,7 +196,7 @@ export async function enqueueScheduledPublish(
   const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true } });
   const alreadySwello = owner?.publishTransport === "SWELLO" || owner?.publishTransport === SWELLO_PENDING_TRANSPORT;
   const selectedSwello = alreadySwello || (owner && isLegacyPublishTransport(owner) &&
-    swelloTransportSelectionEnabled() &&
+    await swelloTransportSelectionEnabled() &&
     await prisma.$transaction(tx => selectSwelloTransportInTx(tx, { scheduledPostId: postId, userId: intent.userId })));
   if (selectedSwello) {
     // Outside all legacy charge/compensation blocks. A disabled, blocked, or

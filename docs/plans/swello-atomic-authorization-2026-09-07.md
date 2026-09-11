@@ -2,7 +2,9 @@
 
 This is a local, default-off foundation. No route, cron, worker, approval handler,
 or editor release invokes it. Applying its additive migration or setting the
-dispatch flag does not complete the Swello cutover. Existing normal Post for Me
+dispatch gate does not complete the Swello cutover. (That gate is the admin
+kill switch `SiteSettings.swelloEnabled` since 2026-09-11; it was the
+`SWELLO_SCHEDULE_DISPATCH_ENABLED` env flag when this was written.) Existing normal Post for Me
 and premium Sheet callers remain unchanged.
 
 `authorizeSwelloSchedule({ userId, scheduledPostId, revision, transport: 'SWELLO' })`

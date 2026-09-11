@@ -122,6 +122,28 @@ describe("the field map is TOTAL over the schema", () => {
     }
   });
 
+  // ⛳ NEW (2026-09-11). The Swello kill switch is TIER 1, not TIER 0, and the
+  // line is worth pinning in both directions: `settings.payouts` is the
+  // CREATOR-MONEY tier and Swello moves none of it, while what Swello DOES do —
+  // publish a creator's video to a third party on their behalf and debit their
+  // credits — is exactly the outbound-reach shape `trendingDropsEnabled`
+  // carries. Filing it under payouts would widen that grant past its name.
+  it("the Swello kill switch is settings.security, never settings.payouts", () => {
+    expect(SETTINGS_FIELD_GRANT.swelloEnabled).toBe("settings.security");
+    expect(SETTINGS_FIELD_GRANT.swelloEnabled).toBe(
+      SETTINGS_FIELD_GRANT.trendingDropsEnabled,
+    );
+  });
+
+  // ⛔ THE CREDENTIAL NEVER BECOMES A SETTING. `SWELLO_API_KEY` stays in the
+  // environment: a secret must never live in a row this route reads back to an
+  // admin client, and `filterUnreadableSettings` would happily return it.
+  it("no Swello CREDENTIAL is an admin-writable setting", () => {
+    for (const key of Object.keys(SETTINGS_FIELD_GRANT))
+      expect(key.toLowerCase(), key).not.toMatch(/key|secret|token|password/);
+    expect(SCHEMA_KEYS.filter((k) => /key|secret|token/i.test(k))).toEqual([]);
+  });
+
   it("the dead / misleading columns are full-admin-only", () => {
     // maintenanceMode reads as a posting kill switch and is not one.
     for (const k of ["maintenanceMode", "prePostScrollMin", "postPostScrollMin"]) {

@@ -28,7 +28,7 @@ const refuse = (reason: SwelloAuthorizedClaimRefusal["reason"]): never => { thro
 export async function claimAuthorizedSwelloSchedule(
   operationId: string, userId: string, clock: () => Date = () => new Date(), expected?: SwelloExpectedClaim,
 ) {
-  if (!swelloScheduleDispatchConfig()) return refuse("DISABLED");
+  if (!(await swelloScheduleDispatchConfig())) return refuse("DISABLED");
   if (!operationId || !userId) return refuse("INVALID_AUTHORIZATION");
   try {
     return await prisma.$transaction(async tx => {

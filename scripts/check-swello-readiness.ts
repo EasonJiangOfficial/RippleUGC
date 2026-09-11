@@ -4,14 +4,21 @@
  * 1. Shadow schedule (THE DEFAULT, and what `--shadow-schedule` selects):
  *    prints the EXACT POST /v1/schedule request Ripple would send — method,
  *    path, headers with the credential redacted, and body — plus the synthetic
- *    acceptance the client accepts. NO NETWORK CALL, NO SWELLO_API_KEY AND NO
- *    DATABASE (lib/swello/shadow-transport.ts), so it runs anywhere and its
- *    output is the artifact to hand the partner for the outstanding wire
- *    evidence (docs/integrations/SWELLO-REMAINING-CUTOVER.md):
+ *    acceptance the client accepts. NO NETWORK CALL and NO SWELLO_API_KEY
+ *    (lib/swello/shadow-transport.ts), so its output is the artifact to hand the
+ *    partner for the outstanding wire evidence
+ *    (docs/integrations/SWELLO-REMAINING-CUTOVER.md):
  *      npx tsx scripts/check-swello-readiness.ts
- *    Refused (exit 3) while ANY live Swello switch is on (`SWELLO_LIVE_FLAGS`):
- *    a system that is talking to the provider must not answer a send question
- *    with a shadow.
+ *    Refused (exit 3) while the live Swello switch is on
+ *    (`SiteSettings.swelloEnabled`, the admin kill switch that replaced the five
+ *    SWELLO_*_ENABLED env flags on 2026-09-11): a system that is talking to the
+ *    provider must not answer a send question with a shadow.
+ *    ⚠️ That switch is a DATABASE value, so this mode reads one row where it
+ *    used to read `process.env`. It still RUNS ANYWHERE: an unreadable settings
+ *    database answers "not live" (getSwelloEnabled swallows the throw), which is
+ *    the same answer that makes dispatch refuse — so shadow and live stay
+ *    mutually exclusive even in the failure state, and a laptop with no database
+ *    still prints the artifact.
  *
  * 2. Live readiness (`--live-readiness`, and ONLY that): three read-only
  *    requests, no retries, no mutation, no identity/token output. Needs
@@ -139,8 +146,8 @@ export async function printSwelloScheduleShadowPayload(
         JSON.stringify({
           mode: "SHADOW_SCHEDULE",
           sent: false,
-          refused: "SWELLO_LIVE_FLAGS_ON",
-          flags: error.flags,
+          refused: "SWELLO_ENABLED",
+          switches: error.switches,
         }),
       );
       process.exitCode = 3;

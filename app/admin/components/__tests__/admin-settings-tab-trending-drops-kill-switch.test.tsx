@@ -52,6 +52,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     paypalAllSendsEnabled: true,
     // Schema default (@default(false)) — off until an admin opts in.
     trendingDropsEnabled: false,
+    swelloEnabled: false,
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,
     inspirationMaxScrapePerRun: 50,

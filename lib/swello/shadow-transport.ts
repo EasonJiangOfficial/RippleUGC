@@ -16,17 +16,23 @@
  *      client itself; no caller can substitute a real `fetch`.
  *   3. The credential is never read. `swelloShadowDispatchConfig()` does not
  *      touch `SWELLO_API_KEY`, so a shadow request could not authenticate even
- *      if something did send it — and it returns null while ANY live Swello
- *      switch is on (`SWELLO_LIVE_FLAGS`, config.ts), so a system that is
- *      talking to the provider on any path can never silently shadow instead.
+ *      if something did send it — and it returns null while the live Swello
+ *      switch is on (`SiteSettings.swelloEnabled`, config.ts), so a system that
+ *      is talking to the provider on any path can never silently shadow instead.
  *
- * ⛔ IT CANNOT PERSIST. This module imports `./client`, `./config` and `./types`
- * and nothing else, so there is no path from any shadow entry point to
- * `@/lib/prisma`, the dispatcher, the journal or the claim. That is the whole
- * of the fix for the poisoning documented below, and it is enumerated (not
- * sampled) by `__tests__/swello-shadow-isolation.test.ts`, which walks the
- * transitive import closure of every `lib/swello/shadow*.ts` and fails if it
- * ever reaches a module that touches `swelloOperation`.
+ * ⛔ IT CANNOT PERSIST — and note what that does and does not say NOW.
+ * The kill switch moved from five env vars into `SiteSettings.swelloEnabled`
+ * (owner 2026-09-11), so answering "is this box live?" is a database read and
+ * this closure necessarily reaches `@/lib/site-settings` → `@/lib/prisma`. It
+ * reaches NOTHING ELSE: no dispatcher, no journal, no claim, no
+ * `swelloOperation`, no `$transaction`, and the single query it can make is the
+ * `siteSettings.findUnique` behind the switch. That is the property that
+ * actually mattered — the poisoning documented below was shadow MINTING
+ * OPERATION ROWS a live sweep then took provider GETs for, and reading one
+ * boolean cannot do that. `__tests__/swello-shadow-isolation.test.ts` still
+ * enumerates (not samples) the closure against EVERY module that touches
+ * `swelloOperation`, and additionally pins that `siteSettings` is the only
+ * model shadow mode may read at runtime.
  *
  * ⚠️ WHAT THIS REPLACES. `lib/swello/shadow-dispatch.ts` used to run the REAL
  * dispatcher: it took the operation's claim (version bump, attempt token) and
@@ -42,7 +48,7 @@
  * value never enters the record object and cannot leak at print time.
  */
 import { SwelloClient, validateSwelloScheduleInput } from "./client";
-import { swelloLiveFlagsEnabled, swelloShadowDispatchConfig } from "./config";
+import { SWELLO_LIVE_SWITCH, swelloShadowDispatchConfig } from "./config";
 import type { SwelloPlatform, SwelloSchedule } from "./types";
 
 export const SWELLO_SHADOW_REDACTION = "[REDACTED]";
@@ -306,26 +312,35 @@ export function createSwelloShadowTransport(
   return { fetch: shadow, runId, contentId, records, last: () => records.at(-1) };
 }
 
-/** Thrown instead of shadowing while any live Swello switch is on. A system
+/** Thrown instead of shadowing while the live Swello switch is on. A system
  * that is talking to the provider must fail loudly rather than quietly not
- * send — and must never mint rows a differently-flagged sweep would pick up. */
+ * send — and must never mint rows a sweep would pick up. */
 export class SwelloShadowRefused extends Error {
   constructor(
-    readonly reason: "LIVE_FLAGS_ON",
-    readonly flags: readonly string[] = [],
+    readonly reason: "SWELLO_ENABLED",
+    readonly switches: readonly string[] = [],
   ) {
     super(
-      `Swello shadow mode is refused while a live Swello switch is on: ${flags.join(", ") || "unknown"}.`,
+      `Swello shadow mode is refused while the live Swello switch is on: ${switches.join(", ") || "unknown"}.`,
     );
     this.name = "SwelloShadowRefused";
   }
 }
 
 /** The one place shadow mode decides it may run. Every entry point below calls
- * it, so the exclusion cannot be true of one caller and false of another. */
-function shadowConfigOrRefuse() {
-  const config = swelloShadowDispatchConfig();
-  if (!config) throw new SwelloShadowRefused("LIVE_FLAGS_ON", swelloLiveFlagsEnabled());
+ * it, so the exclusion cannot be true of one caller and false of another.
+ *
+ * ⛳ AND IT STAYS EXCLUSIVE IN THE FAILURE STATE TOO. The switch now lives in
+ * `SiteSettings.swelloEnabled`, so answering "are we live?" is a database read
+ * that can fail. `getSwelloEnabled` answers OFF for a thrown read — which makes
+ * `swelloScheduleDispatchConfig()` refuse to dispatch AND makes shadow mode
+ * permitted, in the same breath. A box that cannot reach the settings database
+ * is not a box that is publishing to Swello, so shadow is exactly the right
+ * answer there; this is also what keeps `scripts/check-swello-readiness.ts`
+ * runnable on a laptop with no database, as its docblock promises. */
+async function shadowConfigOrRefuse() {
+  const config = await swelloShadowDispatchConfig();
+  if (!config) throw new SwelloShadowRefused("SWELLO_ENABLED", [SWELLO_LIVE_SWITCH]);
   return config;
 }
 
@@ -349,7 +364,7 @@ export async function previewSwelloScheduleRequest(
   idempotencyKey: string,
   options: SwelloShadowOptions = {},
 ): Promise<SwelloSchedulePreview> {
-  const config = shadowConfigOrRefuse();
+  const config = await shadowConfigOrRefuse();
   const transport = createSwelloShadowTransport(options);
   const client = new SwelloClient(
     { ...config, timeoutMs: 10_000 },

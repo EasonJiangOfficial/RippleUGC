@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { SwelloClient } from "./client";
-import { swelloConfig } from "./config";
+import { swelloSweepConfig, swelloSweepEnabled } from "./config";
 import { SwelloError } from "./errors";
 import { readSwelloMetrics } from "./metrics-read";
 import type { SwelloPost } from "./types";
@@ -35,12 +35,14 @@ function classifyMetricsObservation(observation: SwelloPost, metricsAsOf: string
 
 export type MetricsImporter = (input: { operationId: string; userId: string; observation: SwelloPost; metricsAsOf: string | null; expectedVersion?: number }) => Promise<{ status: "APPLIED" | "STALE" | "REFUSED" }>;
 export async function syncSwelloMetrics(
-  dependencies: { importMetrics: MetricsImporter; fetch?: typeof fetch; shouldContinue?: () => boolean },
+  dependencies: { importMetrics: MetricsImporter; fetch?: typeof fetch; shouldContinue?: () => boolean | Promise<boolean> },
   budget: { maxOperations: number; maxRequests: number; maxDurationMs: number },
 ) {
   const result = { checked: 0, applied: 0, requests: 0, capped: false };
-  const enabled = () => process.env.SWELLO_METRICS_SYNC_ENABLED === "true" && dependencies.shouldContinue?.() !== false && swelloConfig() !== null;
-  if (!enabled()) return result;
+  // ⛳ ONE ADMIN KILL SWITCH, NOT `SWELLO_METRICS_SYNC_ENABLED` (owner
+  // 2026-09-11). Cached read — a read-only sweep, same reasoning as status-sync.
+  const enabled = async () => (await dependencies.shouldContinue?.()) !== false && (await swelloSweepEnabled());
+  if (!(await enabled())) return result;
   if (!Number.isInteger(budget.maxOperations) || budget.maxOperations < 1 || budget.maxOperations > 10 || !Number.isInteger(budget.maxRequests) || budget.maxRequests < 1 || budget.maxRequests > 6 || !Number.isInteger(budget.maxDurationMs) || budget.maxDurationMs < 1 || budget.maxDurationMs > 10000) throw new Error("Invalid metrics scan budget");
   const deadline = Date.now() + budget.maxDurationMs;
   const cooldown = () => prisma.swelloOperation.findFirst({ where: { action: "SCHEDULE", statusCheckedAt: { gt: new Date() } }, select: { id: true } });
@@ -57,7 +59,7 @@ export async function syncSwelloMetrics(
   });
   result.capped = candidates.length > budget.maxOperations;
   for (const candidate of candidates.slice(0, budget.maxOperations)) {
-    if (!enabled() || Date.now() >= deadline || result.requests >= budget.maxRequests || await cooldown()) { result.capped = true; break; }
+    if (!(await enabled()) || Date.now() >= deadline || result.requests >= budget.maxRequests || await cooldown()) { result.capped = true; break; }
     const checkedAt = new Date();
     let observation: SwelloPost | null = null, metricsAsOf: string | null = null;
     // NO_MATCH is a claim about the FEED. It is the right default only for a
@@ -65,8 +67,8 @@ export async function syncSwelloMetrics(
     // that was cut short and for a tick that was stopped before it saw anything.
     let reason: SwelloMetricsSyncReason = "NO_MATCH";
     try {
-      const config = swelloConfig();
-      if (!config || !enabled()) break;
+      const config = await swelloSweepConfig();
+      if (!config) break;
       const read = await readSwelloMetrics({
         client: new SwelloClient({ ...config, timeoutMs: Math.max(1, Math.min(5000, deadline - Date.now())) }, dependencies),
         identity: { clientReference: candidate.clientReference, remotePostId: candidate.remotePostId!, remoteAccountId: candidate.remoteAccountId, remoteContentId: candidate.remoteContentId!, platform: candidate.accountMapping.platform },
@@ -91,7 +93,7 @@ export async function syncSwelloMetrics(
     // Switched off, or out of time. Whatever the read did or did not find, this
     // tick made no observation — and "the post is not in the feed" is not the
     // fact to write down about a tick that stopped before it could look.
-    const stopped = !enabled() || Date.now() >= deadline;
+    const stopped = !(await enabled()) || Date.now() >= deadline;
     if (observation && !stopped) {
       // The unknown/zero verdict belongs to metrics-policy; we only report it.
       const shape = classifyMetricsObservation(observation, metricsAsOf);

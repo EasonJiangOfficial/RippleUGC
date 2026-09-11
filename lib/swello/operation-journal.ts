@@ -522,14 +522,19 @@ export function confirmSwelloScheduleReceipt(input: SwelloScheduleReceiptProof, 
   return prisma.$transaction(tx => confirmSwelloScheduleReceiptInTx(tx, input, now), options);
 }
 
-export async function confirmSwelloScheduleReceiptInTx(tx: Tx, input: SwelloScheduleReceiptProof, now = new Date(), shouldContinue: () => boolean = () => true) {
+/** `shouldContinue` may be ASYNC (2026-09-11): the reconciler's abort check is
+ * now the Swello kill switch (`SiteSettings.swelloEnabled`) rather than a
+ * `process.env` read. It is a CACHED settings read (30 s TTL), so the await
+ * here is a resolved promise on all but one call in thirty and does not turn
+ * this transaction into a two-query one. */
+export async function confirmSwelloScheduleReceiptInTx(tx: Tx, input: SwelloScheduleReceiptProof, now = new Date(), shouldContinue: () => boolean | Promise<boolean> = () => true) {
   if (!Number.isFinite(now.getTime()) || !Number.isInteger(input.remoteContentId) || input.remoteContentId < 1 || input.remoteContentId > 2_147_483_647 || !input.remotePostId.trim()) return refuse("INVALID_INPUT");
   if (input.observationPath !== undefined && !SWELLO_RECEIPT_OBSERVATION_PATHS.includes(input.observationPath)) return refuse("INVALID_INPUT");
   await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${input.operationId} FOR UPDATE`;
   const current = await tx.swelloOperation.findUniqueOrThrow({ where: { id: input.operationId } });
   if (current.action !== "SCHEDULE" || !current.firstAttemptAt || ["REFUSED", "CONFIRMATION_REQUIRED"].includes(current.state) || input.clientReference !== current.clientReference || input.remoteAccountId !== current.remoteAccountId || (current.remoteContentId !== null && (current.remoteContentId !== input.remoteContentId || current.remotePostId !== input.remotePostId))) return refuse("RECEIPT_MISMATCH");
   if (current.state === "RECEIPT_CONFIRMED") return current;
-  if (!shouldContinue()) return current;
+  if (!(await shouldContinue())) return current;
   // Never `receiptObservedAt` and never `remoteScheduledFor` here: see the
   // proof type above. This write adds the confirmation and its provenance only.
   return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_CONFIRMED", remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptConfirmedAt: now, ...(input.observationPath ? { syncReason: input.observationPath } : {}), version: { increment: 1 } } });

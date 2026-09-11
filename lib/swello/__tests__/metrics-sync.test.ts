@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
 const m = vi.hoisted(() => ({ findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), config: vi.fn(), read: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { swelloOperation: { findFirst: m.findFirst, findMany: m.findMany, updateMany: m.updateMany } } }));
-vi.mock("../config", () => ({ swelloConfig: m.config }));
+// ⛳ MOVED TO THE NEW RULING (2026-09-11): one admin kill switch
+// (`SiteSettings.swelloEnabled`) replaced `SWELLO_METRICS_SYNC_ENABLED`. The
+// sweep asks `swelloSweepConfig()`/`swelloSweepEnabled()` — switch AND
+// credential — so "disabled" and "unconfigured" are still two separate states
+// and this file still exercises both.
+vi.mock("../config", () => ({
+  swelloSweepConfig: async () => (swelloSwitch.enabled ? m.config() : null),
+  swelloSweepEnabled: async () => swelloSwitch.enabled && m.config() !== null,
+}));
 vi.mock("../metrics-read", () => ({ readSwelloMetrics: m.read }));
 vi.mock("../client", () => ({ SwelloClient: class {} }));
 import { syncSwelloMetrics } from "../metrics-sync";
@@ -9,7 +18,7 @@ import { SwelloError } from "../errors";
 const budget = { maxOperations: 2, maxRequests: 3, maxDurationMs: 1000 };
 const candidate = { id: "op", version: 1, clientReference: "ref", remotePostId: "post", remoteAccountId: 1, remoteContentId: 2, scheduledPost: { userId: "owner" }, accountMapping: { platform: "INSTAGRAM" } };
 beforeEach(() => {
-  vi.clearAllMocks(); vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED", "true");
+  vi.clearAllMocks(); swelloSwitch.enabled = true;
   m.config.mockReturnValue({ apiKey: "synthetic", baseUrl: "https://synthetic.invalid" });
   m.findFirst.mockResolvedValue(null); m.findMany.mockResolvedValue([candidate]); m.updateMany.mockResolvedValue({ count: 1 });
   m.read.mockImplementation(async input => { input.onRequest(); return { requests: 1, complete: true, observation: { id: "post" }, metricsAsOf: "2026-09-08T01:00:00Z" }; });
@@ -22,8 +31,8 @@ it("imports with exact candidate binding and rotates polling state", async () =>
   expect(m.updateMany).toHaveBeenCalled();
 });
 it("does nothing when disabled or missing credentials", async () => {
-  const importMetrics = vi.fn(); vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED", "false");
-  await syncSwelloMetrics({ importMetrics }, budget); vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED", "true"); m.config.mockReturnValue(null);
+  const importMetrics = vi.fn(); swelloSwitch.enabled = false;
+  await syncSwelloMetrics({ importMetrics }, budget); swelloSwitch.enabled = true; m.config.mockReturnValue(null);
   await syncSwelloMetrics({ importMetrics }, budget); expect(m.findMany).not.toHaveBeenCalled();
 });
 it("honors the shared provider cooldown before starting HTTP", async () => {

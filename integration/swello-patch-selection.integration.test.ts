@@ -1,4 +1,18 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The Swello gate is ONE admin kill
+ * switch, `SiteSettings.swelloEnabled`, not the five `SWELLO_*_ENABLED` env
+ * flags this file used to stub. Owner: *"have a kill switch on admin dashboard
+ * not set as an env"*. `importOriginal` is spread so every other site-settings
+ * reader in this graph stays real. `SWELLO_API_KEY` is untouched: a credential
+ * stays in the environment and is still exercised separately from the switch.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "https://storage.example.invalid/recovery.mp4") }));
@@ -19,7 +33,7 @@ async function clear() {
   await db.user.deleteMany({ where: { id: { in: [uid, admin] } } });
 }
 beforeEach(async () => {
-  vi.clearAllMocks(); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "synthetic");
+  vi.clearAllMocks(); swelloSwitch.enabled = true; vi.stubEnv("SWELLO_API_KEY", "synthetic");
   await clear();
   await db.creditKillSwitch.upsert({ where: { id: "default" }, create: { id: "default", engaged: false }, update: { engaged: false } });
   await db.user.createMany({ data: [{ id: uid, email: `${uid}@example.invalid`, role: "CREATOR", plan: "PRO", trialDecisionMade: true }, { id: admin, email: `${admin}@example.invalid`, role: "BRAND", adminRole: "ADMIN", plan: "ADMIN" }] });
@@ -82,7 +96,8 @@ it("YouTube account-only retarget refuses a title changed after its carryover re
 });
 it.each(["enabled", "dispatch off", "key absent"])("explicit YouTube POST uses provider consent with %s", async disabled => {
   await youTubeFixture();
-  if (disabled !== "enabled") vi.stubEnv(disabled === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", disabled === "dispatch off" ? "false" : "");
+  if (disabled === "dispatch off") swelloSwitch.enabled = false;
+  else if (disabled !== "enabled") vi.stubEnv("SWELLO_API_KEY", "");
   const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "explicit YouTube", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: false, premiumRail: true, youtubeSettings: { [ttId]: youtubeDefaults } }) }));
   const body = await response.json();
   expect(response.status, JSON.stringify(body)).toBe(201);
@@ -160,7 +175,7 @@ it.each(["INSTAGRAM", "YOUTUBE"] as const)("mapped %s ready POST preserves legac
 });
 it.each(["dispatch off", "key absent"])("TikTok publish-ready POST retains Swello ownership with %s", async disabled => {
   await tikTokFixture();
-  if (disabled === "dispatch off") vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+  if (disabled === "dispatch off") swelloSwitch.enabled = false;
   else vi.stubEnv("SWELLO_API_KEY", "");
   const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "ready fixture", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: false, premiumRail: true, tiktokSettings: { [ttId]: accountDefaults } }) }));
   const body = await response.json();
@@ -173,7 +188,7 @@ it.each(["dispatch off", "key absent"])("TikTok publish-ready POST retains Swell
 it("TikTok held release retains explicit Swello ownership with dispatch disabled", async () => {
   await tikTokFixture();
   await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { swelloUseAccountDefaults: true } });
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+  swelloSwitch.enabled = false;
   const response = await PATCH(request({ creatorRequireApproval: false }), { params });
   expect(response.status, JSON.stringify(await response.json())).toBe(200);
   expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ status: "SCHEDULED", publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
@@ -185,7 +200,8 @@ it.each([["dispatch off", false], ["key absent", false], ["dispatch off", true],
   await db.scheduledPost.update({ where: { id: pid }, data: { status: "SCHEDULED", creatorRequireApproval: false } });
   await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "SCHEDULED" } });
   if (firstTargets) await db.postTarget.deleteMany({ where: { scheduledPostId: pid } });
-  vi.stubEnv(disabled === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", disabled === "dispatch off" ? "false" : "");
+  if (disabled === "dispatch off") swelloSwitch.enabled = false;
+  else vi.stubEnv("SWELLO_API_KEY", "");
   const response = await PATCH(request({ postToAccountIds: [ttId], tiktokSettings: { [ttId]: accountDefaults } }), { params });
   expect(response.status, JSON.stringify(await response.json())).toBe(200);
   expect(await db.scheduledPost.findUnique({ where: { id: pid } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });

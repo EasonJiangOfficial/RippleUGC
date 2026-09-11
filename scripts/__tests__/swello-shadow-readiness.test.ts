@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SWELLO_LIVE_FLAGS } from "../../lib/swello/config";
+const swelloSwitch = vi.hoisted(() => ({ enabled: false }));
+// ⛳ MOVED TO THE NEW RULING (2026-09-11): `SWELLO_LIVE_FLAGS` is gone with the
+// five env toggles it listed. Shadow mode's exclusion is now keyed on the ONE
+// admin kill switch, `SiteSettings.swelloEnabled`.
+vi.mock("@/lib/site-settings", () => ({ getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled) }));
+import { SWELLO_LIVE_SWITCH } from "../../lib/swello/config";
 import {
   printSwelloScheduleShadowPayload,
   runSwelloReadiness,
@@ -22,7 +27,7 @@ beforeEach(() => {
   globalThis.fetch = network as unknown as typeof fetch;
   network.mockClear();
   vi.stubEnv("SWELLO_API_KEY", LIVE_KEY);
-  for (const flag of SWELLO_LIVE_FLAGS) vi.stubEnv(flag, "false");
+  swelloSwitch.enabled = false;
 });
 afterEach(() => {
   process.exitCode = originalExit;
@@ -90,25 +95,31 @@ it("needs no SWELLO_API_KEY at all", async () => {
   expect(network).not.toHaveBeenCalled();
 });
 
-// ⛳ MOVED TO THE NEW RULING: the refusal used to name ONE flag, because shadow
-// mode only consulted SWELLO_SCHEDULE_DISPATCH_ENABLED. It now refuses while
-// ANY live Swello switch is on and names the ones that are.
-it.each(SWELLO_LIVE_FLAGS)(
-  "refuses while %s is on, and prints no payload",
-  async (flag) => {
-    vi.stubEnv(flag, "true");
-    await printSwelloScheduleShadowPayload({ now: () => now });
-    expect(process.exitCode).toBe(3);
-    expect(printed()).toEqual({
-      mode: "SHADOW_SCHEDULE",
-      sent: false,
-      refused: "SWELLO_LIVE_FLAGS_ON",
-      flags: [flag],
-    });
-    expect(JSON.stringify(log.mock.calls)).not.toContain("/v1/schedule");
-    expect(network).not.toHaveBeenCalled();
-  },
-);
+// ⛳ MOVED TO THE NEW RULING (2026-09-11), TWICE OVER. The refusal first named
+// ONE env flag (shadow mode only consulted SWELLO_SCHEDULE_DISPATCH_ENABLED),
+// then all five. There is one admin kill switch now, so it names that, and the
+// enumeration this case used to need is gone by construction rather than by a
+// list something could fall off.
+it("refuses while the Swello kill switch is on, and prints no payload", async () => {
+  swelloSwitch.enabled = true;
+  await printSwelloScheduleShadowPayload({ now: () => now });
+  expect(process.exitCode).toBe(3);
+  expect(printed()).toEqual({
+    mode: "SHADOW_SCHEDULE",
+    sent: false,
+    refused: "SWELLO_ENABLED",
+    switches: [SWELLO_LIVE_SWITCH],
+  });
+  expect(JSON.stringify(log.mock.calls)).not.toContain("/v1/schedule");
+  expect(network).not.toHaveBeenCalled();
+});
+
+// The "runs anywhere" promise after the gate moved into the database — an
+// unreadable settings row must leave shadow PERMITTED, not refused — is proved
+// against the REAL reader and a throwing database in
+// `lib/swello/__tests__/swello-kill-switch-fail-safe.test.ts`; this file mocks
+// the reader, so it could only prove its own mock here.
+
 
 /** ⛳ THE SENDING MODE IS NEVER THE FALLBACK. `--shadow-schedule` used to be the
  * only recognised argument and everything else — a typo, an extra shell word —

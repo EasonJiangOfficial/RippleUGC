@@ -1,4 +1,18 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The Swello gate is ONE admin kill
+ * switch, `SiteSettings.swelloEnabled`, not the five `SWELLO_*_ENABLED` env
+ * flags this file used to stub. Owner: *"have a kill switch on admin dashboard
+ * not set as an env"*. `importOriginal` is spread so every other site-settings
+ * reader in this graph stays real. `SWELLO_API_KEY` is untouched: a credential
+ * stays in the environment and is still exercised separately from the switch.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "https://storage.example.invalid/final?signature=synthetic") }));
@@ -22,7 +36,7 @@ async function clear() {
 }
 beforeEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllEnvs();
-  vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true"); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "synthetic");
+  swelloSwitch.enabled = true; swelloSwitch.enabled = true; vi.stubEnv("SWELLO_API_KEY", "synthetic");
   await clear();
   await db.creditKillSwitch.upsert({ where: { id: "default" }, create: { id: "default", engaged: false }, update: { engaged: false } });
   await db.user.createMany({ data: [{ id: uid, email: `${uid}@example.invalid`, role: "CREATOR", plan: "PRO", trialDecisionMade: true }, { id: admin, email: `${admin}@example.invalid`, role: "BRAND", adminRole: "ADMIN" }] });
@@ -68,7 +82,7 @@ it("imports verified posted siblings atomically without money, metrics, or reque
 });
 
 it("default off does not read the provider or touch targets", async () => {
-  vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "false");
+  swelloSwitch.enabled = false;
   const fetcher = provider();
   expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(0);
   expect(fetcher).not.toHaveBeenCalled();
@@ -204,7 +218,7 @@ it.each(["flag", "shutdown"])("stops later pages when %s changes after the first
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (...args) => {
     const response = await base(...args); const body = await response.json();
     body.data.has_more = true; body.data.next_cursor = "second-page";
-    if (kind === "flag") vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "false");
+    if (kind === "flag") swelloSwitch.enabled = false;
     else running = false;
     return new Response(JSON.stringify(body));
   });

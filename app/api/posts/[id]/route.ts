@@ -3922,7 +3922,7 @@ async function patchHandler(
         // Ownership is never a consequence of a settings change: consent said
         // WHICH settings to use, not WHO delivers. The one selector decides,
         // and only while Swello can actually deliver.
-        if (swelloTransportSelectionEnabled()) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
+        if (await swelloTransportSelectionEnabled()) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
         return result;
       });
     } else {
@@ -4319,7 +4319,7 @@ async function patchHandler(
         origin: "CREATOR_API",
           })
         : { charged: 0, refunded: 0, netCredits: 0 };
-      if (swelloTransportSelectionEnabled() && await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id })) row = { ...row, publishTransport: SWELLO_PENDING_TRANSPORT };
+      if (await swelloTransportSelectionEnabled() && await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id })) row = { ...row, publishTransport: SWELLO_PENDING_TRANSPORT };
       return { ok: true as const, row, money };
     }).catch((err: unknown) => {
       // Same shape as the release-from-hold block below: a credits refusal is a
@@ -4852,7 +4852,7 @@ async function patchHandler(
       if (locked.publishTransport !== null) throw new PostTransportOwnedError();
       // Consent is not ownership — lib/swello/transport-selection.ts. A release
       // never enters the Swello branch because a target prefers Swello settings.
-      const swelloSelectionEnabled = swelloTransportSelectionEnabled();
+      const swelloSelectionEnabled = await swelloTransportSelectionEnabled();
       if (swelloSelectionEnabled &&
           (locked.userId !== updated.userId || locked.campaignId !== updated.campaignId)) {
         return { ok: false as const, reason: "stale" as const };
@@ -5322,7 +5322,14 @@ async function patchHandler(
     !hasOpenPaidEditRequest(post) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   const rescheduleToSwello = canEnqueue && effectiveScheduledAt &&
-      (updated.publishTransport === SWELLO_PENDING_TRANSPORT || (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" &&
+      // ⛳ ONE PREDICATE, NOT THE RAW SWITCH. This used to read
+      // `process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED` directly — a second
+      // spelling of the question `selectSwelloTransportInTx` asks two lines
+      // below, and therefore a place the two could disagree. It is now the
+      // shared `swelloTransportSelectionEnabled()` (the admin kill switch AND a
+      // credential), so a reschedule can never decide Swello may own this post
+      // on evidence the selector would reject.
+      (updated.publishTransport === SWELLO_PENDING_TRANSPORT || (await swelloTransportSelectionEnabled() &&
       !updated.publishJobId && !updated.publishHandoff && await prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
         if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;

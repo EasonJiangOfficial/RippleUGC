@@ -1,4 +1,18 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The Swello gate is ONE admin kill
+ * switch, `SiteSettings.swelloEnabled`, not the five `SWELLO_*_ENABLED` env
+ * flags this file used to stub. Owner: *"have a kill switch on admin dashboard
+ * not set as an env"*. `importOriginal` is spread so every other site-settings
+ * reader in this graph stays real. `SWELLO_API_KEY` is untouched: a credential
+ * stays in the environment and is still exercised separately from the switch.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { canonicalSwelloRequest } from "@/lib/swello/operation-journal";
@@ -48,8 +62,8 @@ async function clear() {
 beforeEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true");
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+  swelloSwitch.enabled = true;
+  swelloSwitch.enabled = true;
   vi.stubEnv("SWELLO_API_KEY", "synthetic");
   await clear();
   await db.creditKillSwitch.upsert({
@@ -468,12 +482,12 @@ it("rotates missing late-feed matches fairly and never overwrites a future coold
 });
 it("disabled, expired deadline and stopped reconciliation make no database calls", async () => {
   const tx = vi.spyOn(appDb, "$transaction");
-  vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "false");
+  swelloSwitch.enabled = false;
   await reconcileSwelloPlatformPostLinks({
     deadline: Date.now() + 1000,
     shouldContinue: () => true,
   });
-  vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true");
+  swelloSwitch.enabled = true;
   await reconcileSwelloPlatformPostLinks({
     deadline: 0,
     shouldContinue: () => true,

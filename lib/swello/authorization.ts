@@ -84,7 +84,7 @@ export function parseSwelloScheduleAuthorization(value: unknown): SwelloSchedule
 export async function authorizeSwelloSchedule(input: {
   userId: string; scheduledPostId: string; revision: number; transport: "SWELLO";
 }): Promise<{ operationIds: string[]; groupId: string; replayed: boolean }> {
-  if (!swelloScheduleDispatchConfig()) return refuse("DISABLED");
+  if (!(await swelloScheduleDispatchConfig())) return refuse("DISABLED");
   if (input.transport !== "SWELLO" || !input.userId || !input.scheduledPostId || !Number.isSafeInteger(input.revision) || input.revision < 1) return refuse("INVALID_INPUT");
 
   // Signing uses a server-read, owner-bound storage object, never a caller URL.

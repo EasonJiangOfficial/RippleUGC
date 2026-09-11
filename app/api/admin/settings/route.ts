@@ -137,6 +137,17 @@ const patchSchema = z.object({
   // above — see getTrendingDropsEnabled). `.optional()` so an admin-panel
   // save that never renders this toggle yet leaves the stored value alone.
   trendingDropsEnabled: z.boolean().optional(),
+  // ⛳ THE SWELLO KILL SWITCH (owner 2026-09-11: *"have a kill switch on admin
+  // dashboard not set as an env"*). Accepting it here is what makes Swello
+  // stoppable WITHOUT A DEPLOY — PATCH {"swelloEnabled": false} halts dispatch
+  // within one tick (the dispatch gate reads fresh), and the read sweeps within
+  // 30 s. Seeded OFF, so turning it ON is the deliberate act; the panel asks for
+  // a confirmation on the ON direction only. `.optional()`, like its neighbours,
+  // so a full-form save that does not render this toggle cannot clobber it.
+  // ⛔ SWELLO_API_KEY IS NOT AND MUST NEVER BE A SETTING HERE: it is a
+  // credential, it stays in the environment, and it must never be written to a
+  // row this route reads back to an admin client.
+  swelloEnabled: z.boolean().optional(),
   // Per-brand Wise-launch allowlist (spec 3.1): a BOUNDED array of brand ids. Empty ⇒
   // nobody launched (fail-closed). Entries are trimmed, de-duped, and capped on write.
   payoutLaunchAllowlist: z

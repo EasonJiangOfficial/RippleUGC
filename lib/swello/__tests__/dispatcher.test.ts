@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks=vi.hoisted(()=>({find:vi.fn(),claim:vi.fn(),record:vi.fn()}));
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+// ⛳ MOVED TO THE NEW RULING (2026-09-11): the Swello gate is
+// `SiteSettings.swelloEnabled`, one admin kill switch, not the five
+// `SWELLO_*_ENABLED` env flags this file used to stub. Owner: *"have a kill
+// switch on admin dashboard not set as an env"*. Every assertion below is the
+// one it always made; only the lever it pulls has changed.
+vi.mock("@/lib/site-settings", () => ({ getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled) }));
+
 vi.mock("@/lib/prisma",()=>({prisma:{swelloOperation:{findUnique:mocks.find}}}));
 vi.mock("../operation-journal",async original=>{
  const actual=await original<typeof import("../operation-journal")>();
@@ -23,7 +31,7 @@ const fetcher=vi.fn<typeof fetch>();
 const run=(clock=()=>now)=>dispatchSwelloSchedule({operationId:"operation",userId:"creator"},{fetch:fetcher,now:clock});
 const response=(over={})=>new Response(JSON.stringify({data:{object:"schedule",content_id:993,video:{url:body.video_url,bytes:100,source_url:null},posts:[{id:"remote",platform:"instagram",account:"fixture",account_id:287,status:"queued",scheduled_for:body.scheduled_for,requested_for:body.scheduled_for,jitter_minutes:0,post_date:"2026-09-08"}],warnings:[],...over}}),{status:200});
 beforeEach(()=>{
- vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED","true");vi.stubEnv("SWELLO_API_KEY","synthetic-key");
+ swelloSwitch.enabled=true;vi.stubEnv("SWELLO_API_KEY","synthetic-key");
  mocks.find.mockReset().mockResolvedValue(make());mocks.claim.mockReset().mockImplementation(async()=>({...make(),version:1,attemptToken:"lease-token"}));mocks.record.mockReset().mockResolvedValue({});
  fetcher.mockReset().mockImplementation(async()=>response());
 });
@@ -54,8 +62,12 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   fetcher.mockResolvedValue(new Response(JSON.stringify(envelope),{status:409}));
   expect(await run()).toEqual({status:"UNKNOWN"});
  });
- it.each([undefined,"false","1","TRUE"])("flag %s returns before any database read",async flag=>{
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED",flag);expect(await run()).toEqual({status:"SKIPPED",reason:"DISABLED_OR_UNCONFIGURED"});expect(mocks.find).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
+ // ⛳ MOVED: the four env spellings ("false", "1", "TRUE", unset) collapsed into
+ // one boolean column, so the case that proved "only the exact string true
+ // enables" now proves the one thing that can still be wrong — OFF must return
+ // before any database read or HTTP.
+ it("the switch off returns before any database read",async()=>{
+  swelloSwitch.enabled=false;expect(await run()).toEqual({status:"SKIPPED",reason:"DISABLED_OR_UNCONFIGURED"});expect(mocks.find).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
  });
  it("blank key returns before DB read",async()=>{vi.stubEnv("SWELLO_API_KEY","  ");await run();expect(mocks.find).not.toHaveBeenCalled();});
  it.each([

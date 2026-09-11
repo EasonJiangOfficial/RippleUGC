@@ -19,6 +19,14 @@
  *     signal.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+// ⛳ MOVED TO THE NEW RULING (2026-09-11): the Swello gate is
+// `SiteSettings.swelloEnabled`, one admin kill switch, not the five
+// `SWELLO_*_ENABLED` env flags this file used to stub. Owner: *"have a kill
+// switch on admin dashboard not set as an env"*. Every assertion below is the
+// one it always made; only the lever it pulls has changed.
+vi.mock("@/lib/site-settings", () => ({ getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled) }));
+
 import { createHash } from "node:crypto";
 import { ReplacementJournal, type JournalRow } from "./replacement-journal";
 
@@ -178,7 +186,7 @@ const fetcher = vi.fn<(url: string, init?: { method?: string }) => Promise<Respo
 let journal: ReplacementJournal;
 
 beforeEach(() => {
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+  swelloSwitch.enabled = true;
   vi.stubEnv("SWELLO_API_KEY", "sw_live_fixture");
   post = { id: POST, userId: USER, campaignId: CAMPAIGN, publishTransport: "SWELLO", publishJobId: null, publishHandoff: null, status: "SCHEDULED", description: ORIGINAL, hashtags: null, scheduledAt: new Date(SCHEDULED_AT), videoId: "video", plannedEditRequests: [] };
   postUpdates.length = 0;

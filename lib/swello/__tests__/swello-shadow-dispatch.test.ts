@@ -6,15 +6,14 @@
  * `recordSwelloAttempt` wrote RECEIPT_PENDING with a fixed content id of
  * 2147483647 and `shadow-post-<account>` onto a real row — a row the receipt
  * reconciler selects under a DIFFERENT flag
- * (receipt-reconciliation.ts:34, SWELLO_RECEIPT_RECONCILIATION_ENABLED) and
- * takes LIVE provider GETs for. The only thing keeping a shadow run off
+ * (receipt-reconciliation.ts) and takes LIVE provider GETs for. The only thing keeping a shadow run off
  * production was a comment.
  *
  * The old assertions ("claims, builds the payload, records the attempt",
  * "marks what it wrote to the journal as unmistakably synthetic") pinned that
  * behaviour, so they move here, inverted: the dispatcher turns a shadow
  * transport away at the door, before the first database read, and NOTHING is
- * claimed or recorded — under every flag state, not just while dispatch is on.
+ * claimed or recorded — under every switch state, not just while dispatch is on.
  * The wire artifact those assertions were really about is now pinned, with no
  * database at all, in `swello-shadow-transport.test.ts` and
  * `scripts/__tests__/swello-shadow-readiness.test.ts`.
@@ -28,6 +27,14 @@ const mocks = vi.hoisted(() => ({
   claim: vi.fn(),
   record: vi.fn(),
 }));
+const swelloSwitch = vi.hoisted(() => ({ enabled: false }));
+// ⛳ MOVED TO THE NEW RULING (2026-09-11): `SWELLO_LIVE_FLAGS` — the five-element
+// list of env switches this file used to iterate — no longer exists, because the
+// five flags no longer exist. There is ONE admin kill switch
+// (`SiteSettings.swelloEnabled`), so "a box that is live on one path and idle on
+// another" is no longer an expressible state and the enumeration it needed is
+// gone by construction. Both switch states are still exercised below.
+vi.mock("@/lib/site-settings", () => ({ getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled) }));
 vi.mock("@/lib/prisma", () => ({
   prisma: { swelloOperation: { findUnique: mocks.find } },
 }));
@@ -39,7 +46,6 @@ vi.mock("../authorized-claim", async (original) => ({
   ...(await original<typeof import("../authorized-claim")>()),
   claimAuthorizedSwelloSchedule: mocks.claim,
 }));
-import { SWELLO_LIVE_FLAGS } from "../config";
 import { dispatchSwelloSchedule } from "../dispatcher";
 import { canonicalSwelloRequest } from "../operation-journal";
 import { createSwelloShadowTransport } from "../shadow-transport";
@@ -92,7 +98,7 @@ const network = vi.fn(() => {
 });
 
 beforeEach(() => {
-  for (const flag of SWELLO_LIVE_FLAGS) vi.stubEnv(flag, "false");
+  swelloSwitch.enabled = false;
   vi.stubEnv("SWELLO_API_KEY", LIVE_KEY);
   mocks.find.mockReset().mockResolvedValue(make());
   mocks.claim
@@ -118,7 +124,7 @@ const dispatchWithShadowTransport = () =>
   );
 
 describe("a shadow transport never reaches persistence", () => {
-  it("is refused before the first database read, with every live switch off", async () => {
+  it("is refused before the first database read, with the live switch off", async () => {
     expect(await dispatchWithShadowTransport()).toEqual({
       status: "SKIPPED",
       reason: "DISABLED_OR_UNCONFIGURED",
@@ -129,10 +135,10 @@ describe("a shadow transport never reaches persistence", () => {
     expect(network).not.toHaveBeenCalled();
   });
 
-  it.each(SWELLO_LIVE_FLAGS)(
-    "is refused the same way while %s is on",
-    async (flag) => {
-      vi.stubEnv(flag, "true");
+  it(
+    "is refused the same way while the Swello kill switch is on",
+    async () => {
+      swelloSwitch.enabled = true;
       expect(await dispatchWithShadowTransport()).toEqual({
         status: "SKIPPED",
         reason: "DISABLED_OR_UNCONFIGURED",
@@ -178,8 +184,8 @@ describe("the live path is unchanged", () => {
     expect(mocks.find).not.toHaveBeenCalled();
   });
 
-  it("still uses the live key, not the shadow credential, when the flag is on", async () => {
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+  it("still uses the live key, not the shadow credential, when the switch is on", async () => {
+    swelloSwitch.enabled = true;
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValue(new Response("{}", { status: 500 }));

@@ -24,13 +24,26 @@ export const LEGACY_TRANSPORT_WHERE = Object.freeze({ publishTransport: null });
  * "…or a target consents".
  *
  * It is deliberately the SAME config `submitReadySwelloPost` consults
- * (`swelloScheduleDispatchConfig`, i.e. the dispatch flag AND a credential), so
- * "we chose Swello" and "Swello can send" cannot disagree. A flag turned on
+ * (`swelloScheduleDispatchConfig`, i.e. the admin kill switch AND a credential),
+ * so "we chose Swello" and "Swello can send" cannot disagree. A switch turned on
  * without a key used to pass this question and fail the next one, which is the
  * same strand by another route.
+ *
+ * ⛳ IT IS ALSO WHY THIS IS ASYNC NOW, and why it reads the switch FRESH. The
+ * gate moved from `process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED` to
+ * `SiteSettings.swelloEnabled` (owner 2026-09-11), so the question costs a
+ * cached database read instead of a property lookup. Stamping a post
+ * `SWELLO_PENDING` is an ownership decision that no legacy rail will ever take
+ * back — it is the exact decision commit e56dd3e84 was written about — so it
+ * asks the same FRESH question the dispatcher will ask, not a 30 s-old one.
+ *
+ * ⛳ AND IT FAILS TO *false*. `getSwelloEnabled` swallows a thrown settings read
+ * and answers OFF (lib/site-settings.ts), so a database brownout selects the
+ * LEGACY rail — a complete, charged, published post — rather than throwing out
+ * of a creation transaction or, worse, stamping a rail that cannot deliver.
  */
-export function swelloTransportSelectionEnabled(): boolean {
-  return swelloScheduleDispatchConfig() !== null;
+export async function swelloTransportSelectionEnabled(): Promise<boolean> {
+  return (await swelloScheduleDispatchConfig()) !== null;
 }
 
 /**
@@ -70,7 +83,7 @@ export async function selectSwelloTransportInTx(
   if (post.publishTransport !== null) return post.publishTransport === SWELLO_PENDING_TRANSPORT || post.publishTransport === "SWELLO";
   // Nothing may be selected while Swello cannot send. A post that stays here is
   // a complete legacy post, not a deferred Swello one.
-  if (!swelloTransportSelectionEnabled()) return false;
+  if (!(await swelloTransportSelectionEnabled())) return false;
   if (!post.premiumRail || post.status !== "SCHEDULED" || post.publishJobId || post.publishHandoff) return false;
   const targets = await tx.postTarget.findMany({ where: { scheduledPostId: input.scheduledPostId }, select: { connectedAccountId: true } });
   if (!targets.length) return false;

@@ -172,6 +172,15 @@ export interface SiteSettingsData {
   // trending-video drop costs nothing, so the safe direction is closed. See
   // lib/site-settings.ts's getTrendingDropsEnabled.
   trendingDropsEnabled: boolean;
+  // ⛳ THE SWELLO KILL SWITCH (SiteSettings.swelloEnabled, owner 2026-09-11:
+  // *"have a kill switch on admin dashboard not set as an env"*). ONE switch for
+  // every Swello path — publishing/dispatch, account import, receipt
+  // reconciliation, status polling, metrics — replacing five SWELLO_*_ENABLED
+  // env flags. Seeded OFF (`@default(false)`): every one of those env flags is
+  // unset in every environment today, so OFF is the value that changed nothing
+  // when the column landed, and an operator turns it on deliberately. The panel
+  // confirms the ON direction only. See lib/site-settings.ts getSwelloEnabled.
+  swelloEnabled: boolean;
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;

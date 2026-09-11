@@ -203,9 +203,14 @@ caller changes are proposed only; step 1 has no active callers or credit writes.
 ## Observed-receipt reconciliation slice
 
 The account-import entry point now optionally calls the GET-only receipt
-reconciler after a successful import. Both `SWELLO_ACCOUNT_SYNC_ENABLED=true`
-and `SWELLO_RECEIPT_RECONCILIATION_ENABLED=true`, plus the server key, are required
-at that entry point. This slice does not set either production flag. The shared worker
+reconciler after a successful import. The admin kill switch
+(`SiteSettings.swelloEnabled`, ON) plus the server key are required at that
+entry point. **Superseded 2026-09-11:** this used to be two separate env flags,
+`SWELLO_ACCOUNT_SYNC_ENABLED` and `SWELLO_RECEIPT_RECONCILIATION_ENABLED`; they
+no longer exist. Owner: *"have a kill switch on admin dashboard not set as an
+env"* — five Swello env toggles collapsed into one admin-dashboard switch,
+seeded OFF. `SWELLO_API_KEY` is unchanged and stays in the environment: it is a
+credential, not a flag. The shared worker
 registration and its heartbeat text are unchanged by this slice; a later reviewed
 message update may surface the returned `receipts` counts.
 

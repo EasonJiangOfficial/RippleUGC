@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 const transaction = vi.hoisted(() => vi.fn());
+const swelloSwitch = vi.hoisted(() => ({ enabled: false }));
+// ⛳ MOVED TO THE NEW RULING (2026-09-11): the gate is the ONE admin kill switch
+// `SiteSettings.swelloEnabled`, not `SWELLO_SCHEDULE_DISPATCH_ENABLED`. Both
+// "default off" cases below are unchanged in what they assert.
+vi.mock("@/lib/site-settings", () => ({ getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled) }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: transaction } }));
 import { cancelRemoteSwelloPost } from "../remote-cancellation";
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
 it("default-off cancellation has no database or HTTP effects", async () => {
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+  swelloSwitch.enabled = false;
   const fetcher = vi.fn();
   expect(await cancelRemoteSwelloPost({ userId: "fixture", scheduledPostId: "fixture" }, { fetch: fetcher })).toEqual({ status: "DISABLED", results: [] });
   expect(transaction).not.toHaveBeenCalled(); expect(fetcher).not.toHaveBeenCalled();
@@ -17,7 +22,7 @@ it("default-off cancellation has no database or HTTP effects", async () => {
  * replacement authorization.
  */
 it("default-off mutation has no database or HTTP effects", async () => {
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+  swelloSwitch.enabled = false;
   const { applySwelloPostMutation, authorizeSwelloPostReplacement } = await import("../remote-cancellation");
   const fetcher = vi.fn();
   expect(await applySwelloPostMutation({ userId: "fixture", scheduledPostId: "fixture", next: { description: "fixed" } }, { fetch: fetcher }))
@@ -30,7 +35,7 @@ it("default-off mutation has no database or HTTP effects", async () => {
 
 it("default-off mutation stays off even with a key present", async () => {
   // The key alone is not authorization: swelloScheduleDispatchConfig() requires
-  // the flag as well (lib/swello/config.ts:36-39).
+  // the admin kill switch as well (lib/swello/config.ts).
   vi.stubEnv("SWELLO_API_KEY", "sw_live_fixture");
   const { applySwelloPostMutation } = await import("../remote-cancellation");
   const fetcher = vi.fn();

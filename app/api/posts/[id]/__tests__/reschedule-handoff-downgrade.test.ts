@@ -36,6 +36,19 @@
  * `lib/scheduling/__tests__/unplaceable-post-refund.test.ts`.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: false }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The dispatch gate is the ONE admin
+ * kill switch `SiteSettings.swelloEnabled`, not `SWELLO_SCHEDULE_DISPATCH_ENABLED`.
+ * `importOriginal` is spread so every OTHER site-settings reader in this module
+ * graph stays real; only the Swello switch is driven from here. `SWELLO_API_KEY`
+ * is untouched — a credential stays in the environment.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import { NextRequest } from "next/server";
 
 const {
@@ -364,7 +377,7 @@ afterEach(() => {
 
 describe("Swello selection at PATCH placement seams", () => {
   beforeEach(() => {
-    process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = "true";
+    swelloSwitch.enabled = true;
     // Selection asks whether Swello can ACTUALLY deliver — the dispatch flag
     // AND a credential, the same config the dispatcher reads
     // (`swelloTransportSelectionEnabled`). A flag alone used to be enough here,

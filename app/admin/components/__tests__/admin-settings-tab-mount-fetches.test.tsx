@@ -63,6 +63,7 @@ function baseForm(): SiteSettingsData {
     wiseAllSendsEnabled: false,
     paypalAllSendsEnabled: true,
     trendingDropsEnabled: false,
+    swelloEnabled: false,
     payoutLaunchAllowlist: [],
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,

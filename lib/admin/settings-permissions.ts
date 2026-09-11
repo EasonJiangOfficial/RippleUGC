@@ -79,6 +79,15 @@ export const SETTINGS_FIELD_GRANT: Record<string, AdminGrant | null> = {
   partnerCallBookingUrl: "settings.security", // creators hand over accounts here
   brandCalendlyUrl: "settings.security", // public CTA, no protocol pin
   trendingDropsEnabled: "settings.security", // posts into third-party Discords
+  // The Swello kill switch. TIER 1, not TIER 0, and the line is deliberate:
+  // `settings.payouts` is the CREATOR-MONEY tier (what Ripple pays out, and the
+  // rails it pays on), and Swello moves none of it. What it does do is publish a
+  // creator's video to a third party on their behalf and debit their credits for
+  // it — the same shape as `trendingDropsEnabled` one line up, outbound reach
+  // with a real-world effect, so it files with that one. A `settings.payouts`
+  // holder gaining the ability to start a partner integration would be a wider
+  // grant than the name promises, in both directions.
+  swelloEnabled: "settings.security",
 
   // ── A DIFFERENT TAB entirely, riding this route. ─────────────────────────
   creatorRoadmapOverrides: "page:creator-roadmap",

@@ -26,10 +26,31 @@ const DEFAULT_BUDGET = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_00
  * — the columns whose schema comment is "exact-reference observations"), which
  * is the only place a non-confirmed row's remote status is ever recorded
  * (status-sync.ts:246 scans RECEIPT_CONFIRMED rows only). */
-export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budget = DEFAULT_BUDGET, control: { shouldContinue?: () => boolean } = {}) {
+export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budget = DEFAULT_BUDGET, control: { shouldContinue?: () => boolean | Promise<boolean> } = {}) {
   if (!Number.isInteger(budget.maxOperations) || budget.maxOperations < 1 || budget.maxOperations > 10 || !Number.isInteger(budget.maxRequests) || budget.maxRequests < 1 || budget.maxRequests > 6 || !Number.isInteger(budget.maxDurationMs) || budget.maxDurationMs < 1 || budget.maxDurationMs > 30_000) throw new Error("Invalid receipt reconciliation budget");
   const deadline = Date.now() + budget.maxDurationMs;
-  const canContinue = () => Date.now() < deadline && control.shouldContinue?.() !== false;
+  /**
+   * ⛳ `canContinue` IS ASYNC NOW, AND IT IS ASKED EXACTLY WHERE IT ALWAYS WAS.
+   *
+   * `shouldContinue` used to be a `process.env` lookup; the Swello gate is now
+   * `SiteSettings.swelloEnabled`, a database value. Every call site below is
+   * unchanged in POSITION — before each candidate, before each provider page,
+   * after each page returns, and immediately before the mutating transaction
+   * commits — because those positions are the point: the sweep must not write a
+   * receipt for a switch that was flipped off while its HTTP request was in
+   * flight, or while it was waiting on a row lock. Latching the value at the
+   * loop boundary would have silently dropped both of those, and both are
+   * pinned by tests ("does not mutate after disabled during http" / "during
+   * lock").
+   *
+   * The await is cheap ON PURPOSE: the sweeps use the CACHED settings read
+   * (`swelloSweepEnabled`, 30 s TTL), so all but one check in thirty seconds
+   * resolves from memory and no extra query is opened inside the transaction.
+   * The DISPATCH seam is the one that pays for freshness — see
+   * `swelloScheduleDispatchConfig`.
+   */
+  const canContinue = async () =>
+    Date.now() < deadline && (await control.shouldContinue?.()) !== false;
   const candidates = await prisma.$transaction(tx => tx.swelloOperation.findMany({
     where: { action: "SCHEDULE", state: "RECEIPT_PENDING", firstAttemptAt: { not: null }, remoteContentId: { not: null }, remotePostId: { not: null } },
     select: { id: true, version: true, scheduledPostId: true, accountMappingId: true, clientReference: true, remoteAccountId: true, remoteContentId: true, remotePostId: true, scheduledPost: { select: { userId: true } }, accountMapping: { select: { platform: true } } },
@@ -37,16 +58,16 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
   }), txOptions);
   const result = { checked: 0, confirmed: 0, pending: 0, contradicted: 0, stale: 0, requests: 0, capped: candidates.length > budget.maxOperations };
   for (const operation of candidates.slice(0, budget.maxOperations)) {
-    if (!canContinue() || result.requests >= budget.maxRequests) { result.capped = true; break; }
+    if (!(await canContinue()) || result.requests >= budget.maxRequests) { result.capped = true; break; }
     let cursor: string | undefined;
     let matched = false, invalid = false, complete = false;
     let matchedStatus: unknown;
     const seen = new Set<string>(), postIds = new Set<string>();
-    while (canContinue() && result.requests < budget.maxRequests) {
+    while ((await canContinue()) && result.requests < budget.maxRequests) {
       const client = new SwelloClient({ ...config, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) });
       result.requests++;
       const page = await client.posts({ status: "all", limit: 500, ...(cursor ? { cursor } : {}) });
-      if (!canContinue()) break;
+      if (!(await canContinue())) break;
       for (const post of page.data.posts) {
         if (postIds.has(post.id)) invalid = true;
         postIds.add(post.id);
@@ -68,9 +89,9 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
     // The observed row's own verdict, read from the one shared vocabulary. An
     // unmodelled status resolves nothing in either direction and rotates.
     const acceptance = matched && complete && !invalid ? swelloRemotePostAcceptance(matchedStatus) : null;
-    if (!canContinue()) { result.capped = true; break; }
+    if (!(await canContinue())) { result.capped = true; break; }
     const outcome = await prisma.$transaction(async tx => {
-      if (!canContinue()) return "pending";
+      if (!(await canContinue())) return "pending";
       // Same parent order as import/journal. Provider I/O finished before locks.
       let scoped = true;
       try {
@@ -80,7 +101,7 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
       catch (error) { if (error instanceof SwelloJournalRefusal && error.reason === "SCOPE_CHANGED") scoped = false; else throw error; }
       await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${operation.id} FOR UPDATE`;
       const current = await tx.swelloOperation.findUnique({ where: { id: operation.id } });
-      if (!canContinue()) return "pending";
+      if (!(await canContinue())) return "pending";
       if (!current || current.state !== "RECEIPT_PENDING" || current.version !== operation.version || current.clientReference !== operation.clientReference || current.remoteAccountId !== operation.remoteAccountId || current.remoteContentId !== operation.remoteContentId || current.remotePostId !== operation.remotePostId) return "stale";
       if (scoped && (acceptance === "ACCEPTED" || acceptance === "PUBLISHED")) {
         const receipt = await confirmSwelloScheduleReceiptInTx(tx, { operationId: current.id, clientReference: current.clientReference, remoteAccountId: current.remoteAccountId, remoteContentId: current.remoteContentId!, remotePostId: current.remotePostId!, observationPath: "RECEIPT_RECONCILED_KNOWN_ID" }, new Date(), canContinue);
@@ -145,17 +166,38 @@ function rowReference(row: SwelloPost): unknown {
  * or publication state, and never writes REFUSED: absence of a row is not proof
  * of refusal. It resolves exactly one way — into the same independently proven
  * receipt the known-ID path writes — or not at all. */
-export async function reconcileUnknownSwelloOperations(config: SwelloConfig, budget = DEFAULT_BUDGET, control: { shouldContinue?: () => boolean; now?: () => Date } = {}) {
+export async function reconcileUnknownSwelloOperations(config: SwelloConfig, budget = DEFAULT_BUDGET, control: { shouldContinue?: () => boolean | Promise<boolean>; now?: () => Date } = {}) {
   if (!Number.isInteger(budget.maxOperations) || budget.maxOperations < 1 || budget.maxOperations > 10 || !Number.isInteger(budget.maxRequests) || budget.maxRequests < 1 || budget.maxRequests > 6 || !Number.isInteger(budget.maxDurationMs) || budget.maxDurationMs < 1 || budget.maxDurationMs > 30_000) throw new Error("Invalid unknown reconciliation budget");
   const clock = control.now ?? (() => new Date());
   const deadline = Date.now() + budget.maxDurationMs;
-  const canContinue = () => Date.now() < deadline && control.shouldContinue?.() !== false;
+  /**
+   * ⛳ `canContinue` IS ASYNC NOW, AND IT IS ASKED EXACTLY WHERE IT ALWAYS WAS.
+   *
+   * `shouldContinue` used to be a `process.env` lookup; the Swello gate is now
+   * `SiteSettings.swelloEnabled`, a database value. Every call site below is
+   * unchanged in POSITION — before each candidate, before each provider page,
+   * after each page returns, and immediately before the mutating transaction
+   * commits — because those positions are the point: the sweep must not write a
+   * receipt for a switch that was flipped off while its HTTP request was in
+   * flight, or while it was waiting on a row lock. Latching the value at the
+   * loop boundary would have silently dropped both of those, and both are
+   * pinned by tests ("does not mutate after disabled during http" / "during
+   * lock").
+   *
+   * The await is cheap ON PURPOSE: the sweeps use the CACHED settings read
+   * (`swelloSweepEnabled`, 30 s TTL), so all but one check in thirty seconds
+   * resolves from memory and no extra query is opened inside the transaction.
+   * The DISPATCH seam is the one that pays for freshness — see
+   * `swelloScheduleDispatchConfig`.
+   */
+  const canContinue = async () =>
+    Date.now() < deadline && (await control.shouldContinue?.()) !== false;
   const result = { checked: 0, confirmed: 0, unresolved: 0, contradicted: 0, stale: 0, requests: 0, expired: 0, capped: false };
-  if (!canContinue()) return result;
+  if (!(await canContinue())) return result;
   // An abandoned lease is not an outcome. Apply the journal's own rule first so
   // a dead attempt becomes a visible UNKNOWN instead of a permanent ATTEMPTING.
   result.expired = (await expireSwelloOperationLeases(clock(), budget.maxOperations)).expired;
-  if (!canContinue()) { result.capped = true; return result; }
+  if (!(await canContinue())) { result.capped = true; return result; }
   const candidates = await prisma.$transaction(tx => tx.swelloOperation.findMany({
     // No observed IDs by definition: a row that has them belongs to the
     // known-ID reconciler above and must not be resolved by reference here.
@@ -165,16 +207,16 @@ export async function reconcileUnknownSwelloOperations(config: SwelloConfig, bud
   }), txOptions);
   result.capped ||= candidates.length > budget.maxOperations;
   for (const operation of candidates.slice(0, budget.maxOperations)) {
-    if (!canContinue() || result.requests >= budget.maxRequests) { result.capped = true; break; }
+    if (!(await canContinue()) || result.requests >= budget.maxRequests) { result.capped = true; break; }
     let cursor: string | undefined;
     let invalid = false, complete = false;
     let match: SwelloPost | null = null;
     const seen = new Set<string>(), postIds = new Set<string>();
-    while (canContinue() && result.requests < budget.maxRequests) {
+    while ((await canContinue()) && result.requests < budget.maxRequests) {
       const client = new SwelloClient({ ...config, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) });
       result.requests++;
       const page = await client.posts({ status: "all", limit: 500, ...(cursor ? { cursor } : {}) });
-      if (!canContinue()) break;
+      if (!(await canContinue())) break;
       for (const post of page.data.posts) {
         if (postIds.has(post.id)) invalid = true;
         postIds.add(post.id);
@@ -204,9 +246,9 @@ export async function reconcileUnknownSwelloOperations(config: SwelloConfig, bud
     // post is live or on its way is proof of an accepted schedule.
     const acceptance = identified ? swelloRemotePostAcceptance(identified.status) : null;
     const proven = acceptance === "ACCEPTED" || acceptance === "PUBLISHED" ? identified : null;
-    if (!canContinue()) { result.capped = true; break; }
+    if (!(await canContinue())) { result.capped = true; break; }
     const outcome = await prisma.$transaction(async tx => {
-      if (!canContinue()) return "unresolved";
+      if (!(await canContinue())) return "unresolved";
       // Same parent order as import/journal. Provider I/O finished before locks.
       let scoped = true;
       try {
@@ -216,7 +258,7 @@ export async function reconcileUnknownSwelloOperations(config: SwelloConfig, bud
       catch (error) { if (error instanceof SwelloJournalRefusal && error.reason === "SCOPE_CHANGED") scoped = false; else throw error; }
       await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${operation.id} FOR UPDATE`;
       const current = await tx.swelloOperation.findUnique({ where: { id: operation.id } });
-      if (!canContinue()) return "unresolved";
+      if (!(await canContinue())) return "unresolved";
       if (!current || current.state !== "UNKNOWN" || current.version !== operation.version || current.clientReference !== operation.clientReference || current.remoteAccountId !== operation.remoteAccountId || current.remoteContentId !== null || current.remotePostId !== null) return "stale";
       if (scoped && proven) {
         const receipt = await confirmSwelloScheduleReceiptInTx(tx, { operationId: current.id, clientReference: current.clientReference, remoteAccountId: current.remoteAccountId, remoteContentId: proven.content_id!, remotePostId: proven.id, observationPath: "RECEIPT_RECONCILED_REFERENCE" }, clock(), canContinue);

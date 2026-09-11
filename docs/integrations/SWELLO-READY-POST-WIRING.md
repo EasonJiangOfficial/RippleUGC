@@ -2,7 +2,9 @@
 
 `submitReadySwelloPost` composes the existing atomic authorizer with the existing
 one-attempt dispatcher. Shared creation/enqueue now route mapped, ready posts to
-it behind the existing default-off dispatch flag. This is not a live cutover.
+it behind the existing default-off dispatch gate. This is not a live cutover.
+(That gate is the admin kill switch `SiteSettings.swelloEnabled` since
+2026-09-11, seeded OFF; it was `SWELLO_SCHEDULE_DISPATCH_ENABLED` here.)
 Current scope is plain Instagram; unsupported account
 types, comments, covers and settings return an explicit blocked reason.
 

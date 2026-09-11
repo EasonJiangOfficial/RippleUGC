@@ -45,7 +45,7 @@ export async function recoverSwelloIntents(
       status: !results.length ? "IDLE" as const : failed === results.length ? "PAGE_FAILED" as const : failed ? "PARTIAL" as const : "OK" as const,
     };
   };
-  if (!swelloScheduleDispatchConfig()) return summary(null);
+  if (!(await swelloScheduleDispatchConfig())) return summary(null);
   const rows = await prisma.swelloOperation.findMany({
     where: {
       action: "SCHEDULE", state: "INTENT", authorizationSnapshot: { not: Prisma.AnyNull },

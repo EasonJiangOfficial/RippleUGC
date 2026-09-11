@@ -1,5 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The Swello gate is ONE admin kill
+ * switch, `SiteSettings.swelloEnabled`, not the five `SWELLO_*_ENABLED` env
+ * flags this file used to stub. Owner: *"have a kill switch on admin dashboard
+ * not set as an env"*. `importOriginal` is spread so every other site-settings
+ * reader in this graph stays real. `SWELLO_API_KEY` is untouched: a credential
+ * stays in the environment and is still exercised separately from the switch.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import { prisma as db } from "@/lib/prisma";
 import { dispatchSwelloSchedule } from "@/lib/swello/dispatcher";
 import { claimSwelloOperation, prepareSwelloOperation } from "@/lib/swello/operation-journal";
@@ -29,7 +43,7 @@ async function clear() {
 }
 beforeAll(async()=>{await db.$connect();});
 beforeEach(async()=>{
- vi.stubEnv("SWELLO_API_KEY","synthetic-key");vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED","true");
+ vi.stubEnv("SWELLO_API_KEY","synthetic-key");swelloSwitch.enabled = true;
  fetcher.mockReset();fetcher.mockImplementation(async()=>new Response(JSON.stringify(receipt()),{status:200}));
  await db.user.createMany({data:[{id:uid,email:`${uid}@example.invalid`,role:"CREATOR"},{id:admin,email:`${admin}@example.invalid`,role:"BRAND",adminRole:"ADMIN",plan:"ADMIN"}]});
  await db.campaign.create({data:{id:cid,userId:uid,name:"Dispatch fixture",fulfilment:"BOOSTED"}});
@@ -48,7 +62,9 @@ afterAll(async()=>{await clear();await db.$disconnect();});
 
 describe("disabled schedule dispatcher, actual PostgreSQL and actual client with synthetic HTTP",()=>{
  it.each(["key","flag"])("missing %s does not even claim",async missing=>{
-  const op=await prepare();vi.stubEnv(missing==="key"?"SWELLO_API_KEY":"SWELLO_SCHEDULE_DISPATCH_ENABLED","");
+  const op=await prepare();
+  // The switch and the credential are DIFFERENT questions and both must refuse.
+  if(missing==="key")vi.stubEnv("SWELLO_API_KEY","");else swelloSwitch.enabled=false;
   expect(await call(op.id)).toEqual({status:"SKIPPED",reason:"DISABLED_OR_UNCONFIGURED"});
   expect((await db.swelloOperation.findUniqueOrThrow({where:{id:op.id}})).version).toBe(0);expect(fetcher).not.toHaveBeenCalled();
  });

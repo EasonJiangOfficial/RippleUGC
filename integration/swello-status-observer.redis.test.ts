@@ -1,4 +1,15 @@
 import { afterAll, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11): one admin kill switch
+ * (`SiteSettings.swelloEnabled`) replaced `SWELLO_STATUS_SYNC_ENABLED` and its
+ * four siblings. The Redis-lease behaviour this file pins is unchanged.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import IORedis from "ioredis";
 import { testQueueConnection, testPrefix } from "./redis";
 const state = vi.hoisted(() => ({ clients: [] as IORedis[], sync: vi.fn(), prefix: "" }));
@@ -9,7 +20,7 @@ vi.mock("ioredis", async importOriginal => {
   } };
 });
 vi.mock("@/lib/redis-namespace", () => ({ getKeyPrefix: () => state.prefix }));
-vi.mock("@/lib/swello/config", () => ({ swelloConfig: () => ({ apiKey: "synthetic" }) }));
+vi.mock("@/lib/swello/config", () => ({ swelloSweepEnabled: async () => swelloSwitch.enabled }));
 vi.mock("@/lib/swello/status-sync", () => ({ syncSwelloPostStatuses: state.sync }));
 vi.mock("@/lib/swello/platform-post-link", () => ({ reconcileSwelloPlatformPostLinks: async () => 0 }));
 import { createSwelloStatusObserver } from "@/worker/swello-status-sync";
@@ -22,7 +33,7 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 it("serializes independent observers on real Redis and releases the lease after shutdown", async () => {
-  vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true");
+  swelloSwitch.enabled = true;
   let finish!: () => void;
   let entered!: () => void;
   const started = new Promise<void>(resolve => { entered = resolve; });

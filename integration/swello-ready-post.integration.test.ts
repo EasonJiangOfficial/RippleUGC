@@ -1,4 +1,18 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The Swello gate is ONE admin kill
+ * switch, `SiteSettings.swelloEnabled`, not the five `SWELLO_*_ENABLED` env
+ * flags this file used to stub. Owner: *"have a kill switch on admin dashboard
+ * not set as an env"*. `importOriginal` is spread so every other site-settings
+ * reader in this graph stays real. `SWELLO_API_KEY` is untouched: a credential
+ * stays in the environment and is still exercised separately from the switch.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "https://storage.example.invalid/owned-video?signature=synthetic") }));
@@ -26,7 +40,7 @@ async function clear() {
 }
 beforeEach(async () => {
   vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals();
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "sw_test_synthetic");
+  swelloSwitch.enabled = true; vi.stubEnv("SWELLO_API_KEY", "sw_test_synthetic");
   vi.mocked(createSignedDownloadUrl).mockResolvedValue("https://storage.example.invalid/owned-video?signature=synthetic");
   await clear();
   await db.creditKillSwitch.upsert({ where: { id: "default" }, create: { id: "default", engaged: false }, update: { engaged: false } });
@@ -121,7 +135,8 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
     await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { status: "PENDING_APPROVAL" } });
     await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { swelloUseAccountDefaults: true } });
     if (disabled === "mapping lost") await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: new Date() } });
-    else vi.stubEnv(disabled === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", disabled === "dispatch off" ? "false" : "");
+    else if (disabled === "dispatch off") swelloSwitch.enabled = false;
+    else vi.stubEnv("SWELLO_API_KEY", "");
     const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
     const result = await handleApprovalDecision(postId, null, "APPROVED", admin, "Fixture admin");
     expect(result.success).toBe(true);
@@ -184,7 +199,7 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
     await expect(authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" })).rejects.toMatchObject({ reason: "CREDIT_REFUSED" });
     expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBe(SWELLO_PENDING_TRANSPORT);
     expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+    swelloSwitch.enabled = false;
     expect(await enqueue()).toMatchObject({ destination: "SWELLO", swello: { status: "DISABLED" } });
     for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
   });
@@ -207,7 +222,7 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
     expect(await balance()).toBe(10); expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
   });
   it("disabled leaves balance, transport and journal untouched", async () => {
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+    swelloSwitch.enabled = false;
     const fetcher = provider(); expect(await send(fetcher)).toEqual({ status: "DISABLED" });
     expect(await balance()).toBe(10); expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
     expect(fetcher).not.toHaveBeenCalled();

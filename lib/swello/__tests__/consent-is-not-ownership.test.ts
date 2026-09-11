@@ -21,6 +21,13 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+// ⛳ MOVED TO THE NEW RULING (2026-09-11). The dispatch gate is the ONE admin
+// kill switch `SiteSettings.swelloEnabled`, not `SWELLO_SCHEDULE_DISPATCH_ENABLED`.
+// e56dd3e84's ruling is UNCHANGED and every case below still pins it: consent
+// (`swelloUseAccountDefaults`) may not select the Swello transport while Swello
+// cannot deliver, whatever the reason it cannot. Only the lever moved.
+vi.mock("@/lib/site-settings", () => ({ getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled) }));
 import {
   LEGACY_TRANSPORT_WHERE,
   SWELLO_PENDING_TRANSPORT,
@@ -74,13 +81,13 @@ const run = (f: ReturnType<typeof fakeTx>) =>
 
 beforeEach(() => {
   vi.unstubAllEnvs();
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "");
+  swelloSwitch.enabled = false;
   vi.stubEnv("SWELLO_API_KEY", "");
 });
 
 describe("selection may not hand a post to a service that cannot send it", () => {
   it("refuses a CONSENTING post while dispatch is off, and stamps nothing", async () => {
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+    swelloSwitch.enabled = false;
     vi.stubEnv("SWELLO_API_KEY", "synthetic");
     const f = fakeTx({}, { consent: true, mapped: true });
 
@@ -89,8 +96,8 @@ describe("selection may not hand a post to a service that cannot send it", () =>
     expect(f.row.publishTransport).toBeNull();
   });
 
-  it("refuses a CONSENTING post when the flag is on but no credential exists", async () => {
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+  it("refuses a CONSENTING post when the switch is on but no credential exists", async () => {
+    swelloSwitch.enabled = true;
     const f = fakeTx({}, { consent: true, mapped: true });
 
     expect(await run(f)).toBe(false);
@@ -98,7 +105,7 @@ describe("selection may not hand a post to a service that cannot send it", () =>
   });
 
   it("refuses a CONSENTING post with no account mapping — consent is not an address", async () => {
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+    swelloSwitch.enabled = true;
     vi.stubEnv("SWELLO_API_KEY", "synthetic");
     const f = fakeTx({}, { consent: true, mapped: false });
 
@@ -107,7 +114,7 @@ describe("selection may not hand a post to a service that cannot send it", () =>
   });
 
   it("selects a mapped post once Swello can deliver, consent or not", async () => {
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+    swelloSwitch.enabled = true;
     vi.stubEnv("SWELLO_API_KEY", "synthetic");
     for (const consent of [true, false]) {
       const f = fakeTx({}, { consent, mapped: true });
@@ -118,7 +125,7 @@ describe("selection may not hand a post to a service that cannot send it", () =>
   });
 
   it("does not even read the consent column any more", async () => {
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+    swelloSwitch.enabled = true;
     vi.stubEnv("SWELLO_API_KEY", "synthetic");
     const f = fakeTx({}, { consent: true, mapped: true });
     await run(f);
@@ -133,18 +140,24 @@ describe("selection may not hand a post to a service that cannot send it", () =>
     for (const f of [owned, foreign]) expect(f.update).not.toHaveBeenCalled();
   });
 
-  it("asks one question about whether Swello can deliver: the flag AND a key", () => {
-    for (const [flag, key, expected] of [
-      ["true", "synthetic", true],
-      ["true", "", false],
-      ["false", "synthetic", false],
-      ["", "", false],
+  it("asks one question about whether Swello can deliver: the switch AND a key", async () => {
+    for (const [enabled, key, expected] of [
+      [true, "synthetic", true],
+      [true, "", false],
+      [false, "synthetic", false],
+      [false, "", false],
     ] as const) {
-      vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", flag);
+      swelloSwitch.enabled = enabled;
       vi.stubEnv("SWELLO_API_KEY", key);
-      expect(swelloTransportSelectionEnabled()).toBe(expected);
+      expect(await swelloTransportSelectionEnabled()).toBe(expected);
     }
   });
+
+  // The end-to-end fail-safe — a settings read that THROWS must select NOTHING
+  // for Swello, so the post stays on the fully-working legacy rail — is proved
+  // against the REAL reader and a throwing database in
+  // `swello-kill-switch-fail-safe.test.ts`; this file mocks the reader, so it
+  // could only prove its own mock here.
 });
 
 /**

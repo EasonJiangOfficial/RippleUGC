@@ -1,4 +1,18 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The Swello gate is ONE admin kill
+ * switch, `SiteSettings.swelloEnabled`, not the five `SWELLO_*_ENABLED` env
+ * flags this file used to stub. Owner: *"have a kill switch on admin dashboard
+ * not set as an env"*. `importOriginal` is spread so every other site-settings
+ * reader in this graph stays real. `SWELLO_API_KEY` is untouched: a credential
+ * stays in the environment and is still exercised separately from the switch.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "https://storage.example.invalid/owned-video?signature=synthetic") }));
@@ -32,7 +46,7 @@ async function clear() {
 beforeEach(async () => {
   session.userId = uid;
   vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals();
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "sw_test_synthetic");
+  swelloSwitch.enabled = true; vi.stubEnv("SWELLO_API_KEY", "sw_test_synthetic");
   vi.mocked(createSignedDownloadUrl).mockResolvedValue("https://storage.example.invalid/owned-video?signature=synthetic");
   await clear();
   await db.creditKillSwitch.upsert({ where: { id: "default" }, create: { id: "default", engaged: false }, update: { engaged: false } });
@@ -93,7 +107,7 @@ describe("remote cancellation with real journal and bounded refunds", () => {
   it("DELETE locally cancels pristine authorized intent and refunds once while dispatch is disabled", async () => {
     await authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" });
     const journal = await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } });
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false"); vi.stubEnv("SWELLO_API_KEY", "");
+    swelloSwitch.enabled = false; vi.stubEnv("SWELLO_API_KEY", "");
     const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
     expect((await deleteRoute()).status).toBe(200); expect((await deleteRoute()).status).toBe(200);
     expect(await balance()).toBe(10); expect(fetcher).not.toHaveBeenCalled();
@@ -101,7 +115,7 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     expect(await db.video.count({ where: { id: videoId } })).toBe(1);
     expect(await db.postTarget.count({ where: { scheduledPostId: postId, status: "CANCELLED" } })).toBe(2);
     expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND", refId: postId } })).toBe(1);
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "synthetic");
+    swelloSwitch.enabled = true; vi.stubEnv("SWELLO_API_KEY", "synthetic");
     await expect(claimAuthorizedSwelloSchedule(journal[0].id, uid)).rejects.toThrow();
   });
   it("serializes duplicate pristine DELETEs without duplicate refunds", async () => {
@@ -251,7 +265,7 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     await expect(cancel(fetcher)).rejects.toThrow("synthetic refund rollback");
     expect(await balance()).toBe(9);
     const proof = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, state: "CANCEL_OBSERVED" } });
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false"); vi.stubEnv("SWELLO_API_KEY", "");
+    swelloSwitch.enabled = false; vi.stubEnv("SWELLO_API_KEY", "");
     await finalizeRemoteSwelloCancellation({ userId: uid, scheduledPostId: postId }, proof.id);
     await finalizeRemoteSwelloCancellation({ userId: uid, scheduledPostId: postId }, proof.id);
     expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
@@ -279,7 +293,7 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     });
     vi.stubGlobal("fetch", fetcher);
     expect((await deleteRoute()).status).toBe(200);
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false"); vi.stubEnv("SWELLO_API_KEY", "");
+    swelloSwitch.enabled = false; vi.stubEnv("SWELLO_API_KEY", "");
     expect((await deleteRoute()).status).toBe(200);
     expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(10);
     expect(await db.video.count({ where: { id: videoId } })).toBe(1);
@@ -310,7 +324,7 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     const edit = await db.editRequest.create({ data: { creatorUserId: uid, scheduledPostId: postId, referenceVideoId: "synthetic-reference", claimDeadlineAt: new Date(Date.now() + 86_400_000), status: "CLAIMED", editorUserId: admin, claimedAt: new Date(), creditsCharged: 4 } });
     const account = await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } });
     await db.$transaction(tx => postCreditEntryInTx(tx, { creditAccountId: account.id, type: "DEBIT", amountCredits: -4, refType: "EDIT_REQUEST", refId: edit.id, action: "EDIT", idempotencyKey: `${uid}:edit` }));
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false"); vi.stubEnv("SWELLO_API_KEY", ""); vi.stubGlobal("fetch", fetcher);
+    swelloSwitch.enabled = false; vi.stubEnv("SWELLO_API_KEY", ""); vi.stubGlobal("fetch", fetcher);
     const res = await deleteRoute("?emptyOnly=1");
     expect(res.status).toBe(409); expect(await res.json()).toMatchObject({ code: "SWELLO_CANCEL_PARTIAL", refreshRequired: true });
     expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(5.5);
@@ -349,14 +363,14 @@ describe("remote cancellation with real journal and bounded refunds", () => {
   it("switch off after first response finalizes proof but never claims or sends sibling", async () => {
     await accepted();
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
-      vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+      swelloSwitch.enabled = false;
       return response(Number(String(url).split("/").at(-1)));
     });
     expect((await cancel(fetcher)).status).toBe("DISABLED");
     expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
     expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(2);
     expect(await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, action: "CANCEL", state: "INTENT" } })).toMatchObject({ firstAttemptAt: null, attemptToken: null, leaseExpiresAt: null, refusalCode: "CANCELLATION_REQUESTED" });
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+    swelloSwitch.enabled = true;
     const resumed = provider(); await cancel(resumed); await cancel(resumed);
     expect(resumed).toHaveBeenCalledTimes(1); expect(await balance()).toBe(10);
   });
@@ -452,12 +466,12 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "CANCEL_OBSERVED" } })).toBe(1);
     expect(await balance()).toBe(9);
     const proof = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, state: "CANCEL_OBSERVED" } });
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false"); vi.stubEnv("SWELLO_API_KEY", "");
+    swelloSwitch.enabled = false; vi.stubEnv("SWELLO_API_KEY", "");
     await expect(finalizeRemoteSwelloCancellation({ userId: admin, scheduledPostId: postId }, proof.id)).rejects.toMatchObject({ reason: "NOT_FOUND" });
     await expect(finalizeRemoteSwelloCancellation({ userId: uid, scheduledPostId: postId }, "wrong-operation")).rejects.toMatchObject({ reason: "INVALID_GROUP" });
     await finalizeRemoteSwelloCancellation({ userId: uid, scheduledPostId: postId }, proof.id);
     expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "sw_test_synthetic");
+    swelloSwitch.enabled = true; vi.stubEnv("SWELLO_API_KEY", "sw_test_synthetic");
     await cancel(fetcher);
     expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(10);
   });

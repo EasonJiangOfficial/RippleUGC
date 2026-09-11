@@ -22,6 +22,19 @@
  * ⚠️ NO LIVE GOOGLE CALL — the Sheet writer module is mocked outright.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: false }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The dispatch gate is the ONE admin
+ * kill switch `SiteSettings.swelloEnabled`, not `SWELLO_SCHEDULE_DISPATCH_ENABLED`.
+ * `importOriginal` is spread so every OTHER site-settings reader in this module
+ * graph stays real; only the Swello switch is driven from here. `SWELLO_API_KEY`
+ * is untouched — a credential stays in the environment.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import { NextRequest } from "next/server";
 
 const store = vi.hoisted(() => ({ seq: 0, posts: new Map<string, Record<string, unknown>>() }));
@@ -218,7 +231,7 @@ function req(): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  delete process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED;
+  swelloSwitch.enabled = false;
   store.seq = 0;
   store.posts.clear();
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];

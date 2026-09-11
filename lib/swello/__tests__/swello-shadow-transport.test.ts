@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: false }));
+// ⛳ MOVED TO THE NEW RULING (2026-09-11): shadow mode's exclusion is keyed on
+// the ONE admin kill switch `SiteSettings.swelloEnabled`, not on
+// `SWELLO_SCHEDULE_DISPATCH_ENABLED` and its four siblings. Same exclusion,
+// one lever. `SWELLO_API_KEY` is untouched — it is a credential, it stays in
+// the environment, and shadow mode still never reads it in either state.
+vi.mock("@/lib/site-settings", () => ({ getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled) }));
 import { SwelloClient } from "../client";
 import { SWELLO_SHADOW_CREDENTIAL } from "../config";
 import {
@@ -31,7 +38,7 @@ const runId = "pinnedrunid0001";
 
 beforeEach(() => {
   vi.stubEnv("SWELLO_API_KEY", LIVE_KEY);
-  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
+  swelloSwitch.enabled = false;
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -182,25 +189,20 @@ describe("shadow transport synthetic outcome", () => {
   });
 });
 
-describe("shadow mode and the live flags are mutually exclusive", () => {
-  // Every SWELLO_* switch, not just this one, is enumerated and exercised in
-  // `swello-shadow-isolation.test.ts`.
-  it("refuses while live dispatch is enabled, even with a key present", async () => {
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
+describe("shadow mode and a live Swello are mutually exclusive", () => {
+  it("refuses while the Swello kill switch is on, even with a key present", async () => {
+    swelloSwitch.enabled = true;
     await expect(
       previewSwelloScheduleRequest(payload, "key"),
     ).rejects.toBeInstanceOf(SwelloShadowRefused);
   });
 
-  it.each([undefined, "false", "TRUE", "1"])(
-    "runs with the flag %s and no SWELLO_API_KEY at all",
-    async (flag) => {
-      vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", flag);
-      vi.stubEnv("SWELLO_API_KEY", undefined);
-      const preview = await previewSwelloScheduleRequest(payload, "key", {
-        now: () => now,
-      });
-      expect(preview.request.path).toBe("/v1/schedule");
-    },
-  );
+  it("runs with the switch off and no SWELLO_API_KEY at all", async () => {
+    swelloSwitch.enabled = false;
+    vi.stubEnv("SWELLO_API_KEY", undefined);
+    const preview = await previewSwelloScheduleRequest(payload, "key", {
+      now: () => now,
+    });
+    expect(preview.request.path).toBe("/v1/schedule");
+  });
 });

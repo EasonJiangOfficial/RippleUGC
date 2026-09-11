@@ -2958,6 +2958,41 @@ model SiteSettings {
   // it ALLOWING on an absent settings row.
   paypalAllSendsEnabled Boolean @default(true)
 
+  // ⛳ THE SINGLE SWELLO KILL SWITCH (owner, 2026-09-11: *"have a kill switch on
+  // admin dashboard not set as an env"*, after *"Why did you put an ENV for
+  // Swello? No just get rid of that. It should not exist."*).
+  //
+  // Replaces FIVE env toggles at once — SWELLO_SCHEDULE_DISPATCH_ENABLED,
+  // SWELLO_ACCOUNT_SYNC_ENABLED, SWELLO_RECEIPT_RECONCILIATION_ENABLED,
+  // SWELLO_STATUS_SYNC_ENABLED, SWELLO_METRICS_SYNC_ENABLED — which is not a
+  // simplification for its own sake: five independent flags is what let a box
+  // run "dispatch off, metrics on" and be a live Swello box that shadow mode
+  // still called idle (lib/swello/config.ts's old SWELLO_LIVE_FLAGS list exists
+  // because of exactly that). One switch cannot disagree with itself.
+  //
+  // ⛔ SWELLO_API_KEY IS NOT HERE AND MUST NEVER BE. It is a CREDENTIAL, not a
+  // flag; it stays in the environment, read by swelloConfig(). A secret must
+  // never live in a row an admin UI renders. The switch says MAY we talk to
+  // Swello; the env says WITH WHAT.
+  //
+  // ⚠️ DEFAULT false, DELIBERATELY — and this is NOT the "fail-closed launch
+  // gate" argument, it is the "do not change anything on migration day"
+  // argument that made paypalAllSendsEnabled default TRUE. The test is always
+  // *what is true today*, and today every one of those five env flags is unset
+  // in every environment, so Swello is OFF everywhere: off in production, off
+  // on the owner's localhost, off in QA, off in every worktree. `true` here
+  // would not preserve today's behaviour — it would ENABLE a partner
+  // integration on every database the moment this column lands, including the
+  // three OPEN double-post findings' worth of environments, with no operator
+  // ever having chosen it. `false` preserves today exactly, and the owner's
+  // "it should just be enabled" is then one click on the admin dashboard,
+  // which is the thing they actually asked for.
+  //
+  // Read via getSwelloEnabled() (lib/site-settings.ts) — NEVER off this row
+  // directly. The dispatch seam passes { fresh: true } (it debits credits and
+  // publishes a creator's video); the sweeps use the cached read.
+  swelloEnabled Boolean @default(false)
+
   // Platform kill switch for Discord trending-video drops (plan §1.2, §7).
   // Default FALSE — the feature must be switched ON deliberately, unlike
   // paypalAllSendsEnabled above: this is a launch gate, not a brake on an

@@ -264,9 +264,10 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   //     top of this map already carry — they are the OTHER 15-minute crons
   //     (worker/index.ts:4333) — and exactly
   //     `CRON_REGISTRY["swello-status-sync"]`'s 2,700,000 ms.
-  // Do NOT widen it because the feature flags are off: the tick writes a
-  // heartbeat whether or not `SWELLO_STATUS_SYNC_ENABLED` is set, so the only
-  // thing that can make this stale is the role not ticking at all.
+  // Do NOT widen it because the feature is off: the tick writes a heartbeat
+  // whether or not the Swello kill switch (`SiteSettings.swelloEnabled`) is on,
+  // so the only thing that can make this stale is the role not ticking at all.
+  // (Was `SWELLO_STATUS_SYNC_ENABLED` until 2026-09-11; same reasoning.)
   "swello-status-sync": 45 * 60 * 1000,
 };
 

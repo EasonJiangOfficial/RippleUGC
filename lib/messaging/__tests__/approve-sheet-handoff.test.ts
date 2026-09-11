@@ -31,6 +31,19 @@ const sheetWrite = vi.hoisted(() =>
 );
 const chargeMock = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
 const selectSwello = vi.hoisted(() => vi.fn());
+const swelloSwitch = vi.hoisted(() => ({ enabled: false }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The dispatch gate is the ONE admin
+ * kill switch `SiteSettings.swelloEnabled`, not `SWELLO_SCHEDULE_DISPATCH_ENABLED`.
+ * `importOriginal` is spread so every OTHER site-settings reader in this module
+ * graph stays real; only the Swello switch is driven from here. `SWELLO_API_KEY`
+ * is untouched — a credential stays in the environment.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 const submitSwello = vi.hoisted(() => vi.fn());
 // The REAL `swelloTransportSelectionEnabled` (dispatch flag + credential), so
 // this file's dispatch-state cases exercise the same predicate production does.
@@ -195,7 +208,7 @@ function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
 }
 
 beforeEach(() => {
-  delete process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED;
+  swelloSwitch.enabled = false;
   selectSwello.mockReset(); submitSwello.mockReset();
   store.posts.clear();
   store.targets.length = 0;
@@ -225,7 +238,7 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
   // (lib/swello/transport-selection.ts), so that case now lives below as
   // "approves a CONSENTING post onto the legacy rail while dispatch is off".
   it.each([false, true])("selected approval never falls back when dispatch state=%s", async (throws) => {
-    process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = "true";
+    swelloSwitch.enabled = true;
     process.env.SWELLO_API_KEY = "synthetic-selection-key";
     store.users.set(CREATOR, PAID); seedHeldPost("swello-held");
     selectSwello.mockImplementation(async () => {
@@ -251,10 +264,14 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
   // selection (correctly) refused, and the refusal was rethrown — so approving
   // a consented post from Discord/Slack hard-failed for the brand, and the row
   // was released free of charge when it did not. It is an ordinary legacy post.
-  it.each([undefined, "false"])("approves a CONSENTING post onto the legacy rail while dispatch is %s", async flag => {
-    if (flag === undefined) delete process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED;
-    else process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED = flag;
-    delete process.env.SWELLO_API_KEY;
+  // ⛳ MOVED: the two cases were the env spellings `undefined` and `"false"`;
+  // a boolean column has one OFF, so the second axis is now the one that still
+  // exists — switch off with a key, and switch off without one. Both must land
+  // the consenting post on the legacy rail, charged and published.
+  it.each([true, false])("approves a CONSENTING post onto the legacy rail while the switch is off (key present: %s)", async key => {
+    swelloSwitch.enabled = false;
+    if (key) process.env.SWELLO_API_KEY = "synthetic-selection-key";
+    else delete process.env.SWELLO_API_KEY;
     store.users.set(CREATOR, PAID); seedHeldPost("consented");
     store.posts.get("consented")!.targets = [{ swelloUseAccountDefaults: true, connectedAccount: { platform: "TIKTOK" } }];
 

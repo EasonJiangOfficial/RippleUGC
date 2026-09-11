@@ -1,0 +1,11 @@
+-- ⛳ THE SINGLE SWELLO KILL SWITCH (owner, 2026-09-11).
+--
+-- Replaces the five SWELLO_*_ENABLED env toggles with one admin-flippable row
+-- value. SWELLO_API_KEY stays in the environment: it is a credential, not a
+-- flag, and must never be stored in a row an admin UI renders.
+--
+-- DEFAULT false on purpose. Every one of the five env flags is unset in every
+-- environment today, so Swello is already OFF everywhere; false is the value
+-- that changes NOTHING on migration day. An operator turns it on from the
+-- admin dashboard, which is the whole point of the ruling.
+ALTER TABLE "SiteSettings" ADD COLUMN "swelloEnabled" BOOLEAN NOT NULL DEFAULT false;

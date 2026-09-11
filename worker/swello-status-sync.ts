@@ -1,5 +1,5 @@
 import { withCronLock } from "@/lib/cron-lock";
-import { swelloConfig } from "@/lib/swello/config";
+import { swelloSweepEnabled } from "@/lib/swello/config";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 import { reconcileSwelloPlatformPostLinks } from "@/lib/swello/platform-post-link";
 import { syncSwelloMetrics } from "@/lib/swello/metrics-sync";
@@ -13,25 +13,38 @@ import { importSwelloPostMetrics } from "@/lib/swello/metrics-import";
 export function createSwelloStatusObserver() {
   let stopping = false;
   let active: Promise<unknown> | null = null;
-  const statusEnabled = () => !stopping && process.env.SWELLO_STATUS_SYNC_ENABLED === "true" && swelloConfig() !== null;
-  const metricsEnabled = () => !stopping && process.env.SWELLO_METRICS_SYNC_ENABLED === "true" && swelloConfig() !== null;
-  const enabled = () => statusEnabled() || metricsEnabled();
+  // ⛳ ONE ADMIN KILL SWITCH for both halves of this tick (owner 2026-09-11).
+  // Status and metrics used to carry SEPARATE env flags, and that is exactly
+  // what made "status off, metrics on" — a live Swello box that shadow mode
+  // called idle — an expressible state. They are one answer now and can no
+  // longer disagree, so the per-half budget SPLIT is unconditional: both halves
+  // always run together, 3 provider requests each out of the 6/tick ceiling,
+  // with the metrics half inheriting whatever the status half did not spend.
+  //
+  // ⚠️ THE WORKER IS A SEPARATE PROCESS WITH ITS OWN 30 s SETTINGS CACHE, and
+  // the admin PATCH's `invalidateSettingsCache()` never reaches it. Accepted on
+  // purpose HERE: this sweep publishes nothing and moves no money, so flipping
+  // the switch off costs at worst 30 s more read-only GETs. The DISPATCH seam
+  // does NOT accept that and reads fresh — see `swelloScheduleDispatchConfig`.
+  const enabled = async () => !stopping && (await swelloSweepEnabled());
   return {
     run: async () => {
-      if (!enabled() || active) return { ran: false };
+      if (!(await enabled()) || active) return { ran: false };
       const task = withCronLock("swello-status-sync", 120_000, async () => {
-        if (!enabled()) return { skipped: true };
+        if (!(await enabled())) return { skipped: true };
         const deadline = Date.now() + 10_000;
-        await reconcileSwelloPlatformPostLinks({ deadline: metricsEnabled() ? Math.min(deadline, Date.now() + 2000) : deadline, shouldContinue: enabled });
+        await reconcileSwelloPlatformPostLinks({ deadline: Math.min(deadline, Date.now() + 2000), shouldContinue: enabled });
         const remaining = deadline - Date.now();
-        if (!enabled() || remaining <= 0) return { skipped: true };
-        const split = metricsEnabled();
-        const status = statusEnabled() ? await syncSwelloPostStatuses({ shouldContinue: statusEnabled }, { maxOperations: 10, maxRequests: split ? 3 : 6, maxDurationMs: split ? Math.min(5000, remaining) : remaining }) : null;
+        if (!(await enabled()) || remaining <= 0) return { skipped: true };
+        const status = await syncSwelloPostStatuses({ shouldContinue: enabled }, { maxOperations: 10, maxRequests: 3, maxDurationMs: Math.min(5000, remaining) });
         const metricsTime = deadline - Date.now();
-        const used = status ? (Number.isInteger(status.requests) ? status.requests : (split ? 3 : 6)) : 0;
+        // A tick that cannot say how many requests it spent is charged the
+        // full status share (3 of the 6/tick ceiling) rather than none, so the
+        // metrics half can never be handed a budget the provider already saw.
+        const used = status && Number.isInteger(status.requests) ? status.requests : 3;
         const requests = Math.max(0, 6 - used);
-        if (!metricsEnabled() || metricsTime <= 0 || requests === 0) return status ?? { skipped: true };
-        const metrics = await syncSwelloMetrics({ shouldContinue: metricsEnabled, importMetrics: importSwelloPostMetrics }, { maxOperations: 10, maxRequests: requests, maxDurationMs: metricsTime });
+        if (!(await enabled()) || metricsTime <= 0 || requests === 0) return status;
+        const metrics = await syncSwelloMetrics({ shouldContinue: enabled, importMetrics: importSwelloPostMetrics }, { maxOperations: 10, maxRequests: requests, maxDurationMs: metricsTime });
         return { status, metrics };
       });
       active = task;

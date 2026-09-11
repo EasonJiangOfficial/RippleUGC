@@ -6,7 +6,9 @@ export interface MetricsReadInput {
   identity: { clientReference: string; remotePostId: string; remoteAccountId: number; remoteContentId: number; platform: string };
   deadline: number;
   maxRequests: number;
-  shouldContinue: () => boolean;
+  /** May be async: the Swello gate is `SiteSettings.swelloEnabled`, a database
+   * read, not an env lookup. Awaited before every provider request. */
+  shouldContinue: () => boolean | Promise<boolean>;
   onRequest?: () => void;
 }
 export interface MetricsReadResult {
@@ -23,7 +25,7 @@ export async function readSwelloMetrics(input: MetricsReadInput): Promise<Metric
   let match: SwelloPost | null = null, measuredAt: string | null = null;
   const expected = input.identity;
   if (!["INSTAGRAM", "TIKTOK", "YOUTUBE"].includes(expected.platform)) return result;
-  while (result.requests < input.maxRequests && Date.now() < input.deadline && input.shouldContinue()) {
+  while (result.requests < input.maxRequests && Date.now() < input.deadline && (await input.shouldContinue())) {
     result.requests++;
     input.onRequest?.();
     const page = await input.client.posts({ platform: [expected.platform.toLowerCase() as SwelloPlatform], status: "posted", limit: 500, ...(cursor ? { cursor } : {}) });
@@ -45,7 +47,7 @@ export async function readSwelloMetrics(input: MetricsReadInput): Promise<Metric
     if (match || !page.data.has_more) {
       result.complete = true;
       // A shutdown during HTTP must not lead to a fresh write afterwards.
-      if (Date.now() < input.deadline && input.shouldContinue() && match?.status === "posted") {
+      if (Date.now() < input.deadline && (await input.shouldContinue()) && match?.status === "posted") {
         result.observation = match;
         result.metricsAsOf = measuredAt;
       }

@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { SwelloClient } from "./client";
-import { swelloConfig } from "./config";
+import { swelloSweepConfig, swelloSweepEnabled } from "./config";
 import { SwelloError } from "./errors";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
@@ -203,7 +203,10 @@ const WIRE_PLATFORMS: readonly string[] = ["instagram", "tiktok", "youtube", "fa
  * contradicts a confirmed identifier still stops everything, and a match is
  * still only accepted from a fully observed scan. */
 export async function readSwelloStatusObservation(input: {
-  clientFor: () => Pick<SwelloClient, "posts"> | null;
+  /** Async: the gate is `SiteSettings.swelloEnabled`, a database read. Asked
+   * immediately before EVERY page request, so a switch flipped off mid-scan
+   * stops the next page instead of finishing the scan. */
+  clientFor: () => Promise<Pick<SwelloClient, "posts"> | null>;
   identity: SwelloLocalPostIdentity;
   deadline: number;
   maxRequests: number;
@@ -221,7 +224,7 @@ export async function readSwelloStatusObservation(input: {
   const wire = input.identity.platform.toLowerCase();
   const platform = WIRE_PLATFORMS.includes(wire) ? ([wire] as SwelloPlatform[]) : undefined;
   while (Date.now() < input.deadline && requests < input.maxRequests) {
-    const client = input.clientFor();
+    const client = await input.clientFor();
     if (!client) { stopped = true; break; }
     requests++;
     input.onRequest?.();
@@ -264,10 +267,14 @@ export async function readSwelloStatusObservation(input: {
 /** Bounded exact-reference polling; no shared changed-feed watermark needed.
  * No remote writes, notification, credit, metrics or earnings mutation.
  * Existing PlatformPost identity links may be attached without changing facts. */
-export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}, budget: Budget = DEFAULT_BUDGET) {
+export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean | Promise<boolean> } = {}, budget: Budget = DEFAULT_BUDGET) {
   const result = { checked: 0, applied: 0, unresolved: 0, stale: 0, requests: 0, capped: false };
-  if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) return result;
-  const config = swelloConfig();
+  // ⛳ ONE ADMIN KILL SWITCH, NOT `SWELLO_STATUS_SYNC_ENABLED` (owner
+  // 2026-09-11). Cached read: this sweep is read-only — bounded provider GETs
+  // and observation writes — so it does not pay for the freshness the dispatch
+  // money seam takes. A thrown settings read answers OFF (getSwelloEnabled).
+  if ((await dependencies.shouldContinue?.()) === false) return result;
+  const config = await swelloSweepConfig();
   if (!config) return result;
   if (!withinLimit(budget.maxOperations, SWELLO_STATUS_BUDGET_LIMITS.maxOperations) || !withinLimit(budget.maxRequests, SWELLO_STATUS_BUDGET_LIMITS.maxRequests) || !withinLimit(budget.maxDurationMs, SWELLO_STATUS_BUDGET_LIMITS.maxDurationMs)) throw new Error("Invalid status sync budget");
   const deadline = Date.now() + budget.maxDurationMs;
@@ -290,7 +297,7 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
   const batch = candidates.slice(0, budget.maxOperations);
   for (let index = 0; index < batch.length; index++) {
     const candidate = batch[index];
-    if (Date.now() >= deadline || result.requests >= budget.maxRequests || process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) { result.capped = true; break; }
+    if (Date.now() >= deadline || result.requests >= budget.maxRequests || !(await swelloSweepEnabled()) || (await dependencies.shouldContinue?.()) === false) { result.capped = true; break; }
     // ⛳ FAIR SHARE. `budget.maxRequests` is the PROVIDER ceiling for the whole
     // tick, not this row's allowance. Handed the remaining budget outright, a
     // candidate whose unfiltered fallback paginates spends every request in the
@@ -307,9 +314,11 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
     let checkedAt = new Date();
     try {
       read = await readSwelloStatusObservation({
-        clientFor: () => {
-          const pageConfig = swelloConfig();
-          if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || !pageConfig || dependencies.shouldContinue?.() === false) return null;
+        clientFor: async () => {
+          // Re-asked before EVERY page, switch included: with the switch off no
+          // client exists, so there is no object a page request could be made on.
+          const pageConfig = await swelloSweepConfig();
+          if (!pageConfig || (await dependencies.shouldContinue?.()) === false) return null;
           return new SwelloClient({ ...pageConfig, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) }, dependencies);
         },
         identity: { clientReference: candidate.clientReference, platform: candidate.accountMapping.platform, remotePostId: candidate.remotePostId!, remoteAccountId: candidate.remoteAccountId, remoteContentId: candidate.remoteContentId! },

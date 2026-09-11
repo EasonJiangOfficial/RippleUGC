@@ -1,4 +1,18 @@
 import { beforeEach, afterAll, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
+/**
+ * ⛳ MOVED TO THE NEW RULING (2026-09-11). The Swello gate is ONE admin kill
+ * switch, `SiteSettings.swelloEnabled`, not the five `SWELLO_*_ENABLED` env
+ * flags this file used to stub. Owner: *"have a kill switch on admin dashboard
+ * not set as an env"*. `importOriginal` is spread so every other site-settings
+ * reader in this graph stays real. `SWELLO_API_KEY` is untouched: a credential
+ * stays in the environment and is still exercised separately from the switch.
+ */
+vi.mock("@/lib/site-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/site-settings")>()),
+  getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled),
+}));
+
 import { createHash } from "node:crypto";
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
@@ -34,7 +48,7 @@ beforeEach(async()=>{
 });
 afterAll(async()=>{await clear();await Promise.all([db.$disconnect(),appDb.$disconnect()]);});
 it("runs the real candidate query, provider parser and atomic importer together",async()=>{
- vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED","true");vi.stubEnv("SWELLO_API_KEY","synthetic");
+ swelloSwitch.enabled = true;vi.stubEnv("SWELLO_API_KEY","synthetic");
  try {
   const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({data:{object:"list",total:1,has_more:false,next_cursor:null,metrics_as_of:measured,posts:[observation()]}}),{status:200}));
   const result=await syncSwelloMetrics({fetch:fetcher,importMetrics:input=>importSwelloPostMetrics(input,{now:()=>now})},{maxOperations:1,maxRequests:1,maxDurationMs:10000});
@@ -44,7 +58,7 @@ it("runs the real candidate query, provider parser and atomic importer together"
  } finally {vi.unstubAllEnvs();}
 });
 it.each([false,true])("retains real shared429 cooldown despite concurrent version changes (longer=%s)",async longer=>{
- vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED","true");vi.stubEnv("SWELLO_API_KEY","synthetic");
+ swelloSwitch.enabled = true;vi.stubEnv("SWELLO_API_KEY","synthetic");
  try {
   const floor=Date.now()+60000;
   const fetcher=vi.fn<typeof fetch>().mockImplementation(async()=>{

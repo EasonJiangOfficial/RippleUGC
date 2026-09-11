@@ -22,10 +22,19 @@
  *    (`if (!(error instanceof SwelloError)) throw error`); this lane now does too.
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+const swelloSwitch = vi.hoisted(() => ({ enabled: true }));
 
 const m = vi.hoisted(() => ({ tx: vi.fn(), posts: vi.fn(), config: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: (cb: unknown) => m.tx(cb) } }));
-vi.mock("../config", () => ({ swelloConfig: m.config }));
+// ⛳ MOVED TO THE NEW RULING (2026-09-11): the sweep asks
+// `swelloSweepConfig()`/`swelloSweepEnabled()` — the ONE admin kill switch
+// (`SiteSettings.swelloEnabled`) plus a credential — instead of
+// `SWELLO_STATUS_SYNC_ENABLED` plus `swelloConfig()`. Same two questions, one
+// of them no longer an env var.
+vi.mock("../config", () => ({
+  swelloSweepConfig: async () => (swelloSwitch.enabled ? m.config() : null),
+  swelloSweepEnabled: async () => swelloSwitch.enabled && m.config() !== null,
+}));
 vi.mock("../client", () => ({
   SwelloClient: class {
     posts(input: unknown) {
@@ -77,7 +86,7 @@ function withCandidates(ids: string[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   cursor = 0;
-  vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true");
+  swelloSwitch.enabled = true;
   m.config.mockReturnValue({ apiKey: "synthetic" });
   m.posts.mockImplementation(endlessFeed);
   withCandidates(["a"]);

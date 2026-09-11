@@ -21,10 +21,10 @@ return 1`;
  * Cursor loss starts another sweep safely. This does not reconcile UNKNOWNs.
  */
 export async function runSwelloIntentRecovery() {
-  if (!swelloScheduleDispatchConfig()) return { ran: false };
+  if (!(await swelloScheduleDispatchConfig())) return { ran: false };
   return withCronLock("swello-intent-recovery", 120_000, async () => {
     // A runtime switch flip while waiting for the lock must still fail closed.
-    if (!swelloScheduleDispatchConfig()) return { status: "DISABLED" as const };
+    if (!(await swelloScheduleDispatchConfig())) return { status: "DISABLED" as const };
     const connection = redis();
     const key = `${getKeyPrefix()}swello:intent-recovery:cursor:v1`;
     const previous = await connection.get(key);

@@ -72,13 +72,13 @@ export async function dispatchSwelloSchedule(
   // `swelloShadowDispatchConfig()` here and then run this whole function: the
   // claim below bumps the row's version and takes an attempt token, and
   // `recordSwelloAttempt` writes RECEIPT_PENDING with synthetic remote ids onto
-  // a REAL operation — rows the receipt reconciler then selects under a
-  // DIFFERENT flag (receipt-reconciliation.ts:34) and takes LIVE provider GETs
+  // a REAL operation — rows the receipt reconciler then selects under the
+  // SAME switch (account-sync.ts) and takes LIVE provider GETs
   // for. A shadow run has no business owning a row, so it is turned away at the
-  // door, before the first database read, for every caller and every flag
+  // door, before the first database read, for every caller and every switch
   // state. The wire probe lives in shadow-transport.ts and needs no row.
   if (isSwelloShadowTransport(dependencies.fetch)) return { status: "SKIPPED", reason: "DISABLED_OR_UNCONFIGURED" };
-  const config = swelloScheduleDispatchConfig();
+  const config = await swelloScheduleDispatchConfig();
   if (!config) return { status: "SKIPPED", reason: "DISABLED_OR_UNCONFIGURED" };
   const clock = dependencies.now ?? (() => new Date());
   // Constructor validation also precedes claims. Timeout below the journal's

@@ -6,6 +6,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { SwelloClient } from "@/lib/swello/client";
 import { swelloConfig } from "@/lib/swello/config";
+import { getSwelloEnabled } from "@/lib/site-settings";
 import { SwelloMappingRefusal, verifySwelloCreatorMapping } from "@/lib/swello/account-mapping";
 import { SwelloError } from "@/lib/swello/errors";
 
@@ -16,8 +17,11 @@ const bodySchema = z.object({
 export const POST = routeHandler("admin/campaigns/[id]/swello-mapping POST", async (req, ctx: { params: Promise<{ id: string }> }) => {
   const { userId, error } = await requireAdmin("boosted-accounts.attach");
   if (error) return error;
+  // ⛳ ONE ADMIN KILL SWITCH, NOT `SWELLO_ACCOUNT_SYNC_ENABLED` (owner
+  // 2026-09-11). Cached read: this route makes a read-only `creators()` call to
+  // verify a mapping — no publish, no credits.
   const config = swelloConfig();
-  if (process.env.SWELLO_ACCOUNT_SYNC_ENABLED !== "true" || !config) {
+  if (!(await getSwelloEnabled()) || !config) {
     return NextResponse.json({ error: "Swello account sync is not enabled." }, { status: 503 });
   }
   const parsed = bodySchema.safeParse(await parseJsonBody(req));
@@ -39,7 +43,7 @@ export const GET = routeHandler("admin/campaigns/[id]/swello-mapping GET", async
   const { error } = await requireAdmin("boosted-accounts.attach");
   if (error) return error;
   const unavailable = (reason: string, status = 200) => NextResponse.json({ available: false, reason, creatorUserId: null, mapping: null }, { status, headers: { "Cache-Control": "no-store" } });
-  if (process.env.SWELLO_ACCOUNT_SYNC_ENABLED !== "true") return unavailable("disabled");
+  if (!(await getSwelloEnabled())) return unavailable("disabled");
   if (!swelloConfig()) return unavailable("missing_configuration");
   const { id: campaignId } = await ctx.params;
   try {

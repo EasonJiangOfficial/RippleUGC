@@ -1048,6 +1048,52 @@ export default function AdminSettingsTab({
             </SettingsGroup>
 
             <SettingsGroup
+              icon={Send}
+              iconBg="bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]"
+              iconColor="text-[var(--color-primary)]"
+              title="Swello publishing"
+              hint="Single kill switch for every Swello path: publishing, account import, receipts, status and metrics"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.swelloEnabled}
+                onChange={(next) => {
+                  // ⛳ OFF IS ONE CLICK. ON ASKS.
+                  // Turning a kill switch OFF must never be gated behind a
+                  // dialog — the moment you want to stop a partner integration
+                  // is the moment you cannot afford a second step. Turning it
+                  // ON starts publishing creators' videos to a third party and
+                  // debiting their credits for it, which is not a thing to do
+                  // by mis-clicking a toggle, so the ON direction names exactly
+                  // what begins.
+                  if (
+                    next &&
+                    !confirm(
+                      "Turn Swello ON?\n\nThis immediately lets Ripple publish creators' scheduled videos through Swello and debit their credits for each one, and starts the account-import, receipt, status and metrics sweeps against Swello's API.\n\nTurning it back off takes effect within one dispatch and within 30 seconds for the read sweeps.",
+                    )
+                  )
+                    return;
+                  onSetSettingsForm({ ...settingsForm, swelloEnabled: next });
+                }}
+                label="Enable Swello"
+                description={
+                  settingsForm.swelloEnabled
+                    ? "ON: posts may be handed to Swello to publish, and the account, receipt, status and metrics sweeps run. Turn this off to stop every Swello path at once."
+                    : "OFF: nothing reaches Swello — no publish, no account import, no receipt, status or metrics call. Posts stay on the normal publishing rail and are charged and published there as usual."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                One switch for the whole integration; it replaced five
+                environment flags, which is what used to let &ldquo;publishing
+                off, metrics on&rdquo; happen. Seeded OFF, so nothing started
+                when this shipped. The Swello API key still lives in the server
+                environment and is never shown or stored here &mdash; this
+                switch decides whether Ripple may talk to Swello, not what it
+                authenticates with.
+              </p>
+            </SettingsGroup>
+
+            <SettingsGroup
               icon={ShieldCheck}
               iconBg="bg-[var(--surface-secondary)]"
               iconColor="text-themed-muted"

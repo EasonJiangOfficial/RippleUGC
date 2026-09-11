@@ -89,9 +89,14 @@ Implemented locally, disabled by default:
   separate from normal OAuth slots. Repeat/rename updates the same connection;
   local detach/delete never silently reconnects. Remote schedulability is stored
   separately from OAuth expiry. Facebook crosspost flags never mint FB accounts.
-- `runSwelloAccountSync` is inert unless `SWELLO_ACCOUNT_SYNC_ENABLED=true` and
-  `SWELLO_API_KEY` exists. It is intentionally not mounted in worker/index yet.
-  This flag enables account import only; it does not switch publishing rails.
+- `runSwelloAccountSync` is inert unless the admin kill switch
+  (`SiteSettings.swelloEnabled`) is ON and `SWELLO_API_KEY` exists. It is
+  intentionally not mounted in worker/index yet.
+  **Superseded 2026-09-11:** the gate was `SWELLO_ACCOUNT_SYNC_ENABLED`, one of
+  five Swello env toggles now replaced by the single admin switch (seeded OFF).
+  That switch is no longer account-import-only — it is the whole integration,
+  publishing included, which is the point: five independent flags is what let a
+  box be half-live.
 - Oldest `lastSyncedAt` mappings rotate through bounded batches of 50, including
   missing remote creators, to avoid starving new connections behind existing
   mappings. Oversized (>100 accounts per creator) snapshots are skipped.

@@ -4,6 +4,7 @@ import { swelloNativePostIdentity, swelloNativePostUrlAliases } from "./native-p
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { createHash } from "node:crypto";
+import { swelloSweepEnabled } from "./config";
 
 const TX = {
   maxWait: 1_000,
@@ -226,12 +227,16 @@ export async function linkSwelloPlatformPostInTx(
 
 export async function reconcileSwelloPlatformPostLinks(input: {
   deadline: number;
-  shouldContinue: () => boolean;
+  /** May be async: the gate is `SiteSettings.swelloEnabled`, a database read. */
+  shouldContinue: () => boolean | Promise<boolean>;
   limit?: number;
 }): Promise<number> {
+  // ⛳ ONE ADMIN KILL SWITCH, NOT `SWELLO_STATUS_SYNC_ENABLED` (owner
+  // 2026-09-11). Cached read — this reconciler makes no provider request at
+  // all, it only links rows the status sweep already observed.
   if (
-    process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" ||
-    !input.shouldContinue() ||
+    !(await swelloSweepEnabled()) ||
+    !(await input.shouldContinue()) ||
     Date.now() >= input.deadline
   )
     return 0;
@@ -254,8 +259,8 @@ export async function reconcileSwelloPlatformPostLinks(input: {
   let linked = 0;
   for (const candidate of candidates) {
     if (
-      !input.shouldContinue() ||
-      process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" ||
+      !(await input.shouldContinue()) ||
+      !(await swelloSweepEnabled()) ||
       Date.now() >= input.deadline
     )
       break;

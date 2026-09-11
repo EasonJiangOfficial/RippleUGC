@@ -1,6 +1,6 @@
 # Disabled schedule dispatcher — September 7
 
-This slice adds a callable dispatcher, **not a publishing cutover**. No route, enqueue, approval, mutation or worker imports it. Both `SWELLO_SCHEDULE_DISPATCH_ENABLED=true` and a nonempty server `SWELLO_API_KEY` are required before even reading/claiming an operation. Nothing enabled these settings in production.
+This slice adds a callable dispatcher, **not a publishing cutover**. No route, enqueue, approval, mutation or worker imports it. The admin kill switch (`SiteSettings.swelloEnabled`, ON) and a nonempty server `SWELLO_API_KEY` are required before even reading/claiming an operation. Nothing enabled these settings in production. **Superseded 2026-09-11:** the gate was the `SWELLO_SCHEDULE_DISPATCH_ENABLED` env flag; it and the four other Swello env toggles no longer exist. The dispatch gate reads the switch FRESH (`{ fresh: true }`) because it debits credits and publishes a creator's video; the read-only sweeps use the cached read.
 
 ## Contract
 

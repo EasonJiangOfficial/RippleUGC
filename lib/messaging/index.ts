@@ -824,7 +824,7 @@ export async function handleApprovalDecision(
           // approval of a consenting post with dispatch OFF: it entered the
           // Swello branch, selection (correctly) refused, and the refusal was
           // rethrown as a hard ApprovalTransportRefusal.
-          const swelloSelectionEnabled = swelloTransportSelectionEnabled();
+          const swelloSelectionEnabled = await swelloTransportSelectionEnabled();
           const claimed = await claimPost(tx, swelloSelectionEnabled);
           // ⛳ THE CLAIM MUST DECIDE THE CHARGE, NOT FOLLOW IT.
           // `updateMany` matching zero rows is NOT an error, so without this

@@ -112,6 +112,11 @@ function defaultSiteSettings(): SiteSettings {
     // getter; U1 owns this schema default). Mirrors the schema
     // `@default(false)` — off until an admin opts in (plan §1.2, §7).
     trendingDropsEnabled: false,
+    // ⛳ The single Swello kill switch. Mirrors the schema `@default(false)`.
+    // Swello is OFF in every environment today (the five SWELLO_*_ENABLED env
+    // flags it replaces are unset everywhere), so false is the value that
+    // changes nothing; an operator turns it on from the admin dashboard.
+    swelloEnabled: false,
     payoutLaunchAllowlist: [],
     // Platform default for cycle payout maturity (pay stack 3) — CYCLE_ONLY
     // is the byte-identical-to-today behavior; new brand campaigns opt in
@@ -182,6 +187,11 @@ function absentRowFailClosedSettings(): SiteSettings {
   return {
     ...defaultSiteSettings(),
     stripeConnectEnabled: false,
+    // Already false in `defaultSiteSettings`, repeated here so the fail-closed
+    // intent is self-documenting alongside the payout switches: an unseeded row
+    // must never put this process on a live partner integration that debits
+    // credits and publishes a creator's video.
+    swelloEnabled: false,
     wiseAutoBatchEnabled: false,
     wiseAllSendsEnabled: false,
     payoutLaunchAllowlist: [],
@@ -368,6 +378,62 @@ export async function getTrendingDropsEnabled(opts?: {
 }): Promise<boolean> {
   const settings = await getSiteSettings(opts);
   return settings.trendingDropsEnabled;
+}
+
+/**
+ * ⛳ THE SINGLE SWELLO KILL SWITCH (`SiteSettings.swelloEnabled`, default OFF).
+ *
+ * Replaces the legacy `SWELLO_SCHEDULE_DISPATCH_ENABLED`,
+ * `SWELLO_ACCOUNT_SYNC_ENABLED`, `SWELLO_RECEIPT_RECONCILIATION_ENABLED`,
+ * `SWELLO_STATUS_SYNC_ENABLED` and `SWELLO_METRICS_SYNC_ENABLED` env flags —
+ * all five of them, with one value. Owner 2026-09-11: *"have a kill switch on
+ * admin dashboard not set as an env"*.
+ *
+ * ⛔ `SWELLO_API_KEY` IS NOT PART OF THIS and stays in the environment. This
+ * getter answers *may we talk to Swello*; `swelloConfig()` answers *with what*.
+ * A credential must never live in a row the admin panel renders.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS — the same worker/web split-cache caveat as
+ * `getStripeConnectEnabled`, and it bites harder here because Swello's sweeps
+ * live IN the Railway worker: the worker process holds its OWN 30 s cache and
+ * `invalidateSettingsCache()` only clears the web process that served the admin
+ * PATCH. So the DISPATCH seam — `swelloScheduleDispatchConfig()`, which stands
+ * in front of authorization, the claim, the credit debit and the POST that
+ * publishes a creator's video — passes `{ fresh: true }`, and an operator
+ * flipping this off halts sending within one tick instead of up to 30 s and one
+ * more published post later. The READ-ONLY sweeps (account import, receipt
+ * reconciliation, status polling, metrics import) use the cached read: they move
+ * no money and publish nothing, and a 30 s tail of provider GETs is not worth a
+ * database round trip per loop iteration.
+ *
+ * ⛳ A THROWN READ IS *OFF*, NOT AN EXCEPTION. Unlike every other getter on this
+ * module, this one swallows the error. `getSiteSettings` deliberately rethrows a
+ * pooler brownout rather than serving fail-closed defaults — correct for payouts,
+ * where "we could not read the settings" must not be laundered into a routing
+ * decision. Here the same throw would propagate out of `swelloScheduleDispatchConfig()`
+ * into `submitReadySwelloPost` / the worker sweeps, where an exception is NOT
+ * "Swello is off": it is an unhandled rejection on a publish path whose callers
+ * are documented to never fall back to a second rail. A kill switch that fails
+ * open — or fails *loud and undefined* — is not a kill switch, so a database that
+ * cannot answer means OFF, the post stays on the fully-working legacy rail, and
+ * nothing is stamped for a transport that cannot deliver.
+ *
+ * Pinned by `lib/__tests__/site-settings-swello-kill-switch.test.ts`.
+ */
+export async function getSwelloEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  try {
+    const settings = await getSiteSettings(opts);
+    // `=== true`, not truthy: a row that predates the migration (a stale cached
+    // row, or a read that raced the deploy) yields `undefined`, and the ONLY
+    // safe reading of "this column does not exist yet" is OFF. The inverse of
+    // `getPayPalAllSendsEnabled`'s `!== false`, and deliberately so — that one
+    // brakes a live rail, this one starts one.
+    return settings.swelloEnabled === true;
+  } catch {
+    return false;
+  }
 }
 
 /**

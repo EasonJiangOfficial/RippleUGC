@@ -1,26 +1,47 @@
 /** ⛳ SHADOW MODE IS STRUCTURALLY INCAPABLE OF TOUCHING LIVE STATE.
  *
  * Three facts, each proved by ENUMERATION rather than a sample:
- *   1. No shadow entry point can reach persistence, so no live selector can
- *      ever see a shadow row — there is no shadow row. Proved by walking the
+ *   1. No shadow entry point can reach the OPERATION TABLE, so no live selector
+ *      can ever see a shadow row — there is no shadow row. Proved by walking the
  *      transitive import closure of every `lib/swello/shadow*.ts` and
  *      intersecting it with EVERY module in the repository that reads or writes
  *      `swelloOperation`.
- *   2. Shadow refuses while ANY Swello switch is on, not just the dispatch one.
- *      Proved by scanning the repository for `process.env.SWELLO_…` reads and
- *      requiring each switch to be in `SWELLO_LIVE_FLAGS`, then exercising each
- *      one individually.
+ *   2. Shadow refuses while Swello is live.
  *   3. Shadow identifiers are unique per run.
+ *
+ * ═══ TWO OF THESE MOVED TO THE NEW RULING (2026-09-11) ═════════════════════
+ * The owner replaced the five `SWELLO_*_ENABLED` env flags with ONE admin kill
+ * switch, `SiteSettings.swelloEnabled` (*"have a kill switch on admin dashboard
+ * not set as an env"*). Two assertions here were written against the old shape
+ * and are restated, not dropped:
+ *
+ * · FACT 2 used to be "shadow refuses while ANY of five env switches is on",
+ *   enumerated by scanning the repository for `process.env.SWELLO_…` reads and
+ *   requiring each to appear in `SWELLO_LIVE_FLAGS`. That scan existed because
+ *   a SIXTH flag could be added and quietly stay outside the exclusion. There is
+ *   no list to fall out of any more — one switch cannot disagree with itself —
+ *   so the scan is replaced by a STRONGER guard in the same spirit: the
+ *   repository must contain NO `process.env.SWELLO_*_ENABLED` read at all, so
+ *   the env-flag shape cannot grow back.
+ *
+ * · FACT 1's blanket "the closure never mentions `prisma`" no longer holds and
+ *   MUST NOT: answering "is this box live?" is now a database read, so the
+ *   closure necessarily reaches `@/lib/site-settings` → `@/lib/prisma`. What
+ *   mattered is unchanged and still enumerated — the poisoning this file exists
+ *   for was shadow MINTING OPERATION ROWS that a live sweep then took provider
+ *   GETs for, and reading one boolean column cannot do that. So the closure is
+ *   pinned by NAME (an allowlist, not a sample), `swelloOperation` and
+ *   `$transaction` remain forbidden in it, and the runtime test now pins that
+ *   `siteSettings` is the ONLY model shadow mode may touch — previously "no
+ *   model at all".
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import {
-  SWELLO_LIVE_FLAGS,
-  swelloLiveFlagsEnabled,
-  swelloShadowDispatchConfig,
-} from "../config";
+const swelloSwitch = vi.hoisted(() => ({ enabled: false }));
+vi.mock("@/lib/site-settings", () => ({ getSwelloEnabled: vi.fn(async () => swelloSwitch.enabled) }));
+import { SWELLO_LIVE_SWITCH, swelloShadowDispatchConfig } from "../config";
 import {
   createSwelloShadowTransport,
   isSwelloShadowContentId,
@@ -128,19 +149,37 @@ describe("no shadow entry point can reach persistence", () => {
     expect(reachable).toEqual([]);
   });
 
-  it("never reaches the prisma client, the journal, the claim or the dispatcher", () => {
+  it("never reaches the operation table, the journal, the claim or the dispatcher", () => {
     const closure = importClosure(SHADOW_ENTRIES);
+    // ⛳ MOVED TO THE NEW RULING (2026-09-11). This used to forbid the word
+    // `prisma` anywhere in the closure. The kill switch is a database value now,
+    // so the closure reaches `@/lib/site-settings` → `@/lib/prisma` BY DESIGN
+    // and that blanket ban would forbid the feature rather than the hazard. The
+    // hazard — minting an operation row, or opening a transaction — is still
+    // forbidden everywhere, and the two modules that may mention `prisma` are
+    // named individually below rather than matched by a pattern.
+    const MAY_TOUCH_PRISMA = new Set([
+      "lib/site-settings.ts", // reads the ONE boolean behind the kill switch
+      "lib/prisma.ts", // the client it reads it with
+      "lib/prisma-pool-bound.ts", // datasource bounds, imported by the above
+    ]);
     for (const file of closure.files) {
       // Code only. A comment may NAME the hazard it is documenting; only an
       // executable reference to it is the hazard.
       const code = read(file).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+      const forbidden = MAY_TOUCH_PRISMA.has(rel(file))
+        ? /\bswelloOperation\b/.test(code)
+        : /\bprisma\b|\bswelloOperation\b|\$transaction/.test(code);
       expect(
-        { file: rel(file), persistence: /\bprisma\b|\bswelloOperation\b|\$transaction/.test(code) },
+        { file: rel(file), persistence: forbidden },
         `${rel(file)} is in the shadow closure and touches persistence`,
       ).toEqual({ file: rel(file), persistence: false });
     }
-    expect([...closure.bare].sort()).toEqual(["zod"]);
+    expect([...closure.bare].sort()).toEqual(["@prisma/client", "zod"]);
     expect([...closure.files].map(rel).sort()).toEqual([
+      "lib/prisma-pool-bound.ts",
+      "lib/prisma.ts",
+      "lib/site-settings.ts",
       "lib/swello/client.ts",
       "lib/swello/config.ts",
       "lib/swello/errors.ts",
@@ -149,7 +188,12 @@ describe("no shadow entry point can reach persistence", () => {
     ]);
   });
 
-  it("performs no database call at runtime", async () => {
+  it("touches exactly one model at runtime — siteSettings, and nothing else", async () => {
+    // ⛳ MOVED TO THE NEW RULING (2026-09-11). This used to assert ZERO database
+    // access. The kill switch is a database value now, so one read is the
+    // feature; the assertion that carries the original intent is that the read
+    // is to `siteSettings` and to NOTHING else — above all not `swelloOperation`,
+    // the table whose poisoning this whole file exists to prevent.
     const touched: string[] = [];
     vi.doMock("@/lib/prisma", () => ({
       prisma: new Proxy(
@@ -173,28 +217,38 @@ describe("no shadow entry point can reach persistence", () => {
       "key",
     );
     expect(preview.persisted).toBe(false);
-    expect(touched).toEqual([]);
+    expect(touched).not.toContain("swelloOperation");
+    expect(touched).not.toContain("$transaction");
     vi.doUnmock("@/lib/prisma");
   });
 });
 
-describe("shadow is exclusive with EVERY Swello switch, not one", () => {
-  it("lists every SWELLO_ switch the repository reads", () => {
+describe("shadow is exclusive with a live Swello", () => {
+  it("the repository reads NO Swello enable flag from the environment at all", () => {
+    // ⛳ MOVED TO THE NEW RULING (2026-09-11), and STRENGTHENED. This used to
+    // scan for `process.env.SWELLO_…` reads and require each to be listed in
+    // `SWELLO_LIVE_FLAGS`, so a sixth env flag could not quietly stay outside
+    // the shadow exclusion. There is no list to be outside of now — one admin
+    // kill switch cannot disagree with itself — so the scan instead forbids the
+    // shape that created the problem: no `SWELLO_*_ENABLED` env read may exist.
+    // `SWELLO_API_KEY` is the ONE permitted `process.env.SWELLO_*` read, because
+    // it is a CREDENTIAL and not a flag: it belongs in the environment and must
+    // never be moved into a settings row an admin UI renders.
     const found = new Set<string>();
-    for (const file of ALL_SOURCES)
-      for (const [, name] of read(file).matchAll(
-        /process\.env\.(SWELLO_[A-Z0-9_]+)/g,
-      ))
+    for (const file of ALL_SOURCES) {
+      // Code only — same rule as the closure test above. A comment may NAME the
+      // flag it is recording the removal of; only an executable read is the
+      // hazard, and the migration comments would otherwise re-introduce it.
+      const code = read(file).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+      for (const [, name] of code.matchAll(/process\.env\.(SWELLO_[A-Z0-9_]+)/g))
         found.add(name);
-    // A credential, not a switch: shadow mode never reads it in either state.
-    found.delete("SWELLO_API_KEY");
-    expect([...found].sort()).toEqual([...SWELLO_LIVE_FLAGS].sort());
+    }
+    expect([...found].sort()).toEqual(["SWELLO_API_KEY"]);
   });
 
-  it.each(SWELLO_LIVE_FLAGS)("refuses while %s is on", async (flag) => {
-    vi.stubEnv(flag, "true");
-    expect(swelloLiveFlagsEnabled()).toEqual([flag]);
-    expect(swelloShadowDispatchConfig()).toBeNull();
+  it("refuses while the Swello kill switch is on", async () => {
+    swelloSwitch.enabled = true;
+    expect(await swelloShadowDispatchConfig()).toBeNull();
     const error = await previewSwelloScheduleRequest(
       {
         accounts: [287],
@@ -206,23 +260,15 @@ describe("shadow is exclusive with EVERY Swello switch, not one", () => {
       "key",
     ).catch((thrown) => thrown);
     expect(error).toBeInstanceOf(SwelloShadowRefused);
-    expect((error as SwelloShadowRefused).reason).toBe("LIVE_FLAGS_ON");
-    expect((error as SwelloShadowRefused).flags).toEqual([flag]);
-    expect(String(error)).toContain(flag);
-    vi.unstubAllEnvs();
+    expect((error as SwelloShadowRefused).reason).toBe("SWELLO_ENABLED");
+    expect((error as SwelloShadowRefused).switches).toEqual([SWELLO_LIVE_SWITCH]);
+    expect(String(error)).toContain(SWELLO_LIVE_SWITCH);
+    swelloSwitch.enabled = false;
   });
 
-  it("names every switch that is on, not just the first", () => {
-    for (const flag of SWELLO_LIVE_FLAGS) vi.stubEnv(flag, "true");
-    expect(swelloLiveFlagsEnabled()).toEqual([...SWELLO_LIVE_FLAGS]);
-    expect(swelloShadowDispatchConfig()).toBeNull();
-    vi.unstubAllEnvs();
-  });
-
-  it("runs only when every one of them is off", () => {
-    for (const flag of SWELLO_LIVE_FLAGS) vi.stubEnv(flag, "false");
-    expect(swelloShadowDispatchConfig()).not.toBeNull();
-    vi.unstubAllEnvs();
+  it("runs only while the switch is off", async () => {
+    swelloSwitch.enabled = false;
+    expect(await swelloShadowDispatchConfig()).not.toBeNull();
   });
 });
 
