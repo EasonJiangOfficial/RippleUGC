@@ -40,6 +40,11 @@ vi.mock("@/lib/stripe-billed-amount", () => ({
 vi.mock("@/lib/credits/activation", () => ({
   grantCreditsOnPlanActivation: vi.fn(async () => {}),
 }));
+const mockPersistCreatorTrialPlanChoice = vi.fn(async () => {});
+vi.mock("@/lib/billing/creator-trial-plan-choice", () => ({
+  persistCreatorTrialPlanChoice: (...a: unknown[]) =>
+    mockPersistCreatorTrialPlanChoice(...a),
+}));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(async () => {}) }));
 
 const mockCheckoutCreate = vi.fn();
@@ -240,6 +245,40 @@ describe("POST /api/pricing/decision/lite", () => {
    * the 409 this path replaced, which is how the whole blocker stayed
    * invisible. The route now answers with a message the page can render.
    */
+  it("already on Lite with an outstanding creator-trial offer closes the offer without a Stripe update", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      ...eligible,
+      plan: "LITE",
+      stripeSubscriptionId: "sub_lite",
+      stripePriceId: "price_lite_month",
+      stripePriceInterval: "month",
+      creatorTrialOfferAt: new Date("2026-09-07T07:00:00Z"),
+      creatorTrialAcceptedAt: null,
+      creatorTrialCompletedAt: null,
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_lite",
+      status: "active",
+      items: {
+        data: [
+          {
+            id: "si_lite",
+            price: { id: "price_lite_month", recurring: { interval: "month" } },
+          },
+        ],
+      },
+      cancel_at: null,
+      cancel_at_period_end: false,
+    });
+
+    const res = await POST(makeReq({ interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockSubUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockPersistCreatorTrialPlanChoice).toHaveBeenCalledTimes(1);
+  });
+
   it("tells the user when the in-place change fails, instead of falling through to a second subscription", async () => {
     mockUserFindUnique.mockResolvedValue({
       ...eligible,

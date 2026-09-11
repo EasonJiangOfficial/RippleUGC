@@ -180,7 +180,18 @@ export async function applyLivePlanChange(opts: {
   // prior request to completion) must be a no-op, never a second
   // `create_prorations` update against the same item.
   const loyaltyDiscounts = v2LoyaltySubscriptionDiscounts(user, interval);
-  if (existingItem.price.id === priceId && !loyaltyDiscounts && !subscription.cancel_at && !subscription.cancel_at_period_end && !isCreatorTrialPlanChoice(user)) {
+  if (existingItem.price.id === priceId && !loyaltyDiscounts && !subscription.cancel_at && !subscription.cancel_at_period_end) {
+    // Already on this price. Do not ask Stripe to no-op-update it (that 502'd
+    // Sue on /pricing/decide). Still close an outstanding creator-trial offer
+    // so the decide wall lets them through.
+    if (isCreatorTrialPlanChoice(user)) {
+      await persistCreatorTrialPlanChoice(user.id, {
+        plan: planForPriceId(priceId) ?? fallbackTier,
+        stripeSubscriptionId: subscription.id,
+        stripePriceId: priceId,
+        trialDecisionMade: true,
+      });
+    }
     return NextResponse.json({ url: successUrl });
   }
 
