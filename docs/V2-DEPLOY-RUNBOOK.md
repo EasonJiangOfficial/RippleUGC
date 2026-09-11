@@ -6,8 +6,8 @@ Swello TikTok account-defaults consent migration, are applied. A read-only query
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
 records: **165** baseline directories, **165 applied**, **0 pending**, **0 unresolved**
-at that historical read. The current local candidate has **170** directories:
-the verified baseline plus **5 unapplied candidate migrations**, listed in §1.
+at that historical read. The current local candidate has **171** directories:
+the verified baseline plus Swello's five applied migrations plus **1 unapplied candidate migration**, listed in §1.
 This local inventory update is not a new production query or deployment receipt.
 The applied consent migration and scope are in §1. The manual YouTube batch
 adds no migration. Read back exact application/worker deployments after shipping.
@@ -137,8 +137,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 170 migration
-   directories and 5 pending** against the 2026-09-10 00:29 UTC baseline (the figures §1 states, and the two
+   both move. **The current local candidate carries 171 migration
+   directories and 1 pending** against the 2026-09-10 00:29 UTC baseline (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -438,16 +438,13 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-09-10 00:29 UTC
 
-`prisma/migrations/` has **170** migration directories in this branch. The historical
+`prisma/migrations/` has **171** migration directories in this branch. The historical
 verified main baseline has all 165 of its directories applied successfully.
-**5 are pending** in the local candidate, in lexical apply order:
+Swello's five 20260910 sound/consent/journal migrations applied with PR 1674.
+**1 is pending** in the local candidate, in lexical apply order:
 
 ```text
-20260910000100_post_target_tiktok_sound
-20260910000200_swello_warning_evidence
-20260910000300_swello_confirmation_attempt
-20260910010000_drive_tiktok_sound
-20260910010000_swello_facebook_crosspost
+20260910140000_user_earnings_answered_at
 ```
 
 These add nullable/defaultless TikTok sound columns to `PostTarget` and

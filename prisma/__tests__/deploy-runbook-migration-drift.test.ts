@@ -423,15 +423,11 @@ const RUNBOOK_PATH = fileURLToPath(
 // Consent columns/checksum verified after PR1665; manual YouTube adds no migration.
 // Current local candidate adds five unapplied migrations to that historical
 // verified baseline. This inventory update is not a fresh production read.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 170;
+const EXPECTED_TOTAL_MIGRATION_DIRS = 171;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20260910000100_post_target_tiktok_sound",
-  "20260910000200_swello_warning_evidence",
-  "20260910000300_swello_confirmation_attempt",
-  "20260910010000_drive_tiktok_sound",
-  "20260910010000_swello_facebook_crosspost",
+  "20260910140000_user_earnings_answered_at",
 ];
 
 function migrationDirs(): string[] {
