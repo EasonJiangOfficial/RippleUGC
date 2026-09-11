@@ -18,6 +18,12 @@ describe("creator rollout entitlement", () => {
     expect(isCreatorRolloutTrialActive({ creatorTrialOfferAt: start }, start)).toBe(false);
     expect(needsCreatorTrialOffer({ creatorTrialOfferAt: start }, new Date(start.getTime() - 1))).toBe(false);
     expect(needsCreatorTrialOffer({ creatorTrialOfferAt: start, creatorTrialAcceptedAt: start })).toBe(false);
+    expect(
+      needsCreatorTrialOffer({
+        creatorTrialOfferAt: start,
+        stripeSubscriptionId: "sub_lite",
+      }, start),
+    ).toBe(false);
   });
   it("a fresh FREE signup has no MAX entitlement until acceptance", () => {
     vi.useFakeTimers(); vi.setSystemTime(start);
