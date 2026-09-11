@@ -11,6 +11,7 @@ import { SwelloClient } from "./client";
 import { SwelloError } from "./errors";
 import { swelloScheduleDispatchConfig } from "./config";
 import { EDIT_HOLD_REQUEST_SELECT, hasOpenPaidEditRequest, isOutAtEditor } from "@/lib/posts/editor-hold";
+import { isSettledSwelloEdit } from "./remote-edit";
 
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const proofSchema = z.object({ kind: z.literal("swello-cancel-proof-v1"), outcome: z.enum(["CANCELLED", "UNCHANGED", "LOCKED"]), remoteContentId: z.number().int().positive(), remotePostId: z.string().min(1), remoteStatus: z.string().nullable() }).strict();
@@ -61,7 +62,7 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   }
   const confirmed = group.filter(op => op.state === "RECEIPT_CONFIRMED");
   if (!confirmed.length && !pristineOnly) return refuse("GROUP_NOT_CONFIRMED");
-  if (all.some(op => op.action !== "SCHEDULE" && op.action !== "CANCEL")) return refuse("MUTATION_PENDING");
+  if (all.some(op => op.action !== "SCHEDULE" && op.action !== "CANCEL" && !isSettledSwelloEdit(op))) return refuse("MUTATION_PENDING");
   const stamp = parseSwelloScheduleAuthorization(group[0].authorizationSnapshot);
   const identified = group.filter(op => op.remoteContentId !== null);
   if (!stamp || stamp.source.userId !== input.userId || stamp.source.scheduledPostId !== post.id || stamp.source.campaignId !== post.campaignId || group.length !== stamp.expectedOperationCount || group.length !== stamp.operationIds.length || new Set(group.map(op => op.accountMappingId)).size !== group.length || new Set(identified.map(op => op.remoteContentId)).size !== identified.length) return refuse("INVALID_GROUP");

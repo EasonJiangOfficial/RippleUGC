@@ -26,6 +26,8 @@ import { authorizeSwelloSchedule } from "../authorization";
 it.each([
   ["YOUTUBE", { title: "Chosen YouTube title" }, { title: "Chosen YouTube title" }],
   ["TIKTOK", {}, {}],
+  ["TIKTOK", { soundUrl: "https://www.tiktok.com/music/synthetic-1234567890" }, { sound_url: "https://www.tiktok.com/music/synthetic-1234567890" }],
+  ["INSTAGRAM", { soundUrl: "https://www.tiktok.com/music/synthetic-1234567890" }, {}],
   ["INSTAGRAM", {}, {}],
 ])("validates target-specific %s payload before reaching credits", async (platform, options, expected) => {
   fixture.validate.mockReset().mockImplementation(() => { throw new Error("stop before credits"); });
@@ -40,5 +42,5 @@ it.each([
   const body = fixture.validate.mock.calls[0][0];
   expect(body).toMatchObject({ accounts: [287], caption: "caption\n\n#post", ...expected });
   if (platform !== "YOUTUBE") expect(body).not.toHaveProperty("title");
-  expect(body).not.toHaveProperty("sound_url");
+  if (!("sound_url" in expected)) expect(body).not.toHaveProperty("sound_url");
 });

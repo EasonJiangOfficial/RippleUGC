@@ -136,6 +136,7 @@ type Row = Record<string, unknown> & {
 
 interface TargetRow {
   swelloUseAccountDefaults?: boolean | null;
+  igFacebookCrosspost?: boolean | null;
   id: string;
   status: string;
   connectedAccountId: string;
@@ -229,11 +230,17 @@ const scheduledPost = {
 };
 
 const postTarget = {
-  findMany: vi.fn(async (a?: { where?: { status?: { in?: string[] }; swelloUseAccountDefaults?: boolean } }) => {
+  findMany: vi.fn(async (a?: { where?: { status?: { in?: string[] }; swelloUseAccountDefaults?: boolean; OR?: Array<{ swelloUseAccountDefaults?: boolean; igFacebookCrosspost?: { not: null } }> } }) => {
     const wanted = a?.where?.status?.in;
     return targets
       .filter((t) => !wanted || wanted.includes(t.status))
       .filter((t) => a?.where?.swelloUseAccountDefaults === undefined || t.swelloUseAccountDefaults === a.where.swelloUseAccountDefaults)
+      // Prisma's OR now includes explicit Instagram false AND true; missing
+      // fixture columns model database NULL, never an explicit choice.
+      .filter((t) => !a?.where?.OR || a.where.OR.some(clause =>
+        (clause.swelloUseAccountDefaults === undefined || t.swelloUseAccountDefaults === clause.swelloUseAccountDefaults) &&
+        (clause.igFacebookCrosspost === undefined || (t.igFacebookCrosspost ?? null) !== clause.igFacebookCrosspost.not),
+      ))
       .map((t) => ({ ...t }));
   }),
   updateMany: vi.fn(async (a: { data: { status?: string } }) => {
@@ -422,6 +429,16 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
     targets[2].swelloUseAccountDefaults = true;
     expect(await postTarget.findMany({ where: { swelloUseAccountDefaults: true } }))
       .toEqual([targets[2]]);
+  });
+
+  it("the expanded lookup includes either explicit Instagram choice while excluding native NULL", async () => {
+    seedTargets(4);
+    targets[0].igFacebookCrosspost = null;
+    targets[1].igFacebookCrosspost = false;
+    targets[2].igFacebookCrosspost = true;
+    targets[3].swelloUseAccountDefaults = true;
+    expect(await postTarget.findMany({ where: { OR: [{ swelloUseAccountDefaults: true }, { igFacebookCrosspost: { not: null } }] } }))
+      .toEqual([targets[1], targets[2], targets[3]]);
   });
 
   it("REGRESSION GUARD — draft-finalize (zero existing targets) still prices the request's owned set", async () => {

@@ -1,0 +1,78 @@
+import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
+import { validateSwelloScheduleClaimInTx } from "./authorized-claim";
+import { readConfirmationWarningCodes } from "./confirmation-warning-codes";
+import { swelloScheduleDispatchConfig } from "./config";
+import { sendSwelloConfirmation, type ConfirmationSendResult } from "./confirmation-sender";
+
+export class SwelloConfirmationRefusal extends Error {
+  constructor(readonly reason: "NOT_FOUND" | "DISABLED" | "STALE_CONFIRMATION") { super(`Swello confirmation refused: ${reason}`); }
+}
+export type ConfirmationInput = { userId: string; scheduledPostId: string; operationId: string; expectedVersion: number };
+const scope = (input: ConfirmationInput) => ({ id: input.operationId, scheduledPostId: input.scheduledPostId, scheduledPost: { userId: input.userId } });
+function displayState(attempt: { state: string; createdAt: Date }, now: Date) {
+  return attempt.state === "RECEIPT_PENDING" ? "RECEIPT_PENDING" as const : attempt.state === "ATTEMPTING" && +now - +attempt.createdAt < 30_000 ? "IN_PROGRESS" as const : "UNKNOWN" as const;
+}
+async function existingOwned(input: ConfirmationInput) {
+  return prisma.swelloConfirmationAttempt.findFirst({ where: { operationId: input.operationId, userId: input.userId, operation: scope(input) } });
+}
+
+/** Claim is the linearization point. One immutable record consumes consent even
+ * if this process dies before HTTP. A header key is correlation, not a retry guarantee. */
+export async function confirmSwelloWarnings(input: ConfirmationInput, dependencies: { fetch?: typeof fetch; now?: () => Date } = {}) {
+  const clock = dependencies.now ?? (() => new Date());
+  const existing = await existingOwned(input);
+  if (existing) return { status: displayState(existing, clock()) };
+  if (!await prisma.swelloOperation.findFirst({ where: scope(input), select: { id: true } })) throw new SwelloConfirmationRefusal("NOT_FOUND");
+  if (!swelloScheduleDispatchConfig()) throw new SwelloConfirmationRefusal("DISABLED");
+  let claim;
+  try {
+    claim = await prisma.$transaction(async tx => {
+      const proof = await validateSwelloScheduleClaimInTx(tx, input.operationId, input.userId, clock, true);
+      if (!proof || proof.current.scheduledPostId !== input.scheduledPostId) throw new SwelloConfirmationRefusal("NOT_FOUND");
+      const prior = await tx.swelloConfirmationAttempt.findUnique({ where: { operationId: input.operationId } });
+      if (prior) return { prior };
+      const current = proof.current;
+      if (current.version !== input.expectedVersion || !readConfirmationWarningCodes(current.confirmationWarningEvidence, current)) throw new SwelloConfirmationRefusal("STALE_CONFIRMATION");
+      if (!swelloScheduleDispatchConfig()) throw new SwelloConfirmationRefusal("DISABLED");
+      const token = randomUUID();
+      const attempt = await tx.swelloConfirmationAttempt.create({ data: { operationId: current.id, userId: input.userId, originalVersion: current.version, requestHash: current.requestHash, warningEvidence: current.confirmationWarningEvidence as Prisma.InputJsonValue, attemptToken: token, idempotencyKey: randomUUID(), createdAt: clock() } });
+      const updated = await tx.swelloOperation.updateMany({ where: { id: current.id, version: current.version, state: "CONFIRMATION_REQUIRED", attemptToken: current.attemptToken, requestHash: current.requestHash }, data: { state: "ATTEMPTING", attemptToken: token, leaseExpiresAt: new Date(+clock() + 30_000), version: { increment: 1 } } });
+      if (updated.count !== 1) throw new SwelloConfirmationRefusal("STALE_CONFIRMATION");
+      const platform = proof.source.targets.find(target => target.accountMappingId === current.accountMappingId)!.platform;
+      return { attempt, operation: { ...current, state: "ATTEMPTING", attemptToken: token, version: current.version + 1 }, platform };
+    }, { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  } catch (error) {
+    // Another committed click may have won while this request waited for locks.
+    const prior = await existingOwned(input);
+    if (prior) return { status: displayState(prior, clock()) };
+    throw error;
+  }
+  if ("prior" in claim) return { status: displayState(claim.prior!, clock()) };
+  const outcome = await sendSwelloConfirmation(claim.operation!, claim.platform!, claim.attempt!.idempotencyKey, dependencies);
+  return recordConfirmationResult(input, claim.attempt!.id, claim.attempt!.attemptToken, outcome, clock());
+}
+
+async function recordConfirmationResult(input: ConfirmationInput, attemptId: string, token: string, outcome: ConfirmationSendResult, now: Date) {
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${input.operationId} FOR UPDATE`;
+    const current = await tx.swelloOperation.findFirst({ where: scope(input) });
+    const attempt = await tx.swelloConfirmationAttempt.findFirst({ where: { id: attemptId, operationId: input.operationId, userId: input.userId, attemptToken: token } });
+    if (!current || !attempt || current.attemptToken !== token || current.requestHash !== attempt.requestHash) return { status: "UNKNOWN" as const };
+    if (attempt.state !== "ATTEMPTING") return { status: displayState(attempt, now) };
+    // Reconciliation may win while HTTP is in flight. Never replace even partial
+    // acceptance evidence, including evidence retained on an UNKNOWN row.
+    const hasReceipt = current.remotePostId != null || current.remoteContentId != null || current.remoteScheduledFor != null || current.receiptObservedAt != null;
+    if (hasReceipt || ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(current.state)) {
+      await tx.swelloConfirmationAttempt.update({ where: { id: attempt.id }, data: { state: "RECEIPT_PENDING", completedAt: now } });
+      return { status: "RECEIPT_PENDING" as const };
+    }
+    if (!["ATTEMPTING", "UNKNOWN"].includes(current.state)) return { status: "UNKNOWN" as const };
+    const receipt = outcome.status === "RECEIPT_PENDING" ? { remoteContentId: outcome.remoteContentId, remotePostId: outcome.remotePostId, remoteScheduledFor: outcome.remoteScheduledFor, receiptObservedAt: now } : {};
+    await tx.swelloOperation.update({ where: { id: current.id }, data: { state: outcome.status, ...receipt, version: { increment: 1 } } });
+    await tx.swelloConfirmationAttempt.update({ where: { id: attempt.id }, data: { state: outcome.status, completedAt: now } });
+    return { status: outcome.status };
+  }, CREDIT_TX_OPTIONS);
+}

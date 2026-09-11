@@ -3,8 +3,10 @@
  * GET  /api/posts  — list all scheduled posts for the user
  */
 import { NextRequest, NextResponse } from "next/server";
-import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
 import { youtubeCreateSettingsSchema, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
+import { instagramSettingsSchema, instagramTargetFields, swelloInstagramAccountIds, lockSwelloInstagramInTx } from "@/lib/swello/instagram-settings";
 import {
   EDIT_HOLD_REQUEST_SELECT,
   EDIT_REQUEST_OPEN_STATUSES,
@@ -222,9 +224,9 @@ const createSchema = z.object({
     .optional(),
   // Per-account Instagram settings keyed by connectedAccountId. OPTIONAL for
   // every INSTAGRAM accountId (unlike TikTok/YouTube there are no required
-  // IG fields) — a missing entry simply publishes a normal reel. Entries for
-  // non-INSTAGRAM accountIds are ignored at persist time (the target-create
-  // loop only reads the map for INSTAGRAM accounts).
+  // IG fields) — a missing entry simply publishes a normal reel. Native entries
+  // for other platforms stay ignored; explicit Swello entries must name a
+  // selected, verified Instagram account and are checked under locks.
   //   trialReel:     UI toggle — publish as an IG Trial Reel (shown only to
   //                  non-followers until it graduates).
   //   trialReelType: graduation strategy, persisted only when trialReel is
@@ -232,10 +234,7 @@ const createSchema = z.object({
   instagramSettings: z
     .record(
       z.string(),
-      z.object({
-        trialReel: z.boolean(),
-        trialReelType: z.enum(["manual", "performance"]),
-      }),
+      instagramSettingsSchema,
     )
     .optional(),
 });
@@ -683,6 +682,7 @@ export async function POST(req: NextRequest) {
   // TikTok/YouTube above): every field is optional and absence = a normal
   // reel, so there is nothing that can be "missing" for an IG target.
   const instagramSettingsMap = parsed.data.instagramSettings ?? {};
+  const swelloInstagramIds = swelloInstagramAccountIds(instagramSettingsMap, accounts.filter(a => a.platform === "INSTAGRAM").map(a => a.id));
 
   const youtubeAccounts = accounts.filter((a) => a.platform === "YOUTUBE");
   const youtubeSettingsMap = parsed.data.youtubeSettings ?? {};
@@ -739,12 +739,8 @@ export async function POST(req: NextRequest) {
             a.platform === "TIKTOK" ? tiktokSettingsMap[a.id] : null;
           const youtube =
             a.platform === "YOUTUBE" ? youtubeSettingsMap[a.id] : null;
-          // Instagram Trial Reels: persist the graduation strategy ONLY for
-          // INSTAGRAM accounts with the toggle ON. The flag is read off the
-          // map for INSTAGRAM accounts exclusively, so a crafted body keying
-          // instagramSettings by a TikTok/YouTube accountId is ignored —
-          // their igTrialReelType stays null. No validation loop needed
-          // (IG settings are always valid; absence = normal reel).
+          // Platform-specific native or explicit Swello settings. Swello means
+          // a standard Reel with a separately recorded Facebook choice.
           const instagram =
             a.platform === "INSTAGRAM" ? instagramSettingsMap[a.id] : null;
           return {
@@ -756,9 +752,7 @@ export async function POST(req: NextRequest) {
             ...(youtube
               ? youtubeTargetFields(youtube)
               : {}),
-            ...(instagram?.trialReel
-              ? { igTrialReelType: instagram.trialReelType }
-              : {}),
+            ...(instagram ? instagramTargetFields(instagram) : {}),
           };
         }),
       },
@@ -820,6 +814,7 @@ export async function POST(req: NextRequest) {
       async () => {
         await lockSwelloTikTokDefaultsInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloDefaultsIds });
         await lockSwelloYouTubeDefaultsInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloYouTubeDefaultsIds });
+        await lockSwelloInstagramInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloInstagramIds, settings: instagramSettingsMap });
         const created = await db.scheduledPost.create({
           data: buildCreateData(scheduledAt),
           include: createInclude,

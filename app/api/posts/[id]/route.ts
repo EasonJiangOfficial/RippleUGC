@@ -4,10 +4,13 @@
  * DELETE /api/posts/[id] — cancel a scheduled post
  */
 import { NextRequest, NextResponse } from "next/server";
-import { tikTokSettingsSchema, usesSwelloTikTokDefaults, tikTokTargetFields, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
 import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
+import { instagramSettingsSchema, instagramTargetFields, usesSwelloInstagram, swelloInstagramAccountIds, lockSwelloInstagramInTx, explicitSwelloIntentWhere, hasExplicitSwelloIntent, type InstagramPostInput } from "@/lib/swello/instagram-settings";
 import { z } from "zod";
-import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { isPlannerOnlyPostMutation, isSwelloRemoteEdit, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { editRemoteSwelloPost, SwelloEditRefusal } from "@/lib/swello/remote-edit";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
@@ -253,10 +256,7 @@ const patchSchema = z.object({
   instagramSettings: z
     .record(
       z.string(),
-      z.object({
-        trialReel: z.boolean(),
-        trialReelType: z.enum(["manual", "performance"]),
-      }),
+      instagramSettingsSchema,
     )
     .optional(),
   // Manual status override from the Stages planner view. Only allows
@@ -687,7 +687,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     platformPosts.map((pp) => [`${pp.connectedAccountId}:${pp.platformPostId}`, pp]),
   );
 
-  const providerTimes = await loadSwelloTargetDetails([{ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) }]);
+  const providerTimes = await loadSwelloTargetDetails([{ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) }], impersonating ? undefined : userId ?? undefined);
   // Build enriched targets with metrics
   const enrichedTargets = post.targets.map((t) => {
     const metrics = t.platformPostId
@@ -1729,12 +1729,24 @@ async function patchHandler(
   }
 
   const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, handOffEditorUserId, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview, premiumRail: requestedPremiumRail } = parsed.data;
-  if (footageAction && (Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults))) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
-  if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && (Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults))) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
+  const requestsExplicitSwello = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults) || Object.values(instagramSettings ?? {}).some(usesSwelloInstagram);
+  if (footageAction && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
+  if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
 
   // Stored ownership, never the rollout flag, decides whether legacy mutation
   // code may run. Harmless board edits have no release/enqueue fallthrough.
   if (post.publishTransport !== null) {
+    if (post.publishTransport === "SWELLO" && isSwelloRemoteEdit(parsed.data)) {
+      try {
+        const result = await editRemoteSwelloPost({ userId: userId!, scheduledPostId: id }, { ...(description !== undefined ? { description } : {}), ...(hashtags !== undefined ? { hashtags } : {}), ...(scheduledAt ? { scheduledAt } : {}) });
+        const responseStatus = result.results.length > 0 && result.results.every(row => row.reason === "LOCKED") ? 423
+          : result.results.length > 0 && result.results.every(row => row.status === "RECEIPT_CONFIRMED") ? 200 : 202;
+        return NextResponse.json({ swelloEdit: result, ...(responseStatus === 423 ? { error: "This post is locked by Swello. Contact support to change it.", code: "LOCKED" } : {}) }, { status: responseStatus });
+      } catch (error) {
+        if (error instanceof SwelloEditRefusal) return NextResponse.json({ error: error.message, code: error.reason }, { status: error.reason === "LOCKED" ? 423 : 409 });
+        throw error;
+      }
+    }
     if (post.publishTransport === SWELLO_PENDING_TRANSPORT && nextStatus === "CANCELLED" && Object.keys(parsed.data).length === 1) {
       const cancelled = await cancelPendingSwelloPost({ userId: userId!, scheduledPostId: id });
       if (cancelled.status !== "CANCELLED") return postTransportConflictResponse();
@@ -3320,9 +3332,9 @@ async function patchHandler(
         if (!owner || owner.publishTransport !== null) throw new PostTransportOwnedError();
         // New explicit consent is validated and saved by the later atomic
         // target transaction; its debit belongs to Swello authorization.
-        const requestedDefaults = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults);
-        const existingDefaults = await tx.postTarget.findMany({ where: { scheduledPostId: id, swelloUseAccountDefaults: true }, select: { connectedAccountId: true } });
-        const retainedDefaults = existingDefaults.some(target => (!postToAccountIds || postToAccountIds.includes(target.connectedAccountId)) && !tiktokSettings?.[target.connectedAccountId] && !youtubeSettings?.[target.connectedAccountId]);
+        const requestedDefaults = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults) || Object.values(instagramSettings ?? {}).some(usesSwelloInstagram);
+        const existingDefaults = await tx.postTarget.findMany({ where: { scheduledPostId: id, ...explicitSwelloIntentWhere }, select: { connectedAccountId: true } });
+        const retainedDefaults = existingDefaults.some(target => (!postToAccountIds || postToAccountIds.includes(target.connectedAccountId)) && !tiktokSettings?.[target.connectedAccountId] && !youtubeSettings?.[target.connectedAccountId] && !instagramSettings?.[target.connectedAccountId]);
         if (requestedDefaults || retainedDefaults) return { charged: false };
         return recordScheduledPostPublishable(
           { ...promotionIntent, tx },
@@ -3840,18 +3852,21 @@ async function patchHandler(
         }
         throw err;
       }
-    } else if (tiktokSettings || youtubeSettings) {
+    } else if (tiktokSettings || youtubeSettings || instagramSettings) {
       if (Object.values(tiktokSettings ?? {}).some(settings => !usesSwelloTikTokDefaults(settings) && settings.isBrandedContent && settings.privacyLevel === "SELF_ONLY")) return NextResponse.json({ error: "TikTok branded content cannot use the private (Only Me) privacy level." }, { status: 400 });
       cas = await prisma.$transaction(async tx => {
         const defaultsIds = swelloTikTokDefaultsAccountIds(tiktokSettings, Object.keys(tiktokSettings ?? {}));
         const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettings, Object.keys(youtubeSettings ?? {}));
+        const instagramIds = swelloInstagramAccountIds(instagramSettings, Object.keys(instagramSettings ?? {}));
         await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: defaultsIds, scheduledPostId: id });
         await lockSwelloYouTubeDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: youtubeDefaultsIds, scheduledPostId: id });
+        await lockSwelloInstagramInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: instagramIds, scheduledPostId: id, settings: instagramSettings ?? {} });
         const result = await tx.scheduledPost.updateMany({ where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null }, data: { ...casData, updatedAt: new Date() } });
         if (result.count !== 1) return result;
         const targets = await tx.postTarget.findMany({ where: { scheduledPostId: id }, include: { connectedAccount: true } });
         swelloTikTokDefaultsAccountIds(tiktokSettings, targets.filter(t => t.connectedAccount.platform === "TIKTOK" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
         swelloYouTubeDefaultsAccountIds(youtubeSettings, targets.filter(t => t.connectedAccount.platform === "YOUTUBE" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
+        swelloInstagramAccountIds(instagramSettings, targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
         for (const target of targets) {
           if (target.status === "PUBLISHED" || target.status === "PUBLISHING") continue;
           const settings = tiktokSettings?.[target.connectedAccountId];
@@ -3859,10 +3874,10 @@ async function patchHandler(
           const yt = youtubeSettings?.[target.connectedAccountId];
           if (yt && target.connectedAccount.platform === "YOUTUBE") await tx.postTarget.update({ where: { id: target.id }, data: youtubeTargetFields(yt) });
           const ig = instagramSettings?.[target.connectedAccountId];
-          if (ig && target.connectedAccount.platform === "INSTAGRAM") await tx.postTarget.update({ where: { id: target.id }, data: { igTrialReelType: ig.trialReel ? ig.trialReelType : null } });
+          if (ig && target.connectedAccount.platform === "INSTAGRAM") await tx.postTarget.update({ where: { id: target.id }, data: instagramTargetFields(ig) });
         }
         tikTokSettingsApplied = true;
-        if (defaultsIds.length || youtubeDefaultsIds.length) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
+        if (defaultsIds.length || youtubeDefaultsIds.length || instagramIds.length) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
         return result;
       });
     } else {
@@ -3920,6 +3935,7 @@ async function patchHandler(
           select: {
             connectedAccountId: true,
             swelloUseAccountDefaults: true,
+            tiktokSoundUrl: true,
             tiktokPrivacyLevel: true,
             tiktokAllowComment: true,
             tiktokAllowDuet: true,
@@ -3934,7 +3950,7 @@ async function patchHandler(
         .filter((t) => t.swelloUseAccountDefaults === true || t.tiktokPrivacyLevel)
         .map((t): [string, TikTokTargetSettings] => [
           t.connectedAccountId,
-          t.swelloUseAccountDefaults === true ? { mode: "SWELLO_ACCOUNT_DEFAULTS" } : {
+          t.swelloUseAccountDefaults === true ? { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: t.tiktokSoundUrl ?? null } : {
             privacyLevel:
               t.tiktokPrivacyLevel as "PUBLIC_TO_EVERYONE",
             allowComment: t.tiktokAllowComment,
@@ -3950,10 +3966,14 @@ async function patchHandler(
     );
     // Body settings win (the user touched the TikTok section); else carry over
     // the saved ones (the user only changed something else, e.g. YouTube).
-    const effectiveTikTok = (
-      accountId: string,
-    ): TikTokTargetSettings | undefined =>
-      tiktokSettingsMap[accountId] ?? existingTikTokByAccount.get(accountId);
+    const effectiveTikTok = (accountId: string): TikTokTargetSettings | undefined => {
+      const requested = tiktokSettingsMap[accountId];
+      const prior = existingTikTokByAccount.get(accountId);
+      if (requested && usesSwelloTikTokDefaults(requested) && requested.soundUrl === undefined) {
+        return { ...requested, soundUrl: prior && usesSwelloTikTokDefaults(prior) ? prior.soundUrl ?? null : null };
+      }
+      return requested ?? prior;
+    };
     for (const a of ownedAccounts.filter((x) => x.platform === "TIKTOK")) {
       const s = effectiveTikTok(a.id);
       if (!s) {
@@ -4045,17 +4065,20 @@ async function patchHandler(
     // and silently DROPPED `igTrialReelType`, demoting a scheduled Trial Reel
     // to a normal reel. Load the existing per-account flags so they carry
     // over when the caller expresses no opinion for that account.
-    const existingIgTrialByAccount = new Map(
-      (
-        await prisma.postTarget.findMany({
+    const existingInstagramTargets = await prisma.postTarget.findMany({
           where: {
             scheduledPostId: id,
             connectedAccount: { platform: "INSTAGRAM" },
           },
-          select: { connectedAccountId: true, igTrialReelType: true },
-        })
-      ).map((t) => [t.connectedAccountId, t.igTrialReelType]),
-    );
+          select: { connectedAccountId: true, igTrialReelType: true, igFacebookCrosspost: true },
+        });
+    const instagramSettingsMap: Record<string, InstagramPostInput> = { ...instagramSettings };
+    for (const account of ownedAccounts.filter(a => a.platform === "INSTAGRAM")) {
+      if (instagramSettingsMap[account.id] !== undefined) continue;
+      const prior = existingInstagramTargets.find(t => t.connectedAccountId === account.id);
+      if (typeof prior?.igFacebookCrosspost === "boolean") instagramSettingsMap[account.id] = { mode: "SWELLO", facebookCrosspost: prior.igFacebookCrosspost };
+    }
+    swelloInstagramAccountIds(instagramSettingsMap, ownedAccounts.filter(a => a.platform === "INSTAGRAM").map(a => a.id));
 
     const targetRows = ownedAccounts.map((account) => {
       const tiktok =
@@ -4071,14 +4094,14 @@ async function patchHandler(
       // semantics for absent ones.
       const instagram =
         account.platform === "INSTAGRAM"
-          ? instagramSettings?.[account.id]
+          ? instagramSettingsMap[account.id]
           : null;
-      const igTrialReelType = instagram
+      const igTrialReelType = instagram && !usesSwelloInstagram(instagram)
         ? instagram.trialReel
           ? instagram.trialReelType
           : null
         : account.platform === "INSTAGRAM"
-          ? (existingIgTrialByAccount.get(account.id) ?? null)
+          ? (existingInstagramTargets.find(t => t.connectedAccountId === account.id)?.igTrialReelType ?? null)
           : null;
       return {
         scheduledPostId: id,
@@ -4097,6 +4120,7 @@ async function patchHandler(
             }
           : {}),
         ...(igTrialReelType ? { igTrialReelType } : {}),
+        ...(instagram ? instagramTargetFields(instagram) : {}),
       };
     });
 
@@ -4141,10 +4165,12 @@ async function patchHandler(
     const retarget = await prisma.$transaction(async (tx) => {
       const tikTokDefaultsIds = swelloTikTokDefaultsAccountIds(Object.fromEntries(ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => [a.id, effectiveTikTok(a.id)!])), ownedAccounts.map(a => a.id));
       const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettingsMap, ownedAccounts.filter(a => a.platform === "YOUTUBE").map(a => a.id));
-      const defaultsIds = [...tikTokDefaultsIds, ...youtubeDefaultsIds];
+      const instagramIds = swelloInstagramAccountIds(instagramSettingsMap, ownedAccounts.filter(a => a.platform === "INSTAGRAM").map(a => a.id));
+      const defaultsIds = [...tikTokDefaultsIds, ...youtubeDefaultsIds, ...instagramIds];
       swelloTikTokDefaultsAccountIds(tiktokSettings, ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => a.id));
       await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: tikTokDefaultsIds, scheduledPostId: id });
       await lockSwelloYouTubeDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: youtubeDefaultsIds, scheduledPostId: id });
+      await lockSwelloInstagramInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: instagramIds, scheduledPostId: id, settings: instagramSettingsMap });
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
@@ -4152,6 +4178,13 @@ async function patchHandler(
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
       if (locked.publishTransport !== null) throw new PostTransportOwnedError();
+      const freshInstagramTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "INSTAGRAM" } }, select: { connectedAccountId: true, igTrialReelType: true, igFacebookCrosspost: true } });
+      for (const account of ownedAccounts.filter(a => a.platform === "INSTAGRAM")) {
+        if (instagramSettings?.[account.id] !== undefined) continue;
+        const before = existingInstagramTargets.find(t => t.connectedAccountId === account.id);
+        const fresh = freshInstagramTargets.find(t => t.connectedAccountId === account.id);
+        if ((typeof before?.igFacebookCrosspost === "boolean" || typeof fresh?.igFacebookCrosspost === "boolean") && JSON.stringify(before) !== JSON.stringify(fresh)) throw new SwelloTikTokSettingsRefusal();
+      }
       const freshYouTubeTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "YOUTUBE" } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true, youtubeTitle: true, youtubePrivacy: true, youtubeCategoryId: true, youtubeMadeForKids: true } });
       for (const account of ownedAccounts.filter(a => a.platform === "YOUTUBE")) {
         if (youtubeSettings?.[account.id] !== undefined) continue;
@@ -4159,7 +4192,15 @@ async function patchHandler(
         const fresh = freshYouTubeTargets.find(t => t.connectedAccountId === account.id);
         if ((before?.swelloUseAccountDefaults === true || fresh?.swelloUseAccountDefaults === true) && JSON.stringify(before) !== JSON.stringify(fresh)) throw new SwelloTikTokSettingsRefusal();
       }
-      const freshTikTokTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: { in: ["TIKTOK", "YOUTUBE"] } } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true } });
+      const freshTikTokTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: { in: ["TIKTOK", "YOUTUBE"] } } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true, tiktokSoundUrl: true } });
+      for (const account of ownedAccounts.filter(a => a.platform === "TIKTOK")) {
+        const requested = tiktokSettings?.[account.id];
+        if (requested && (!usesSwelloTikTokDefaults(requested) || requested.soundUrl !== undefined)) continue;
+        const before = existingTikTokByAccount.get(account.id);
+        const fresh = freshTikTokTargets.find(t => t.connectedAccountId === account.id);
+        const beforeConsent = !!before && usesSwelloTikTokDefaults(before);
+        if (beforeConsent !== (fresh?.swelloUseAccountDefaults === true) || (beforeConsent ? before.soundUrl ?? null : null) !== (fresh?.tiktokSoundUrl ?? null)) throw new SwelloTikTokSettingsRefusal();
+      }
       for (const target of targetRows) {
         if (tiktokSettings?.[target.connectedAccountId] !== undefined || youtubeSettings?.[target.connectedAccountId] !== undefined) continue;
         const prior = freshTikTokTargets.find(t => t.connectedAccountId === target.connectedAccountId);
@@ -4438,9 +4479,7 @@ async function patchHandler(
         if (t.connectedAccount.platform === "INSTAGRAM" && ig) {
           await tx.postTarget.update({
             where: { id: t.id, scheduledPost: { publishTransport: null } },
-            data: {
-              igTrialReelType: ig.trialReel ? ig.trialReelType : null,
-            },
+            data: instagramTargetFields(ig),
           });
         }
       }
@@ -4780,11 +4819,11 @@ async function patchHandler(
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true, targets: { where: { swelloUseAccountDefaults: true }, select: { swelloUseAccountDefaults: true }, take: 1 } },
+        select: { status: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
       if (locked.publishTransport !== null) throw new PostTransportOwnedError();
-      const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || locked.targets?.some(target => target.swelloUseAccountDefaults === true);
+      const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || locked.targets?.some(hasExplicitSwelloIntent);
       if (swelloSelectionEnabled &&
           (locked.userId !== updated.userId || locked.campaignId !== updated.campaignId)) {
         return { ok: false as const, reason: "stale" as const };

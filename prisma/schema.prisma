@@ -2718,8 +2718,12 @@ model PlannerRowValues {
 }
 
 model PostTarget {
+  /// Explicit Instagram-to-Facebook cross-post choice. Null is not consent.
+  igFacebookCrosspost Boolean?
   /// Explicit creator consent to Swello account defaults. Null is not consent.
   swelloUseAccountDefaults Boolean?
+  /// Creator-selected Swello TikTok music link; null keeps the video's sound.
+  tiktokSoundUrl String?
   id                 String     @id @default(cuid())
   scheduledPostId    String
   connectedAccountId String
@@ -4618,6 +4622,10 @@ model DiscordTrendDelivery {
 // ─── Drive Watch Folders (Google Drive auto-schedule) ───────────────────────
 
 model DriveWatchFolder {
+  /// Optional explicit music default for future Swello TikTok imports only.
+  tiktokSoundUrl String?
+  /// Explicit default for future Instagram cross-posts. Null is not consent.
+  igFacebookCrosspost Boolean?
   id         String @id @default(cuid())
   userId     String
   campaignId String @unique // one watch folder per campaign
@@ -11056,6 +11064,8 @@ model SwelloCreatorMapping {
 /// Stable provider identity survives username changes and local disconnects.
 /// Deleting a ConnectedAccount keeps its mapping tombstone: sync never revives it.
 model SwelloAccountMapping {
+  /// Last complete creator-feed observation for Instagram. Null is unknown.
+  facebookLinked Boolean?
   operations SwelloOperation[]
   id String @id @default(cuid())
   remoteAccountId Int @unique
@@ -11104,6 +11114,9 @@ model SwelloOperation {
   receiptObservedAt DateTime?
   receiptConfirmedAt DateTime?
   refusalCode String?
+  /// Allowlisted warning codes bound to the observed attempt; data, not retry authority.
+  confirmationWarningEvidence Json?
+  confirmationAttempt SwelloConfirmationAttempt?
   version Int @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -11112,4 +11125,20 @@ model SwelloOperation {
   @@unique([scheduledPostId, accountMappingId, action, revision])
   @@index([action, state, statusCheckedAt, id])
   @@index([state, leaseExpiresAt])
+}
+
+/// One explicit, non-retryable creator-confirmed force attempt per original operation.
+model SwelloConfirmationAttempt {
+  id String @id @default(cuid())
+  operationId String @unique
+  userId String
+  originalVersion Int
+  requestHash String
+  warningEvidence Json
+  attemptToken String @unique
+  idempotencyKey String @unique
+  state String @default("ATTEMPTING")
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  operation SwelloOperation @relation(fields: [operationId], references: [id], onDelete: Restrict)
 }

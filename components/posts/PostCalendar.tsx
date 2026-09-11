@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/Badge";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { isSwelloEditUnconfirmed, SWELLO_EDIT_UNCONFIRMED, SWELLO_EDIT_LOCKED } from "@/lib/swello/edit-response";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -299,11 +300,15 @@ export function PostCalendar() {
       const data = await safeJson<{ error?: string }>(res);
       if (!res.ok || data === null) {
         toast.error(
-          data?.error ?? `Failed to reschedule post (HTTP ${res.status}).`,
+          res.status === 423 ? SWELLO_EDIT_LOCKED : data?.error ?? `Failed to reschedule post (HTTP ${res.status}).`,
         );
         return;
       }
 
+      if (isSwelloEditUnconfirmed(res.status, data)) {
+        toast.warning(SWELLO_EDIT_UNCONFIRMED);
+        return;
+      }
       toast.success("Post rescheduled!");
       await fetchPosts();
     } catch {

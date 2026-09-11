@@ -44,6 +44,7 @@ interface FakeRow {
   videoId: string | null;
   targetCount: number;
   targetConsents?: Array<boolean | null>;
+  instagramConsents?: Array<boolean | null>;
   publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
   publishTransport: string | null;
   campaignId: string | null;
@@ -149,11 +150,14 @@ const evaluate = vi.hoisted(() => {
         const mode = "some" in t ? "some" : "none" in t ? "none" : null;
         if (!mode) throw new Error("fake prisma: unsupported targets filter");
         const predicate = t[mode] as Record<string, unknown>;
-        const hit = Array.from({ length: row.targetCount }, (_, index) => ({ swelloUseAccountDefaults: row.targetConsents?.[index] ?? null })).some(target =>
-          Object.entries(predicate).every(([field, value]) => {
+        const hit = Array.from({ length: row.targetCount }, (_, index) => ({ swelloUseAccountDefaults: row.targetConsents?.[index] ?? null, igFacebookCrosspost: row.instagramConsents?.[index] ?? null })).some(target => {
+          const matchTarget = (clause: Record<string, unknown>): boolean => Object.entries(clause).every(([field, value]) => {
+            if (field === "OR") return (value as Record<string, unknown>[]).some(matchTarget);
             if (!(field in target)) throw new Error(`fake prisma: unsupported target field "${field}"`);
             return matchScalar(value, target[field as keyof typeof target]);
-          }),
+          });
+          return matchTarget(predicate);
+        },
         );
         return mode === "some" ? hit : !hit;
       }
@@ -301,7 +305,19 @@ describe("recovery excludes all non-null stored transports", () => {
     const result = await recoverOverdueScheduledPosts(NOW);
     expect(result.recoveredIds).toEqual(["native-false", "native-null"]);
     expect(queue.add).toHaveBeenCalledTimes(2);
-    expect(db.scheduledPost.updateMany.mock.calls.every(([args]) => args.where.targets.none.swelloUseAccountDefaults === true)).toBe(true);
+    expect(db.scheduledPost.updateMany.mock.calls.every(([args]) => args.where.targets.none.OR.some((clause: Record<string, unknown>) => clause.swelloUseAccountDefaults === true))).toBe(true);
+  });
+  it.each([false, true])("does not queue when Instagram consent %s appears before the claim", async consent => {
+    seed([row({ id: "ig-racing" })]);
+    const claim = db.scheduledPost.updateMany.getMockImplementation()!;
+    db.scheduledPost.updateMany.mockImplementationOnce(async args => {
+      Object.assign((store.rows as FakeRow[])[0], { instagramConsents: [consent] });
+      return claim(args);
+    });
+    const result = await recoverOverdueScheduledPosts(NOW);
+    expect(result.recoveredIds).toEqual([]);
+    expect(queue.add).not.toHaveBeenCalled();
+    expect((store.rows as FakeRow[])[0].publishJobId).toBe("job-ig-racing");
   });
   it("does not queue when consent appears after the read but before the claim", async () => {
     seed([row({ id: "racing" })]);

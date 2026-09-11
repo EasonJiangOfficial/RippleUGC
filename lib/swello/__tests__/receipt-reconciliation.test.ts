@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ posts: vi.fn(), transaction: vi.fn(), candidates: vi.fn(), current: vi.fn(), lock: vi.fn(), confirm: vi.fn(), update: vi.fn() }));
+const f = vi.hoisted(() => ({ posts: vi.fn(), transaction: vi.fn(), candidates: vi.fn(), current: vi.fn(), lock: vi.fn(), confirm: vi.fn(), update: vi.fn(), edit: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: f.transaction } }));
 vi.mock("../client", () => ({ SwelloClient: class { posts = f.posts; } }));
+vi.mock("../remote-edit", () => ({ reconcileRemoteSwelloEdit: f.edit }));
 vi.mock("../operation-journal", () => ({ lockSwelloOperationScopeInTx: f.lock, confirmSwelloScheduleReceiptInTx: f.confirm, SwelloJournalRefusal: class extends Error {} }));
 import { reconcileObservedSwelloReceipts } from "../receipt-reconciliation";
 const op = { id: "op", version: 1, state: "RECEIPT_PENDING", scheduledPostId: "local", accountMappingId: "mapping", clientReference: "local-ref", remoteAccountId: 1, remoteContentId: 2, remotePostId: "instagram_3", scheduledPost: { userId: "owner" }, accountMapping: { platform: "INSTAGRAM" } };
@@ -10,7 +11,7 @@ const page = (posts: unknown[], has_more = false, next_cursor: string | null = n
 const run = (maxRequests = 6) => reconcileObservedSwelloReceipts({ apiKey: "synthetic" }, { maxOperations: 1, maxRequests, maxDurationMs: 1000 });
 beforeEach(() => {
   vi.clearAllMocks(); f.candidates.mockResolvedValue([op]); f.current.mockResolvedValue(op); f.lock.mockResolvedValue({ platform: "INSTAGRAM" }); f.posts.mockResolvedValue(page([post])); f.confirm.mockResolvedValue({ state: "RECEIPT_CONFIRMED" });
-  f.transaction.mockImplementation(fn => fn({ swelloOperation: { findMany: f.candidates, findUnique: f.current, update: f.update }, $queryRaw: vi.fn() }));
+  f.transaction.mockImplementation(fn => fn({ swelloOperation: { findMany: f.candidates, findUnique: f.current, update: f.update, updateMany: f.update }, $queryRaw: vi.fn() }));
 });
 it.each(["http", "lock"])("does not mutate after disabled during %s", async boundary => {
   let enabled = true;
@@ -62,4 +63,26 @@ it("selects only attempted known-ID pending receipts, never no-ID UNKNOWN commit
   f.candidates.mockResolvedValue([]); await run();
   expect(f.candidates).toHaveBeenCalledWith(expect.objectContaining({ where: { action: "SCHEDULE", state: "RECEIPT_PENDING", firstAttemptAt: { not: null }, remoteContentId: { not: null }, remotePostId: { not: null } } }));
   expect(f.posts).not.toHaveBeenCalled(); expect(f.confirm).not.toHaveBeenCalled();
+});
+it("polls the next known-ID PATCH after a stuck receipt rotates, without schedule confirmation", async () => {
+  const pending = ["A", "B"];
+  f.candidates.mockImplementation(async ({ where }) => where.action === "SCHEDULE" ? [] : [{ id: pending[0], action: "PATCH", scheduledPostId: "local", scheduledPost: { userId: "owner" } }]);
+  f.edit.mockImplementation(async (_scope, id) => { pending.push(pending.shift()!); return { operationId: id, status: id === "A" ? "UNKNOWN" : "RECEIPT_CONFIRMED" }; });
+  expect(await run()).toMatchObject({ pending: 1, confirmed: 0 });
+  expect(await run()).toMatchObject({ pending: 0, confirmed: 1 });
+  expect(f.edit.mock.calls.map(call => call[1])).toEqual(["A", "B"]);
+  expect(f.confirm).not.toHaveBeenCalled(); expect(f.posts).not.toHaveBeenCalled();
+});
+it("rotates an expired ATTEMPTING edit with revoked scope so the next receipt is polled", async () => {
+  const queue = ["A", "B"];
+  f.candidates.mockImplementation(async ({ where }) => where.action === "SCHEDULE" ? [] : [{ id: queue[0], action: "PATCH", version: 1, scheduledPostId: "local", scheduledPost: { userId: "owner" } }]);
+  f.edit.mockImplementation(async (_scope, id) => { if (id === "A") throw new Error("revoked"); return { status: "RECEIPT_CONFIRMED" }; });
+  f.update.mockImplementation(async ({ where }) => {
+    // Model the real state predicate: A is ATTEMPTING, not UNKNOWN/PENDING.
+    const expiredClaim = where.OR?.some((branch: any) => branch.state === "ATTEMPTING" && branch.leaseExpiresAt?.lte instanceof Date);
+    if (expiredClaim && where.version === 1) queue.shift();
+    return { count: expiredClaim ? 1 : 0 };
+  });
+  await run(); expect(await run()).toMatchObject({ confirmed: 1 });
+  expect(f.edit.mock.calls.map(call => call[1])).toEqual(["A", "B"]);
 });

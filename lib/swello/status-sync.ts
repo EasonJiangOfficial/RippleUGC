@@ -7,6 +7,7 @@ import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import type { SwelloPost } from "./types";
 import { createHash } from "node:crypto";
+import { isSettledSwelloEdit } from "./remote-edit";
 import { linkSwelloPlatformPostInTx } from "./platform-post-link";
 
 const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
@@ -84,7 +85,9 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     const mapping = await tx.swelloAccountMapping.findUnique({ where: { id: op.accountMappingId }, include: { creatorMapping: true, connectedAccount: true } });
     if (!mapping || mapping.creatorMappingId !== candidate.accountMapping.creatorMappingId || mapping.connectedAccountId !== source.connectedAccountId || mapping.remoteAccountId !== op.remoteAccountId || mapping.platform !== source.platform || mapping.creatorMapping.creatorUserId !== uid || mapping.creatorMapping.campaignId !== cid || mapping.connectedAccount?.userId !== uid || mapping.connectedAccount.campaignId !== cid || mapping.connectedAccount.platform !== source.platform || mapping.connectedAccount.provider !== "PARTNER" || mapping.connectedAccount.providerAccountId !== String(op.remoteAccountId) || mapping.connectedAccount.platformUserId !== `partner:swello:${op.remoteAccountId}`) return rotate();
     const cancels = await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id, accountMappingId: op.accountMappingId, action: { not: "SCHEDULE" } } });
-    if (cancels.some(row => row.action !== "CANCEL" || !["CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(row.state))) return rotate();
+    if (cancels.some(row => row.action === "PATCH"
+      ? !isSettledSwelloEdit(row) && !["posted", "failed", "cancelled"].includes(observation.status)
+      : row.action !== "CANCEL" || !["CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(row.state))) return rotate();
     // A terminal local result is stronger than an older remote read. Pending
     // cancellation likewise never becomes publication or a money decision.
     if (target.status === "CANCELLED" || (target.status === "PUBLISHED" && observation.status !== "posted") || (op.remoteStatus === "posted" && observation.status !== "posted")) return rotate();

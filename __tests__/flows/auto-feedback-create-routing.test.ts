@@ -51,12 +51,22 @@ vi.mock("@/lib/messaging", () => ({
 
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
+  // Interpret the consent WHERE, including its Instagram non-null branch.
+  // Comparing two missing swelloUseAccountDefaults properties used to turn
+  // every native target into a false-positive consent match after OR landed.
+  const targetMatches = (target: any, where: any): boolean =>
+    Object.entries(where).every(([key, value]: [string, any]) =>
+      key === "OR" ? value.some((clause: any) => targetMatches(target, clause))
+        : value && typeof value === "object" && "not" in value
+          ? (target[key] ?? null) !== value.not
+          : (target[key] ?? null) === value,
+    );
   const prismaStub: Record<string, unknown> = {
       $queryRaw: vi.fn(async () => []),
       postTarget: {
         findFirst: vi.fn(async ({ where }: any) =>
           store.posts.find((post) => post.id === where.scheduledPostId)?.targets
-            ?.find((target: any) => target.swelloUseAccountDefaults === where.swelloUseAccountDefaults) ?? null,
+            ?.find((target: any) => targetMatches(target, Object.fromEntries(Object.entries(where).filter(([key]) => key !== "scheduledPostId")))) ?? null,
         ),
       },
       // POST /api/posts:160 selects the creator's effective-plan fields via
@@ -113,7 +123,7 @@ vi.mock("@/lib/prisma", () => {
         updateMany: vi.fn(async ({ where, data }: any) => {
           const matches = store.posts.filter((post) =>
             Object.entries(where).every(([key, value]) => key === "targets"
-              ? !post.targets.some((target: any) => target.swelloUseAccountDefaults === true)
+              ? !post.targets.some((target: any) => targetMatches(target, (value as any).none))
               : post[key] === value),
           );
           for (const post of matches) Object.assign(post, data);
@@ -123,6 +133,9 @@ vi.mock("@/lib/prisma", () => {
           const id = genId();
           const targets = (data.targets?.create ?? []).map((t: any, i: number) => ({
             id: `${id}-t${i}`,
+            swelloUseAccountDefaults: null,
+            igFacebookCrosspost: null,
+            tiktokSoundUrl: null,
             ...t,
           }));
           const campaign = data.campaignId

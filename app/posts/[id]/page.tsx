@@ -84,6 +84,8 @@ interface TargetMetrics {
 
 interface PostTarget {
   readonly submissionStatus?: SwelloSubmissionState | null;
+  readonly confirmationWarningCodes?: string[] | null;
+  readonly confirmationAction?: { operationId: string; expectedVersion: number } | null;
   readonly id: string;
   readonly remoteScheduledFor?: string | null;
   readonly providerStatus?: string | null;
@@ -559,6 +561,8 @@ export default function PostDetailPage() {
   const [editCaption, setEditCaption] = useState("");
   const [editHashtags, setEditHashtags] = useState("");
   const [isSavingCaption, setIsSavingCaption] = useState(false);
+  const confirmationPostIdRef = useRef(id);
+  confirmationPostIdRef.current = id;
 
   const fetchPost = useCallback(async () => {
     if (!id || deletedRef.current) return;
@@ -1269,7 +1273,18 @@ export default function PostDetailPage() {
 
               <ProviderScheduleTimes times={post.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, status: target.providerStatus, permalink: target.providerPermalink }] : [])} />
               {post.publishTransport?.startsWith("SWELLO") && !["CANCELLED", "FAILED", "PUBLISHED"].includes(post.status) && (
-                <SwelloSubmissionStatus targets={post.targets.filter(target => !["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status)).map(target => ({ label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, submissionStatus: target.submissionStatus }))} />
+                <SwelloSubmissionStatus key={post.id} onConfirm={async action => {
+                  let status = "UNKNOWN";
+                  try {
+                    const response = await fetch(`/api/posts/${id}/swello/confirm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...action, acknowledged: true }) });
+                    if (response.ok) {
+                      const body = await response.json();
+                      if (["RECEIPT_PENDING", "IN_PROGRESS"].includes(body.status)) status = body.status;
+                    }
+                  } catch { /* An uncertain response never authorizes another send. */ }
+                  if (confirmationPostIdRef.current === id) await fetchPost();
+                  return status;
+                }} targets={post.targets.filter(target => !["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status)).map(target => ({ label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, submissionStatus: target.submissionStatus, confirmationWarningCodes: target.confirmationWarningCodes, confirmationAction: target.confirmationAction }))} />
               )}
 
               {/* Reschedule panel */}

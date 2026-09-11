@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { SwelloTikTokSettings } from "../SwelloTikTokSettings";
@@ -27,4 +27,15 @@ it("does not accept consent while disabled", async () => {
   const onChange = vi.fn(); render(<SwelloTikTokSettings accountId="account" username="synthetic" checked={false} onChange={onChange} disabled />);
   await userEvent.click(screen.getByText(label)); expect(onChange).not.toHaveBeenCalled();
   expect(screen.getByRole("checkbox")).toBeDisabled();
+});
+it("offers an optional manual-only music link with visible validation", () => {
+  const change = vi.fn();
+  const view = render(<SwelloTikTokSettings accountId="account" username="synthetic" checked onChange={vi.fn()} soundUrl="invalid" onSoundUrlChange={change} />);
+  const input = screen.getByRole("textbox", { name: "TikTok music link (optional)" });
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByRole("alert")).toHaveTextContent("canonical HTTPS TikTok music link");
+  fireEvent.change(input, { target: { value: "https://www.tiktok.com/music/synthetic-1234567890" } });
+  expect(change).toHaveBeenCalledWith("https://www.tiktok.com/music/synthetic-1234567890");
+  view.rerender(<SwelloTikTokSettings accountId="account" username="synthetic" checked onChange={vi.fn()} />);
+  expect(screen.queryByRole("textbox")).toBeNull();
 });

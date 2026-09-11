@@ -7,12 +7,12 @@ import { canonicalSwelloRequest, recordSwelloAttempt } from "./operation-journal
 import type { SwelloScheduleInput } from "./types";
 import { claimAuthorizedSwelloSchedule, SwelloAuthorizedClaimRefusal } from "./authorized-claim";
 import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
+import { isConfirmationWarningCode, normalizeConfirmationWarningCodes } from "./confirmation-warning-codes";
 
 export type SwelloDispatchResult =
   | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" | "NOT_AUTHORIZED" }
   | { status: "RECEIPT_PENDING" | "UNKNOWN" | "CONFIRMATION_REQUIRED" };
 
-const WARNING_CODES = new Set(["posts_too_close", "outside_posting_window", "drive_url", "facebook_not_linked", "duplicate_video"]);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 /** The reference guarantees no writes for needs_confirmation, but does not
  * specify every envelope layout. Accept only this conservative shape; extra
@@ -25,7 +25,7 @@ function isConfirmationRequired(error: unknown): boolean {
   const detail = envelope.error;
   if (!record(detail) || detail.code !== "needs_confirmation" || Object.keys(detail).some(key => !["code", "message"].includes(key)) || (detail.message !== undefined && typeof detail.message !== "string")) return false;
   return Array.isArray(envelope.warnings) && envelope.warnings.length > 0 && envelope.warnings.length <= 32 && envelope.warnings.every(warning =>
-    record(warning) && typeof warning.code === "string" && WARNING_CODES.has(warning.code) &&
+    record(warning) && isConfirmationWarningCode(warning.code) &&
     Object.keys(warning).every(key => ["code", "message"].includes(key)) && (warning.message === undefined || typeof warning.message === "string"));
 }
 
@@ -58,7 +58,7 @@ export async function dispatchSwelloSchedule(
   const digest = createHash("sha256").update(canonicalSwelloRequest(body)).digest("hex");
   if (digest !== first.requestHash || !Array.isArray(body.accounts) || body.accounts.length !== 1 || body.accounts[0] !== first.remoteAccountId ||
       (body.client_reference !== undefined && body.client_reference !== first.clientReference) ||
-      body.facebook_crosspost === true || body.force === true || first.accountMapping.platform === "FACEBOOK") {
+      (body.facebook_crosspost !== undefined && first.accountMapping.platform !== "INSTAGRAM") || body.force === true || first.accountMapping.platform === "FACEBOOK") {
     return { status: "SKIPPED", reason: "INVALID_BINDING" };
   }
   const now = clock();
@@ -76,6 +76,7 @@ export async function dispatchSwelloSchedule(
   let outcome: "UNKNOWN" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED" = "UNKNOWN";
   let remoteContentId: number | undefined, remotePostId: string | undefined;
   let remoteScheduledFor: Date | undefined;
+  let warningCodes: string[] | undefined;
   try {
     // A lock wait may consume the lead window. No network in that case, but
     // keep the claimed attempt uncertain instead of minting a fresh retry.
@@ -104,12 +105,15 @@ export async function dispatchSwelloSchedule(
       }
     }
   } catch (error) {
-    if (isConfirmationRequired(error)) outcome = "CONFIRMATION_REQUIRED";
+    if (isConfirmationRequired(error)) {
+      outcome = "CONFIRMATION_REQUIRED";
+      warningCodes = normalizeConfirmationWarningCodes(((error as SwelloError).response as { warnings: { code: string }[] }).warnings.map(warning => warning.code))!;
+    }
     // All other errors remain uncertain. No raw envelope, force or refund.
   }
   // Do not catch persistence failure and invent success. The durable lease
   // survives; a later invocation makes it UNKNOWN and never re-POSTs it.
-  const saved = await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(remoteScheduledFor ? { remoteScheduledFor } : {}) }, clock());
+  const saved = await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(warningCodes ? { warningCodes, expectedRequestHash: claimed.requestHash, expectedVersion: claimed.version } : {}), ...(remoteScheduledFor ? { remoteScheduledFor } : {}) }, clock());
   // A concurrent receipt wins over a late warning; never claim no remote write
   // when the journal retained stronger acceptance evidence.
   if (outcome === "CONFIRMATION_REQUIRED" && saved.state !== "CONFIRMATION_REQUIRED") return { status: ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(saved.state) ? "RECEIPT_PENDING" : "UNKNOWN" };

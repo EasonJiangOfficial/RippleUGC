@@ -421,10 +421,18 @@ const RUNBOOK_PATH = fileURLToPath(
 // 165 candidate directories compared with production at 2026-09-10 00:29 UTC:
 // all 165 local names applied, no pending migrations or unresolved failures.
 // Consent columns/checksum verified after PR1665; manual YouTube adds no migration.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 165;
+// Current local candidate adds five unapplied migrations to that historical
+// verified baseline. This inventory update is not a fresh production read.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 170;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
-const EXPECTED_PENDING: string[] = [];
+const EXPECTED_PENDING: string[] = [
+  "20260910000100_post_target_tiktok_sound",
+  "20260910000200_swello_warning_evidence",
+  "20260910000300_swello_confirmation_attempt",
+  "20260910010000_drive_tiktok_sound",
+  "20260910010000_swello_facebook_crosspost",
+];
 
 function migrationDirs(): string[] {
   return readdirSync(MIGRATIONS_DIR)

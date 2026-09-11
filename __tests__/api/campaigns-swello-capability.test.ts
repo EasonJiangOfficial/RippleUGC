@@ -1,9 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 const f = vi.hoisted(() => ({ capability: vi.fn().mockResolvedValue(new Set(["mapped"])), campaigns: vi.fn().mockResolvedValue([{ id: "campaign", userId: "owner", brandId: null, logo: null, paymentPerVideo: null, connectedAccounts: [{ id: "mapped", platform: "TIKTOK", provider: "PARTNER", username: "synthetic", needsReauthAt: null }, { id: "native", platform: "TIKTOK", provider: "POST_FOR_ME", username: "native", needsReauthAt: null }] }]) }));
+const instagramCapability = vi.hoisted(() => vi.fn().mockResolvedValue({ instagram: new Set(), facebook: new Set() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { campaign: { findMany: f.campaigns } } }));
 vi.mock("@/lib/community", () => ({ resolveActingUserId: async () => ({ actingUserId: "owner", impersonating: false }) }));
-vi.mock("@/lib/swello/account-capability", () => ({ loadSwelloTikTokDefaultsAvailability: f.capability, loadSwelloYouTubeDefaultsAvailability: async () => new Set(["youtube"]) }));
+vi.mock("@/lib/swello/account-capability", () => ({ loadSwelloTikTokDefaultsAvailability: f.capability, loadSwelloYouTubeDefaultsAvailability: async () => new Set(["youtube"]), loadSwelloInstagramAvailability: instagramCapability }));
 vi.mock("@/lib/resolve-image", () => ({ resolveDisplayImage: async () => null }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/plan", () => ({ canCreateCampaign: vi.fn(), incrementCampaignUsage: vi.fn() }));
@@ -19,5 +20,22 @@ it("serializes only the safe capability boolean for owned visible accounts", asy
   const body = await response.json();
   expect(body[0].connectedAccounts.map((a: { swelloTikTokDefaultsAvailable: boolean }) => a.swelloTikTokDefaultsAvailable)).toEqual([true, false]);
   expect(f.capability).toHaveBeenCalledWith("owner", [{ id: "mapped", campaignId: "campaign" }]);
+  expect(JSON.stringify(body)).not.toMatch(/remoteAccountId|accessToken|needsReauthAt/);
+});
+it("exposes Instagram and linked Facebook booleans only for the scoped partner accounts", async () => {
+  f.campaigns.mockResolvedValueOnce([{ id: "campaign", userId: "owner", brandId: null, logo: null, paymentPerVideo: null, connectedAccounts: [
+    { id: "ig-linked", platform: "INSTAGRAM", provider: "PARTNER", username: "linked", needsReauthAt: null },
+    { id: "ig-only", platform: "INSTAGRAM", provider: "PARTNER", username: "unlinked", needsReauthAt: null },
+    { id: "ig-unavailable", platform: "INSTAGRAM", provider: "PARTNER", username: "unavailable", needsReauthAt: null },
+    { id: "ig-native", platform: "INSTAGRAM", provider: "POST_FOR_ME", username: "native", needsReauthAt: null },
+  ] }]);
+  instagramCapability.mockResolvedValueOnce({ instagram: new Set(["ig-linked", "ig-only"]), facebook: new Set(["ig-linked"]) });
+  const body = await (await GET(new NextRequest("http://localhost/api/campaigns"))).json();
+  expect(instagramCapability).toHaveBeenLastCalledWith("owner", [
+    { id: "ig-linked", campaignId: "campaign" },
+    { id: "ig-only", campaignId: "campaign" },
+    { id: "ig-unavailable", campaignId: "campaign" },
+  ]);
+  expect(body[0].connectedAccounts.map((account: { swelloInstagramAvailable: boolean; swelloFacebookCrosspostAvailable: boolean }) => [account.swelloInstagramAvailable, account.swelloFacebookCrosspostAvailable])).toEqual([[true, true], [true, false], [false, false], [false, false]]);
   expect(JSON.stringify(body)).not.toMatch(/remoteAccountId|accessToken|needsReauthAt/);
 });

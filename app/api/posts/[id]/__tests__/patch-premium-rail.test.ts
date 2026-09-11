@@ -50,6 +50,7 @@ const {
   sheetWriteMock,
   cancelSwelloMock,
   finalizeSwelloMock,
+  editSwelloMock,
 } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
   postQueueAddMock: vi.fn(),
@@ -58,6 +59,7 @@ const {
   sheetWriteMock: vi.fn(),
   cancelSwelloMock: vi.fn(),
   finalizeSwelloMock: vi.fn(),
+  editSwelloMock: vi.fn(),
   prismaMock: {
     scheduledPost: {
       findFirst: vi.fn(),
@@ -95,6 +97,10 @@ const {
 vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
 vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/swello/remote-edit", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/swello/remote-edit")>(),
+  editRemoteSwelloPost: editSwelloMock,
+}));
 vi.mock("@/lib/swello/remote-cancellation", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/swello/remote-cancellation")>(),
   cancelRemoteSwelloPost: cancelSwelloMock,
@@ -285,6 +291,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.swelloOperation.findMany.mockResolvedValue([]);
   cancelSwelloMock.mockResolvedValue({ status: "DISABLED", results: [] });
+  editSwelloMock.mockResolvedValue({ status: "DISABLED", results: [] });
   chargeCalls.intents = [];
   chargeCalls.destinations = [];
   chargeCalls.postIds = [];
@@ -1046,14 +1053,30 @@ describe("⛳ a REFUNDED premium post is not re-handed to the partner for free",
 
 describe("stored transport mutation ownership", () => {
   it.each([
-    { description: "changed caption" }, { videoId: null },
-    { scheduledAt: new Date(Date.now() + 86400000).toISOString() },
+    { videoId: null },
     { footageAction: "HAND_OFF" }, { status: "CANCELLED" },
   ])("refuses Swello effectful PATCH before any legacy effects: %j", async body => {
     currentRow.publishTransport = "SWELLO";
     const res = await PATCH(makeReq(body), { params });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED" });
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(chargeCalls.intents).toEqual([]);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+    expect(editSwelloMock).not.toHaveBeenCalled();
+  });
+  it.each([
+    { description: "changed caption" },
+    { scheduledAt: new Date(Date.now() + 86400000).toISOString() },
+  ])("routes supported Swello edits only to the owner-bound remote coordinator: %j", async body => {
+    currentRow.publishTransport = "SWELLO";
+    const res = await PATCH(makeReq(body), { params });
+    // Disabled is neither a completed save nor permission for native fallback.
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ swelloEdit: { status: "DISABLED", results: [] } });
+    expect(editSwelloMock).toHaveBeenCalledExactlyOnceWith({ userId: USER_ID, scheduledPostId: POST_ID }, body);
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
     expect(chargeCalls.intents).toEqual([]);

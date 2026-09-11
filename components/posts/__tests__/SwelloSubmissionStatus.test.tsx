@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SwelloSubmissionStatus, swelloSubmissionLabel } from "../SwelloSubmissionStatus";
 import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
@@ -15,16 +15,62 @@ vi.mock("@/components/posts/EditorDeliveryCard", () => ({ EditorDeliveryCard: ()
 vi.mock("@/components/posts/ViewsOverTimeChart", () => ({ ViewsOverTimeChart: () => null }));
 import PostDetailPage from "@/app/posts/[id]/page";
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+it("requires acknowledgment, sends once, and never retries an uncertain result", async () => {
+  const confirm = vi.fn(async () => "UNKNOWN" as const);
+  render(<SwelloSubmissionStatus onConfirm={confirm} targets={[{ submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "operation", expectedVersion: 2 } }]} />);
+  expect(screen.getByRole("button", { name: "Confirm and schedule" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm and schedule" }));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("not confirmed"));
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({ operationId: "operation", expectedVersion: 2 });
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+});
+it("deduplicates pending clicks and resets acknowledgment on a new version", async () => {
+  let finish!: (value: string) => void;
+  const confirm = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+  const target = { submissionStatus: "CONFIRMATION_REQUIRED" as const, confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "op", expectedVersion: 2 } };
+  const view = render(<SwelloSubmissionStatus targets={[target]} onConfirm={confirm} />);
+  fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(screen.getByRole("button")); fireEvent.click(screen.getByRole("button"));
+  expect(confirm).toHaveBeenCalledOnce(); expect(screen.getByRole("button")).toBeDisabled();
+  finish("UNKNOWN"); await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument());
+  view.rerender(<SwelloSubmissionStatus targets={[{ ...target, confirmationAction: { operationId: "op", expectedVersion: 3 } }]} onConfirm={confirm} />);
+  expect(screen.getByRole("checkbox")).not.toBeChecked(); expect(screen.getByRole("button")).toBeDisabled();
+});
+it.each(["UNKNOWN", "inflight"])("retains %s consumed state across sibling removal and temporary descriptor loss", async outcome => {
+  let finish!: (value: string) => void;
+  const confirm = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+  const target = { label: "Current", submissionStatus: "CONFIRMATION_REQUIRED" as const, confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "op", expectedVersion: 2 } };
+  const sibling = { label: "Sibling", submissionStatus: "ACCEPTED" as const };
+  const view = render(<SwelloSubmissionStatus targets={[sibling, target]} onConfirm={confirm} />);
+  fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(screen.getByRole("button"));
+  if (outcome === "UNKNOWN") { finish("UNKNOWN"); await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument()); }
+  view.rerender(<SwelloSubmissionStatus targets={[{ ...target, confirmationAction: null }]} onConfirm={confirm} />);
+  view.rerender(<SwelloSubmissionStatus targets={[target, sibling]} onConfirm={confirm} />);
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+  expect(confirm).toHaveBeenCalledOnce();
+  if (outcome === "inflight") { expect(screen.getByRole("button")).toBeDisabled(); finish("UNKNOWN"); await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument()); }
+});
+it("actual post page sends only the acknowledgment and refreshes without resending", async () => {
+  const post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", description: "Synthetic post", scheduledAt: "2026-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], campaign: null, targets: [{ id: "target", status: "SCHEDULED", submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "operation", expectedVersion: 2 }, connectedAccount: { id: "account", platform: "INSTAGRAM", username: "synthetic" } }] };
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === "POST") throw new TypeError("connection lost"); return Response.json(url.endsWith("/view-history") ? { series: [] } : post); });
+  vi.stubGlobal("fetch", fetcher); render(<PostDetailPage />);
+  await waitFor(() => expect(screen.getByRole("checkbox")).toBeInTheDocument()); fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(screen.getByRole("button", { name: "Confirm and schedule" }));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("not confirmed"));
+  const writes = fetcher.mock.calls.filter(([, init]) => init?.method === "POST"); expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe("/api/posts/synthetic-post/swello/confirm"); expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ operationId: "operation", expectedVersion: 2, acknowledged: true });
+});
 
 it.each(["UNCONFIRMED", "CONFIRMATION_REQUIRED", "REFUSED", null] as const)("standalone page reload never labels %s target Scheduled", async submissionStatus => {
   const post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", description: "A new product walkthrough", scheduledAt: "2026-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], targets: [{ id: "target", status: "SCHEDULED", submissionStatus, connectedAccount: { id: "account", platform: "INSTAGRAM", username: "sample_creator" }, remoteScheduledFor: null }], campaign: null };
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith("/view-history") ? { series: [] } : post))));
+  Object.assign(post.targets[0], { confirmationWarningCodes: ["duplicate_video"] });
   render(<PostDetailPage />);
   await waitFor(() => expect(screen.getByLabelText("Swello submission status")).toBeInTheDocument());
   expect(screen.queryByText("Scheduled", { exact: true })).toBeNull();
   expect(screen.getByText(/^Requested:/)).toBeInTheDocument();
   expect(screen.getAllByText(swelloSubmissionLabel([{ submissionStatus }]), { exact: true }).length).toBeGreaterThanOrEqual(2);
   expect(screen.queryByText("Accepted by Swello", { exact: true })).toBeNull();
+  expect(screen.queryByText("This video is already scheduled or posted on this account.") !== null).toBe(submissionStatus === "CONFIRMATION_REQUIRED");
 });
 it.each([
   ["PENDING", "Awaiting submission"], ["UNCONFIRMED", "Scheduling not confirmed"],
@@ -47,4 +93,15 @@ it("does not manufacture accepted status from missing or unknown state", () => {
 it("omits terminal/empty target groups supplied by the page", () => {
   const { container } = render(<SwelloSubmissionStatus targets={[]} />);
   expect(container).toBeEmptyDOMElement();
+});
+it("renders all five owned warnings, with no confirm action or provider text", () => {
+  render(<SwelloSubmissionStatus targets={[{ submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: ["posts_too_close", "outside_posting_window", "drive_url", "facebook_not_linked", "duplicate_video"] }, { submissionStatus: "ACCEPTED" }]} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  expect(screen.getByText("This video is already scheduled or posted on this account.")).toBeInTheDocument();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+it.each(["CONFIRMATION_REQUIRED", "ACCEPTED"] as const)("unknown codes never reach %s markup", submissionStatus => {
+  render(<SwelloSubmissionStatus targets={[{ submissionStatus, confirmationWarningCodes: ["duplicate_video", "private-provider-text"] }]} />);
+  expect(screen.queryByRole("list")).toBeNull();
+  expect(document.body.textContent).not.toMatch(/private-provider-text/);
 });

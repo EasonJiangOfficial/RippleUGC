@@ -21,7 +21,7 @@ import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
-import { loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability } from "@/lib/swello/account-capability";
+import { loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability, loadSwelloInstagramAvailability } from "@/lib/swello/account-capability";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -172,6 +172,7 @@ export async function GET(req: NextRequest) {
   // card falls back to the color dot. Signed in parallel to keep the list fast.
   const swelloDefaults = await loadSwelloTikTokDefaultsAvailability(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.platform === "TIKTOK" && a.provider === "PARTNER").map(a => ({ id: a.id, campaignId: c.id }))));
   const swelloYouTubeDefaults = await loadSwelloYouTubeDefaultsAvailability(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.platform === "YOUTUBE" && a.provider === "PARTNER").map(a => ({ id: a.id, campaignId: c.id }))));
+  const swelloInstagram = await loadSwelloInstagramAvailability(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.platform === "INSTAGRAM" && a.provider === "PARTNER").map(a => ({ id: a.id, campaignId: c.id }))));
   const serialized = await Promise.all(
     scopedCampaigns.map(async (c) => ({
       ...c,
@@ -188,6 +189,8 @@ export async function GET(req: NextRequest) {
         tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
         swelloTikTokDefaultsAvailable: swelloDefaults.has(a.id),
         swelloYouTubeDefaultsAvailable: swelloYouTubeDefaults.has(a.id),
+        swelloInstagramAvailable: swelloInstagram.instagram.has(a.id),
+        swelloFacebookCrosspostAvailable: swelloInstagram.facebook.has(a.id),
       })),
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),

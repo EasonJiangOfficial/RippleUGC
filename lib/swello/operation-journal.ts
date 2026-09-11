@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma, type SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
+import { normalizeConfirmationWarningCodes } from "./confirmation-warning-codes";
 
 // No transport, credits, notifications, or legacy handoff imports. Callers must
 // still enforce final-video/approval/plan/capability gates before any dispatch.
@@ -111,7 +112,7 @@ export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOpe
 /** A lease can be acquired only once. An expired lease becomes UNKNOWN, never
  * INTENT; a crash just before HTTP is intentionally indistinguishable from one
  * just after remote commit. Reconciliation, not an automatic POST, resolves it. */
-export type SwelloExpectedClaim = { version: number; requestHash: string; action: "SCHEDULE" };
+export type SwelloExpectedClaim = { version: number; requestHash: string; action: "SCHEDULE" | "PATCH" };
 export async function claimSwelloOperation(operationId: string, userId: string, now = new Date(), expected?: SwelloExpectedClaim) {
   if (!Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   return prisma.$transaction(tx => claimSwelloOperationInTx(tx, operationId, userId, now, expected), options);
@@ -142,9 +143,13 @@ export async function claimSwelloOperationInTx(tx: Tx, operationId: string, user
 export async function recordSwelloAttempt(input: {
   operationId: string; attemptToken: string; outcome: "UNKNOWN" | "REFUSED" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED";
   remoteContentId?: number; remotePostId?: string; remoteScheduledFor?: Date;
+  warningCodes?: string[]; expectedRequestHash?: string; expectedVersion?: number;
 }, now = new Date()) {
   if (!["UNKNOWN", "REFUSED", "RECEIPT_PENDING", "CONFIRMATION_REQUIRED"].includes(input.outcome) || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   if (input.outcome === "CONFIRMATION_REQUIRED" && (input.remoteContentId !== undefined || input.remotePostId !== undefined)) return refuse("INVALID_INPUT");
+  const codes = input.warningCodes === undefined ? null : normalizeConfirmationWarningCodes(input.warningCodes);
+  const hasEvidence = input.warningCodes !== undefined || input.expectedRequestHash !== undefined || input.expectedVersion !== undefined;
+  if (hasEvidence && (input.outcome !== "CONFIRMATION_REQUIRED" || !codes || !input.expectedRequestHash || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion! < 0)) return refuse("INVALID_INPUT");
   if (input.remoteScheduledFor !== undefined && (input.outcome !== "RECEIPT_PENDING" || !(input.remoteScheduledFor instanceof Date) || !Number.isFinite(input.remoteScheduledFor.getTime()))) return refuse("INVALID_INPUT");
   if (input.outcome === "RECEIPT_PENDING" && (!Number.isInteger(input.remoteContentId) || input.remoteContentId! < 1 || input.remoteContentId! > 2_147_483_647 || !input.remotePostId?.trim())) return refuse("INVALID_INPUT");
   return prisma.$transaction(async tx => {
@@ -154,10 +159,11 @@ export async function recordSwelloAttempt(input: {
     if (input.outcome === "CONFIRMATION_REQUIRED" && current.action !== "SCHEDULE") return refuse("INVALID_INPUT");
     if (["RECEIPT_CONFIRMED", "REFUSED", "CONFIRMATION_REQUIRED"].includes(current.state)) return current;
     if (current.state === "RECEIPT_PENDING" && input.outcome !== "RECEIPT_PENDING") return current;
+    if (hasEvidence && (current.version !== input.expectedVersion || current.requestHash !== input.expectedRequestHash || createHash("sha256").update(canonicalSwelloRequest(current.requestBody)).digest("hex") !== current.requestHash)) return refuse("STALE_ATTEMPT");
     if (input.outcome === "CONFIRMATION_REQUIRED" && (!current.firstAttemptAt || !["ATTEMPTING", "UNKNOWN"].includes(current.state) || current.remoteContentId !== null || current.remotePostId !== null || current.remoteScheduledFor !== null || current.receiptObservedAt !== null || current.receiptConfirmedAt !== null)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteContentId !== null && (input.remoteContentId !== current.remoteContentId || input.remotePostId !== current.remotePostId)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteScheduledFor && input.remoteScheduledFor && current.remoteScheduledFor.getTime() !== input.remoteScheduledFor.getTime()) return refuse("RECEIPT_MISMATCH");
-    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION" } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
+    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION", ...(codes ? { confirmationWarningEvidence: { codes, requestHash: current.requestHash, attemptToken: current.attemptToken, version: current.version + 1 } } : {}) } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
   }, options);
 }
 

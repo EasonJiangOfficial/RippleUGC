@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { expect, it, vi } from "vitest";
+import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 
 // Execute the actual callback passed by the Drive worker to the shared charge
 // seam. Importing worker/index would register real BullMQ workers.
@@ -14,7 +15,7 @@ function creationCallback(tx: unknown) {
   visit(source);
   expect(callback).toBeDefined();
   const js = ts.transpileModule(`const callback = ${callback!.getText(source)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function("tx", "folder", "video", "autoCaption", "scheduleTime", "status", "driveStampedPremiumRail", "INITIAL_TOP_SORT_ORDER", "fileIndex", "lockedTargetSeeds", "needsApproval", `${js}; return callback();`)(tx, { userId: "u", campaignId: "c", swelloUseAccountDefaults: true, campaign: { defaultHashtags: [] } }, { id: "v" }, "caption", new Date(), "SCHEDULED", true, 1, 0, [{ connectedAccountId: "tt", status: "SCHEDULED", swelloUseAccountDefaults: true }], false);
+  return new Function("tx", "folder", "video", "autoCaption", "scheduleTime", "status", "driveStampedPremiumRail", "INITIAL_TOP_SORT_ORDER", "fileIndex", "lockedTargetSeeds", "needsApproval", "hasExplicitSwelloIntent", `${js}; return callback();`)(tx, { userId: "u", campaignId: "c", swelloUseAccountDefaults: true, campaign: { defaultHashtags: [] } }, { id: "v" }, "caption", new Date(), "SCHEDULED", true, 1, 0, [{ connectedAccountId: "tt", status: "SCHEDULED", swelloUseAccountDefaults: true }], false, hasExplicitSwelloIntent);
 }
 
 it("Drive targets exist before the creation callback returns to billing/transport selection", async () => {

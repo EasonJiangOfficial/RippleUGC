@@ -189,10 +189,10 @@ export async function enqueueScheduledPublish(
   args: EnqueueScheduledPublishArgs,
 ): Promise<EnqueuedPublishJob> {
   const { postId, scheduledAt, intent, afterEnqueue } = args;
-  const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, targets: { where: { swelloUseAccountDefaults: true }, select: { swelloUseAccountDefaults: true }, take: 1 } } });
+  const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } } });
   const alreadySwello = owner?.publishTransport === "SWELLO" || owner?.publishTransport === SWELLO_PENDING_TRANSPORT;
   const selectedSwello = alreadySwello || (owner && isLegacyPublishTransport(owner) &&
-    (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || owner.targets?.some(target => target.swelloUseAccountDefaults === true)) &&
+    (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || owner.targets?.some(hasExplicitSwelloIntent)) &&
     await prisma.$transaction(tx => selectSwelloTransportInTx(tx, { scheduledPostId: postId, userId: intent.userId })));
   if (selectedSwello) {
     // Outside all legacy charge/compensation blocks. A disabled, blocked, or
@@ -215,6 +215,7 @@ export async function enqueueScheduledPublish(
     throw new Error("Post was removed before publishing could be enqueued.");
   }
   if (!owner || !isLegacyPublishTransport(owner)) throw new LegacyTransportRefusal();
+  if (owner.targets?.some(hasExplicitSwelloIntent)) throw new LegacyTransportRefusal();
 
   // ⛳ ONE RESOLUTION — IT DECIDES THE RAIL *AND* THE PRICE.
   //
@@ -270,7 +271,7 @@ export async function enqueueScheduledPublish(
     // aborts on a mismatch.
     const jobId = `post-${postId}-${Date.now()}`;
     const claim = await prisma.scheduledPost.updateMany({
-      where: { id: postId, publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } },
+      where: { id: postId, publishTransport: null, targets: { none: explicitSwelloIntentWhere } },
       data: { publishJobId: jobId },
     });
     if (claim.count !== 1) await refuseLostLegacyClaim(postId);
@@ -346,7 +347,7 @@ async function handOffToExternalSheet(args: {
   // columns of that marker are written down — shared with the four job-minting
   // paths that also have to be able to say "a human owns this post".
   const claim = await prisma.scheduledPost.updateMany({
-    where: { id: postId, publishTransport: null, targets: { none: { swelloUseAccountDefaults: true } } },
+    where: { id: postId, publishTransport: null, targets: { none: explicitSwelloIntentWhere } },
     data: { ...SHEET_HANDOFF_CLAIM_DATA },
   });
   if (claim.count !== 1) await refuseLostLegacyClaim(postId);
@@ -392,3 +393,4 @@ async function refuseLostLegacyClaim(postId: string): Promise<never> {
   if (owner === null) throw new Error("Post was removed before publishing could be enqueued.");
   throw new LegacyTransportRefusal();
 }
+import { explicitSwelloIntentWhere, hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";

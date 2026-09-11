@@ -168,6 +168,7 @@ type Row = Record<string, unknown> & {
 
 interface TargetRow {
   swelloUseAccountDefaults?: boolean | null;
+  igFacebookCrosspost?: boolean | null;
   id: string;
   status: string;
   connectedAccountId: string;
@@ -261,11 +262,17 @@ const scheduledPost = {
 const postTarget = {
   // Honours `where.status.in` — the retarget/re-hold transactions refuse on a
   // LIVE target, so a findMany that ignored the filter would 409 every test.
-  findMany: vi.fn(async (a?: { where?: { status?: { in?: string[] }; swelloUseAccountDefaults?: boolean } }) => {
+  findMany: vi.fn(async (a?: { where?: { status?: { in?: string[] }; swelloUseAccountDefaults?: boolean; OR?: Array<{ swelloUseAccountDefaults?: boolean; igFacebookCrosspost?: { not: null } }> } }) => {
     const wanted = a?.where?.status?.in;
     return targets
       .filter((t) => !wanted || wanted.includes(t.status))
       .filter((t) => a?.where?.swelloUseAccountDefaults === undefined || t.swelloUseAccountDefaults === a.where.swelloUseAccountDefaults)
+      // Prisma's OR now includes explicit Instagram false AND true; missing
+      // fixture columns model database NULL, never an explicit choice.
+      .filter((t) => !a?.where?.OR || a.where.OR.some(clause =>
+        (clause.swelloUseAccountDefaults === undefined || t.swelloUseAccountDefaults === clause.swelloUseAccountDefaults) &&
+        (clause.igFacebookCrosspost === undefined || (t.igFacebookCrosspost ?? null) !== clause.igFacebookCrosspost.not),
+      ))
       .map((t) => ({ ...t }));
   }),
   updateMany: vi.fn(async (a: { data: { status?: string } }) => {

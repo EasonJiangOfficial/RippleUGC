@@ -91,6 +91,7 @@ import {
 } from "@/lib/posts/recover-scheduled";
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
 import { lockDriveImportSettingsInTx } from "@/lib/swello/drive-settings";
+import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
@@ -319,11 +320,11 @@ export async function recoverDriveTargetlessShells(
 
     // A current folder opt-in is not evidence of this old shell's consent.
     // Do not reconstruct unknown intent or delete its imported content.
-    if (folder.swelloUseAccountDefaults === true) {
+    if (hasExplicitSwelloIntent(folder)) {
       await recordAlert({
         severity: "WARN", source: ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY,
         code: ALERT_CODES.DRIVE_TARGETLESS_IDENTITY_UNKNOWN,
-        message: "Target-less Drive post has no recorded TikTok consent. Current folder defaults cannot establish its original intent; manual review required.",
+        message: "Target-less Drive post has no recorded Swello consent. Current folder defaults cannot establish its original intent; manual review required.",
         entityType: "scheduledPost", entityId: post.id,
       });
       result.skippedIdentityUnknown += 1;

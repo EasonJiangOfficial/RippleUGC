@@ -11,7 +11,7 @@
  *   - edit/view mode (an existing post's Caption block).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { CAPTION_DRIVE_MATCH_HINT } from "@/lib/planner/drive-fill";
 
@@ -34,12 +34,10 @@ vi.mock("next-auth/react", () => ({
   }),
 }));
 
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({
-    success: vi.fn(),
-    error: vi.fn(),
-    warning: vi.fn(),
-    info: vi.fn(),
+    ...toast,
   }),
 }));
 
@@ -103,6 +101,7 @@ class FakeEventSource {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   localStorage.clear();
   vi.unstubAllGlobals();
   vi.stubGlobal("EventSource", FakeEventSource);
@@ -121,6 +120,21 @@ beforeEach(() => {
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe("PlannerSlideout — caption field Drive-matching hint", () => {
+  it("keeps the caption draft open without claiming a pending Swello edit is saved", async () => {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => init?.method === "PATCH"
+      ? new Response(JSON.stringify({ swelloEdit: { status: "RESULTS", results: [{ operationId: "a", status: "UNKNOWN" }] } }), { status: 202 })
+      : String(input).includes("/api/posts/post-1") ? { ok: true, json: async () => ({ ...makeExistingPost(), targets: [{ id: "target", status: "SCHEDULED", connectedAccount: { id: "account", platform: "INSTAGRAM", username: "synthetic" } }] }) } as Response : baseFetch(input, init)));
+    const updated = vi.fn();
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1", onPostUpdated: updated })} />);
+    fireEvent.click(await screen.findByTitle("Click to edit caption"));
+    fireEvent.change(screen.getByPlaceholderText("Write your caption..."), { target: { value: "New caption" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalled());
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(updated).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText("Write your caption...")).toHaveValue("New caption");
+  });
   it("create mode: the info icon renders next to the Caption label with the hint", async () => {
     render(<PlannerSlideout {...slideoutProps()} />);
 

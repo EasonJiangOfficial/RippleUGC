@@ -101,7 +101,7 @@ function makeStore(posts: FakePost[]): SlotFillStore & { posts: FakePost[] } {
           hashtags: p.hashtags,
           scheduledAt: p.scheduledAt,
           creatorRequireApproval: p.creatorRequireApproval ?? null,
-          targets: p.targets,
+          targets: p.targets.map(target => ({ ...target, swelloUseAccountDefaults: null, igFacebookCrosspost: null, tiktokSoundUrl: null })),
         }));
     },
     async claimSlot(args: ClaimSlotArgs) {
@@ -205,7 +205,7 @@ describe("openSlotQueryArgs", () => {
       // The creator's own pre-publish hold. The fill asks the approval gate
       // about the ROW it claims, not just the folder, so it must read this.
       creatorRequireApproval: true,
-      targets: { select: { id: true } },
+      targets: { select: { id: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true, tiktokSoundUrl: true } },
     });
   });
 });

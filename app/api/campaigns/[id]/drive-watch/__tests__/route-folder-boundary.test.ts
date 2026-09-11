@@ -180,7 +180,7 @@ describe("PATCH — cannot activate a folder-less watch row (the actual prod-cor
 
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, tiktokSoundUrl: null },
       data: { isActive: false },
     });
   });
@@ -197,7 +197,7 @@ describe("PATCH — cannot activate a folder-less watch row (the actual prod-cor
 
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, tiktokSoundUrl: null },
       data: { isActive: true },
     });
   });
@@ -270,7 +270,7 @@ describe("PATCH — folderId boundary validation at the schema layer", () => {
 
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, tiktokSoundUrl: null },
       data: { timezone: "America/Chicago" },
     });
   });
@@ -288,7 +288,7 @@ describe("PATCH — folderId boundary validation at the schema layer", () => {
 
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, tiktokSoundUrl: null },
       data: { folderId: "new-valid-id" },
     });
   });
