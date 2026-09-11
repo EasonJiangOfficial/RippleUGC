@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { StatCard } from "@/components/ui/StatCard";
 import { DebugContextPill, type DebugRequestsData } from "./AdminUI";
+import { AdminPlanBadge } from "./AdminPlanControl";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -112,9 +113,13 @@ export default function AdminDebugTab({
                     <div className="flex items-center gap-3 mt-1 text-xs text-themed-dim">
                       <span>{dr.userEmail}</span>
                       <span>{new Date(dr.occurredAt).toLocaleString()}</span>
-                      <span className={`px-1.5 py-0.5 rounded text-micro font-bold uppercase ${dr.userPlan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]" : "bg-[var(--surface-hover)] text-themed-muted"}`}>
-                        {dr.userPlan}
-                      </span>
+                      {/* ⛳ The shared badge. This was a THIRD hand-rolled plan
+                          pill and it coloured only PRO, so LITE, MAX and ADMIN
+                          every one of them rendered as the same grey "unknown"
+                          chip — an operator triaging a MAX customer's crash
+                          could not tell them from a lapsed free account, on the
+                          screen where tier IS the triage signal. */}
+                      <AdminPlanBadge plan={dr.userPlan} className="uppercase" />
                     </div>
                   </div>
                   <span className={`shrink-0 px-2 py-1 rounded-lg border text-xs font-medium ${statusColors[dr.status] ?? ""}`}>

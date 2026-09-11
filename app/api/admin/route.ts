@@ -10,7 +10,6 @@ import { prisma } from "@/lib/prisma";
 import {
   countTrialPostsPublished,
   isTrialOver,
-  TRIAL_FREE_POSTS,
   TRIAL_POSTS_SELECT,
 } from "@/lib/trial-gate";
 import { grantTrialCredits } from "@/lib/credits";
@@ -23,6 +22,12 @@ import {
   isRealStripeSubscriptionId,
 } from "@/lib/plan";
 import { z } from "zod";
+import {
+  PLAN_TIERS,
+  SELLABLE_PLANS,
+  planTierFromDb,
+  type PlanTier,
+} from "@/lib/plan-tiers";
 import { monthlyRevenueDetail } from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
@@ -60,6 +65,7 @@ export interface UserAffiliations {
 function mapUserRow(
   u: UserRowInput,
   affiliations?: Map<string, UserAffiliations>,
+  creditBalances?: Map<string, number>,
 ) {
   // ⚠️ POSTS **AND** DAYS — whichever lands first (v2/catchup <- main merge,
   // 2026-08-31). The 2026-08-15 ruling this block was written under deleted the
@@ -90,9 +96,41 @@ function mapUserRow(
     onboardingCompleted: u.onboardingCompleted,
     postCount: u._count.scheduledPosts,
     trialUser: isTrialUser,
-    /** Free videos left in the trial, or null when this account has no live trial. */
-    trialPostsLeft: isTrialUser ? TRIAL_FREE_POSTS - trialPostsUsed : null,
+    /**
+     * ⛳ CREDITS, NOT POSTS (owner, 2026-09-10: *"the trial time is 7 days so
+     * admin shouldnt be saying 5 posts"*).
+     *
+     * This field WAS `trialPostsLeft: TRIAL_FREE_POSTS - trialPostsUsed`, and
+     * the Manage tab rendered it as the trial's STATE — a pill reading
+     * "3 posts left". That number is not a state and not a bound:
+     * `isTrialOver` (lib/trial-gate.ts) is `trialEndsAt <= now` and NOTHING
+     * else, `TRIAL_FREE_POSTS` denies nothing anywhere in the tree, and trial
+     * posts are charged to CREDITS like every other post. So the pill named
+     * the one quantity that cannot end the trial, next to a clock it never
+     * showed.
+     *
+     * What actually runs out is credits, so that is what the row carries. The
+     * clock is already here as `trialEndsAt`; the panel renders the two
+     * together (`trialDaysLeft`, app/trial-copy.ts).
+     *
+     * `null` when this account has no live trial, or when the caller could not
+     * be given the balances (see `canSeeAllUsers`).
+     */
+    trialCreditsRemaining: isTrialUser
+      ? (creditBalances?.get(u.id) ?? null)
+      : null,
     trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
+    /**
+     * Does this row hold a REAL Stripe `sub_` id? A BOOLEAN, never the id
+     * itself — the panel only needs to know whether the paid-tier options are
+     * writable, and a Stripe subscription id is not something to scatter
+     * through an admin payload that already carries every user's email.
+     *
+     * The PATCH handler below refuses any non-FREE plan write on such a row
+     * with a 409. Without this flag the plan control could only discover that
+     * by performing the write and surfacing the refusal as an `alert()`.
+     */
+    hasRealSubscription: isRealStripeSubscriptionId(u.stripeSubscriptionId),
     communities: aff?.communities ?? [],
     brands: aff?.brands ?? [],
     staff: aff?.staff ?? [],
@@ -152,10 +190,9 @@ export async function GET(_req: NextRequest) {
   // Run all queries in parallel
   const [
     totalUsers,
-    freeUsers,
-    proUsers,
-    nonPayingMaxUsers,
-    adminUsers,
+    usersByPlanRows,
+    payingUsers,
+    nonPayingPaidTierUsers,
     activeUsers7d,
     newUsersToday,
     newUsersWeek,
@@ -189,26 +226,48 @@ export async function GET(_req: NextRequest) {
   ] = await Promise.all([
     // User analytics
     prisma.user.count(),
-    prisma.user.count({ where: { plan: "FREE" } }),
-    // "Pro Users" = genuinely COMMITTED Pro/Max — a real Stripe subscription OR
-    // the admin-override grant. Registration sets plan="MAX" for the
-    // trial and it is never auto-downgraded, so a plain `plan IN (PRO,MAX)`
-    // count folds in every active + lapsed-undecided trial (stripeSubscriptionId
-    // = null) and badly inflates the "paying" number. Filtering on a non-null
-    // subscription id excludes those non-paying MAX rows. (effectivePlan now
+    /**
+     * ⛳ ONE GROUP-BY, NOT FIVE COUNTS — AND THE REASON IS ARITHMETIC.
+     *
+     * This was `count({plan:"FREE"})`, `count({plan IN (PRO,MAX) …})` and
+     * `count({plan:"ADMIN"})`. LITE had NO count anywhere, so Ripple V2's
+     * entry paid tier was invisible on the only screen that reports who is on
+     * what — and the four user cards stopped summing to Total, silently, by
+     * exactly the number of Lite subscribers. Adding a sixth hand-written
+     * `count()` would fix today's tier and lose tomorrow's the same way.
+     *
+     * A `groupBy` over the column is TOTAL BY CONSTRUCTION: every tier the
+     * database holds appears, so the cards sum to Total for any enum the
+     * schema ever grows, and there is no per-tier literal left to forget.
+     * `planTierFromDb` narrows each raw byte to the app-level union at the
+     * boundary (lib/plan-tiers.ts), so a legacy tombstone value folds into the
+     * tier it maps to rather than printing a raw enum byte at an operator.
+     */
+    prisma.user.groupBy({ by: ["plan"], _count: { _all: true } }),
+    // PAYING = on a SOLD tier with a subscription id. Registration sets
+    // plan="MAX" for the trial and it is never auto-downgraded, so a plain
+    // `plan IN (…)` count folds in every active + lapsed-undecided trial
+    // (stripeSubscriptionId = null) and badly inflates the "paying" number.
+    // Filtering on a non-null subscription id excludes those. (effectivePlan
     // gates their ACCESS to FREE; this fixes the COUNT.)
+    //
+    // ⛳ `SELLABLE_PLANS`, NOT `["PRO","MAX"]` — a paying LITE subscriber was
+    // not counted as paying anywhere in this file (lib/plan-tiers.ts).
     prisma.user.count({
       where: {
-        plan: { in: ["PRO", "MAX"] },
+        plan: { in: [...SELLABLE_PLANS] },
         stripeSubscriptionId: { not: null },
       },
     }),
-    // Non-paying MAX rows — active OR lapsed trials still on plan=MAX with no
-    // real subscription. Surfaced so the inflation is visible, not hidden.
+    // On a sold tier but NOT paying — active OR lapsed trials, and comps whose
+    // sentinel was later cleared. Surfaced so the inflation is visible.
+    //
+    // ⚠️ THIS COUNT WAS EXPOSED AS `nonPayingMax` WHILE QUERYING `PRO, MAX`,
+    // so every non-paying PRO row was counted and then LABELLED "MAX" on the
+    // Stats card. The query is the honest half; the NAME moved to match it.
     prisma.user.count({
-      where: { plan: { in: ["PRO", "MAX"] }, stripeSubscriptionId: null },
+      where: { plan: { in: [...SELLABLE_PLANS] }, stripeSubscriptionId: null },
     }),
-    prisma.user.count({ where: { plan: "ADMIN" } }),
     prisma.user.count({
       where: {
         scheduledPosts: {
@@ -282,14 +341,21 @@ export async function GET(_req: NextRequest) {
     prisma.engagementSession.count({ where: { status: "COMPLETED" } }),
     prisma.engagementSession.count({ where: { status: "FAILED" } }),
 
-    // Revenue — ONLY genuinely-paying PRO/MAX subscribers. A real Stripe
+    // Revenue — ONLY genuinely-paying subscribers on a SOLD tier. A real Stripe
     // `sub_` excludes app-level trials (null sub) and admin comps
     // ("admin-override"); the explicit trial guard below additionally drops
     // anyone still inside a free trial (e.g. a Stripe-native trialing sub) so
     // a trial is never counted as revenue until it converts (owner's ask).
     prisma.user.findMany({
       where: {
-        plan: { in: ["PRO", "MAX"] },
+        // ⛳ `SELLABLE_PLANS`, NOT `["PRO","MAX"]` (lib/plan-tiers.ts).
+        // ⚠️ LITE WAS EXCLUDED AT THE QUERY, so a Lite subscriber with a real
+        // `sub_` and a real recurring charge never entered `mrrDetails` at all
+        // and the platform MRR headline valued them at exactly $0 — the tier
+        // could not be undersold, it was unsold. `monthlyRevenueDetail` has
+        // priced LITE since it was added (lib/pricing-revenue.ts:110-112,123);
+        // only this `where` was keeping the rows away from it.
+        plan: { in: [...SELLABLE_PLANS] },
         stripeSubscriptionId: { startsWith: "sub_" },
         // NOTE: this date test is about a STRIPE-NATIVE trialing subscription,
         // not Ripple's own free trial — Ripple's trial has no clock and every
@@ -401,6 +467,55 @@ export async function GET(_req: NextRequest) {
     }),
   ]);
 
+  /**
+   * ⛳ EVERY TIER'S HEAD COUNT, TOTAL BY CONSTRUCTION.
+   *
+   * Seeded from `PLAN_TIERS` so a tier with ZERO rows still renders a card
+   * reading 0 rather than vanishing — "LITE is missing" and "LITE is empty"
+   * are different facts and an operator must be able to tell them apart.
+   * Production's distribution when this was written was MAX 170 / FREE 23 /
+   * PRO 3 / ADMIN 3 / LITE 0, i.e. the tier this whole change is about is
+   * exactly the one a `groupBy` alone would have omitted.
+   */
+  const usersByPlan = Object.fromEntries(
+    PLAN_TIERS.map((t) => [t, 0]),
+  ) as Record<PlanTier, number>;
+  for (const row of usersByPlanRows) {
+    usersByPlan[planTierFromDb(row.plan)] += row._count._all;
+  }
+
+  /**
+   * Trial credit balances for the rows this caller may see.
+   *
+   * ONE query over `CreditAccount.userId` (a UNIQUE column, so an index scan)
+   * for at most 510 ids, rather than 510 `getCreditBalance` round trips. It is
+   * deliberately OUTSIDE the `Promise.all` above because its `in` list is
+   * built from that batch's own result.
+   *
+   * Gated on `canSeeAllUsers` for the same reason the rows are: a
+   * `page:stats`-only admin gets neither the rows nor anything derived from
+   * them, and `mapUserRow` renders `trialCreditsRemaining: null` when the map
+   * is absent.
+   */
+  const creditBalanceByUser = new Map<string, number>();
+  if (canSeeAllUsers) {
+    const rowIds = [
+      ...new Set([...topUsers, ...allUsers].map((u) => u.id)),
+    ];
+    if (rowIds.length > 0) {
+      const accounts = await prisma.creditAccount.findMany({
+        where: { userId: { in: rowIds } },
+        select: { userId: true, balanceCredits: true },
+      });
+      for (const a of accounts) {
+        // `balanceCredits` is `Decimal(12,2)` — rate table v3 prices
+        // PREMIUM_POST at 0.5/platform, so a balance is genuinely fractional
+        // and `.toNumber()` is the documented coercion (lib/credits/account.ts).
+        creditBalanceByUser.set(a.userId, a.balanceCredits.toNumber());
+      }
+    }
+  }
+
   // Fold memberships + team seats into per-user affiliation badge lists.
   // Dedupe org names per user (a leader who is also a member of the same org
   // gets one badge, not two).
@@ -465,12 +580,24 @@ export async function GET(_req: NextRequest) {
   return NextResponse.json({
     users: {
       total: totalUsers,
-      free: freeUsers,
-      pro: proUsers,
-      // Active/lapsed trials still on plan=MAX with no real subscription — NOT
-      // paying. Surfaced so "Pro Users" stays a true paying count.
-      nonPayingMax: nonPayingMaxUsers,
-      admin: adminUsers,
+      /**
+       * Head count per tier. `byPlan.FREE + byPlan.LITE + … === total` for
+       * every response, which is what the four scalar counts stopped
+       * guaranteeing the day LITE shipped without one.
+       */
+      byPlan: usersByPlan,
+      /** On a SOLD tier (LITE/PRO/MAX) with a subscription id — genuinely committed. */
+      paying: payingUsers,
+      /**
+       * On a sold tier with NO subscription id — active/lapsed trials and
+       * cleared comps. NOT paying, so `paying` stays a true paying count.
+       *
+       * ⚠️ RENAMED FROM `nonPayingMax` (2026-09-10). The query has always been
+       * `plan IN (PRO, MAX)`, so non-paying PRO rows were counted and then
+       * labelled MAX on the Stats card. It now covers every sold tier and the
+       * name says so.
+       */
+      nonPayingPaidTier: nonPayingPaidTierUsers,
       active7d: activeUsers7d,
       newToday: newUsersToday,
       newThisWeek: newUsersWeek,
@@ -498,10 +625,10 @@ export async function GET(_req: NextRequest) {
        * stats-only admin simply does not get that card.
        */
       topUsers: canSeeAllUsers
-        ? topUsers.map((u) => mapUserRow(u, affiliationsByUser))
+        ? topUsers.map((u) => mapUserRow(u, affiliationsByUser, creditBalanceByUser))
         : [],
       allUsers: canSeeAllUsers
-        ? allUsers.map((u) => mapUserRow(u, affiliationsByUser))
+        ? allUsers.map((u) => mapUserRow(u, affiliationsByUser, creditBalanceByUser))
         : [],
     },
     publishing: {
@@ -568,6 +695,45 @@ export async function GET(_req: NextRequest) {
 
 // ─── PATCH — update a user's plan (admin only) ───────────────────────────────
 
+/**
+ * Did Stripe itself confirm this subscription is over?
+ *
+ * ⛳ THE POINT IS THAT IT RETURNS `false` RATHER THAN THROWING. Its caller
+ * treats "not proven cancelled" and "could not ask" as the SAME answer,
+ * because the consequence of both is identical: the billing record must not be
+ * destroyed. `cancelStripeSubscription` cannot supply this — it resolves
+ * `void` whether it worked or not (lib/plan.ts:1035-1048) — and that file is
+ * not this lane's to reshape, so the proof is read here instead.
+ *
+ * `resource_missing` is the one error that IS a confirmation: Stripe has no
+ * such subscription, so nothing is being billed under that id.
+ *
+ * Dynamically imported so the GET path above (and every test that renders it)
+ * never loads the Stripe SDK.
+ */
+async function stripeSubscriptionIsCancelled(
+  subscriptionId: string,
+): Promise<boolean> {
+  try {
+    const { stripe } = await import("@/lib/stripe");
+    const sub = await stripe.subscriptions.retrieve(subscriptionId);
+    return sub.status === "canceled" || sub.status === "incomplete_expired";
+  } catch (err) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { code?: string }).code === "resource_missing"
+    ) {
+      return true;
+    }
+    console.error(
+      `[Admin] could not verify cancellation of ${subscriptionId}:`,
+      err,
+    );
+    return false;
+  }
+}
+
 const updateUserSchema = z.object({
   userId: z.string().min(1),
   // LITE is Ripple V2's entry paid tier (see `enum Plan` in prisma/schema.prisma).
@@ -587,6 +753,17 @@ const updateUserSchema = z.object({
   emailOnOpsAlerts: z.boolean().optional(),
   onboardingCompleted: z.boolean().optional(),
   trialDays: z.number().int().min(0).max(365).optional(),
+  /**
+   * ⛳ THE TYPED CONFIRMATION FOR `plan: "FREE"`, ENFORCED SERVER-SIDE.
+   *
+   * `plan: "FREE"` is the only branch in this handler that spends real money:
+   * it CANCELS the Stripe subscription immediately and un-prorated. The panel
+   * asks the operator to type the word, but a confirm() the client can skip is
+   * not a guard — it protects the one caller that implements it and nothing
+   * else. So the acknowledgement travels in the request and the server refuses
+   * without it (428). Every other field is unaffected.
+   */
+  confirmCancellation: z.literal(true).optional(),
 }).refine(
   (data) =>
     data.plan !== undefined ||
@@ -613,7 +790,15 @@ async function patchHandler(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
-  const { userId, plan, adminRole, emailOnOpsAlerts, onboardingCompleted, trialDays } = parsed.data;
+  const {
+    userId,
+    plan,
+    adminRole,
+    emailOnOpsAlerts,
+    onboardingCompleted,
+    trialDays,
+    confirmCancellation,
+  } = parsed.data;
 
   /**
    * ═══ THE SECOND ESCALATION DOOR ═════════════════════════════════════════
@@ -661,7 +846,20 @@ async function patchHandler(req: NextRequest) {
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, plan: true, stripeSubscriptionId: true },
+    select: {
+      id: true,
+      plan: true,
+      stripeSubscriptionId: true,
+      // NAMED IN THE REFUSALS BELOW. When this route declines to cancel, the
+      // operator's next step is the Stripe dashboard, and the customer id is
+      // what they search there — an error that says only "it failed" sends
+      // them back to the panel to try again.
+      stripeCustomerId: true,
+      // The 7-day MAX trial cohort's own clock, which `plan: "FREE"` has to
+      // close or the downgrade leaves MAX access intact.
+      creatorTrialAcceptedAt: true,
+      creatorTrialCompletedAt: true,
+    },
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -714,14 +912,134 @@ async function patchHandler(req: NextRequest) {
   if (plan !== undefined) {
     updateData.plan = plan;
     if (plan === "FREE") {
-      // Cancel the active Stripe subscription before clearing DB fields
-      await cancelStripeSubscription(userId);
+      /**
+       * ═══ THE MOST EXPENSIVE FOUR LINES IN THE PANEL ════════════════════
+       *
+       * This branch used to be: call `cancelStripeSubscription(userId)`, then
+       * UNCONDITIONALLY null `stripeSubscriptionId`, `stripePriceId`,
+       * `stripePriceAmountCents`, `stripePriceInterval` and `planExpiresAt`.
+       * Three separate ways for that to take a customer's money:
+       *
+       *  1. ⛔ THE CANCEL CANNOT FAIL LOUDLY. `cancelStripeSubscription`
+       *     returns `Promise<void>` and wraps its whole body in a try/catch
+       *     that only `console.error`s (lib/plan.ts:1046-1048). So a Stripe
+       *     outage, a rate limit or a permissions error resolved exactly like
+       *     a success — and the very next statements DESTROYED the `sub_` id
+       *     needed to cancel or refund. Stripe kept billing, and the only
+       *     pointer back to the subscription was gone. `syncPlanFromStripe`
+       *     skips rows it cannot resolve, so nothing ever reconciled it back.
+       *  2. ⛔ THE SENTINEL SWEPT THE WHOLE CUSTOMER. When the stored id is
+       *     `admin-override` (or `dual-account-max`),
+       *     `isRealStripeSubscriptionId` is false, so that helper falls
+       *     through to LISTING UP TO 10 ACTIVE SUBSCRIPTIONS ON THE CUSTOMER
+       *     AND CANCELLING EVERY ONE (lib/plan.ts:1038-1044), immediately and
+       *     `prorate: false`. A comped creator who also holds, say, a boosted
+       *     campaign subscription lost that too, with no refund, from a click
+       *     that said "set plan".
+       *  3. ⛔ IT WAS A NO-OP ON ENTITLEMENT. It never cleared the trial
+       *     markers, and `effectivePlan` reads those FIRST: for a row with a
+       *     live `trialEndsAt` and `trialDecisionMade = false`,
+       *     `needsTrialDecision` is false and `isTrialActive` is true, so
+       *     `resolveStoredEffectivePlan` returns "MAX" no matter what
+       *     `user.plan` says (lib/plan-entitlement.ts:81-92, 208-234). Worse:
+       *     nulling `stripeSubscriptionId` REMOVES one of the two things that
+       *     would have made `isTrialActive` false, so "downgrade to FREE"
+       *     could hand a user MORE access than they had. The sibling branch
+       *     forty lines below (`trialDays === 0`) clears `trialEndsAt` for
+       *     exactly this reason; this one never learned it.
+       *
+       * ⛳ THE CAPABILITY IS KEPT, THE FOOTGUN IS NOT. Per the comment on the
+       * 409 guard above, this is the ONLY in-product way to cancel somebody,
+       * so it must keep working. What changes is that the DB clear is now
+       * GATED on a cancellation this route can actually see, and the
+       * customer-wide sweep is refused outright rather than performed by
+       * accident.
+       */
+      if (!confirmCancellation) {
+        return NextResponse.json(
+          {
+            error:
+              "Setting FREE CANCELS this account's Stripe subscription " +
+              "IMMEDIATELY and WITHOUT PRORATION, and clears their billing " +
+              "record. Re-send with confirmCancellation: true to proceed.",
+          },
+          { status: 428 },
+        );
+      }
+
+      if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
+        // ⛳ VERIFY, DO NOT INFER. `cancelStripeSubscription` swallows its own
+        // errors, so its resolution proves nothing. Read the subscription back
+        // and require Stripe itself to say it is over. `lib/plan.ts` is not
+        // this lane's file, so the check lives at the CALL SITE rather than
+        // changing that helper's shape — which also keeps every other caller
+        // of it unchanged.
+        await cancelStripeSubscription(userId);
+        const cancelled = await stripeSubscriptionIsCancelled(
+          user.stripeSubscriptionId,
+        );
+        if (!cancelled) {
+          return NextResponse.json(
+            {
+              error:
+                "Stripe did not confirm the cancellation of " +
+                user.stripeSubscriptionId +
+                (user.stripeCustomerId
+                  ? " (customer " + user.stripeCustomerId + ")"
+                  : "") +
+                ". NOTHING was changed. The subscription id is intact, so you " +
+                "can still cancel or refund it. Cancel it in the Stripe " +
+                "dashboard, then re-apply here.",
+            },
+            { status: 502 },
+          );
+        }
+      } else if (user.stripeSubscriptionId !== null) {
+        // A SENTINEL (`admin-override` / `dual-account-max`). Calling the
+        // helper here is what triggers the customer-wide sweep, so it is not
+        // called at all. There is no subscription this route can point at, so
+        // there is nothing it can verifiably cancel.
+        return NextResponse.json(
+          {
+            error:
+              'This account\'s subscription id is the "' +
+              user.stripeSubscriptionId +
+              '" sentinel, not a real Stripe subscription' +
+              (user.stripeCustomerId
+                ? " (customer " + user.stripeCustomerId + ")"
+                : "") +
+              ". Cancelling from here would cancel EVERY active subscription " +
+              "on that customer, immediately and un-prorated. Cancel the " +
+              "right one in the Stripe dashboard, then set FREE here.",
+          },
+          { status: 409 },
+        );
+      }
+      // `stripeSubscriptionId === null`: nothing to cancel and nothing to
+      // sweep. The clears below are the whole operation.
+
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
       // Cleared with the price id — see the webhook's deactivatePro.
       updateData.stripePriceAmountCents = null;
       updateData.stripePriceInterval = null;
       updateData.planExpiresAt = null;
+      // ⛳ THE TRIAL MARKERS, WITHOUT WHICH THE DOWNGRADE IS DECORATIVE.
+      // `trialEndsAt = null` is what the `trialDays === 0` branch below does
+      // and for the same reason; `trialDecisionMade = true` records that the
+      // decision the trial owes has been made, so a later re-stamp of
+      // `trialEndsAt` cannot silently reopen MAX access.
+      updateData.trialEndsAt = null;
+      updateData.trialDecisionMade = true;
+      // The 7-day MAX trial cohort is a SEPARATE clock:
+      // `effectivePlan` short-circuits to "MAX" while
+      // `isCreatorRolloutTrialActive` holds, and only
+      // `creatorTrialCompletedAt` stops it
+      // (lib/plan/creator-trial-rollout.ts:16-19). Without this, an accepted
+      // rollout trial kept full MAX access after being set to FREE.
+      if (user.creatorTrialAcceptedAt && !user.creatorTrialCompletedAt) {
+        updateData.creatorTrialCompletedAt = new Date();
+      }
     } else if (
       plan === "LITE" ||
       plan === "PRO" ||
@@ -770,9 +1088,19 @@ async function patchHandler(req: NextRequest) {
 
   // FUND A TRIAL THE OPERATOR JUST GRANTED (owner, 2026-08-31: *"but still
   // issue credits"*). `trialDays > 0` above stamps a fresh `trialEndsAt`, so
-  // this is a trial starting and it owes the same 27.5 credits registration
-  // grants — otherwise an operator-granted trial is a MAX entitlement with no
-  // money in it, and the creator is refused on their first edit.
+  // this is a trial starting and it owes the same `TRIAL_CREDIT_GRANT`
+  // registration grants — otherwise an operator-granted trial is a MAX
+  // entitlement with no money in it, and the creator is refused on their first
+  // edit.
+  //
+  // ⚠️ THIS SENTENCE SAID "27.5 credits" AND WAS WRONG (measured 2026-09-10).
+  // `TRIAL_CREDIT_GRANT` is 30: it is DERIVED from the rate table
+  // (`5 × EDIT(4) + 5 × 4 platforms × PREMIUM_POST(0.5)`, lib/credits/trial-grant.ts)
+  // and moved from 27.5 to 30 when the owner corrected the platform count from
+  // three to four on 2026-09-06 — the literal in this comment did not move with
+  // it, which is the whole reason the figure is never written as a literal.
+  // Naming the constant is the fix; ~13 other comments across the tree still
+  // carry the stale number and are not this lane's files.
   //
   // ⚠️ ONCE PER ACCOUNT, EVER. The key inside `grantTrialCredits` is the credit
   // ACCOUNT id with no window in it, so toggling this control off and on again

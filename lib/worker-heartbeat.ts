@@ -12,6 +12,10 @@ import { getKeyPrefix } from "@/lib/redis-namespace";
 const HEARTBEAT_KEY = "worker:heartbeats";
 const HEARTBEAT_TTL_SECONDS = 48 * 60 * 60; // 48 hours
 
+// Explicit retirements only: unknown services must retain outage visibility.
+// Remove a name here before reintroducing its task and heartbeat writer.
+export const RETIRED_HEARTBEAT_SERVICES: ReadonlySet<string> = new Set(["va-trend-alerts"]);
+
 // Services that report heartbeats
 export type ServiceName =
   | "posting-bot"
@@ -329,8 +333,10 @@ export async function readAllHeartbeats(): Promise<AllHeartbeats> {
   const services: Record<string, ServiceHeartbeat & { stale: boolean }> = {};
 
   for (const [key, value] of Object.entries(all)) {
+    if (RETIRED_HEARTBEAT_SERVICES.has(key)) continue;
     try {
       const parsed = normalizeLegacyAutoRefresh(key, JSON.parse(value) as ServiceHeartbeat);
+      if (RETIRED_HEARTBEAT_SERVICES.has(parsed.service)) continue;
       const age = now - new Date(parsed.lastRunAt).getTime();
       const threshold = STALE_THRESHOLDS[parsed.service] ?? 25 * 60 * 60 * 1000;
       services[key] = { ...parsed, stale: age > threshold };

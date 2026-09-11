@@ -1,16 +1,33 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { Card } from "@/components/shadcn/card";
+import type { PlanTier } from "@/lib/plan-tiers";
 
 // ─── Types (shared across admin tabs) ───────────────────────────────────────
 
 export interface AdminStats {
   users: {
     total: number;
-    free: number;
-    pro: number;
-    nonPayingMax: number;
+    /**
+     * Head count per tier, keyed by the canonical `PlanTier` union.
+     *
+     * ⛳ REPLACED THE SCALAR `free` / `pro` / `admin` COUNTS (2026-09-10).
+     * There was no LITE count anywhere in the route, so Ripple V2's entry paid
+     * tier was invisible on the panel and the user cards stopped summing to
+     * `total` by exactly the number of Lite subscribers. This record is built
+     * from a `groupBy` seeded with every tier, so it is total by construction
+     * and an empty tier still renders a 0 rather than disappearing.
+     */
+    byPlan: Record<PlanTier, number>;
+    /** On a SOLD tier (LITE/PRO/MAX) WITH a subscription id — genuinely committed. */
+    paying: number;
+    /**
+     * On a sold tier with NO subscription id — trials and cleared comps.
+     * ⛳ RENAMED FROM `nonPayingMax`: the query was always `PRO, MAX`, so
+     * non-paying PRO rows were counted and then labelled MAX on the card.
+     */
+    nonPayingPaidTier: number;
     active7d: number;
     newToday: number;
     newThisWeek: number;
@@ -33,8 +50,16 @@ export interface AdminStats {
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
-      trialPostsLeft: number | null;
+      /**
+       * Credits left in the trial, or null when there is no live trial (or the
+       * caller may not read the rows). ⛳ REPLACED `trialPostsLeft` on
+       * 2026-09-10 — the post count was never the trial's state; see
+       * `mapUserRow` in app/api/admin/route.ts.
+       */
+      trialCreditsRemaining: number | null;
       trialEndsAt: string | null;
+      /** Row holds a real Stripe `sub_` — paid-tier writes 409 (never the id itself). */
+      hasRealSubscription: boolean;
       /** Names of COMMUNITY orgs this account belongs to / leads. */
       communities: string[];
       /** Names of BRAND orgs this account belongs to / leads. */
@@ -55,8 +80,11 @@ export interface AdminStats {
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
-      trialPostsLeft: number | null;
+      /** See `topUsers.trialCreditsRemaining` — THE TWO SHAPES MOVE TOGETHER. */
+      trialCreditsRemaining: number | null;
       trialEndsAt: string | null;
+      /** See `topUsers.hasRealSubscription`. */
+      hasRealSubscription: boolean;
       communities: string[];
       brands: string[];
       staff: string[];
@@ -228,7 +256,17 @@ export interface UsageData {
   range: number;
   services: {
     s3: { videoCount: number; estimatedStorageGB: number; estimatedCost: number };
-    stripe: { proUsers: number; estimatedRevenue: number };
+    stripe: {
+      /**
+       * EVERY active Stripe subscription, not only PRO — the list call filters
+       * on `status`, never on tier. The card's caption says so now.
+       */
+      proUsers: number;
+      estimatedRevenue: number;
+      /** Stripe said `has_more`: the two figures above are a FLOOR, not a total. */
+      truncated?: boolean;
+      error?: string;
+    };
     database: {
       totalRows: number;
       breakdown: { users: number; posts: number; videos: number; campaigns: number; connectedAccounts: number };
@@ -404,7 +442,12 @@ export function SettingTextField({
 
 // ─── Debug Context Pill ─────────────────────────────────────────────────────
 
-export function DebugContextPill({ label, value }: { label: string; value: string }) {
+/**
+ * `value` is a ReactNode, not a string: the Plan pill inside the Debug archive
+ * renders `AdminPlanBadge` so that a tier looks the same everywhere in the
+ * panel. Every other caller passes a string and is unchanged.
+ */
+export function DebugContextPill({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-md border border-themed bg-[var(--surface-secondary)] px-2.5 py-1.5">
       <span className="text-micro block uppercase text-themed-dim">{label}</span>
