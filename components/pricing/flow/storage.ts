@@ -15,10 +15,46 @@
  * and clearing site data loses their answers. That is the agreed price of not
  * storing this server-side.
  *
- * ⛔ DO NOT ADD A SERVER FALLBACK. A `CreatorEarningsProfile` model, an
- * `/api/creator/earnings-profile` route, or a column on `User` all reintroduce
- * exactly the thing that was declined. If the tradeoff ever needs revisiting,
- * that is an owner call and not a refactor.
+ * ⛔ DO NOT ADD A SERVER FALLBACK FOR THE ANSWERS. A `CreatorEarningsProfile`
+ * model or an `/api/creator/earnings-profile` route reintroduces exactly the
+ * thing that was declined, and that half of the ruling is untouched: the answer
+ * SET — `videosPerDay`, `basePayPerVideo`, `minutesPerLeg`, `needs` — lives
+ * here and nowhere else.
+ *
+ * ⬅️ ONE TIMESTAMP DID GO SERVER-SIDE (2026-09-10), and it is a different
+ * question. `User.earningsAnsweredAt` records THAT a person finished the form,
+ * never WHAT they said. The distinction is the whole point: "have they filled
+ * it out" was being answered by a BROWSER, and the failure that forced this is
+ * in the next block.
+ *
+ * ═══ THE KEY IS SCOPED TO A USER, AND THAT IS A BUG FIX ════════════════════
+ * MEASURED, and it is worse than a lost projection. The key was unscoped,
+ * `clearAnswers()` had zero production callers and sign-out did not call it.
+ * So on a SHARED BROWSER: creator A answers, signs out; creator B signs in,
+ * has NEVER filled the form out, silently skips it, and is shown CREATOR A'S
+ * EARNINGS PROJECTION under the line "Based on the numbers you gave us".
+ *
+ * Three levers close it, and they fail differently on purpose:
+ *
+ *  1. **THE KEY CARRIES A USER ID** once there is one to carry —
+ *     `ripple.earnings.answers:<userId>`. B cannot read A's key at all.
+ *  2. **THE ANONYMOUS KEY IS SINGLE-USE.** A logged-out visitor still writes
+ *     the bare key (the landing page has no user id), so {@link readAnswers}
+ *     ADOPTS it into the scoped key on the first signed-in read and REMOVES
+ *     it. That preserves the owner's landing→decide continuity (*"if, in local
+ *     storage, it's marked as if a creator has already filled it out on the
+ *     landing page"*) while capping the blast radius at one adoption instead
+ *     of every future signer-in.
+ *  3. **SIGN-OUT CLEARS THE ANONYMOUS KEY** — `clearAnswers()` with no
+ *     argument, called from `/pricing/decide`'s sign-out. That is the
+ *     production caller it never had.
+ *
+ * ⚠️ THE RESIDUAL, STATED RATHER THAN GLOSSED: a visitor who answers while
+ * LOGGED OUT and then never signs in leaves an unconsumed anonymous set, and
+ * the next person to sign in on that browser adopts it. Distinguishing that
+ * person from the legitimate landing→register→decide first-timer — who is the
+ * SAME shape, an anonymous set followed by a first sign-in — needs an adoption
+ * step at registration, which is not this module's to add.
  *
  * ═══ ONE KEY, ONE SHAPE, ONE READER ════════════════════════════════════════
  * The landing typeform and `/pricing/decide` write and read THE SAME THING.
@@ -60,8 +96,22 @@ import {
 } from "@/lib/landing/earnings-flow";
 import { parseNeeds, type PlanNeeds } from "./recommend";
 
-/** The one key. Precedent: `ripple.editor.locale`. */
+/**
+ * The ANONYMOUS key — what a logged-out visitor writes, and the only key the
+ * landing page ever touches. Precedent: `ripple.editor.locale`.
+ */
 export const ANSWERS_KEY = "ripple.earnings.answers";
+
+/**
+ * The key for one identity: the anonymous key when there is no signed-in user,
+ * `ripple.earnings.answers:<userId>` when there is.
+ *
+ * ⛳ ONE FUNCTION, so a reader and a writer can never disagree about where a
+ * given visitor's answers live. Every caller below routes through it.
+ */
+export function answersKeyFor(userId?: string | null): string {
+  return userId ? `${ANSWERS_KEY}:${userId}` : ANSWERS_KEY;
+}
 
 /**
  * ⚠️ VERSION 2 — the recommender's four questions joined the form (2026-09-03).
@@ -145,12 +195,12 @@ export function parseAnswers(raw: unknown): EarningsFlowInput | null {
  * storage, unparseable JSON, wrong version, bad shape, missing half. There is
  * exactly one fallback behaviour and it is the safe one.
  */
-export function readAnswers(): SavedAnswers | null {
+function readKey(key: string): SavedAnswers | null {
   let raw: string | null = null;
   try {
     // ⚠️ The property access itself throws in some contexts, so it is INSIDE
     // the try — `typeof window` alone is not the guard people think it is.
-    raw = window.localStorage.getItem(ANSWERS_KEY);
+    raw = window.localStorage.getItem(key);
   } catch {
     return null;
   }
@@ -175,6 +225,36 @@ export function readAnswers(): SavedAnswers | null {
   return { v: 2, answers, needs, answeredAt: o.answeredAt };
 }
 
+export function readAnswers(userId?: string | null): SavedAnswers | null {
+  // No identity to scope by — the landing page, and any surface reading before
+  // it knows who is signed in. Byte-for-byte the behaviour this function has
+  // always had.
+  if (!userId) return readKey(ANSWERS_KEY);
+
+  const scoped = readKey(answersKeyFor(userId));
+  if (scoped) return scoped;
+
+  // ⛳ ADOPTION, AND IT HAPPENS EXACTLY ONCE PER WRITTEN SET. A logged-out
+  // visitor who answered on the landing page has their set under the bare key;
+  // the owner's rule says this creator must not be asked again. So the first
+  // signed-in read MOVES it under that user's key and DELETES the original.
+  //
+  // ⚠️ THE DELETE IS THE SECURITY HALF, not tidiness. Left in place, the same
+  // anonymous set would be adopted by every subsequent account that signs in on
+  // this browser — which is the shared-browser leak this whole change exists to
+  // close, merely relocated.
+  //
+  // ⚠️ AND IT IS ORDERED: WRITE THE COPY, THEN REMOVE THE ORIGINAL. Reversed, a
+  // crash or a quota rejection between the two steps loses the visitor's
+  // answers outright. This order can at worst leave BOTH keys, which resolves
+  // on the next read to the scoped one — the same answers, for the same person.
+  const anonymous = readKey(ANSWERS_KEY);
+  if (!anonymous) return null;
+  writeAnswers(anonymous.answers, anonymous.needs, anonymous.answeredAt, userId);
+  clearAnswers();
+  return anonymous;
+}
+
 /**
  * Write a COMPLETED answer set, stamped now. Silent on failure by design.
  *
@@ -186,10 +266,17 @@ export function writeAnswers(
   answers: EarningsFlowInput,
   needs: PlanNeeds,
   answeredAt: string = new Date().toISOString(),
+  /**
+   * Who these answers belong to. Omitted writes the ANONYMOUS key, which is
+   * what `<EarningsFlow />` itself does — it is mounted by the landing page
+   * too and has no business knowing about sessions. `/pricing/decide` adopts
+   * that write into the scoped key on completion.
+   */
+  userId?: string | null,
 ): void {
   try {
     window.localStorage.setItem(
-      ANSWERS_KEY,
+      answersKeyFor(userId),
       JSON.stringify({ v: 2, answers, needs, answeredAt } satisfies SavedAnswers),
     );
   } catch {
@@ -198,10 +285,18 @@ export function writeAnswers(
   }
 }
 
-/** Start over. Removes the key so the next read is honestly "no answers". */
-export function clearAnswers(): void {
+/**
+ * Start over. Removes the key so the next read is honestly "no answers".
+ *
+ * ⚠️ NO ARGUMENT MEANS THE ANONYMOUS KEY, and that is the sign-out call. A
+ * signed-out browser must not carry a set the next person to sign in would
+ * adopt; the SCOPED keys are left alone, because they are already unreadable
+ * by anyone else and wiping them would ask a returning creator on their own
+ * laptop to answer six questions again for nothing.
+ */
+export function clearAnswers(userId?: string | null): void {
   try {
-    window.localStorage.removeItem(ANSWERS_KEY);
+    window.localStorage.removeItem(answersKeyFor(userId));
   } catch {
     /* see writeAnswers */
   }

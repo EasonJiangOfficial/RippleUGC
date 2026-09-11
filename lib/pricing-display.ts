@@ -313,23 +313,33 @@ export function formatPrice(amount: number): string {
  */
 
 /**
- * Pricing surfaces frame subscriptions in UGC videos, not dollars: a UGC video
- * runs ~$25, so a plan's price is quoted as the number of videos it replaces
- * (owner directive 2026-07-02).
+ * ⬅️ `UGC_VIDEO_RATE` AND `vidsForPrice` ARE DELETED (2026-09-10). Owner,
+ * 2026-09-04: *"Honestly instead of framing it as charging per UGC video, just
+ * use the actual price because if they filled out the form they can see the
+ * potential earnings they have."* That ruling landed on the landing cards in
+ * c7866a6f and was never carried to `/pricing/decide` or `/pricing`, which kept
+ * printing `vidsForPrice(monthly)` at 44px as the headline. Both now print the
+ * PRICE, so the last two callers are gone and the helper with them.
  *
- * ⚠️ THE WORKED EXAMPLE IN THIS DOCBLOCK WAS STALE AND IS FIXED. It read
- * *"Max = 4 UGC videos/mo"*, which was true when MAX cost $99. MAX has cost
- * $349 since 2026-08-08, i.e. `vidsForPrice(349)` = **14**, and LITE/PRO are 2
- * and 6. Nothing computed from a stale docblock, but a comment stating a
- * three-and-a-half-times-wrong number beside the constant it explains is how
- * the next reader "corrects" the constant instead.
+ * ⛔ DO NOT REINTRODUCE THEM. Two measured reasons, either one sufficient:
+ *
+ *  1. THE HEADLINE MOVED WITH THE BILLING TOGGLE. `vidsForPrice` was fed the
+ *     INTERVAL price, so Pro read "6 UGC videos /mo" on Monthly and "5" on
+ *     Yearly — a 44px number that shrank while nothing about the plan changed,
+ *     which is exactly why it read as an allowance instead of a price.
+ *  2. THE SECONDARY LINE WAS ARITHMETICALLY FALSE IN ALL SIX CASES. "the price
+ *     of N UGC videos at $25 each" rounds, so it claimed $349 = 14 × $25 =
+ *     $350, $119 = 5 × $25 = $125, $49 = 2 × $25 = $50, and so on. Never once
+ *     the truth, and it sat under the price it was contradicting.
+ *
+ * The $25 video is NOT gone — it was never this constant's to own.
+ * `FLOW_DEFAULTS.basePayPerVideo` (lib/landing/earnings-flow.ts) is the one
+ * base-pay figure the earnings model and the typeform both read, and
+ * `UGC_VIDEO_RATE` only ever duplicated it (the old
+ * `lib/__tests__/pricing-earnings.test.ts` asserted the two were equal, which
+ * is the tell). A source-level guard walking all three pricing surfaces lives
+ * in `app/__tests__/pricing-surfaces-say-the-price.test.ts`.
  */
-export const UGC_VIDEO_RATE = 25;
-
-/** Whole-video equivalent of a monthly price ("$99 ≈ 4 UGC videos"). */
-export function vidsForPrice(monthlyPrice: number): number {
-  return Math.max(1, Math.round(monthlyPrice / UGC_VIDEO_RATE));
-}
 
 /**
  * Earning-potential estimate shown on the pricing cards + landing page.

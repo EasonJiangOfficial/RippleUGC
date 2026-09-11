@@ -15,6 +15,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   ANSWERS_KEY,
   STALE_AFTER_DAYS,
+  answersKeyFor,
   clearAnswers,
   isStale,
   parseAnswers,
@@ -77,6 +78,91 @@ describe("a round trip", () => {
     clearAnswers();
     expect(readAnswers()).toBeNull();
     expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
+  });
+});
+
+describe("⛔ CREATOR B MUST NOT SEE CREATOR A'S PROJECTION", () => {
+  /**
+   * THE BUG, MEASURED. The key was UNSCOPED — one `ripple.earnings.answers`
+   * for the whole browser. `clearAnswers()` had zero production callers and
+   * sign-out did not call it. So: creator A answers and signs out; creator B
+   * signs in, has NEVER filled the form out, and `readAnswers()` hands back
+   * A's numbers — which `/pricing/decide` then renders as B's earnings
+   * projection, under a line reading "Based on the numbers you gave us".
+   *
+   * It is a fact about a BROWSER being used as a fact about a PERSON.
+   */
+  const A = "user_aaa";
+  const B = "user_bbb";
+
+  it("scopes the key to the user, so B cannot read A's answers at all", () => {
+    writeAnswers(FLOW_DEFAULTS, NEED_DEFAULTS, "2026-08-31T00:00:00.000Z", A);
+    expect(readAnswers(A)).not.toBeNull();
+
+    // ⛳ THE ASSERTION THE OLD CODE COULD NOT PASS. B has answered nothing.
+    expect(readAnswers(B)).toBeNull();
+    // And A's set really is under A's own key, not the shared one.
+    expect(window.localStorage.getItem(answersKeyFor(A))).not.toBeNull();
+    expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
+  });
+
+  it("adopts a logged-out visitor's answers ONCE, then consumes them", () => {
+    // The owner's continuity rule: somebody who answered on the LANDING page
+    // (where there is no user id, so the write is anonymous) must not be asked
+    // again on /pricing/decide. So the first signed-in read adopts it.
+    put(V2());
+    const adopted = readAnswers(A);
+    expect(adopted?.answers).toEqual(FLOW_DEFAULTS);
+    // Moved, not copied: it is under A's key now...
+    expect(window.localStorage.getItem(answersKeyFor(A))).not.toBeNull();
+    // ...and the original is GONE. This delete is the security half — left in
+    // place, that same set would be adopted by every account that ever signs in
+    // on this browser, which is the leak merely relocated.
+    expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
+
+    // So the next person to sign in adopts nothing.
+    expect(readAnswers(B)).toBeNull();
+    // A keeps theirs across reloads.
+    expect(readAnswers(A)?.answers).toEqual(FLOW_DEFAULTS);
+  });
+
+  it("sign-out's clearAnswers() removes the anonymous set and spares the scoped ones", () => {
+    writeAnswers(FLOW_DEFAULTS, NEED_DEFAULTS, "2026-08-31T00:00:00.000Z", A);
+    put(V2());
+
+    // No argument = the anonymous key. This is what /pricing/decide's sign-out
+    // calls, and it is the production caller `clearAnswers()` never had.
+    clearAnswers();
+
+    expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
+    // ⚠️ A IS NOT PUNISHED FOR SIGNING OUT. Their scoped set is already
+    // unreadable by anyone else; wiping it would ask a returning creator on
+    // their own laptop to answer six questions again for nothing.
+    expect(readAnswers(A)).not.toBeNull();
+    // And B, signing in next on this shared browser, still has nothing.
+    expect(readAnswers(B)).toBeNull();
+  });
+
+  it("with no identity, behaves exactly as it always did", () => {
+    // The landing page, and any surface reading before it knows who is signed
+    // in. Unchanged behaviour is the point: this is not a new gate.
+    put(V2());
+    expect(readAnswers()).not.toBeNull();
+    expect(readAnswers(undefined)).not.toBeNull();
+    expect(readAnswers(null)).not.toBeNull();
+  });
+
+  it("a corrupt scoped set does not fall through to somebody else's answers", () => {
+    // ⛔ THE FAILURE THAT WOULD UNDO ALL OF THIS. If a scoped read that fails
+    // VALIDATION fell back to the anonymous key, hand-editing your own key into
+    // garbage would hand you the previous user's set.
+    window.localStorage.setItem(answersKeyFor(B), "{not json");
+    put(V2());
+    // B's own key is unreadable, so B adopts the anonymous set — legitimately,
+    // it is unclaimed — and it is consumed, so it cannot be handed out twice.
+    expect(readAnswers(B)).not.toBeNull();
+    expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
+    expect(readAnswers(A)).toBeNull();
   });
 });
 

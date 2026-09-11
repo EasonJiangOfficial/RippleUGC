@@ -119,11 +119,39 @@ export async function GET(req: NextRequest) {
       migratedFromV1At: true,
       createdAt: true,
       v2LoyaltyClaimedAt: true,
+      // ═══ THE EARNINGS TYPEFORM'S TWO FACTS ═══════════════════════════════
+      // Selected HERE, on the read `/pricing/decide` already blocks its whole
+      // render on, so the gate costs no second round trip and cannot flash the
+      // form at somebody who has already answered.
+      earningsAnsweredAt: true,
     },
   });
   const v2LoyaltyPercentOff = loyaltyUser
     ? (v2LoyaltyOffer(loyaltyUser, "monthly")?.percentOff ?? null)
     : null;
+
+  /**
+   * ═══ WHO IS ASKING, AND HAVE THEY EVER FINISHED THE TYPEFORM ════════════
+   *
+   * `userScope` is the caller's OWN id, returned to the caller's own session.
+   * `/pricing/decide` uses it to scope the answers localStorage key
+   * (`ripple.earnings.answers:<id>`), which is what stops creator B on a
+   * shared browser from being shown creator A's earnings projection.
+   *
+   * ⚠️ IT IS DELIBERATELY THE REAL USER ID AND NOT THE IMPERSONATED ONE. This
+   * line is unreachable during a "View as" — impersonation returns above, at
+   * `impersonationViewPlanStatus()` — so a leader viewing a creator gets no
+   * scope token and `readAnswers(undefined)` falls back to the anonymous key,
+   * i.e. a View-as session can neither read nor write the creator's answers.
+   *
+   * `earningsAnsweredAt` is the DURABLE fact that a person completed the form.
+   * ⛔ IT DOES NOT GRANT A SKIP — see the gate in app/pricing/decide/page.tsx.
+   * A date without the answers beside it would put GENERIC ceilings under a
+   * line reading "the numbers you gave us", which is the lie the whole feature
+   * exists to prevent.
+   */
+  const earningsAnsweredAt =
+    loyaltyUser?.earningsAnsweredAt?.toISOString() ?? null;
 
   // Drive STATUS — OPT-IN via ?drive=1. driveLinked = ANY watch folder with
   // live tokens. Impersonation views return the plain status above.
@@ -150,10 +178,76 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       ...status,
       v2LoyaltyPercentOff,
+      userScope: userId!,
+      earningsAnsweredAt,
       createdAt: me?.createdAt?.toISOString() ?? null,
       driveLinked: linkedCount > 0,
     });
   }
 
-  return NextResponse.json({ ...status, v2LoyaltyPercentOff });
+  // ⚠️ BOTH EXITS CARRY THE SAME FIELDS. `?drive=1` is the signup wizard's
+  // variant of this payload, not a different payload; a field added to one and
+  // not the other is how two callers start disagreeing about the same user.
+  return NextResponse.json({
+    ...status,
+    v2LoyaltyPercentOff,
+    userScope: userId!,
+    earningsAnsweredAt,
+  });
+}
+
+/**
+ * POST /api/user/plan — stamp `User.earningsAnsweredAt`, and nothing else.
+ *
+ * ═══ WHAT THIS IS FOR ═════════════════════════════════════════════════════
+ * "Has this creator ever filled out the earnings typeform?" used to be decided
+ * entirely by one unscoped `localStorage` key — a fact about a BROWSER. This
+ * makes it a fact about a PERSON, so it survives cleared site data and a new
+ * device, and so a browser can never assert it on somebody else's behalf.
+ *
+ * ⛔ IT CARRIES NO BODY AND ACCEPTS NO VALUE. The server stamps `now()`. There
+ * is no field a client could send to backdate the completion, and no field to
+ * stamp another user — the id comes from the session.
+ *
+ * ⛔ IT STORES NO ANSWERS. `videosPerDay`, `basePayPerVideo`, `minutesPerLeg`
+ * and `needs` stay in `localStorage` (owner ruling, 2026-09-03). Only the
+ * timestamp crosses the wire.
+ *
+ * ⛳ SET-ONCE, VIA THE WHERE CLAUSE, AND THAT IS THE CONCURRENCY ANSWER. The
+ * `earningsAnsweredAt: null` predicate makes this a compare-and-set: two tabs
+ * finishing the form at the same moment produce ONE write and one no-op
+ * (`count: 0`), not two timestamps racing to be last. It also means a re-run of
+ * the form — the 90-day re-consent — never moves the original date, which is
+ * the fact being recorded: when they FIRST finished it.
+ *
+ * ⛳ NEVER ON SKIP. The X on the flow is an exit, and a creator who exited has
+ * answered nothing. `/pricing/decide` calls this from `onComplete` only.
+ *
+ * Idempotent, so the client fires it and forgets it: a failed stamp costs one
+ * re-ask later, never a wrong screen now.
+ */
+export async function POST() {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  // Belt as well as braces. `middleware.ts` already rejects every non-GET
+  // /api/ request while an `rc_impersonate` cookie is live, but a WRITE route
+  // must not be the one that finds out middleware changed: a leader "viewing
+  // as" a creator may not stamp that creator's record.
+  const acting = await resolveActingUserId(userId!);
+  if (acting.error) return acting.error;
+  if (acting.impersonating) {
+    return NextResponse.json(
+      { error: "Read-only while viewing as another account" },
+      { status: 403 },
+    );
+  }
+
+  const { count } = await prisma.user.updateMany({
+    where: { id: userId!, earningsAnsweredAt: null },
+    data: { earningsAnsweredAt: new Date() },
+  });
+  // `stamped: false` means "already had one", which is a success, not a
+  // conflict — the caller only ever needs to know the fact is now recorded.
+  return NextResponse.json({ ok: true, stamped: count > 0 });
 }
