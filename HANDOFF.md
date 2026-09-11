@@ -1,11 +1,14 @@
-# Current handoff — Swello correctness, V2 admin, and the product backlog
+# Current handoff — PAUSED 2026-09-11, for local Claude
 
-Read [the current dated snapshot](handoffs/2026-09-10-swello-and-v2-admin/HANDOFF.md) first.
+Read [handoffs/2026-09-11-paused/HANDOFF.md](handoffs/2026-09-11-paused/HANDOFF.md) first,
+then [the 2026-09-10 session](handoffs/2026-09-10-swello-and-v2-admin/HANDOFF.md) for full history.
 
-**Swello is NOT on production.** Only PR #1660 (the VA heartbeat retirement) merged
-today. 23 commits sit unmerged on `claude/charming-bardeen-k6bcei` with eight open
-HIGH findings, and the integration suites have never run against any of it.
+Two things to know before touching anything:
 
-The previous snapshot (`handoffs/2026-09-06-resumed/`) describes V2 as "not
-production yet". That is STALE — the owner confirmed on 2026-09-10 that V2 is live,
-which is why the admin panel's pre-V2 tier surfaces became the urgent work.
+1. **The branch typecheck is RED** (6 errors, all in test files, diagnosed in §0
+   of the paused handoff). Run `npx prisma generate` after pulling.
+2. **The Swello partner answered**, and six of their answers contradict what the
+   code currently assumes — including a per-submission lookup endpoint we did not
+   know existed, and a lock window of 2 hours rather than 3.
+
+**Swello is NOT on production.** Only PR #1660 merged. Nothing else is live.
