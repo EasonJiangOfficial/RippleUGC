@@ -13,10 +13,17 @@ function fixture() {
   return { io, calls };
 }
 describe("Ripple guarded pre-push", () => {
-  it("uses the executable QA entry in both contract commands", () => {
+  it("uses the production vitest contract, not the sealed QA runner", () => {
     const contract = JSON.parse(fs.readFileSync(".claude/test-gate.json", "utf8"));
-    expect(contract.argv).toEqual(["scripts/qa/infra/qa.sh", "vitest"]);
-    expect(contract.parallelArgv[0]).toBe("scripts/qa/infra/qa.sh");
+    expect(contract.argv).toEqual([
+      "env",
+      "NODE_OPTIONS=--no-experimental-webstorage",
+      "npx",
+      "vitest",
+      "run",
+    ]);
+    expect(contract.parallelArgv[0]).toBe("env");
+    expect(contract.parallelArgv).toContain("vitest");
   });
   it("refuses next-env edits made while waiting for the lock", async () => {
     const { io } = fixture(); let locked = false;
