@@ -90,6 +90,23 @@ type BoostedCampaignRollup =
 async function fetchStripeStats(): Promise<{
   activeSubs: number;
   mrr: number;
+  /**
+   * ⚠️ STRIPE HAD MORE PAGES THAN THIS ONE READ.
+   *
+   * `limit: 100` is Stripe's per-page maximum, and this call has never paged.
+   * At 101 active subscriptions the card silently reported the first 100 —
+   * "100 subscribers, $X/mo" is indistinguishable from the truth at exactly
+   * the moment it stops being the truth, and it UNDER-reports, so nothing
+   * looks alarming. Production's plan distribution when this was written was
+   * 179 non-FREE rows, i.e. the cap is not hypothetical.
+   *
+   * Paging is a bigger change to a route that already has a Stripe budget, so
+   * what lands here is the HONESTY: `has_more` is Stripe's own answer to "was
+   * that everything", and the card renders "100+" and a caveat instead of a
+   * confident wrong number. Paging can follow; a number that lies cannot wait
+   * for it.
+   */
+  truncated: boolean;
   error?: string;
 }> {
   try {
@@ -103,11 +120,16 @@ async function fetchStripeStats(): Promise<{
       if (item.price.recurring?.interval === "year") return sum + amount / 12;
       return sum + amount;
     }, 0);
-    return { activeSubs: subs.data.length, mrr };
+    return {
+      activeSubs: subs.data.length,
+      mrr,
+      truncated: subs.has_more === true,
+    };
   } catch (err) {
     return {
       activeSubs: 0,
       mrr: 0,
+      truncated: false,
       error: err instanceof Error ? err.message : "Stripe fetch failed",
     };
   }
@@ -416,9 +438,22 @@ export async function GET(req: NextRequest) {
         estimatedCost: s3Cost,
       },
       stripe: {
-        // Active paying subscribers (NOT plan-tier count — that includes trials).
+        /**
+         * EVERY active subscription on the account (NOT a plan-tier count —
+         * that includes trials).
+         *
+         * ⚠️ THE KEY IS `proUsers` AND THAT NAME IS A LIE THE UI USED TO
+         * REPEAT. `subscriptions.list({status:"active"})` does not filter by
+         * tier, so this counts LITE, PRO, MAX, boosted-campaign subscriptions
+         * and anything else billed on the account — yet AdminStatsTab printed
+         * it as "N active PRO subscriber(s)". The key is kept (renaming it is
+         * a shape change for a card that already reads it) and the CAPTION is
+         * corrected at the render site.
+         */
         proUsers: stripeStats.activeSubs,
         estimatedRevenue: stripeRevenue,
+        /** True when Stripe said `has_more` — the two figures above are a floor. */
+        truncated: stripeStats.truncated,
         ...(stripeStats.error ? { error: stripeStats.error } : {}),
       },
       database: {

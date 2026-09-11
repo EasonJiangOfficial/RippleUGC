@@ -366,24 +366,72 @@ export default function AdminPage() {
 
   // ─── Toggle plan ──────────────────────────────────────────────────────────
 
-  const handleTogglePlan = async (userId: string, currentPlan: string) => {
-    // FREE → PRO → MAX → ADMIN → FREE. MAX was previously skipped, so admins
-    // could never set a user to MAX (the API already accepts it).
-    // Unknown plans ABORT instead of the
-    // old destructive ?? "FREE" fallback — one stray click on a paid tier
-    // must never silently downgrade (and cancel a real Stripe sub).
-    const planCycle: Record<string, string> = { FREE: "PRO", PRO: "MAX", MAX: "ADMIN", ADMIN: "FREE" };
-    const newPlan = planCycle[currentPlan];
-    if (!newPlan) {
-      alert(`Unknown plan "${currentPlan}" — not cycling.`);
+  /**
+   * ═══ SET A PLAN — EXPLICITLY, AND WITH A CONFIRMATION ══════════════════
+   *
+   * This was `handleTogglePlan`, and it CYCLED: one click advanced the badge
+   * through a hard-coded `{FREE:"PRO",PRO:"MAX",MAX:"ADMIN",ADMIN:"FREE"}`.
+   * Three things were wrong with that and all three are gone:
+   *
+   *  · LITE was not in the map, so no control in the entire panel could put a
+   *    user on Ripple V2's entry paid tier — the API has accepted it the whole
+   *    time (the PATCH zod enum lists it).
+   *  · Reaching a tier meant transiting the ones before it. MAX → LITE was
+   *    four clicks, and each click is a live billing write that stamps the
+   *    `admin-override` sentinel over `stripeSubscriptionId`.
+   *  · There was NO confirm() on any of it, while every sibling handler in
+   *    this same file confirms: self-demote, delete brand, restore trial,
+   *    verify email. The one control that moves money was the one that asked
+   *    nothing.
+   *
+   * The badge is a selector now (`AdminPlanControl`), so the caller states the
+   * DESTINATION and there is no cycle order left to keep in sync.
+   */
+  const handleSetPlan = async (
+    userId: string,
+    currentPlan: string,
+    newPlan: string,
+    userLabel: string,
+  ) => {
+    if (newPlan === currentPlan) return;
+
+    /**
+     * ⛔ → FREE IS THE ONE THAT SPENDS MONEY, SO IT IS TYPED, NOT CLICKED.
+     * It cancels the Stripe subscription IMMEDIATELY and `prorate: false`
+     * (lib/plan.ts), and it is irreversible from this panel. A confirm() is
+     * one keystroke away from a mis-click on a list of 500 rows; typing the
+     * word is not. The server independently requires `confirmCancellation`
+     * (app/api/admin/route.ts), so this prompt is the operator's warning, not
+     * the security boundary.
+     */
+    if (newPlan === "FREE") {
+      const typed = prompt(
+        `Set ${userLabel} to FREE?\n\n` +
+          `This CANCELS their Stripe subscription IMMEDIATELY and WITHOUT ` +
+          `PRORATION (they are not refunded for the rest of the period), and ` +
+          `clears their billing record and their trial.\n\n` +
+          `Type CANCEL to confirm:`,
+      );
+      if (typed?.trim() !== "CANCEL") return;
+    } else if (
+      !confirm(
+        `Move ${userLabel} from ${currentPlan} to ${newPlan}?\n\n` +
+          `This is a billing tier change and takes effect immediately.`,
+      )
+    ) {
       return;
     }
+
     setTogglingPlanId(userId);
     try {
       const res = await fetch("/api/admin", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, plan: newPlan }),
+        body: JSON.stringify({
+          userId,
+          plan: newPlan,
+          ...(newPlan === "FREE" ? { confirmCancellation: true } : {}),
+        }),
       });
       if (!res.ok) {
         const data = await res.json();
@@ -820,7 +868,7 @@ export default function AdminPage() {
               onDeleteBrand={handleDeleteBrand}
               onDeleteUser={handleDeleteUser}
               onRestoreTrial={handleRestoreTrial}
-              onTogglePlan={handleTogglePlan}
+              onSetPlan={handleSetPlan}
               onToggleAdminRole={handleToggleAdminRole}
               onToggleOpsAlerts={handleToggleOpsAlerts}
               onToggleOnboarding={handleToggleOnboarding}
@@ -843,7 +891,7 @@ export default function AdminPage() {
               currentUserId={currentUserId}
               onSetUsageRange={setUsageRange}
               onDeleteBrand={handleDeleteBrand}
-              onTogglePlan={handleTogglePlan}
+              onSetPlan={handleSetPlan}
               onToggleAdminRole={handleToggleAdminRole}
               onToggleOnboarding={handleToggleOnboarding}
             />

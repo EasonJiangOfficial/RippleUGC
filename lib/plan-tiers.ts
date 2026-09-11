@@ -172,3 +172,66 @@ export const PLAN_TIER_LABELS: Readonly<Record<PlanTier, string>> =
     MAX: "Ripple Max",
     ADMIN: "Admin",
   });
+
+/**
+ * ⛳ THE TIERS RIPPLE ACTUALLY SELLS — THE ONE RUNTIME LIST.
+ *
+ * ═══ WHY THIS EXISTS ══════════════════════════════════════════════════════
+ * Until 2026-09-10 there was NO runtime list of sold tiers anywhere. The idea
+ * was spelled out four separate times, as four hand-written literals, and every
+ * one of them had been written before LITE was a product:
+ *
+ *   app/api/admin/route.ts   `plan: { in: ["PRO", "MAX"] }`   (paying count)
+ *   app/api/admin/route.ts   `plan: { in: ["PRO", "MAX"] }`   (the MRR query)
+ *   lib/admin/costs-per-user.ts `["PRO", "MAX", "ADMIN"]`     (candidate scope)
+ *   lib/admin/costs-per-user.ts `tier === "PRO" || tier === "MAX" || …`
+ *
+ * The consequence was not cosmetic: a paying LITE subscriber was excluded from
+ * the MRR query, so they were worth $0 on the revenue card, and
+ * `costs-per-user` booked them at $0 revenue with basis `"none"` — the basis
+ * reserved for FREE users — which prints a paying customer as a fake NEGATIVE
+ * margin. `lib/stripe.ts` has a `SellablePlan`, but it is a TYPE: it erases,
+ * so no query could ever be driven from it.
+ *
+ * ═══ WHY IT IS NOT `PLAN_TIERS` MINUS TWO ═════════════════════════════════
+ * FREE and ADMIN are excluded for DIFFERENT reasons and neither is "cheaper":
+ *   · FREE  — not a tier at all under spec Q17. It is the COMPUTED terminal
+ *             state of a lapsed trial (`effectivePlan` → "FREE"). Nobody is
+ *             ever sold it, so it can never carry revenue.
+ *   · ADMIN — Ripple's own staff tier, operator-granted, never billed.
+ * Writing it as a subtraction would invite "…and LITE, which is cheap" to be
+ * subtracted next. It is an explicit list of what a customer can BUY.
+ *
+ * ⚠️ SOLD IS NOT THE SAME QUESTION AS CREDIT-METERED. LITE is PAID but is NOT
+ * credit-metered (owner spec Q8) — `CREDIT_METERED_PLANS` (lib/credits/plans.ts)
+ * answers that one and is deliberately a different set. Do not merge them; see
+ * this file's "WHAT THIS FILE DELIBERATELY DOES NOT DO" note above.
+ *
+ * ⚠️ NOT A SIXTH TIER LIST. `lib/admin/costs-per-user-sort.ts`'s `PLAN_RANK`
+ * already enumerates all five tiers correctly for ORDERING; this answers a
+ * different question ("is money expected from this tier?") and must not be
+ * merged with it either.
+ *
+ * Ascending by price, so `SELLABLE_PLANS[0]` is the entry tier.
+ */
+export const SELLABLE_PLANS = [
+  "LITE",
+  "PRO",
+  "MAX",
+] as const satisfies readonly PlanTier[];
+
+/** A tier a customer can actually buy. Excludes FREE (computed) and ADMIN (staff). */
+export type SellablePlan = (typeof SELLABLE_PLANS)[number];
+
+/**
+ * Is money expected from this tier?
+ *
+ * Takes `string` rather than `PlanTier` on purpose: the callers are database
+ * reads and admin payloads, and narrowing at the guard is the point.
+ */
+export function isSellablePlan(value: unknown): value is SellablePlan {
+  return (
+    typeof value === "string" &&
+    (SELLABLE_PLANS as readonly string[]).includes(value)
+  );
+}

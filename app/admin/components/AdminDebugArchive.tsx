@@ -19,6 +19,7 @@ import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { StatCard } from "@/components/ui/StatCard";
 import { DebugContextPill, type DebugRequestsData } from "./AdminUI";
+import { AdminPlanBadge } from "./AdminPlanControl";
 
 export default function AdminDebugArchive() {
   const [debugData, setDebugData] = useState<DebugRequestsData | null>(null);
@@ -136,7 +137,14 @@ export default function AdminDebugArchive() {
                   <div className="border-t border-themed px-4 py-4 space-y-3">
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <DebugContextPill label="User" value={dr.userName ?? dr.userEmail} />
-                      <DebugContextPill label="Plan" value={dr.userPlan} />
+                      {/* A FOURTH plan pill lived here, rendered through the
+                          neutral DebugContextPill — so every tier looked
+                          identical. It routes through the one shared badge now,
+                          like the other three. */}
+                      <DebugContextPill
+                        label="Plan"
+                        value={<AdminPlanBadge plan={dr.userPlan} />}
+                      />
                       <DebugContextPill label="Occurred" value={new Date(dr.occurredAt).toLocaleString()} />
                     </div>
                     {dr.adminNote && (
