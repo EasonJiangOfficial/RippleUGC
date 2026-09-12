@@ -269,6 +269,8 @@ export function AskPanel({
    * a help answer.
    */
   const submittingRef = useRef(false);
+  /** Last engine that actually answered. Follow-ups inherit it. */
+  const lastRouteRef = useRef<RippleAgentRoute | null>(null);
 
   const cancelActivePoll = useCallback(() => {
     if (pollTokenRef.current) pollTokenRef.current.cancelled = true;
@@ -787,7 +789,9 @@ export function AskPanel({
       await submitHelp(trimmed);
       return;
     }
-    if ((await resolveRoute(trimmed)) === "help") {
+    const route = await resolveRoute(trimmed);
+    lastRouteRef.current = route;
+    if (route === "help") {
       await submitHelp(trimmed);
       return;
     }
@@ -816,7 +820,10 @@ export function AskPanel({
       const res = await fetch("/api/agent/route-intent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: trimmed }),
+        body: JSON.stringify({
+          message: trimmed,
+          priorRoute: lastRouteRef.current,
+        }),
       });
       if (res.ok) {
         const body = (await res.json()) as {
@@ -828,7 +835,7 @@ export function AskPanel({
     } catch {
       // Deliberately silent — see the docblock.
     }
-    return classifyRippleAgentRoute(trimmed);
+    return classifyRippleAgentRoute(trimmed, lastRouteRef.current);
   }
 
   /**
