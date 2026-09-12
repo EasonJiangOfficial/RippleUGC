@@ -163,12 +163,20 @@ const RESEARCH_VOCAB_PATTERNS: readonly RegExp[] = [
  *  5. Anything left over is help. This is the ambiguous case, and preferring
  *     the fast path here is the documented choice.
  */
-export function classifyRippleAgentRoute(question: string): RippleAgentRoute {
+export function classifyRippleAgentRoute(
+  question: string,
+  priorRoute?: RippleAgentRoute | null,
+): RippleAgentRoute {
   if (PASTED_VIDEO_LINK.test(question)) return "research";
   if (HELP_FRAME_PATTERNS.some((re) => re.test(question))) return "help";
   if (RESEARCH_VOCAB_PATTERNS.some((re) => re.test(question)))
     return "research";
   if (!classifyAskEntityIntent(question).ambiguous) return "research";
+  // A follow-up in a research thread is still research. "similar start, not
+  // the exact words" names no corpus noun, so without this it fell through
+  // to the help bot, which cannot look at videos and answers with the
+  // Feedback-tab dead end. A how-to frame above still steals it back.
+  if (priorRoute === "research") return "research";
   return "help";
 }
 

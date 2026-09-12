@@ -96,6 +96,29 @@ describe("classifyRippleAgentRoute", () => {
     }
   });
 
+  it("a research follow-up that names no corpus noun stays on research", () => {
+    // Screenshot 2026-09-11: after a five-video research answer, "they dont
+    // have to be the same exact words but similar start" hit the help bot
+    // because the sentence is classified alone and names nothing.
+    expect(
+      classifyRippleAgentRoute(
+        "they dont have to be the same exact words but similar start",
+        "research",
+      ),
+    ).toBe("research");
+    expect(
+      classifyRippleAgentRoute(
+        "they dont have to be the same exact words but similar start",
+      ),
+    ).toBe("help");
+  });
+
+  it("a how-to after research still goes to help", () => {
+    expect(
+      classifyRippleAgentRoute("How do I connect TikTok?", "research"),
+    ).toBe("help");
+  });
+
   it("does not read a bare superlative as a corpus signal", () => {
     expect(
       classifyRippleAgentRoute("what is the best way to connect my account"),

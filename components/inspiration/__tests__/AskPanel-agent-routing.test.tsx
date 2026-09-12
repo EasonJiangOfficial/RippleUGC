@@ -142,6 +142,22 @@ describe("the Ripple agent routes one composer to two engines", () => {
     expect(posts).toHaveLength(0);
   });
 
+  it("a research follow-up that names no corpus noun still hits the research queue", async () => {
+    render(<AskPanel />);
+    await ask("What are the trending hooks right now?");
+    await waitFor(() =>
+      expect(screen.getByText("Researched answer.")).toBeInTheDocument(),
+    );
+    await ask("they dont have to be the same exact words but similar start");
+    await waitFor(() => {
+      const posts = callsTo("/api/inspiration/ask").filter(
+        (c) => (c[1] as RequestInit | undefined)?.method === "POST",
+      );
+      expect(posts).toHaveLength(2);
+    });
+    expect(callsTo("/api/help/chat")).toHaveLength(0);
+  });
+
   it("a research question still POSTs the same body and polls the same row", async () => {
     render(<AskPanel />);
     await ask("What are the trending hooks right now?");
