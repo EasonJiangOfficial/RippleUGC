@@ -26,8 +26,8 @@ async function fixture() {
   const id = `${prefix}-${++counter}`; users.push(id);
   await db.user.create({ data: { id, email: `${id}@ripple.test`, role: "CREATOR" } });
   const campaign = await db.campaign.create({ data: { userId: id, name: "Facebook test deal", fulfilment: "BOOSTED", paymentPerVideo: 3 } });
-  const account = await db.connectedAccount.create({ data: { userId: id, campaignId: campaign.id, platform: "FACEBOOK", provider: "PARTNER", username: "sample", platformUserId: "partner:sample", accessToken: "" }, include: { campaign: { select: { viewFreezeDays: true } } } });
-  const state: FacebookSyncState = { v: 1, campaignId: campaign.id, handle: "sample", pageId: "123", phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: NOW.toISOString(), revision: 0 };
+  const account = await db.connectedAccount.create({ data: { userId: id, campaignId: campaign.id, platform: "INSTAGRAM", provider: "PARTNER", username: "sample", platformUserId: "partner:sample", accessToken: "", boostedFacebookScrapeUrl: "https://www.facebook.com/sample" }, include: { campaign: { select: { viewFreezeDays: true } } } });
+  const state: FacebookSyncState = { v: 1, campaignId: campaign.id, handle: "https://www.facebook.com/sample", pageId: "123", phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: NOW.toISOString(), revision: 0 };
   return { account, state };
 }
 function page(id = "100", cursor: string | null = null): FacebookPostPage {
@@ -46,6 +46,7 @@ describe("Facebook page transaction against disposable Postgres", () => {
     const result = await Promise.all(Array.from({ length: 8 }, () => persistFacebookPage(args)));
     expect(result.filter(r => r.saved)).toHaveLength(1);
     expect(await db.platformPost.count({ where: { connectedAccountId: f.account.id } })).toBe(1);
+    expect(await db.connectedAccount.count({ where: { userId: f.account.userId, platform: "FACEBOOK" } })).toBe(0);
     expect(await db.postViewSnapshot.count({ where: { platformPost: { connectedAccountId: f.account.id } } })).toBe(1);
     const row = await db.platformPost.findFirstOrThrow({ where: { connectedAccountId: f.account.id } });
     expect(Number(row.paymentPerVideoSnapshot)).toBe(3);

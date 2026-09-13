@@ -130,6 +130,10 @@ export async function persistFacebookPage(args: {
     });
     let discovered = 0, updated = 0;
     for (const [index, post] of page.posts.entries()) {
+      const bridgePost = post as typeof post & { metricsObservedAt?: unknown; metricsFinal?: unknown };
+      const finalizedBridgeMetrics = args.trustedSource && bridgePost.metricsFinal === true
+        ? bridgePost.metricsObservedAt
+        : null;
       const matches = await tx.platformPost.findMany({
         where: { connectedAccountId: account.id, platform: "FACEBOOK", OR: [{ platformPostId: { in: [post.id, post.sourceId] } }, { permalinkUrl: post.url }] },
         select: { id: true },
@@ -137,6 +141,7 @@ export async function persistFacebookPage(args: {
       if (matches.length > 1) throw new FacebookScraperError("payload");
       let rowId = matches[0]?.id;
       const outsideWindow = differenceInDays(now, post.postedAt) > freezeDays;
+      if (finalizedBridgeMetrics !== null && (!(finalizedBridgeMetrics instanceof Date) || !Number.isFinite(finalizedBridgeMetrics.getTime()) || finalizedBridgeMetrics > now || !outsideWindow)) throw new FacebookScraperError("payload");
       if (!rowId) {
         const created = await tx.platformPost.createMany({ skipDuplicates: true, data: [{
           connectedAccountId: account.id, platform: "FACEBOOK", platformPostId: post.id,
@@ -144,7 +149,7 @@ export async function persistFacebookPage(args: {
           ...platformPostThumbnailFields(thumbnails[index]),
           postedAt: post.postedAt, viewCount: post.views ?? 0, likeCount: post.likes ?? 0,
           commentCount: post.comments ?? 0, shareCount: post.shares ?? 0,
-          viewsFrozen: outsideWindow, viewsSyncedAt: post.views === null ? null : now,
+          viewsFrozen: outsideWindow, viewsSyncedAt: post.views === null ? null : finalizedBridgeMetrics ?? now,
           milestoneEmailedViews: highestTierReached(post.views ?? 0), ...pay,
         }] });
         const found = await tx.platformPost.findMany({ where: { connectedAccountId: account.id, platform: "FACEBOOK", platformPostId: post.id }, select: { id: true } });
@@ -152,7 +157,7 @@ export async function persistFacebookPage(args: {
         rowId = found[0].id;
         if (created.count === 1) {
           discovered++;
-          if (post.views !== null) await appendViewSnapshot(rowId, { views: post.views, likes: post.likes, comments: post.comments }, tx);
+          if (post.views !== null && finalizedBridgeMetrics === null) await appendViewSnapshot(rowId, { views: post.views, likes: post.likes, comments: post.comments }, tx);
           continue;
         }
       }
@@ -165,6 +170,9 @@ export async function persistFacebookPage(args: {
         scheduledPostTarget: { select: { scheduledPost: { select: { premiumRail: true, publishHandoff: true } } } },
       } });
       if (!row || row.viewsFrozen || row.excludeFromEarnings || row.markedIrrelevantAt) continue;
+      // Discovery-only metrics from a mature source must never overwrite an
+      // active target row that happens to share the same native post id.
+      if (finalizedBridgeMetrics !== null) continue;
       const origin = row.scheduledPostTarget?.scheduledPost;
       if (origin && (!origin.premiumRail || origin.publishHandoff == null)) continue;
       if (differenceInDays(now, row.postedAt) > freezeDays) {
@@ -210,7 +218,9 @@ export async function runBoostedFacebookRefresh(options: {
     const accounts = await prisma.connectedAccount.findMany({
       where: { ...(options.accountScope ? { id: options.accountScope.accountId, userId: options.accountScope.userId } : {}), platform: "INSTAGRAM", provider: "PARTNER", boostedFacebookScrapeUrl: { not: null }, disconnectedAt: null, campaign: { is: { fulfilment: "BOOSTED", archivedAt: null } } },
       select: { id: true, userId: true, username: true, campaignId: true, boostedFacebookScrapeUrl: true, boostedFacebookSyncState: true, campaign: { select: { viewFreezeDays: true } } },
-      orderBy: { id: "asc" }, take: 100,
+      // Failed PFM sources get a checkpoint write. Oldest-updated-first moves
+      // those rows behind untouched siblings on the next bounded cron pass.
+      orderBy: [{ updatedAt: "asc" }, { id: "asc" }], take: 100,
       ...(afterAccountId ? { cursor: { id: afterAccountId }, skip: 1 } : {}),
     });
     for (const account of accounts) {
@@ -256,7 +266,11 @@ export async function runBoostedFacebookRefresh(options: {
           if (providerResult.errors === 0 && providerResult.feedCoverage) {
             let bridgePage;
             try {
-              bridgePage = await buildCompletePfmBoostedPage({ ...account, platform: "INSTAGRAM" }, counterpart, providerResult.feedCoverage, "FACEBOOK");
+              bridgePage = await buildCompletePfmBoostedPage(
+                { ...account, platform: "INSTAGRAM" }, counterpart,
+                providerResult.feedCoverage, "FACEBOOK",
+                { targetFreezeDays: resolveViewFreezeDays(account.campaign?.viewFreezeDays ?? null, siteFreezeDays) },
+              );
             } catch {
               result.errors++;
               await deferPfmSourceRetry(account, expected, state, now());

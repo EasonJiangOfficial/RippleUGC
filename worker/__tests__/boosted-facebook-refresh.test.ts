@@ -70,6 +70,7 @@ describe("durable Facebook pagination", () => {
     expect(await runBoostedFacebookRefresh({ scraper, now: () => NOW, maxPages: 1 })).toMatchObject({ pages: 1, discovered: 1, errors: 0 });
     expect(mocks.counterpart).toHaveBeenCalledWith(expect.objectContaining({ id: "account", userId: "owner", platform: "INSTAGRAM" }), "123", "FACEBOOK");
     expect(mocks.providerSync).toHaveBeenCalledWith(pfm, expect.objectContaining({ syncs: expect.any(Map) }), 14);
+    expect(mocks.bridgePage).toHaveBeenCalledWith(expect.objectContaining({ id: "account" }), pfm, expect.anything(), "FACEBOOK", { targetFreezeDays: 14 });
     expect(scraper.posts).not.toHaveBeenCalled();
     expect(scraper.resolvePage).toHaveBeenCalledTimes(1);
     expect(mocks.tx.connectedAccount.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "pfm-fb", userId: "owner", platform: "FACEBOOK", platformUserId: "123" }) }));
@@ -111,6 +112,19 @@ describe("durable Facebook pagination", () => {
     expect(mocks.providerSync).not.toHaveBeenCalled();
     expect(scraper.posts).not.toHaveBeenCalled();
     expect(mocks.tx.connectedAccount.update).toHaveBeenCalledTimes(30);
+    expect(mocks.findAccounts).toHaveBeenCalledWith(expect.objectContaining({ orderBy: [{ updatedAt: "asc" }, { id: "asc" }] }));
+  });
+
+  it("rotates checkpointed PFM failures behind untouched accounts on the next pass", async () => {
+    const first = Array.from({ length: 100 }, (_, i) => ({ ...account(), id: `first-${i}`, boostedFacebookSyncState: { ...state(), pageId: `native-first-${i}` } }));
+    const later = Array.from({ length: 30 }, (_, i) => ({ ...account(), id: `later-${i}`, boostedFacebookSyncState: { ...state(), pageId: `native-later-${i}` } }));
+    mocks.findAccounts.mockResolvedValueOnce(first).mockResolvedValueOnce(later);
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFacebookSyncState: state() });
+    mocks.counterpart.mockRejectedValue(new Error("source unavailable"));
+    await runBoostedFacebookRefresh({ scraper: { resolvePage: vi.fn(), posts: vi.fn() }, now: () => NOW });
+    await runBoostedFacebookRefresh({ scraper: { resolvePage: vi.fn(), posts: vi.fn() }, now: () => new Date(NOW.getTime() + 61_000) });
+    expect(mocks.counterpart).toHaveBeenCalledTimes(60);
+    expect(mocks.counterpart.mock.calls.slice(30).map(call => call[0].id)).toEqual(later.map(row => row.id));
   });
 
   it("does not mark history complete at a per-pass page budget", async () => {
@@ -192,6 +206,23 @@ describe("page write invariants", () => {
     const incoming = page(); incoming.posts[0].views = null;
     await persist({ page: incoming });
     expect(mocks.tx.platformPost.createMany.mock.calls[0][0].data[0]).toMatchObject({ viewsSyncedAt: null });
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+  });
+  it("persists trusted finalized discovery with its source watermark and no fresh snapshot", async () => {
+    const finalized = page();
+    finalized.posts = [{ ...finalized.posts[0], postedAt: new Date("2026-07-01T08:00:00Z"), metricsObservedAt: new Date("2026-07-15T08:00:00Z"), metricsFinal: true } as typeof finalized.posts[number]];
+    await persist({ page: finalized, trustedSource: { id: "pfm", userId: "owner", platformUserId: "123", providerAccountId: "pfm-123" } });
+    expect(mocks.tx.platformPost.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ viewsFrozen: true, viewsSyncedAt: new Date("2026-07-15T08:00:00Z") })] }));
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+  });
+
+  it("does not copy finalized source counts into an existing active target row", async () => {
+    const finalized = page();
+    finalized.posts = [{ ...finalized.posts[0], postedAt: new Date("2026-07-01T08:00:00Z"), metricsObservedAt: new Date("2026-07-15T08:00:00Z"), metricsFinal: true } as typeof finalized.posts[number]];
+    mocks.tx.platformPost.findMany.mockResolvedValueOnce([{ id: "stored" }]);
+    mocks.tx.platformPost.findUnique.mockResolvedValueOnce(stored({ postedAt: new Date("2026-09-01T08:00:00Z") }));
+    await persist({ page: finalized, trustedSource: { id: "pfm", userId: "owner", platformUserId: "123", providerAccountId: "pfm-123" } });
+    expect(mocks.tx.platformPost.update).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: "stored" } }));
     expect(mocks.snapshot).not.toHaveBeenCalled();
   });
 });
