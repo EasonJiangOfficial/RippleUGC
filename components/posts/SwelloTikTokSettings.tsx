@@ -24,19 +24,19 @@ export function SwelloTikTokSettings({ accountId, username, checked, onChange, d
     <section className="rounded-xl border border-themed p-4 space-y-3" data-account-id={accountId} aria-labelledby={`${id}-account`}>
       <div>
         <p id={`${id}-account`} className="text-sm font-medium text-themed break-words">{formatHandle(username)}</p>
-        <p className="text-xs text-themed-muted">TikTok · Swello</p>
+        <p className="text-xs text-themed-muted">TikTok · Boosted posting</p>
       </div>
       <div className="flex items-start gap-3">
         <Checkbox id={id} checked={checked} disabled={disabled} onCheckedChange={value => onChange(value === true)} aria-describedby={`${id}-description`} className="mt-0.5" />
         <div className="min-w-0 space-y-1">
           <label htmlFor={id} className="block text-sm font-medium text-themed cursor-pointer">Use this account’s posting defaults</label>
-          <p id={`${id}-description`} className="text-xs leading-relaxed text-themed-muted">Posts are public. Swello uses the account’s comment, duet and stitch settings.</p>
+          <p id={`${id}-description`} className="text-xs leading-relaxed text-themed-muted">Posts are public and use this account’s comment, duet and stitch settings.</p>
         </div>
       </div>
       {onSoundUrlChange && <div className="space-y-1">
         <label htmlFor={`${id}-sound`} className="block text-sm font-medium text-themed">TikTok music link (optional)</label>
         <Input id={`${id}-sound`} value={soundUrl} onChange={event => onSoundUrlChange(event.target.value)} disabled={disabled || !checked} maxLength={2048} aria-invalid={invalidSound} aria-describedby={`${id}-sound-help${invalidSound ? ` ${id}-sound-error` : ""}`} />
-        <p id={`${id}-sound-help`} className="text-xs leading-relaxed text-themed-muted">Swello uses this sound where its device can apply it, starting at 0:00. Sound application isn’t guaranteed.</p>
+        <p id={`${id}-sound-help`} className="text-xs leading-relaxed text-themed-muted">Boosted posting uses this sound where available, starting at 0:00. Sound application isn’t guaranteed.</p>
         {invalidSound && <p id={`${id}-sound-error`} role="alert" className="text-xs text-[var(--color-danger)]">Use a canonical HTTPS TikTok music link, or leave this empty.</p>}
       </div>}
     </section>

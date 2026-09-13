@@ -58,7 +58,7 @@ describe("Swello publication email", () => {
     expect(html).toContain("2026-11-01 08:30:00 UTC");
     expect(html).toContain("Pending");
     expect(html).toContain("Failed");
-    expect(html).toContain("Facebook crosspost requested; publication unconfirmed");
+    expect(html).toContain("Facebook: Scheduled via Instagram. Publication is tracked separately.");
     expect(html).not.toContain("Facebook is live");
     expect(html).toContain("&lt;creator&gt;");
   });

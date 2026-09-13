@@ -56,7 +56,8 @@ const EMPTY_SETTINGS: BatchPostSettings = {
 export function seedBatchPostSettings(rail: PostRail, accounts: ReadonlyArray<BatchSettingsAccount>): BatchPostSettings {
   const selected = accounts.filter(account => accountMatchesRail(account, rail));
   return { ...EMPTY_SETTINGS, rail, selectedAccountIds: selected.map(account => account.id),
-    facebookByAccount: Object.fromEntries(selected.filter(account => account.platform === "INSTAGRAM").map(account => [account.id, account.boostedFacebookCrosspost ?? null])),
+    facebookByAccount: Object.fromEntries(selected.filter(account => account.platform === "INSTAGRAM").map(account => [account.id, rail === "BOOSTED" && account.swelloInstagramAvailable === true ? account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true : account.boostedFacebookCrosspost ?? null])),
+    swelloDefaultsByAccount: Object.fromEntries(selected.filter(account => rail === "BOOSTED" && ((account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable) || (account.platform === "YOUTUBE" && account.swelloYouTubeDefaultsAvailable))).map(account => [account.id, true])),
   };
 }
 

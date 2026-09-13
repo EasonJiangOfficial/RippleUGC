@@ -3737,7 +3737,6 @@ function Row({
           }
         }}
       >
-        {providerTimes.length > 0 && <span className="text-micro text-themed-dim">Requested</span>}
         {canEditSchedule ? (
           <DateTimePicker
             value={toLocalDatetimeValue(post.scheduledAt)}

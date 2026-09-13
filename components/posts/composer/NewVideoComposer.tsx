@@ -2086,8 +2086,8 @@ export function NewVideoComposer({
   // render, so an array dep would re-open the panel on every render and the
   // user could never collapse it again.
   useEffect(() => {
-    if (settingsGapKey) setAdvancedOpen(true);
-  }, [settingsGapKey]);
+    if (settingsGapKey && !premiumRail) setAdvancedOpen(true);
+  }, [settingsGapKey, premiumRail]);
 
   // TikTok settings must EXIST for every selected TikTok account — the server
   // 400s a target without them (it has no safe default; TikTok's content
@@ -2105,6 +2105,33 @@ export function NewVideoComposer({
       return changed ? next : prev;
     });
   }, [tiktokSelected]);
+
+  // Fresh Boosted targets use the safe provider/account defaults without
+  // opening Advanced. Explicit user choices remain keyed in these maps and
+  // are never overwritten on rerender or when returning to the step.
+  useEffect(() => {
+    if (!premiumRail || batch) return;
+    setSwelloDefaultsByAccount(previous => {
+      const next = { ...previous };
+      let changed = false;
+      for (const account of selectedAccounts) {
+        const eligible = account.platform === "TIKTOK" ? account.swelloTikTokDefaultsAvailable === true : account.platform === "YOUTUBE" ? account.swelloYouTubeDefaultsAvailable === true : false;
+        if (eligible && !(account.id in next)) { next[account.id] = true; changed = true; }
+      }
+      return changed ? next : previous;
+    });
+    setFacebookByAccount(previous => {
+      const next = { ...previous };
+      let changed = false;
+      for (const account of instagramSelected) {
+        if (account.swelloInstagramAvailable === true && !(account.id in next)) {
+          next[account.id] = account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true;
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [batch, premiumRail, selectedAccounts, instagramSelected]);
 
   // ─── Pre-flight errors ────────────────────────────────────────────────────
 
@@ -4995,9 +5022,7 @@ export function NewVideoComposer({
                             const nextAccounts = eligibleAccounts(rowCampaign.connectedAccounts, nextRail);
                             updateBatchSettings(item.ref, (current) => ({
                               ...current,
-                              rail: nextRail,
-                              selectedAccountIds: nextAccounts.map((account) => account.id),
-                              facebookByAccount: Object.fromEntries(nextAccounts.filter((account) => account.platform.toUpperCase() === "INSTAGRAM").map((account) => [account.id, account.boostedFacebookCrosspost ?? null])),
+                              ...seedBatchPostSettings(nextRail, nextAccounts),
                             }));
                           }} />
                         )}

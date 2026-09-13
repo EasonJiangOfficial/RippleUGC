@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { ProviderScheduleTimes, ProviderTimeChangeNotice, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
+import { ProviderScheduleTimes, ProviderTimeChangeNotice, ScheduleTimingInfo, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
 import { usePostDetailRefresh } from "./usePostDetailRefresh";
 import dynamic from "next/dynamic";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
@@ -1261,7 +1261,7 @@ export function PlannerSlideout({
     return new Date(a.tokenExpiresAt) > new Date();
   });
   // Facebook shares Instagram's remote target but adds one billable platform.
-  const scheduleBillablePlatforms = selectedAccounts.size + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && (swelloInstagramByAccount[a.id] ?? a.boostedFacebookCrosspost) === true).length : 0);
+  const scheduleBillablePlatforms = selectedAccounts.size + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && (a.id in swelloInstagramByAccount ? swelloInstagramByAccount[a.id] : a.boostedFacebookCrosspost) === true).length : 0);
   const existingBillablePlatforms = (existingPost?.targets.length ?? 0) + (existingPost?.premiumRail ? existingPost.targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && t.igFacebookCrosspost === true).length : 0);
 
   /**
@@ -1288,6 +1288,41 @@ export function PlannerSlideout({
       return Object.keys(next).length === Object.keys(previous).length ? previous : next;
     });
   }, [selectedAccounts, validAccounts, premiumRail, boostLive]);
+  useEffect(() => {
+    if (!open || !premiumRail || existingPost) return;
+    setSwelloDefaultsByAccount(previous => {
+      const next = { ...previous };
+      let changed = false;
+      for (const account of validAccounts) {
+        if (!selectedAccounts.has(account.id)) continue;
+        const eligible = account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable === true;
+        if (eligible && !(account.id in next)) { next[account.id] = true; changed = true; }
+      }
+      return changed ? next : previous;
+    });
+    setSwelloYouTubeByAccount(previous => {
+      const next = { ...previous };
+      let changed = false;
+      for (const account of validAccounts) {
+        if (selectedAccounts.has(account.id) && account.platform === "YOUTUBE" && account.swelloYouTubeDefaultsAvailable === true && !(account.id in next)) {
+          next[account.id] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+    setSwelloInstagramByAccount(previous => {
+      const next = { ...previous };
+      let changed = false;
+      for (const account of validAccounts) {
+        if (selectedAccounts.has(account.id) && account.platform === "INSTAGRAM" && account.swelloInstagramAvailable === true && !(account.id in next)) {
+          next[account.id] = account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true;
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [open, premiumRail, existingPost, selectedAccounts, validAccounts]);
   useEffect(() => {
     if (!open || !boostLive) return;
     if (railSeedRef.current === rail) return;
@@ -1719,7 +1754,7 @@ export function PlannerSlideout({
     if (!existingPost) return;
     const targets = existingPost.targets.filter(target => existingYouTubeUsesSwello(target) && !["PUBLISHED", "PUBLISHING"].includes(target.status));
     for (const target of targets) {
-      if (!existingYouTubeAvailable(target.connectedAccount.id)) return toast.error("Swello YouTube settings are unavailable for this account. Refresh or choose an eligible account.");
+      if (!existingYouTubeAvailable(target.connectedAccount.id)) return toast.error("Boosted YouTube settings are unavailable for this account. Refresh or choose an eligible account.");
       const settings = editYouTube[target.connectedAccount.id];
       if (!settings?.checked || !settings.title.trim() || settings.title.trim().length > 100) return toast.error("Enter a YouTube title and confirm the video is public and not made for kids.");
     }
@@ -1741,7 +1776,7 @@ export function PlannerSlideout({
     if (!existingPost) return;
     const editableTargets = existingPost.targets.filter(t => t.connectedAccount.platform === "TIKTOK" && !["PUBLISHED", "PUBLISHING"].includes(t.status));
     for (const target of editableTargets.filter(existingUsesSwello)) {
-      if (!existingSwelloAvailable(target.connectedAccount.id)) { toast.error("Swello posting defaults are unavailable for this account. Refresh or choose an eligible account."); return; }
+      if (!existingSwelloAvailable(target.connectedAccount.id)) { toast.error("Boosted posting defaults are unavailable for this account. Refresh or choose an eligible account."); return; }
       if (editSwelloDefaults[target.connectedAccount.id] !== true) { toast.error("Confirm each TikTok account’s posting defaults."); return; }
       const sound = editSwelloSound[target.connectedAccount.id] ?? "";
       if (sound !== "" && !tikTokSoundUrlSchema.safeParse(sound).success) { toast.error("Use a canonical HTTPS TikTok music link, or leave this empty."); return; }
@@ -1791,7 +1826,7 @@ export function PlannerSlideout({
     if (!existingPost) return;
     for (const [id, choice] of Object.entries(editSwelloInstagram)) {
       if (typeof choice !== "boolean") continue;
-      if (!existingInstagramAvailable(id)) return toast.error("Swello Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
+      if (!existingInstagramAvailable(id)) return toast.error("Boosted Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
       if (choice && !existingFacebookAvailable(id)) return toast.error("Facebook crossposting is unavailable for this account. Your saved choice has not changed.");
     }
     setIsSavingInstagram(true);
@@ -1836,7 +1871,7 @@ export function PlannerSlideout({
       const result = await safeJson<{ swelloEdit?: { status?: string; results?: { status?: string }[] } }>(res);
       if (result?.swelloEdit?.status === "DISABLED" || (result?.swelloEdit?.results?.length && result.swelloEdit.results.every(row => row.status === "REFUSED"))) {
         setReschedulePending(false);
-        throw new Error("Swello refused this time change. Check the post status before trying again.");
+        throw new Error("The scheduling service refused this time change. Check the post status before trying again.");
       }
       const pending = isSwelloEditUnconfirmed(res.status, existingPost.publishTransport === "SWELLO" && !result?.swelloEdit ? { swelloEdit: null } : result);
       setReschedulePending(pending);
@@ -2586,7 +2621,7 @@ export function PlannerSlideout({
       const choice = swelloInstagramByAccount[id];
       const account = validAccounts.find(a => a.id === id)!;
       if (typeof choice !== "boolean") continue;
-      if (!instagramSwelloAvailable(account)) return toast.error("Swello Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
+      if (!instagramSwelloAvailable(account)) return toast.error("Boosted Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
       if (choice && account.swelloFacebookCrosspostAvailable !== true) return toast.error("Facebook crossposting is unavailable for this account. Your saved choice has not changed.");
     }
     for (const id of youtubeAccountIds) {
@@ -2596,7 +2631,7 @@ export function PlannerSlideout({
         title: description.slice(0, 95),
       };
       if (acc && (youtubeSwelloAvailable(acc) || swelloYouTubeByAccount[id] === true)) {
-        if (!youtubeSwelloAvailable(acc)) return toast.error("Swello YouTube settings are unavailable for this account. Refresh or choose an eligible account.");
+        if (!youtubeSwelloAvailable(acc)) return toast.error("Boosted YouTube settings are unavailable for this account. Refresh or choose an eligible account.");
         if (swelloYouTubeByAccount[id] !== true || !s.title.trim() || s.title.trim().length > 100) return toast.error("Enter a YouTube title and confirm the video is public and not made for kids.");
         continue;
       }
@@ -3678,10 +3713,10 @@ export function PlannerSlideout({
 
         {/* Schedule info */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 text-sm text-themed-muted">
+          {!(existingPost.premiumRail && existingPost.targets.some(t => t.remoteScheduledFor)) && <div className="flex items-center gap-2 text-sm text-themed-muted">
             <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
-            <span>{existingPost.targets.some(t => t.remoteScheduledFor) ? "Requested: " : ""}{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
-          </div>
+            <span>{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
+          </div>}
           {existingPost.createdAt && (
             <div className="flex items-center gap-2 text-xs text-themed-dim">
               <Clock className="w-3 h-3" />
@@ -3700,8 +3735,6 @@ export function PlannerSlideout({
             </button>
           )}
         </div>
-
-        <ProviderScheduleTimes times={existingPost.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: providerScheduleLabel(target), status: target.providerStatus, permalink: target.providerPermalink, facebookCrosspost: target.connectedAccount.platform === "INSTAGRAM" && target.igFacebookCrosspost === true }] : [])} />
 
         {/* Reschedule panel */}
         {reschedulePending && <ProviderTimeChangeNotice />}
@@ -3768,7 +3801,7 @@ export function PlannerSlideout({
         {existingPost.targets.length > 0 && (
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="text-xs font-medium text-themed-dim">Accounts</label>
+              <span className="inline-flex items-center gap-1"><label className="text-xs font-medium text-themed-dim">Accounts</label>{existingPost.premiumRail && existingPost.targets.some(t => t.remoteScheduledFor) && <ScheduleTimingInfo />}</span>
               {canEdit && !isEditingAccounts && (
                 <button
                   onClick={() => {
@@ -3877,6 +3910,7 @@ export function PlannerSlideout({
                           {formatViewCount(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
                         </p>
                       )}
+                      {t.remoteScheduledFor && <time dateTime={t.remoteScheduledFor} className="mt-0.5 block text-[10px] text-themed-dim">{format(new Date(t.remoteScheduledFor), "MMM d, h:mm a")}</time>}
                       {t.status === "PUBLISHING" && (
                         <p className="text-[10px] text-themed-dim mt-0.5">
                           {t.connectedAccount.platform === "TIKTOK"
@@ -3913,6 +3947,13 @@ export function PlannerSlideout({
                         )}
                       </button>
                     )}
+                  </div>
+                ))}
+                {existingPost.premiumRail && existingPost.targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && t.igFacebookCrosspost === true).map(t => (
+                  <div key={`facebook-via-${t.id}`} className="flex items-center gap-3 rounded-xl border border-themed p-3 surface-secondary">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)]"><PlatformGlyph platform="FACEBOOK" className="h-3.5 w-3.5" /></div>
+                    <div className="min-w-0 flex-1"><p className="text-sm font-medium text-themed">Facebook</p><p className="text-[10px] text-themed-dim">Cross-posted via Instagram · {formatHandle(t.connectedAccount.username)}</p>{t.remoteScheduledFor && <time dateTime={t.remoteScheduledFor} className="mt-0.5 block text-[10px] text-themed-dim">{format(new Date(t.remoteScheduledFor), "MMM d, h:mm a")}</time>}</div>
+                    <Badge variant={t.status === "FAILED" ? "error" : "default"} className="shrink-0 text-[10px]">{t.status === "FAILED" ? "Scheduling failed" : t.remoteScheduledFor ? "Scheduled via Instagram" : "Scheduling…"}</Badge>
                   </div>
                 ))}
               </div>
@@ -3959,7 +4000,7 @@ export function PlannerSlideout({
               {isEditingTiktok ? (
                 <div className="space-y-3">
                   {ttTargets.map((t) => (
-                    existingUsesSwello(t) ? <div key={t.connectedAccount.id}><SwelloTikTokSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} checked={editSwelloDefaults[t.connectedAccount.id] === true} onChange={checked => setEditSwelloDefaults(prev => ({ ...prev, [t.connectedAccount.id]: checked }))} soundUrl={editSwelloSound[t.connectedAccount.id] ?? ""} onSoundUrlChange={value => setEditSwelloSound(prev => ({ ...prev, [t.connectedAccount.id]: value }))} disabled={isSavingTiktok || !existingSwelloAvailable(t.connectedAccount.id)} />{!existingSwelloAvailable(t.connectedAccount.id) && <p role="alert" className="mt-2 text-xs text-themed-muted">Swello posting defaults are unavailable for this account. Refresh or choose an eligible account.</p>}</div> : <TikTokPostSettings
+                    existingUsesSwello(t) ? <div key={t.connectedAccount.id}><SwelloTikTokSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} checked={editSwelloDefaults[t.connectedAccount.id] === true} onChange={checked => setEditSwelloDefaults(prev => ({ ...prev, [t.connectedAccount.id]: checked }))} soundUrl={editSwelloSound[t.connectedAccount.id] ?? ""} onSoundUrlChange={value => setEditSwelloSound(prev => ({ ...prev, [t.connectedAccount.id]: value }))} disabled={isSavingTiktok || !existingSwelloAvailable(t.connectedAccount.id)} />{!existingSwelloAvailable(t.connectedAccount.id) && <p role="alert" className="mt-2 text-xs text-themed-muted">Boosted posting defaults are unavailable for this account. Refresh or choose an eligible account.</p>}</div> : <TikTokPostSettings
                       key={t.connectedAccount.id}
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
@@ -4000,7 +4041,7 @@ export function PlannerSlideout({
                     >
                       <TikTokIcon className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
-                        {formatHandle(t.connectedAccount.username)}: {existingUsesSwello(t) ? (!existingSwelloAvailable(t.connectedAccount.id) ? "Swello posting defaults unavailable" : t.swelloUseAccountDefaults === true ? "Public · account posting defaults" : "Account posting defaults not confirmed") : tiktokSummaryLine(t)}
+                        {formatHandle(t.connectedAccount.username)}: {existingUsesSwello(t) ? (!existingSwelloAvailable(t.connectedAccount.id) ? "Boosted posting defaults unavailable" : t.swelloUseAccountDefaults === true ? "Public · account posting defaults" : "Account posting defaults not confirmed") : tiktokSummaryLine(t)}
                       </span>
                     </div>
                   ))}
@@ -4019,7 +4060,7 @@ export function PlannerSlideout({
           const targets = existingPost.targets.filter(target => existingYouTubeUsesSwello(target) && !["PUBLISHED", "PUBLISHING"].includes(target.status));
           if (!targets.length) return null;
           return <div><div className="flex items-center justify-between mb-2"><label className="text-xs font-medium text-themed-dim">YouTube settings</label>{canEdit && !isEditingYouTube && <button className="text-xs text-[var(--link)] hover:underline transition-colors" data-testid="youtube-settings-edit" onClick={() => { setEditYouTube(Object.fromEntries(targets.map(target => [target.connectedAccount.id, { title: target.youtubeTitle ?? "", checked: target.swelloUseAccountDefaults === true }]))); setIsEditingYouTube(true); }}>Edit</button>}</div>
-            {isEditingYouTube ? <div className="space-y-3">{targets.map(target => <div key={target.connectedAccount.id}><SwelloYouTubeSettings accountId={target.connectedAccount.id} username={target.connectedAccount.username} title={editYouTube[target.connectedAccount.id]?.title ?? ""} checked={editYouTube[target.connectedAccount.id]?.checked === true} onTitleChange={title => setEditYouTube(prev => ({ ...prev, [target.connectedAccount.id]: { ...prev[target.connectedAccount.id], title } }))} onChange={checked => setEditYouTube(prev => ({ ...prev, [target.connectedAccount.id]: { ...prev[target.connectedAccount.id], checked } }))} disabled={isSavingYouTube || !existingYouTubeAvailable(target.connectedAccount.id)} />{!existingYouTubeAvailable(target.connectedAccount.id) && <p role="alert" className="mt-2 text-xs text-themed-muted">Swello YouTube settings are unavailable for this account. Refresh or choose an eligible account.</p>}</div>)}<div className="flex items-center gap-2 pt-1"><button onClick={handleSaveYouTube} disabled={isSavingYouTube} className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50">{isSavingYouTube ? "Saving..." : "Save"}</button><button onClick={() => setIsEditingYouTube(false)} className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed">Cancel</button></div></div> : <div className="space-y-1.5">{targets.map(target => <p key={target.id} className="text-xs text-themed-muted break-words">{formatHandle(target.connectedAccount.username)}: {target.youtubeTitle || "Title not set"} · {!existingYouTubeAvailable(target.connectedAccount.id) ? "Swello settings unavailable" : target.swelloUseAccountDefaults === true ? "Public · not made for kids" : "Public/not-for-kids not confirmed"}</p>)}</div>}
+            {isEditingYouTube ? <div className="space-y-3">{targets.map(target => <div key={target.connectedAccount.id}><SwelloYouTubeSettings accountId={target.connectedAccount.id} username={target.connectedAccount.username} title={editYouTube[target.connectedAccount.id]?.title ?? ""} checked={editYouTube[target.connectedAccount.id]?.checked === true} onTitleChange={title => setEditYouTube(prev => ({ ...prev, [target.connectedAccount.id]: { ...prev[target.connectedAccount.id], title } }))} onChange={checked => setEditYouTube(prev => ({ ...prev, [target.connectedAccount.id]: { ...prev[target.connectedAccount.id], checked } }))} disabled={isSavingYouTube || !existingYouTubeAvailable(target.connectedAccount.id)} />{!existingYouTubeAvailable(target.connectedAccount.id) && <p role="alert" className="mt-2 text-xs text-themed-muted">Boosted YouTube settings are unavailable for this account. Refresh or choose an eligible account.</p>}</div>)}<div className="flex items-center gap-2 pt-1"><button onClick={handleSaveYouTube} disabled={isSavingYouTube} className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50">{isSavingYouTube ? "Saving..." : "Save"}</button><button onClick={() => setIsEditingYouTube(false)} className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed">Cancel</button></div></div> : <div className="space-y-1.5">{targets.map(target => <p key={target.id} className="text-xs text-themed-muted break-words">{formatHandle(target.connectedAccount.username)}: {target.youtubeTitle || "Title not set"} · {!existingYouTubeAvailable(target.connectedAccount.id) ? "Boosted settings unavailable" : target.swelloUseAccountDefaults === true ? "Public · not made for kids" : "Public/not-for-kids not confirmed"}</p>)}</div>}
           </div>;
         })()}
 
@@ -4114,7 +4155,7 @@ export function PlannerSlideout({
                       <Instagram className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
                         {formatHandle(t.connectedAccount.username)}:{" "}
-                        {typeof t.igFacebookCrosspost === "boolean" ? `Swello · standard Reel · ${t.igFacebookCrosspost ? "Facebook on" : "Instagram only"}${!existingInstagramAvailable(t.connectedAccount.id) || (t.igFacebookCrosspost && !existingFacebookAvailable(t.connectedAccount.id)) ? " · settings unavailable; choice retained" : ""}` : instagramSummaryLine(t)}
+                        {typeof t.igFacebookCrosspost === "boolean" ? `Boosted posting · standard Reel · ${t.igFacebookCrosspost ? "Facebook on" : "Instagram only"}${!existingInstagramAvailable(t.connectedAccount.id) || (t.igFacebookCrosspost && !existingFacebookAvailable(t.connectedAccount.id)) ? " · settings unavailable; choice retained" : ""}` : instagramSummaryLine(t)}
                       </span>
                     </div>
                   ))}
@@ -5508,7 +5549,7 @@ export function PlannerSlideout({
             (a): a is NonNullable<typeof a> => !!a && a.platform === "YOUTUBE",
           )
           .map((acc) => (
-            youtubeSwelloAvailable(acc) || swelloYouTubeByAccount[acc.id] === true ? <div key={acc.id}><SwelloYouTubeSettings accountId={acc.id} username={acc.username} title={youtubeSettingsByAccount[acc.id]?.title ?? description.slice(0, 95)} checked={swelloYouTubeByAccount[acc.id] === true} onTitleChange={title => setYoutubeSettingsByAccount(prev => ({ ...prev, [acc.id]: { ...(prev[acc.id] ?? DEFAULT_YOUTUBE_SETTINGS), title } }))} onChange={checked => { setYoutubeSettingsByAccount(prev => ({ ...prev, [acc.id]: prev[acc.id] ?? { ...DEFAULT_YOUTUBE_SETTINGS, title: description.slice(0, 95) } })); setSwelloYouTubeByAccount(prev => ({ ...prev, [acc.id]: checked })); }} disabled={isSubmitting || !youtubeSwelloAvailable(acc)} />{!youtubeSwelloAvailable(acc) && <p role="alert" className="mt-2 text-xs text-themed-muted">Swello YouTube settings are unavailable for this account. Refresh or choose an eligible account.</p>}</div> :
+            youtubeSwelloAvailable(acc) || swelloYouTubeByAccount[acc.id] === true ? <div key={acc.id}><SwelloYouTubeSettings accountId={acc.id} username={acc.username} title={youtubeSettingsByAccount[acc.id]?.title ?? description.slice(0, 95)} checked={swelloYouTubeByAccount[acc.id] === true} onTitleChange={title => setYoutubeSettingsByAccount(prev => ({ ...prev, [acc.id]: { ...(prev[acc.id] ?? DEFAULT_YOUTUBE_SETTINGS), title } }))} onChange={checked => { setYoutubeSettingsByAccount(prev => ({ ...prev, [acc.id]: prev[acc.id] ?? { ...DEFAULT_YOUTUBE_SETTINGS, title: description.slice(0, 95) } })); setSwelloYouTubeByAccount(prev => ({ ...prev, [acc.id]: checked })); }} disabled={isSubmitting || !youtubeSwelloAvailable(acc)} />{!youtubeSwelloAvailable(acc) && <p role="alert" className="mt-2 text-xs text-themed-muted">Boosted YouTube settings are unavailable for this account. Refresh or choose an eligible account.</p>}</div> :
             <YouTubePostSettings
               key={acc.id}
               accountId={acc.id}

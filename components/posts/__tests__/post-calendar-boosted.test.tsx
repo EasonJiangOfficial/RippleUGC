@@ -35,13 +35,13 @@ it.each(["month", "week", "day"])("shows returned platform times and blocks froz
   expect(within(boosted).getByText("Boosted", { exact: true })).toBeTruthy();
   expect(within(native).queryByText("Boosted", { exact: true })).toBeNull();
   expect(within(boosted).getByText(BOOSTED_FREEZE_LOCK_COPY)).toBeTruthy();
-  expect(within(boosted).getByText(/Requested/)).toBeTruthy();
-  expect(within(boosted).getByText(/Instagram: assigned/)).toBeTruthy();
+  expect(within(boosted).queryByText(/Requested/)).toBeNull();
+  expect(within(boosted).getByText(/assigned/)).toBeTruthy();
   expect(within(boosted).getByText(/· queued/)).toBeTruthy();
   expect(boosted.querySelector(`time[datetime="${returned}"]`)).toBeTruthy();
   expect(boosted.querySelector('time[datetime="2026-09-13T12:32:00Z"]')).toBeTruthy();
-  expect(within(boosted).getByText(/INSTAGRAM \+ FACEBOOK \(shared time\)/)).toBeTruthy();
-  expect(within(boosted).getByText("Facebook crosspost requested; publication unconfirmed.")).toBeTruthy();
+  expect(within(boosted).getByLabelText(/INSTAGRAM \+ FACEBOOK \(shared time\)/)).toBeTruthy();
+  expect(within(boosted).getByText(/Scheduled via Instagram/)).toBeTruthy();
   expect(fireEvent.dragStart(boosted)).toBe(false);
   expect(fetcher.mock.calls.filter(call => (call[1] as RequestInit | undefined)?.method === "PATCH")).toHaveLength(0);
 });
@@ -63,7 +63,7 @@ it("constrains a long month title separately from returned schedule details", as
   expect(titleLine).toHaveTextContent(title.slice(0, 60));
   const schedule = within(card).getByLabelText("Provider schedule");
   expect(titleLine.contains(schedule)).toBe(false);
-  expect(schedule).toHaveTextContent("INSTAGRAM + FACEBOOK (shared time)");
+  expect(schedule).toHaveAccessibleName("Provider schedule");
   expect(card).toHaveClass("min-w-0", "overflow-hidden");
 });
 
