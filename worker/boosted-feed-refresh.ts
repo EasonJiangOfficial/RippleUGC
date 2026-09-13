@@ -262,6 +262,22 @@ export async function persistBoostedFeedPage(args: {
       let discovered = 0,
         updated = 0;
       for (const [index, post] of page.posts.entries()) {
+        const bridgePost = post as typeof post & {
+          metricsObservedAt?: unknown;
+          metricsFinal?: unknown;
+        };
+        const outsideWindow = differenceInDays(now, post.postedAt) > freezeDays;
+        const finalizedBridgeMetrics =
+          args.trustedSource && bridgePost.metricsFinal === true
+            ? bridgePost.metricsObservedAt
+            : null;
+        if (
+          finalizedBridgeMetrics !== null &&
+          (!(finalizedBridgeMetrics instanceof Date) ||
+            !Number.isFinite(finalizedBridgeMetrics.getTime()) ||
+            finalizedBridgeMetrics > now ||
+            !outsideWindow)
+        ) throw new BoostedFeedScraperError("payload");
         const matches = await tx.platformPost.findMany({
           where: {
             connectedAccountId: account.id,
@@ -278,7 +294,6 @@ export async function persistBoostedFeedPage(args: {
           matches.some((match) => match.platform !== account.platform)
         ) throw new BoostedFeedScraperError("payload");
         let rowId = matches[0]?.id;
-        const outsideWindow = differenceInDays(now, post.postedAt) > freezeDays;
         if (!rowId) {
           const created = await tx.platformPost.createMany({
             skipDuplicates: true,
@@ -297,7 +312,10 @@ export async function persistBoostedFeedPage(args: {
                 commentCount: post.comments ?? 0,
                 shareCount: post.shares ?? 0,
                 viewsFrozen: outsideWindow,
-                viewsSyncedAt: post.views === null ? null : now,
+                viewsSyncedAt:
+                  post.views === null
+                    ? null
+                    : finalizedBridgeMetrics ?? now,
                 milestoneEmailedViews: highestTierReached(post.views ?? 0),
                 ...pay,
               },
@@ -316,7 +334,7 @@ export async function persistBoostedFeedPage(args: {
           rowId = found.id;
           if (created.count === 1) {
             discovered++;
-            if (post.views !== null)
+            if (post.views !== null && finalizedBridgeMetrics === null)
               await appendViewSnapshot(
                 rowId,
                 {
@@ -543,7 +561,6 @@ export async function refreshBoostedFeedAccount(options: {
         state.cursor,
         state.startDate ?? undefined,
       );
-      result.pages++;
       if (page.cursor && seen.has(page.cursor))
         throw new BoostedFeedScraperError("payload");
       if (page.cursor) seen.add(page.cursor);
@@ -557,6 +574,7 @@ export async function refreshBoostedFeedAccount(options: {
         autoRefreshHour: options.autoRefreshHour,
       });
       if (!saved.saved) break;
+      result.pages++;
       result.discovered += saved.discovered;
       result.updated += saved.updated;
       state = saved.checkpoint!;
@@ -611,6 +629,31 @@ export async function refreshBoostedFeedAccount(options: {
   return result;
 }
 
+/** Best-effort fairness rotation after a pre-write bridge failure. */
+async function rotateFailedBoostedAttempt(
+  account: BoostedFeedAccount,
+  expected: Prisma.JsonValue | null,
+  attemptedAt: Date,
+): Promise<void> {
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (!(await lockEligibleAccount(tx, account))) return;
+      const current = await tx.connectedAccount.findUnique({
+        where: { id: account.id },
+        select: { boostedFeedSyncState: true },
+      });
+      if (!current || !sameState(current.boostedFeedSyncState, expected)) return;
+      await tx.connectedAccount.update({
+        where: { id: account.id },
+        data: { updatedAt: attemptedAt },
+      });
+    });
+  } catch {
+    // The original provider/DB error is already counted. Rotation is only a
+    // fairness hint and must never replace it with a second failure.
+  }
+}
+
 export async function runBoostedFeedRefresh(options: {
   now?: () => Date;
   scraper: BoostedFeedScraper;
@@ -634,12 +677,17 @@ export async function runBoostedFeedRefresh(options: {
   );
   let requests = 0;
   const maxRequests = maxPages + 10; // Resolver failures are bounded too.
+  let accountAttempts = 0;
   const settings = await getSiteSettings();
   const siteFreezeDays = settings.viewFreezeDays;
   const autoRefreshHour = getEffectiveAutoRefreshHour(settings);
   const pfmContext = createPfmBoostedBridgeContext();
   let afterAccountId: string | undefined;
-  while (result.pages < maxPages && requests < maxRequests) {
+  while (
+    result.pages < maxPages &&
+    requests < maxRequests &&
+    accountAttempts < maxRequests
+  ) {
     const accounts = await prisma.connectedAccount.findMany({
       where: {
         platform: scraper.platform,
@@ -661,7 +709,11 @@ export async function runBoostedFeedRefresh(options: {
       ...(afterAccountId ? { cursor: { id: afterAccountId }, skip: 1 } : {}),
     });
     for (const account of accounts) {
-      if (result.pages >= maxPages || requests >= maxRequests) break;
+      if (
+        result.pages >= maxPages ||
+        requests >= maxRequests ||
+        accountAttempts >= maxRequests
+      ) break;
       let dueState: BoostedFeedSyncState | null = null;
       try {
         dueState = readBoostedFeedSyncState(account.boostedFeedSyncState);
@@ -682,6 +734,11 @@ export async function runBoostedFeedRefresh(options: {
           Date.parse(dueState.nextSyncAt) > nowMs
         ) continue;
       }
+      // One bounded roster attempt is charged before any counterpart lookup
+      // or PFM/public provider work. A complete PFM bridge can consume many
+      // feed pages internally, so public request counters alone do not bound
+      // a pass whose early accounts repeatedly fail before saving a page.
+      accountAttempts++;
 
       if (dueState && scraper.platform !== "TIKTOK") {
         const nativeIdentity = nativeIdentityFromBoostedPageId(
@@ -698,6 +755,11 @@ export async function runBoostedFeedRefresh(options: {
           // A database identity lookup failure is not evidence that no PFM
           // counterpart exists. Report it and avoid buying a fallback feed.
           result.errors++;
+          await rotateFailedBoostedAttempt(
+            { ...account, platform: scraper.platform },
+            account.boostedFeedSyncState,
+            now(),
+          );
           continue;
         }
         if (counterpart) {
@@ -720,11 +782,23 @@ export async function runBoostedFeedRefresh(options: {
                 { ...account, platform: scraper.platform },
                 counterpart,
                 providerResult.feedCoverage,
+                scraper.platform,
+                {
+                  targetFreezeDays: resolveViewFreezeDays(
+                    account.campaign?.viewFreezeDays ?? null,
+                    siteFreezeDays,
+                  ),
+                },
               );
             } catch {
               // The PFM feed completed but its durable rows could not be read.
               // A paid public call cannot heal that persistence failure.
               result.errors++;
+              await rotateFailedBoostedAttempt(
+                { ...account, platform: scraper.platform },
+                account.boostedFeedSyncState,
+                now(),
+              );
               continue;
             }
             if (bridgePage) {
@@ -752,6 +826,11 @@ export async function runBoostedFeedRefresh(options: {
                 }
               } catch {
                 result.errors++;
+                await rotateFailedBoostedAttempt(
+                  { ...account, platform: scraper.platform },
+                  account.boostedFeedSyncState,
+                  now(),
+                );
               }
               // A complete PFM drain owns this account. Never buy the same
               // feed after either a successful write or a DB/CAS failure.

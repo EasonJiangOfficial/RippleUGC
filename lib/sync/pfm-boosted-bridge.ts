@@ -1,4 +1,5 @@
 import type { ConnectedAccount, Platform } from "@prisma/client";
+import { differenceInDays } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { hasApiRail } from "@/lib/connected-account/rails";
 import { syncPostsForAccount, type SyncResult } from "@/lib/providers";
@@ -11,6 +12,18 @@ export type PfmBoostedTargetAccount = Pick<
   ConnectedAccount,
   "id" | "userId" | "platform" | "campaignId"
 >;
+
+export type PfmBoostedBridgePost = FacebookPublicPost & {
+  /** Trusted internal provenance; raw scraper parsers never populate it. */
+  metricsObservedAt?: Date;
+  /** The target counting window is closed, so these last-known metrics are final. */
+  metricsFinal?: true;
+};
+
+export interface PfmBoostedBridgePage {
+  posts: PfmBoostedBridgePost[];
+  cursor: null;
+}
 
 export interface PfmBoostedBridgeContext {
   /** One PFM feed drain per source account for the whole refresh request/pass. */
@@ -111,11 +124,15 @@ export async function buildCompletePfmBoostedPage(
   source: ConnectedAccount,
   coverage: NonNullable<SyncResult["feedCoverage"]>,
   metricPlatform: Platform = requested.platform,
-): Promise<{ posts: FacebookPublicPost[]; cursor: null } | null> {
+  options: { targetFreezeDays?: number } = {},
+): Promise<PfmBoostedBridgePage | null> {
   const ids = [...new Set(coverage.platformPostIds)];
+  const refreshedIds = new Set(coverage.refreshedPlatformPostIds);
   if (
     !coverage.complete ||
     ids.length !== coverage.platformPostIds.length ||
+    refreshedIds.size !== coverage.refreshedPlatformPostIds.length ||
+    [...refreshedIds].some((id) => !ids.includes(id)) ||
     ids.length > PFM_BRIDGE_MAX_POSTS ||
     ids.some((id) => !id)
   ) return null;
@@ -161,17 +178,38 @@ export async function buildCompletePfmBoostedPage(
   const byId = new Map(rows.map((row) => [row.platformPostId, row]));
   const observedAtMs = Date.parse(coverage.observedAt);
   if (!Number.isFinite(observedAtMs)) return null;
-  const posts: FacebookPublicPost[] = [];
+  const posts: PfmBoostedBridgePost[] = [];
   for (const id of ids) {
     const row = byId.get(id);
     if (
       !row ||
       row.platform !== metricPlatform ||
-      !Number.isFinite(row.postedAt.getTime()) ||
-      row.viewsFrozen ||
-      !row.viewsSyncedAt ||
-      row.viewsSyncedAt.getTime() < observedAtMs
+      !Number.isFinite(row.postedAt.getTime())
     ) return null;
+    const freshlyObserved =
+      refreshedIds.has(id) &&
+      !row.viewsFrozen &&
+      !!row.viewsSyncedAt &&
+      row.viewsSyncedAt.getTime() >= observedAtMs;
+    let finalizedMetadata: Pick<
+      PfmBoostedBridgePost,
+      "metricsObservedAt" | "metricsFinal"
+    > = {};
+    if (!freshlyObserved) {
+      const targetFreezeDays = options.targetFreezeDays;
+      if (
+        !row.viewsSyncedAt ||
+        row.viewsSyncedAt.getTime() < row.postedAt.getTime() ||
+        typeof targetFreezeDays !== "number" ||
+        !Number.isSafeInteger(targetFreezeDays) ||
+        targetFreezeDays < 1 ||
+        differenceInDays(new Date(observedAtMs), row.postedAt) <= targetFreezeDays
+      ) return null;
+      finalizedMetadata = {
+        metricsObservedAt: row.viewsSyncedAt,
+        metricsFinal: true,
+      };
+    }
     const url = safeBridgeUrl(metricPlatform, id, row.permalinkUrl);
     if (!url) return null;
     posts.push({
@@ -188,6 +226,7 @@ export async function buildCompletePfmBoostedPage(
       likes: row.likeCount,
       comments: row.commentCount,
       shares: row.shareCount,
+      ...finalizedMetadata,
     });
   }
   return { posts, cursor: null };

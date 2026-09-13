@@ -175,6 +175,83 @@ const persist = (over = {}) =>
     ...over,
   });
 describe("durable BoostedFeed pagination", () => {
+  it("persists trusted finalized discovery with its source watermark and no fresh snapshot", async () => {
+    const sourceObservedAt = new Date("2026-07-15T08:00:00Z");
+    const finalizedPage = page();
+    finalizedPage.posts = [{
+      ...finalizedPage.posts[0],
+      postedAt: new Date("2026-07-01T08:00:00Z"),
+      metricsObservedAt: sourceObservedAt,
+      metricsFinal: true,
+    } as typeof finalizedPage.posts[number]];
+
+    await persist({
+      page: finalizedPage,
+      trustedSource: {
+        id: "pfm", userId: "owner", platform: "TIKTOK",
+        platformUserId: "native", providerAccountId: "sa_1",
+      },
+    });
+
+    expect(mocks.tx.platformPost.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [expect.objectContaining({
+          viewsFrozen: true,
+          viewsSyncedAt: sourceObservedAt,
+          viewCount: 150,
+        })],
+      }),
+    );
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+  });
+
+  it("rejects trusted finalized metrics while the target counting window remains active", async () => {
+    const activePage = page();
+    activePage.posts = [{
+      ...activePage.posts[0],
+      postedAt: new Date("2026-09-01T08:00:00Z"),
+      metricsObservedAt: new Date("2026-09-02T08:00:00Z"),
+      metricsFinal: true,
+    } as typeof activePage.posts[number]];
+
+    await expect(persist({
+      page: activePage,
+      trustedSource: {
+        id: "pfm", userId: "owner", platform: "TIKTOK",
+        platformUserId: "native", providerAccountId: "sa_1",
+      },
+    })).rejects.toThrow();
+
+    expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+  });
+
+  it("leaves an already-frozen target unchanged when finalized discovery repeats", async () => {
+    const finalizedPage = page();
+    finalizedPage.posts = [{
+      ...finalizedPage.posts[0],
+      postedAt: new Date("2026-07-01T08:00:00Z"),
+      metricsObservedAt: new Date("2026-07-15T08:00:00Z"),
+      metricsFinal: true,
+    } as typeof finalizedPage.posts[number]];
+    mocks.tx.platformPost.findMany.mockResolvedValueOnce([{ id: "stored", platform: "TIKTOK" }]);
+    mocks.tx.platformPost.findUnique.mockResolvedValueOnce(stored({ viewsFrozen: true }));
+
+    await persist({
+      page: finalizedPage,
+      trustedSource: {
+        id: "pfm", userId: "owner", platform: "TIKTOK",
+        platformUserId: "native", providerAccountId: "sa_1",
+      },
+    });
+
+    expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+    expect(mocks.tx.platformPost.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "stored" } }),
+    );
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+  });
+
   it("uses a complete verified scheduled PFM feed without a RapidAPI call", async () => {
     const due = {
       ...state(),
@@ -205,6 +282,7 @@ describe("durable BoostedFeed pagination", () => {
         complete: true,
         observedAt: NOW.toISOString(),
         platformPostIds: ["ig-post"],
+        refreshedPlatformPostIds: ["ig-post"],
       },
     });
     mocks.bridgeFindPosts.mockResolvedValue([{
@@ -278,6 +356,7 @@ describe("durable BoostedFeed pagination", () => {
         complete: false,
         observedAt: NOW.toISOString(),
         platformPostIds: ["ig-post"],
+        refreshedPlatformPostIds: ["ig-post"],
       },
     });
     const scraper = {
@@ -353,6 +432,7 @@ describe("durable BoostedFeed pagination", () => {
         complete: true,
         observedAt: NOW.toISOString(),
         platformPostIds: [],
+        refreshedPlatformPostIds: [],
       },
     });
     const scraper = {
@@ -573,6 +653,28 @@ describe("exact-account BoostedFeed refresh", () => {
     expect(mocks.tx.$queryRaw.mock.calls.flat().join(" ")).not.toContain(
       "second",
     );
+  });
+
+  it("counts only pages whose checkpoint CAS was saved", async () => {
+    const requested = {
+      ...account(),
+      boostedFeedSyncState: state() as never,
+    };
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({
+      boostedFeedSyncState: { ...state(), revision: 99 },
+    });
+    const scraper = {
+      platform: "TIKTOK" as const,
+      resolve: vi.fn(),
+      posts: vi.fn().mockResolvedValue({ posts: [], cursor: null }),
+    };
+
+    await expect(refreshBoostedFeedAccount({
+      account: requested,
+      scraper,
+      now: () => NOW,
+      siteFreezeDays: 14,
+    })).resolves.toMatchObject({ pages: 0, requests: 1 });
   });
 
   it("honors cadence normally but force refreshes the exact account", async () => {
@@ -899,6 +1001,86 @@ describe("page write invariants", () => {
 });
 
 describe("roster fairness and provider boundaries", () => {
+  it("bounds due PFM account attempts even when no bridge checkpoint saves", async () => {
+    const due = {
+      ...state(), platform: "INSTAGRAM" as const, pageId: "native-ig",
+      nextSyncAt: "2026-09-07T07:00:00Z",
+    };
+    const boosted = Array.from({ length: 20 }, (_, index) => ({
+      ...account(), id: `boosted-${index}`, platform: "INSTAGRAM" as const,
+      boostedFeedSyncState: due,
+    }));
+    const source = { ...pfmAccount(), platform: "INSTAGRAM" as const };
+    mocks.findAccounts.mockResolvedValueOnce(boosted);
+    for (let index = 0; index < 11; index++)
+      mocks.findAccounts.mockResolvedValueOnce([source]);
+    mocks.syncPfm.mockResolvedValue({
+      synced: 0, errors: 0,
+      feedCoverage: {
+        complete: true, observedAt: NOW.toISOString(),
+        platformPostIds: [], refreshedPlatformPostIds: [],
+      },
+    });
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({
+      boostedFeedSyncState: { ...due, revision: 99 },
+    });
+    const scraper = {
+      platform: "INSTAGRAM" as const,
+      resolve: vi.fn(),
+      posts: vi.fn(),
+    };
+
+    await expect(runBoostedFeedRefresh({ scraper, now: () => NOW, maxPages: 1 }))
+      .resolves.toMatchObject({ pages: 0 });
+
+    // maxPages=1 gives an 11-attempt safety budget. The roster query plus
+    // exactly 11 bounded counterpart lookups must terminate the pass.
+    expect(mocks.findAccounts).toHaveBeenCalledTimes(12);
+    expect(scraper.posts).not.toHaveBeenCalled();
+  });
+
+  it("rotates a failed PFM lookup so a later due account is serviced", async () => {
+    const due = {
+      ...state(), platform: "INSTAGRAM" as const, pageId: "native-ig",
+      nextSyncAt: "2026-09-07T07:00:00Z",
+    };
+    const first = {
+      ...account(), id: "first", platform: "INSTAGRAM" as const,
+      boostedFeedSyncState: due,
+    };
+    const second = { ...first, id: "second" };
+    const source = { ...pfmAccount(), platform: "INSTAGRAM" as const };
+    mocks.findAccounts
+      .mockResolvedValueOnce([first, second])
+      .mockRejectedValueOnce(new Error("identity lookup unavailable"))
+      .mockResolvedValueOnce([source]);
+    mocks.syncPfm.mockResolvedValue({
+      synced: 0, errors: 0,
+      feedCoverage: {
+        complete: true, observedAt: NOW.toISOString(),
+        platformPostIds: [], refreshedPlatformPostIds: [],
+      },
+    });
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({
+      boostedFeedSyncState: due,
+    });
+    const scraper = {
+      platform: "INSTAGRAM" as const,
+      resolve: vi.fn(),
+      posts: vi.fn(),
+    };
+
+    await expect(runBoostedFeedRefresh({ scraper, now: () => NOW, maxPages: 1 }))
+      .resolves.toMatchObject({ pages: 1, errors: 1 });
+
+    expect(mocks.tx.connectedAccount.update).toHaveBeenCalledWith({
+      where: { id: "first" },
+      data: { updatedAt: NOW },
+    });
+    expect(mocks.syncPfm).toHaveBeenCalledTimes(1);
+    expect(scraper.posts).not.toHaveBeenCalled();
+  });
+
   it("bounds a large account to four pages and continues to the next handle", async () => {
     let checkpoint: unknown = null;
     mocks.findAccounts.mockResolvedValue([

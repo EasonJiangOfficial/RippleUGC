@@ -179,7 +179,7 @@ describe("refreshManualAccount", () => {
       ]);
     mocks.sync.mockResolvedValue({
       synced: 1, errors: 0,
-      feedCoverage: { complete: true, observedAt: observedAt.toISOString(), platformPostIds: ["post-1"] },
+      feedCoverage: { complete: true, observedAt: observedAt.toISOString(), platformPostIds: ["post-1"], refreshedPlatformPostIds: ["post-1"] },
     });
     mocks.persistPublic.mockResolvedValueOnce({
       saved: true, discovered: 0, updated: 1,
@@ -223,7 +223,7 @@ describe("refreshManualAccount", () => {
     mocks.postFindMany.mockResolvedValueOnce([fresh]);
     mocks.sync.mockResolvedValue({
       synced: 1, errors: 0,
-      feedCoverage: { complete: true, observedAt: "2026-09-13T10:00:00Z", platformPostIds: ["new-post"] },
+      feedCoverage: { complete: true, observedAt: "2026-09-13T10:00:00Z", platformPostIds: ["new-post"], refreshedPlatformPostIds: ["new-post"] },
     });
 
     const result = await refreshManualAccount(account({
@@ -256,7 +256,7 @@ describe("refreshManualAccount", () => {
     mocks.postFindMany.mockResolvedValue([]);
     mocks.sync.mockResolvedValue({
       synced: 1, errors: 0,
-      feedCoverage: { complete: false, observedAt: "2026-09-13T10:00:00Z", platformPostIds: ["partial"] },
+      feedCoverage: { complete: false, observedAt: "2026-09-13T10:00:00Z", platformPostIds: ["partial"], refreshedPlatformPostIds: ["partial"] },
     });
 
     const result = await refreshManualAccount(account({
@@ -272,13 +272,121 @@ describe("refreshManualAccount", () => {
     expect(result.source).toBe("public");
   });
 
+  it("discovers a finalized old PFM row without stamping stale metrics as fresh", async () => {
+    const normal = pfm();
+    const sourceObservedAt = new Date("2026-08-01T10:00:00Z");
+    mocks.accountFindMany.mockResolvedValueOnce([normal]);
+    mocks.postFindMany.mockResolvedValueOnce([{
+      platformPostId: "old-post", platform: "INSTAGRAM",
+      permalinkUrl: "https://www.instagram.com/reel/old-post/", caption: "old",
+      mediaUrl: null, mediaType: "REEL", postedAt: new Date("2026-07-01T10:00:00Z"),
+      viewCount: 91, likeCount: 8, commentCount: 3, shareCount: 2,
+      viewsSyncedAt: sourceObservedAt, viewsFrozen: true,
+    }]);
+    mocks.sync.mockResolvedValue({
+      synced: 0, errors: 0,
+      feedCoverage: {
+        complete: true,
+        observedAt: "2026-09-13T10:00:00Z",
+        platformPostIds: ["old-post"],
+        refreshedPlatformPostIds: [],
+      },
+    });
+
+    const result = await refreshManualAccount(account({
+      boostedFeedSyncState: {
+        v: 1, platform: "INSTAGRAM", campaignId: "campaign", handle: "creator",
+        pageId: "native-ig", phase: "refresh", cursor: null, previousCursor: null,
+        startDate: null, completedAt: null, nextSyncAt: "2026-09-14T00:00:00Z", revision: 1,
+      },
+    }));
+
+    expect(mocks.refreshPublic).not.toHaveBeenCalled();
+    expect(mocks.persistPublic).toHaveBeenCalledWith(expect.objectContaining({
+      page: {
+        cursor: null,
+        posts: [expect.objectContaining({
+          id: "old-post",
+          views: 91,
+          metricsFinal: true,
+          metricsObservedAt: sourceObservedAt,
+        })],
+      },
+    }));
+    expect(result.source).toBe("provider-reuse");
+  });
+
+  it("uses public metrics when the target window is longer than the finalized PFM source window", async () => {
+    mocks.campaignFindFirst.mockResolvedValue({ viewFreezeDays: 90 });
+    mocks.accountFindMany.mockResolvedValueOnce([pfm()]);
+    mocks.postFindMany.mockResolvedValueOnce([{
+      platformPostId: "old-post", platform: "INSTAGRAM",
+      permalinkUrl: "https://www.instagram.com/reel/old-post/", caption: null,
+      mediaUrl: null, mediaType: "REEL", postedAt: new Date("2026-08-20T10:00:00Z"),
+      viewCount: 91, likeCount: 8, commentCount: 3, shareCount: 2,
+      viewsSyncedAt: new Date("2026-08-28T10:00:00Z"), viewsFrozen: true,
+    }]);
+    mocks.sync.mockResolvedValue({
+      synced: 0, errors: 0,
+      feedCoverage: {
+        complete: true,
+        observedAt: "2026-09-13T10:00:00Z",
+        platformPostIds: ["old-post"],
+        refreshedPlatformPostIds: [],
+      },
+    });
+
+    await refreshManualAccount(account({
+      boostedFeedSyncState: {
+        v: 1, platform: "INSTAGRAM", campaignId: "campaign", handle: "creator",
+        pageId: "native-ig", phase: "refresh", cursor: null, previousCursor: null,
+        startDate: null, completedAt: null, nextSyncAt: "2026-09-14T00:00:00Z", revision: 1,
+      },
+    }));
+
+    expect(mocks.persistPublic).not.toHaveBeenCalled();
+    expect(mocks.refreshPublic).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the exact target freeze-day boundary active", async () => {
+    mocks.campaignFindFirst.mockResolvedValue({ viewFreezeDays: 14 });
+    mocks.accountFindMany.mockResolvedValueOnce([pfm()]);
+    mocks.postFindMany.mockResolvedValueOnce([{
+      platformPostId: "boundary", platform: "INSTAGRAM",
+      permalinkUrl: "https://www.instagram.com/reel/boundary/", caption: null,
+      mediaUrl: null, mediaType: "REEL", postedAt: new Date("2026-08-30T10:00:00Z"),
+      viewCount: 12, likeCount: 2, commentCount: 1, shareCount: 0,
+      viewsSyncedAt: new Date("2026-09-01T10:00:00Z"), viewsFrozen: true,
+    }]);
+    mocks.sync.mockResolvedValue({
+      synced: 0, errors: 0,
+      feedCoverage: {
+        complete: true,
+        observedAt: "2026-09-13T10:00:00Z",
+        platformPostIds: ["boundary"],
+        refreshedPlatformPostIds: [],
+      },
+    });
+
+    await refreshManualAccount(account({
+      boostedFeedSyncState: {
+        v: 1, platform: "INSTAGRAM", campaignId: "campaign", handle: "creator",
+        pageId: "native-ig", phase: "refresh", cursor: null, previousCursor: null,
+        startDate: null, completedAt: null, nextSyncAt: "2026-09-14T00:00:00Z", revision: 1,
+      },
+    }));
+
+    expect(mocks.persistPublic).not.toHaveBeenCalled();
+    expect(mocks.refreshPublic).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back to public without bridging when the matching PFM sync reports row errors", async () => {
     const normal = pfm();
     mocks.accountFindMany.mockResolvedValueOnce([normal]);
     mocks.postFindMany.mockResolvedValue([]);
     mocks.sync.mockResolvedValue({
       synced: 1, errors: 1,
-      feedCoverage: { complete: true, observedAt: "2026-09-13T10:00:00Z", platformPostIds: ["bad-row"] },
+      feedCoverage: { complete: true, observedAt: "2026-09-13T10:00:00Z", platformPostIds: ["bad-row"], refreshedPlatformPostIds: ["bad-row"] },
     });
 
     const result = await refreshManualAccount(account({
@@ -306,7 +414,7 @@ describe("refreshManualAccount", () => {
     }]);
     mocks.sync.mockResolvedValue({
       synced: 1, errors: 0,
-      feedCoverage: { complete: true, observedAt: "2026-09-13T10:00:00Z", platformPostIds: ["unstamped"] },
+      feedCoverage: { complete: true, observedAt: "2026-09-13T10:00:00Z", platformPostIds: ["unstamped"], refreshedPlatformPostIds: ["unstamped"] },
     });
 
     await refreshManualAccount(account({
