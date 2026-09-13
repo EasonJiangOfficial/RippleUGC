@@ -6,6 +6,7 @@ import { getPublisher } from "@/lib/redis-pubsub";
 import { captureRapidApiHeaders, meterRapidApiRequest } from "@/lib/capacity/instrument";
 import { meterUsage } from "@/lib/usage/meter";
 import { extractPostIdFromPermalink } from "@/lib/partner-analytics/metrics";
+import { facebookResolverUrl } from "@/lib/scrape/facebook-account-url";
 
 export const FACEBOOK_SCRAPER_HOST = "facebook-scraper3.p.rapidapi.com";
 export class FacebookScraperError extends Error {
@@ -121,11 +122,11 @@ export function createFacebookResourceScraper(kind: "PAGE" | "PROFILE", options:
     }
   };
   return {
-    async resolveAccount(handle: string): Promise<string> {
-      // Handles come from adminAttachPartnerHandle; construct a fixed-host URL.
-      if (!/^[A-Za-z0-9._-]+$/.test(handle)) throw new FacebookScraperError("payload");
-      const body = record(await request(`/${resource}/${idField}`, { url: `https://facebook.com/${handle}` }));
-      if (typeof body[idField] !== "string" || !/^\d+$/.test(body[idField] as string)) throw new FacebookScraperError("payload");
+    async resolveAccount(handleOrUrl: string): Promise<string> {
+      let url: string;
+      try { url = facebookResolverUrl(handleOrUrl); } catch { throw new FacebookScraperError("payload"); }
+      const body = record(await request(`/${resource}/${idField}`, { url }));
+      if (typeof body[idField] !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(body[idField] as string)) throw new FacebookScraperError("payload");
       return body[idField] as string;
     },
     async posts(pageId: string, cursor: string | null, startDate?: string): Promise<FacebookPostPage> {
