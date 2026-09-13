@@ -20,6 +20,7 @@ import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { PendingApprovalNotice } from "@/components/posts/PendingApprovalNotice";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { hasFinalVideo } from "@/components/posts/RawClipsArea";
 import { PostEditorContact } from "@/components/editing/AssignedEditorContact";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
@@ -958,6 +959,12 @@ export default function PostDetailPage() {
     script: post.script,
   };
   const targetlessIncomplete = isTargetlessIncomplete(targetlessStatusArgs);
+  const scheduledWithFinalVideo = post.status === "SCHEDULED" &&
+    !targetlessIncomplete && hasFinalVideo({
+      videoId: post.video?.id ?? post.videoId,
+      creativePhase: post.creativePhase,
+      editedVideoId: post.editedVideo?.id,
+    });
   // ⛳ Boosted change freeze — see `boostedFreezeLockReason`. Null on a normal
   // post and on a boosted one still more than 3 hours out.
   const boostedDeleteLock = boostedFreezeLockReason(post);
@@ -1125,11 +1132,9 @@ export default function PostDetailPage() {
               Lite creator WITH an assigned editor is allowed here exactly as
               they are everywhere else. No provider is needed — the hook
               fetches for itself when there is none (see SendClipsAccess). */}
-          {/* NOT gated on `post.video` any more. A row created by the Plan path
-              has no video by design, so that gate blanked this page for exactly
-              the posts the Plan flow makes. The shared control renders disabled
-              with a visible reason instead. */}
-          <div className="px-3 pb-3">
+          {/* A scheduled final video needs no new editor handoff. Drafts and
+              unfinished cuts retain the shared control's existing rules. */}
+          {!scheduledWithFinalVideo && <div className="px-3 pb-3">
             <SendClipsToEditorButton
               postId={post.id}
               status={post.status}
@@ -1143,7 +1148,7 @@ export default function PostDetailPage() {
                 )
               }
             />
-          </div>
+          </div>}
         </Card>
 
 

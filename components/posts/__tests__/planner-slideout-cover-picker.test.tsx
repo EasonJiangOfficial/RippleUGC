@@ -177,11 +177,23 @@ beforeEach(() => {
 
 describe("the cover picker follows the video, not the branch", () => {
   it("hides the cover on an existing Boosted post even without campaign props", async () => {
-    stubFetch(makePost({ video: VIDEO, premiumRail: true }));
+    stubFetch(makePost({ video: VIDEO, premiumRail: true, targets: [{ ...TARGET, igTrialReelType: "manual" }] }));
     render(<PlannerSlideout {...slideoutProps()} />);
     await screen.findByText("serum.mp4");
     expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pick a frame" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Instagram settings")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("instagram-settings-edit")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Trial Reel/)).not.toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+  });
+
+  it("keeps saved Normal post cover and Trial Reel settings on a Boosted campaign", async () => {
+    stubFetch(makePost({ video: VIDEO, premiumRail: false, targets: [{ ...TARGET, igTrialReelType: "manual" }] }));
+    render(<PlannerSlideout {...slideoutProps({ campaigns: [{ id: "camp-1", name: "Personal Brand", color: "#3b82f6", fulfilment: "BOOSTED", connectedAccounts: [] }] })} />);
+    await expectPicker();
+    fireEvent.click(await screen.findByTestId("instagram-settings-edit"));
+    expect(screen.getByRole("switch", { name: "Post as a Trial Reel" })).toBeChecked();
   });
 
   it("hides the create cover on Boosted and restores it on Normal", async () => {

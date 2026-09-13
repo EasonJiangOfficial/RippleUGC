@@ -257,6 +257,13 @@ async function expectRefusalHiddenButAnnounced(button: HTMLElement) {
 }
 
 describe("post planner slide-out — single existing post", () => {
+  it("hides editor handoff for a scheduled final video", async () => {
+    stubFetch(makePost({ videoId: VIDEO.id }), WITH_EDITOR);
+    render(<PlannerSlideout {...slideoutProps()} />);
+    await screen.findByText(VIDEO.filename);
+    await expectNoClipsSurface();
+  });
+
   it("PRO/MAX with no editor: no control AND no raw-clips card (2026-08-21)", async () => {
     stubFetch(makePost(), PAID_NO_EDITOR);
     render(<PlannerSlideout {...slideoutProps()} />);

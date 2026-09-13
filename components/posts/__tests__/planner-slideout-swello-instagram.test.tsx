@@ -12,11 +12,11 @@ const account = { id: "mapped", platform: "INSTAGRAM", username: "synthetic", to
 const props = { open: true, onClose: vi.fn(), campaignId: "campaign", campaignName: "Synthetic", campaignColor: "#123456", campaignAccounts: [account], campaigns: [{ id: "campaign", name: "Synthetic", color: "#123456", fulfilment: "BOOSTED" as const, connectedAccounts: [account] }], prefillDate: "2026-10-01", onPostCreated: vi.fn() };
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); vi.stubGlobal("EventSource", class { close() {} }); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }))); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-it("starts unconfirmed, persists explicit IG-only choice and restores native trial preferences", async () => {
+it("starts unconfirmed, persists explicit IG-only choice and keeps Boosted Trial Reels hidden", async () => {
   const view = render(<PlannerSlideout {...props} />);
   const mode = await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" });
   expect(mode).not.toBeChecked();
-  fireEvent.click(screen.getByRole("switch", { name: "Post as a Trial Reel" }));
+  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
   fireEvent.click(mode);
   expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).not.toBeChecked();
   expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
@@ -24,7 +24,7 @@ it("starts unconfirmed, persists explicit IG-only choice and restores native tri
   view.unmount(); render(<PlannerSlideout {...props} />);
   expect(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).toBeChecked();
   fireEvent.click(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
-  expect(screen.getByRole("switch", { name: "Post as a Trial Reel" })).toBeChecked();
+  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
 });
 it("clears consent when changing the video source", async () => {
   render(<PlannerSlideout {...props} />);

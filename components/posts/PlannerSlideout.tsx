@@ -4060,9 +4060,10 @@ export function PlannerSlideout({
         {(() => {
           const igTargets = existingPost.targets.filter(
             (t) =>
-              shouldShowInstagramSettings(t.connectedAccount.platform, {
-                boosted: premiumRail,
-              }) &&
+              (shouldShowInstagramSettings(t.connectedAccount.platform, {
+                boosted: existingPost.premiumRail === true,
+              }) || (t.connectedAccount.platform === "INSTAGRAM" &&
+                typeof t.igFacebookCrosspost === "boolean")) &&
               t.status !== "PUBLISHED" &&
               t.status !== "PUBLISHING",
           );
@@ -4097,7 +4098,7 @@ export function PlannerSlideout({
                   {igTargets.map((t) => (
                     <div key={t.connectedAccount.id} className="space-y-3">
                     {(existingInstagramAvailable(t.connectedAccount.id) || typeof editSwelloInstagram[t.connectedAccount.id] === "boolean") && <SwelloInstagramSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} value={editSwelloInstagram[t.connectedAccount.id] ?? null} available={existingInstagramAvailable(t.connectedAccount.id)} facebookAvailable={existingFacebookAvailable(t.connectedAccount.id)} disabled={isSavingInstagram} onChange={value => setEditSwelloInstagram(prev => ({ ...prev, [t.connectedAccount.id]: value }))} />}
-                    {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && !premiumRail && <InstagramPostSettings
+                    {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && !existingPost.premiumRail && <InstagramPostSettings
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
                       settings={
@@ -5567,7 +5568,9 @@ export function PlannerSlideout({
           .map((id) => validAccounts.find((a) => a.id === id))
           .filter(
             (a): a is NonNullable<typeof a> =>
-              !!a && shouldShowInstagramSettings(a.platform, { boosted: premiumRail }),
+              !!a && (shouldShowInstagramSettings(a.platform, { boosted: premiumRail }) ||
+                (a.platform === "INSTAGRAM" && (instagramSwelloAvailable(a) ||
+                  typeof swelloInstagramByAccount[a.id] === "boolean"))),
           )
           .map((acc) => (
             <div key={acc.id} className="space-y-3">
