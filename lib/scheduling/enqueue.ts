@@ -189,10 +189,10 @@ export async function enqueueScheduledPublish(
   args: EnqueueScheduledPublishArgs,
 ): Promise<EnqueuedPublishJob> {
   const { postId, scheduledAt, intent, afterEnqueue } = args;
-  const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } } });
+  const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, premiumRail: true, publishHandoff: true, publishJobId: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } } });
   const alreadySwello = owner?.publishTransport === "SWELLO" || owner?.publishTransport === SWELLO_PENDING_TRANSPORT;
   const selectedSwello = alreadySwello || (owner && isLegacyPublishTransport(owner) &&
-    (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || owner.targets?.some(hasExplicitSwelloIntent)) &&
+    (owner.premiumRail || process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || owner.targets?.some(hasExplicitSwelloIntent)) &&
     await prisma.$transaction(tx => selectSwelloTransportInTx(tx, { scheduledPostId: postId, userId: intent.userId })));
   if (selectedSwello) {
     // Outside all legacy charge/compensation blocks. A disabled, blocked, or
@@ -216,6 +216,9 @@ export async function enqueueScheduledPublish(
   }
   if (!owner || !isLegacyPublishTransport(owner)) throw new LegacyTransportRefusal();
   if (owner.targets?.some(hasExplicitSwelloIntent)) throw new LegacyTransportRefusal();
+  // Selection can lose a race or refuse an incomplete row. A new Boosted post
+  // must still never acquire a Sheet/queue owner; existing handoffs keep theirs.
+  if (owner.premiumRail && !owner.publishHandoff && !owner.publishJobId) throw new LegacyTransportRefusal();
 
   // ⛳ ONE RESOLUTION — IT DECIDES THE RAIL *AND* THE PRICE.
   //

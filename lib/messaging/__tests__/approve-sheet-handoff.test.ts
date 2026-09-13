@@ -140,7 +140,6 @@ vi.mock("@/lib/scheduling/hooks", async (importOriginal) => {
 });
 
 import { handleApprovalDecision } from "@/lib/messaging";
-import { SHEET_HANDOFF_CLAIM_DATA } from "@/lib/scheduling/destination";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
 const CREATOR = "creator-1";
@@ -192,6 +191,13 @@ function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
 beforeEach(() => {
   delete process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED;
   selectSwello.mockReset(); submitSwello.mockReset();
+  selectSwello.mockImplementation(async (_tx, { scheduledPostId }) => {
+    const row = store.posts.get(scheduledPostId);
+    if (!row?.premiumRail || row.publishHandoff || row.publishJobId) return false;
+    row.publishTransport = "SWELLO_PENDING";
+    return true;
+  });
+  submitSwello.mockResolvedValue({ status: "DISABLED" });
   store.posts.clear();
   store.targets.length = 0;
   store.users.clear();
@@ -209,7 +215,7 @@ afterEach(() => {
   process.env = { ...ORIGINAL_ENV };
 });
 
-describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queue", () => {
+describe("brand approve — new Boosted posts select Swello", () => {
   beforeEach(configureSheet);
 
   it.each([false, true, "disabled"])("selected approval never falls back when dispatch state=%s", async (throws) => {
@@ -235,7 +241,7 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
     expect(publishEvent).toHaveBeenCalled();
   });
 
-  it("enqueues NOTHING and marks the row handed off, inside the atomic claim", async () => {
+  it("selects Swello without writing a Sheet row or native queue job", async () => {
     store.users.set(CREATOR, PAID);
     seedHeldPost("post-1");
 
@@ -247,13 +253,14 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
 
     const row = store.posts.get("post-1");
     expect(row.status).toBe("SCHEDULED");
-    expect(row.publishHandoff).toBe("SHEET_PENDING");
+    expect(row.publishHandoff).toBeNull();
+    expect(row.publishTransport).toBe("SWELLO_PENDING");
     expect(row.publishHandoffAt).toBeNull();
     expect(row.publishJobId).toBeNull();
-    expect(sheetWrite).toHaveBeenCalledWith("post-1");
+    expect(sheetWrite).not.toHaveBeenCalled();
   });
 
-  it("writes the marker in the SAME claim as the status flip — never a job-less gap", async () => {
+  it("claims the approved video before selecting Swello in the same transaction", async () => {
     // The claim is the only atomic moment here. If the marker were a second
     // write, the row would be observable as (SCHEDULED, no rail) in between, and
     // `recoverOverdueScheduledPosts` re-enqueues exactly that shape within ~2min.
@@ -284,7 +291,6 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
     expect(claim.data).toMatchObject({
       status: "SCHEDULED",
       reviewDecidedVideoId: "vid-1",
-      ...SHEET_HANDOFF_CLAIM_DATA,
     });
   });
 
@@ -299,7 +305,7 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
     expect(publishEvent).toHaveBeenCalledWith("post-3", { status: "SCHEDULED" });
   });
 
-  it("a FAILED Sheet write does NOT roll the approval back — and never mints a job", async () => {
+  it("does not call an unavailable Sheet writer for new Boosted approval", async () => {
     // ⛔ The opposite of the queue arm's rollback, on purpose. Re-holding would
     // let a re-approve append a SECOND Sheet row (a failed append is not proof
     // nothing was appended), and a human would post the video twice. The row
@@ -317,7 +323,8 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
     expect(res.success).toBe(true);
     const row = store.posts.get("post-4");
     expect(row.status).toBe("SCHEDULED");
-    expect(row.publishHandoff).toBe("SHEET_PENDING");
+    expect(row.publishHandoff).toBeNull();
+    expect(row.publishTransport).toBe("SWELLO_PENDING");
     expect(row.publishJobId).toBeNull();
     expect(queueAdd).not.toHaveBeenCalled();
   });
@@ -335,34 +342,23 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
 describe("brand approve — the post is charged for the rail this approval chooses", () => {
   beforeEach(configureSheet);
 
-  it("⛳ a MAX post routed to the Sheet is charged, from the SAME plan the routing used", async () => {
+  it("defers new Boosted debit to Swello authorization", async () => {
     store.users.set(CREATOR, PAID);
     seedHeldPost("post-c1");
 
     const res = await handleApprovalDecision("post-c1", null, "APPROVED", "brand-1", "Acme");
 
     expect(res.success).toBe(true);
-    expect(chargeMock).toHaveBeenCalledTimes(1);
-    const [intent, postId, destination] = chargeMock.mock.calls[0] as [any, string, string];
-    expect(postId).toBe("post-c1");
+    expect(chargeMock).not.toHaveBeenCalled();
+    expect(submitSwello).toHaveBeenCalledWith({ userId: CREATOR, scheduledPostId: "post-c1" });
     // ⛳ THE DESTINATION IS HANDED TO THE CHARGE, NOT RE-DERIVED BY IT. This
     // approval resolved EXTERNAL_SHEET; the seam is told that verdict rather
     // than reading `Campaign.fulfilment` a second time and possibly disagreeing
     // with the rail the post was just put on.
-    expect(destination).toBe("EXTERNAL_SHEET");
-    expect(intent).toMatchObject({
-      userId: CREATOR,
-      hasVideo: true,
-      willPublish: true,
-      // The row's persisted opt-in, and the plan resolved ONCE for this
-      // approval — the same value handed to `resolvePublishDestination`, so the
-      // charge and the destination cannot be computed from two different reads.
-      premiumRail: true,
-      plan: "MAX",
-    });
+    expect(store.posts.get("post-c1").publishTransport).toBe("SWELLO_PENDING");
   });
 
-  it("charges BEFORE the claim, so a refusal leaves the post held and re-approvable", async () => {
+  it("never enters the old credit hook when new Boosted authorization owns debit", async () => {
     const { ScheduleCreditsRefusedError } = await import("@/lib/scheduling/hooks");
     store.users.set(CREATOR, PAID);
     seedHeldPost("post-c2");
@@ -380,11 +376,12 @@ describe("brand approve — the post is charged for the rail this approval choos
 
     const res = await handleApprovalDecision("post-c2", null, "APPROVED", "brand-1", "Acme");
 
-    expect(res.success).toBe(false);
-    expect(res.error).toContain("credits");
+    expect(res.success).toBe(true);
+    expect(chargeMock).not.toHaveBeenCalled();
+    expect(submitSwello).toHaveBeenCalled();
     // Nothing moved: no Sheet row, no job, still decidable.
     const row = store.posts.get("post-c2");
-    expect(row.status).toBe("PENDING_APPROVAL");
+    expect(row.status).toBe("SCHEDULED");
     expect(row.publishHandoff).toBeNull();
     expect(row.publishJobId).toBeNull();
     expect(sheetWrite).not.toHaveBeenCalled();
@@ -405,7 +402,7 @@ describe("brand approve — everything Q4 does NOT name is byte-identical", () =
   it("LITE still auto-publishes through the queue with a minted job id", async () => {
     configureSheet();
     store.users.set(CREATOR, LITE);
-    seedHeldPost("post-l1");
+    seedHeldPost("post-l1", { premiumRail: false });
 
     const res = await handleApprovalDecision("post-l1", null, "APPROVED", "brand-1", "Acme");
 
@@ -417,7 +414,7 @@ describe("brand approve — everything Q4 does NOT name is byte-identical", () =
     expect(typeof row.publishJobId).toBe("string");
   });
 
-  it("a MAX post still auto-publishes while the Sheet is UNCONFIGURED (the rollout gate)", async () => {
+  it("keeps Swello ownership when the Sheet is unconfigured", async () => {
     // The gate is the deliberate fail-closed: until an operator provisions the
     // Sheet, routing here would strand every PRO/MAX approval in a queue that
     // does not exist.
@@ -426,9 +423,9 @@ describe("brand approve — everything Q4 does NOT name is byte-identical", () =
 
     await handleApprovalDecision("post-g1", null, "APPROVED", "brand-1", "Acme");
 
-    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(queueAdd).not.toHaveBeenCalled();
     expect(sheetWrite).not.toHaveBeenCalled();
-    expect(store.posts.get("post-g1").publishHandoff).toBeNull();
+    expect(store.posts.get("post-g1").publishTransport).toBe("SWELLO_PENDING");
   });
 
   it("a VIDEOLESS held row is never routed (nothing to hand a human)", async () => {
@@ -498,7 +495,7 @@ describe("brand approve — everything Q4 does NOT name is byte-identical", () =
     expect(res.error).toMatch(/already/i);
 
     // The charge seam was entered (it precedes the claim) ...
-    expect(chargeMock).toHaveBeenCalled();
+    expect(chargeMock).not.toHaveBeenCalled();
     // ... and the transaction it ran in rejected, which is what makes the
     // debit roll back in Postgres instead of committing beside a lost claim.
     const txResult = (prisma.$transaction as any).mock.results.at(-1);

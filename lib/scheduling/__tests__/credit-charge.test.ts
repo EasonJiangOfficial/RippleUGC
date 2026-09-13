@@ -653,7 +653,7 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
     expect(fp.ledgerEntries.size).toBe(0);
   });
 
-  it("an opted-in post is NOT charged when the partner rail cannot be DELIVERED", async () => {
+  it("Sheet configuration no longer changes the Boosted price", async () => {
     // Availability is an input to the rail, not a schedule refusal.
     vi.unstubAllEnvs();
     for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, "");
@@ -661,7 +661,7 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
 
     await createScheduledPostRow(intent(), insert("post_undeliverable"));
 
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
   });
 });
 

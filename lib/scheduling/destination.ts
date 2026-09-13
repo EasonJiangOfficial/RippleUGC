@@ -57,7 +57,6 @@ import {
   resolvePublishRouting,
 } from "@/lib/plan/publish-routing";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
-import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
 import type { ScheduleIntent } from "./types";
 
 /**
@@ -377,37 +376,10 @@ export async function resolvePublishDestination(
     windDownRow = user;
   }
 
-  // ⚠️ ROLLOUT GATE — READ THIS BEFORE DELETING IT ═══════════════════════════
-  // Whether a post SHOULD hand off and whether this service CAN hand off are two
-  // questions, and right now, in every environment that exists, the second
-  // answer is no: spec Q4 records that Google Sheets access is entirely new to
-  // this repo — no `spreadsheets` scope is consented anywhere, no service
-  // account exists, and `HANDOFF_SHEET_ID` / `HANDOFF_SHEET_REFRESH_TOKEN` are
-  // set nowhere.
-  //
-  // Without this gate, merging Q4 would have made EVERY PRO/MAX schedule request
-  // throw the instant it deployed — 139 MAX users and 1 PRO user unable to
-  // schedule anything, with no staff queue receiving the work either, because
-  // the Sheet those posts are "handed to" does not exist.
-  //
-  // So the premium rail ACTIVATES WITH ITS CONFIGURATION. Until the Sheet is
-  // provisioned the handoff is a no-op and the existing publish pipeline serves
-  // everyone; the moment an operator sets the four variables it begins with no
-  // deploy.
-  //
-  // ⚠️ AVAILABILITY IS FED INTO `resolvePublishRouting`, NOT CHECKED AFTER IT,
-  // AND THAT IS THE FIX FOR A REAL HOLE. `lib/scheduling/hooks.ts` charges 2
-  // credits for the PREMIUM rail using the same function. If this module
-  // downgraded an unavailable rail on its own, the charge would still see
-  // "PREMIUM" and the creator would pay for a partner post that quietly
-  // auto-published. One function, three inputs, both answers.
-  //
-  // ⚠️ The gate is on CONFIGURATION ONLY, and it is checked HERE, at routing
-  // time, never inside the delivery path. Once configured, a Sheet write that
-  // FAILS must still refuse loudly and leave the post unpublished
-  // (`lib/sheets/handoff-writer.ts`) — a transient Google outage must never
-  // fall back to auto-publishing.
-  const missing = missingHandoffSheetEnvVars();
+  // Boosted eligibility and price no longer depend on Sheet credentials.
+  // New Boosted delivery selects Swello before this legacy destination seam;
+  // its authorization controls readiness and debit. EXTERNAL_SHEET remains the
+  // historical price/destination value for already-owned legacy handoffs.
 
   // ⛳ THE RAIL IS THE CAMPAIGN (owner, 2026-08-15). Invert of the old
   // `!intent.premiumRail` skip: no campaign ⇒ not boosted, no read. A
@@ -422,21 +394,11 @@ export async function resolvePublishDestination(
   const routing = resolvePublishRouting({
     plan,
     premiumRail: intent.premiumRail,
-    premiumRailAvailable: missing.length === 0,
+    premiumRailAvailable: true,
     campaignBoosted,
   });
   if (routing !== "EXTERNAL_HANDOFF") {
-    if (missing.length > 0 && campaignBoosted && isExternalHandoffPlan(plan)) {
-      console.warn(
-        `[scheduling] post ${intent.userId}/${intent.origin ?? "?"} is on a BOOSTED ` +
-          `campaign, but the handoff Sheet is NOT configured on this service ` +
-          `(${missing.join(", ")} missing or blank). Falling back to the publish queue — ` +
-          `this post WILL auto-publish on the API rail, and it was NOT charged the ` +
-          `PREMIUM_POST credits. Provision the Sheet to activate the partner rail.`,
-      );
-    }
     if (
-      missing.length === 0 &&
       campaignBoosted === false &&
       isExternalHandoffPlan(plan) &&
       intent.premiumRail

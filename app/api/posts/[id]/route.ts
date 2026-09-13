@@ -3335,7 +3335,7 @@ async function patchHandler(
         const requestedDefaults = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults) || Object.values(instagramSettings ?? {}).some(usesSwelloInstagram);
         const existingDefaults = await tx.postTarget.findMany({ where: { scheduledPostId: id, ...explicitSwelloIntentWhere }, select: { connectedAccountId: true } });
         const retainedDefaults = existingDefaults.some(target => (!postToAccountIds || postToAccountIds.includes(target.connectedAccountId)) && !tiktokSettings?.[target.connectedAccountId] && !youtubeSettings?.[target.connectedAccountId] && !instagramSettings?.[target.connectedAccountId]);
-        if (requestedDefaults || retainedDefaults) return { charged: false };
+        if (effectivePremiumRail || requestedDefaults || retainedDefaults) return { charged: false };
         return recordScheduledPostPublishable(
           { ...promotionIntent, tx },
           id,
@@ -4821,11 +4821,11 @@ async function patchHandler(
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } },
+        select: { status: true, premiumRail: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
       if (locked.publishTransport !== null) throw new PostTransportOwnedError();
-      const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || locked.targets?.some(hasExplicitSwelloIntent);
+      const swelloSelectionEnabled = locked.premiumRail || process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || locked.targets?.some(hasExplicitSwelloIntent);
       if (swelloSelectionEnabled &&
           (locked.userId !== updated.userId || locked.campaignId !== updated.campaignId)) {
         return { ok: false as const, reason: "stale" as const };
@@ -4865,6 +4865,7 @@ async function patchHandler(
         if (await selectSwelloTransportInTx(tx, { scheduledPostId: id, userId: updated.userId })) {
           return { ok: true as const, row: { ...ready, publishTransport: SWELLO_PENDING_TRANSPORT }, toSheet: false, toSwello: true };
         }
+        if (locked.premiumRail) throw new PostTransportOwnedError();
       }
 
       // ⛳ THE ONE RESOLUTION, UNDER THE LOCK. Everything the money depends on —
@@ -5295,7 +5296,7 @@ async function patchHandler(
     !hasOpenPaidEditRequest(post) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   const rescheduleToSwello = canEnqueue && effectiveScheduledAt &&
-      (updated.publishTransport === SWELLO_PENDING_TRANSPORT || (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" &&
+      (updated.publishTransport === SWELLO_PENDING_TRANSPORT || ((updated.premiumRail || process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true") &&
       !updated.publishJobId && !updated.publishHandoff && await prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
         if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;
@@ -5312,6 +5313,7 @@ async function patchHandler(
     await submitSelectedSwello();
   }
   if (canEnqueue && effectiveScheduledAt && !rescheduleToSwello) {
+    if (updated.premiumRail && !updated.publishHandoff && !updated.publishJobId) throw new PostTransportOwnedError();
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.
     const newJobId = `post-${id}-${Date.now()}`;
     // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 2 of 4, CLOSED, AND IT WAS

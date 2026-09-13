@@ -52,9 +52,9 @@ export async function buildSwelloScheduleSnapshotInTx(
   await tx.$queryRaw`SELECT id FROM "Video" WHERE id=${post.videoId!} FOR UPDATE`;
   const video = await tx.video.findUnique({ where: { id: post.videoId! } });
   if (!video || video.userId !== input.userId || video.clipsDeletedAt || !video.storagePath || video.sizeBytes <= BigInt(0) || !video.mimeType.startsWith("video/")) return refuse("VIDEO_NOT_READY");
-  // The scheduling contract drops covers/comments and per-post interaction
-  // settings. Keep refusing requested features the provider cannot honor.
-  if (post.firstComment || video.coverImagePath || video.coverFrameMs !== null || video.coverCrop !== null) return refuse("UNSUPPORTED_SETTINGS");
+  // Covers and Trial Reels are disabled for Boosted; ignore retained native
+  // preferences. Still refuse other requested features Swello cannot honor.
+  if (post.firstComment) return refuse("UNSUPPORTED_SETTINGS");
   const targets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, include: { connectedAccount: { select: { platform: true } } }, orderBy: { id: "asc" } });
   if (!targets.length) return refuse("TARGET_NOT_READY");
   if (targets.some(t => t.connectedAccount.platform === "FACEBOOK")) return refuse("UNSUPPORTED_FACEBOOK");
@@ -62,6 +62,7 @@ export async function buildSwelloScheduleSnapshotInTx(
   for (const target of targets) {
     if (target.status !== "SCHEDULED" || target.providerPostId || target.platformPostId || target.publishedAt) return refuse("TARGET_NOT_READY");
     const platform = target.connectedAccount.platform;
+    if (platform !== "INSTAGRAM" && target.igTrialReelType) return refuse("UNSUPPORTED_SETTINGS");
     const swelloTikTok = platform === "TIKTOK" && target.swelloUseAccountDefaults === true;
     if (target.tiktokSoundUrl != null && (!swelloTikTok || !tikTokSoundUrlSchema.safeParse(target.tiktokSoundUrl).success)) return refuse("UNSUPPORTED_SETTINGS");
     const swelloYouTube = platform === "YOUTUBE" && target.swelloUseAccountDefaults === true;
@@ -70,7 +71,7 @@ export async function buildSwelloScheduleSnapshotInTx(
     if (swelloYouTube && (!target.youtubeTitle?.trim() || target.youtubeTitle.length > 100)) return refuse("UNSUPPORTED_SETTINGS");
     // Only explicit consent supersedes saved native interaction/privacy choices.
     // Commercial disclosure requirements are never discarded by this mode.
-    if ((!swelloTikTok && !["INSTAGRAM", "YOUTUBE"].includes(platform)) || (target.swelloUseAccountDefaults === true && !swelloTikTok && !swelloYouTube) || (!swelloInstagram && target.igTrialReelType) || (!swelloTikTok && (target.tiktokAllowComment || target.tiktokAllowDuet || target.tiktokAllowStitch)) || target.tiktokIsBrandOrganic || target.tiktokIsBrandedContent || (!swelloYouTube && target.youtubeCategoryId)) return refuse("UNSUPPORTED_SETTINGS");
+    if ((!swelloTikTok && !["INSTAGRAM", "YOUTUBE"].includes(platform)) || (target.swelloUseAccountDefaults === true && !swelloTikTok && !swelloYouTube) || (!swelloTikTok && (target.tiktokAllowComment || target.tiktokAllowDuet || target.tiktokAllowStitch)) || target.tiktokIsBrandOrganic || target.tiktokIsBrandedContent || (!swelloYouTube && target.youtubeCategoryId)) return refuse("UNSUPPORTED_SETTINGS");
     // Public privacy and not-for-kids are fixed on Swello. They need no wire
     // fields, but an explicit conflicting choice must never be discarded.
     if (!swelloTikTok && target.tiktokPrivacyLevel !== null) return refuse("UNSUPPORTED_SETTINGS");

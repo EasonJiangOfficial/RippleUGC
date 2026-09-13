@@ -68,10 +68,11 @@ export async function createScheduledPostRow<R extends { id: string }>(
 ): Promise<R> {
   await assertSchedulingAllowed(intent);
   const row = await create();
-  // Explicit provider-default consent defers its debit to immutable Swello
-  // authorization. Other rows keep the existing creation charge. Selection and
-  // either choice remain in the caller transaction; held rows select on release.
+  // New Boosted posts select Swello before charging. Immutable authorization
+  // owns the debit; disabled sending or missing mappings cannot charge here.
+  // Held rows select on release. Native rows keep their existing behavior.
   if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
+    if (await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) return row;
     const explicitDefaults = await intent.tx.postTarget.findFirst({ where: { scheduledPostId: row.id, ...explicitSwelloIntentWhere }, select: { id: true } });
     if (explicitDefaults) {
       if (!await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) throw new Error("Explicit Swello consent could not retain its publishing transport.");
@@ -79,9 +80,6 @@ export async function createScheduledPostRow<R extends { id: string }>(
     }
   }
   await recordScheduledPostsCreated(intent, [row.id]);
-  if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
-    await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId });
-  }
   return row;
 }
 

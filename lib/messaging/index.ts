@@ -797,13 +797,13 @@ export async function handleApprovalDecision(
           await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
           if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
           await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
-          const currentOwner = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } } });
+          const currentOwner = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, premiumRail: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } } });
           if (!currentOwner) throw new ApprovalClaimLostError();
           if (!isLegacyPublishTransport(currentOwner)) throw new ApprovalTransportRefusal();
           const explicitSwelloDefaults = currentOwner.targets?.some(hasExplicitSwelloIntent);
           // Explicit Swello consent is charged only by immutable authorization,
           // never by the legacy approval hook while sending may be disabled.
-          if (!explicitSwelloDefaults) await recordScheduledPostPublishable(
+          if (!explicitSwelloDefaults && !currentOwner.premiumRail) await recordScheduledPostPublishable(
             {
               ...railIntent,
               origin: "CREATOR_API",
@@ -814,7 +814,7 @@ export async function handleApprovalDecision(
             postId,
             handOffToSheet ? "EXTERNAL_SHEET" : "PUBLISH_QUEUE",
           );
-          const swelloSelectionEnabled = process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || explicitSwelloDefaults;
+          const swelloSelectionEnabled = currentOwner.premiumRail || process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || explicitSwelloDefaults;
           const claimed = await claimPost(tx, swelloSelectionEnabled);
           // ⛳ THE CLAIM MUST DECIDE THE CHARGE, NOT FOLLOW IT.
           // `updateMany` matching zero rows is NOT an error, so without this
@@ -831,7 +831,7 @@ export async function handleApprovalDecision(
             if (swelloSelected) {
               await tx.postTarget.updateMany({ where: { scheduledPostId: postId, status: "PENDING_APPROVAL" }, data: { status: "SCHEDULED" } });
             } else {
-              if (explicitSwelloDefaults) throw new ApprovalTransportRefusal();
+              if (explicitSwelloDefaults || currentOwner.premiumRail) throw new ApprovalTransportRefusal();
               await tx.scheduledPost.update({ where: { id: postId, publishTransport: null }, data: handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId } });
             }
           }

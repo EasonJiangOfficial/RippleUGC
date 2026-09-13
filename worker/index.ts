@@ -202,6 +202,7 @@ import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { runCreditCycle } from "@/lib/credits/cycle-driver";
 import { runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
+import { logDrivePublishOutcome } from "./drive-publish-outcome";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
 import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
 import {
@@ -6285,7 +6286,7 @@ async function dispatchDriveImportedPost(args: {
     // paths now use. Parity with the manual / planner / drive-batch paths:
     // the ~5-min-before warm-up reminder is queued inside the helper so Drive
     // auto-scheduled posts get the same nudge instead of silently skipping it.
-    await enqueueScheduledPublish({
+    const outcome = await enqueueScheduledPublish({
       postId: post.id,
       scheduledAt: scheduleTime,
       intent: {
@@ -6348,6 +6349,7 @@ async function dispatchDriveImportedPost(args: {
       // warmup reminders with the POST's own userId (there is no session on this
       // path) and minted NO `VaWarmupTask` rows. Gone with the warmup product.
     });
+    logDrivePublishOutcome(outcome);
     // ⛔ NO SECOND ENQUEUE HERE. Production's version of this branch minted its
     // own jobId and called `postQueue.add` + `enqueuePostReminder` inline; the
     // catch-up merge left that tail sitting under V2's
