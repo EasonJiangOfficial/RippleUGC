@@ -107,18 +107,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// LOCATOR ONLY — not an assertion. The composer copy was deliberately
-// rewritten on 2026-08-17 (2d2c53c9d) when link-pasting landed, and
-// `AskPanel-wait.test.tsx` + `AskPanelFullPage.test.tsx` both pin the current
-// string. This file quoted the pre-rewrite copy, which is why every case in it
-// failed to even find the textbox after the v2/catchup merge.
-const COMPOSER =
-  "Ask anything, or paste a TikTok or Instagram link for its script…";
-
 /** Type a question into the inline console and send it. */
 async function ask(question: string) {
   const user = userEvent.setup();
-  const box = screen.getByPlaceholderText(COMPOSER);
+  // A completed research answer opens full-page chat with different copy.
+  // Both views expose exactly one visible composer textbox.
+  const box = screen.getByRole("textbox");
   await user.type(box, question);
   await user.click(screen.getByRole("button", { name: "Send question" }));
 }

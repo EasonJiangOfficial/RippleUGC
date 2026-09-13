@@ -297,7 +297,7 @@ describe("the rail toggle on a BOOSTED deal", () => {
     await screen.findByTestId(TOGGLE);
     chooseRail("NORMAL");
     const note = await screen.findByTestId(GUIDANCE);
-    expect(note.textContent).toMatch(/auto-warm-up is\s+not included/i);
+    expect(note.textContent).toMatch(/warmup is\s+not included/i);
     // The way OUT is named on the surface that has one.
     expect(note.textContent).toMatch(/pick Boosted/i);
   });

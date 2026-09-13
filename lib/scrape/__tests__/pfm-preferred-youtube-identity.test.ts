@@ -37,6 +37,7 @@ const upsertVideo = vi.hoisted(() =>
   })),
 );
 const connectedAccountFindFirst = vi.hoisted(() => vi.fn());
+const connectedAccountFindMany = vi.hoisted(() => vi.fn<() => Promise<Array<{ platformUserId: string }>>>(async () => []));
 const platformPostFindFirstMock = vi.hoisted(() => vi.fn());
 const platformPostFindManyMock = vi.hoisted(() => vi.fn());
 
@@ -48,7 +49,7 @@ vi.mock("@/lib/prisma", () => ({
       upsert: upsertVideo,
       aggregate: vi.fn(async () => ({ _max: { viewCount: null } })),
     },
-    connectedAccount: { findFirst: connectedAccountFindFirst },
+    connectedAccount: { findFirst: connectedAccountFindFirst, findMany: connectedAccountFindMany },
     platformPost: {
       findFirst: platformPostFindFirstMock,
       findMany: platformPostFindManyMock,
@@ -104,6 +105,9 @@ let pfm: typeof import("@/lib/scrape/pfm-preferred");
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  connectedAccountFindMany.mockResolvedValue([]);
+  // This suite tests local PFM identity/skip behavior, not YouTube API quota.
+  vi.stubEnv("GOOGLE_API_KEY", undefined);
   refreshPublicCreator = (await import("@/lib/scrape/refresh-public-creator"))
     .refreshPublicCreator;
   pfm = await import("@/lib/scrape/pfm-preferred");
@@ -113,6 +117,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -190,7 +195,7 @@ describe("YouTube row with exactly one PFM twin (resolved by FK)", () => {
 });
 
 describe("YouTube row whose title matches TWO connected accounts", () => {
-  it("is SKIPPED — no account query by username, no videos written, no scrape", async () => {
+  it("is SKIPPED — no arbitrary account pick by username, no videos written, no scrape", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
 
@@ -203,6 +208,10 @@ describe("YouTube row whose title matches TWO connected accounts", () => {
       sourcedFromConnectedAccountId: null,
     });
     findManyVideos.mockResolvedValueOnce([]);
+    connectedAccountFindMany.mockResolvedValue([
+      { platformUserId: "UC-maria-channel-A" },
+      { platformUserId: "UC-maria-channel-B" },
+    ]);
     // If production ever DID reach for a username match it would get one of
     // these two arbitrarily. The assertions below prove it never asks.
     connectedAccountFindFirst.mockResolvedValue({

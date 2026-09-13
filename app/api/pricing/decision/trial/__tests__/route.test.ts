@@ -30,17 +30,24 @@ beforeEach(() => {
   mocks.account.mockResolvedValue({ id: "credit-account" });
   mocks.grant.mockResolvedValue({});
   mocks.user = { id: "creator", role: "CREATOR", plan: "FREE", isCreatorEnabled: true, isCoachingAccount: false,
-    stripeSubscriptionId: "sub_catalyst", creatorTrialOfferAt: new Date(), creatorTrialAcceptedAt: null,
+    stripeSubscriptionId: null, creatorTrialOfferAt: new Date(), creatorTrialAcceptedAt: null,
     trialEndsAt: null, trialDecisionMade: true };
 });
 describe("POST creator trial acceptance", () => {
-  it("grants once while preserving subscription billing", async () => {
+  it("grants an eligible unpaid creator once without creating subscription billing", async () => {
     expect((await POST()).status).toBe(200);
     expect((await POST()).status).toBe(200);
     expect(mocks.grant).toHaveBeenCalledTimes(1);
     expect(mocks.grant.mock.calls[0][1]).toMatchObject({ amountCredits: 30, idempotencyKey: "creator-rollout-trial:creator" });
-    expect(mocks.user.stripeSubscriptionId).toBe("sub_catalyst");
+    expect(mocks.user.stripeSubscriptionId).toBeNull();
     expect(mocks.user.plan).toBe("FREE");
+  });
+  it.each(["sub_catalyst", "sub_legacy", "operator_granted"])("refuses an existing paid subscription %s without granting credits", async subscriptionId => {
+    mocks.user.stripeSubscriptionId = subscriptionId;
+    expect((await POST()).status).toBe(403);
+    expect(mocks.grant).not.toHaveBeenCalled();
+    expect(mocks.user.creatorTrialAcceptedAt).toBeNull();
+    expect(mocks.user.stripeSubscriptionId).toBe(subscriptionId);
   });
   it("serializes repeated claims through the acceptance CAS", async () => {
     const responses = await Promise.all([POST(), POST()]);
