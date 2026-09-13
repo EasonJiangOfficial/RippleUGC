@@ -18,6 +18,12 @@ import { createFacebookScraper, createFacebookResourceScraper, FacebookScraperEr
 
 import { facebookResourceKind, type FacebookResourceKind } from "@/lib/partner-analytics/facebook-resource-kind";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
+import {
+  buildCompletePfmBoostedPage,
+  createPfmBoostedBridgeContext,
+  findPfmBoostedCounterpart,
+  syncPfmBoostedSource,
+} from "@/lib/sync/pfm-boosted-bridge";
 
 export interface FacebookSyncState {
   resourceKind?: FacebookResourceKind;
@@ -65,8 +71,29 @@ export function checkpointFacebookPage(state: FacebookSyncState, page: FacebookP
 function jsonState(state: FacebookSyncState): Prisma.InputJsonObject { return { ...state }; }
 function sameState(a: unknown, b: unknown): boolean { return isDeepStrictEqual(a, b); }
 
+async function deferPfmSourceRetry(account: Account, expected: Prisma.JsonValue | null, state: FacebookSyncState, now: Date) {
+  const retryAt = new Date(now.getTime() + 60_000).toISOString();
+  try {
+    await prisma.$transaction(async tx => {
+      if (!await lockEligibleAccount(tx, account)) return;
+      const current = await tx.connectedAccount.findUnique({ where: { id: account.id }, select: { boostedFacebookSyncState: true } });
+      if (current && sameState(current.boostedFacebookSyncState, expected)) await tx.connectedAccount.update({ where: { id: account.id }, data: { boostedFacebookSyncState: jsonState({ ...state, nextSyncAt: retryAt, retryAfterUntil: retryAt }) } });
+    });
+  } catch { /* The source DB failure itself may prevent durable rotation. */ }
+}
+
 /** Re-read and lock the account and campaign AFTER the provider returns. */
-async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Account): Promise<boolean> {
+async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Account, trustedSource?: {
+  id: string; userId: string; platformUserId: string | null; providerAccountId: string | null;
+}): Promise<boolean> {
+  if (!account.campaignId) return false;
+  await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${account.campaignId} FOR UPDATE`;
+  if (trustedSource) {
+    if (!trustedSource.platformUserId || !trustedSource.providerAccountId || trustedSource.userId !== account.userId) return false;
+    await tx.$queryRaw`SELECT "id" FROM "ConnectedAccount" WHERE "id" IN (${account.id}, ${trustedSource.id}) ORDER BY "id" FOR UPDATE`;
+    const source = await tx.connectedAccount.findFirst({ where: { id: trustedSource.id, userId: account.userId, platform: "FACEBOOK", platformUserId: trustedSource.platformUserId, providerAccountId: trustedSource.providerAccountId, provider: "POST_FOR_ME", accessToken: { not: "" }, disconnectedAt: null }, select: { id: true } });
+    if (!source) return false;
+  }
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT a."id" FROM "ConnectedAccount" a JOIN "Campaign" c ON c."id" = a."campaignId"
     WHERE a."id" = ${account.id} AND a."campaignId" = ${account.campaignId}
@@ -74,12 +101,13 @@ async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Accoun
       AND a."username" = ${account.username} AND a."boostedFacebookScrapeUrl" = ${account.boostedFacebookScrapeUrl} AND a."platform" = 'INSTAGRAM'
       AND a."provider" = 'PARTNER' AND a."disconnectedAt" IS NULL
       AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL
-    FOR UPDATE OF a, c`;
+    FOR UPDATE OF a`;
   return rows.length === 1;
 }
 export async function persistFacebookPage(args: {
   account: Account; expected: Prisma.JsonValue | null; state: FacebookSyncState;
   page: FacebookPostPage; now: Date; siteFreezeDays: number | null; autoRefreshHour?: number;
+  trustedSource?: { id: string; userId: string; platformUserId: string | null; providerAccountId: string | null };
 }): Promise<{ saved: boolean; discovered: number; updated: number }> {
   const { account, expected, state, page, now } = args;
   const next = checkpointFacebookPage(state, page, now, args.autoRefreshHour);
@@ -87,7 +115,7 @@ export async function persistFacebookPage(args: {
   // existing durable-thumbnail contract and never stalls cursor progress.
   const thumbnails = await mirrorThumbnails(page.posts.map(p => ({ key: p.id, url: p.thumbnail })));
   return prisma.$transaction(async tx => {
-    if (!await lockEligibleAccount(tx, account)) return { saved: false, discovered: 0, updated: 0 };
+    if (!await lockEligibleAccount(tx, account, args.trustedSource)) return { saved: false, discovered: 0, updated: 0 };
     const current = await tx.connectedAccount.findUnique({ where: { id: account.id }, select: { boostedFacebookSyncState: true } });
     if (!current || !sameState(current.boostedFacebookSyncState, expected)) return { saved: false, discovered: 0, updated: 0 };
     const { campaignViewFreezeDays, ...pay } = await loadCampaignPaySnapshot(account.id, tx);
@@ -163,20 +191,22 @@ export async function runBoostedFacebookRefresh(options: {
   /** Authenticated exact-account scope used by manual refresh. */
   accountScope?: { userId: string; accountId: string };
   manual?: boolean;
+  pfmContext?: ReturnType<typeof createPfmBoostedBridgeContext>;
 } = {}) {
   const result = { pages: 0, discovered: 0, updated: 0, errors: 0, status: "ok" };
-  if (!options.scraper && !process.env.RAPIDAPI_KEY) return { ...result, status: "skipped-no-api-key" };
   const now = options.now ?? (() => new Date());
   const scraper = options.scraper ?? createFacebookScraper();
   const profileScraper = options.profileScraper ?? createFacebookResourceScraper("PROFILE");
   const maxPages = Math.max(1, Math.min(options.maxPages ?? FACEBOOK_PAGES_PER_PASS, FACEBOOK_PAGES_PER_PASS));
   let requests = 0;
+  let accountAttempts = 0;
   const maxRequests = maxPages + 10; // Resolver failures are bounded too.
   const settings = await getSiteSettings();
   const siteFreezeDays = settings.viewFreezeDays;
   const autoRefreshHour = getEffectiveAutoRefreshHour(settings);
+  const pfmContext = options.pfmContext ?? createPfmBoostedBridgeContext();
   let afterAccountId: string | undefined;
-  while (result.pages < maxPages && requests < maxRequests) {
+  while (result.pages < maxPages && requests < maxRequests && accountAttempts < maxRequests) {
     const accounts = await prisma.connectedAccount.findMany({
       where: { ...(options.accountScope ? { id: options.accountScope.accountId, userId: options.accountScope.userId } : {}), platform: "INSTAGRAM", provider: "PARTNER", boostedFacebookScrapeUrl: { not: null }, disconnectedAt: null, campaign: { is: { fulfilment: "BOOSTED", archivedAt: null } } },
       select: { id: true, userId: true, username: true, campaignId: true, boostedFacebookScrapeUrl: true, boostedFacebookSyncState: true, campaign: { select: { viewFreezeDays: true } } },
@@ -184,7 +214,7 @@ export async function runBoostedFacebookRefresh(options: {
       ...(afterAccountId ? { cursor: { id: afterAccountId }, skip: 1 } : {}),
     });
     for (const account of accounts) {
-      if (result.pages >= maxPages || requests >= maxRequests) break;
+      if (result.pages >= maxPages || requests >= maxRequests || accountAttempts >= maxRequests) break;
       let expected = account.boostedFacebookSyncState;
       let state: FacebookSyncState | null = null;
       let savedPage = false;
@@ -196,10 +226,60 @@ export async function runBoostedFacebookRefresh(options: {
         if (state?.retryAfterUntil && Date.parse(state.retryAfterUntil) > now().getTime()) continue;
         if (state && !options.manual && Date.parse(state.nextSyncAt) > now().getTime()) continue;
         if (state?.completedAt && !options.manual && !settings.autoRefreshEnabled) continue;
+        accountAttempts++;
         if (!state) {
+          if (!options.scraper && !options.profileScraper && !process.env.RAPIDAPI_KEY) { result.status = "skipped-no-api-key"; continue; }
           requests++;
           state = { v: 1, campaignId: account.campaignId!, handle: account.boostedFacebookScrapeUrl!, resourceKind, pageId: await resourceClient.resolvePage(account.boostedFacebookScrapeUrl!), phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: now().toISOString(), revision: 0 };
         }
+        // Prefer a verified same-owner native Facebook connection. The Page/
+        // profile id resolved for this scrape source is the native identity;
+        // usernames and campaign membership are never identity evidence.
+        let counterpart;
+        try {
+          counterpart = await findPfmBoostedCounterpart({ ...account, platform: "INSTAGRAM" }, state.pageId, "FACEBOOK");
+        } catch {
+          result.errors++;
+          await deferPfmSourceRetry(account, expected, state, now());
+          continue;
+        }
+        if (counterpart) {
+          let providerResult;
+          try {
+            providerResult = await syncPfmBoostedSource(counterpart, pfmContext, siteFreezeDays ?? undefined);
+            result.errors += providerResult.errors;
+          } catch {
+            result.errors++;
+            await deferPfmSourceRetry(account, expected, state, now());
+            continue;
+          }
+          if (providerResult.errors === 0 && providerResult.feedCoverage) {
+            let bridgePage;
+            try {
+              bridgePage = await buildCompletePfmBoostedPage({ ...account, platform: "INSTAGRAM" }, counterpart, providerResult.feedCoverage, "FACEBOOK");
+            } catch {
+              result.errors++;
+              await deferPfmSourceRetry(account, expected, state, now());
+              continue;
+            }
+            if (bridgePage) {
+              try {
+                const saved = await persistFacebookPage({ account, expected, state, page: bridgePage, now: now(), siteFreezeDays, autoRefreshHour, trustedSource: { id: counterpart.id, userId: counterpart.userId, platformUserId: counterpart.platformUserId, providerAccountId: counterpart.providerAccountId } });
+                if (saved.saved) {
+                  savedPage = true;
+                  result.pages++;
+                  result.discovered += saved.discovered;
+                  result.updated += saved.updated;
+                  await syncSwelloPostStatuses({}, { maxOperations: 3, maxRequests: 3, maxDurationMs: 15_000 }, { userId: account.userId, accountId: account.id });
+                }
+              } catch { result.errors++; }
+              // Complete PFM coverage owns this account. Never buy the same
+              // feed after success or after a DB/CAS persistence failure.
+              continue;
+            }
+          }
+        }
+        if (!options.scraper && !options.profileScraper && !process.env.RAPIDAPI_KEY) { result.status = "skipped-no-api-key"; continue; }
         if (state.phase === "refresh" && !state.cursor) state = { ...state, startDate: subDays(now(), resolveViewFreezeDays(account.campaign?.viewFreezeDays ?? null, siteFreezeDays) + 1).toISOString().slice(0, 10) };
         const seen = new Set<string>();
         while (result.pages < maxPages && requests < maxRequests) {

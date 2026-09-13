@@ -126,7 +126,7 @@ async function matchingPfmAccount(
 }
 
 /** Refresh one already-authorized account for an interactive/manual caller. */
-export async function refreshManualAccount(
+async function refreshManualPrimaryAccount(
   account: ConnectedAccount,
   options: {
     context?: ManualRefreshContext;
@@ -291,4 +291,30 @@ export async function refreshManualAccount(
     errors: providerErrors + result.errors,
     source: "public",
   };
+}
+
+/** Refresh the selected account plus its Facebook analytics sideband. The
+ * sideband remains exact-account scoped even though its publishing owner is IG. */
+export async function refreshManualAccount(
+  account: ConnectedAccount,
+  options: { context?: ManualRefreshContext; viewFreezeDays?: number } = {},
+): Promise<ManualAccountRefreshResult> {
+  const context = options.context ?? createManualRefreshContext();
+  const eligibleFacebook = account.platform === "INSTAGRAM" && account.provider === "PARTNER" && !!account.campaignId && !!account.boostedFacebookScrapeUrl && !account.disconnectedAt;
+  const facebookPromise = eligibleFacebook
+    ? import("@/worker/boosted-facebook-refresh").then(({ refreshBoostedFacebookAccount }) => refreshBoostedFacebookAccount(
+        { userId: account.userId, accountId: account.id },
+        { pfmContext: { syncs: context.pfmSyncs } },
+      ))
+    : null;
+  const [primaryResult, facebookResult] = await Promise.allSettled([
+    refreshManualPrimaryAccount(account, { ...options, context }),
+    facebookPromise ?? Promise.resolve(null),
+  ]);
+  const primary = primaryResult.status === "fulfilled" ? primaryResult.value : { synced: 0, errors: 1, source: "unsupported" as const };
+  if (!eligibleFacebook || facebookResult.status === "fulfilled" && facebookResult.value === null) return primary;
+  if (facebookResult.status === "rejected") return { ...primary, errors: primary.errors + 1 };
+  const facebook = facebookResult.value;
+  if (!facebook) return primary;
+  return { ...primary, synced: primary.synced + facebook.discovered + facebook.updated, errors: primary.errors + facebook.errors };
 }

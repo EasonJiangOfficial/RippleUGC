@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   createScraper: vi.fn(),
   resolvePublic: vi.fn(),
   snapshot: vi.fn(),
+  refreshFacebook: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => {
@@ -56,6 +57,7 @@ vi.mock("@/lib/sync/boosted-feed-refresh", () => ({
   refreshBoostedFeedAccount: (...args: unknown[]) => mocks.refreshPublic(...args),
   persistBoostedFeedPage: (...args: unknown[]) => mocks.persistPublic(...args),
 }));
+vi.mock("@/worker/boosted-facebook-refresh", () => ({ refreshBoostedFacebookAccount: (...args: unknown[]) => mocks.refreshFacebook(...args) }));
 vi.mock("@/lib/analytics/view-snapshots", () => ({
   appendViewSnapshot: (...args: unknown[]) => mocks.snapshot(...args),
 }));
@@ -121,6 +123,7 @@ const pfm = (patch: Partial<ConnectedAccount> = {}) =>
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.sync.mockResolvedValue({ synced: 3, errors: 0 });
+  mocks.refreshFacebook.mockResolvedValue({ discovered: 0, updated: 0, errors: 0, status: "ok" });
   mocks.resolvePublic.mockResolvedValue("native-ig");
   mocks.createScraper.mockImplementation((platform: string) => ({
     platform,
@@ -156,6 +159,14 @@ beforeEach(() => {
 });
 
 describe("refreshManualAccount", () => {
+  it("refreshes the exact Facebook sideband even when the primary Instagram refresh fails", async () => {
+    mocks.refreshPublic.mockRejectedValueOnce(new Error("instagram unavailable"));
+    mocks.refreshFacebook.mockResolvedValueOnce({ discovered: 1, updated: 2, errors: 0, status: "ok" });
+    const context = createManualRefreshContext();
+    const result = await refreshManualAccount(account({ boostedFacebookScrapeUrl: "https://facebook.com/page", boostedFacebookCrosspost: false }), { context });
+    expect(mocks.refreshFacebook).toHaveBeenCalledWith({ userId: "owner", accountId: "boosted" }, { pfmContext: { syncs: context.pfmSyncs } });
+    expect(result).toMatchObject({ synced: 3, errors: 1 });
+  });
   it("deduplicates a PFM feed drain across one shared manual refresh", async () => {
     const normal = pfm();
     const context = createManualRefreshContext();
