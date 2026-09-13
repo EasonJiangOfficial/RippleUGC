@@ -25,7 +25,7 @@
  * answers a different question: does the footage on THIS post go to an editor,
  * or is the creator just attaching their own material?
  *
- * With it OFF there is no uploader: no drop zone, no "Or choose files". The
+ * With it OFF there is no uploader: no drop zone, no "Choose multiple files".
  * toggle itself and any files already attached stay on screen.
  *
  * It is LOCAL STATE, with NO new column, on purpose. The persisted fact is
@@ -432,7 +432,7 @@ export function ClipsHandoffPanel({
           htmlFor={inputId}
           className="mt-3 inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-themed px-3 text-xs font-medium text-themed hover:bg-[var(--surface-secondary)]"
         >
-          Or choose files
+          Choose multiple files
         </label>
         <input
           id={inputId}

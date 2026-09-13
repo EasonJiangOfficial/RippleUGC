@@ -13,7 +13,7 @@
  * uploader, with the POST ID, and the stored row comes back on screen.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 
 vi.mock("@/components/ImpersonationBanner", () => ({
@@ -63,9 +63,53 @@ beforeEach(() => {
     sizeBytes: 4_000_000,
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("picking a file calls the uploader", () => {
+  it("lets one picker selection queue every supported file and keeps a rejected file from blocking the rest", async () => {
+    mockUpload
+      .mockResolvedValueOnce({
+        assetId: "asset-video",
+        kind: "VIDEO",
+        filename: "take-one.mov",
+        sizeBytes: 4,
+      })
+      .mockResolvedValueOnce({
+        assetId: "asset-audio",
+        kind: "AUDIO",
+        filename: "voiceover.wav",
+        sizeBytes: 4,
+      });
+
+    render(
+      <ClipsHandoffPanel postId="p1">
+        <button data-testid="send-control">Send</button>
+      </ClipsHandoffPanel>,
+    );
+
+    const input = (await screen.findByLabelText(
+      "Choose multiple files",
+    )) as HTMLInputElement;
+    expect(input.multiple).toBe(true);
+
+    const video = new File(["v"], "take-one.mov", { type: "video/quicktime" });
+    const rejected = new File(["x"], "notes.svg", { type: "image/svg+xml" });
+    const audio = new File(["a"], "voiceover.wav", { type: "audio/wav" });
+    fireEvent.change(input, { target: { files: [video, rejected, audio] } });
+
+    await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(2));
+    expect(mockUpload.mock.calls.map((call) => call[1])).toEqual([video, audio]);
+    expect(await screen.findByText("take-one.mov")).toBeTruthy();
+    expect(await screen.findByText("voiceover.wav")).toBeTruthy();
+    expect(screen.queryByText("notes.svg")).toBeNull();
+    expect(screen.getByTestId("clips-handoff-error").textContent).toContain(
+      "notes.svg is not a type your editor can use",
+    );
+  });
+
   it("passes the post id and the file, then shows the stored row", async () => {
     render(
       <ClipsHandoffPanel postId="p1">

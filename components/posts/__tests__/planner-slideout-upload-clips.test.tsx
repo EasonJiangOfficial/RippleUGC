@@ -276,6 +276,10 @@ describe("post planner slide-out — single existing post", () => {
 
     const button = await control();
     expect(button.disabled).toBe(false);
+    const input = (await screen.findByLabelText(
+      "Choose multiple files",
+    )) as HTMLInputElement;
+    expect(input.multiple).toBe(true);
     // "clips toPriya" is the production-build whitespace collapse this asserts
     // against: the space is part of the string, never JSX adjacency.
     expect(button.textContent).toContain("Send clips to Priya");
