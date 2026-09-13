@@ -83,7 +83,7 @@ function JoinRippleServerLink({
   label,
   /**
    * ⚠️ WHICH INVITE THIS IS DECIDES WHICH ROLE THE PERSON LANDS WITH.
-   * `discord.gg/zfapJstXCx` grants UGC Creator; the editor invite grants
+   * `discord.gg/G7EqMRW5FU` grants UGC Creator; the editor invite grants
    * Editor. Both are correct for their own audience and neither is a default
    * that suits both, so the CALLER passes it — an editor settings page must
    * not hand an editor the creator invite (it did until 2026-08-29).
