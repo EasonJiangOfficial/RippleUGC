@@ -11,7 +11,15 @@ const uploaded = { ...asset, assetId: asset.id };
 const json = (assets: unknown[]) => ({ ok: true, json: async () => ({ assets }) });
 function Ready() { return <button disabled={!useHasEditAssets()}>Send stored files</button>; }
 function panel(postId: string | null, ensurePostId?: () => Promise<string | null>) { return <ClipsHandoffPanel postId={postId} ensurePostId={ensurePostId}><Ready /></ClipsHandoffPanel>; }
-function pick() { fireEvent.change(screen.getByTestId("clips-file-input"), { target: { files: [new File(["clip"], "clip.mp4", { type: "video/mp4" })] } }); }
+function pick(...files: File[]) {
+  fireEvent.change(screen.getByTestId("clips-file-input"), {
+    target: {
+      files: files.length > 0
+        ? files
+        : [new File(["clip"], "clip.mp4", { type: "video/mp4" })],
+    },
+  });
+}
 beforeEach(() => { vi.clearAllMocks(); mocks.remove.mockResolvedValue(undefined); });
 it.each(["during upload", "after confirmation"])("keeps a draft's file when an old empty list returns %s", async (when) => {
   const list = deferred<ReturnType<typeof json>>(); const upload = deferred<typeof uploaded>();
@@ -82,4 +90,31 @@ it("keeps a newly confirmed file when an unrelated removal fails", async () => {
   await screen.findByText("new.mp4");
   await act(async () => reject());
   expect(screen.getAllByTestId("clips-asset-row")).toHaveLength(2);
+});
+
+it("keeps handoff disabled and the uploader mounted until every selected file settles", async () => {
+  const first = deferred<typeof uploaded>();
+  const second = deferred<typeof uploaded>();
+  mocks.upload
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  vi.stubGlobal("fetch", vi.fn(async () => json([asset])));
+  render(panel("post"));
+  await screen.findByTestId("clips-asset-row");
+
+  pick(
+    new File(["one"], "one.mp4", { type: "video/mp4" }),
+    new File(["two"], "two.mp4", { type: "video/mp4" }),
+  );
+  await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole("button", { name: "Send stored files" })).toBeDisabled();
+  expect(screen.getByTestId("clips-file-input")).toBeTruthy();
+
+  await act(async () => first.resolve({ ...uploaded, assetId: "one", filename: "one.mp4" }));
+  await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("button", { name: "Send stored files" })).toBeDisabled();
+  expect(screen.getByTestId("clips-file-input")).toBeTruthy();
+
+  await act(async () => second.resolve({ ...uploaded, assetId: "two", filename: "two.mp4" }));
+  expect(screen.getByRole("button", { name: "Send stored files" })).not.toBeDisabled();
 });
