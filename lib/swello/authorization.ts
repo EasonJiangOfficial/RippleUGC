@@ -15,6 +15,7 @@ import { buildSwelloScheduleSnapshotInTx, SWELLO_SOURCE_KIND } from "./schedule-
 import { swelloScheduleDispatchConfig } from "./config";
 import { validateSwelloScheduleInput } from "./client";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
+import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 
 export const SWELLO_AUTHORIZATION_KIND = "ripple-swello-authorized-v1";
 export const SWELLO_MEDIA_MIN_REMAINING_MS = 60_000;
@@ -35,7 +36,7 @@ export interface SwelloScheduleAuthorization {
   credit: { accountId: string; required: number; charged: number; refunded: number; billing?: SwelloBillingAllocation };
 }
 export class SwelloAuthorizationRefusal extends Error {
-  constructor(readonly reason: "DISABLED" | "INVALID_INPUT" | "SOURCE_CHANGED" | "TRANSPORT_OWNED" | "PRIOR_OPERATION" | "MEDIA_EXPIRED" | "CREDIT_REFUSED" | "FUNDING_CHANGED") {
+  constructor(readonly reason: "DISABLED" | "INVALID_INPUT" | "LEAD_TIME" | "SOURCE_CHANGED" | "TRANSPORT_OWNED" | "PRIOR_OPERATION" | "MEDIA_EXPIRED" | "CREDIT_REFUSED" | "FUNDING_CHANGED") {
     super(`Swello authorization refused: ${reason}`);
   }
 }
@@ -109,7 +110,8 @@ export async function authorizeSwelloSchedule(input: {
     const source = await buildSwelloScheduleSnapshotInTx(tx, input);
     if (hash(source.video) !== hash(initialMedia)) return refuse("SOURCE_CHANGED");
     const lead = +new Date(source.scheduledAt) - Date.now();
-    if (lead < 2 * 3_600_000 || lead > 120 * 86_400_000) return refuse("INVALID_INPUT");
+    if (lead < BOOSTED_MIN_LEAD_MS) return refuse("LEAD_TIME");
+    if (lead > 120 * 86_400_000) return refuse("INVALID_INPUT");
     const current = await tx.scheduledPost.findUniqueOrThrow({ where: { id: input.scheduledPostId }, select: { publishTransport: true } });
     if (current.publishTransport !== null && current.publishTransport !== "SWELLO" && current.publishTransport !== SWELLO_PENDING_TRANSPORT) return refuse("TRANSPORT_OWNED");
     const campaign = await tx.campaign.findUniqueOrThrow({ where: { id: source.campaignId }, select: { defaultHashtags: true } });
