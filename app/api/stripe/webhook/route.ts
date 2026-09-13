@@ -1032,6 +1032,10 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
             "[stripe/webhook] referral conversion failed:",
             referralErr,
           );
+          // Do not mark this paid invoice succeeded while its reward was
+          // lost. The outer invoice policy returns 500 for retry; activation
+          // and conversion retain their existing idempotency/CAS guards.
+          throw referralErr;
         }
       }
       break;

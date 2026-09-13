@@ -167,6 +167,22 @@ describe("Stripe webhook — referral conversion timing", () => {
     mockRecordConversion.mockResolvedValue({ converted: true });
   });
 
+  it("retries a transient referral conversion failure instead of acknowledging a lost reward", async () => {
+    mockConstructEvent.mockReturnValue(invoicePaidEvent({
+      eventId: "evt_referral_retry", amountPaid: 4900, priceId: "price_lite_month",
+    }));
+    mockRecordConversion.mockRejectedValueOnce(new Error("temporary conversion failure"));
+    const failed = await POST(makeReq());
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toMatchObject({ retry: true });
+    const retried = await POST(makeReq());
+    expect(retried.status).toBe(200);
+    expect(mockRecordConversion).toHaveBeenCalledTimes(2);
+    expect(mockRecordConversion.mock.calls.map((args) => args[1])).toEqual([
+      "evt_referral_retry", "evt_referral_retry",
+    ]);
+  });
+
   it("does NOT convert on a trial's $0 invoice", async () => {
     mockConstructEvent.mockReturnValue(
       invoicePaidEvent({
