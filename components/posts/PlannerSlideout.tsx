@@ -4059,7 +4059,7 @@ export function PlannerSlideout({
           const igTargets = existingPost.targets.filter(
             (t) =>
               shouldShowInstagramSettings(t.connectedAccount.platform, {
-                boosted: existingPost.premiumRail,
+                boosted: premiumRail,
               }) &&
               t.status !== "PUBLISHED" &&
               t.status !== "PUBLISHING",
@@ -4095,7 +4095,7 @@ export function PlannerSlideout({
                   {igTargets.map((t) => (
                     <div key={t.connectedAccount.id} className="space-y-3">
                     {(existingInstagramAvailable(t.connectedAccount.id) || typeof editSwelloInstagram[t.connectedAccount.id] === "boolean") && <SwelloInstagramSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} value={editSwelloInstagram[t.connectedAccount.id] ?? null} available={existingInstagramAvailable(t.connectedAccount.id)} facebookAvailable={existingFacebookAvailable(t.connectedAccount.id)} disabled={isSavingInstagram} onChange={value => setEditSwelloInstagram(prev => ({ ...prev, [t.connectedAccount.id]: value }))} />}
-                    {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && <InstagramPostSettings
+                    {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && !premiumRail && <InstagramPostSettings
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
                       settings={
@@ -5570,7 +5570,7 @@ export function PlannerSlideout({
           .map((acc) => (
             <div key={acc.id} className="space-y-3">
             {(instagramSwelloAvailable(acc) || typeof swelloInstagramByAccount[acc.id] === "boolean") && <SwelloInstagramSettings accountId={acc.id} username={acc.username} value={swelloInstagramByAccount[acc.id] ?? null} available={instagramSwelloAvailable(acc)} facebookAvailable={acc.swelloFacebookCrosspostAvailable === true} disabled={isSubmitting} onChange={value => setSwelloInstagramByAccount(prev => ({ ...prev, [acc.id]: value }))} />}
-            {typeof swelloInstagramByAccount[acc.id] !== "boolean" && <InstagramPostSettings
+            {typeof swelloInstagramByAccount[acc.id] !== "boolean" && !premiumRail && <InstagramPostSettings
               accountId={acc.id}
               username={acc.username}
               settings={
