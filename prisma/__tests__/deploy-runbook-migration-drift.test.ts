@@ -421,16 +421,17 @@ const RUNBOOK_PATH = fileURLToPath(
 // 165 candidate directories compared with production at 2026-09-10 00:29 UTC:
 // all 165 local names applied, no pending migrations or unresolved failures.
 // Consent columns/checksum verified after PR1665; manual YouTube adds no migration.
-// Current local candidate adds five unapplied migrations to that historical
-// verified baseline. This inventory update is not a fresh production read.
-// 171 -> 172: local-only nullable Boosted Facebook default, no backfill.
-// Production status must be read again before any authorized migration apply.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 172;
+// A prior local candidate added five unapplied migrations to that historical
+// baseline; that old inventory update was not a production read.
+// 171 -> 172 then added the nullable Boosted Facebook default, no backfill.
+// Historical inventory notes above are superseded by the live read below.
+// Read production again immediately before applying the approved migration.
+// 2026-09-13 12:43 UTC live read: 172 applied, only analytics URL pending.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 173;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20260910140000_user_earnings_answered_at",
-  "20260913000000_boosted_facebook_crosspost_default",
+  "20260913010000_boosted_facebook_scrape_url",
 ];
 
 function migrationDirs(): string[] {
