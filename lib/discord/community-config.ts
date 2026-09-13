@@ -411,7 +411,7 @@ export function nextOverflowCategoryEnvVar(
   return `${base}_${MAX_OVERFLOW_CATEGORIES + 1}`;
 }
 
-export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/WvJnGbxJ6p";
+export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/zfapJstXCx";
 
 /**
  * A Discord snowflake is a 64-bit id rendered as decimal digits. Discord's
