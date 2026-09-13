@@ -10,10 +10,16 @@ export const instagramSettingsSchema = z.union([
 export type InstagramPostInput = z.infer<typeof instagramSettingsSchema>;
 export const usesSwelloInstagram = (value: unknown): value is z.infer<typeof swelloInstagramSettingsSchema> =>
   !!value && typeof value === "object" && "mode" in value && value.mode === "SWELLO";
-export function instagramTargetFields(value: InstagramPostInput) {
+export function instagramTargetFields(
+  value: InstagramPostInput,
+  opts?: { boosted?: boolean },
+) {
   // Explicit Swello means a standard Reel. Keep native Trial Reel preferences
   // stored for a later native save; they are not provider capabilities.
-  return usesSwelloInstagram(value) ? { igFacebookCrosspost: value.facebookCrosspost } : {
+  if (usesSwelloInstagram(value)) return { igFacebookCrosspost: value.facebookCrosspost };
+  // Boosted / phone posting cannot publish Instagram Trial Reels.
+  if (opts?.boosted) return { igFacebookCrosspost: null, igTrialReelType: null };
+  return {
     igFacebookCrosspost: null, igTrialReelType: value.trialReel ? value.trialReelType : null,
   };
 }

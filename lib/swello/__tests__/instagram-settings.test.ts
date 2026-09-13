@@ -11,6 +11,14 @@ it("native writes revoke explicit mode and restore native trial semantics", () =
   expect(instagramTargetFields(instagramSettingsSchema.parse({ trialReel: false, trialReelType: "manual" }))).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
   expect(hasExplicitSwelloIntent({ igFacebookCrosspost: null })).toBe(false);
 });
+it("boosted posting never persists Instagram Trial Reels", () => {
+  expect(
+    instagramTargetFields(
+      instagramSettingsSchema.parse({ trialReel: true, trialReelType: "performance" }),
+      { boosted: true },
+    ),
+  ).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
+});
 it.each([
   { mode: "SWELLO" }, { mode: "SWELLO", facebookCrosspost: "false" },
   { mode: "SWELLO", facebookCrosspost: false, trialReel: true, trialReelType: "manual" },

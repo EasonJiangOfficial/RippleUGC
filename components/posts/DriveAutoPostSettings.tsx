@@ -1300,9 +1300,12 @@ export function DriveAutoPostSettings({
       if (driveSwelloInstagram !== null) {
         body.instagramSettings = { mode: "SWELLO", facebookCrosspost: driveSwelloInstagram };
       } else if (hasInstagram) {
-        body.igTrialReelType = driveInstagram.trialReel
-          ? driveInstagram.trialReelType
-          : null;
+        body.igTrialReelType =
+          driveRail === "BOOSTED"
+            ? null
+            : driveInstagram.trialReel
+              ? driveInstagram.trialReelType
+              : null;
       }
 
       body.captionMode = captionMode;
@@ -2420,7 +2423,9 @@ export function DriveAutoPostSettings({
                             onChange={value => { setDriveSwelloInstagram(value); setDriveInstagramReconfirmationRequired(false); }}
                           />}
                           {driveInstagramReconfirmationRequired && <p role="alert" className="text-xs text-themed-muted">Confirm Swello Instagram settings again for the selected accounts and folder before saving.</p>}
-                          {!driveInstagramIntent && rep && <InstagramPostSettings
+                          {!driveInstagramIntent &&
+                            driveRail !== "BOOSTED" &&
+                            rep && <InstagramPostSettings
                             key={rep.id}
                             accountId={rep.id}
                             username={rep.username}

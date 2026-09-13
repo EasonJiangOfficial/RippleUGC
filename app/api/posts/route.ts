@@ -752,7 +752,7 @@ export async function POST(req: NextRequest) {
             ...(youtube
               ? youtubeTargetFields(youtube)
               : {}),
-            ...(instagram ? instagramTargetFields(instagram) : {}),
+            ...(instagram ? instagramTargetFields(instagram, { boosted: stampedPremiumRail }) : {}),
           };
         }),
       },

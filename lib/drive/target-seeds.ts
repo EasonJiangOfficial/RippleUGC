@@ -39,6 +39,7 @@ export type DriveFolderPlatformDefaults = {
   tiktokIsBrandOrganic: boolean;
   tiktokIsBrandedContent: boolean;
   igTrialReelType: string | null;
+  premiumRail?: boolean | null;
 };
 
 /**
@@ -106,9 +107,11 @@ export function buildDriveTargetSeeds(
       seeds.push({
         connectedAccountId: account.id,
         status,
-        ...(folder.igTrialReelType
-          ? { igTrialReelType: folder.igTrialReelType }
-          : {}),
+        ...(folder.premiumRail
+          ? {}
+          : folder.igTrialReelType
+            ? { igTrialReelType: folder.igTrialReelType }
+            : {}),
       });
     } else {
       seeds.push({

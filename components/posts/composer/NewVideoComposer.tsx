@@ -4875,6 +4875,7 @@ export function NewVideoComposer({
               setTiktokByAccount={setTiktokByAccount}
               setYoutubeByAccount={setYoutubeByAccount}
               setInstagramByAccount={setInstagramByAccount}
+              boosted={premiumRail}
             />
           )}
 
