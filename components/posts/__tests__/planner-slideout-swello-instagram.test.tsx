@@ -16,7 +16,7 @@ afterEach(() => { f.metered = false; cleanup(); vi.unstubAllGlobals(); });
 it("quotes the Facebook half-credit on both existing schedule cost surfaces", async () => {
   f.metered = true;
   render(<PlannerSlideout {...props} />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  expect(await screen.findByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
   expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("0.5");
   fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" }));
   expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("1 credit");
@@ -28,44 +28,44 @@ it("quotes the saved Facebook default until explicit Instagram-only overrides it
   f.metered = true;
   const defaultOn = { ...account, boostedFacebookCrosspost: true };
   render(<PlannerSlideout {...props} campaignAccounts={[defaultOn]} campaigns={[{ ...props.campaigns[0], connectedAccounts: [defaultOn] }]} />);
-  const mode = await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" });
+  const mode = await screen.findByRole("checkbox", { name: "Standard Instagram Reel" });
   expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("1 credit");
   fireEvent.click(mode);
   expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("0.5");
   fireEvent.click(screen.getByTestId("post-rail-toggle-NORMAL"));
   expect(screen.queryByTestId("schedule-post-cost-label")).toBeNull();
 });
-it("starts unconfirmed, persists explicit IG-only choice and keeps Boosted Trial Reels hidden", async () => {
+it("starts with the safe IG-only default, persists it and keeps Boosted Trial Reels hidden", async () => {
   const view = render(<PlannerSlideout {...props} />);
-  const mode = await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" });
-  expect(mode).not.toBeChecked();
+  const mode = await screen.findByRole("checkbox", { name: "Standard Instagram Reel" });
+  expect(mode).toBeChecked();
   expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
-  fireEvent.click(mode);
   expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).not.toBeChecked();
   expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
   await waitFor(() => expect(Object.values(localStorage).some(value => value.includes("facebookCrosspost"))).toBe(true), { timeout: 2000 });
   view.unmount(); render(<PlannerSlideout {...props} />);
-  expect(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).toBeChecked();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  expect(await screen.findByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Standard Instagram Reel" }));
   expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
 });
-it("clears consent when changing the video source", async () => {
+it("keeps the safe Instagram default but clears Facebook when changing the video source", async () => {
   render(<PlannerSlideout {...props} />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  expect(await screen.findByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
   fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" }));
   fireEvent.click(screen.getByRole("button", { name: "Drive" }));
-  expect(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).not.toBeChecked();
 });
 it("clears consent across a rail round trip", async () => {
   render(<PlannerSlideout {...props} />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  expect(await screen.findByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
   fireEvent.click(screen.getByTestId("post-rail-toggle-NORMAL"));
   fireEvent.click(screen.getByTestId("post-rail-toggle-BOOSTED"));
-  expect(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
 });
 it("discards restored Swello intent", async () => {
   const view = render(<PlannerSlideout {...props} />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  expect(await screen.findByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
   await waitFor(() => expect(Object.values(localStorage).some(value => value.includes("facebookCrosspost"))).toBe(true));
   view.unmount();
   const key = Object.keys(localStorage).find(key => key.startsWith("ripple:planner-draft:"))!;
@@ -73,7 +73,7 @@ it("discards restored Swello intent", async () => {
   localStorage.setItem(key, JSON.stringify({ ...draft, updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() }));
   render(<PlannerSlideout {...props} />);
   fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
-  expect(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
 });
 it("restores only valid explicit choices without inferring consent from native settings", () => {
   const native = { trialReel: true, trialReelType: "manual" };
@@ -85,7 +85,7 @@ it.each([true, false])("creates a post with explicit Swello Instagram settings (
   render(<PlannerSlideout {...props} />);
   fireEvent.click(await screen.findByRole("button", { name: "Drive" }));
   fireEvent.change(screen.getByPlaceholderText("https://drive.google.com/file/d/..."), { target: { value: "https://drive.google.com/file/d/synthetic" } });
-  fireEvent.click(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  expect(screen.getByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
   if (facebookCrosspost) fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" }));
   fireEvent.click(screen.getByRole("button", { name: "Schedule Post" }));
   await waitFor(() => expect(request.mock.calls.some(([url, options]) => url === "/api/posts" && options?.method === "POST")).toBe(true));
@@ -98,7 +98,7 @@ it.each([true, false])("sends held explicit Swello intent (%s) and retains it af
   vi.stubGlobal("fetch", request);
   render(<PlannerSlideout {...props} existingPostId="post" />);
   fireEvent.click(await screen.findByTestId("instagram-settings-edit"));
-  expect(screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Standard Instagram Reel" })).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
   await waitFor(() => expect(f.toast.error).toHaveBeenCalledWith("Synthetic refusal"));
   expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).toHaveAttribute("aria-checked", String(facebookCrosspost));

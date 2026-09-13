@@ -287,6 +287,21 @@ export function PlatformsStep({
               </button>
             );
               })}
+              {boosted && group.accounts.filter(a => a.platform.toUpperCase() === "INSTAGRAM" && accountIds.includes(a.id) && a.swelloInstagramAvailable === true && a.swelloFacebookCrosspostAvailable === true).map(a => {
+                const selected = facebookByAccount[a.id] === true;
+                return <button
+                  key={`facebook-via-${a.id}`}
+                  type="button"
+                  onClick={() => onFacebook?.(a.id, !selected)}
+                  aria-pressed={selected}
+                  aria-label={`Facebook cross-post via ${formatHandle(a.username)}`}
+                  className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${selected ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]" : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"}`}
+                >
+                  <PlatformGlyph platform="FACEBOOK" />
+                  <span className="min-w-0 flex-1"><span className="block text-body-sm font-medium text-themed">Facebook</span><span className="block truncate text-caption text-themed-dim">Cross-posted via Instagram · {formatHandle(a.username)}</span></span>
+                  {selected && <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />}
+                </button>;
+              })}
             </div>
           ))}
         </div>

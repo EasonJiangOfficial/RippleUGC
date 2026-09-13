@@ -91,7 +91,7 @@ function CalendarPostDetails({ post }: { post: CalendarPost }) {
   if (!post.premiumRail && !times.length && !reason) return null;
   return <div className="min-w-0 space-y-1 whitespace-normal">
     {post.premiumRail && <BoostedMark />}
-    {times.length > 0 && <><span className="block text-micro text-themed-dim">Requested <time dateTime={post.scheduledAt}>{format(new Date(post.scheduledAt), "MMM d, h:mm a")}</time></span><ProviderScheduleTimes times={times} compact /></>}
+    {times.length > 0 && <ProviderScheduleTimes times={times} compact />}
     {reason && <p className="text-micro text-themed-muted" data-testid={`calendar-freeze-${post.id}`}>{reason}</p>}
   </div>;
 }

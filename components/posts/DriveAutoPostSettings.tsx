@@ -719,7 +719,7 @@ export function DriveAutoPostSettings({
   const selectedTikTokAccounts = driveAccountsOnCampaign.filter(account => account.platform === "TIKTOK" && driveSelectedAccounts.has(account.id));
   const driveSwelloMode = driveSwelloConsent || driveSwelloReconfirmationRequired || driveWatch?.swelloUseAccountDefaults === true || selectedTikTokAccounts.some(account => account.swelloTikTokDefaultsAvailable === true);
   const driveSwelloAvailable = driveRail === "BOOSTED" && selectedTikTokAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => driveAccountsOnCampaign.some(account => account.id === id)) && selectedTikTokAccounts.every(account => account.swelloTikTokDefaultsAvailable === true && selectableDriveAccountIds.has(account.id));
-  const driveSwelloUnavailableCopy = "Swello posting defaults require Boosted posting and verified Swello accounts for every selected TikTok account. Mixed native and Swello TikTok accounts cannot share these folder settings.";
+  const driveSwelloUnavailableCopy = "Boosted posting defaults require eligible accounts for every selected TikTok account. Native and Boosted TikTok accounts cannot share these folder settings.";
   const resetTikTokConsent = () => {
     setDriveTikTokSound("");
     if (driveSwelloMode) {
@@ -1154,8 +1154,8 @@ export function DriveAutoPostSettings({
     if (!driveCampaignId) return;
     if (driveWatchLoading) return;
     if (legacyFacebookSelections.length) { toast.error("Remove the legacy Facebook selection and choose Instagram crossposting before saving."); return; }
-    if (driveInstagramIntent && !driveInstagramAvailable) { toast.error("Swello Instagram requires Boosted posting and verified Swello accounts for every selected Instagram account. Review your accounts before saving."); return; }
-    if (driveInstagramReconfirmationRequired) { toast.error("Confirm Swello Instagram settings again for the selected accounts and folder before saving."); return; }
+    if (driveInstagramIntent && !driveInstagramAvailable) { toast.error("Boosted Instagram posting requires eligible selected accounts. Review your accounts before saving."); return; }
+    if (driveInstagramReconfirmationRequired) { toast.error("Confirm the Boosted Instagram settings again for the selected accounts and folder before saving."); return; }
     if (driveSwelloInstagram === true && !driveFacebookAvailable) { toast.error("Facebook crossposting is unavailable for a selected account. Your saved choice has not changed."); return; }
     if (!selectedFolderId) {
       toast.error("Please select a folder.");
@@ -2432,7 +2432,7 @@ export function DriveAutoPostSettings({
                             disabled={driveSaving}
                             onChange={value => { setDriveSwelloInstagram(value); setDriveInstagramReconfirmationRequired(false); }}
                           />}
-                          {driveInstagramReconfirmationRequired && <p role="alert" className="text-xs text-themed-muted">Confirm Swello Instagram settings again for the selected accounts and folder before saving.</p>}
+                          {driveInstagramReconfirmationRequired && <p role="alert" className="text-xs text-themed-muted">Confirm the Boosted Instagram settings again for the selected accounts and folder before saving.</p>}
                           {!driveInstagramIntent &&
                             driveRail !== "BOOSTED" &&
                             rep && <InstagramPostSettings

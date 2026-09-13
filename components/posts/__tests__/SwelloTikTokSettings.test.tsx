@@ -10,7 +10,7 @@ it("requires explicit consent and explains public account defaults without fetch
   const onChange = vi.fn();
   render(<SwelloTikTokSettings accountId="account" username="synthetic" checked={false} onChange={onChange} />);
   expect(screen.getByRole("checkbox", { name: label })).not.toBeChecked();
-  expect(screen.getByText("Posts are public. Swello uses the account’s comment, duet and stitch settings.")).toBeInTheDocument();
+  expect(screen.getByText("Posts are public and use this account’s comment, duet and stitch settings.")).toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled(); expect(onChange).not.toHaveBeenCalled();
   fetcher.mockRestore();
 });

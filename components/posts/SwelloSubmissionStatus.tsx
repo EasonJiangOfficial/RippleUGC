@@ -16,12 +16,12 @@ const WARNING_COPY: Record<string, string> = {
   duplicate_video: "This video is already scheduled or posted on this account.",
 };
 const COPY: Record<SwelloSubmissionState, { title: string; detail: string }> = {
-  PENDING: { title: "Awaiting submission", detail: "Saved in Ripple. Swello has not confirmed receipt." },
+  PENDING: { title: "Scheduling…", detail: "Saved in Ripple. The scheduling service has not confirmed receipt." },
   UNCONFIRMED: { title: "Scheduling not confirmed", detail: "The scheduling outcome has not been verified." },
-  CONFIRMATION_REQUIRED: { title: "Confirmation required", detail: "Swello requires confirmation before scheduling." },
-  REFUSED: { title: "Scheduling refused", detail: "Swello did not accept this schedule." },
+  CONFIRMATION_REQUIRED: { title: "Confirmation required", detail: "Review these warnings before scheduling." },
+  REFUSED: { title: "Scheduling refused", detail: "The scheduling service did not accept this schedule." },
   PENDING_CONFIRMATION: { title: "Awaiting confirmation", detail: "The schedule was received, but acceptance has not been verified." },
-  ACCEPTED: { title: "Accepted by Swello", detail: "The schedule is accepted. Publication is tracked separately." },
+  ACCEPTED: { title: "Scheduled", detail: "The schedule is accepted. Publication is tracked separately." },
 };
 
 /** Mixed/unknown outcomes never inherit a sibling's acceptance. */
@@ -68,7 +68,7 @@ export function SwelloSubmissionStatus({ targets, onConfirm }: { targets: readon
   };
   if (!targets.length) return null;
   return (
-    <div className="space-y-2" aria-label="Swello submission status">
+    <div className="space-y-2" aria-label="Boosted posting status">
       <p className="text-xs font-medium text-themed-muted">Scheduling status</p>
       <div className="space-y-2">
         {targets.map((target, index) => {

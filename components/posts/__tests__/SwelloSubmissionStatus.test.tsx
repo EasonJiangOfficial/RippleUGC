@@ -99,17 +99,17 @@ it.each(["UNCONFIRMED", "CONFIRMATION_REQUIRED", "REFUSED", null] as const)("sta
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith("/view-history") ? { series: [] } : post))));
   Object.assign(post.targets[0], { confirmationWarningCodes: ["duplicate_video"] });
   render(<PostDetailPage />);
-  await waitFor(() => expect(screen.getByLabelText("Swello submission status")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByLabelText("Boosted posting status")).toBeInTheDocument());
   expect(screen.queryByText("Scheduled", { exact: true })).toBeNull();
   expect(screen.getByText(/^Requested:/)).toBeInTheDocument();
   expect(screen.getAllByText(swelloSubmissionLabel([{ submissionStatus }]), { exact: true }).length).toBeGreaterThanOrEqual(2);
-  expect(screen.queryByText("Accepted by Swello", { exact: true })).toBeNull();
+  expect(screen.queryByText("Scheduled", { exact: true })).toBeNull();
   expect(screen.queryByText("This video is already scheduled or posted on this account.") !== null).toBe(submissionStatus === "CONFIRMATION_REQUIRED");
 });
 it.each([
-  ["PENDING", "Awaiting submission"], ["UNCONFIRMED", "Scheduling not confirmed"],
+  ["PENDING", "Scheduling…"], ["UNCONFIRMED", "Scheduling not confirmed"],
   ["CONFIRMATION_REQUIRED", "Confirmation required"], ["REFUSED", "Scheduling refused"],
-  ["PENDING_CONFIRMATION", "Awaiting confirmation"], ["ACCEPTED", "Accepted by Swello"],
+  ["PENDING_CONFIRMATION", "Awaiting confirmation"], ["ACCEPTED", "Scheduled"],
 ] as const)("shows durable %s without actions or refund claims", (state, title) => {
   render(<SwelloSubmissionStatus targets={[{ label: "Instagram · @creator", submissionStatus: state }]} />);
   expect(screen.getByText(new RegExp(title))).toBeInTheDocument();
