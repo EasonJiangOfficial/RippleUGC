@@ -51,7 +51,7 @@ vi.mock("@/lib/site-settings", () => ({
 vi.mock("@/lib/scrape/boosted-public-feed", () => ({
   createBoostedFeedScraper: (...args: unknown[]) => mocks.createScraper(...args),
 }));
-vi.mock("@/worker/boosted-feed-refresh", () => ({
+vi.mock("@/lib/sync/boosted-feed-refresh", () => ({
   readBoostedFeedSyncState: (value: unknown) => value,
   refreshBoostedFeedAccount: (...args: unknown[]) => mocks.refreshPublic(...args),
   persistBoostedFeedPage: (...args: unknown[]) => mocks.persistPublic(...args),

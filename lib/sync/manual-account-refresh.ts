@@ -11,7 +11,7 @@ import {
   refreshBoostedFeedAccount,
   persistBoostedFeedPage,
   type BoostedFeedSyncState,
-} from "@/worker/boosted-feed-refresh";
+} from "@/lib/sync/boosted-feed-refresh";
 import {
   buildCompletePfmBoostedPage,
   createPfmBoostedBridgeContext,
