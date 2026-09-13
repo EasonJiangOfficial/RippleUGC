@@ -131,7 +131,7 @@ async function postHandler(_req: NextRequest) {
   // resolved member accounts means resolveBrandRosterAccounts is skipped, so the
   // campaign.brandId scope never applies — `communityId` is used only for logs.
   const { synced, accountsSynced, creatorsAffected, syncErrors } =
-    await syncBrandRoster(communityId, { accounts });
+    await syncBrandRoster(communityId, { accounts, manual: true });
 
   const newUsed = claimCount ?? usedToday + 1;
 

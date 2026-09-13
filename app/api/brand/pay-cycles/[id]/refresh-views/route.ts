@@ -25,6 +25,7 @@ import { isPfm429, parseRetryAfterMs } from "@/lib/providers/pfm-backoff";
 import { syncPostsForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
+import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
 
 export async function POST(
   req: NextRequest,
@@ -110,7 +111,9 @@ export async function POST(
     // refresh before syncing so the pull actually works. PFM accounts pass
     // through unchanged.
     const freshAccount = await ensureFreshAccountToken(account);
-    const result = await syncPostsForAccount(freshAccount);
+    const result = await syncPostsForAccount(freshAccount, {
+      manualContext: createManualRefreshContext(),
+    });
 
     // Report the freshest viewsSyncedAt stamped by the sync we just ran, so the
     // client can update the roster's "views last refreshed ~X ago" chip without

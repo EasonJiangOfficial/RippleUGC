@@ -35,6 +35,11 @@ const mockYouTubePublish = vi.fn();
 const mockYouTubeSync = vi.fn();
 const mockPfmPublish = vi.fn();
 const mockPfmSync = vi.fn();
+const mockManualRefresh = vi.fn();
+
+vi.mock("@/lib/sync/manual-account-refresh", () => ({
+  refreshManualAccount: (...a: unknown[]) => mockManualRefresh(...a),
+}));
 
 vi.mock("../meta-direct", () => ({
   metaDirectProvider: {
@@ -200,6 +205,26 @@ describe("castProviderName — fail CLOSED on unknown providers (cross-feature P
     await expect(
       getProviderForAccount(makeAccount({ provider: null as unknown as ConnectedAccount["provider"] })),
     ).rejects.toThrow(/unrecognized provider/);
+  });
+});
+
+describe("syncPostsForAccount — interactive dispatcher", () => {
+  it("routes an explicitly manual refresh through the exact-account seam", async () => {
+    const account = makeAccount();
+    const manualContext = { pfmSyncs: new Map() };
+    mockManualRefresh.mockResolvedValue({ synced: 7, errors: 1, source: "public" });
+
+    const result = await syncPostsForAccount(account, {
+      viewFreezeDays: 14,
+      manualContext,
+    });
+
+    expect(result).toEqual({ synced: 7, errors: 1 });
+    expect(mockManualRefresh).toHaveBeenCalledWith(account, {
+      context: manualContext,
+      viewFreezeDays: 14,
+    });
+    expect(mockPfmSync).not.toHaveBeenCalled();
   });
 });
 

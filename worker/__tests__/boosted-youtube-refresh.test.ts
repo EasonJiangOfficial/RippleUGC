@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
     $queryRaw: vi.fn(),
     connectedAccount: { findUnique: vi.fn(), update: vi.fn() },
     platformPost: {
+      findFirst: vi.fn(),
       findMany: vi.fn(),
       findUnique: vi.fn(),
       createMany: vi.fn(),
@@ -98,6 +99,8 @@ const page = (cursor: string | null = null): BoostedFeedPostPage => ({
 });
 const stored = (over = {}) => ({
   id: "stored",
+  connectedAccountId: "account",
+  platform: "YOUTUBE",
   viewCount: 200,
   likeCount: 20,
   commentCount: 5,
@@ -120,6 +123,7 @@ beforeEach(() => {
   });
   mocks.tx.connectedAccount.update.mockResolvedValue({});
   mocks.tx.platformPost.findMany.mockResolvedValue([]);
+  mocks.tx.platformPost.findFirst.mockResolvedValue({ id: "new", platform: "YOUTUBE" });
   mocks.tx.platformPost.createMany.mockResolvedValue({ count: 1 });
   mocks.tx.platformPost.updateMany.mockResolvedValue({ count: 0 });
   mocks.tx.platformPost.findUnique.mockResolvedValue({ id: "new" });
@@ -308,7 +312,7 @@ describe("page write invariants", () => {
     expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
   });
   it("refreshes existing permalink/source ID match without creating another earning row", async () => {
-    mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored" }]);
+    mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored", platform: "YOUTUBE" }]);
     mocks.tx.platformPost.findUnique.mockResolvedValue(stored());
     await persist();
     expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
@@ -335,7 +339,7 @@ describe("page write invariants", () => {
   ])(
     "preserves frozen/excluded/irrelevant/normal rail rows",
     async (overrides) => {
-      mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored" }]);
+      mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored", platform: "YOUTUBE" }]);
       mocks.tx.platformPost.findUnique.mockResolvedValue(stored(overrides));
       await persist();
       expect(mocks.tx.platformPost.update).not.toHaveBeenCalled();
@@ -393,7 +397,7 @@ describe("YouTube history repair and window boundary", () => {
     ).toMatchObject({ viewsFrozen: true });
   });
   it("keeps premium handoff rows eligible while preserving their stored pay snapshot", async () => {
-    mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored" }]);
+    mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored", platform: "YOUTUBE" }]);
     mocks.tx.platformPost.findUnique.mockResolvedValue(
       stored({
         scheduledPostTarget: {

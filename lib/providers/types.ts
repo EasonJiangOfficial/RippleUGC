@@ -167,10 +167,15 @@ export interface PublishResult {
 export interface SyncOptions {
   viewFreezeDays?: number;
   force?: boolean;
+  /** Interactive-only request cache and PARTNER read dispatcher. */
+  manualContext?: import("@/lib/sync/manual-account-refresh").ManualRefreshContext;
   /** PFM preparation only: once metric writes begin they must drain. */
   signal?: AbortSignal;
   /** PFM durable ownership/checkpoint fence before the first post mutation. */
   beforeMetricsWrite?: () => Promise<void>;
+  /** Internal manual-refresh bridge. Returned only when the provider can prove
+   * a bounded feed drain completed and name every native post it observed. */
+  includeFeedCoverage?: boolean;
   /** Private failed-account lane. Legacy/manual refreshes do not use this. */
   recovery?: {
     prepared?: string;
@@ -184,6 +189,11 @@ export interface SyncOptions {
 export interface SyncResult {
   synced: number;
   errors: number;
+  feedCoverage?: {
+    complete: boolean;
+    observedAt: string;
+    platformPostIds: string[];
+  };
 }
 
 /**

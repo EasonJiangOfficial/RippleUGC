@@ -837,9 +837,15 @@ describe("POST_FOR_ME provider", () => {
 
       const result = await postForMeProvider.syncPosts(
         makeAccount({ platform: "INSTAGRAM" }),
+        { includeFeedCoverage: true },
       );
 
       expect(result.synced).toBe(3);
+      expect(result.feedCoverage).toEqual({
+        complete: true,
+        observedAt: expect.any(String),
+        platformPostIds: ["p1", "p2", "p3"],
+      });
       expect(mockAxiosGet).toHaveBeenCalledTimes(3);
       // cursor passed on requests 2 + 3
       const call2Params = (mockAxiosGet.mock.calls[1][1] as { params: Record<string, string> }).params;
@@ -866,11 +872,13 @@ describe("POST_FOR_ME provider", () => {
 
       const result = await postForMeProvider.syncPosts(
         makeAccount({ platform: "INSTAGRAM" }),
+        { includeFeedCoverage: true },
       );
 
       // N pages × 1 item — should stop at the cap, not loop forever.
       expect(mockAxiosGet).toHaveBeenCalledTimes(EXPECTED_MAX_PAGES);
       expect(result.synced).toBe(EXPECTED_MAX_PAGES);
+      expect(result.feedCoverage?.complete).toBe(false);
       // Truncation MUST surface in logs so it's diagnosable — silent
       // truncation is what produced the original "Sync but new vids missing"
       // bug. Don't let this regress.
@@ -878,6 +886,28 @@ describe("POST_FOR_ME provider", () => {
         expect.stringMatching(/feed truncated at MAX_PAGES/),
       );
       warnSpy.mockRestore();
+    });
+
+    it("does not claim complete coverage when has_more lacks a continuation cursor", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [{ platform: "instagram", platform_post_id: "partial", posted_at: PFM_POSTED_AT, metrics: {}, media: [] }],
+          meta: { cursor: null, has_more: true },
+        },
+      });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const result = await postForMeProvider.syncPosts(
+        makeAccount({ platform: "INSTAGRAM" }),
+        { includeFeedCoverage: true },
+      );
+
+      expect(result.feedCoverage).toEqual({
+        complete: false,
+        observedAt: expect.any(String),
+        platformPostIds: ["partial"],
+      });
     });
 
     it("handles a single page with 50 items efficiently (batch upsert)", async () => {

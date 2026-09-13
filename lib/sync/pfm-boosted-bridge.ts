@@ -1,0 +1,194 @@
+import type { ConnectedAccount, Platform } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { hasApiRail } from "@/lib/connected-account/rails";
+import { syncPostsForAccount, type SyncResult } from "@/lib/providers";
+import type { FacebookPublicPost } from "@/lib/scrape/facebook-scraper3";
+
+const PFM_BRIDGE_MAX_POSTS = 200;
+const PFM_COUNTERPART_CANDIDATE_LIMIT = 20;
+
+export type PfmBoostedTargetAccount = Pick<
+  ConnectedAccount,
+  "id" | "userId" | "platform" | "campaignId"
+>;
+
+export interface PfmBoostedBridgeContext {
+  /** One PFM feed drain per source account for the whole refresh request/pass. */
+  syncs: Map<string, Promise<SyncResult>>;
+}
+
+export function createPfmBoostedBridgeContext(): PfmBoostedBridgeContext {
+  return { syncs: new Map() };
+}
+
+export function syncPfmBoostedSource(
+  account: ConnectedAccount,
+  context: PfmBoostedBridgeContext,
+  viewFreezeDays?: number,
+): Promise<SyncResult> {
+  const cached = context.syncs.get(account.id);
+  if (cached) return cached;
+  const pending = syncPostsForAccount(account, {
+    viewFreezeDays,
+    includeFeedCoverage: true,
+  });
+  context.syncs.set(account.id, pending);
+  return pending;
+}
+
+export function nativeIdentityFromBoostedPageId(
+  platform: Platform,
+  pageId: string,
+): string | null {
+  if (platform !== "YOUTUBE") return pageId;
+  try {
+    const parsed = JSON.parse(pageId) as { actor?: unknown };
+    return typeof parsed.actor === "string" ? parsed.actor : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function findPfmBoostedCounterpart(
+  account: PfmBoostedTargetAccount,
+  nativeIdentity: string | null,
+  metricPlatform: Platform = account.platform,
+): Promise<ConnectedAccount | null> {
+  // PFM's TikTok platformUserId is an app-scoped open id, while the public
+  // resolver returns a secUid. Post overlap cannot prove full feed coverage.
+  if (metricPlatform === "TIKTOK" || !nativeIdentity) return null;
+  const candidates = await prisma.connectedAccount.findMany({
+    where: {
+      userId: account.userId,
+      platform: metricPlatform,
+      provider: "POST_FOR_ME",
+      accessToken: { not: "" },
+      disconnectedAt: null,
+    },
+    orderBy: { id: "asc" },
+    take: PFM_COUNTERPART_CANDIDATE_LIMIT + 1,
+  });
+  if (candidates.length > PFM_COUNTERPART_CANDIDATE_LIMIT) return null;
+  const matches = candidates.filter(
+    (candidate) =>
+      candidate.userId === account.userId &&
+      candidate.platform === metricPlatform &&
+      candidate.provider === "POST_FOR_ME" &&
+      hasApiRail(candidate) &&
+      !candidate.disconnectedAt &&
+      candidate.platformUserId === nativeIdentity,
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function safeBridgeUrl(
+  platform: Platform,
+  platformPostId: string,
+  raw: string | null,
+): string | null {
+  if (raw) {
+    try {
+      const url = new URL(raw);
+      const allowed = platform === "INSTAGRAM"
+        ? url.hostname === "instagram.com" || url.hostname.endsWith(".instagram.com")
+        : platform === "FACEBOOK"
+          ? url.hostname === "facebook.com" || url.hostname.endsWith(".facebook.com") || url.hostname === "fb.watch"
+          : url.hostname === "youtube.com" || url.hostname.endsWith(".youtube.com") || url.hostname === "youtu.be";
+      if (url.protocol === "https:" && !url.username && !url.password && allowed)
+        return url.toString();
+    } catch {
+      // Unsafe/malformed stored URLs make coverage incomplete. The caller
+      // falls back to its bounded public adapter.
+    }
+  }
+  return platform === "YOUTUBE" && /^[A-Za-z0-9_-]+$/.test(platformPostId)
+    ? `https://www.youtube.com/watch?v=${encodeURIComponent(platformPostId)}`
+    : null;
+}
+
+export async function buildCompletePfmBoostedPage(
+  requested: PfmBoostedTargetAccount,
+  source: ConnectedAccount,
+  coverage: NonNullable<SyncResult["feedCoverage"]>,
+  metricPlatform: Platform = requested.platform,
+): Promise<{ posts: FacebookPublicPost[]; cursor: null } | null> {
+  const ids = [...new Set(coverage.platformPostIds)];
+  if (
+    !coverage.complete ||
+    ids.length !== coverage.platformPostIds.length ||
+    ids.length > PFM_BRIDGE_MAX_POSTS ||
+    ids.some((id) => !id)
+  ) return null;
+  if (!source.platformUserId || !source.providerAccountId) return null;
+  const currentSource = await prisma.connectedAccount.findFirst({
+    where: {
+      id: source.id,
+      userId: requested.userId,
+      platform: metricPlatform,
+      platformUserId: source.platformUserId,
+      providerAccountId: source.providerAccountId,
+      provider: "POST_FOR_ME",
+      accessToken: { not: "" },
+      disconnectedAt: null,
+    },
+    select: { id: true },
+  });
+  if (!currentSource) return null;
+  if (ids.length === 0) return { posts: [], cursor: null };
+  const rows = await prisma.platformPost.findMany({
+    where: {
+      connectedAccountId: source.id,
+      platform: metricPlatform,
+      platformPostId: { in: ids },
+    },
+    select: {
+      platformPostId: true,
+      platform: true,
+      permalinkUrl: true,
+      caption: true,
+      mediaUrl: true,
+      mediaType: true,
+      postedAt: true,
+      viewCount: true,
+      likeCount: true,
+      commentCount: true,
+      shareCount: true,
+      viewsSyncedAt: true,
+      viewsFrozen: true,
+    },
+  });
+  if (rows.length !== ids.length) return null;
+  const byId = new Map(rows.map((row) => [row.platformPostId, row]));
+  const observedAtMs = Date.parse(coverage.observedAt);
+  if (!Number.isFinite(observedAtMs)) return null;
+  const posts: FacebookPublicPost[] = [];
+  for (const id of ids) {
+    const row = byId.get(id);
+    if (
+      !row ||
+      row.platform !== metricPlatform ||
+      !Number.isFinite(row.postedAt.getTime()) ||
+      row.viewsFrozen ||
+      !row.viewsSyncedAt ||
+      row.viewsSyncedAt.getTime() < observedAtMs
+    ) return null;
+    const url = safeBridgeUrl(metricPlatform, id, row.permalinkUrl);
+    if (!url) return null;
+    posts.push({
+      id,
+      sourceId: id,
+      url,
+      postedAt: row.postedAt,
+      caption: row.caption,
+      thumbnail: row.mediaUrl,
+      mediaType: row.mediaType === "IMAGE" || row.mediaType === "CAROUSEL"
+        ? row.mediaType
+        : row.mediaType ? "VIDEO" : null,
+      views: row.viewCount,
+      likes: row.likeCount,
+      comments: row.commentCount,
+      shares: row.shareCount,
+    });
+  }
+  return { posts, cursor: null };
+}
