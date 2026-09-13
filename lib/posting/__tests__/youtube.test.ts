@@ -175,7 +175,7 @@ describe("publishToYouTube() — happy path", () => {
     setupHappyPath("yt-vid-happy");
     const result = await publishToYouTube(
       "access-token",
-      "https://test-bucket.s3.us-east-1.amazonaws.com/video.mp4",
+      `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/video.mp4`,
       "My Short Video",
       "Check this out",
     );
@@ -184,7 +184,7 @@ describe("publishToYouTube() — happy path", () => {
 
   it("POSTs to the YouTube resumable init URL", async () => {
     setupHappyPath();
-    await publishToYouTube("tok", "https://test-bucket.s3.us-east-1.amazonaws.com/v.mp4", "Title", "Desc");
+    await publishToYouTube("tok", `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/v.mp4`, "Title", "Desc");
     const postCall = (mockAxios.post as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(postCall[0]).toBe(
       "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
@@ -193,22 +193,22 @@ describe("publishToYouTube() — happy path", () => {
 
   it("passes Authorization header to resumable init", async () => {
     setupHappyPath();
-    await publishToYouTube("my-access-token", "https://test-bucket.s3.us-east-1.amazonaws.com/v.mp4", "Title", "Desc");
+    await publishToYouTube("my-access-token", `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/v.mp4`, "Title", "Desc");
     const postCall = (mockAxios.post as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(postCall[2]?.headers?.Authorization).toBe("Bearer my-access-token");
   });
 
   it("GETs the video stream from the videoUrl", async () => {
     setupHappyPath();
-    await publishToYouTube("tok", "https://test-bucket.s3.us-east-1.amazonaws.com/my-video.mp4", "Title", "Desc");
+    await publishToYouTube("tok", `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/my-video.mp4`, "Title", "Desc");
     const getCall = (mockAxios.get as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(getCall[0]).toBe("https://test-bucket.s3.us-east-1.amazonaws.com/my-video.mp4");
+    expect(getCall[0]).toBe(`https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/my-video.mp4`);
     expect(getCall[1]?.responseType).toBe("stream");
   });
 
   it("PUTs to the upload URL returned in Location header", async () => {
     setupHappyPath();
-    await publishToYouTube("tok", "https://test-bucket.s3.us-east-1.amazonaws.com/v.mp4", "Title", "Desc");
+    await publishToYouTube("tok", `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/v.mp4`, "Title", "Desc");
     const putCall = (mockAxios.put as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(putCall[0]).toBe("https://upload.googleapis.com/resumable/upload-session-abc");
   });
@@ -233,7 +233,7 @@ describe("publishToYouTube() — no video id in response", () => {
       data: {}, // no 'id' field
     });
     await expect(
-      publishToYouTube("tok", "https://test-bucket.s3.us-east-1.amazonaws.com/v.mp4", "Title", "Desc"),
+      publishToYouTube("tok", `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/v.mp4`, "Title", "Desc"),
     ).rejects.toThrow(/no video id returned/);
   });
 });
@@ -254,7 +254,7 @@ describe("publishToYouTube() — 403 from init (quota exhausted)", () => {
     (mockAxios.post as ReturnType<typeof vi.fn>).mockRejectedValueOnce(err403);
 
     await expect(
-      publishToYouTube("tok", "https://test-bucket.s3.us-east-1.amazonaws.com/v.mp4", "Title", "Desc"),
+      publishToYouTube("tok", `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/v.mp4`, "Title", "Desc"),
     ).rejects.toThrow();
 
     // Should not have retried — only 1 POST call
@@ -294,7 +294,7 @@ describe("publishToYouTube() — 5xx retry with eventual success", () => {
       data: { id: "yt-retry-success" },
     });
 
-    const result = await publishToYouTube("tok", "https://test-bucket.s3.us-east-1.amazonaws.com/v.mp4", "Title", "Desc");
+    const result = await publishToYouTube("tok", `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/v.mp4`, "Title", "Desc");
     expect(result.platformPostId).toBe("yt-retry-success");
     // Two POST calls: first attempt failed, second succeeded
     expect((mockAxios.post as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2);
@@ -316,7 +316,7 @@ describe("publishToYouTube() — 5xx retry with eventual success", () => {
       .mockRejectedValueOnce(err503);
 
     await expect(
-      publishToYouTube("tok", "https://test-bucket.s3.us-east-1.amazonaws.com/v.mp4", "Title", "Desc"),
+      publishToYouTube("tok", `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/v.mp4`, "Title", "Desc"),
     ).rejects.toThrow();
 
     expect((mockAxios.post as ReturnType<typeof vi.fn>).mock.calls.length).toBe(3);
@@ -334,7 +334,7 @@ describe("publishToYouTube() — missing Location header", () => {
     });
 
     await expect(
-      publishToYouTube("tok", "https://test-bucket.s3.us-east-1.amazonaws.com/v.mp4", "Title", "Desc"),
+      publishToYouTube("tok", `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/v.mp4`, "Title", "Desc"),
     ).rejects.toThrow(/Location header/);
   });
 });

@@ -28,6 +28,8 @@ const LOCAL = "postgresql://postgres:pw@localhost:5434/ripple_main";
  * explicitly instead of relying on an unset variable.
  */
 const NON_QA_CHECKOUT = tmpdir();
+// An installed preload seals the process even when a pure check names another cwd.
+const PROCESS_SEALED = (globalThis as { __qaPreflightInstalled?: boolean }).__qaPreflightInstalled === true;
 
 /**
  * ⛳ ADDED 2026-09-05, MERGING v2/qa INTO v2/catchup. Three cases below asserted
@@ -73,9 +75,9 @@ describe("E2E refuses a non-local database", () => {
 
   it("accepts localhost and the usual local aliases", () => {
     for (const host of ["localhost", "127.0.0.1", "0.0.0.0", "host.docker.internal"]) {
-      expect(isLocalDatabase(`postgresql://u:p@${host}:5432/db`, {}, NON_QA_CHECKOUT)).toBe(true);
+      expect(isLocalDatabase(`postgresql://u:p@${host}:5432/${PROCESS_SEALED ? "db_qa" : "db"}`, {}, NON_QA_CHECKOUT)).toBe(true);
     }
-    expect(() => assertLocalDatabase(LOCAL, {}, NON_QA_CHECKOUT)).not.toThrow();
+    expect(() => assertLocalDatabase(PROCESS_SEALED ? `${LOCAL}_qa` : LOCAL, {}, NON_QA_CHECKOUT)).not.toThrow();
   });
 
   it("REFUSES the production pooler", () => {
@@ -141,13 +143,14 @@ describe("inside the sealed QA environment, the database NAME is checked too", (
     expect(() => assertLocalDatabase(LANE, env)).not.toThrow();
   });
 
-  it("is INERT outside QA — the owner's own local runs are unchanged", () => {
+  it("is inert only when both the checkout and process are outside QA", () => {
     // "Outside QA" is a CHECKOUT WITH NO .env.qa, not merely a shell with
     // QA_GUARD unset. That distinction is the round-2 correction: the old
     // version of this test passed while the rail was switched off in the QA
     // worktree itself, which was the only place it mattered.
-    expect(isLocalDatabase(OWNERS, {}, NON_QA_CHECKOUT)).toBe(true);
-    expect(() => assertLocalDatabase(OWNERS, {}, NON_QA_CHECKOUT)).not.toThrow();
+    expect(isLocalDatabase(OWNERS, {}, NON_QA_CHECKOUT)).toBe(!PROCESS_SEALED);
+    if (PROCESS_SEALED) expect(() => assertLocalDatabase(OWNERS, {}, NON_QA_CHECKOUT)).toThrow(/not a QA database/i);
+    else expect(() => assertLocalDatabase(OWNERS, {}, NON_QA_CHECKOUT)).not.toThrow();
   });
 
   it("is ARMED in the QA worktree even with QA_GUARD and QA_LANE unset", () => {

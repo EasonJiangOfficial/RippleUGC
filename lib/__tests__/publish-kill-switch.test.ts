@@ -24,6 +24,7 @@ import {
 
 beforeEach(() => {
   vi.unstubAllEnvs();
+  vi.stubEnv("ALLOW_REAL_PUBLISH", undefined);
 });
 
 afterEach(() => {
@@ -38,11 +39,12 @@ afterEach(() => {
  * wrapper and is undone by unstubAllEnvs.
  */
 function withNodeEnv(value: string, fn: () => void) {
+  const previous = process.env.NODE_ENV;
   vi.stubEnv("NODE_ENV", value);
   try {
     fn();
   } finally {
-    vi.unstubAllEnvs();
+    vi.stubEnv("NODE_ENV", previous);
   }
 }
 
