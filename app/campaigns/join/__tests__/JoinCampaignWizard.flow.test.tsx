@@ -251,7 +251,7 @@ async function chooseFulfilment(
       "radio",
       which === "boosted"
         ? { name: /boosted: posting and warm-up on real phones/i }
-        : { name: /normal: automatic posting/i },
+        : { name: /normal: non-phone posting/i },
     ),
   );
   await user.click(screen.getByRole("button", { name: /continue/i }));
@@ -1333,7 +1333,7 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     expect(
       screen.getByRole("radio", { name: /boosted: posting and warm-up on real phones/i }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /normal: automatic posting/i })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /normal: non-phone posting/i })).toBeInTheDocument();
   });
 
   it("Step 1 has no Back button (nothing to go back to)", async () => {
@@ -1415,7 +1415,7 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     await user.click(screen.getByRole("button", { name: /^back$/i }));
 
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
-    expect(screen.getByRole("radio", { name: /normal: automatic posting/i })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /normal: non-phone posting/i })).toBeChecked();
     // Boosted is offered here now, and simply not the one that was picked.
     expect(
       screen.getByRole("radio", { name: /boosted: posting and warm-up on real phones/i }),

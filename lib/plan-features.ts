@@ -482,11 +482,17 @@ function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
  * was, so every surface that renders the whole thing is untouched.
  */
 export const PLAN_RAILS_SUMMARY_NO_CREDITS =
-  "Automatic posting is free on every plan, and it needs an account that is " +
+  "Non-phone posting is free on every plan, and it needs an account that is " +
   "already warmed up, because it does not warm one up for you. " +
   BOOSTED_BENEFIT_HEADLINE;
 
 export const PLAN_RAILS_SUMMARY = `${PLAN_RAILS_SUMMARY_NO_CREDITS} Credits are only for hands-on posting and for editing.`;
+
+/** Hover copy on the `i` next to the rails sentence / non-phone posting row. */
+export const PLAN_RAILS_TIP =
+  "Non-phone posting goes out without a real phone. It only works if the account is already warmed up, and results are lower than phone posting and warmup. Phone posting and warmup is done on real phones by the Ripple team.";
+
+export const NON_PHONE_POSTING_FEATURE = "Non-phone posting: no credits, ever";
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
@@ -570,8 +576,8 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     // cannot be raised by any top-up at any price. MAX's +40/day is +1,200
     // posts a month that money cannot buy on PRO. See
     // `MAX_ONLY_BENEFITS["api-post-headroom"]` (lib/plan/max-benefits.ts).
-    feature: "API auto-posting: no credits, ever",
-    name: "API auto-posting: no credits, ever",
+    feature: NON_PHONE_POSTING_FEATURE,
+    name: NON_PHONE_POSTING_FEATURE,
     lite: `${PLAN_LIMITS.lite.postsPerDay} / day`,
     pro: `${PLAN_LIMITS.pro.postsPerDay} / day`,
     max: `${PLAN_LIMITS.max.postsPerDay} / day`,

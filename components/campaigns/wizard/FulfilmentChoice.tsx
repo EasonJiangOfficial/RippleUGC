@@ -71,6 +71,7 @@ import {
   PLAN_RAILS_SUMMARY,
   PLAN_RAILS_SUMMARY_NO_CREDITS,
 } from "@/lib/plan-features";
+import { PostingRailsNote } from "@/components/pricing/PostingRailsNote";
 
 export type FulfilmentValue = "NORMAL" | "BOOSTED";
 
@@ -139,9 +140,10 @@ export function FulfilmentChoice({
         <p className="text-xs uppercase tracking-wide text-themed-dim">
           Normal or boosted?
         </p>
-        <p className="mt-1 text-sm text-themed-muted">
-          {metered ? PLAN_RAILS_SUMMARY : PLAN_RAILS_SUMMARY_NO_CREDITS}
-        </p>
+        <PostingRailsNote
+          summary={metered ? PLAN_RAILS_SUMMARY : PLAN_RAILS_SUMMARY_NO_CREDITS}
+          className="mt-1 text-sm text-themed-muted"
+        />
       </div>
 
       <div
@@ -165,11 +167,11 @@ export function FulfilmentChoice({
               onChange={() => onChange("NORMAL")}
               disabled={disabled}
               className="accent-[var(--color-primary)]"
-              aria-label="Normal: automatic posting"
+              aria-label="Normal: non-phone posting"
             />
             <Zap className="h-4 w-4 text-themed-dim" aria-hidden="true" />
             <span className="font-medium text-themed">
-              Normal: automatic posting
+              Normal: non-phone posting
             </span>
           </div>
           {/* ⛳ NO "API" (owner, 2026-09-01: *"no one knows what an api is"*),

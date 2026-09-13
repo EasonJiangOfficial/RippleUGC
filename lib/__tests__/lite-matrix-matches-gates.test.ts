@@ -120,7 +120,7 @@ const UNMAPPED_ROWS: Readonly<Record<string, string>> = {
     "every plan; bounded by postsPerDay, not by a plan guard",
   // Renamed "Campaigns" -> "UGC Deals" product-wide on production (2026-08).
   "UGC Deals": "a numeric quota (PLAN_LIMITS.campaigns), not a gate",
-  "API auto-posting: no credits, ever":
+  "Non-phone posting: no credits, ever":
     "a numeric quota (PLAN_LIMITS.postsPerDay), not a gate",
   "Creator portfolio website":
     "included on every plan since 2026-08-08; no gate remains",

@@ -46,7 +46,7 @@ describe("FulfilmentChoice — who is shown credit copy", () => {
     expect(screen.queryByTestId("normal-no-credits")).toBeNull();
     expect(container.textContent).not.toMatch(/credit/i);
     // The facts that decide the choice are NOT gated with the price.
-    expect(container.textContent).toContain("Automatic posting is free on every plan");
+    expect(container.textContent).toContain("Non-phone posting is free on every plan");
     expect(container.textContent).toContain("It is not warmed up first.");
   });
 

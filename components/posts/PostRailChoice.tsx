@@ -77,8 +77,8 @@ export function NormalRailWarmupNote({
   }
   return (
     <p data-testid={testId} className={cn(NOTE, "text-start", className)}>
-      Normal posting publishes through the API. It is free, and auto-warm-up is
-      not included, so it works best on accounts that already post regularly.{" "}
+      Non-phone posting is free, and warmup is not included, so it works best
+      on accounts that already post regularly.{" "}
       {canSwitchToBoosted
         ? "For a newer account, pick Boosted, and it is warmed up before each post."
         : "For a newer account, use a boosted UGC deal instead, because those warm the account up with each post."}
@@ -221,7 +221,7 @@ export function railSwitchNotice(rail: PostRail): string {
 export function emptyRailNotice(rail: PostRail): string {
   return rail === "BOOSTED"
     ? "No boosted accounts on this UGC deal yet. The Ripple team sets the partner handles up, so ask them to add one, or pick Normal posting to use your own accounts."
-    : "No accounts of your own on this UGC deal yet. Normal posting publishes through the API, so connect one, or pick Boosted to use the partner's accounts.";
+    : "No accounts of your own on this UGC deal yet. Non-phone posting needs your connected account, so connect one, or pick Boosted to use the partner's accounts.";
 }
 
 /**

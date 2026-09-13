@@ -125,7 +125,7 @@ export function resolvePostToAccountIds({
         error:
           rail === "BOOSTED"
             ? `Boosted posting delivers through the partner's accounts, so these cannot be targets: ${wrongRailIds.join(", ")}. Pick Normal posting to use your own connected accounts.`
-            : `Normal posting publishes through the API, so the partner's handles cannot be targets: ${wrongRailIds.join(", ")}. Pick Boosted to use them.`,
+            : `Non-phone posting cannot target the partner's handles: ${wrongRailIds.join(", ")}. Pick Boosted to use them.`,
       };
     }
   }

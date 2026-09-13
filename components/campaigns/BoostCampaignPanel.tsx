@@ -380,7 +380,7 @@ export function BoostCampaignPanel({
                 changed, contact the team.
               </>
             ) : (
-              "Posts go out through the API, automatically. Free on every plan, and unlimited."
+              "Non-phone posting. Free on every plan, and unlimited. It needs an account that is already warmed up."
             )}
           </InfoTip>
         </div>

@@ -939,7 +939,7 @@ export const landingPricing = {
   "plan.recommendedForYou": "Recommended for you",
 
   "plan.railsSummary":
-    "Automatic posting is free on every plan, and it needs an account that is already warmed up, because it does not warm one up for you. The Ripple team warms your accounts up on real phones and posts for you. Credits are only for hands-on posting and for editing.",
+    "Non-phone posting is free on every plan, and it needs an account that is already warmed up, because it does not warm one up for you. The Ripple team warms your accounts up on real phones and posts for you. Credits are only for hands-on posting and for editing.",
 
   "trial.limitSentence": "Your trial ends after {days} days.",
   "trial.shortLabel": "{days}-day free trial",

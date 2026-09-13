@@ -142,7 +142,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "normal-vs-boosted",
           question: "What is the difference between a normal and a boosted UGC Deal?",
           answer: [
-            "Normal: posts go out through the API, automatically. Free, and unlimited, on every plan.",
+            "Normal: non-phone posting. Free, and unlimited, on every plan. It needs an account that is already warmed up.",
             // Verbatim from lib/plan/boosted-campaigns.ts — same split the
             // wizard, boost panel and picker already render. Joining them
             // into one paragraph is how a fourth phrasing starts.
@@ -200,7 +200,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
             //
             // ⚠️ THE DAY COUNT IS DERIVED FROM `TRIAL_DURATION_MS`, NEVER TYPED.
             `Your trial ends ${plural(TRIAL_TOTAL_DAYS, "day")} after it starts. That is the only thing that ends it.`,
-            `Posting through the API is free on every plan, so publishing does not use the trial up. However many videos you send out, the trial runs its ${plural(TRIAL_TOTAL_DAYS, "day")}.`,
+            `Non-phone posting is free on every plan, so publishing does not use the trial up. However many videos you send out, the trial runs its ${plural(TRIAL_TOTAL_DAYS, "day")}.`,
             `The trial's credits cover about ${TRIAL_FREE_POSTS} videos edited and posted on the boosted rail. When the ${plural(TRIAL_TOTAL_DAYS, "day")} are up you pick a plan before you carry on. Nothing is charged automatically.`,
           ],
           link: { href: "/pricing", label: "See the plans" },

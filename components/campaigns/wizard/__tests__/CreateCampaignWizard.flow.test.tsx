@@ -18,8 +18,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BOOSTED_CAMPAIGN_CREDITS_PER_MONTH } from "@/lib/plan/boosted-campaigns";
 import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
-import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
-
 // Strip animation so AnimatePresence step transitions mount synchronously.
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -243,7 +241,7 @@ async function chooseFulfilment(
 ) {
   await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
   const radioName =
-    which === "normal" ? /normal: automatic posting/i : /boosted: posting and warm-up on real phones/i;
+    which === "normal" ? /normal: non-phone posting/i : /boosted: posting and warm-up on real phones/i;
   if (which === "boosted") {
     // Boosted is disabled until the plan resolves — wait for the price block.
     await screen.findByTestId("boosted-price");
@@ -336,7 +334,7 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("Study");
     await user.click(screen.getByRole("button", { name: /^back$/i })); // → step 1 fulfilment
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
-    expect(screen.getByRole("radio", { name: /normal: automatic posting/i })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /normal: non-phone posting/i })).toBeChecked();
 
     // Forward again through the whole wizard — still no writes until pay.
     await user.click(screen.getByRole("button", { name: /continue/i })); // fulfilment → name
@@ -503,7 +501,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
 
     // Neither radio pre-selected — a silent default would pick one for a
     // creator who never chose, and Normal vs Boosted is a real money decision.
-    expect(screen.getByRole("radio", { name: /normal: automatic posting/i })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /normal: non-phone posting/i })).not.toBeChecked();
     await waitFor(() =>
       expect(
         screen.getByRole("radio", { name: /boosted: posting and warm-up on real phones/i }),
@@ -516,10 +514,12 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
 
     // The posting-vs-warmup explanation is the SAME sentence every other
     // pricing surface renders — imported, never retyped.
-    expect(screen.getByText(PLAN_RAILS_SUMMARY)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Non-phone posting is free on every plan/),
+    ).toBeInTheDocument();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /normal: automatic posting/i }));
+    await user.click(screen.getByRole("radio", { name: /normal: non-phone posting/i }));
     expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled();
   });
 
