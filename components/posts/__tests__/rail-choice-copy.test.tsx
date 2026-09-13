@@ -44,7 +44,7 @@ describe("PostRailChoice copy", () => {
     );
 
     expect(screen.getByTestId("normal-rail-warmup-note").textContent).toContain(
-      "auto-warm-up is not included",
+      "warmup is not included",
     );
     expect(screen.queryByText(SUBTEXT)).toBeNull();
   });

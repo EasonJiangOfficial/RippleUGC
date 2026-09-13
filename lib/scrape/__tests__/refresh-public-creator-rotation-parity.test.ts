@@ -13,7 +13,7 @@
  *   must enqueue enrichment for exactly those new rows via the same
  *   explicit-videoIds job shape daily-sync uses.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const findUniqueMock = vi.hoisted(() => vi.fn());
 const updateMock = vi.hoisted(() =>
@@ -46,6 +46,7 @@ vi.mock("@/lib/prisma", () => ({
     // pre-existing test keeps exercising the scrape/skip path unchanged.
     connectedAccount: {
       findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
     },
     platformPost: {
       findFirst: vi.fn(async () => null),
@@ -143,6 +144,9 @@ function tiktokVideo(id: string) {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  // The rotation skip fixture has no YouTube API quota. A synthetic QA key
+  // must not silently turn this local test into a provider integration test.
+  vi.stubEnv("GOOGLE_API_KEY", undefined);
   process.env.RAPIDAPI_KEY = "test-key";
   findManyVideos.mockResolvedValue([]);
   upsertVideo.mockImplementation(
@@ -155,6 +159,7 @@ beforeEach(async () => {
   const mod = await import("@/lib/scrape/refresh-public-creator");
   refreshPublicCreator = mod.refreshPublicCreator;
 });
+afterEach(() => vi.unstubAllEnvs());
 
 // ─── Item 2 — Facebook starvation fix ──────────────────────────────────────
 

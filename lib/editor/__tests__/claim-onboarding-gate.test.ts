@@ -14,14 +14,11 @@
  * `seedEditorOnboarding`, to prove the refusal fires, and that a fully
  * onboarded editor is unaffected.
  *
- * Discord itself is NOT separately exercised here as a BLOCKING case:
- * `DISCORD_BOT_TOKEN`/`DISCORD_COMMUNITY_GUILD_ID` are unset in every test
- * env, so the roadmap SKIPS that step (proven in
- * `onboarding-roadmap-shared.test.ts`) — which is exactly the behaviour this
- * suite relies on to keep every OTHER (pre-existing) claim test green without
- * touching them.
+ * Discord membership is a synthetic REST response for each seeded identity.
+ * The real membership, payout, and onboarding guards run, including refusal
+ * for an unlinked identity or a linked identity outside the configured guild.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeMarketplacePrisma } from "@/lib/editor/__tests__/fake-marketplace-prisma";
 
 const fake = createFakeMarketplacePrisma();
@@ -72,9 +69,22 @@ async function submitRequest(title: string) {
 
 beforeEach(() => {
   fake.reset();
+  vi.stubEnv("DISCORD_BOT_TOKEN", "synthetic-editor-onboarding-token");
+  vi.stubEnv("DISCORD_COMMUNITY_GUILD_ID", "900000000000000001");
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("claimEditRequest — the onboarding gate", () => {
+  it.each(["not_linked", "not_in_guild"] as const)("refuses Discord state %s even with PayPal and tax complete", async discord => {
+    await seedFundedCreator();
+    fake.seedEditor(EDITOR, { brandId: ORG_A });
+    fake.seedEditorOnboarding(EDITOR, { discord });
+    const id = await submitRequest("Discord required");
+    const result = await claimEditRequest(id, EDITOR, ORG_A);
+    expect(result).toMatchObject({ ok: false, status: 403, reason: CLAIM_REFUSAL.NOT_ONBOARDED });
+    if (!result.ok) expect(result.message).toMatch(/Discord/i);
+    expect(fake.editRequests.get(id)).toMatchObject({ status: "AVAILABLE", editorUserId: null });
+  });
   it("refuses NOT_ONBOARDED with no PayPal destination and no tax form on file", async () => {
     await seedFundedCreator();
     fake.seedEditor(EDITOR, { brandId: ORG_A, onboarded: false });

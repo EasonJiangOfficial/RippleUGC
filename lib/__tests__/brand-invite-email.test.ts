@@ -12,6 +12,12 @@ vi.mock("resend", () => ({
     emails = { send: mockSend };
   },
 }));
+// Exercise the real retry/classification path with the mocked Resend SDK.
+// Keep SES out of this unit fixture; its fallback contract has its own suite.
+vi.mock("@/lib/email/providers", async importOriginal => {
+  const actual = await importOriginal<typeof import("@/lib/email/providers")>();
+  return { ...actual, getProviderChain: () => [new actual.ResendProvider()] };
+});
 
 // Required before importing the module under test
 process.env.RESEND_API_KEY = "re_test_brand_invite";
@@ -74,8 +80,8 @@ describe("sendBrandInviteEmail", () => {
     expect(html).toContain("FALLBACK-CODE-77");
   });
 
-  it("propagates errors when Resend fails (caller wraps in try/catch)", async () => {
-    mockSend.mockRejectedValueOnce(new Error("Resend down"));
+  it("logs exhausted delivery while leaving invite creation successful", async () => {
+    mockSend.mockRejectedValue(new Error("Resend down"));
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     // Email sending is best-effort — the helper swallows errors and logs
@@ -92,6 +98,7 @@ describe("sendBrandInviteEmail", () => {
     ).resolves.toBeUndefined();
 
     expect(consoleSpy).toHaveBeenCalled();
+    expect(mockSend).toHaveBeenCalled();
     consoleSpy.mockRestore();
   });
 });
