@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-const f=vi.hoisted(()=>({auth:vi.fn(),verify:vi.fn(),creators:vi.fn()}));
+const f=vi.hoisted(()=>({auth:vi.fn(),verify:vi.fn(),creators:vi.fn(),adopt:vi.fn()}));
+vi.mock("@/lib/swello/legacy-account-adoption",async importOriginal=>({...await importOriginal<object>(),reconcileSwelloLegacyAccounts:f.adopt}));
 vi.mock("@/lib/admin-auth",()=>({requireAdmin:f.auth}));
 vi.mock("@/lib/swello/client",()=>({SwelloClient:class {creators=f.creators;}}));
 vi.mock("@/lib/swello/account-mapping",async importOriginal=>({...await importOriginal<object>(),verifySwelloCreatorMapping:f.verify}));
@@ -12,3 +13,11 @@ it.each([401,403])("denies %s before provider or database writes",async status=>
 });
 it("remains disabled without explicit config",async()=>{vi.stubEnv("SWELLO_ACCOUNT_SYNC_ENABLED","false");expect((await call()).status).toBe(503);expect(f.creators).not.toHaveBeenCalled();});
 it("records the actual admin and URL campaign; refuses forged admin identity",async()=>{expect((await call()).status).toBe(200);expect(f.verify.mock.calls[0][0]).toEqual({creatorUserId:"creator",remoteCreatorId:10,campaignId:"c1",adminUserId:"real-admin"});expect((await call({creatorUserId:"creator",remoteCreatorId:10,adminUserId:"forged"})).status).toBe(400);});
+it.each([undefined,"preview","apply"])("adopts only explicitly selected IDs with mode %s, never creates a creator mapping",async adoptionMode=>{
+ const accounts=[{connectedAccountId:"a",remoteAccountId:470,platform:"INSTAGRAM"}];
+ f.adopt.mockResolvedValue({dryRun:adoptionMode!=="apply",accounts:[]});
+ expect((await call({creatorUserId:"creator",remoteCreatorId:19,accounts,...(adoptionMode?{adoptionMode}:{})})).status).toBe(200);
+ expect(f.verify).not.toHaveBeenCalled();
+ expect(f.adopt.mock.calls[0][0]).toEqual({creatorUserId:"creator",remoteCreatorId:19,campaignId:"c1",accounts});
+ expect(f.adopt.mock.calls[0][2]).toEqual({apply:adoptionMode==="apply"});
+});
