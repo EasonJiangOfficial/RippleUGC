@@ -113,6 +113,18 @@ it("shows exact-linked Facebook analytics as a separate published account card",
   expect(screen.getByText("Published")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Cancel post" })).toBeNull();
 });
+it("keeps Facebook's shared platform time visible after analytics arrive", async () => {
+  const remoteScheduledFor = "2077-10-01T12:05:00Z";
+  const post = { id: "post", status: "PUBLISHED", publishTransport: "SWELLO", premiumRail: true, description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Synthetic", color: "#123456" }, targets: [{ id: "target", status: "PUBLISHED", igFacebookCrosspost: true, remoteScheduledFor, connectedAccount: account, metrics: null, facebookAnalytics: { viewCount: 80, likeCount: 3, commentCount: 1, permalinkUrl: "https://facebook.com/reel/fb/" } }], totalViews: 80, logs: [] };
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => post })));
+  const view = render(<PlannerSlideout {...props} existingPostId="post" />);
+  const facebookLink = await screen.findByRole("link", { name: /Facebook/ });
+  const facebookCard = facebookLink.parentElement!.parentElement!;
+  expect(facebookCard.querySelector("time")).toHaveAttribute("datetime", remoteScheduledFor);
+  const times = view.baseElement.querySelectorAll(`time[datetime="${remoteScheduledFor}"]`);
+  expect(times).toHaveLength(2);
+  expect(times[0].textContent).toBe(times[1].textContent);
+});
 it("never calls an unverified or failed Facebook cross-post published", async () => {
   const post = { id: "post", status: "FAILED", publishTransport: "SWELLO", premiumRail: true, description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Synthetic", color: "#123456" }, targets: [{ id: "target", status: "FAILED", igFacebookCrosspost: true, remoteScheduledFor: "2077-10-01T12:05:00Z", connectedAccount: account, metrics: null, facebookAnalytics: null }], totalViews: 0, logs: [] };
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => post })));
