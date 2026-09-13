@@ -14,7 +14,9 @@ export interface ReferralProgramSettingsDto {
   referrerRewardMaxCents: number;
   attributionWindowDays: number;
   minWithdrawalCents: number;
+  /** Legacy/history only; never applied by cash-only referral checkout. */
   stripeCouponId: string | null;
+  /** Legacy/history only; never applied by cash-only referral checkout. */
   stripePromotionCodeId: string | null;
   updatedAt: string;
 }

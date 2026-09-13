@@ -9232,9 +9232,9 @@ model ReferralProgramSettings {
   attributionWindowDays   Int      @default(30)
   /// Minimum approved balance before a creator can withdraw, in cents.
   minWithdrawalCents      Int      @default(2000)
-  /// Stripe Coupon id (e.g. `coupon_xxx`) — admin creates in Stripe Dashboard.
+  /// Legacy/history only. Cash-only referrals never apply this stored coupon.
   stripeCouponId          String?
-  /// Optional Promotion Code id for auto-apply at checkout.
+  /// Legacy/history only. Cash-only referrals never apply this stored code.
   stripePromotionCodeId   String?
   updatedAt               DateTime @updatedAt
 }
@@ -9252,7 +9252,7 @@ model CreatorReferralCode {
   id                    String   @id @default(cuid())
   userId                String   @unique
   code                  String   @unique
-  /// Per-referrer Stripe Promotion Code (promo_xxx) — auto-created from program coupon.
+  /// Legacy/history only. New codes are not provisioned or applied at checkout.
   stripePromotionCodeId String?
   createdAt             DateTime @default(now())
 
