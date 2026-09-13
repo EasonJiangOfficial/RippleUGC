@@ -16,7 +16,8 @@ import { SwelloAuthorizedClaimRefusal } from "../authorized-claim";
 const now=new Date("2026-09-07T17:00:00Z");
 const body={accounts:[287],video_url:"https://media.example.invalid/final.mp4",caption:"  exact\ncaption  ",scheduled_for:"2026-09-08T17:00:00Z"};
 const hash=(value:unknown)=>createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
-const source={kind:"ripple-swello-source-v2",video:{id:"synthetic-video"}};
+// A legacy half-credit stamp still needs its exact target allocation source.
+const source={kind:"ripple-swello-source-v2",video:{id:"synthetic-video"},targets:[{targetId:"target",connectedAccountId:"account",accountMappingId:"mapping",remoteAccountId:287,platform:"INSTAGRAM"}]};
 const authorization=(requestBody:Record<string,unknown>)=>({kind:"ripple-swello-authorized-v1",groupId:"625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1",revision:1,source,sourceHash:hash(source),expectedOperationCount:1,operationIds:["operation"],operationHashes:{operation:hash(requestBody)},media:{issuedAt:now.toISOString(),expiresAt:new Date(+now+3_600_000).toISOString(),sourceHash:hash(source.video)},credit:{accountId:"credit",required:0.5,charged:0.5,refunded:0}});
 const make=(requestBody: Record<string,unknown> = body)=>({id:"operation",action:"SCHEDULE",version:0,requestBody,authorizationSnapshot:authorization(requestBody),requestHash:createHash("sha256").update(canonicalSwelloRequest(requestBody)).digest("hex"),remoteAccountId:287,clientReference:"reference",idempotencyKey:"immutable-key",accountMapping:{platform:"INSTAGRAM"}});
 const fetcher=vi.fn<typeof fetch>();
@@ -29,6 +30,16 @@ beforeEach(()=>{
 });
 afterEach(()=>vi.unstubAllEnvs());
 describe("schedule dispatcher fail-closed boundaries",()=>{
+ it.each(["missing targets", "repriced legacy"])("never sends a malformed %s authorization even after a mocked claim",async variant=>{
+  const operation=structuredClone(make());
+  if(variant==="missing targets") {
+   Reflect.deleteProperty(operation.authorizationSnapshot.source,"targets");
+   operation.authorizationSnapshot.sourceHash=hash(operation.authorizationSnapshot.source);
+  } else operation.authorizationSnapshot.credit.required=operation.authorizationSnapshot.credit.charged=1;
+  mocks.claim.mockResolvedValue({...operation,version:1,attemptToken:"lease-token"});
+  expect(await run()).toEqual({status:"UNKNOWN"});
+  expect(fetcher).not.toHaveBeenCalled();
+ });
  it.each([false,true])("dispatches authorized Instagram facebook_crosspost=%s unchanged",async facebook_crosspost=>{
   const operation=make({...body,facebook_crosspost});
   mocks.find.mockResolvedValue(operation);mocks.claim.mockResolvedValue({...operation,version:1,attemptToken:"lease-token"});

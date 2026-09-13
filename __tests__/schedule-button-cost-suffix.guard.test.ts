@@ -56,8 +56,33 @@ describe("the price is on the control that spends it", () => {
       expect(mounts.length).toBeGreaterThan(0);
       for (const mount of mounts) {
         expect(mount).not.toMatch(/\b0\.5\b|\b1\.5\b/);
-        // The count is the live selection, never a constant.
-        expect(mount).toMatch(/platformCount=\{[^}]*\.(length|size)\}/);
+        // Facebook shares the Instagram account but is a paid delivery. Pin
+        // the live count's derivation, not the obsolete account-count syntax.
+        const count = mount.match(/platformCount=\{(\w+)\}/)?.[1];
+        expect(count).toBeDefined();
+        const derived = src.match(new RegExp(`const ${count} = ([^\\n]+);`))?.[1] ?? "";
+        if (rel.includes("NewVideoComposer")) {
+          expect(count).toBe("billablePlatforms");
+          expect(derived).toMatch(/^accountIds\.length \+ \(premiumRail \?/);
+          expect(derived).toContain("accountIds.includes(a.id)");
+          expect(derived).toContain('a.provider === "PARTNER"');
+          expect(derived).toContain('a.platform === "INSTAGRAM"');
+          expect(derived).toContain("a.boostedFacebookCrosspost === true");
+        } else if (count === "existingBillablePlatforms") {
+          expect(derived).toMatch(/^\(existingPost\?\.targets\.length \?\? 0\) \+/);
+          expect(derived).toContain("existingPost?.premiumRail");
+          expect(derived).toContain("existingPost.targets.filter");
+          expect(derived).toContain('t.connectedAccount.platform === "INSTAGRAM"');
+          expect(derived).toContain("t.igFacebookCrosspost === true");
+        } else {
+          expect(count).toBe("scheduleBillablePlatforms");
+          expect(derived).toMatch(/^selectedAccounts\.size \+ \(premiumRail \?/);
+          expect(derived).toContain("selectedAccounts.has(a.id)");
+          expect(derived).toContain('a.provider === "PARTNER"');
+          expect(derived).toContain('a.platform === "INSTAGRAM"');
+          expect(derived).toContain("(swelloInstagramByAccount[a.id] ?? a.boostedFacebookCrosspost) === true");
+        }
+        expect(derived).toMatch(/\.length : 0\)$/);
       }
     });
   }

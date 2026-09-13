@@ -5,12 +5,22 @@ import { sendSwelloConfirmation } from "../confirmation-sender";
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const now = new Date("2026-09-10T12:00:00Z");
 const body = { accounts: [287], caption: "Exact caption", video_url: "https://example.invalid/video", scheduled_for: "2026-09-11T12:00:00Z" };
-const source = { kind: "ripple-swello-source-v2", video: { id: "video" } };
+const source = { kind: "ripple-swello-source-v2", video: { id: "video" }, targets: [{ targetId: "target", connectedAccountId: "account", accountMappingId: "mapping", remoteAccountId: 287, platform: "INSTAGRAM" }] };
 const operation = { id: "op", remoteAccountId: 287, clientReference: "original-reference", requestBody: body, authorizationSnapshot: { kind: "ripple-swello-authorized-v1", groupId: "625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1", revision: 1, source, sourceHash: hash(source), expectedOperationCount: 1, operationIds: ["op"], operationHashes: { op: hash(body) }, media: { issuedAt: now.toISOString(), expiresAt: new Date(+now + 3_600_000).toISOString(), sourceHash: hash(source.video) }, credit: { accountId: "credit", required: 0.5, charged: 0.5, refunded: 0 } } };
 beforeEach(() => { vi.stubEnv("SWELLO_API_KEY", "synthetic"); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 const receipt = () => ({ data: { object: "schedule", content_id: 993, video: { url: body.video_url, bytes: 100, source_url: null }, posts: [{ id: "instagram_synthetic", platform: "instagram", account: "synthetic", account_id: 287, status: "queued", scheduled_for: "2026-09-11T12:17:00Z", requested_for: body.scheduled_for, jitter_minutes: 17, post_date: "2026-09-11" }], warnings: [] } });
 const run = (fetcher: typeof fetch, at = now) => sendSwelloConfirmation(operation as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => at });
+it.each(["missing targets", "repriced legacy"])("refuses malformed %s authorization before forced HTTP", async variant => {
+  const candidate = structuredClone(operation);
+  if (variant === "missing targets") {
+    Reflect.deleteProperty(candidate.authorizationSnapshot.source, "targets");
+    candidate.authorizationSnapshot.sourceHash = hash(candidate.authorizationSnapshot.source);
+  } else candidate.authorizationSnapshot.credit.required = candidate.authorizationSnapshot.credit.charged = 1;
+  const fetcher = vi.fn<typeof fetch>();
+  expect(await sendSwelloConfirmation(candidate as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => now })).toEqual({ status: "UNKNOWN" });
+  expect(fetcher).not.toHaveBeenCalled();
+});
 it("sends the identical stored wire body with only force changed", async () => {
   vi.stubEnv("SWELLO_API_KEY", "synthetic"); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
   const fetcher = vi.fn<typeof fetch>(async () => new Response("{}", { status: 409 }));
