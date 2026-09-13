@@ -255,7 +255,7 @@ export default function BoostedSlotPickerPage() {
           </h1>
           <p className="text-body-sm text-themed-muted">
             {confirmedCount === 0 ? (
-              "Every UGC Deal is still on normal API posting. You can boost a UGC Deal any time from its own page."
+              "Every UGC Deal is still on non-phone posting. You can boost a UGC Deal any time from its own page."
             ) : (
               <>
                 Boosted UGC Deals are posted by a Ripple partner. You booked the

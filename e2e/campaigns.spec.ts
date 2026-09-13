@@ -28,7 +28,7 @@ async function openCreateWizard(page: import('@playwright/test').Page) {
   // Step 1 is the normal-vs-boosted fulfilment choice, and its Continue is
   // disabled until one is picked, so the name field is one screen further in
   // than it used to be.
-  await page.getByRole('radio', { name: 'Normal: automatic posting' }).click();
+  await page.getByRole('radio', { name: 'Normal: non-phone posting' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
 
   const nameInput = page.locator('#create-campaign-name');

@@ -506,7 +506,7 @@ function CreditsPageInner() {
         <p className="mt-2 max-w-2xl text-body-sm text-themed-muted">
           Credits buy the premium rail. A post plus its auto-warmup costs{" "}
           {credits(postCost)} per platform you publish to, and having an editor
-          cut a video costs {credits(editCost)}. Posting through the API is free
+          cut a video costs {credits(editCost)}. Non-phone posting is free
           on every plan.
         </p>
       </header>
@@ -623,9 +623,9 @@ function CreditsPageInner() {
           data-testid="credits-page-not-metered"
         >
           <p className="text-body-sm text-themed">
-            Your plan posts through the API, which costs nothing and never
-            touches credits. Credits buy the premium rail (auto-warmup and the
-            editor pool), which comes with Pro and Max.
+            Your plan uses non-phone posting, which costs nothing and never
+            touches credits. Credits buy phone posting and warmup plus the
+            editor pool, which comes with Pro and Max.
           </p>
           <Link
             href="/pricing"

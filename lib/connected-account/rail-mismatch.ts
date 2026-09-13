@@ -49,7 +49,7 @@ export function railMismatchRefusal(
     error: premiumRail
       ? `This post is on the boosted rail, which the partner posts by hand from ` +
         `their own devices, but ${who} ${is} your own connected account${offRail.length === 1 ? "" : "s"}. ` +
-        `Select the boosted handles for this campaign, or turn the real-device toggle off to post through the API.`
+        `Select the boosted handles for this campaign, or turn the real-device toggle off to use non-phone posting.`
       : `This post is on the normal API rail, but ${who} ${is} a boosted handle ` +
         `that only the partner can post to. Select your own connected accounts, ` +
         `or turn the real-device toggle on for this boosted campaign.`,

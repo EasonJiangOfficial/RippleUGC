@@ -317,7 +317,7 @@ describe("a NORMAL deal", () => {
   it("still gets the guidance, pointing at a boosted deal", async () => {
     await openCompose("NORMAL");
     const note = await screen.findByTestId(GUIDANCE);
-    expect(note.textContent).toMatch(/auto-warm-up is\s+not included/i);
+    expect(note.textContent).toMatch(/warmup is\s+not included/i);
     expect(note.textContent).toMatch(/boosted UGC deal/i);
   });
 

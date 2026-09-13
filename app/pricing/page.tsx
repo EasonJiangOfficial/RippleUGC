@@ -9,10 +9,12 @@ import { Check, ChevronLeft, X } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import {
+  NON_PHONE_POSTING_FEATURE,
   PLAN_FEATURES,
   PLAN_LIMITS,
   type PlanFeature,
 } from "@/lib/plan-features";
+import { NonPhonePostingTip } from "@/components/pricing/NonPhonePostingTip";
 import {
   PLAN_CARD_TAGLINES,
   tierDeltaFeatures,
@@ -453,7 +455,12 @@ function PricingPageInner() {
                             className="flex items-start gap-2.5 text-[var(--text-body)]"
                           >
                             <Check className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
-                            <span>{tierValue(f, c.key)}</span>
+                            <span className="inline-flex items-start gap-1">
+                              {tierValue(f, c.key)}
+                              {f.name === NON_PHONE_POSTING_FEATURE ? (
+                                <NonPhonePostingTip />
+                              ) : null}
+                            </span>
                           </li>
                         ))}
                       </ul>

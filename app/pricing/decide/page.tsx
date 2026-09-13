@@ -34,10 +34,13 @@ import {
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
 import {
+  NON_PHONE_POSTING_FEATURE,
   PLAN_FEATURES,
   PLAN_RAILS_SUMMARY,
   type PlanFeature,
 } from "@/lib/plan-features";
+import { NonPhonePostingTip } from "@/components/pricing/NonPhonePostingTip";
+import { PostingRailsNote } from "@/components/pricing/PostingRailsNote";
 import {
   PLAN_CARD_HIGHLIGHTS,
   PLAN_CARD_TAGLINES,
@@ -731,9 +734,10 @@ export default function PricingDecidePage() {
             lib/plan-features.ts so all three pricing surfaces say it
             identically and none of them can drift. Lost in the V2 merge and
             restored; pinned by lib/__tests__/pricing-two-rails-honesty.test.ts. */}
-          <p className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
-            {PLAN_RAILS_SUMMARY}
-          </p>
+          <PostingRailsNote
+            summary={PLAN_RAILS_SUMMARY}
+            className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]"
+          />
           {/* THE WAY BACK, for a visit nobody forced. Only rendered when the app
             is not actually gated, so the walled user still has no exit that
             would bounce them straight back here. */}
@@ -1109,7 +1113,12 @@ function FeatureRow({
           last ? "" : "border-b border-[var(--glass-border)]",
         )}
       >
-        {feature.name}
+        <span className="inline-flex items-start gap-1">
+          {feature.name}
+          {feature.name === NON_PHONE_POSTING_FEATURE ? (
+            <NonPhonePostingTip />
+          ) : null}
+        </span>
       </div>
       <Cell value={feature.lite} last={last} />
       <Cell value={feature.pro} last={last} />

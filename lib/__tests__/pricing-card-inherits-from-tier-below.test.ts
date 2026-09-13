@@ -111,7 +111,7 @@ describe("/pricing card rows are the delta from the tier below", () => {
       if (row.pro !== row.lite) expect(names).toContain(row.name);
     }
     expect(names).toContain("UGC Deals");
-    expect(names).toContain("API auto-posting: no credits, ever");
+    expect(names).toContain("Non-phone posting: no credits, ever");
     expect(names).toContain("Daily view refreshes");
   });
 

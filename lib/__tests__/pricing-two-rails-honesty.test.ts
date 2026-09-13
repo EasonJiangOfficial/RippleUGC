@@ -147,7 +147,7 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
     // This is what a row-sourced surface is leaning on. If either row loses its
     // promise, or the API row is ever switched off for a tier, that surface
     // silently stops telling the truth — so it fails here instead.
-    const api = PLAN_FEATURES.find((r) => /API auto-posting/i.test(r.name))!;
+    const api = PLAN_FEATURES.find((r) => /non-phone posting/i.test(r.name))!;
     const credits = PLAN_FEATURES.find((r) => /^Credits for/i.test(r.name))!;
     expect(api.name.toLowerCase()).toContain("no credits");
     expect(credits.name.toLowerCase()).toMatch(/premium posting/);
@@ -180,7 +180,7 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
     );
     for (const tier of SOLD_TIERS) {
       const shown = tierDeltaFeatures(ordered, tier).map((f) => f.name);
-      expect(shown.some((n) => /API auto-posting/i.test(n)), tier).toBe(true);
+      expect(shown.some((n) => /non-phone posting/i.test(n)), tier).toBe(true);
       expect(shown.some((n) => /^Credits for/i.test(n)), tier).toBe(true);
     }
   });
@@ -208,6 +208,8 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
   it("the sentence itself says the load-bearing things", () => {
     const s = PLAN_RAILS_SUMMARY.toLowerCase();
     expect(s).toContain("free on every plan");
+    expect(s).toContain("non-phone posting");
+    expect(s).not.toMatch(/\bapi\b/);
     expect(s).toContain("credits");
     expect(s).toMatch(/edit/);
     // Same object, not a copy — pricing-display re-exports it.
@@ -252,8 +254,8 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
 
 describe("the comparison table names the rail each row governs", () => {
   it("the posts row is explicitly the API rail and explicitly credit-free", () => {
-    const row = PLAN_FEATURES.find((r) => /API auto-posting/i.test(r.name));
-    expect(row, "no API-posting row in PLAN_FEATURES").toBeDefined();
+    const row = PLAN_FEATURES.find((r) => /non-phone posting/i.test(r.name));
+    expect(row, "no non-phone posting row in PLAN_FEATURES").toBeDefined();
     expect(row!.name.toLowerCase()).toContain("no credits");
     // And it still quotes the enforced caps rather than prose.
     for (const tier of SOLD_TIERS) {

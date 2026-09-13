@@ -35,6 +35,7 @@ import {
 // fragment). These helpers read it through the SAME `t`, so there is still one
 // shared source per tier and no per-card literal can come back.
 import { planLines, planNotLines, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
+import { PostingRailsNote } from "@/components/pricing/PostingRailsNote";
 import {
   BoostedTip,
   CreditsTip,
@@ -1312,9 +1313,10 @@ function LandingPageBody() {
               credits are only for hands-on posting and editing), and
               lib/__tests__/pricing-two-rails-honesty.test.ts pins this key
               here. It is the one sentence-block left on the cards' side. */}
-          <p className="mx-auto mt-8 max-w-2xl text-center text-xs text-[var(--loud-muted)]">
-            {t("plan.railsSummary")}
-          </p>
+          <PostingRailsNote
+            summary={t("plan.railsSummary")}
+            className="mx-auto mt-8 max-w-2xl text-center text-xs text-[var(--loud-muted)]"
+          />
           </div>
         ) : null}
           />
