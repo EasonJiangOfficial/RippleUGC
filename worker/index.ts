@@ -104,6 +104,7 @@ import {
   stripDriveFilenameExtension,
 } from "@/lib/drive/auto-caption";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
+import { cleanupUncommittedDriveVideo } from "@/lib/drive/credit-refusal-cleanup";
 import {
   buildDriveTargetSeeds,
   type DriveTargetSeed,
@@ -5275,10 +5276,9 @@ async function processDriveWatchFolder(
       await uploadBuffer(storagePath, buffer, file.mimeType);
       console.log(`${label} Uploaded "${file.name}" to storage`);
 
-      // Create Video record (with driveFileId for dedup). The additive
-      // @@unique([userId, driveFileId]) makes two overlapping poll ticks
-      // race-safe: the loser's create throws P2002 = already imported →
-      // free THIS tick's duplicate upload and skip the file (Inc 8).
+      // Create the Video without claiming the Drive-file marker yet. Both
+      // scheduling paths assign driveFileId inside their atomic transaction,
+      // so a credit rollback cannot strand this delivery even if cleanup fails.
       const video = await prisma.video
         .create({
           data: {
@@ -5287,7 +5287,7 @@ async function processDriveWatchFolder(
             storagePath,
             sizeBytes: BigInt(file.size || "0"),
             mimeType: file.mimeType,
-            driveFileId: file.id,
+            driveFileId: null,
           },
         })
         .catch((err: unknown) => {
@@ -5392,6 +5392,7 @@ async function processDriveWatchFolder(
       const filled = await fillPlannedSlot({
         folder,
         videoId: video.id,
+        driveFileId: file.id,
         storagePath,
         fileName: file.name,
         // No `needsApproval` / `status`: a fill derives both from the row it
@@ -5460,18 +5461,18 @@ async function processDriveWatchFolder(
       // the ScheduledPost first and relied on Video-cascade delete to clean it
       // up, which opened a crash window with a target-less shell (#42).
       if (targetSeeds.length === 0 && !hasExplicitSwelloIntent(folder)) {
-        // All accounts were skipped (missing platform settings). Clear the
-        // `driveFileId` dedup marker the poll reads at the top of this function
-        // so once the user configures the folder's YouTube/TikTok defaults, a
-        // later poll WILL re-pick the file and schedule it. Free the just-
-        // uploaded S3 object before deleting the DB row, or it would be
-        // orphaned forever (the storagePath is the only reference).
-        await deleteStorageObject(storagePath).catch((e) =>
-          console.warn(`${label} Failed to delete orphaned storage object ${storagePath}:`, e),
+        // No marker has been claimed yet, so a later poll can already retry.
+        // Reclaim the exact unreferenced DB row first, then its bytes.
+        const cleanup = await cleanupUncommittedDriveVideo(
+          { id: video.id, userId: folder.userId, storagePath },
+          deleteStorageObject,
         );
-        await prisma.video.delete({ where: { id: video.id } });
         console.warn(
-          `${label} No publishable targets for "${file.name}" — all accounts were skipped due to missing platform settings. Cleared the import marker so it will be retried once YouTube/TikTok defaults are configured in the Drive watch folder.`,
+          `${label} No publishable targets for "${file.name}" — all accounts were skipped due to missing platform settings. ` +
+            `No import marker was claimed, so it will retry after defaults are configured.` +
+            (cleanup.rowDeleted && !cleanup.storageDeleted
+              ? ` The uncommitted storage object ${storagePath} could not be deleted.`
+              : ""),
         );
         continue;
       }
@@ -5500,6 +5501,20 @@ async function processDriveWatchFolder(
         .$transaction(
           async (tx) => {
             const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
+            const marker = await tx.video.updateMany({
+              where: {
+                id: video.id,
+                userId: folder.userId,
+                storagePath,
+                driveFileId: null,
+              },
+              data: { driveFileId: file.id },
+            });
+            if (marker.count !== 1) {
+              throw new Error(
+                `Drive import marker claim for video ${video.id} matched ${marker.count} row(s)`,
+              );
+            }
             const lockedTargetSeeds = buildDriveTargetSeeds({ ...folder, premiumRail: driveFolderRail(folder) }, lockedAccounts, status, youtubeTitle, label);
             // Shared scheduling layer (lib/scheduling/create.ts) — same tx,
             // same payload, same returned row. lib/scheduling is Prisma-only,
@@ -5613,13 +5628,9 @@ async function processDriveWatchFolder(
           // so the commit was never attempted and the lost-commit-ack case
           // below is impossible. No commit-witness read is needed.
           //
-          // Degrade the same way the "no publishable targets" branch above
-          // does, and for the same reason: free the S3 object and delete the
-          // Video, which clears the (userId, driveFileId) dedupe marker so the
-          // file is re-imported once the creator tops up. Leaving the marker
-          // would silently swallow the delivery forever. The loop `continue`s,
-          // so one skint creator's folder cannot stall any other file, folder
-          // or user in this poll.
+          // driveFileId was assigned inside this same transaction, so rollback
+          // inherently clears the marker. Cleanup is only space reclamation;
+          // even a DB/S3 cleanup failure cannot block a later top-up retry.
           //
           // WARN, not ERROR, and its own alert code path: this is a billing
           // outcome the product intends (owner spec Q6, "block with an upsell"),
@@ -5627,22 +5638,26 @@ async function processDriveWatchFolder(
           // transaction bug under routine out-of-credit noise.
           if (isScheduleCreditsRefusedError(err)) {
             console.warn(
-              `${label} "${file.name}" NOT scheduled — creator ${folder.userId} has insufficient Hyper Credits ` +
+                `${label} "${file.name}" NOT scheduled — creator ${folder.userId} has insufficient Hyper Credits ` +
                 `(needs ${err.requiredCredits}, has ${err.balanceCredits}, short ${err.shortfallCredits}; reason ${err.reason}). ` +
-                `Rolled back cleanly; clearing the import marker so this file is retried after a top-up.`,
+                `Rolled back cleanly, including its import marker; this file will retry after a top-up.`,
             );
-            await deleteStorageObject(storagePath).catch((e) =>
+            const cleanup = await cleanupUncommittedDriveVideo(
+              { id: video.id, userId: folder.userId, storagePath },
+              deleteStorageObject,
+            );
+            if (!cleanup.rowDeleted) {
               console.warn(
-                `${label} Failed to delete storage object ${storagePath} after a credit refusal:`,
-                e,
-              ),
-            );
-            await prisma.video.delete({ where: { id: video.id } }).catch((e) =>
+                `${label} Could not delete uncommitted video ${video.id} after a credit refusal; ` +
+                  `its Drive marker rolled back, so a later poll can still retry safely.`,
+                cleanup.rowError,
+              );
+            } else if (!cleanup.storageDeleted) {
               console.warn(
-                `${label} Failed to delete video ${video.id} after a credit refusal:`,
-                e,
-              ),
-            );
+                `${label} Deleted uncommitted video ${video.id}, but could not delete storage object ${storagePath}:`,
+                cleanup.storageError,
+              );
+            }
             await recordAlert({
               severity: "WARN",
               source: ALERT_SOURCES.DRIVE_WATCH,
@@ -5650,8 +5665,8 @@ async function processDriveWatchFolder(
               message:
                 `Drive watch import for "${file.name}" (folder ${folder.id}) was BLOCKED by Hyper Credits: ` +
                 `${err.reason} — ${err.requiredCredits} credit(s) required, ${err.balanceCredits} available. ` +
-                `Nothing was scheduled and nothing was charged; the import marker was cleared so the file ` +
-                `re-imports automatically once the creator has credits.`,
+                `Nothing was scheduled and nothing was charged; the import marker rolled back with the ` +
+                `transaction, so the file re-imports automatically once the creator has credits.`,
               error: err,
               entityType: "video",
               entityId: video.id,
@@ -5667,6 +5682,25 @@ async function processDriveWatchFolder(
                 shortfallCredits: err.shortfallCredits,
               },
             });
+            return null;
+          }
+
+          // The marker claim precedes post creation/debit. A P2002 therefore
+          // means another poll already owns this same (user, Drive file), and
+          // this callback rolled back without scheduling or charging.
+          if (isDriveFileDedupeViolation(err)) {
+            const cleanup = await cleanupUncommittedDriveVideo(
+              { id: video.id, userId: folder.userId, storagePath },
+              deleteStorageObject,
+            );
+            console.warn(
+              `${label} "${file.name}" was claimed by a concurrent poll; this tick scheduled and charged nothing.` +
+                (cleanup.rowDeleted && cleanup.storageDeleted
+                  ? " Its duplicate upload was cleaned up."
+                  : cleanup.rowDeleted
+                    ? " Its duplicate Video was removed, but the storage object could not be deleted."
+                    : " Its unmarked Video and media were preserved."),
+            );
             return null;
           }
 
@@ -5739,17 +5773,9 @@ async function processDriveWatchFolder(
           );
 
           if (!unverified) {
-            await deleteStorageObject(storagePath).catch((e) =>
-              console.warn(
-                `${label} Failed to delete storage object ${storagePath} during tx-failure cleanup:`,
-                e,
-              ),
-            );
-            await prisma.video.delete({ where: { id: video.id } }).catch((e) =>
-              console.warn(
-                `${label} Failed to delete video ${video.id} during tx-failure cleanup:`,
-                e,
-              ),
+            await cleanupUncommittedDriveVideo(
+              { id: video.id, userId: folder.userId, storagePath },
+              deleteStorageObject,
             );
           }
 
@@ -5758,8 +5784,8 @@ async function processDriveWatchFolder(
             source: ALERT_SOURCES.DRIVE_WATCH,
             code: ALERT_CODES.DRIVE_IMPORT_TX_FAILED,
             message: unverified
-              ? `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) and the follow-up read that would confirm whether it committed ALSO failed — the pre-created video was deliberately left in place (its dedupe marker will block re-import until a human clears it). Deleting it blind could have cascade-destroyed a committed post.`
-              : `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) after its Video was pre-created — confirmed nothing committed, so the stranded video was cleaned up and the next poll will re-import it instead of silently losing the delivery.`,
+              ? `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) and the follow-up read that would confirm whether it committed ALSO failed — the pre-created video was deliberately left in place. Its marker either committed with the post or rolled back, so the next poll safely dedupes or retries without deleting a possibly committed post.`
+              : `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) after its Video was pre-created — confirmed nothing committed. Its Drive marker rolled back, so the next poll can re-import even if cleanup failed.`,
             error: err,
             entityType: "video",
             entityId: video.id,
@@ -5875,6 +5901,8 @@ const driveSlotFillStore: SlotFillStore = {
 async function fillPlannedSlot(args: {
   folder: DriveWatchFolderWithRelations;
   videoId: string;
+  /** Drive-file dedupe marker, assigned atomically with the filled row. */
+  driveFileId: string;
   /** Storage path of the just-uploaded video (freed if the fill rolls back). */
   storagePath: string;
   /** Raw Drive file name (with extension) — the matching key. */
@@ -5902,13 +5930,54 @@ async function fillPlannedSlot(args: {
 } | null> {
   const { folder, label } = args;
 
-  const claimed = await claimMatchingOpenSlot(driveSlotFillStore, {
-    campaignId: folder.campaignId,
-    userId: folder.userId,
-    videoId: args.videoId,
-    fileName: args.fileName,
-    now: args.now,
-  });
+  let claimed: SlotCandidate | null;
+  try {
+    claimed = await claimMatchingOpenSlot(
+      {
+        ...driveSlotFillStore,
+        // Attach the planned row and claim the per-user Drive marker in one
+        // transaction. A marker race rolls the row attachment back; a later
+        // fill failure keeps the durable marker until rollback releases both.
+        claimSlot: (claimArgs) =>
+          prisma.$transaction(async (tx) => {
+            const row = await tx.scheduledPost.updateMany(claimArgs);
+            if (row.count !== 1) return row;
+            const marker = await tx.video.updateMany({
+              where: {
+                id: args.videoId,
+                userId: folder.userId,
+                storagePath: args.storagePath,
+                driveFileId: null,
+              },
+              data: { driveFileId: args.driveFileId },
+            });
+            if (marker.count !== 1) {
+              throw new Error(
+                `Drive slot-fill marker claim for video ${args.videoId} matched ${marker.count} row(s)`,
+              );
+            }
+            return row;
+          }),
+      },
+      {
+        campaignId: folder.campaignId,
+        userId: folder.userId,
+        videoId: args.videoId,
+        fileName: args.fileName,
+        now: args.now,
+      },
+    );
+  } catch (err) {
+    // A unique marker race rolled back the slot attachment. Clean only this
+    // poll's still-unmarked Video; the winner's row/media are never targeted.
+    if (isDriveFileDedupeViolation(err)) {
+      await cleanupUncommittedDriveVideo(
+        { id: args.videoId, userId: folder.userId, storagePath: args.storagePath },
+        deleteStorageObject,
+      );
+    }
+    throw err;
+  }
   if (!claimed) return null;
 
   // ⛳ THE APPROVAL ANSWER FOR *THIS ROW*, not for the folder.
@@ -5947,11 +6016,29 @@ async function fillPlannedSlot(args: {
       // Release the claim untouched so the new-row path runs and its existing
       // empty-targets cleanup deletes the Video (clearing the dedup marker for
       // a retry once the folder's platform defaults are configured).
-      const released = await prisma.scheduledPost.updateMany({
-        where: { id: claimed.id, videoId: args.videoId },
-        data: { videoId: null, filledFromDriveAt: null },
+      const released = await prisma.$transaction(async (tx) => {
+        const row = await tx.scheduledPost.updateMany({
+          where: { id: claimed.id, videoId: args.videoId },
+          data: { videoId: null, filledFromDriveAt: null },
+        });
+        if (row.count !== 1) return false;
+        const marker = await tx.video.updateMany({
+          where: {
+            id: args.videoId,
+            userId: folder.userId,
+            storagePath: args.storagePath,
+            driveFileId: args.driveFileId,
+          },
+          data: { driveFileId: null },
+        });
+        if (marker.count !== 1) {
+          throw new Error(
+            `empty-target marker release for video ${args.videoId} matched ${marker.count} row(s)`,
+          );
+        }
+        return true;
       });
-      if (released.count !== 1) {
+      if (!released) {
         // The row no longer holds our video (external mutation mid-flight) —
         // the video's linkage is unknown, so the new-row fallback must NOT
         // run: its empty-target cleanup deletes the Video, and the
@@ -5960,7 +6047,7 @@ async function fillPlannedSlot(args: {
         // no-ops on the same count-0 guard and the per-file catch skips the
         // file, leaving the import marker for the next sweep to re-evaluate.
         throw new Error(
-          `release of planned row ${claimed.id} matched ${released.count} row(s) — skipping the new-row fallback to protect the video linkage`,
+          `release of planned row ${claimed.id} matched no row — skipping the new-row fallback to protect the video linkage`,
         );
       }
       return null;
@@ -6136,6 +6223,8 @@ async function fillPlannedSlot(args: {
     await rollbackDriveSlotFill({
       claimed,
       videoId: args.videoId,
+      userId: folder.userId,
+      driveFileId: args.driveFileId,
       storagePath: args.storagePath,
       hasOwnTargets,
       label,
@@ -6158,12 +6247,9 @@ async function fillPlannedSlot(args: {
  *      own targets return to SCHEDULED (the only status an open planned row's
  *      targets can hold — user writes are restricted to SCHEDULED, and the
  *      fill is what moved them).
- *   3. Clear the import marker so the next 2-min sweep retries the file:
- *      free the just-uploaded storage object, then delete the Video row
- *      (which carries the driveFileId dedup marker). This runs ONLY after the
- *      row release succeeded — Video deletion cascades onto ScheduledPost
- *      rows that still reference it, so deleting first could destroy the
- *      planner row.
+ *   3. Clear the marker in the SAME transaction as the row/target restore.
+ *      Only after that commits, lock and freshly recheck the exact unmarked,
+ *      unreferenced Video before deleting its row, then delete its bytes.
  *
  * Never throws: a rollback failure is logged loudly (the row/file then need
  * manual attention) but must not mask the original error or kill the sweep.
@@ -6171,41 +6257,69 @@ async function fillPlannedSlot(args: {
 async function rollbackDriveSlotFill(args: {
   claimed: SlotCandidate;
   videoId: string;
+  userId: string;
+  driveFileId: string;
   storagePath: string;
   hasOwnTargets: boolean;
   label: string;
 }): Promise<void> {
   const { claimed, label } = args;
   try {
-    const released = await prisma.scheduledPost.updateMany(
-      rollbackSlotClaimArgs({ slot: claimed, videoId: args.videoId }),
-    );
-    if (released.count !== 1) {
+    const released = await prisma.$transaction(async (tx) => {
+      const row = await tx.scheduledPost.updateMany(
+        rollbackSlotClaimArgs({ slot: claimed, videoId: args.videoId }),
+      );
+      if (row.count !== 1) return false;
+
+      if (args.hasOwnTargets) {
+        await tx.postTarget.updateMany({
+          where: { scheduledPostId: claimed.id },
+          data: { status: "SCHEDULED" },
+        });
+      } else {
+        await tx.postTarget.deleteMany({
+          where: { scheduledPostId: claimed.id },
+        });
+      }
+
+      const marker = await tx.video.updateMany({
+        where: {
+          id: args.videoId,
+          userId: args.userId,
+          storagePath: args.storagePath,
+          driveFileId: args.driveFileId,
+        },
+        data: { driveFileId: null },
+      });
+      if (marker.count !== 1) {
+        throw new Error(
+          `slot-fill marker release for video ${args.videoId} matched ${marker.count} row(s)`,
+        );
+      }
+      return true;
+    });
+    if (!released) {
       console.error(
         `${label} Slot-fill rollback for planned row ${claimed.id} matched no row — it no longer holds video ${args.videoId} (concurrent mutation). Leaving the row, targets and import marker untouched.`,
       );
       return;
     }
 
-    if (args.hasOwnTargets) {
-      await prisma.postTarget.updateMany({
-        where: { scheduledPostId: claimed.id },
-        data: { status: "SCHEDULED" },
-      });
-    } else {
-      await prisma.postTarget.deleteMany({
-        where: { scheduledPostId: claimed.id },
-      });
-    }
-
-    // Marker clear AFTER the row release (cascade safety — see doc above).
-    await deleteStorageObject(args.storagePath).catch((e) =>
-      console.warn(
-        `${label} Rollback could not delete storage object ${args.storagePath} (continuing):`,
-        e,
-      ),
+    // Row release and marker clear committed together. Delete the exact
+    // unmarked DB row first, and only then its bytes.
+    const cleanup = await cleanupUncommittedDriveVideo(
+      { id: args.videoId, userId: args.userId, storagePath: args.storagePath },
+      deleteStorageObject,
     );
-    await prisma.video.delete({ where: { id: args.videoId } });
+    if (!cleanup.rowDeleted) {
+      throw cleanup.rowError ?? new Error("uncommitted Video cleanup lost its exact CAS");
+    }
+    if (!cleanup.storageDeleted) {
+      console.warn(
+        `${label} Rollback removed video ${args.videoId}, but could not delete storage object ${args.storagePath}:`,
+        cleanup.storageError,
+      );
+    }
 
     console.warn(
       `${label} ROLLED BACK slot fill on planned row ${claimed.id}: row is claimable again and the Drive file's import marker was cleared — it will be retried next sweep.`,
