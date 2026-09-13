@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card } from "@/components/shadcn/card";
+import AdminSwelloLegacyAdoption from "./AdminSwelloLegacyAdoption";
 import { swelloMappingStatusSchema, type SwelloMappingStatus } from "@/lib/swello/mapping-status";
 
 export default function AdminSwelloMapping({ campaignId }: { campaignId: string }) {
@@ -60,6 +61,7 @@ export default function AdminSwelloMapping({ campaignId }: { campaignId: string 
     {!currentLoading && currentStatus && !currentStatus.available ? <p className="text-sm text-themed-dim">{currentStatus.reason === "campaign_unavailable" ? "This deal is not available for a Swello link." : "Swello account linking is not available yet. Server setup is required."}</p> : null}
     {!currentLoading && currentStatus?.available && mapping ? <div className="space-y-3">
       <p className="text-sm text-themed">Swello creator <span className="font-mono">{mapping.remoteCreatorId}</span> · {mapping.revoked ? "Link revoked" : "Identity verified"}</p>
+      {!mapping.revoked && currentStatus.creatorUserId ? <AdminSwelloLegacyAdoption key={`${campaignId}-${mapping.remoteCreatorId}`} campaignId={campaignId} creatorUserId={currentStatus.creatorUserId} remoteCreatorId={mapping.remoteCreatorId} onApplied={() => void load()} /> : null}
       {!mapping.revoked && mapping.accounts.length === 0 ? <p className="text-sm text-themed-dim">Waiting for Benson to connect accounts. They will appear after the next account check.</p> : null}
       {!mapping.revoked && mapping.accounts.length > 0 ? <ul className="space-y-2">{mapping.accounts.map(account => <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-themed"><span className="min-w-0 break-all">{account.platform} {account.username ? `@${account.username}` : ""}</span><span className="text-themed-dim">{account.state === "ready" ? "Account linked" : account.state === "waiting" ? "Waiting on Swello" : "Disconnected"}</span>{account.state === "waiting" && account.reason ? <span className="w-full break-words text-themed-dim">{account.reason}</span> : null}</li>)}</ul> : null}
     </div> : null}

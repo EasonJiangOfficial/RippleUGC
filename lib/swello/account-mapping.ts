@@ -12,7 +12,7 @@ export class SwelloMappingRefusal extends Error {
 }
 const validId = (id: number) => Number.isInteger(id) && id > 0 && id <= 2_147_483_647;
 
-function completeCreatorSnapshot(remote: SwelloCreators) {
+export function completeCreatorSnapshot(remote: SwelloCreators) {
   const snapshot = swelloCreatorsSchema.parse(remote);
   // The documented creators endpoint is one complete response. Never infer
   // absence from an explicitly paginated/partial envelope or ambiguous IDs.
