@@ -57,6 +57,9 @@ export function buildDriveTargetSeeds(
   youtubeTitle: string,
   label: string,
 ): DriveTargetSeed[] {
+  if (folder.premiumRail && accounts.some(account => account.platform === "FACEBOOK")) {
+    throw new Error("Boosted Facebook posting uses the Instagram cross-post setting. Replace the separate Facebook account in this Drive folder with its Instagram account before importing.");
+  }
   const seeds: DriveTargetSeed[] = [];
   for (const account of accounts) {
     if (account.platform === "YOUTUBE") {

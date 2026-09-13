@@ -21,6 +21,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
+import { walkFiles } from "@/__tests__/helpers/walk-files";
 import { join } from "node:path";
 
 const seatFindMany = vi.hoisted(() => vi.fn());
@@ -271,12 +272,7 @@ describe("STRUCTURE: the exclusivity check is CLAIM-ONLY", () => {
     // Guards the money path by NAME, not by the delivery list above.
     const payout = join(root, "lib/payout");
     if (!existsSync(payout)) return;
-    const hits = require("node:child_process")
-      .execSync(
-        `grep -rl "editor/exclusivity" ${JSON.stringify(payout)} || true`,
-        { encoding: "utf8" },
-      )
-      .trim();
-    expect(hits).toBe("");
+    const hits = walkFiles(payout).filter(file => readFileSync(file, "utf8").includes("editor/exclusivity"));
+    expect(hits).toEqual([]);
   });
 });

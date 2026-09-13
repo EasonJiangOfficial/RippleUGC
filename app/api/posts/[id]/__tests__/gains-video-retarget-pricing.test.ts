@@ -379,7 +379,7 @@ afterEach(() => {
 });
 
 describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD platform set", () => {
-  it("charges for the FOUR platforms it actually hands to the partner, not the one it replaced", async () => {
+  it("retains all FOUR requested targets for Swello authorization, not the one replaced", async () => {
     // The shell already had ONE target; the composer attaches the video and
     // picks FOUR accounts in the same request.
     expect(targets).toHaveLength(1);
@@ -393,22 +393,18 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
     );
 
     expect(res.status).toBe(200);
-    // It really did go to the partner, with four platforms on it.
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    // The actual new target set is retained for Swello authorization, which owns pricing.
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(currentRow.publishHandoff).toBeNull();
     expect(targets).toHaveLength(4);
-    expect(sheetWriteMock).toHaveBeenCalledTimes(1);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
 
-    // ⛳ THE MONEY. One DEBIT, and it must be four platforms' worth.
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(
-      netCharged(),
-      "the promotion priced the row's OLD target count, so the partner delivers " +
-        "four platforms against a one-platform debit",
-    ).toBe(PER_PLATFORM * 4);
-    expect(await creditBalance()).toBe(MAX_CREDITS - PER_PLATFORM * 4);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+    expect(await creditBalance()).toBe(MAX_CREDITS);
   });
 
-  it.each([undefined, null, false])("NON-VACUITY — consent %s on a gains-video PATCH without retarget still bills the row's own count", async (consent) => {
+  it.each([undefined, null, false])("consent %s still selects Swello and retains all targets without a preauthorization debit", async (consent) => {
     // The `targetCount`-less branch: no request set to price from, so the count
     // must come from the row, read inside the charge's own transaction.
     seedTargets(3);
@@ -417,9 +413,11 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
     const res = await PATCH(makeReq({ videoId: "vid-1" }), { params });
 
     expect(res.status).toBe(200);
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(netCharged()).toBe(PER_PLATFORM * 3);
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(targets).toHaveLength(3);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
   });
 
   it("the persisted-consent lookup includes only true, never null or false native targets", async () => {
@@ -441,7 +439,7 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
       .toEqual([targets[1], targets[2], targets[3]]);
   });
 
-  it("REGRESSION GUARD — draft-finalize (zero existing targets) still prices the request's owned set", async () => {
+  it("draft-finalize retains the request's owned set for Swello authorization, without charging early", async () => {
     // The branch that was already correct. Without this, "price from the owned
     // accounts" could be implemented in a way that only the gains-video case
     // exercises.
@@ -453,8 +451,10 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
     );
 
     expect(res.status).toBe(200);
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(netCharged()).toBe(PER_PLATFORM * 2);
+    expect(targets.map(target => target.connectedAccountId)).toEqual(["acct-1", "acct-2"]);
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
   });
 });
 

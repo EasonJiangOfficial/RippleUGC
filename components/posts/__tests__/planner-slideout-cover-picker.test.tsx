@@ -176,6 +176,74 @@ beforeEach(() => {
 });
 
 describe("the cover picker follows the video, not the branch", () => {
+  it("keeps the requested schedule and each provider-returned slot separate", async () => {
+    const times = ["2026-09-12T23:47:00Z", "2026-09-13T00:29:00Z"];
+    stubFetch(makePost({ scheduledAt: "2026-09-13T00:10:00Z", premiumRail: true, targets: times.map((remoteScheduledFor, index) => ({ ...TARGET, id: `target-${index}`, remoteScheduledFor, providerStatus: "queued", providerPostedAt: "2026-09-13T00:31:00Z", connectedAccount: { ...TARGET.connectedAccount, id: `account-${index}`, platform: index ? "TIKTOK" : "INSTAGRAM" } })) }));
+    render(<PlannerSlideout {...slideoutProps()} />);
+    expect(await screen.findByText("Provider-chosen times")).toBeInTheDocument();
+    expect(screen.getByText(/^Requested:/)).toBeInTheDocument();
+    expect(Array.from(document.querySelectorAll('[aria-label="Provider schedule"] time')).map(element => element.getAttribute("datetime"))).toEqual(times);
+  });
+
+  it.each([true, false])("saved rail governs adding Facebook in Accounts Edit (Boosted=%s)", async premiumRail => {
+    const facebook = { id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page", tokenExpiresAt: null, provider: "PARTNER" };
+    stubFetch(makePost({ video: VIDEO, premiumRail }));
+    render(<PlannerSlideout {...slideoutProps({ campaignAccounts: [TARGET.connectedAccount, facebook] })} />);
+    await screen.findByText("serum.mp4");
+    fireEvent.click(screen.getByText("Accounts").parentElement!.querySelector("button")!);
+    const input = screen.getByRole("checkbox", { name: /legacy.page/ });
+    expect(input).not.toBeChecked();
+    if (premiumRail) expect(input).toBeDisabled();
+    else expect(input).not.toBeDisabled();
+  });
+
+  it("keeps an existing Boosted Facebook target visible and removable", async () => {
+    const facebook = { id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page", tokenExpiresAt: null, provider: "PARTNER" };
+    stubFetch(makePost({ video: VIDEO, premiumRail: true, targets: [TARGET, { ...TARGET, id: "target-fb", connectedAccount: facebook }] }));
+    render(<PlannerSlideout {...slideoutProps({ campaignAccounts: [TARGET.connectedAccount, facebook] })} />);
+    await screen.findByText("serum.mp4");
+    fireEvent.click(screen.getByText("Accounts").parentElement!.querySelector("button")!);
+    const input = screen.getByRole("checkbox", { name: /legacy.page/ });
+    expect(input).toBeChecked();
+    expect(input).not.toBeDisabled();
+    expect(screen.getByText(/Remove the legacy Facebook target/)).toBeInTheDocument();
+    fireEvent.click(input);
+    expect(input).not.toBeChecked();
+    expect(input).toBeDisabled();
+  });
+
+  it("hides the cover on an existing Boosted post even without campaign props", async () => {
+    stubFetch(makePost({ video: VIDEO, premiumRail: true, targets: [{ ...TARGET, igTrialReelType: "manual" }] }));
+    render(<PlannerSlideout {...slideoutProps()} />);
+    await screen.findByText("serum.mp4");
+    expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pick a frame" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Instagram settings")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("instagram-settings-edit")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Trial Reel/)).not.toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+  });
+
+  it("keeps saved Normal post cover and Trial Reel settings on a Boosted campaign", async () => {
+    stubFetch(makePost({ video: VIDEO, premiumRail: false, targets: [{ ...TARGET, igTrialReelType: "manual" }] }));
+    render(<PlannerSlideout {...slideoutProps({ campaigns: [{ id: "camp-1", name: "Personal Brand", color: "#3b82f6", fulfilment: "BOOSTED", connectedAccounts: [] }] })} />);
+    await expectPicker();
+    fireEvent.click(await screen.findByTestId("instagram-settings-edit"));
+    expect(screen.getByRole("switch", { name: "Post as a Trial Reel" })).toBeChecked();
+  });
+
+  it("hides the create cover on Boosted and restores it on Normal", async () => {
+    stubFetch(makeDraft());
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: undefined,
+      campaigns: [{ id: "camp-1", name: "Personal Brand", color: "#3b82f6", fulfilment: "BOOSTED", connectedAccounts: [] }],
+    })} />);
+    expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("post-rail-toggle-NORMAL"));
+    expect(await screen.findByTestId("cover-image-no-video")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("post-rail-toggle-BOOSTED"));
+    expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
+  });
+
   it("shows in the COMPOSE form once a video is attached", async () => {
     // The state the owner screenshotted: a draft with no targets (so the
     // create form renders) whose video is already uploaded.

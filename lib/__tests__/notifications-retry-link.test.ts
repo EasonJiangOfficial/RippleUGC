@@ -70,7 +70,7 @@ describe("sendFailureEmail — one-click retry link", () => {
 
     const html = enqueuedHtml();
     expect(html).toContain("Retry this post");
-    expect(html).toContain("https://app.test/api/posts/sp_42/retry-link?token=");
+    expect(html).toContain(`${process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXTAUTH_URL}/api/posts/sp_42/retry-link?token=`);
 
     const token = extractRetryToken(html, "sp_42");
     expect(token).toBeTruthy();

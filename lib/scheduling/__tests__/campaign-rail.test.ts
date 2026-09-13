@@ -152,7 +152,7 @@ describe("campaign-owned rail", () => {
     ).toBe("PUBLISH_QUEUE");
   });
 
-  it("an unconfigured Sheet still downgrades a boosted schedule — no throw", async () => {
+  it("an unconfigured Sheet does not downgrade Boosted intent to the native queue", async () => {
     for (const name of [
       "GOOGLE_CLIENT_ID",
       "GOOGLE_CLIENT_SECRET",
@@ -162,7 +162,7 @@ describe("campaign-owned rail", () => {
       delete process.env[name];
     }
     await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
-      "PUBLISH_QUEUE",
+      "EXTERNAL_SHEET",
     );
   });
 });

@@ -36,7 +36,14 @@ it.each([false, true])("hashes explicit Instagram Facebook crosspost=%s and supe
   expect(source.targets[0]).toMatchObject({ facebookCrosspost: facebook });
   expect(source.targets).toHaveLength(1);
   Object.assign(f.target, { igFacebookCrosspost: null });
-  await expect(f.read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+  expect((await f.read()).targets[0]).not.toHaveProperty("facebookCrosspost");
+});
+it("ignores saved cover choices and Trial Reels disabled for Boosted", async () => {
+  const f = fixture("INSTAGRAM", { igTrialReelType: "performance" });
+  const originalVideo = await f.tx.video.findUnique();
+  f.tx.video.findUnique = async () => ({ ...originalVideo, coverFrameMs: 1200, coverImagePath: "covers/synthetic.jpg", coverCrop: { z: 2 } } as never);
+  expect((await f.read()).video).not.toHaveProperty("coverFrameMs");
+  expect((await f.read()).targets[0]).not.toHaveProperty("igTrialReelType");
 });
 it.each([false, null])("refuses Facebook on when current linked capability is %s", async facebookLinked => {
   const f = fixture("INSTAGRAM", { igFacebookCrosspost: true });

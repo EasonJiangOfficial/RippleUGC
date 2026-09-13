@@ -453,7 +453,7 @@ async function patchHeldFinalize(accountIds: string[] = ["acct-1"]) {
   });
 }
 
-describe("case 1 — the happy path: held finalize → PATCH charges nothing → brand approves → charged exactly once, reaches a rail", () => {
+describe("case 1 — held finalize → approval → Swello selection, with no preauthorization charge", () => {
   it("PATCH leaves the ledger at 0 and parks the post PENDING_APPROVAL", async () => {
     const res = await patchHeldFinalize();
     expect(res.status).toBe(200);
@@ -463,7 +463,7 @@ describe("case 1 — the happy path: held finalize → PATCH charges nothing →
     expect(await creditBalance()).toBe(MAX_CREDITS);
   });
 
-  it("approval charges exactly once, at the platform count, and lands on the Sheet rail", async () => {
+  it("approval selects Swello and retains the full balance until authorization", async () => {
     const patchRes = await patchHeldFinalize();
     expect(patchRes.status).toBe(200);
     expect(netCharged()).toBe(0); // non-vacuity: still unpaid going into approval
@@ -477,13 +477,14 @@ describe("case 1 — the happy path: held finalize → PATCH charges nothing →
     );
 
     expect(result.success).toBe(true);
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM); // 1 platform
-    expect(await creditBalance()).toBe(MAX_CREDITS - PREMIUM_PER_PLATFORM);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+    expect(await creditBalance()).toBe(MAX_CREDITS);
     // Reached a rail: the boosted campaign + PRO/MAX + configured Sheet routes
     // an opted-in premium post to the staff handoff.
     expect(currentRow.status).toBe("SCHEDULED");
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
   });
 });
 
@@ -510,8 +511,8 @@ describe("case 2 — reject: PATCH charges nothing, brand rejects, still nothing
   });
 });
 
-describe("case 3 — approve after the campaign is un-boosted: destination resolves PUBLISH_QUEUE, so the creator is NOT charged premium for a free delivery", () => {
-  it("net stays 0 and the post is delivered on the free API rail", async () => {
+describe("case 3 — approval after a campaign change preserves the post's saved Boosted intent", () => {
+  it("net stays 0 and the post cannot silently fall back to the native rail", async () => {
     const patchRes = await patchHeldFinalize();
     expect(patchRes.status).toBe(200);
     expect(netCharged()).toBe(0);
@@ -537,13 +538,14 @@ describe("case 3 — approve after the campaign is un-boosted: destination resol
     expect(currentRow.status).toBe("SCHEDULED");
     // The free rail, not the Sheet — a real publish job was minted instead.
     expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishJobId).toEqual(expect.any(String));
-    expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+    expect(currentRow.publishJobId).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 });
 
 describe("case 4 — double-approve / retry: a second decision on an already-decided post charges nothing more", () => {
-  it("charges once; the replay is refused before it can charge again", async () => {
+  it("defers charging; the replay is refused without changing the ledger", async () => {
     const patchRes = await patchHeldFinalize();
     expect(patchRes.status).toBe(200);
     // Non-vacuity for THIS case: unless the PATCH itself is unpaid going into
@@ -561,9 +563,10 @@ describe("case 4 — double-approve / retry: a second decision on an already-dec
       "Acme Brand",
     );
     expect(first.success).toBe(true);
-    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
     const netAfterFirst = netCharged();
-    expect(netAfterFirst).toBe(PREMIUM_PER_PLATFORM);
+    expect(netAfterFirst).toBe(0);
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
 
     // A retried request / a second click. The row is no longer
     // PENDING_APPROVAL, so `handleApprovalDecision`'s own top-of-function
@@ -578,14 +581,14 @@ describe("case 4 — double-approve / retry: a second decision on an already-dec
     );
     expect(second.success).toBe(false);
 
-    expect(entriesFor("DEBIT")).toHaveLength(1); // still exactly one
+    expect(entriesFor("DEBIT")).toHaveLength(0); // authorization has not run
     expect(netCharged()).toBe(netAfterFirst);
-    expect(await creditBalance()).toBe(MAX_CREDITS - PREMIUM_PER_PLATFORM);
+    expect(await creditBalance()).toBe(MAX_CREDITS);
   });
 });
 
-describe("case 5 — multi-platform: the charge tracks the platform count, not a flat 1", () => {
-  it("3 platforms ⇒ 3× the per-platform price", async () => {
+describe("case 5 — multi-platform: authorization receives the full target set", () => {
+  it("preserves all 3 targets without an early flat or per-platform debit", async () => {
     accountPlatform = "INSTAGRAM"; // no per-platform compliance settings required
     const patchRes = await PATCH(
       makeReq({
@@ -607,14 +610,16 @@ describe("case 5 — multi-platform: the charge tracks the platform count, not a
       "Acme Brand",
     );
     expect(result.success).toBe(true);
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM * 3);
-    expect(await creditBalance()).toBe(MAX_CREDITS - PREMIUM_PER_PLATFORM * 3);
+    expect(targets).toHaveLength(3);
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+    expect(await creditBalance()).toBe(MAX_CREDITS);
   });
 });
 
-describe("case 6 — no regression for the non-held path: a campaign that does not require approval still charges at PATCH and reaches a rail", () => {
-  it("charges immediately, no approve/reject step involved", async () => {
+describe("case 6 — non-held Boosted posts also select Swello before charging", () => {
+  it("selects immediately, no approve/reject step involved", async () => {
     // Same creator, same boosted campaign, but nobody gates it: no brand and
     // no per-post creator hold — `postNeedsApproval` (real) returns false.
     campaign = brandGatedCampaign({
@@ -629,9 +634,10 @@ describe("case 6 — no regression for the non-held path: a campaign that does n
 
     expect(res.status).toBe(200);
     expect(currentRow.status).toBe("SCHEDULED");
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
-    expect(await creditBalance()).toBe(MAX_CREDITS - PREMIUM_PER_PLATFORM);
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+    expect(await creditBalance()).toBe(MAX_CREDITS);
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
   });
 });

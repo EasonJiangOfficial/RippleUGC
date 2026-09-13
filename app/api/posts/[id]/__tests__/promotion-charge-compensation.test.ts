@@ -146,7 +146,7 @@ import { grantCycleCredits } from "@/lib/credits/cycle";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
-import { SCHEDULED_POST_REF_TYPE } from "@/lib/scheduling/hooks";
+import { SCHEDULED_POST_REF_TYPE, recordScheduledPostPublishable } from "@/lib/scheduling/hooks";
 
 const USER_ID = "user-1";
 const POST_ID = "post-1";
@@ -475,25 +475,26 @@ afterEach(() => {
  * unconfigured Sheet, a non-boosted campaign — all of them would pass while
  * asserting nothing. This is the case that would go red first.
  */
-it("ANCHOR: the promotion charge really does commit on this path", async () => {
+it("ANCHOR: new Boosted promotion selects Swello and defers its debit to authorization", async () => {
   const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), {
     params,
   });
   expect(res.status).toBe(200);
-  expect(entriesFor("DEBIT")).toHaveLength(1);
-  expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+  expect(entriesFor("DEBIT")).toHaveLength(0);
+  expect(netCharged()).toBe(0);
+  expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
 });
 
-describe("charged, then the handler leaves by an early return — the post is on NO rail", () => {
+describe("validation and CAS failures before Swello authorization never debit", () => {
   /** Every case asserts the same three facts, so a partial fix cannot pass. */
   async function expectCompensated(
     res: Response,
     opts: { expectJob?: string | null } = {},
   ) {
     expect(res.status).toBeGreaterThanOrEqual(400);
-    // The charge DID commit — otherwise there is nothing to compensate and the
-    // assertion below would be vacuous.
-    expect(entriesFor("DEBIT")).toHaveLength(1);
+    // New Boosted requests cannot debit before all validation and authorization.
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(entriesFor("REFUND")).toHaveLength(0);
     // Neither rail was reached BY THIS REQUEST. (`expectJob` names a job a
     // CONCURRENT writer owns — this handler still minted nothing.)
     expect(currentRow.publishHandoff).toBeNull();
@@ -522,7 +523,7 @@ describe("charged, then the handler leaves by an early return — the post is on
     await expectCompensated(res);
   });
 
-  it("a transport conflict after charging still settles the promotion receipt", async () => {
+  it("a transport conflict before authorization leaves no debit or refund receipt", async () => {
     const { PostTransportOwnedError } = await import("@/lib/swello/post-mutation-policy");
     scheduledPost.update.mockImplementationOnce(async () => { throw new PostTransportOwnedError(); });
     const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
@@ -603,7 +604,7 @@ describe("charged, then the handler leaves by an early return — the post is on
 });
 
 describe("the guard's guard — a post that DID reach a rail keeps its charge", () => {
-  it("the handoff marker landed ⇒ NOTHING is refunded", async () => {
+  it("Swello selection without authorization neither debits nor refunds", async () => {
     // The straight-through finalize. `SHEET_HANDOFF_CLAIM_DATA` is on the row and
     // the partner will deliver it, so a refund here is a free premium post —
     // exactly the hole `refundUnplaceableScheduledPost`'s row gate closed.
@@ -611,21 +612,28 @@ describe("the guard's guard — a post that DID reach a rail keeps its charge", 
       params,
     });
     expect(res.status).toBe(200);
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
     expect(entriesFor("REFUND")).toHaveLength(0);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+    expect(netCharged()).toBe(0);
   });
 
   it("a 4xx AFTER the marker landed still refunds NOTHING", async () => {
     // A refund keyed on "the request failed" alone would fire here. The row is on
     // the Sheet rail; the discriminator has to be the ROW, not the status code.
     currentRow = draftRow({ publishHandoff: "SHEET_PENDING" });
+    // A real historical debit makes the no-refund guard non-vacuous.
+    await recordScheduledPostPublishable({ origin: "CREATOR_DRAFT", userId: USER_ID,
+      campaignId: "camp-boosted", campaignBoosted: true, premiumRail: true, plan: "MAX",
+      hasVideo: true, hasTargets: true, willPublish: true, targetCount: 1 }, POST_ID, "EXTERNAL_SHEET");
+    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
     accountPlatform = "TIKTOK";
     const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), {
       params,
     });
     expect(res.status).toBe(400);
     expect(entriesFor("REFUND")).toHaveLength(0);
+    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
   });
 
   it("HELD FOR APPROVAL (200, no marker) ⇒ NOTHING is refunded, because NOTHING was charged", async () => {
@@ -693,27 +701,27 @@ describe("the recorded defect — a gains-video promotion succeeds (200) but rea
     ];
   }
 
-  it("charges the promotion AND places the post on a rail in the same request", async () => {
+  it("selects Swello for the promotion without a preauthorization debit", async () => {
     seedGainsVideoRow();
     const res = await PATCH(makeReq({ videoId: "vid-1" }), { params });
 
     expect(res.status).toBe(200);
     // The charge committed and stays net-paid — this was never an overcharge.
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
     // ⛳ THE ASSERTION THAT WAS RED PRE-FIX: a 200 with the charge committed
     // must mean the row reached SOME rail (a queued job or a Sheet handoff)
     // — never neither. Pre-fix this was `publishJobId: null, publishHandoff:
     // null` — a paid post on no rail.
     expect(
-      currentRow.publishJobId !== null || currentRow.publishHandoff !== null,
+      currentRow.publishTransport === "SWELLO_PENDING",
     ).toBe(true);
   });
 
   it("does not charge twice — a second PATCH with no new video is a no-op on the ledger", async () => {
     seedGainsVideoRow();
     await PATCH(makeReq({ videoId: "vid-1" }), { params });
-    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
 
     // The row already has its video (`gainsVideo` requires `post.videoId ==
     // null`), so a second, unrelated edit must not re-fire the promotion
@@ -722,9 +730,9 @@ describe("the recorded defect — a gains-video promotion succeeds (200) but rea
     const res2 = await PATCH(makeReq({ description: "tweaked caption" }), {
       params,
     });
-    expect(res2.status).toBe(200);
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+    expect(res2.status).toBe(409);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
   });
 });
 
@@ -760,7 +768,7 @@ describe("the recorded defect — a gains-video promotion succeeds (200) but rea
  * itself gated on `updated.status === "SCHEDULED"`) does not reach it.
  */
 describe("the boundary invariant — settlement runs on every exit, not just !res.ok (2026-08-13)", () => {
-  it("gainsVideo on a REJECTED (non-SCHEDULED, non-FAILED) row: charged, 200, no rail — refunded", async () => {
+  it("gainsVideo on a REJECTED row: 200, no rail, no debit or refund", async () => {
     currentRow = draftRow({ status: "REJECTED", videoId: null });
     targets = [
       {
@@ -777,8 +785,8 @@ describe("the boundary invariant — settlement runs on every exit, not just !re
     const res = await PATCH(makeReq({ videoId: "vid-1" }), { params });
 
     expect(res.status).toBe(200);
-    // The charge committed...
-    expect(entriesFor("DEBIT")).toHaveLength(1);
+    // An unready Boosted row is never authorized or charged.
+    expect(entriesFor("DEBIT")).toHaveLength(0);
     // ...the row reached NEITHER rail (condition 5 of `canEnqueue` failed:
     // "REJECTED" is neither SCHEDULED nor a reschedule)...
     expect(currentRow.publishJobId).toBeNull();
@@ -787,7 +795,7 @@ describe("the boundary invariant — settlement runs on every exit, not just !re
     // release — none of the three named deferrals apply, so the boundary
     // invariant must give the credits back rather than leave a paid,
     // railless post for the overdue sweep alone to find.
-    expect(entriesFor("REFUND")).toHaveLength(1);
+    expect(entriesFor("REFUND")).toHaveLength(0);
     expect(netCharged()).toBe(0);
     const acct = await fp.client.creditAccount.findUnique({
       where: { userId: USER_ID },
@@ -795,7 +803,7 @@ describe("the boundary invariant — settlement runs on every exit, not just !re
     expect(acct!.balanceCredits.toNumber()).toBe(MAX_CREDITS);
   });
 
-  it("does not double-charge on a retry after the refund", async () => {
+  it("an unready row's retry also leaves the ledger unchanged", async () => {
     currentRow = draftRow({ status: "REJECTED", videoId: null });
     targets = [
       {
@@ -811,8 +819,8 @@ describe("the boundary invariant — settlement runs on every exit, not just !re
     ];
     const res1 = await PATCH(makeReq({ videoId: "vid-1" }), { params });
     expect(res1.status).toBe(200);
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(entriesFor("REFUND")).toHaveLength(1);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(entriesFor("REFUND")).toHaveLength(0);
     expect(netCharged()).toBe(0);
 
     // The row is still REJECTED with a video now, so `gainsVideo` is false on
@@ -822,8 +830,8 @@ describe("the boundary invariant — settlement runs on every exit, not just !re
       params,
     });
     expect(res2.status).toBe(200);
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(entriesFor("REFUND")).toHaveLength(1);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(entriesFor("REFUND")).toHaveLength(0);
     expect(netCharged()).toBe(0);
   });
 });
@@ -905,10 +913,11 @@ describe("the three legitimate deferrals stay untouched under unconditional sett
     // Placed on the Sheet rail BY THE RELEASE BLOCK ITSELF, inside the same
     // locked transaction as its charge — see the docblock at route.ts
     // ~3295-3369.
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
-    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(entriesFor("DEBIT")).toHaveLength(0);
     expect(entriesFor("REFUND")).toHaveLength(0);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+    expect(netCharged()).toBe(0);
   });
 });
 
@@ -1004,7 +1013,7 @@ describe("defect 1 — a PATCH cannot mint a '[Tutorial] ' row it did not start 
     expect(netCharged()).toBe(0);
   });
 
-  it("NON-VACUITY: the identical request with an ordinary caption still charges AND lands on a rail", async () => {
+  it("the identical request with an ordinary caption selects Swello without charging early", async () => {
     // Without this, the case above would pass on a handler that 400s
     // everything. It also pins that the guard is about the PREFIX and nothing
     // else — same body, same promotion, one word different.
@@ -1014,10 +1023,11 @@ describe("defect 1 — a PATCH cannot mint a '[Tutorial] ' row it did not start 
       { params },
     );
     expect(res.status).toBe(200);
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM * 2);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+    expect(targets).toHaveLength(2);
     expect(
-      currentRow.publishJobId !== null || currentRow.publishHandoff !== null,
+      currentRow.publishTransport === "SWELLO_PENDING",
     ).toBe(true);
   });
 
@@ -1136,7 +1146,7 @@ describe("defect 2 — an approval-gated premium finalize is not billed before t
     expect(netCharged()).toBe(0);
   });
 
-  it("NON-VACUITY: the SAME finalize with no hold still charges and still reaches a rail", async () => {
+  it("the SAME finalize with no hold selects Swello and defers its debit", async () => {
     // `postNeedsApproval` returns false (the beforeEach default). If the fix
     // had zeroed the promotion charge outright rather than deferring it, this
     // is the case that goes red.
@@ -1145,8 +1155,9 @@ describe("defect 2 — an approval-gated premium finalize is not billed before t
     });
     expect(res.status).toBe(200);
     expect(currentRow.status).toBe("SCHEDULED");
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
-    expect(entriesFor("DEBIT")).toHaveLength(1);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
   });
 });

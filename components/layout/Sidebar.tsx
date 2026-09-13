@@ -1373,7 +1373,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // widget's own instruction still stands — *"It should be a credits bar not
   // like a videos left bar. Also it should show the bar counting down seven
   // days as well"* — and with one bound left it is simply the day countdown.
-  const trialCredits = planData.trial?.creditsRemaining ?? null;
 
   // Pro expiry countdown — bar fills up as expiry approaches (more filled = less time left)
   const planExpiresAt = planData.planExpiresAt ? new Date(planData.planExpiresAt) : null;
@@ -1818,45 +1817,10 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         </div>
       )}
 
-      {/* ═══ THE TRIAL RAIL — CREDITS, AND THE DAYS ══════════════════════════
-          Owner, 2026-08-31: *"It should be a credits bar not like a videos left
-          bar. Also it should show the bar counting down seven days as well"*.
-
-          TWO FACTS, IN THE ORDER THEY MATTER:
-            1. CREDITS — what the trial actually gives them to spend. Read from
-               `trial.creditsRemaining`, which lib/plan.ts resolves from the
-               real CreditAccount. ⛔ Never a literal 30: that figure is
-               DERIVED from the rate table and moves with a rate version.
-            2. THE BAR — the days, which are the whole of what ends the trial.
-
-          ⚠️ THE "N OF 5 FREE VIDEOS LEFT" LINE WAS DELETED (2026-08-31, later
-          the same day). It existed to show the OTHER bound while there were
-          two. The owner struck that bound — *"theres no 5 posts and the trial
-          is over, the person can use normal api posting"* — so the line named
-          a limit that no longer exists, on the most-seen surface in the
-          product. A counter nobody is gated by is worse than no counter.
-
-          ⛔ NO RATIO ON THE CREDIT FIGURE. `SidebarCredits` and
-          `CreditBalanceCard` both had their `/ N` removed today — purchased
-          credits stack above the allotment, so a fraction whose numerator can
-          exceed its denominator measures nothing. The bar is the DAYS, which
-          are genuinely bounded, and never the balance. */}
+      {/* Trial time remaining. The credit balance and top-up action live in
+          SidebarCredits above; do not repeat the balance inside this card. */}
       {!isBrand && !coachOnlyNav && planLoaded && isTrialUser && (
         <div className="mx-3 mb-3 rounded-xl border border-themed bg-[var(--surface-secondary)] p-3">
-          {/* The balance, when the server sent one. Nothing is invented when it
-              is absent — a fabricated 0 would tell a funded creator they cannot
-              post, the same fail-zero lie SidebarCredits refuses to tell. */}
-          {trialCredits !== null && (
-            <div className="mb-2 flex items-baseline gap-1.5">
-              <span
-                className="text-control font-medium text-themed"
-                data-testid="sidebar-trial-credits"
-              >
-                {trialCredits} credits
-              </span>
-              <span className="text-label text-themed-dim">in your trial</span>
-            </div>
-          )}
           <div className="mb-2 flex items-center justify-between gap-2">
             <span
               className="text-label font-medium text-themed"

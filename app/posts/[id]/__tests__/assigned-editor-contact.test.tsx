@@ -46,6 +46,9 @@ vi.mock("framer-motion", () => {
 vi.mock("@/components/posts/PostCommentThread", () => ({ PostCommentThread: () => null }));
 vi.mock("@/components/posts/PostTranscriptCard", () => ({ PostTranscriptCard: () => null }));
 vi.mock("@/components/campaigns/UnlinkButton", () => ({ UnlinkButton: () => null }));
+vi.mock("@/components/posts/SendClipsToEditorButton", () => ({
+  SendClipsToEditorButton: () => <button>Send clips to editor</button>,
+}));
 
 function makePayload(overrides: Record<string, unknown> = {}) {
   return {
@@ -88,6 +91,30 @@ function stubFetch(payload: unknown, contact: unknown) {
 }
 
 describe("post detail assigned editor contact", () => {
+  const video = { id: "video-1", filename: "Final.mp4", storagePath: "final.mp4", mimeType: "video/mp4", sizeBytes: "100" };
+  const targets = [{ id: "target-1", status: "SCHEDULED", connectedAccount: { id: "account-1", platform: "INSTAGRAM", username: "creator" }, metrics: null }];
+
+  it("hides editor handoff after a final video is scheduled", async () => {
+    stubFetch(makePayload({ video, targets, creativePhase: "FILMING" }), null);
+    render(<PostDetailPage />);
+    await screen.findByText("Final.mp4");
+    expect(screen.queryByRole("button", { name: "Send clips to editor" })).toBeNull();
+  });
+
+  it.each([
+    { status: "PENDING_APPROVAL", video, targets },
+    { video: null, targets },
+    { video, targets: [] },
+    { video, targets, creativePhase: "EDITING" },
+    { video, targets, creativePhase: "FEEDBACK", editedVideo: { id: "returned-cut", filename: "Returned cut.mp4" } },
+  ])("preserves unfinished editing workflows: %j", async (overrides) => {
+    stubFetch(makePayload(overrides), { state: "WAITING", name: null, discordUsername: null, discordMention: null });
+    render(<PostDetailPage />);
+    expect(await screen.findByRole("button", { name: "Send clips to editor" })).toBeInTheDocument();
+    if (overrides.creativePhase === "EDITING") expect(await screen.findByText("Waiting for an editor")).toBeInTheDocument();
+    if (overrides.creativePhase === "FEEDBACK") expect(await screen.findByText("Returned cut.mp4")).toBeInTheDocument();
+  });
+
   it.each(["EDITING", "FEEDBACK"])("shows the assigned editor while %s and copies a Discord mention", async (creativePhase) => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

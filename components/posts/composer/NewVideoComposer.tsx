@@ -242,6 +242,7 @@ import {
   type DisplayRail,
 } from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
+import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import {
   EditCostNote,
   PremiumPostCostNote,
@@ -265,6 +266,7 @@ import type {
 // ─── Wire shapes ────────────────────────────────────────────────────────────
 
 export interface ComposerAccount {
+  readonly boostedFacebookCrosspost?: boolean | null;
   readonly id: string;
   readonly platform: string;
   readonly username: string;
@@ -422,7 +424,7 @@ function eligibleAccounts(
 ): ComposerAccount[] {
   return accounts.filter(
     (a) =>
-      (!rail || accountMatchesRail(a, rail)) &&
+      selectablePlatform(a.platform, rail) && (!rail || accountMatchesRail(a, rail)) &&
       (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()),
   );
 }
@@ -1038,6 +1040,7 @@ export function NewVideoComposer({
    * (app/api/posts/route.ts:453). A pending deal therefore gets the note and
    * the note tells it that nothing is charged yet.
    */
+  const billablePlatforms = accountIds.length + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && a.boostedFacebookCrosspost === true).length : 0);
   const postCostNote = (
     <PremiumPostCostNote
       /* FOLLOWS THE TOGGLE once the boost is live: a normal pick is free, so a
@@ -1051,7 +1054,7 @@ export function NewVideoComposer({
             : false
       }
       boostLive={composerCampaignBoosted}
-      platformCount={accountIds.length}
+      platformCount={billablePlatforms}
     />
   );
 
@@ -1195,7 +1198,7 @@ export function NewVideoComposer({
       // ⛳ ONE RAIL AT A TIME. DISPLAY predicate on the display marker — the
       // browser never holds `accessToken`; `assertApiRail` still guards the
       // publish edge. Null `listRail` leaves the list exactly as it was.
-      if (listRail && !accountMatchesRail(a, listRail)) continue;
+      if (!selectablePlatform(a.platform, listRail) || (listRail && !accountMatchesRail(a, listRail))) continue;
       seen.add(a.id);
       out.push(a);
     }
@@ -4147,7 +4150,7 @@ export function NewVideoComposer({
               {/* Cover for the finished cut. Only once there IS a cut — there
                   is nothing to scrub before the upload lands. Batch rows get
                   theirs on the caption step, next to that video's copy. */}
-              {!batch && videoId && <VideoCoverPicker videoId={videoId} />}
+              {!premiumRail && !batch && videoId && <VideoCoverPicker videoId={videoId} />}
 
               {/* ── Require approval, ON by default ──────────────────────
                   It sits on THIS step because this is the step that produces
@@ -4744,7 +4747,7 @@ export function NewVideoComposer({
                       {/* Cover choice rides with the copy for this video, so a
                           batch is still one pass down the list. Only rows that
                           already have an uploaded file can have one. */}
-                      {item.videoId && (
+                      {!premiumRail && item.videoId && (
                         <VideoCoverPicker videoId={item.videoId} />
                       )}
                     </li>
@@ -5197,7 +5200,7 @@ export function NewVideoComposer({
                     <PremiumPostCostSuffix
                       partnerRail={premiumRail}
                       boostLive={composerCampaignBoosted}
-                      platformCount={accountIds.length}
+                      platformCount={billablePlatforms}
                       /* Same id the planner slide-out's suffix carries, so one
                          assertion covers both schedule controls. */
                       testId="schedule-post-cost-label"

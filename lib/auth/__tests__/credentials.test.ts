@@ -6,7 +6,7 @@
  * bad password, unknown user, no passwordHash, unverified email, rate-limited,
  * missing fields, and email normalisation.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
@@ -40,12 +40,14 @@ const USER = {
 };
 
 beforeEach(() => {
+  vi.stubEnv("DEV_LOGIN_RATE_LIMIT_MAX", undefined);
   vi.clearAllMocks();
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockPeekRateLimit.mockResolvedValue({ allowed: true });
   mockPrisma.user.findUnique.mockResolvedValue(USER);
   mockBcryptCompare.mockResolvedValue(true);
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("verifyCredentials", () => {
   it("returns the user on a correct password", async () => {

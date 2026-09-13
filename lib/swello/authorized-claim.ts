@@ -5,7 +5,7 @@ import { buildFinalCaption } from "@/lib/posts/final-caption";
 import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { refundableCredits } from "@/lib/credits/refund";
 import { creditSpendRefusal } from "@/lib/credits/kill-switch";
-import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE } from "@/lib/scheduling/hooks";
+import { SCHEDULED_POST_REF_TYPE } from "@/lib/scheduling/hooks";
 import { buildAuthorizedSwelloScheduleBody, parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
 import { buildSwelloScheduleSnapshotInTx, SwelloScheduleRefusal } from "./schedule-snapshot";
 import { canonicalSwelloRequest, claimSwelloOperationInTx, SwelloJournalRefusal, type SwelloExpectedClaim } from "./operation-journal";
@@ -90,8 +90,10 @@ export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClie
       }
       const freshAccount = await tx.creditAccount.findUniqueOrThrow({ where: { id: account.id } });
       const funding = await refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, source.scheduledPostId);
-      const required = PREMIUM_POST_CREDITS * source.targets.length;
-      if (freshAccount.status === "FROZEN" || (await creditSpendRefusal(tx)).refused || stamp.credit.required !== required || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.chargedCredits - funding.alreadyRefundedCredits !== required) return refuse("FUNDING_CHANGED");
+      // The parser validated the immutable allocation against this source;
+      // preserve legacy charges instead of repricing at dispatch/retry time.
+      const required = stamp.credit.required;
+      if (freshAccount.status === "FROZEN" || (await creditSpendRefusal(tx)).refused || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.chargedCredits - funding.alreadyRefundedCredits !== required) return refuse("FUNDING_CHANGED");
       const beforeLease = clock();
       if (!Number.isFinite(beforeLease.getTime())) return refuse("INVALID_AUTHORIZATION");
       const lead = Date.parse(source.scheduledAt) - beforeLease.getTime();

@@ -14,6 +14,8 @@ vi.mock("@/lib/email/approval-decision", () => ({ sendApprovalDecisionEmail: vi.
 import { prisma as appDb } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { postCreditEntryInTx } from "@/lib/credits/ledger";
+import { debitCreditsInTx } from "@/lib/credits/debit";
+import { scheduledPostChargeKey } from "@/lib/scheduling/hooks";
 const db = makeTestPrisma();
 const uid = "swello-remote-cancel-creator", admin = "swello-remote-cancel-admin", cid = "swello-remote-cancel-campaign", postId = "swello-remote-cancel-post", videoId = "swello-remote-cancel-video", creatorMapId = "swello-remote-cancel-creator-map";
 async function clear() {
@@ -90,6 +92,28 @@ const pristine = () => authorizeSwelloSchedule({ userId: uid, scheduledPostId: p
 const localCancel = (userId = uid) => cancelPristineSwelloPost({ userId, scheduledPostId: postId });
 afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); });
 describe("remote cancellation with real journal and bounded refunds", () => {
+  it.each([false, true])("Facebook partial cancellation preserves exact allocation and replay (legacy=%s)", async legacyFunding => {
+    const accountId = "swello-remote-cancel-8878";
+    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { facebookLinked: true } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { igFacebookCrosspost: true } });
+    if (legacyFunding) await db.$transaction(tx => debitCreditsInTx(tx, { userId: uid, plan: "PRO", action: "PREMIUM_POST", unitCount: 2, refType: "SCHEDULED_POST", refId: postId, idempotencyKey: scheduledPostChargeKey(postId) }));
+    await accepted();
+    expect(await balance()).toBe(legacyFunding ? 9 : 8.5);
+    const ig = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, action: "SCHEDULE", accountMappingId: `${accountId}-map` } });
+    expect(ig.requestBody).toMatchObject({ accounts: [8878], facebook_crosspost: true });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "SCHEDULE" } })).toBe(2);
+    const fetcher = provider(id => id === ig.remoteContentId ? "cancelled" : "posted");
+    await Promise.all([cancel(fetcher), cancel(fetcher)]);
+    await cancel(fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(await balance()).toBe(9.5);
+    const refund = await db.creditLedgerEntry.findMany({ where: { userId: uid, type: "REFUND" } });
+    expect(refund).toHaveLength(1);
+    expect(refund[0].amountCredits.toNumber()).toBe(legacyFunding ? 0.5 : 1);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+    expect(await db.postTarget.count({ where: { scheduledPostId: postId, status: "CANCELLED" } })).toBe(1);
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).status).toBe("SCHEDULED");
+  });
   it("DELETE locally cancels pristine authorized intent and refunds once while dispatch is disabled", async () => {
     await authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" });
     const journal = await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } });

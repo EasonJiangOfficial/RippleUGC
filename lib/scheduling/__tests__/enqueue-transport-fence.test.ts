@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ read: vi.fn(), claim: vi.fn(), charge: vi.fn(), refund: vi.fn(), queue: vi.fn(), reminder: vi.fn(), sheet: vi.fn(), resolve: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { scheduledPost: { findUnique: m.read, updateMany: m.claim } } }));
+const m = vi.hoisted(() => ({ read: vi.fn(), claim: vi.fn(), charge: vi.fn(), refund: vi.fn(), queue: vi.fn(), reminder: vi.fn(), sheet: vi.fn(), resolve: vi.fn(), select: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: { scheduledPost: { findUnique: m.read, updateMany: m.claim }, $transaction: async (fn: (tx: unknown) => unknown) => fn({}) } }));
+vi.mock("@/lib/swello/transport-selection", () => ({ selectSwelloTransportInTx: m.select, SWELLO_PENDING_TRANSPORT: "SWELLO_PENDING" }));
 vi.mock("@/lib/queue", () => ({ postQueue: { add: m.queue }, enqueuePostReminder: m.reminder }));
 vi.mock("../hooks", () => ({ recordScheduledPostPublishable: m.charge, refundUnplaceableScheduledPost: m.refund }));
 vi.mock("../destination", () => ({ resolvePublishDestination: m.resolve, SHEET_HANDOFF_CLAIM_DATA: { publishHandoff: "SHEET_PENDING", publishJobId: null } }));
@@ -9,6 +10,19 @@ import { enqueueScheduledPublish } from "../enqueue";
 const input = { postId: "post-1", scheduledAt: new Date(Date.now() + 3600000), intent: { origin: "CREATOR_API" as const, userId: "u1", campaignId: "c1", hasVideo: true, hasTargets: true, willPublish: true, plan: "PRO" as const } };
 beforeEach(() => { vi.resetAllMocks(); m.read.mockResolvedValue({ publishTransport: null }); m.claim.mockResolvedValue({ count: 1 }); m.resolve.mockResolvedValue("PUBLISH_QUEUE"); m.sheet.mockResolvedValue({ ok: true }); });
 describe("enqueue stored ownership before financial and delivery effects", () => {
+  it("selects a new Boosted post with sending disabled, without either legacy rail", async () => {
+    m.read.mockResolvedValue({ publishTransport: null, premiumRail: true, publishHandoff: null, publishJobId: null });
+    m.select.mockResolvedValue(true);
+    expect(await enqueueScheduledPublish(input)).toMatchObject({ destination: "SWELLO", swello: { status: "DISABLED" } });
+    expect(m.select).toHaveBeenCalledOnce();
+    for (const fn of [m.charge, m.refund, m.claim, m.resolve, m.queue, m.sheet]) expect(fn).not.toHaveBeenCalled();
+  });
+  it("refuses a failed new Boosted selection instead of falling back", async () => {
+    m.read.mockResolvedValue({ publishTransport: null, premiumRail: true, publishHandoff: null, publishJobId: null });
+    m.select.mockResolvedValue(false);
+    await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);
+    for (const fn of [m.charge, m.refund, m.claim, m.resolve, m.queue, m.sheet]) expect(fn).not.toHaveBeenCalled();
+  });
   it.each(["UNKNOWN", undefined])("refuses %s before debit, refund or either legacy rail", async (publishTransport) => {
     m.read.mockResolvedValue({ publishTransport });
     await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);

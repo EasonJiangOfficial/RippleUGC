@@ -334,13 +334,13 @@ describe("resolvePublishDestination — only diverts what would actually publish
  * The handoff therefore ACTIVATES WITH ITS CONFIGURATION.
  */
 describe("resolvePublishDestination — activation is gated on the Sheet existing", () => {
-  it("falls back to the publish queue for a BOOSTED PRO/MAX post when the Sheet is NOT configured", async () => {
+  it("keeps the Boosted price/destination when the legacy Sheet is not configured", async () => {
     unprovisionSheet();
     for (const plan of ["PRO", "MAX"] as const) {
       const { client } = clientReturning(settledUser(plan));
       await expect(
         resolvePublishDestination(premiumIntent({ plan }), client),
-      ).resolves.toBe("PUBLISH_QUEUE");
+      ).resolves.toBe("EXTERNAL_SHEET");
     }
   });
 
@@ -377,12 +377,7 @@ describe("resolvePublishDestination — activation is gated on the Sheet existin
     const { client } = clientReturning(settledUser("MAX"));
     await resolvePublishDestination(premiumIntent(), client);
 
-    expect(warn).toHaveBeenCalledTimes(1);
-    const message = String(warn.mock.calls[0][0]);
-    expect(message).toMatch(/WILL auto-publish/);
-    expect(message).toMatch(/BOOSTED/);
-    expect(message).toMatch(/NOT charged/);
-    for (const name of HANDOFF_SHEET_ENV_VARS) expect(message).toContain(name);
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
@@ -403,8 +398,8 @@ describe("resolvePublishDestination — activation is gated on the Sheet existin
     const { client } = clientReturning(settledUser("MAX"));
     await expect(
       resolvePublishDestination(intent({ plan: "MAX" }), client),
-    ).resolves.toBe("PUBLISH_QUEUE");
-    expect(warn).toHaveBeenCalled();
+    ).resolves.toBe("EXTERNAL_SHEET");
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
@@ -413,14 +408,14 @@ describe("resolvePublishDestination — activation is gated on the Sheet existin
     const { client } = clientReturning(settledUser("MAX"));
     await expect(
       resolvePublishDestination(premiumIntent(), client),
-    ).resolves.toBe("PUBLISH_QUEUE");
+    ).resolves.toBe("EXTERNAL_SHEET");
   });
 
   it("activates the instant the Sheet IS configured — no deploy needed", async () => {
     unprovisionSheet();
     const { client: before } = clientReturning(settledUser("MAX"));
     expect(await resolvePublishDestination(premiumIntent(), before)).toBe(
-      "PUBLISH_QUEUE",
+      "EXTERNAL_SHEET",
     );
 
     provisionSheet();
@@ -627,7 +622,7 @@ describe("⛳ the routing decision is resolved ONCE, not re-read per layer", () 
     const { client } = clientReturning(settledUser("MAX"));
     await expect(
       resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
-    ).resolves.toBe("PUBLISH_QUEUE");
+    ).resolves.toBe("EXTERNAL_SHEET");
     provisionSheet();
     // No stamp, boosted campaign ⇒ Sheet. The per-post opt-in is gone.
     await expect(
@@ -750,7 +745,7 @@ describe("resolvePublishDestination — the CAMPAIGN gate", () => {
     const { client } = clientReturning(settledUser("PRO"));
     await expect(
       resolvePublishDestination(premiumIntent({ campaignBoosted: true, plan: "PRO" }), client),
-    ).resolves.toBe("PUBLISH_QUEUE");
+    ).resolves.toBe("EXTERNAL_SHEET");
   });
 
   it("re-reads `campaign.fulfilment` fresh when the intent omits `campaignBoosted` — the DB fallback", async () => {

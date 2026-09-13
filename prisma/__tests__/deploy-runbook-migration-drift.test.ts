@@ -423,11 +423,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // Consent columns/checksum verified after PR1665; manual YouTube adds no migration.
 // Current local candidate adds five unapplied migrations to that historical
 // verified baseline. This inventory update is not a fresh production read.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 171;
+// 171 -> 172: local-only nullable Boosted Facebook default, no backfill.
+// Production status must be read again before any authorized migration apply.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 172;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20260910140000_user_earnings_answered_at",
+  "20260913000000_boosted_facebook_crosspost_default",
 ];
 
 function migrationDirs(): string[] {

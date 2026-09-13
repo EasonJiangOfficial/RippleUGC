@@ -30,6 +30,7 @@ const store = vi.hoisted(() => ({ posts: [] as Array<Record<string, unknown>>, s
 
 const txStub = vi.hoisted(() => ({
   scheduledPost: {
+    findUnique: vi.fn(async ({ where }: { where: { id: string } }) => store.posts.find(post => post.id === where.id) ?? null),
     create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
       const id = `id-${++store.seq}`;
       const rec = { id, ...data, targets: [], campaign: null, user: { name: "C", email: "c@x.com" } };
@@ -111,6 +112,13 @@ vi.mock("@/lib/prisma", () => {
     },
     campaign: { findFirst: campaignFindFirst },
     scheduledPost: txStub.scheduledPost,
+    postTarget: {
+      // This fixture's sole partner IG connection has no saved cross-post default.
+      findMany: vi.fn(async ({ where }: { where: { scheduledPostId: string } }) =>
+        store.posts.some(post => post.id === where.scheduledPostId)
+          ? [{ id: "target-1", connectedAccount: { boostedFacebookCrosspost: null } }]
+          : []),
+    },
     $transaction: async (fn: (tx: unknown) => unknown) => fn(prismaStub),
   };
   return { prisma: prismaStub };

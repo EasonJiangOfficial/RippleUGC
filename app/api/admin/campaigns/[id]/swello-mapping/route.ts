@@ -8,10 +8,12 @@ import { SwelloClient } from "@/lib/swello/client";
 import { swelloConfig } from "@/lib/swello/config";
 import { SwelloMappingRefusal, verifySwelloCreatorMapping } from "@/lib/swello/account-mapping";
 import { SwelloError } from "@/lib/swello/errors";
+import { legacyAdoptionPlanSchema, LegacyAdoptionRefusal, reconcileSwelloLegacyAccounts } from "@/lib/swello/legacy-account-adoption";
 
 const bodySchema = z.object({
   creatorUserId: z.string().min(1), remoteCreatorId: z.number().int().positive().max(2_147_483_647),
 }).strict();
+const adoptionSchema = z.object({ creatorUserId: z.string().min(1), remoteCreatorId: z.number().int().positive(), accounts: z.array(z.object({ connectedAccountId: z.string().min(1), remoteAccountId: z.number().int().positive(), platform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE"]) }).strict()).min(1).max(3), adoptionMode: z.enum(["preview", "apply"]).optional() }).strict();
 
 export const POST = routeHandler("admin/campaigns/[id]/swello-mapping POST", async (req, ctx: { params: Promise<{ id: string }> }) => {
   const { userId, error } = await requireAdmin("boosted-accounts.attach");
@@ -20,14 +22,22 @@ export const POST = routeHandler("admin/campaigns/[id]/swello-mapping POST", asy
   if (process.env.SWELLO_ACCOUNT_SYNC_ENABLED !== "true" || !config) {
     return NextResponse.json({ error: "Swello account sync is not enabled." }, { status: 503 });
   }
-  const parsed = bodySchema.safeParse(await parseJsonBody(req));
+  const parsed = z.union([bodySchema, adoptionSchema]).safeParse(await parseJsonBody(req));
   if (!parsed.success) return NextResponse.json({ error: "Provide the creator and Swello creator IDs." }, { status: 400 });
   const { id: campaignId } = await ctx.params;
   try {
+    if ("accounts" in parsed.data) {
+      const { adoptionMode, ...selection } = parsed.data;
+      const plan = legacyAdoptionPlanSchema.safeParse({ ...selection, campaignId });
+      if (!plan.success) return NextResponse.json({ error: "Provide distinct, explicit account IDs and platforms." }, { status: 400 });
+      const result = await reconcileSwelloLegacyAccounts(plan.data, () => new SwelloClient(config).creators(), { apply: adoptionMode === "apply" });
+      return NextResponse.json(result);
+    }
     const remote = await new SwelloClient(config).creators();
     const mapping = await verifySwelloCreatorMapping({ ...parsed.data, campaignId, adminUserId: userId! }, remote);
     return NextResponse.json({ id: mapping.id, campaignId: mapping.campaignId, remoteCreatorId: mapping.remoteCreatorId });
   } catch (err) {
+    if (err instanceof LegacyAdoptionRefusal) return NextResponse.json({ error: "Account adoption was refused. Refresh the account identities and review the selection.", code: err.reason }, { status: 409 });
     if (err instanceof SwelloMappingRefusal) return NextResponse.json({ error: err.message, code: err.reason }, { status: 409 });
     if (err instanceof SwelloError) return NextResponse.json({ error: "Swello account verification is unavailable. Retry later." }, { status: 503 });
     throw err;

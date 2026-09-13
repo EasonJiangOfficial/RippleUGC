@@ -68,6 +68,25 @@ function isBrandSponsoredReplica(campaign: {
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
 // (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
 // order-dependently — adversarial review findings 4 + 5, PR #280).
+const facebookCapabilitySelect = {
+  remoteAccountId: true, connectedAccountId: true, platform: true, schedulable: true, facebookLinked: true,
+  creatorMapping: { select: { campaignId: true, creatorUserId: true, revokedAt: true } },
+} as const;
+
+function facebookCapability(account: {
+  id: string; provider: string; platform: string; platformUserId: string; providerAccountId: string | null;
+  swelloAccountMapping?: { remoteAccountId: number; connectedAccountId: string | null; platform: string; schedulable: boolean; facebookLinked: boolean | null;
+    creatorMapping: { campaignId: string; creatorUserId: string; revokedAt: Date | null } } | null;
+}, campaign: { id: string; userId: string }): boolean | null {
+  const mapping = account.swelloAccountMapping;
+  return account.provider === "PARTNER" && account.platform === "INSTAGRAM" &&
+    mapping?.connectedAccountId === account.id && mapping.platform === "INSTAGRAM" && mapping.schedulable &&
+    account.providerAccountId === String(mapping.remoteAccountId) && account.platformUserId === `partner:swello:${mapping.remoteAccountId}` &&
+    !mapping.creatorMapping.revokedAt && mapping.creatorMapping.campaignId === campaign.id &&
+    mapping.creatorMapping.creatorUserId === campaign.userId
+    ? mapping.facebookLinked : null;
+}
+
 const viewBonusTierSchema = z.object({
   views: z.number().int().nonnegative().max(MAX_PAY_VIEWS),
   bonus: z.number().nonnegative().finite().max(MAX_PAY_RATE),
@@ -214,6 +233,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
           username: true,
           platformUserId: true,
           provider: true,
+          boostedFacebookCrosspost: true,
+          providerAccountId: true,
+          swelloAccountMapping: { select: facebookCapabilitySelect },
           // Which PFM connection type the row holds — drives
           // needsTikTokBusinessReconnect below.
           providerPlatformSlug: true,
@@ -501,13 +523,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
       // round-2: the prior `...rest` spread leaked both cookie timestamps, the
       // same class as the PATCH leak, and the shared forbidden-field sentinel now
       // classifies both as never-serialize). Mirrors app/api/accounts/route.ts.
-      const { needsReauthAt, cookieLinkedAt, cookieExpiresAt, ...rest } = a;
+      const { needsReauthAt, cookieLinkedAt, cookieExpiresAt, swelloAccountMapping, providerAccountId, ...rest } = a;
       // Display marker for a boosted handle. Safety stays on the token
       // (hasApiRail / FORBIDDEN_SELECT). accessToken is never selected here.
       const partnerManaged = a.provider === "PARTNER";
       return {
         ...rest,
         partnerManaged,
+        swelloFacebookLinked: facebookCapability(a, campaign),
         // TikTok access tokens expire every 24h. Normally the worker refreshes
         // them via the refresh token; if it can't (refresh token revoked, app
         // un-authorized, etc.) the access token stays expired and posting will
@@ -721,6 +744,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             username: true,
             platformUserId: true,
             provider: true,
+            boostedFacebookCrosspost: true,
+            providerAccountId: true,
+            swelloAccountMapping: { select: facebookCapabilitySelect },
             tokenExpiresAt: true,
             createdAt: true,
           },
@@ -747,6 +773,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const { budgetCap: rawUpdatedBudgetCap, ...updatedWithoutBudgetCap } = updated;
     return NextResponse.json({
       ...updatedWithoutBudgetCap,
+      connectedAccounts: updated.connectedAccounts.map(({ swelloAccountMapping, providerAccountId, ...account }) => ({
+        ...account,
+        swelloFacebookLinked: facebookCapability({ ...account, swelloAccountMapping, providerAccountId }, updated),
+      })),
       paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
       cpmRate: toNumOrNull(updated.cpmRate),
       ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawUpdatedBudgetCap) } : {}),

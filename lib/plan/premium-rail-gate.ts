@@ -12,9 +12,8 @@
  * Every one is read from the module that the CHARGE and the DESTINATION read:
  *
  *   planEligible   `isExternalHandoffPlan`  — lib/plan/publish-routing.ts
- *   railAvailable  `isHandoffSheetConfigured()` — the same predicate
- *                  `lib/scheduling/destination.ts` and `lib/scheduling/hooks.ts`
- *                  pass as `premiumRailAvailable`
+ *   railAvailable  `swelloScheduleDispatchConfig()` — Swello sending readiness;
+ *                  existing Sheet credentials cannot enable new Boosted posts.
  *   requiredCredits `priceCredits("PREMIUM_POST", 1)` — the rate table
  *
  * If any of these were re-derived here, the composer could offer a rail the
@@ -39,7 +38,7 @@ import type { Plan } from "@prisma/client";
 
 import { getCreditBalance } from "@/lib/credits/account";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
-import { isHandoffSheetConfigured } from "@/lib/sheets/handoff-config";
+import { swelloScheduleDispatchConfig } from "@/lib/swello/config";
 
 import { isExternalHandoffPlan } from "./publish-routing";
 import { PREMIUM_RAIL_CREDIT_COST, type PremiumRailGate } from "./premium-rail";
@@ -72,7 +71,7 @@ export async function resolvePremiumRailGate(
   // Read even when the tier is ineligible: it is a pure env check with no I/O,
   // and reporting both downgrade conditions honestly keeps the client's two
   // hide-reasons distinguishable in a bug report.
-  const railAvailable = isHandoffSheetConfigured();
+  const railAvailable = swelloScheduleDispatchConfig() !== null;
 
   if (!creditMetered) {
     return {

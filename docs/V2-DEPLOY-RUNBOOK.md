@@ -6,16 +6,16 @@ Swello TikTok account-defaults consent migration, are applied. A read-only query
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
 records: **165** baseline directories, **165 applied**, **0 pending**, **0 unresolved**
-at that historical read. The current local candidate has **171** directories:
-the verified baseline plus Swello's five applied migrations plus **1 unapplied candidate migration**, listed in §1.
+at that historical read. The current local candidate has **172** directories:
+the verified baseline plus Swello's five applied migrations plus **2 unapplied candidate migrations**, listed in §1.
 This local inventory update is not a new production query or deployment receipt.
 The applied consent migration and scope are in §1. The manual YouTube batch
 adds no migration. Read back exact application/worker deployments after shipping.
 No migration or account write was performed to produce this read-only snapshot.
 The owner-approved two-field migration applied through PR1665 with no backfill
 or deletion; Swello sending remains off. The replacement planner, its editor-handoff
-migration remain excluded. The Facebook migration is now included in the candidate's
-five pending migrations; it has not been applied by this work.
+migration remain excluded. The new Boosted Facebook account-default migration is
+included in the local pending list; it has not been applied by this work.
 
 The original first-deploy instructions, SHA table and migration history below
 are retained as **historical context**. They do not describe current launch
@@ -137,8 +137,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 171 migration
-   directories and 1 pending** against the 2026-09-10 00:29 UTC baseline (the figures §1 states, and the two
+   both move. **The current local candidate carries 172 migration
+   directories and 2 pending** against the 2026-09-10 00:29 UTC baseline (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -438,14 +438,22 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-09-10 00:29 UTC
 
-`prisma/migrations/` has **171** migration directories in this branch. The historical
+`prisma/migrations/` has **172** migration directories in this branch. The historical
 verified main baseline has all 165 of its directories applied successfully.
 Swello's five 20260910 sound/consent/journal migrations applied with PR 1674.
-**1 is pending** in the local candidate, in lexical apply order:
+**2 are pending** in the local candidate, in lexical apply order:
 
 ```text
 20260910140000_user_earnings_answered_at
+20260913000000_boosted_facebook_crosspost_default
 ```
+
+The new `20260913000000_boosted_facebook_crosspost_default` migration adds only
+`ConnectedAccount.boostedFacebookCrosspost BOOLEAN`, nullable and without a default
+or backfill. NULL is unknown, false is explicit off, and true is opt-in for new
+Boosted Instagram targets. It does not change provider-observed Facebook linkage
+or existing posts. It was prepared locally only; production application still
+requires explicit owner approval and a fresh pending/checksum read.
 
 These add nullable/defaultless TikTok sound columns to `PostTarget` and
 `DriveWatchFolder`, nullable warning evidence to `SwelloOperation`, the

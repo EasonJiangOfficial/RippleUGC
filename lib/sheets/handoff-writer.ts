@@ -35,8 +35,6 @@ import {
   parseDateISO,
 } from "@/lib/va/schedule/tz";
 import { buildHandoffVideoUrl } from "./handoff-video-link";
-import { buildHandoffCoverUrl } from "./handoff-cover-link";
-import { hasVideoCover } from "@/lib/posts/cover";
 import {
   getHandoffSheetConfig,
   HANDOFF_SHEET_ENV_VARS,
@@ -1141,13 +1139,10 @@ function buildAppendValues(
     tt_branded_content: platformSettingCell(post.targets, "TIKTOK", (t) =>
       yesNo(t.tiktokIsBrandedContent),
     ),
-    // A link ONLY when there is a cover. Blank means "no cover — the platform
-    // picks its own frame", which is the honest pre-cover behaviour; a link
-    // that 404s would read as a broken cover instead of an absent one.
-    cover_url:
-      post.video && hasVideoCover(post.video)
-        ? buildHandoffCoverUrl({ postId: post.id, videoId: post.video.id })
-        : "",
+    // Boosted posting supports neither custom covers nor Trial Reels. Ignore
+    // saved native preferences, including rows created before these controls
+    // were hidden. Keep the columns so normal content sync clears old values.
+    cover_url: "",
     first_comment: post.firstComment ?? "",
     yt_title: platformSettingCell(post.targets, "YOUTUBE", (t) =>
       t.youtubeTitle ?? "",
@@ -1158,9 +1153,7 @@ function buildAppendValues(
     yt_category_id: platformSettingCell(post.targets, "YOUTUBE", (t) =>
       t.youtubeCategoryId ?? "",
     ),
-    ig_trial_reel: platformSettingCell(post.targets, "INSTAGRAM", (t) =>
-      t.igTrialReelType ?? "",
-    ),
+    ig_trial_reel: "",
     tt_privacy: platformSettingCell(post.targets, "TIKTOK", (t) =>
       t.tiktokPrivacyLevel ?? "",
     ),
@@ -1702,11 +1695,8 @@ export const HANDOFF_CONTENT_COLUMNS = [
   // disclosure filed on the creator's account — so they are the LAST columns
   // that could be left out of this set.
   //
-  // `cover_url` is here even though its VALUE rarely changes: the link is
-  // derived from (postId, videoId) and the route re-reads the frame and crop
-  // at click time, so a re-crop needs no rewrite. What it catches is the two
-  // cases where the CELL itself must change — the video was swapped, or the
-  // cover was removed and the cell must go BLANK again.
+  // Keep cover_url and ig_trial_reel in content sync so saved values from
+  // before Boosted disabled these options are cleared on the next sync.
   "yt_made_for_kids",
   "tt_your_brand",
   "tt_branded_content",

@@ -19,6 +19,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const requireAdminMock = vi.hoisted(() => vi.fn());
 const probeMock = vi.hoisted(() => vi.fn());
+const saveCrosspostMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/connected-account/boosted-facebook-crosspost", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/connected-account/boosted-facebook-crosspost")>(),
+  saveBoostedFacebookCrosspost: saveCrosspostMock,
+}));
 vi.mock("@/lib/connected-account/boosted-readability", () => ({ probeBoostedReadability: probeMock }));
 vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...a: unknown[]) => requireAdminMock(...a),
@@ -58,7 +63,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { NextResponse } from "next/server";
-import { GET, POST, DELETE } from "@/app/api/admin/campaigns/[id]/connected-accounts/route";
+import { GET, POST, DELETE, PATCH } from "@/app/api/admin/campaigns/[id]/connected-accounts/route";
 
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
 const post = (body: unknown) =>
@@ -73,6 +78,24 @@ const del = (body: unknown) =>
     body: JSON.stringify(body),
     headers: { "content-type": "application/json" },
   });
+
+describe("PATCH Instagram Facebook default", () => {
+  it("requires admin before saving", async () => {
+    requireAdminMock.mockResolvedValue({ error: NextResponse.json({ error: "No" }, { status: 403 }) });
+    expect((await PATCH(post({ connectedAccountId: "ig1", boostedFacebookCrosspost: true }), params("c1"))).status).toBe(403);
+    expect(saveCrosspostMock).not.toHaveBeenCalled();
+  });
+  it.each([true, false])("saves an explicit %s choice within the route campaign", async boostedFacebookCrosspost => {
+    saveCrosspostMock.mockResolvedValue({ ok: true, connectedAccountId: "ig1", boostedFacebookCrosspost });
+    expect((await PATCH(post({ connectedAccountId: "ig1", boostedFacebookCrosspost }), params("c1"))).status).toBe(200);
+    expect(saveCrosspostMock).toHaveBeenCalledWith({ campaignId: "c1", connectedAccountId: "ig1", boostedFacebookCrosspost });
+    expect(requireAdminMock).toHaveBeenCalledWith("boosted-accounts.attach");
+  });
+  it.each([null, "true", undefined])("refuses non-boolean intent %s", async boostedFacebookCrosspost => {
+    expect((await PATCH(post({ connectedAccountId: "ig1", boostedFacebookCrosspost }), params("c1"))).status).toBe(400);
+    expect(saveCrosspostMock).not.toHaveBeenCalled();
+  });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -312,6 +335,11 @@ describe("GET surfaces a STALE admin connection instead of hiding it", () => {
 });
 
 describe("GET also surfaces campaign identity + the owner's accounts, for the attach picker", () => {
+  it("reports Instagram crosspost intent separately from observed Facebook capability", async () => {
+    prismaMock.accountFindMany.mockResolvedValue([{ id: "ig", platform: "INSTAGRAM", username: "same.name", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, boostedFacebookCrosspost: true, swelloAccountMapping: { facebookLinked: false } }]);
+    const body = await (await GET(undefined as never, params("c1"))).json();
+    expect(body.creatorAccounts[0]).toMatchObject({ boostedFacebookCrosspost: true, swelloFacebookLinked: false });
+  });
   it("returns campaignName and creatorAccounts from a PLAIN query — independent of the driver mock", async () => {
     prismaMock.accountFindMany.mockResolvedValue([
       { id: "a1", platform: "INSTAGRAM", username: "x", provider: "META_DIRECT", disconnectedAt: null, campaignId: "c1" },
@@ -320,8 +348,8 @@ describe("GET also surfaces campaign identity + the owner's accounts, for the at
     const body = await (await GET(undefined as never, params("c1"))).json();
     expect(body.campaignName).toBe("Summer push");
     expect(body.creatorAccounts).toEqual([
-      { id: "a1", platform: "INSTAGRAM", username: "x", provider: "META_DIRECT", disconnectedAt: null, campaignId: "c1" },
-      { id: "a2", platform: "TIKTOK", username: "y", provider: "PARTNER", disconnectedAt: null, campaignId: null },
+      { id: "a1", platform: "INSTAGRAM", username: "x", provider: "META_DIRECT", disconnectedAt: null, campaignId: "c1", boostedFacebookCrosspost: null, swelloFacebookLinked: null },
+      { id: "a2", platform: "TIKTOK", username: "y", provider: "PARTNER", disconnectedAt: null, campaignId: null, boostedFacebookCrosspost: null, swelloFacebookLinked: null },
     ]);
     // Scoped to the CAMPAIGN OWNER, not the acting admin.
     expect(prismaMock.accountFindMany).toHaveBeenCalledWith(

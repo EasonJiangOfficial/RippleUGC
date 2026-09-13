@@ -344,7 +344,7 @@ describe("GET /api/oauth/discord/link/callback", () => {
       expect(location(res)).toBe("https://app.example.com/settings?discord=linked");
       const [url, init] = joinCall();
       expect(url).toBe(
-        `https://discord.com/api/v10/guilds/987654321098765432/members/${SNOWFLAKE}`,
+        `${process.env.DISCORD_API_BASE?.trim() || "https://discord.com/api/v10"}/guilds/987654321098765432/members/${SNOWFLAKE}`,
       );
       expect(init.method).toBe("PUT");
       expect(init.headers.Authorization).toBe("Bot bot-token");

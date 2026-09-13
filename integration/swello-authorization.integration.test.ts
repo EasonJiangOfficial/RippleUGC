@@ -167,7 +167,7 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     expect(outcomes.map(o => o.status).sort()).toEqual(["RECEIPT_PENDING", "SKIPPED"]);
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ accounts: [8878], facebook_crosspost: facebookCrosspost });
-    expect(await balance()).toBe(9.5);
+    expect(await balance()).toBe(facebookCrosspost ? 9 : 9.5);
     expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
   });
   it("review-link mint changes metadata without invalidating the publishing authorization", async () => {
@@ -200,7 +200,7 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it.each([
-    "caption", "hashtags", "time", "media", "IG settings", "cover", "comment",
+    "caption", "hashtags", "time", "media", "comment",
     "creator approval", "reviewed cut", "editor deadline", "legacy editing hold",
     "campaign caption", "post owner", "video owner", "account disconnected", "mapping",
   ])("canonical source refuses %s even if the generic post clock is unchanged", async mode => {
@@ -210,8 +210,6 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     if (mode === "hashtags") await db.scheduledPost.update({ where: { id: postId }, data: { hashtags: "#new" } });
     if (mode === "time") await db.scheduledPost.update({ where: { id: postId }, data: { scheduledAt: new Date(+original.scheduledAt + 60_000) } });
     if (mode === "media") await db.video.update({ where: { id: videoId }, data: { storagePath: "fixtures/replaced.mp4" } });
-    if (mode === "IG settings") await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { igTrialReelType: "manual" } });
-    if (mode === "cover") await db.video.update({ where: { id: videoId }, data: { coverImagePath: "fixtures/cover.jpg" } });
     if (mode === "comment") await db.scheduledPost.update({ where: { id: postId }, data: { firstComment: "comment" } });
     if (mode === "creator approval") await db.scheduledPost.update({ where: { id: postId }, data: { creatorRequireApproval: true } });
     if (mode === "reviewed cut") await db.scheduledPost.update({ where: { id: postId }, data: { reviewDecidedVideoId: "other-cut" } });
@@ -229,6 +227,25 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     expect(fetcher).not.toHaveBeenCalled();
     expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).state).toBe("INTENT");
     expect(await balance()).toBe(9);
+  });
+  it.each(["native Instagram settings", "cover"])("keeps ignored %s out of the Boosted payload and authorization source", async mode => {
+    const result = await prepare();
+    const original = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+    if (mode === "cover") await db.video.update({ where: { id: videoId }, data: { coverImagePath: "fixtures/cover.jpg" } });
+    else await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { igTrialReelType: "manual" } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { updatedAt: original.updatedAt } });
+    const fetcher = provider();
+    expect((await dispatch(result.operationIds[0], fetcher)).status).toBe("RECEIPT_PENDING");
+    expect(fetcher).toHaveBeenCalledOnce();
+    const body = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+    expect(body).not.toHaveProperty("cover_image_url");
+    expect(body).not.toHaveProperty("coverImagePath");
+    expect(body).not.toHaveProperty("igTrialReelType");
+    expect(body).not.toHaveProperty("trial_reel");
+    expect(body).toMatchObject({ caption: "fixture\n\n#campaign" });
+    expect(await balance()).toBe(9);
+    if (mode === "cover") expect((await db.video.findUniqueOrThrow({ where: { id: videoId } })).coverImagePath).toBe("fixtures/cover.jpg");
+    else expect(await db.postTarget.count({ where: { scheduledPostId: postId, igTrialReelType: "manual" } })).toBe(2);
   });
   it("old timestamp-source stamps cannot inherit canonical-source authority", async () => {
     const result = await prepare();
@@ -403,11 +420,15 @@ describe("Atomic Swello authorization, real disposable PostgreSQL", () => {
     vi.spyOn(journal, "prepareSwelloOperationInTx").mockImplementation(async (...args) => { if (++calls === 2) throw new Error("fixture mid-set failure"); return original(...args); });
     await expect(prepare()).rejects.toThrow("fixture mid-set failure"); await untouched();
   });
-  it("does not duplicate already paid work; partial refund restores exact target net", async () => {
+  it("refuses partly refunded legacy funding without another debit or journal write", async () => {
     await debit(); await refund(0.5); expect(await balance()).toBe(9.5);
-    await prepare(); expect(await balance()).toBe(9);
-    await prepare(); expect(await balance()).toBe(9);
-    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(2);
+    await expect(prepare()).rejects.toMatchObject({ reason: "FUNDING_CHANGED" });
+    await expect(prepare()).rejects.toMatchObject({ reason: "FUNDING_CHANGED" });
+    expect(await balance()).toBe(9.5);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND" } })).toBe(1);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBeNull();
   });
   it("full refund starts the canonical refund-aware attempt, not a replay of the old debit", async () => {
     await debit(); await refund(1); await prepare();

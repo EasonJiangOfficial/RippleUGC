@@ -34,6 +34,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
+import { saveBoostedFacebookCrosspost, BoostedFacebookCrosspostRefusal } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { requireAdmin } from "@/lib/admin-auth";
 import { probeBoostedReadability } from "@/lib/connected-account/boosted-readability";
 // Opted in to the SCOPED admin layer (owner 2026-08-26): "the admin partner
@@ -69,6 +70,7 @@ type Params = { params: Promise<{ id: string }> };
  * same request succeed.
  */
 const REFUSAL_STATUS: Record<AdminConnectRefusal, number> = {
+  FACEBOOK_CROSSPOST_ONLY: 409,
   NOT_BOOSTED: 409,
   CAMPAIGN_NOT_FOUND: 404,
   ACCOUNT_NOT_FOUND: 404,
@@ -81,6 +83,7 @@ const REFUSAL_STATUS: Record<AdminConnectRefusal, number> = {
 };
 
 const PARTNER_REFUSAL_STATUS: Record<AdminAttachPartnerRefusal, number> = {
+  FACEBOOK_CROSSPOST_ONLY: 409,
   NOT_BOOSTED: 409,
   CAMPAIGN_NOT_FOUND: 404,
   PLATFORM_SLOT_TAKEN: 409,
@@ -164,6 +167,8 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
         provider: true,
         disconnectedAt: true,
         campaignId: true,
+        boostedFacebookCrosspost: true,
+        swelloAccountMapping: { select: { facebookLinked: true } },
       },
       orderBy: { platform: "asc" },
     })
@@ -178,6 +183,8 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
       provider: a.provider,
       disconnectedAt: a.disconnectedAt ? a.disconnectedAt.toISOString() : null,
       campaignId: a.campaignId,
+      boostedFacebookCrosspost: a.boostedFacebookCrosspost ?? null,
+      swelloFacebookLinked: a.swelloAccountMapping?.facebookLinked ?? null,
     })),
   };
 }
@@ -306,6 +313,19 @@ async function postHandler(req: Request, { params }: Params) {
   return NextResponse.json(result);
 }
 
+async function patchHandler(req: Request, { params }: Params) {
+  const { error } = await requireAdmin("boosted-accounts.attach");
+  if (error) return error;
+  const parsed = z.object({ connectedAccountId: z.string().min(1), boostedFacebookCrosspost: z.boolean() }).strict().safeParse(await parseJsonBody(req));
+  if (!parsed.success) return NextResponse.json({ error: "Choose an Instagram account and an explicit Facebook cross-post setting.", reason: "INVALID_INPUT" }, { status: 400 });
+  try {
+    return NextResponse.json(await saveBoostedFacebookCrosspost({ ...parsed.data, campaignId: (await params).id }));
+  } catch (error) {
+    if (error instanceof BoostedFacebookCrosspostRefusal) return NextResponse.json({ error: error.message, reason: error.reason }, { status: 409 });
+    throw error;
+  }
+}
+
 /**
  * DELETE — unbind an admin-connected account from this campaign (the mirror
  * of POST). Same `requireAdmin` guard, same "the real admin, never an
@@ -359,3 +379,4 @@ export const DELETE = routeHandler(
   "admin/campaigns/[id]/connected-accounts DELETE",
   deleteHandler,
 );
+export const PATCH = routeHandler("admin/campaigns/[id]/connected-accounts PATCH", patchHandler);

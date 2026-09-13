@@ -40,6 +40,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Link2, RefreshCw, Unlink } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { Switch } from "@/components/shadcn/switch";
 import AdminSwelloMapping from "./AdminSwelloMapping";
 import {
   PARTNER_HANDLE_PLATFORMS,
@@ -86,6 +87,8 @@ interface CreatorAccountRow {
   provider?: string;
   disconnectedAt: string | null;
   campaignId: string | null;
+  boostedFacebookCrosspost?: boolean | null;
+  swelloFacebookLinked?: boolean | null;
 }
 
 interface CampaignDetail {
@@ -171,11 +174,8 @@ export default function AdminBoostedAccountsTab() {
   // ── Attach ──────────────────────────────────────────────────────────────
   const [attachMode, setAttachMode] = useState<"existing" | "partner-handle">("existing");
   const [attachAccountId, setAttachAccountId] = useState("");
-  // ⚠️ OWNER RULING, 2026-08-30 (*"I mean all 4 out with username fields next
-  // to each platform"*): every platform is on screen at once with its OWN
-  // handle input. There is no "pick a platform" step any more — the admin
-  // fills in whichever handles the partner actually runs and submits once.
-  const [facebookResourceKind, setFacebookResourceKind] = useState<"PAGE" | "PROFILE">("PAGE");
+  // Instagram, TikTok and YouTube keep their own handles. Facebook uses
+  // the attached Instagram identity and the crosspost preference below.
   const [partnerHandles, setPartnerHandles] = useState<Record<string, string>>({});
   /** Per-platform outcome of the last submit. One entry per row, never blended. */
   const [partnerRowMsg, setPartnerRowMsg] = useState<
@@ -205,7 +205,7 @@ export default function AdminBoostedAccountsTab() {
   // field or a modal.
   const partnerRows = useMemo(
     () =>
-      PARTNER_HANDLE_PLATFORMS.map((p) => {
+      PARTNER_HANDLE_PLATFORMS.filter((p) => p !== "FACEBOOK").map((p) => {
         const raw = (partnerHandles[p] ?? "").trim();
         return { platform: p, raw, echo: raw === "" ? null : normalizePartnerHandle(raw) };
       }),
@@ -269,8 +269,7 @@ export default function AdminBoostedAccountsTab() {
   }, [selectedCampaignId, attachAccountId, attachNote, attaching, loadDetail, postAttach]);
 
   /**
-   * ⚠️ PARTIAL FAILURE IS THE NORMAL CASE, NOT AN EDGE CASE. Four filled rows
-   * are four independent attaches: Instagram can land while TikTok is refused
+   * Each filled row is an independent attach: Instagram can land while TikTok is refused
    * because that slot already holds a partner handle. So:
    *   · rows are posted ONE AT A TIME and each keeps its OWN outcome — a
    *     refusal never reports the run as failed, a success never hides one;
@@ -293,7 +292,6 @@ export default function AdminBoostedAccountsTab() {
       const result = await postAttach(selectedCampaignId, {
         platform: row.platform,
         handle: row.raw,
-        ...(row.platform === "FACEBOOK" ? { facebookResourceKind } : {}),
         note,
       });
       rowMsgs[row.platform] = result;
@@ -320,7 +318,6 @@ export default function AdminBoostedAccountsTab() {
     attaching,
     canSubmitPartner,
     filledPartnerRows,
-    facebookResourceKind,
     attachNote,
     loadDetail,
     postAttach,
@@ -372,6 +369,36 @@ export default function AdminBoostedAccountsTab() {
 
   const canAttach =
     !!detail && detail.connectMode === "ADMIN_CONTROLLED" && !detail.unavailable;
+
+  const [savingCrosspostId, setSavingCrosspostId] = useState<string | null>(null);
+  const [crosspostError, setCrosspostError] = useState<{ campaignId: string; text: string } | null>(null);
+  async function saveCrosspost(account: CreatorAccountRow) {
+    if (!detail || !selectedCampaignId || detail.campaignId !== selectedCampaignId || !canAttach || savingCrosspostId) return;
+    const campaignId = selectedCampaignId;
+    const enabled = account.boostedFacebookCrosspost !== true;
+    setSavingCrosspostId(account.id);
+    setCrosspostError(null);
+    try {
+      const response = await fetch(`/api/admin/campaigns/${campaignId}/connected-accounts`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connectedAccountId: account.id, boostedFacebookCrosspost: enabled }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not save Facebook crossposting.");
+      if (result.connectedAccountId !== account.id || typeof result.boostedFacebookCrosspost !== "boolean") {
+        throw new Error("Could not confirm the saved Facebook setting. Refresh and try again.");
+      }
+      setDetail(current => current?.campaignId === campaignId ? {
+        ...current,
+        creatorAccounts: current.creatorAccounts.map(row => row.id === account.id ? { ...row, boostedFacebookCrosspost: result.boostedFacebookCrosspost } : row),
+      } : current);
+    } catch (error) {
+      setCrosspostError({ campaignId, text: error instanceof Error ? error.message : "Could not save Facebook crossposting." });
+    } finally {
+      setSavingCrosspostId(null);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -611,12 +638,7 @@ export default function AdminBoostedAccountsTab() {
                     </div>
                   </div>
                 ) : (
-                  /* ⚠️ OWNER RULING, 2026-08-30: *"I mean all 4 out with
-                     username fields next to each platform"*. Not a platform
-                     picker feeding one field: FOUR rows, each with its own
-                     handle input, all on screen at once. Rows are stacked
-                     (label + input on one line, the preview under it) so four
-                     platforms plus the note field never crowd the width. */
+                  /* Independent handle rows; Facebook crossposts from Instagram. */
                   <div className="mb-2 space-y-2" data-testid="partner-handle-rows">
                     {partnerRows.map((row) => {
                       const label = PARTNER_PLATFORM_LABEL[row.platform];
@@ -658,16 +680,6 @@ export default function AdminBoostedAccountsTab() {
                               className={inputCls("disabled:opacity-40")}
                             />
                           </div>
-                          {row.platform === "FACEBOOK" && (
-                            <div className="basis-full ps-[6.5rem]">
-                              <label htmlFor="facebook-resource-kind" className="mb-1 block text-xs text-themed-muted">Facebook account type</label>
-                              <select id="facebook-resource-kind" value={facebookResourceKind} onChange={e => setFacebookResourceKind(e.target.value as "PAGE" | "PROFILE")} disabled={!canAttach || attaching} className={inputCls("w-full disabled:opacity-40")}>
-                                <option value="PAGE">Page</option>
-                                <option value="PROFILE">Public profile</option>
-                              </select>
-                              <p className="mt-1 text-xs text-themed-muted">Only public posts can be tracked. Private or restricted profiles may have no available posts.</p>
-                            </div>
-                          )}
                           {(msg || row.raw !== "") && (
                             <p
                               role="status"
@@ -746,6 +758,30 @@ export default function AdminBoostedAccountsTab() {
                   </p>
                 )}
               </div>
+
+              {canAttach && (
+                <div className="border-t border-themed pt-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className={labelCls}>Instagram → Facebook</p>
+                    <button type="button" onClick={() => void loadDetail(detail.campaignId)} disabled={savingCrosspostId !== null} className="text-xs text-themed-muted hover:text-themed disabled:opacity-40">Refresh Facebook status</button>
+                  </div>
+                  <p className="text-xs text-themed-muted">Facebook uses the same Instagram account. Attach Instagram first, then choose whether its Boosted posts also go to its linked Facebook page.</p>
+                  {detail.creatorAccounts.filter(account => account.platform === "INSTAGRAM" && account.provider === PARTNER_PROVIDER && account.campaignId === detail.campaignId && !account.disconnectedAt).map(account => (
+                    <div key={account.id} className="rounded-lg border border-themed p-3 space-y-1">
+                      <label className="flex items-center justify-between gap-3 text-sm text-themed">
+                        <span className="min-w-0 break-words">Crosspost @{account.username} to Facebook</span>
+                        <Switch aria-label={`Crosspost @${account.username} to Facebook`} checked={account.boostedFacebookCrosspost === true}
+                          disabled={savingCrosspostId !== null || (account.boostedFacebookCrosspost !== true && account.swelloFacebookLinked !== true)}
+                          onCheckedChange={() => void saveCrosspost(account)} className="shrink-0" />
+                      </label>
+                      <p className="text-xs text-themed-muted">{account.swelloFacebookLinked === true ? "Facebook page linked." : account.swelloFacebookLinked === false ? "No linked Facebook page. Link it with the posting provider before enabling crossposting." : "Facebook page link not confirmed. Refresh after checking the posting provider."} This setting does not connect a page.</p>
+                      {account.boostedFacebookCrosspost == null && <p className="text-xs text-themed-dim">Not set · crossposting off.</p>}
+                    </div>
+                  ))}
+                  {crosspostError?.campaignId === detail.campaignId && <p role="alert" className="text-xs text-[var(--color-danger)]">{crosspostError.text}</p>}
+                  {detail.creatorAccounts.filter(account => account.platform === "FACEBOOK" && account.provider === PARTNER_PROVIDER && account.campaignId === detail.campaignId).map(account => <p key={account.id} className="text-xs text-themed-dim">Legacy Facebook account: @{account.username}. Existing account retained.</p>)}
+                </div>
+              )}
 
               {/* Audit trail */}
               <div className="border-t border-themed pt-4">

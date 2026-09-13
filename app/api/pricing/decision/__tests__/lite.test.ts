@@ -40,7 +40,7 @@ vi.mock("@/lib/stripe-billed-amount", () => ({
 vi.mock("@/lib/credits/activation", () => ({
   grantCreditsOnPlanActivation: vi.fn(async () => {}),
 }));
-const mockPersistCreatorTrialPlanChoice = vi.fn(async () => {});
+const mockPersistCreatorTrialPlanChoice = vi.fn(async (..._args: unknown[]) => {});
 vi.mock("@/lib/billing/creator-trial-plan-choice", () => ({
   persistCreatorTrialPlanChoice: (...a: unknown[]) =>
     mockPersistCreatorTrialPlanChoice(...a),

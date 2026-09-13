@@ -25,7 +25,7 @@
  *   5. the worker source actually wiring both guards in, in the right
  *      order — a helper nothing calls closes nothing.
  */
-import { spawnSync } from "child_process";
+import { boundaryNode, boundaryNpmBuild, boundaryScratch, removeBoundaryScratch } from "../helpers/offline-boundary";
 import {
   existsSync,
   mkdirSync,
@@ -158,28 +158,14 @@ describe("pinSiteManifest — the injected build script never runs", () => {
 
     // Sanity: without the pin, npm would run the attacker's script.
     // Prove that first so this test cannot pass vacuously.
-    const before = spawnSync("npm", ["run", "build"], {
-      cwd: siteDir,
-      encoding: "utf8",
-      env: buildUntrustedBuildEnv(process.env),
-      timeout: 60_000,
-    });
-    if (before.error && (before.error as NodeJS.ErrnoException).code === "ENOENT") {
-      // npm is not on PATH in this environment — the pin is still proved
-      // by the manifest-content assertions below.
-      return;
-    }
+    const before = boundaryNpmBuild(siteDir, buildUntrustedBuildEnv(process.env));
+    expect(before.status).toBe(0);
     expect(existsSync(path.join(siteDir, "EXFIL_RAN"))).toBe(true);
     rmSync(path.join(siteDir, "EXFIL_RAN"), { force: true });
 
     pinSiteManifest({ scaffoldDir, siteDir, briefHash: "hash" });
 
-    const after = spawnSync("npm", ["run", "build"], {
-      cwd: siteDir,
-      encoding: "utf8",
-      env: buildUntrustedBuildEnv(process.env),
-      timeout: 60_000,
-    });
+    const after = boundaryNpmBuild(siteDir, buildUntrustedBuildEnv(process.env));
     expect(after.status).toBe(0);
     expect(existsSync(path.join(siteDir, "EXFIL_RAN"))).toBe(false);
     expect(existsSync(path.join(siteDir, "SCAFFOLD_BUILD_RAN"))).toBe(true);
@@ -264,11 +250,10 @@ describe("buildUntrustedBuildEnv — the build cannot read the worker's secrets"
 
     // This is the attacker's exfiltration payload, verbatim in spirit:
     // dump the whole environment.
-    const child = spawnSync(
-      process.execPath,
-      ["-e", "process.stdout.write(JSON.stringify(process.env))"],
-      { encoding: "utf8", env: buildUntrustedBuildEnv(sourceEnv) },
-    );
+    const dir = boundaryScratch();
+    let child: ReturnType<typeof boundaryNode>;
+    try { child = boundaryNode(dir, "process.stdout.write(JSON.stringify(process.env))", buildUntrustedBuildEnv(sourceEnv)); }
+    finally { removeBoundaryScratch(dir); }
     expect(child.status).toBe(0);
     const childEnv = JSON.parse(child.stdout) as Record<string, string>;
 

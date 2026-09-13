@@ -1,33 +1,11 @@
 // @vitest-environment jsdom
 /**
- * ═══ THE SIDEBAR TRIAL RAIL — CREDITS, DAYS, AND VIDEOS ════════════════════
- *
- * Owner, 2026-08-31, after screenshotting the rail on local: *"It should be a
- * credits bar not like a videos left bar. Also it should show the bar counting
- * down seven days as well"*. It was rendering only "3 of your 5 free videos
- * left" with a bar plotted against the post budget — the wrong limit entirely
- * once the same owner brought the seven-day clock back (*"When I said there was
- * no clock, I didn't think about the system enough back then. Override that and
- * implement the seven-day trial thing again"*).
- *
- * What this pins, and why each one is a real failure mode:
- *   · the CREDIT figure comes from the payload, never from a literal — the
- *     grant is DERIVED from the rate table and moves with a rate version.
- *     The fixture below reads `TRIAL_CREDIT_GRANT` for exactly that reason;
- *     it was a typed 27.5 until the owner's 2026-09-06 correction (*"5
- *     boosted posts across 4 platforms"*) made that figure 30.
- *   · the DAY count is rendered, and NEVER negative — `trialEndsAt` is in the
- *     past for every walled account, so "-2 days left" is one expired trial away.
- *   · the POST budget is still shown — dropping it would be the same mistake in
- *     reverse, since it is still a real bound.
- *   · the BAR follows whichever bound is closer, because that is what
- *     `isTrialOver` enforces.
- *   · NO RATIO on the credit figure: purchased credits stack above the monthly
- *     allotment, so a fraction whose top can exceed its bottom measures nothing
- *     (the `/ 190` the owner rejected on the other two credit widgets today).
+ * The trial card retains its seven-day countdown, progress and Stay Max link.
+ * Credits appear only in the main balance widget, with its Get more credits
+ * action. No trial balance or obsolete video-budget row should return.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 
 import { SidebarContent } from "@/components/layout/Sidebar";
 import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
@@ -119,7 +97,13 @@ function renderTrial(over: Record<string, unknown> = {}) {
         ok: true,
         json: () =>
           Promise.resolve(
-            String(url).includes("/api/user/plan") ? trialPayload(over) : {},
+            String(url).includes("/api/user/plan") ? trialPayload(over) :
+            String(url).includes("/api/credits/balance") ? {
+              metered: true, plan: "MAX", balanceCredits: 12,
+              monthlyAllotmentCredits: TRIAL_CREDIT_GRANT, postCostCredits: 0.5,
+              editCostCredits: 4, accountStatus: "ACTIVE", currentCycleKey: null,
+              lowBalance: false,
+            } : {},
           ),
       }),
     ),
@@ -142,22 +126,21 @@ beforeEach(() => {
   });
 });
 
-describe("the trial rail shows credits, days and videos", () => {
-  it("shows the CREDIT balance the server sent", async () => {
+describe("the trial rail shows days without duplicating the main credit balance", () => {
+  it("keeps the main balance and top-up action, without a second trial balance", async () => {
     renderTrial({ creditsRemaining: TRIAL_CREDIT_GRANT });
-    expect((await screen.findByTestId("sidebar-trial-credits")).textContent).toContain(
-      String(TRIAL_CREDIT_GRANT),
-    );
+    await screen.findByTestId("sidebar-trial-days");
+    expect(await screen.findByText("12 credits")).toBeTruthy();
+    expect(screen.getByText("Get more credits")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-trial-credits")).toBeNull();
+    expect(screen.queryByText("in your trial")).toBeNull();
+    expect(screen.getByRole("link", { name: "Stay Max" }).getAttribute("href")).toBe("/pricing");
   });
 
-  // ⛔ ANTI-LITERAL. If anybody hard-codes the grant this fails, and a
-  // rate-version bump — or a platform-count correction like the owner's
-  // 2026-09-06 one — would otherwise ship a rail that lies about the grant.
-  it("renders whatever balance the server sends, not a baked-in grant", async () => {
+  it("does not duplicate a changed trial balance", async () => {
     renderTrial({ creditsRemaining: 12 });
-    const el = await screen.findByTestId("sidebar-trial-credits");
-    expect(el.textContent).toContain("12");
-    expect(el.textContent).not.toContain(String(TRIAL_CREDIT_GRANT));
+    await screen.findByTestId("sidebar-trial-days");
+    expect(screen.queryByTestId("sidebar-trial-credits")).toBeNull();
   });
 
   // Fail-quiet, the same rule SidebarCredits documents: a balance that did not
@@ -199,12 +182,11 @@ describe("the trial rail shows credits, days and videos", () => {
     expect(document.body.textContent).not.toMatch(/free videos left/i);
   });
 
-  // ⛔ NO `/ N` ANYWHERE NEAR THE BALANCE. Purchased credits stack above the
-  // allotment, so a ratio there can exceed 1 and measures nothing.
-  it("puts no ratio on the credit figure", async () => {
-    renderTrial({ creditsRemaining: TRIAL_CREDIT_GRANT });
-    const el = await screen.findByTestId("sidebar-trial-credits");
-    expect(el.textContent).not.toMatch(/\//);
-    expect(el.textContent).not.toMatch(/190/);
+  it("keeps the progress bar tied to the remaining days", async () => {
+    renderTrial({ daysLeft: 5 });
+    const el = await screen.findByTestId("sidebar-trial-days");
+    const rail = el.parentElement!.parentElement!;
+    expect(rail.textContent).toContain("of 7 days");
+    expect(rail.querySelector<HTMLElement>("[style]")!.style.width).toBe(`${5 / 7 * 100}%`);
   });
 });

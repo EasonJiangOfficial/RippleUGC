@@ -145,6 +145,7 @@ beforeEach(() => {
           findFirst: async () => null,
         },
         postTarget: {
+          count: prismaMock.postTarget.count,
           deleteMany: vi.fn(),
           createMany: createManyMock,
           // Live-target scan (status ∈ PUBLISHING/PUBLISHED) — none here.

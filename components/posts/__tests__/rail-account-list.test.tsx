@@ -191,6 +191,18 @@ describe("the predicate", () => {
 });
 
 describe("the planner slide-out's account list", () => {
+  it("excludes standalone Facebook on Boosted but keeps native Facebook on Normal", async () => {
+    const legacy = { ...PARTNER, id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page" };
+    const native = { ...OWN, id: "native-fb", platform: "FACEBOOK", username: "native.page" };
+    await open([OWN, PARTNER, legacy, native]);
+    expect(listedIds()).not.toContain("legacy-fb");
+    expect(checkedIds()).toEqual([PARTNER.id]);
+    chooseRail("NORMAL");
+    expect(listedIds()).toContain("native-fb");
+    chooseRail("BOOSTED");
+    expect(checkedIds()).toEqual([PARTNER.id]);
+  });
+
   it("shows only the boosted rail's accounts while boosted is on", async () => {
     await open([OWN, PARTNER]);
     expect(listedIds()).toEqual([PARTNER.id]);

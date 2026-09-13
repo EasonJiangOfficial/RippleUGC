@@ -344,21 +344,18 @@ describe("add the handles the partner manages", () => {
     expect((screen.getByLabelText("Instagram handle") as HTMLInputElement).value).toBe("");
   });
 
-  it("defaults Facebook to Page and submits explicit Public profile selection",async()=>{
+  it("uses Instagram crossposting instead of a separate Facebook handle",async()=>{
     mockAllAttachesSucceed();await openPartnerMode();
-    expect((screen.getByLabelText("Facebook account type") as HTMLSelectElement).value).toBe("PAGE");
-    fireEvent.change(screen.getByLabelText("Facebook account type"),{target:{value:"PROFILE"}});type("Facebook","public-handle");
-    const button=screen.getByRole("button",{name:/Add.*handle/i});fireEvent.click(button);
-    await waitFor(()=>expect(postBodies()).toContainEqual(expect.objectContaining({platform:"FACEBOOK",handle:"public-handle",facebookResourceKind:"PROFILE"})));
-    expect(screen.getByText(/Private or restricted profiles/)).toBeTruthy();
+    expect(screen.queryByLabelText("Facebook account type")).toBeNull();
+    expect(screen.queryByLabelText("Facebook handle")).toBeNull();
   });
   // ⚠️ OWNER RULING, 2026-08-30: *"I mean all 4 out with username fields next
   // to each platform"*. NOT a platform picker feeding one field. All four
   // platforms are on screen at once, each with its OWN handle input, and the
   // admin fills in whichever ones the partner actually runs.
-  it("renders all four platforms at once, each with its own handle input", async () => {
+  it("renders Instagram, TikTok and YouTube with their own handle inputs", async () => {
     await openPartnerMode();
-    for (const name of ["Instagram", "TikTok", "YouTube", "Facebook"]) {
+    for (const name of ["Instagram", "TikTok", "YouTube"]) {
       const input = screen.getByLabelText(`${name} handle`) as HTMLInputElement;
       expect(input.tagName).toBe("INPUT");
       expect(input.value).toBe("");
@@ -552,6 +549,77 @@ describe("add the handles the partner manages", () => {
     expect((screen.getByLabelText("Instagram handle") as HTMLInputElement).value).toBe(
       "second.one",
     );
+  });
+});
+
+describe("Instagram Facebook crosspost preference", () => {
+  function setupPreference(saved: boolean | null, linked: boolean | null, refuse = false) {
+    let preference = saved;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      if (init?.method === "PATCH") {
+        if (refuse) return jsonResponse({ error: "Facebook page is no longer linked.", reason: "FACEBOOK_NOT_LINKED" }, 409);
+        preference = JSON.parse(String(init.body)).boostedFacebookCrosspost;
+        return jsonResponse({ ok: true, connectedAccountId: "acct_1", boostedFacebookCrosspost: preference });
+      }
+      return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, creatorAccounts: [
+        { ...DETAIL_ADMIN_CONTROLLED.creatorAccounts[0], provider: "PARTNER", boostedFacebookCrosspost: preference, swelloFacebookLinked: linked },
+        { id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page", provider: "PARTNER", disconnectedAt: null, campaignId: "camp_1" },
+      ] });
+    });
+  }
+  async function open() {
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    return screen.findByRole("switch", { name: "Crosspost @handle1 to Facebook" });
+  }
+  it("keeps legacy unset off and saves the preference on the Instagram account only", async () => {
+    setupPreference(null, true);
+    const toggle = await open();
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/legacy.page/)).toBeInTheDocument();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Crosspost @handle1 to Facebook" })).toBeChecked());
+    const writes = fetchMock.mock.calls.filter(([, init]) => init?.method);
+    expect(writes).toHaveLength(1);
+    expect(writes[0][1].method).toBe("PATCH");
+    expect(JSON.parse(writes[0][1].body)).toEqual({ connectedAccountId: "acct_1", boostedFacebookCrosspost: true });
+  });
+  it.each([false, null])("does not allow enabling without confirmed linked capability (%s)", async linked => {
+    setupPreference(null, linked);
+    expect(await open()).toBeDisabled();
+  });
+  it("allows switching off saved intent even after the page link is lost", async () => {
+    setupPreference(true, false);
+    const toggle = await open();
+    expect(toggle).toBeChecked();
+    expect(toggle).not.toBeDisabled();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Crosspost @handle1 to Facebook" })).not.toBeChecked());
+  });
+  it("shows refusal and keeps the saved value", async () => {
+    setupPreference(false, true, true);
+    fireEvent.click(await open());
+    expect(await screen.findByText("Facebook page is no longer linked.")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Crosspost @handle1 to Facebook" })).not.toBeChecked();
+  });
+  it("locks the switch while saving and does not claim success before the reply", async () => {
+    setupPreference(false, true);
+    const respond = fetchMock.getMockImplementation()!;
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH") await pending;
+      return respond(input, init);
+    });
+    const toggle = await open();
+    fireEvent.click(toggle);
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);
+    finish();
+    await waitFor(() => expect(toggle).toBeChecked());
   });
 });
 

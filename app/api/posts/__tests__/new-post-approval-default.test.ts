@@ -25,6 +25,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { readFileSync } from "node:fs";
+import { walkFiles } from "@/__tests__/helpers/walk-files";
 import { join } from "node:path";
 
 const store = vi.hoisted(() => ({ posts: [] as Array<Record<string, unknown>>, seq: 0 }));
@@ -218,12 +219,7 @@ describe("existing NULL rows keep behaving exactly as they do today", () => {
 
   it("no migration backfills the column", () => {
     // A backfill is the other way the 6,144 could be armed.
-    const { execSync } = require("node:child_process") as typeof import("node:child_process");
-    const hits = execSync(
-      "grep -rl creatorRequireApproval prisma/migrations || true",
-      { cwd: process.cwd(), encoding: "utf8" },
-    ).trim();
-    const files = hits ? hits.split("\n") : [];
+    const files = walkFiles("prisma/migrations").filter(file => readFileSync(file, "utf8").includes("creatorRequireApproval"));
     for (const f of files) {
       const raw = readFileSync(join(process.cwd(), f), "utf8");
       // ⚠️ STATEMENTS ONLY — `--` COMMENT LINES ARE STRIPPED FIRST.

@@ -6,24 +6,22 @@ afterEach(() => vi.restoreAllMocks());
 function fixture() {
   const calls: string[] = [];
   const io = {
-    exists: vi.fn(() => true),
+    exists: vi.fn((_name: string) => true),
     run: vi.fn((argv: string[]) => { calls.push(argv.join(" ")); return { status: argv[0] !== "git" && argv.includes("status") ? 1 : 0, stdout: "" }; }),
     acquire: vi.fn(async () => true), release: vi.fn(), report: vi.fn(),
   };
   return { io, calls };
 }
 describe("Ripple guarded pre-push", () => {
-  it("uses the production vitest contract, not the sealed QA runner", () => {
+  it("keeps both full-suite commands inside the sealed QA runner", () => {
     const contract = JSON.parse(fs.readFileSync(".claude/test-gate.json", "utf8"));
     expect(contract.argv).toEqual([
-      "env",
-      "NODE_OPTIONS=--no-experimental-webstorage",
-      "npx",
+      "scripts/qa/infra/qa.sh",
       "vitest",
-      "run",
     ]);
-    expect(contract.parallelArgv[0]).toBe("env");
-    expect(contract.parallelArgv).toContain("vitest");
+    expect(contract.parallelArgv).toEqual([
+      "scripts/qa/infra/qa.sh", "vitest", "--pool.threads.maxThreads=4",
+    ]);
   });
   it("refuses next-env edits made while waiting for the lock", async () => {
     const { io } = fixture(); let locked = false;
@@ -34,7 +32,7 @@ describe("Ripple guarded pre-push", () => {
     expect(io.release).toHaveBeenCalledOnce();
   });
   it("requires QA configuration before any process or lock", async () => {
-    const { io } = fixture(); io.exists.mockReturnValue(false);
+    const { io } = fixture(); io.exists.mockImplementation((name: string) => name !== ".env.qa");
     expect(await runGate(io)).toBe(1); expect(io.run).not.toHaveBeenCalled(); expect(io.acquire).not.toHaveBeenCalled();
   });
   it("refuses dirty next-env without allowing the QA runner to reset it", async () => {

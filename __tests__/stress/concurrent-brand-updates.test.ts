@@ -110,12 +110,14 @@ vi.mock("@/lib/prisma", () => {
         store.campaigns.set(id, rec);
         return rec;
       }),
-      update: vi.fn(async ({ where, data, include: _include }: { where: { id: string }; data: Record<string, unknown>; include?: Record<string, boolean> }) => {
+      update: vi.fn(async ({ where, data, include }: { where: { id: string }; data: Record<string, unknown>; include?: Record<string, unknown> }) => {
         const existing = store.campaigns.get(where.id);
         if (!existing) throw new Error("Not found");
         const updated = { ...existing, ...data };
         store.campaigns.set(where.id, updated);
-        return updated;
+        // These fixtures have no accounts. Prisma still returns an empty
+        // relation array when the response-safe projection requests it.
+        return include?.connectedAccounts ? { ...updated, connectedAccounts: [] } : updated;
       }),
       updateMany: vi.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
         let count = 0;

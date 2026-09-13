@@ -62,7 +62,6 @@ import {
 } from "@/lib/credits/effective-plan";
 import { priceCredits } from "@/lib/credits/rates";
 import { resolvePublishRouting } from "@/lib/plan/publish-routing";
-import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { createNotification } from "@/lib/notification-service";
@@ -125,10 +124,6 @@ export const PREMIUM_POST_CREDITS = priceCredits(
  *   · the plan must be premium-ELIGIBLE (PRO/MAX — never LITE, which has no
  *     credits, nor FREE/ADMIN);
  *   · the post must have OPTED IN (`intent.premiumRail`);
- *   · this service must actually be able to deliver to the partner, i.e. the
- *     handoff Sheet must be configured. An unconfigured service downgrades the
- *     post to the API rail, so charging for it would bill a creator for a
- *     partner post that quietly auto-published; and
  *   · (2026-08-12) the post's CAMPAIGN must be BOOSTED. Owner, verbatim:
  *     *"premium posts are boosted posts from boosted campaigns enabled, if
  *     it's a normal campaign it shouldnt allow the premium boosted posting
@@ -154,8 +149,8 @@ export const PREMIUM_POST_CREDITS = priceCredits(
  * values threaded from the same request (`POST /api/posts`).
  *
  * Returns false — meaning FREE — for every post that is not on a boosted
- * campaign. The third bullet above still makes it return false in every
- * environment whose handoff Sheet is unconfigured.
+ * campaign. Sheet credentials do not affect pricing; new Boosted posts defer
+ * their debit to Swello authorization after transport selection.
  */
 export function isPremiumRailIntent(
   intent: ScheduleIntent,
@@ -166,7 +161,7 @@ export function isPremiumRailIntent(
     resolvePublishRouting({
       plan,
       premiumRail: intent.premiumRail,
-      premiumRailAvailable: missingHandoffSheetEnvVars().length === 0,
+      premiumRailAvailable: true,
       campaignBoosted,
     }) === "EXTERNAL_HANDOFF"
   );

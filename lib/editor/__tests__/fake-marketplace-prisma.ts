@@ -43,7 +43,24 @@
  *      would let a broken CAS look correct).
  */
 import { Prisma } from "@prisma/client";
+import { vi } from "vitest";
 import { createFakePrisma as createFakeCreditPrisma } from "@/lib/credits/__tests__/fake-prisma";
+
+// Model Discord membership at the transport boundary, not the onboarding gate.
+// Only seeded identities are members; no fixture can make a provider request.
+const discordFixtures = vi.hoisted(() => ({ members: new Set<string>(), nextId: 0 }));
+vi.mock("@/lib/discord/rest", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/discord/rest")>(),
+  fetchGuildMember: async (_token: string, _guild: string, discordUserId: string) =>
+    discordFixtures.members.has(discordUserId)
+      ? { ok: true, value: { user: { id: discordUserId } } }
+      : { ok: false, failure: { kind: "not_found", message: "Synthetic member not in guild" } },
+}));
+type EditorOnboardingFixture = {
+  destination?: boolean;
+  taxForm?: boolean;
+  discord?: "member" | "not_linked" | "not_in_guild";
+};
 
 export interface FakeEditRequestRow {
   id: string;
@@ -361,6 +378,7 @@ export function createFakeMarketplacePrisma() {
   const editRequestIssues = new Map<string, FakeEditRequestIssueRow>();
   const editRequestRevisions = new Map<string, FakeEditRequestRevisionRow>();
   const users = new Map<string, FakeUserRow>();
+  const editorDiscordIds = new Map<string, string | null>();
   const teamMembers = new Map<string, FakeBrandTeamMemberRow>();
   const editorPayoutAccounts = new Map<string, FakeEditorPayoutAccountRow>();
   const editorTaxForms = new Map<string, FakeEditorTaxFormRow>();
@@ -985,7 +1003,12 @@ export function createFakeMarketplacePrisma() {
   };
 
   const user = {
-    async findUnique({ where }: { where: { id: string } }) {
+    async findUnique({ where, select }: { where: { id: string }; select?: Record<string, boolean> }) {
+      // seedEditor models the required User FK even when a test does not need
+      // a full mailable user row. Keep all unrelated user reads unchanged.
+      if (select?.discordUserId && Object.keys(select).length === 1 && editorDiscordIds.has(where.id)) {
+        return { discordUserId: editorDiscordIds.get(where.id) };
+      }
       const row = users.get(where.id);
       return row ? { ...row } : null;
     },
@@ -1201,8 +1224,9 @@ export function createFakeMarketplacePrisma() {
    *  implementation `seedEditor` and the public method both call. */
   function seedEditorOnboardingImpl(
     userId: string,
-    opts: { destination?: boolean; taxForm?: boolean } = {},
+    opts: EditorOnboardingFixture = {},
   ) {
+    seedEditorDiscord(userId, opts.discord ?? "member");
     const now = new Date();
     if (opts.destination ?? true) {
       editorPayoutAccounts.set(userId, {
@@ -1236,6 +1260,14 @@ export function createFakeMarketplacePrisma() {
         if (row.userId === userId) editorTaxForms.delete(id);
       }
     }
+  }
+
+  function seedEditorDiscord(userId: string, state: NonNullable<EditorOnboardingFixture["discord"]>) {
+    // Never reuse an id, including after reset: the real membership cache must
+    // not reuse a previous fixture's success after a member leaves the guild.
+    const discordId = `900000000000${String(++discordFixtures.nextId).padStart(6, "0")}`;
+    editorDiscordIds.set(userId, state === "not_linked" ? null : discordId);
+    if (state === "member") discordFixtures.members.add(discordId);
   }
 
   const client: Record<string, unknown> = {
@@ -1405,15 +1437,13 @@ export function createFakeMarketplacePrisma() {
          * `NOT_ONBOARDED` claim refusal is asserted against. Defaults TRUE:
          * every pre-existing caller of `seedEditor` predates the onboarding
          * gate and means "an editor who can claim work", so the default
-         * seeds a fully onboarded one. (Discord is a separate matter — see
-         * `seedEditorOnboarding`'s docblock: with no
-         * `DISCORD_BOT_TOKEN`/`DISCORD_COMMUNITY_GUILD_ID` set in any test
-         * env, that step is always SKIPPED, never blocking, regardless of
-         * this flag.)
+         * seeds a fully onboarded one. Discord defaults to a linked member
+         * independently, so incomplete payout fixtures isolate that gate.
          */
         onboarded?: boolean;
       } = {},
     ) {
+      seedEditorDiscord(userId, "member");
       const id = nextId("ep");
       const now = new Date();
       const row: FakeEditorProfileRow = {
@@ -1459,16 +1489,12 @@ export function createFakeMarketplacePrisma() {
      * (`seedEditorOnboarding(id, { destination: false })`) without touching
      * their profile/seat.
      *
-     * Discord is NEVER seeded here — `DISCORD_BOT_TOKEN` /
-     * `DISCORD_COMMUNITY_GUILD_ID` are absent in every test env, so
-     * `assertEditorPayoutAllowed` always answers `not_configured`, which the
-     * roadmap SKIPS (see lib/editor/onboarding-roadmap-shared.ts). A test that
-     * needs to exercise the Discord step itself mocks
-     * `@/lib/discord/payout-gate` directly.
+     * Discord defaults to a linked synthetic guild member. Set `discord` to
+     * `not_linked` or `not_in_guild` to exercise the real refusal path.
      */
     seedEditorOnboarding(
       userId: string,
-      opts: { destination?: boolean; taxForm?: boolean } = {},
+      opts: EditorOnboardingFixture = {},
     ) {
       seedEditorOnboardingImpl(userId, opts);
     },
@@ -1502,6 +1528,8 @@ export function createFakeMarketplacePrisma() {
       editRequestRevisions.clear();
       earningsByRequest.clear();
       users.clear();
+      for (const id of editorDiscordIds.values()) if (id) discordFixtures.members.delete(id);
+      editorDiscordIds.clear();
       teamMembers.clear();
       editorPayoutAccounts.clear();
       editorTaxForms.clear();

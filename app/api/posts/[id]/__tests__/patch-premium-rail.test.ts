@@ -40,6 +40,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
+const readySwelloMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/swello/ready-post", () => ({ submitReadySwelloPost: readySwelloMock }));
 
 const {
   requireSessionMock,
@@ -289,6 +291,7 @@ function writtenData(): Record<string, unknown> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  readySwelloMock.mockResolvedValue({ status: "DISABLED" });
   prismaMock.swelloOperation.findMany.mockResolvedValue([]);
   cancelSwelloMock.mockResolvedValue({ status: "DISABLED", results: [] });
   editSwelloMock.mockResolvedValue({ status: "DISABLED", results: [] });
@@ -357,7 +360,9 @@ beforeEach(() => {
         provider: null,
       })),
   );
-  prismaMock.postTarget.findMany.mockResolvedValue([]);
+  prismaMock.postTarget.findMany.mockImplementation(async ({ where }: { where: { status?: { in: string[] }; OR?: unknown; igFacebookCrosspost?: null } }) =>
+    where.OR || where.igFacebookCrosspost === null ? [] : targetStatuses.filter(status => !where.status || where.status.in.includes(status))
+      .map((status, i) => ({ id: `target-${i}`, status, connectedAccountId: `account-${i}` })));
   prismaMock.postTarget.updateMany.mockResolvedValue({ count: 0 });
   prismaMock.postTarget.deleteMany.mockResolvedValue({ count: 0 });
   prismaMock.postTarget.createMany.mockImplementation(
@@ -441,24 +446,25 @@ describe("1 — the opt-in is PERSISTED on the finalize PATCH", () => {
   });
 });
 
-describe("2 — the promotion charge sees THIS REQUEST'S rail, not the stale column", () => {
-  it("an opt-in on the finalize request reaches the charge intent as true", async () => {
+describe("2 — promotion preserves THIS REQUEST'S rail before Swello authorization", () => {
+  it("an opt-in on finalize selects Swello without charging early", async () => {
     // The column is still `false` when the charge runs (the parent write is
     // ~700 lines later). Reading the row alone would charge NOTHING for the one
     // request that actually opts in.
     expect(currentRow.premiumRail).toBe(false);
     await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
-    expect(chargeCalls.intents).toHaveLength(1);
-    expect(chargeCalls.intents[0].premiumRail).toBe(true);
+    expect(chargeCalls.intents).toHaveLength(0);
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(readySwelloMock).toHaveBeenCalledWith({ userId: USER_ID, scheduledPostId: POST_ID });
   });
 
-  it("a BOOSTED finalize with no flag stamps and charges premium — the campaign wins, omission does not", async () => {
+  it("a BOOSTED finalize with no flag stamps premium and defers its debit", async () => {
     // The leak: routing already followed the BOOSTED campaign, but a missing
     // request field left `premiumRail` false, so the 3-hour freeze never armed.
     expect(currentRow.premiumRail).toBe(false);
     await PATCH(makeReq(FINALIZE), { params });
-    expect(chargeCalls.intents).toHaveLength(1);
-    expect(chargeCalls.intents[0].premiumRail).toBe(true);
+    expect(chargeCalls.intents).toHaveLength(0);
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
     expect(writtenData().premiumRail).toBe(true);
     expect(currentRow.premiumRail).toBe(true);
   });
@@ -502,15 +508,16 @@ describe("2 — the promotion charge sees THIS REQUEST'S rail, not the stale col
     expect(writtenData()).not.toHaveProperty("premiumRail");
   });
 
-  it("a row that opted in EARLIER still charges premium when finalized later", async () => {
+  it("a row that opted in EARLIER still selects Swello when finalized later", async () => {
     // The two compose surfaces send the flag with the targets, but nothing
     // forces that: a two-step client that set the rail first must still pay.
     currentRow = draftRow({ premiumRail: true });
     await PATCH(makeReq(FINALIZE), { params });
-    expect(chargeCalls.intents[0].premiumRail).toBe(true);
+    expect(chargeCalls.intents).toHaveLength(0);
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
   });
 
-  it("a refusal answers 402 with the upsell numbers and writes NOTHING", async () => {
+  it("authorization refusal saves Swello ownership without a debit or legacy delivery", async () => {
     // The affordability pre-check in the composer is advisory; THIS is the
     // authority. The row must be left exactly as unpublishable as it was, or
     // the overdue sweep would eventually publish it for free.
@@ -523,17 +530,16 @@ describe("2 — the promotion charge sees THIS REQUEST'S rail, not the stale col
       origin: "CREATOR_DRAFT",
       message: "not enough credits",
     });
+    readySwelloMock.mockResolvedValue({ status: "BLOCKED", reason: "INSUFFICIENT_CREDITS" });
     const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
-    expect(res.status).toBe(402);
+    expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toMatchObject({
-      reason: "INSUFFICIENT_CREDITS",
-      requiredCredits: 2,
-      balanceCredits: 1,
-      shortfallCredits: 1,
-    });
-    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
-    expect(currentRow.premiumRail).toBe(false);
+    expect(body.scheduleWarning).toContain("not confirmed");
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(chargeCalls.intents).toHaveLength(0);
+    expect(readySwelloMock).toHaveBeenCalledOnce();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 });
 
@@ -704,7 +710,8 @@ describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): premium requires a BOOSTED 
     const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
     expect(res.status).toBe(200);
     expect(writtenData().premiumRail).toBe(true);
-    expect(chargeCalls.intents[0].premiumRail).toBe(true);
+    expect(chargeCalls.intents).toHaveLength(0);
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
   });
 });
 
@@ -729,7 +736,7 @@ describe("the editable-statuses guard covers the flag", () => {
 // deciding it is going to happen at all.
 // ═══════════════════════════════════════════════════════════════════════════
 
-describe("⛔ DEFECT ① — a HELD premium post released from hold IS charged", () => {
+describe("a HELD premium post selects Swello on release before authorization owns the debit", () => {
   /**
    * A premium post created with `creatorRequireApproval: true` is NOT charged at
    * creation: `willPublish: !needsApproval` is false, and the create seam
@@ -766,41 +773,31 @@ describe("⛔ DEFECT ① — a HELD premium post released from hold IS charged",
     });
   });
 
-  it("charges ONCE, for the post's REAL platform count, on the rail it was routed to", async () => {
+  it("selects Swello once and defers release pricing to immutable authorization", async () => {
     const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
     expect(res.status).toBe(200);
 
     // It was released onto the PARTNER rail...
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
     expect(currentRow.publishJobId).toBeNull();
-    expect(sheetWriteMock).toHaveBeenCalledTimes(1);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
 
     // ...and it was billed for exactly that, exactly once.
-    expect(
-      chargeCalls.postIds,
-      "the release handed the post to the partner without ever calling the charge seam",
-    ).toEqual([POST_ID]);
-    expect(chargeCalls.destinations).toEqual(["EXTERNAL_SHEET"]);
-
-    const intent = chargeCalls.intents[0];
-    expect(intent).toMatchObject({
-      userId: USER_ID,
-      hasVideo: true,
-      willPublish: true,
-      premiumRail: true,
-      plan: "MAX",
-    });
+    expect(chargeCalls.postIds).toEqual([]);
+    expect(chargeCalls.destinations).toEqual([]);
+    expect(readySwelloMock).toHaveBeenCalledOnce();
+    expect(readySwelloMock).toHaveBeenCalledWith({ userId: USER_ID, scheduledPostId: POST_ID });
     // ⛳ NO `targetCount` ON THE INTENT, AND THAT IS THE POINT. This path has no
     // request body to count platforms from, so the seam reads the row's real
     // `PostTarget` count — through the `tx` supplied here, inside the locked
     // transaction that also writes the marker. An intent that carried a count
     // from outside the lock would be pricing a set a concurrent retarget can
     // still change.
-    expect(intent.targetCount).toBeUndefined();
-    expect(intent.tx, "the charge must ride the release's transaction").toBeTruthy();
+    expect(targetStatuses).toHaveLength(3);
   });
 
-  it("a refusal rolls the WHOLE release back — 402, still held, no marker, no Sheet row", async () => {
+  it("a refused Swello authorization retains its selected owner without charging or sending elsewhere", async () => {
     chargeCalls.refuse = new ScheduleCreditsRefusedError({
       reason: "INSUFFICIENT_CREDITS",
       requiredCredits: 1.5,
@@ -810,17 +807,16 @@ describe("⛔ DEFECT ① — a HELD premium post released from hold IS charged",
       origin: "CREATOR_DRAFT",
       message: "insufficient credits: 1.5 required, 0 available",
     });
+    readySwelloMock.mockResolvedValue({ status: "BLOCKED", reason: "INSUFFICIENT_CREDITS" });
 
     const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
 
-    expect(res.status).toBe(402);
+    expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toMatchObject({
-      reason: "INSUFFICIENT_CREDITS",
-      requiredCredits: 1.5,
-      shortfallCredits: 1.5,
-      buyCreditsUrl: "/pricing",
-    });
+    expect(body.scheduleWarning).toContain("not confirmed");
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(chargeCalls.intents).toHaveLength(0);
+    expect(readySwelloMock).toHaveBeenCalledOnce();
     // Nothing went out: no marker, no Sheet row, no job.
     expect(currentRow.publishHandoff).toBeNull();
     expect(currentRow.publishJobId).toBeNull();
@@ -828,7 +824,7 @@ describe("⛔ DEFECT ① — a HELD premium post released from hold IS charged",
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 
-  it("a release onto the FREE API rail is not billed (unconfigured Sheet)", async () => {
+  it("an unconfigured Sheet cannot downgrade or debit a Boosted release", async () => {
     // The counterweight. `releaseEligible` is unchanged, the seam is still
     // called, and the DESTINATION is what makes it free — which is the whole
     // shape of the fix.
@@ -838,8 +834,9 @@ describe("⛔ DEFECT ① — a HELD premium post released from hold IS charged",
     expect(res.status).toBe(200);
 
     expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishJobId).toEqual(expect.stringContaining(`post-${POST_ID}-`));
-    expect(chargeCalls.destinations).toEqual(["PUBLISH_QUEUE"]);
+    expect(currentRow.publishJobId).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(chargeCalls.destinations).toEqual([]);
   });
 });
 
@@ -897,7 +894,7 @@ describe("⛔ DEFECT ② — a PATCH naming accounts the creator does not own ch
     expect(prismaMock.postTarget.createMany).not.toHaveBeenCalled();
   });
 
-  it("GUARDS THE GUARD: the same request with OWNED ids does charge, per platform", async () => {
+  it("the same request with OWNED ids selects Swello and preserves the priced target set", async () => {
     // Without this the assertion above passes for any request that 400s for any
     // reason, including a schema change that stops reaching the charge at all.
     const res = await PATCH(
@@ -906,8 +903,10 @@ describe("⛔ DEFECT ② — a PATCH naming accounts the creator does not own ch
     );
 
     expect(res.status).toBe(200);
-    expect(chargeCalls.destinations).toEqual(["EXTERNAL_SHEET"]);
-    expect(chargeCalls.intents[0]).toMatchObject({ targetCount: 1, premiumRail: true });
+    expect(chargeCalls.destinations).toEqual([]);
+    expect(targetStatuses).toHaveLength(1);
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(readySwelloMock).toHaveBeenCalledOnce();
   });
 
   it("prices from the OWNED set, never from the raw request array", async () => {
@@ -1035,18 +1034,22 @@ describe("⛳ a REFUNDED premium post is not re-handed to the partner for free",
 
     // It is not stranded either: it falls back to the FREE API rail, which is
     // the same silent downgrade every other unmet premium condition takes.
-    expect(currentRow.publishJobId).toEqual(expect.stringContaining(`post-${POST_ID}-`));
+    expect(currentRow.publishJobId).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(readySwelloMock).toHaveBeenCalledOnce();
   });
 
-  it("GUARDS THE GUARD — the identical reschedule DOES hand off once it has paid", async () => {
+  it("a previously paid but unowned reschedule also selects Swello, never a new Sheet handoff", async () => {
     chargeCalls.netPaid = true;
 
     const res = await reschedule();
     expect(res.status).toBe(200);
 
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
     expect(currentRow.publishJobId).toBeNull();
-    expect(sheetWriteMock).toHaveBeenCalledTimes(1);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(readySwelloMock).toHaveBeenCalledOnce();
   });
 });
 

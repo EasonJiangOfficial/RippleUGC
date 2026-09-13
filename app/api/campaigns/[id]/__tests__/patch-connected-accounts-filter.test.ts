@@ -139,7 +139,23 @@ describe("PATCH /api/campaigns/[id] — connectedAccounts include filter", () =>
     const body = await res.json();
 
     expect(body.connectedAccounts).toEqual([
-      { id: "acc-live", platform: "INSTAGRAM", disconnectedAt: null },
+      { id: "acc-live", platform: "INSTAGRAM", disconnectedAt: null, swelloFacebookLinked: null },
     ]);
+  });
+  it.each([
+    { providerAccountId: "470", platformUserId: "partner:swello:470", expected: true },
+    { providerAccountId: null, platformUserId: "partner:swello:470", expected: null },
+    { providerAccountId: "471", platformUserId: "partner:swello:470", expected: null },
+    { providerAccountId: "470", platformUserId: "partner:legacy", expected: null },
+  ])("returns only exact remote identity capability ($expected), without raw mapping", async ({ expected, ...identity }) => {
+    mocks.prisma.campaign.update.mockResolvedValue({ ...CAMPAIGN, connectedAccounts: [{
+      id: "ig", provider: "PARTNER", platform: "INSTAGRAM", boostedFacebookCrosspost: true, ...identity,
+      swelloAccountMapping: { remoteAccountId: 470, connectedAccountId: "ig", platform: "INSTAGRAM", schedulable: true, facebookLinked: true,
+        creatorMapping: { campaignId: CAMPAIGN_ID, creatorUserId: USER_ID, revokedAt: null } },
+    }] });
+    const res = await PATCH(patchReq({ name: "Renamed" }), params());
+    const body = await res.json();
+    expect(body.connectedAccounts[0]).toMatchObject({ boostedFacebookCrosspost: true, swelloFacebookLinked: expected });
+    expect(body.connectedAccounts[0]).not.toHaveProperty("swelloAccountMapping");
   });
 });

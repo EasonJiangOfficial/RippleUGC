@@ -468,20 +468,28 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
     expect(debitEntries()).toEqual([]);
   });
 
-  it("an opted-in post is NOT charged when the partner rail cannot be DELIVERED", async () => {
-    // ⚠️ THE COUPLING TEST. With the handoff Sheet unconfigured,
-    // `resolvePublishDestination` downgrades the post to the publish queue — so
-    // charging it would bill a creator 2 credits for a partner post that quietly
-    // auto-published. Both sides read the same `resolvePublishRouting`, so they
-    // cannot disagree; this asserts it.
+  it("a new Boosted post selects Swello without charging or falling back when the Sheet is absent", async () => {
     vi.unstubAllEnvs();
     for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, "");
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
 
-    await createScheduledPostRow(intent({ tx: fp.tx }), async () => ({ id: POST }));
+    const row = { id: POST, userId: USER, premiumRail: true, status: "SCHEDULED", campaignId: "camp", publishTransport: null as string | null, publishHandoff: null, publishJobId: null };
+    const tx = {
+      $queryRaw: vi.fn(async () => []),
+      scheduledPost: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => where.id === row.id ? { ...row } : null),
+        update: vi.fn(async ({ data }: { data: { publishTransport: string } }) => Object.assign(row, data)),
+      },
+      postTarget: { findMany: vi.fn(async () => [{ id: "target", connectedAccountId: "ig", connectedAccount: { boostedFacebookCrosspost: null } }]) },
+    };
+    await createScheduledPostRow(intent({ tx: tx as never }), async () => ({ id: POST }));
 
     expect(await balance()).toBe(PRO_CREDITS);
     expect(debitEntries()).toEqual([]);
+    expect(row.publishTransport).toBe("SWELLO_PENDING");
+    expect(row.publishHandoff).toBeNull();
+    expect(row.publishJobId).toBeNull();
+    expect(sheet.write).not.toHaveBeenCalled();
   });
 
   it("a LITE creator asking for the premium rail is downgraded, not charged and not blocked", async () => {

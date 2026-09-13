@@ -95,6 +95,7 @@ import {
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
+import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   BOOSTED_MIN_LEAD_MINUTES,
@@ -158,6 +159,7 @@ import {
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 interface CampaignAccountInfo {
+  boostedFacebookCrosspost?: boolean | null;
   swelloTikTokDefaultsAvailable?: boolean;
   swelloYouTubeDefaultsAvailable?: boolean;
   swelloInstagramAvailable?: boolean;
@@ -1240,6 +1242,7 @@ export function PlannerSlideout({
    */
   const listRail = boostLive ? rail : null;
   const validAccounts = campaignAccounts.filter((a) => {
+    if (!selectablePlatform(a.platform, listRail)) return false;
     if (!YOUTUBE_ENABLED && a.platform === "YOUTUBE") return false;
     // DISPLAY predicate on the display marker — the client never holds
     // `accessToken`. `assertApiRail` is still what stops a publish.
@@ -1247,6 +1250,9 @@ export function PlannerSlideout({
     if (!a.tokenExpiresAt) return true;
     return new Date(a.tokenExpiresAt) > new Date();
   });
+  // Facebook shares Instagram's remote target but adds one billable platform.
+  const scheduleBillablePlatforms = selectedAccounts.size + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && (swelloInstagramByAccount[a.id] ?? a.boostedFacebookCrosspost) === true).length : 0);
+  const existingBillablePlatforms = (existingPost?.targets.length ?? 0) + (existingPost?.premiumRail ? existingPost.targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && t.igFacebookCrosspost === true).length : 0);
 
   /**
    * ⛳ FLIPPING THE TOGGLE MUST NOT KEEP A SELECTION FROM THE OTHER RAIL.
@@ -2868,7 +2874,9 @@ export function PlannerSlideout({
   // DISABLED with the reason rather than disappearing — same precedent as the
   // attach-video card and the send-to-editor control below it.
   const coverVideoId = persistedVideoId ?? existingPost?.video?.id ?? null;
-  const coverSection = coverVideoId ? (
+  // Existing posts follow their saved rail; drafts follow the compose toggle.
+  const coverDisabledForBoosted = isBlankDraftMode ? premiumRail : (existingPost?.premiumRail ?? premiumRail);
+  const coverSection = coverDisabledForBoosted ? null : coverVideoId ? (
     <VideoCoverPicker videoId={coverVideoId} />
   ) : (
     <div
@@ -3022,17 +3030,17 @@ export function PlannerSlideout({
                 <PremiumPostCostSuffix
                   partnerRail={existingPost.premiumRail === true}
                   boostLive={existingPost.premiumRail === true}
-                  platformCount={existingPost.targets.length}
+                  platformCount={existingBillablePlatforms}
                   testId="self-approve-cost-label"
                 />
               </Button>
               <span className="text-xs text-themed-dim">
                 {existingPost.premiumRail
                   ? hasExplicitSwelloConsent
-                    ? `Posting costs ${premiumApproveCredits(existingPost.targets.length)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
+                    ? `Posting costs ${premiumApproveCredits(existingBillablePlatforms)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
                     : approveSpendsCreditsCopy({
                       audience: "creator",
-                      credits: premiumApproveCredits(existingPost.targets.length),
+                      credits: premiumApproveCredits(existingBillablePlatforms),
                     })
                   : "Publishes at the scheduled time once approved."}
               </span>
@@ -3812,7 +3820,7 @@ export function PlannerSlideout({
             </div>
             {isEditingAccounts ? (
               <div className="space-y-2">
-                {campaignAccounts.map((a) => (
+                {[...campaignAccounts, ...existingPost.targets.map(target => target.connectedAccount).filter(account => !campaignAccounts.some(candidate => candidate.id === account.id))].map((a) => (
                   <label
                     key={a.id}
                     className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
@@ -3823,6 +3831,8 @@ export function PlannerSlideout({
                   >
                     <input
                       type="checkbox"
+                      aria-label={formatHandle(a.username)}
+                      disabled={existingPost.premiumRail === true && a.platform === "FACEBOOK" && !editAccountIds.has(a.id)}
                       checked={editAccountIds.has(a.id)}
                       onChange={() => {
                         const next = new Set(editAccountIds);
@@ -3838,10 +3848,11 @@ export function PlannerSlideout({
                     <span className="text-sm font-medium text-themed truncate">{formatHandle(a.username)}</span>
                   </label>
                 ))}
+                {existingPost.premiumRail === true && existingPost.targets.some(target => target.connectedAccount.platform === "FACEBOOK" && editAccountIds.has(target.connectedAccount.id)) && <p role="alert" className="text-xs text-themed-muted">Remove the legacy Facebook target and use Instagram crossposting before saving. The saved target has not changed.</p>}
                 <div className="flex items-center gap-2 pt-1">
                   <button
                     onClick={handleSaveAccounts}
-                    disabled={isSavingAccounts || editAccountIds.size === 0}
+                    disabled={isSavingAccounts || editAccountIds.size === 0 || (existingPost.premiumRail === true && existingPost.targets.some(target => target.connectedAccount.platform === "FACEBOOK" && editAccountIds.has(target.connectedAccount.id)))}
                     className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
                   >
                     {isSavingAccounts ? "Saving..." : "Save"}
@@ -4058,9 +4069,10 @@ export function PlannerSlideout({
         {(() => {
           const igTargets = existingPost.targets.filter(
             (t) =>
-              shouldShowInstagramSettings(t.connectedAccount.platform, {
-                boosted: premiumRail,
-              }) &&
+              (shouldShowInstagramSettings(t.connectedAccount.platform, {
+                boosted: existingPost.premiumRail === true,
+              }) || (t.connectedAccount.platform === "INSTAGRAM" &&
+                typeof t.igFacebookCrosspost === "boolean")) &&
               t.status !== "PUBLISHED" &&
               t.status !== "PUBLISHING",
           );
@@ -4095,7 +4107,7 @@ export function PlannerSlideout({
                   {igTargets.map((t) => (
                     <div key={t.connectedAccount.id} className="space-y-3">
                     {(existingInstagramAvailable(t.connectedAccount.id) || typeof editSwelloInstagram[t.connectedAccount.id] === "boolean") && <SwelloInstagramSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} value={editSwelloInstagram[t.connectedAccount.id] ?? null} available={existingInstagramAvailable(t.connectedAccount.id)} facebookAvailable={existingFacebookAvailable(t.connectedAccount.id)} disabled={isSavingInstagram} onChange={value => setEditSwelloInstagram(prev => ({ ...prev, [t.connectedAccount.id]: value }))} />}
-                    {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && !premiumRail && <InstagramPostSettings
+                    {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && !existingPost.premiumRail && <InstagramPostSettings
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
                       settings={
@@ -5565,7 +5577,9 @@ export function PlannerSlideout({
           .map((id) => validAccounts.find((a) => a.id === id))
           .filter(
             (a): a is NonNullable<typeof a> =>
-              !!a && shouldShowInstagramSettings(a.platform, { boosted: premiumRail }),
+              !!a && (shouldShowInstagramSettings(a.platform, { boosted: premiumRail }) ||
+                (a.platform === "INSTAGRAM" && (instagramSwelloAvailable(a) ||
+                  typeof swelloInstagramByAccount[a.id] === "boolean"))),
           )
           .map((acc) => (
             <div key={acc.id} className="space-y-3">
@@ -5727,7 +5741,7 @@ export function PlannerSlideout({
           boostLive={
             activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
           }
-          platformCount={selectedAccounts.size}
+          platformCount={scheduleBillablePlatforms}
           // A HELD post is not debited on create — `POST /api/posts` passes
           // `willPublish: !needsApproval` — so the sentence must say WHEN, or
           // it promises a charge that does not land until Approve is pressed.
@@ -5772,7 +5786,7 @@ export function PlannerSlideout({
             boostLive={
               activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
             }
-            platformCount={selectedAccounts.size}
+            platformCount={scheduleBillablePlatforms}
             testId="schedule-post-cost-label"
           />
         </Button>
