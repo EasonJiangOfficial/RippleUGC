@@ -176,6 +176,15 @@ beforeEach(() => {
 });
 
 describe("the cover picker follows the video, not the branch", () => {
+  it("keeps the requested schedule and each provider-returned slot separate", async () => {
+    const times = ["2026-09-12T23:47:00Z", "2026-09-13T00:29:00Z"];
+    stubFetch(makePost({ scheduledAt: "2026-09-13T00:10:00Z", premiumRail: true, targets: times.map((remoteScheduledFor, index) => ({ ...TARGET, id: `target-${index}`, remoteScheduledFor, providerStatus: "queued", providerPostedAt: "2026-09-13T00:31:00Z", connectedAccount: { ...TARGET.connectedAccount, id: `account-${index}`, platform: index ? "TIKTOK" : "INSTAGRAM" } })) }));
+    render(<PlannerSlideout {...slideoutProps()} />);
+    expect(await screen.findByText("Provider-chosen times")).toBeInTheDocument();
+    expect(screen.getByText(/^Requested:/)).toBeInTheDocument();
+    expect(Array.from(document.querySelectorAll('[aria-label="Provider schedule"] time')).map(element => element.getAttribute("datetime"))).toEqual(times);
+  });
+
   it.each([true, false])("saved rail governs adding Facebook in Accounts Edit (Boosted=%s)", async premiumRail => {
     const facebook = { id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page", tokenExpiresAt: null, provider: "PARTNER" };
     stubFetch(makePost({ video: VIDEO, premiumRail }));

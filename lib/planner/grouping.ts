@@ -69,7 +69,10 @@ export interface PlannerCampaign {
 
 export interface PlannerPostTarget {
   viewCount: number | null;
-  connectedAccount: { platform: string } | null;
+  connectedAccount: { platform: string; username?: string } | null;
+  remoteScheduledFor?: string | null;
+  providerStatus?: string | null;
+  providerPermalink?: string | null;
 }
 
 export interface PlannerPost {
