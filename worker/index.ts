@@ -1495,7 +1495,9 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
           // Only the POST_FOR_ME provider acts on it; META_DIRECT ignores
           // it (v1, documented in lib/providers/meta-direct.ts).
           instagram:
-            account.platform === "INSTAGRAM" && target.igTrialReelType
+            account.platform === "INSTAGRAM" &&
+            target.igTrialReelType &&
+            !post.premiumRail
               ? {
                   trialReelType: target.igTrialReelType as IgTrialReelType,
                 }

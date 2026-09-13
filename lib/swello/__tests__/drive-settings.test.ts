@@ -59,6 +59,7 @@ it("preserves omitted Instagram intent and distinguishes false from native revoc
   expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false } })).toEqual({ igFacebookCrosspost: false });
   expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: true } })).toEqual({ igFacebookCrosspost: true });
   expect(driveInstagramFields({ igTrialReelType: null })).toEqual({ igFacebookCrosspost: null });
+  expect(driveInstagramFields({ premiumRail: true, igTrialReelType: "manual" })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
   expect(driveInstagramFields({ instagramSettings: { trialReel: false, trialReelType: "manual" } })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
   expect(() => driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false }, igTrialReelType: "manual" })).toThrow();
 });

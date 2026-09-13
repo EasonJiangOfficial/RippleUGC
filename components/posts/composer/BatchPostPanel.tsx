@@ -986,6 +986,7 @@ export function BatchPostPanel({
               setTiktokByAccount={setTiktokByAccount}
               setYoutubeByAccount={setYoutubeByAccount}
               setInstagramByAccount={setInstagramByAccount}
+              boosted={premium}
             />
 
             <div className="grid gap-3 sm:grid-cols-2">

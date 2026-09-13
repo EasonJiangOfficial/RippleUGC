@@ -3874,7 +3874,7 @@ async function patchHandler(
           const yt = youtubeSettings?.[target.connectedAccountId];
           if (yt && target.connectedAccount.platform === "YOUTUBE") await tx.postTarget.update({ where: { id: target.id }, data: youtubeTargetFields(yt) });
           const ig = instagramSettings?.[target.connectedAccountId];
-          if (ig && target.connectedAccount.platform === "INSTAGRAM") await tx.postTarget.update({ where: { id: target.id }, data: instagramTargetFields(ig) });
+          if (ig && target.connectedAccount.platform === "INSTAGRAM") await tx.postTarget.update({ where: { id: target.id }, data: instagramTargetFields(ig, { boosted: effectivePremiumRail }) });
         }
         tikTokSettingsApplied = true;
         if (defaultsIds.length || youtubeDefaultsIds.length || instagramIds.length) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
@@ -4096,7 +4096,9 @@ async function patchHandler(
         account.platform === "INSTAGRAM"
           ? instagramSettingsMap[account.id]
           : null;
-      const igTrialReelType = instagram && !usesSwelloInstagram(instagram)
+      const igTrialReelType = effectivePremiumRail
+        ? null
+        : instagram && !usesSwelloInstagram(instagram)
         ? instagram.trialReel
           ? instagram.trialReelType
           : null
@@ -4120,7 +4122,7 @@ async function patchHandler(
             }
           : {}),
         ...(igTrialReelType ? { igTrialReelType } : {}),
-        ...(instagram ? instagramTargetFields(instagram) : {}),
+        ...(instagram ? instagramTargetFields(instagram, { boosted: effectivePremiumRail }) : {}),
       };
     });
 
@@ -4479,7 +4481,7 @@ async function patchHandler(
         if (t.connectedAccount.platform === "INSTAGRAM" && ig) {
           await tx.postTarget.update({
             where: { id: t.id, scheduledPost: { publishTransport: null } },
-            data: instagramTargetFields(ig),
+            data: instagramTargetFields(ig, { boosted: effectivePremiumRail }),
           });
         }
       }

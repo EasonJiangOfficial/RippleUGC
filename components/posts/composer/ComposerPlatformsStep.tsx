@@ -35,6 +35,7 @@ import {
 import {
   InstagramPostSettings,
   DEFAULT_INSTAGRAM_SETTINGS,
+  shouldShowInstagramSettings,
   type InstagramSettings,
 } from "@/components/posts/InstagramPostSettings";
 import {
@@ -87,6 +88,7 @@ export function PlatformsStep({
   setTiktokByAccount,
   setYoutubeByAccount,
   setInstagramByAccount,
+  boosted = false,
 }: {
   readonly hasCampaigns: boolean;
   readonly accounts: ReadonlyArray<ComposerAccount>;
@@ -170,6 +172,8 @@ export function PlatformsStep({
   readonly setInstagramByAccount: React.Dispatch<
     React.SetStateAction<Record<string, InstagramSettings>>
   >;
+  /** Phone posting cannot publish Instagram Trial Reels. */
+  readonly boosted?: boolean;
 }) {
   // ⛳ ONE FLAT GROUP when the caller has no grouping of its own. The heading is
   // dropped at a single group (see the render), so this is the same flat list
@@ -380,7 +384,11 @@ export function PlatformsStep({
                   }
                 />
               ))}
-              {instagramSelected.map((a) => (
+              {instagramSelected
+                .filter((a) =>
+                  shouldShowInstagramSettings(a.platform, { boosted }),
+                )
+                .map((a) => (
                 <InstagramPostSettings
                   key={a.id}
                   accountId={a.id}

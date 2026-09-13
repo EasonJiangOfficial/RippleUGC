@@ -41,6 +41,11 @@ describe("buildDriveTargetSeeds", () => {
       { connectedAccountId: "ig", status: "PENDING_APPROVAL", igFacebookCrosspost },
     ]);
   });
+  it("does not stamp Trial Reels onto boosted Drive posts", () => {
+    expect(buildDriveTargetSeeds({ ...folder, premiumRail: true, igTrialReelType: "manual" }, [
+      { id: "ig", platform: "INSTAGRAM", username: "ig" },
+    ], "SCHEDULED", "Title", "test")[0]).not.toHaveProperty("igTrialReelType");
+  });
   it("persists explicit Swello consent without substituting native settings", () => {
     expect(buildDriveTargetSeeds({ ...folder, swelloUseAccountDefaults: true }, [
       { id: "tt", platform: "TIKTOK", username: "tt" },

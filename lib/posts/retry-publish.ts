@@ -540,7 +540,9 @@ export async function retryPublishTarget(params: {
     // options the worker used (otherwise an IG Trial Reel silently republishes
     // as a normal reel, YouTube is rejected for missing options, etc.).
     const instagramOpts =
-      account.platform === "INSTAGRAM" && target.igTrialReelType
+      account.platform === "INSTAGRAM" &&
+      target.igTrialReelType &&
+      !post.premiumRail
         ? { trialReelType: target.igTrialReelType as IgTrialReelType }
         : undefined;
     const tiktokOpts =

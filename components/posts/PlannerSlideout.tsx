@@ -4058,7 +4058,9 @@ export function PlannerSlideout({
         {(() => {
           const igTargets = existingPost.targets.filter(
             (t) =>
-              shouldShowInstagramSettings(t.connectedAccount.platform) &&
+              shouldShowInstagramSettings(t.connectedAccount.platform, {
+                boosted: existingPost.premiumRail,
+              }) &&
               t.status !== "PUBLISHED" &&
               t.status !== "PUBLISHING",
           );
@@ -5563,7 +5565,7 @@ export function PlannerSlideout({
           .map((id) => validAccounts.find((a) => a.id === id))
           .filter(
             (a): a is NonNullable<typeof a> =>
-              !!a && shouldShowInstagramSettings(a.platform),
+              !!a && shouldShowInstagramSettings(a.platform, { boosted: premiumRail }),
           )
           .map((acc) => (
             <div key={acc.id} className="space-y-3">

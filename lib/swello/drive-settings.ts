@@ -23,7 +23,12 @@ export function driveTikTokFields(input: Record<string, unknown> & { tiktokSetti
 
 export function driveInstagramFields(input: Record<string, unknown> & { instagramSettings?: InstagramPostInput }) {
   if (input.instagramSettings !== undefined && input.igTrialReelType !== undefined) throw new DriveSwelloSettingsRefusal("Choose either Swello Instagram settings or native Trial Reel settings, not both.");
-  if (input.instagramSettings !== undefined) return instagramTargetFields(input.instagramSettings);
+  if (input.instagramSettings !== undefined) {
+    return instagramTargetFields(input.instagramSettings, {
+      boosted: input.premiumRail === true,
+    });
+  }
+  if (input.premiumRail === true) return { igFacebookCrosspost: null, igTrialReelType: null };
   return input.igTrialReelType !== undefined ? { igFacebookCrosspost: null } : {};
 }
 
