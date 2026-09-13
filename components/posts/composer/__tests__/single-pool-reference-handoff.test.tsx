@@ -41,7 +41,7 @@ vi.mock("@/components/posts/ClipsHandoffPanel", () => ({
       {children}
     </div>
   ),
-  useHasEditAssets: () => true,
+  useHasEditAssets: () => ({ hasStoredAssets: true, hasPendingUploads: false }),
 }));
 vi.mock("@/components/posts/SendClipsToEditorButton", () => ({
   SendClipsToEditorButton: ({ beforeHandOff, ensurePostId }: any) => (

@@ -401,7 +401,7 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
  * `PostEditAsset` — and hands `THAT` to `planFootageTransition`
  * (app/api/posts/[id]/route.ts, the `footageAction` branch). A clips-only
  * hand-off is accepted server-side, `SendClipsToEditorButton` already enables
- * on `hasVideo || panelHasAssets`, and the Plan flow has shipped clips-only
+ * on the panel's stored/pending readiness plus `hasVideo`, and the Plan flow has shipped clips-only
  * hand-offs for weeks. The second box was asking the creator to answer, twice
  * and in two vocabularies, a question the server stopped asking.
  *

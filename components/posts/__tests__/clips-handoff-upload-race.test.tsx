@@ -9,7 +9,14 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 const asset = { id: "stored", filename: "clip.mp4", kind: "VIDEO", sizeBytes: 4, uploadedAt: "2026-09-07T12:00:00Z" };
 const uploaded = { ...asset, assetId: asset.id };
 const json = (assets: unknown[]) => ({ ok: true, json: async () => ({ assets }) });
-function Ready() { return <button disabled={!useHasEditAssets()}>Send stored files</button>; }
+function Ready() {
+  const assets = useHasEditAssets();
+  return (
+    <button disabled={!assets?.hasStoredAssets || assets.hasPendingUploads}>
+      Send stored files
+    </button>
+  );
+}
 function panel(postId: string | null, ensurePostId?: () => Promise<string | null>) { return <ClipsHandoffPanel postId={postId} ensurePostId={ensurePostId}><Ready /></ClipsHandoffPanel>; }
 function pick(...files: File[]) {
   fireEvent.change(screen.getByTestId("clips-file-input"), {

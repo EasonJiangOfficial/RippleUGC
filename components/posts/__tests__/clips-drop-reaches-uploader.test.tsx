@@ -24,7 +24,8 @@ const mockUpload = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/upload/edit-asset-upload", () => ({
   uploadEditAssetFile: (...a: unknown[]) => mockUpload(...a),
   deleteEditAsset: vi.fn(),
-  isUploadCancelled: () => false,
+  isUploadCancelled: (error: unknown) =>
+    error instanceof Error && error.message === "cancelled",
 }));
 
 function stubServer() {
@@ -72,6 +73,7 @@ describe("picking a file calls the uploader", () => {
   it.each([
     "first.mov is too large to upload.",
     "The upload connection failed.",
+    "These files would exceed the 1 GB limit for one post.",
   ])("continues to a valid later file after an earlier file fails: %s", async (message) => {
     mockUpload
       .mockRejectedValueOnce(new Error(message))
@@ -98,6 +100,34 @@ describe("picking a file calls the uploader", () => {
     expect(await screen.findByText("later.mov")).toBeTruthy();
     expect(screen.queryByText("first.mov")).toBeNull();
     expect(screen.getByTestId("clips-handoff-error").textContent).toBe(message);
+  });
+
+  it("continues to a valid later file when an earlier file is cancelled", async () => {
+    mockUpload
+      .mockRejectedValueOnce(new Error("cancelled"))
+      .mockResolvedValueOnce({
+        assetId: "asset-later",
+        kind: "VIDEO",
+        filename: "later.mov",
+        sizeBytes: 4,
+      });
+    render(
+      <ClipsHandoffPanel postId="p1">
+        <button data-testid="send-control">Send</button>
+      </ClipsHandoffPanel>,
+    );
+
+    const cancelled = new File(["x"], "cancelled.mov", { type: "video/quicktime" });
+    const later = new File(["y"], "later.mov", { type: "video/quicktime" });
+    fireEvent.change(await screen.findByTestId("clips-file-input"), {
+      target: { files: [cancelled, later] },
+    });
+
+    await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(2));
+    expect(mockUpload.mock.calls.map((call) => call[1])).toEqual([cancelled, later]);
+    expect(await screen.findByText("later.mov")).toBeTruthy();
+    expect(screen.queryByText("cancelled.mov")).toBeNull();
+    expect(screen.queryByTestId("clips-handoff-error")).toBeNull();
   });
 
   it("lets one picker selection queue every supported file and keeps a rejected file from blocking the rest", async () => {

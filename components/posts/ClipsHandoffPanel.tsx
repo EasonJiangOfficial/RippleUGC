@@ -111,9 +111,14 @@ function labelFor(kind: string): string {
  * uploads are NOT that column: with the panel mounted, a creator who dropped
  * six clips would still be told "Attach your clips to this post first".
  */
-const EditAssetCountContext = createContext<boolean | null>(null);
+export interface EditAssetReadiness {
+  readonly hasStoredAssets: boolean;
+  readonly hasPendingUploads: boolean;
+}
 
-export function useHasEditAssets(): boolean | null {
+const EditAssetCountContext = createContext<EditAssetReadiness | null>(null);
+
+export function useHasEditAssets(): EditAssetReadiness | null {
   return useContext(EditAssetCountContext);
 }
 
@@ -371,12 +376,13 @@ export function ClipsHandoffPanel({
   // batch has fully settled. Keeping an older confirmed file eligible while a
   // newer row is still uploading can unmount this panel mid-queue when Send
   // succeeds, leaving the rest of the creator's selection behind.
-  const hasStoredAssets =
-    rows.some((r) => r.progress === null) &&
-    rows.every((r) => r.progress === null);
+  const assetReadiness: EditAssetReadiness = {
+    hasStoredAssets: rows.some((r) => r.progress === null),
+    hasPendingUploads: rows.some((r) => r.progress !== null),
+  };
 
   return (
-    <EditAssetCountContext.Provider value={hasStoredAssets}>
+    <EditAssetCountContext.Provider value={assetReadiness}>
     <div className="flex flex-col gap-3" data-testid="clips-handoff-panel">
       {/* ── The per-post send-to-editor switch ─────────────────────────────
           ⛔ NO `description`. Owner, 2026-08-31, from a screenshot: the
