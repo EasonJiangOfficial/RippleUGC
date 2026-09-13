@@ -19,8 +19,7 @@ export type ReferralRewardSettings = Pick<
  * ⚠️ EVERY SELLABLE TIER NEEDS ITS OWN BRANCH. `planForPriceId` returns
  * LITE | PRO | MAX (see lib/stripe.ts `SellablePlan`). Until the V2 tier
  * restructure only PRO and MAX were mapped, so a LITE conversion fell through
- * to `referrerRewardCents` — the LEGACY single-plan fallback, $25 — and paid a
- * referrer MORE for a $49 Lite signup than for a $149 Pro one. The fallback is
+ * to `referrerRewardCents` — the legacy single-plan fallback. The fallback is
  * for an UNMAPPED price id (a retired product, a misconfigured env), never for
  * a tier we actually sell. Adding a tier without adding its branch here
  * silently re-arms exactly that inversion; the ordering is pinned by

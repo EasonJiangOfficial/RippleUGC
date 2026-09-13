@@ -24,6 +24,7 @@ const patchSchema = z.object({
   referrerRewardMaxCents: rewardCentsSchema.optional(),
   attributionWindowDays: z.number().int().min(1).max(90).optional(),
   minWithdrawalCents: z.number().int().min(500).max(100_000).optional(),
+  // Legacy/history fields. Kept API-compatible; checkout never spends them.
   stripeCouponId: stripeIdSchema,
   stripePromotionCodeId: stripeIdSchema,
 });

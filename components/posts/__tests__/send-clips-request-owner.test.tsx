@@ -5,7 +5,9 @@ import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorBut
 
 const calls = vi.hoisted(() => ({ updated: vi.fn(), refresh: vi.fn(), success: vi.fn() }));
 vi.mock("@/components/posts/SendClipsAccess", () => ({ useSendClipsAccess: () => ({ allowed: true, hasAssignedEditor: true, editors: [{ userId: "editor", name: "Editor" }], defaultEditorUserId: "editor", editorName: "Editor", poolEligible: false }) }));
-vi.mock("@/components/posts/ClipsHandoffPanel", () => ({ useHasEditAssets: () => true }));
+vi.mock("@/components/posts/ClipsHandoffPanel", () => ({
+  useHasEditAssets: () => ({ hasStoredAssets: true, hasPendingUploads: false }),
+}));
 vi.mock("@/components/posts/use-awaiting-editor", () => ({ useAwaitingEditorRefresh: () => calls.refresh }));
 vi.mock("@/components/credits/use-credit-balance", () => ({ useCreditBalance: () => ({ balance: null }), credits: (x: number) => x }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => ({ success: calls.success, info: vi.fn() }) }));

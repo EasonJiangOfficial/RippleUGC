@@ -11,7 +11,7 @@ const now = new Date("2026-09-07T10:00:00Z");
 const mapping = { id:"m1",remoteCreatorId:100,creatorUserId:"u1",campaignId:"c1",verifiedByUserId:"admin",updatedAt:now,revokedAt:null };
 const account = { id:200, username:"renamed",platform:"instagram" as const,schedulable:true,unschedulable_reason:null as string | null,facebook_linked:true };
 const remote = () => ({ data:{creators:[{id:100,name:"Untrusted name",status:"active",accounts:[account]}],unassigned_accounts:[]} });
-const connected = { id:"a1",userId:"u1",campaignId:"c1",provider:"PARTNER",accessToken:"",providerAccountId:"200",platform:"INSTAGRAM",platformUserId:"partner:swello:200",disconnectedAt:null };
+const connected = { id:"a1",userId:"u1",campaignId:"c1",provider:"PARTNER",accessToken:"",providerAccountId:"200",platform:"INSTAGRAM",platformUserId:"partner:swello:200",username:"old",disconnectedAt:null };
 const known = { id:"am1",creatorMappingId:"m1",platform:"INSTAGRAM",connectedAccount:connected };
 beforeEach(() => {
   vi.resetAllMocks();
@@ -85,6 +85,32 @@ describe("verified account auto-import", () => {
   it("keeps stable identity on rename and repeat; never recreates", async () => {
     f.accountGet.mockResolvedValue(known); await syncVerifiedSwelloAccounts(remote(),now);
     expect(f.connectCreate).not.toHaveBeenCalled(); expect(f.connectUpdate).toHaveBeenCalledWith({where:{id:"a1"},data:{username:"renamed"}});
+  });
+  it("does not rewrite an unchanged connected-account username", async () => {
+    f.accountGet.mockResolvedValue({ ...known, connectedAccount: { ...connected, username: "renamed" } });
+    expect((await syncVerifiedSwelloAccounts(remote(),now)).counts).toEqual({updated:1});
+    expect(f.connectUpdate).not.toHaveBeenCalled();
+  });
+  it("retries the whole account transaction after one recognized write conflict", async () => {
+    f.accountGet.mockResolvedValue(known);
+    f.tx.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }));
+    expect((await syncVerifiedSwelloAccounts(remote(),now)).counts).toEqual({updated:1});
+    // Two account attempts plus the normal completed-creator absence check.
+    expect(f.tx).toHaveBeenCalledTimes(3);
+    expect(f.cursorUpdate).toHaveBeenCalledOnce();
+  });
+  it("bounds persistent write-conflict retries and never retries unrelated errors", async () => {
+    const conflict = Object.assign(new Error("conflict"), { code: "P2034" });
+    f.tx.mockRejectedValue(conflict);
+    await expect(syncVerifiedSwelloAccounts(remote(),now)).rejects.toBe(conflict);
+    expect(f.tx).toHaveBeenCalledTimes(3);
+
+    vi.clearAllMocks();
+    f.mappingList.mockResolvedValue([mapping]);
+    const unrelated = Object.assign(new Error("constraint"), { code: "P2002" });
+    f.tx.mockRejectedValue(unrelated);
+    await expect(syncVerifiedSwelloAccounts(remote(),now)).rejects.toBe(unrelated);
+    expect(f.tx).toHaveBeenCalledOnce();
   });
   it.each([null,{...connected,disconnectedAt:now},{...connected,campaignId:null},{...connected,userId:"other"}])("does not revive or move detached accounts %j",async connectedAccount => {
     f.accountGet.mockResolvedValue({...known,connectedAccount});

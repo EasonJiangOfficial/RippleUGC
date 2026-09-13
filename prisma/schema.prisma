@@ -9219,23 +9219,22 @@ model ReferralProgramSettings {
   id                      String   @id @default("default")
   enabled                 Boolean  @default(false)
   /// Legacy fallback reward when plan tier cannot be resolved, in cents.
-  referrerRewardCents     Int      @default(2500)
+  referrerRewardCents     Int      @default(500)
   /// Referrer reward when referred creator subscribes to Lite, in cents.
   /// Added with the V2 LITE/PRO/MAX restructure: without it LITE fell through
-  /// to `referrerRewardCents` (2500), paying MORE for a $49 Lite conversion
-  /// than for a $149 Pro one.
-  referrerRewardLiteCents Int      @default(1000)
+  /// to the legacy fallback instead of its explicit $5 cash reward.
+  referrerRewardLiteCents Int      @default(500)
   /// Referrer reward when referred creator subscribes to Pro, in cents.
-  referrerRewardProCents  Int      @default(2000)
+  referrerRewardProCents  Int      @default(1500)
   /// Referrer reward when referred creator subscribes to Max, in cents.
   referrerRewardMaxCents  Int      @default(3000)
   /// Attribution cookie window in days.
   attributionWindowDays   Int      @default(30)
   /// Minimum approved balance before a creator can withdraw, in cents.
   minWithdrawalCents      Int      @default(2000)
-  /// Stripe Coupon id (e.g. `coupon_xxx`) — admin creates in Stripe Dashboard.
+  /// Legacy/history only. Cash-only referrals never apply this stored coupon.
   stripeCouponId          String?
-  /// Optional Promotion Code id for auto-apply at checkout.
+  /// Legacy/history only. Cash-only referrals never apply this stored code.
   stripePromotionCodeId   String?
   updatedAt               DateTime @updatedAt
 }
@@ -9253,7 +9252,7 @@ model CreatorReferralCode {
   id                    String   @id @default(cuid())
   userId                String   @unique
   code                  String   @unique
-  /// Per-referrer Stripe Promotion Code (promo_xxx) — auto-created from program coupon.
+  /// Legacy/history only. New codes are not provisioned or applied at checkout.
   stripePromotionCodeId String?
   createdAt             DateTime @default(now())
 

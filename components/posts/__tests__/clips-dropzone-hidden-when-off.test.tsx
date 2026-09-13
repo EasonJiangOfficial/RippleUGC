@@ -85,7 +85,7 @@ describe("the uploader follows the send-to-editor toggle", () => {
     mount();
     expect(await screen.findByTestId("clips-dropzone")).toBeTruthy();
     expect(screen.getByTestId("clips-file-input")).toBeTruthy();
-    expect(screen.getByText("Or choose files")).toBeTruthy();
+    expect(screen.getByText("Choose multiple files")).toBeTruthy();
   });
 
   it("OFF hides the drop zone, the picker and its helper copy", async () => {
@@ -95,7 +95,7 @@ describe("the uploader follows the send-to-editor toggle", () => {
     await turnOff();
     expect(screen.queryByTestId("clips-dropzone")).toBeNull();
     expect(screen.queryByTestId("clips-file-input")).toBeNull();
-    expect(screen.queryByText("Or choose files")).toBeNull();
+    expect(screen.queryByText("Choose multiple files")).toBeNull();
     expect(screen.queryByText("Drag your files here")).toBeNull();
   });
 

@@ -55,73 +55,21 @@ beforeEach(() => {
 });
 
 describe("getReferralCheckoutDiscounts", () => {
-  it("uses per-referrer promotion code when present", async () => {
+  it("returns no checkout discount even when a legacy per-referrer promo exists", async () => {
     const discounts = await getReferralCheckoutDiscounts("user-1");
-    expect(discounts).toEqual([{ promotion_code: "promo_katie" }]);
-  });
-
-  it("lazy-provisions referrer promo when missing", async () => {
-    mockPrisma.creatorReferralCode.findUnique.mockResolvedValue({
-      id: "rc_1",
-      userId: "referrer-1",
-      code: "katie",
-      stripePromotionCodeId: null,
-    });
-    promoMock.ensureReferrerStripePromotionCode.mockResolvedValue("promo_new");
-
-    const discounts = await getReferralCheckoutDiscounts("user-1");
-    expect(discounts).toEqual([{ promotion_code: "promo_new" }]);
-    expect(promoMock.ensureReferrerStripePromotionCode).toHaveBeenCalled();
-  });
-
-  it("falls back to program promotion code when referrer has none", async () => {
-    mockPrisma.creatorReferralCode.findUnique.mockResolvedValue(null);
-    const discounts = await getReferralCheckoutDiscounts("user-1");
-    expect(discounts).toEqual([{ promotion_code: "promo_program" }]);
-  });
-
-  it("falls back to coupon when no promotion codes", async () => {
-    mockPrisma.creatorReferralCode.findUnique.mockResolvedValue(null);
-    settingsMock.getReferralProgramSettings.mockResolvedValue({
-      stripePromotionCodeId: null,
-      stripeCouponId: "coupon_abc",
-    });
-    const discounts = await getReferralCheckoutDiscounts("user-1");
-    expect(discounts).toEqual([{ coupon: "coupon_abc" }]);
-  });
-
-  it("returns undefined when program inactive", async () => {
-    settingsMock.isReferralProgramActive.mockResolvedValue(false);
-    expect(await getReferralCheckoutDiscounts("user-1")).toBeUndefined();
-  });
-
-  it("returns undefined for self-referral", async () => {
-    mockPrisma.referralAttribution.findUnique.mockResolvedValue({
-      status: "SIGNED_UP",
-      isSelfReferral: true,
-      referralCodeId: "rc_1",
-    });
-    expect(await getReferralCheckoutDiscounts("user-1")).toBeUndefined();
+    expect(discounts).toBeUndefined();
+    expect(promoMock.ensureReferrerStripePromotionCode).not.toHaveBeenCalled();
   });
 });
 
 describe("applyReferralDiscountToCheckoutSessionParams", () => {
-  it("omits allow_promotion_codes when discount applied", async () => {
-    const params = await applyReferralDiscountToCheckoutSessionParams(
-      "user-1",
-      BASE_PARAMS,
-    );
-    expect(params.discounts).toEqual([{ promotion_code: "promo_katie" }]);
-    expect(params).not.toHaveProperty("allow_promotion_codes");
+  it.each(["month", "year"])("does not attach a referral coupon to %s checkout", async cadence => {
+    const base = { ...BASE_PARAMS, metadata: { cadence } };
+    await expect(applyReferralDiscountToCheckoutSessionParams("user-1", base)).resolves.toBe(base);
   });
 
-  it("keeps allow_promotion_codes when no referral discount", async () => {
-    mockPrisma.referralAttribution.findUnique.mockResolvedValue(null);
-    const params = await applyReferralDiscountToCheckoutSessionParams(
-      "user-1",
-      BASE_PARAMS,
-    );
-    expect(params.allow_promotion_codes).toBe(true);
-    expect(params.discounts).toBeUndefined();
+  it("preserves an unrelated checkout discount exactly", async () => {
+    const base = { ...BASE_PARAMS, allow_promotion_codes: undefined, discounts: [{ coupon: "coupon_loyalty" }] };
+    await expect(applyReferralDiscountToCheckoutSessionParams("user-1", base)).resolves.toBe(base);
   });
 });

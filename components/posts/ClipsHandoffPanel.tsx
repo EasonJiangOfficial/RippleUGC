@@ -25,7 +25,7 @@
  * answers a different question: does the footage on THIS post go to an editor,
  * or is the creator just attaching their own material?
  *
- * With it OFF there is no uploader: no drop zone, no "Or choose files". The
+ * With it OFF there is no uploader: no drop zone, no "Choose multiple files".
  * toggle itself and any files already attached stay on screen.
  *
  * It is LOCAL STATE, with NO new column, on purpose. The persisted fact is
@@ -111,9 +111,14 @@ function labelFor(kind: string): string {
  * uploads are NOT that column: with the panel mounted, a creator who dropped
  * six clips would still be told "Attach your clips to this post first".
  */
-const EditAssetCountContext = createContext<boolean | null>(null);
+export interface EditAssetReadiness {
+  readonly hasStoredAssets: boolean;
+  readonly hasPendingUploads: boolean;
+}
 
-export function useHasEditAssets(): boolean | null {
+const EditAssetCountContext = createContext<EditAssetReadiness | null>(null);
+
+export function useHasEditAssets(): EditAssetReadiness | null {
   return useContext(EditAssetCountContext);
 }
 
@@ -320,13 +325,12 @@ export function ClipsHandoffPanel({
             setRows((prev) => prev.filter((r) => r.id !== tempId));
             continue;
           }
-          // A cap refusal applies to every file still queued behind this one,
-          // so drop this file and the rest of the queue, and say it once rather
-          // than five times.
-          const dropped = new Set(queued.slice(i).map((q) => q.tempId));
-          setRows((prev) => prev.filter((r) => !dropped.has(r.id)));
+          // A refusal belongs to THIS file. A per-file size rule or a transient
+          // transfer failure says nothing about the valid files behind it, and
+          // even the aggregate byte cap can admit a smaller later file. Remove
+          // only the failed row and let the serial queue test every neighbor.
+          setRows((prev) => prev.filter((r) => r.id !== tempId));
           setError(e instanceof Error ? e.message : "That file could not be added.");
-          break;
         }
       }
     },
@@ -368,12 +372,17 @@ export function ClipsHandoffPanel({
   const editorName =
     access.editors.length > 1 ? null : access.editorName?.trim() || null;
 
-  // Only CONFIRMED files count — an in-flight upload is not yet something the
-  // editor can open.
-  const hasStoredAssets = rows.some((r) => r.progress === null);
+  // A handoff is valid only when there is confirmed footage AND the selected
+  // batch has fully settled. Keeping an older confirmed file eligible while a
+  // newer row is still uploading can unmount this panel mid-queue when Send
+  // succeeds, leaving the rest of the creator's selection behind.
+  const assetReadiness: EditAssetReadiness = {
+    hasStoredAssets: rows.some((r) => r.progress === null),
+    hasPendingUploads: rows.some((r) => r.progress !== null),
+  };
 
   return (
-    <EditAssetCountContext.Provider value={hasStoredAssets}>
+    <EditAssetCountContext.Provider value={assetReadiness}>
     <div className="flex flex-col gap-3" data-testid="clips-handoff-panel">
       {/* ── The per-post send-to-editor switch ─────────────────────────────
           ⛔ NO `description`. Owner, 2026-08-31, from a screenshot: the
@@ -432,7 +441,7 @@ export function ClipsHandoffPanel({
           htmlFor={inputId}
           className="mt-3 inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-themed px-3 text-xs font-medium text-themed hover:bg-[var(--surface-secondary)]"
         >
-          Or choose files
+          Choose multiple files
         </label>
         <input
           id={inputId}

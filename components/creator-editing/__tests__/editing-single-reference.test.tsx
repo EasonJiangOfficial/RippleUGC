@@ -173,6 +173,10 @@ describe("the send panel a creator lands on", () => {
     expect(screen.queryByTestId("editing-submit-video-input")).toBeNull();
     expect(screen.queryByText("Choose a video")).toBeNull();
     expect(await screen.findByTestId("raw-clips-area")).toBeTruthy();
+    const input = (await screen.findByLabelText(
+      "Choose multiple files",
+    )) as HTMLInputElement;
+    expect(input.multiple).toBe(true);
   });
 
   it("has a reference video SELECTOR, and it is the inspiration slide-out", async () => {

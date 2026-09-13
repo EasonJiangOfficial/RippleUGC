@@ -482,7 +482,7 @@ describe("mutation certainty and no blind retries", () => {
         .schedule(scheduleInput, "key")
         .catch((error) => error);
       expect(error).toMatchObject({
-        kind: "TRANSPORT",
+        kind: timeout ? "TIMEOUT" : "TRANSPORT",
         outcome: "UNKNOWN_COMMIT",
       });
       expect(String(error)).not.toContain("private transport body");

@@ -16,13 +16,26 @@
  * assertion below is on what is IN THE DOM after a real click.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
 import { RIPPLE_POOL_LABEL } from "@/lib/editor/send-clips-copy";
+
+const upload = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/upload/edit-asset-upload", () => ({
+  uploadEditAssetFile: (...args: unknown[]) => upload(...args),
+  deleteEditAsset: vi.fn(),
+  isUploadCancelled: () => false,
+}));
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: false }),
@@ -97,6 +110,7 @@ describe("the raw-clips section locks itself after a send", () => {
       ok: true,
       body: { poolRequest: true, duplicate: false, creativePhase: "NOT_STARTED" },
     };
+    upload.mockReset();
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -154,6 +168,46 @@ describe("the raw-clips section locks itself after a send", () => {
         };
       }),
     );
+  });
+
+  it("does not let an existing final video bypass a pending multi-file selection", async () => {
+    const first = deferred<Record<string, unknown>>();
+    const second = deferred<Record<string, unknown>>();
+    upload.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    render(section());
+
+    const send = await screen.findByRole("button", { name: SEND_LABEL });
+    expect(send).not.toBeDisabled();
+    fireEvent.change(await screen.findByTestId("clips-file-input"), {
+      target: {
+        files: [
+          new File(["one"], "one.mp4", { type: "video/mp4" }),
+          new File(["two"], "two.mp4", { type: "video/mp4" }),
+        ],
+      },
+    });
+
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    expect(send).toBeDisabled();
+    expect(screen.getByTestId("clips-handoff-panel")).toBeTruthy();
+
+    await act(async () => first.resolve({
+      assetId: "asset-one",
+      filename: "one.mp4",
+      kind: "VIDEO",
+      sizeBytes: 3,
+    }));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    expect(send).toBeDisabled();
+    expect(screen.getByTestId("clips-handoff-panel")).toBeTruthy();
+
+    await act(async () => second.resolve({
+      assetId: "asset-two",
+      filename: "two.mp4",
+      kind: "VIDEO",
+      sizeBytes: 3,
+    }));
+    await waitFor(() => expect(send).not.toBeDisabled());
   });
 
   it("keeps unsent notes when a draft gains its id, but never carries them to another post", async () => {

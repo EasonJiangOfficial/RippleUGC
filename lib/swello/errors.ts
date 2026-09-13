@@ -2,6 +2,7 @@
  * that a previous attempt with the same operation identity did not commit. */
 export type SwelloOutcome = "READ_FAILED" | "REFUSED" | "UNKNOWN_COMMIT";
 export type SwelloErrorKind =
+  | "TIMEOUT"
   | "TRANSPORT"
   | "BACKOFF"
   | "HTTP"

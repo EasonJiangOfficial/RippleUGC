@@ -150,7 +150,7 @@ export class SwelloClient {
         });
       } catch {
         throw new SwelloError(
-          "TRANSPORT",
+          controller.signal.aborted ? "TIMEOUT" : "TRANSPORT",
           mutation ? "UNKNOWN_COMMIT" : "READ_FAILED",
         );
       }
