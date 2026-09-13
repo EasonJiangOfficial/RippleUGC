@@ -377,6 +377,8 @@ export async function persistBoostedFeedPage(args: {
           !row ||
           row.connectedAccountId !== account.id ||
           row.platform !== account.platform ||
+          (finalizedBridgeMetrics !== null &&
+            differenceInDays(now, row.postedAt) <= freezeDays) ||
           row.viewsFrozen ||
           row.excludeFromEarnings ||
           row.markedIrrelevantAt

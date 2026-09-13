@@ -348,6 +348,44 @@ describe("refreshManualAccount", () => {
     expect(mocks.refreshPublic).toHaveBeenCalledTimes(1);
   });
 
+  it("uses public metrics when the existing target date is active despite an old source date", async () => {
+    mocks.accountFindMany.mockResolvedValueOnce([pfm()]);
+    mocks.postFindMany
+      .mockResolvedValueOnce([{
+        platformPostId: "old-post", platform: "INSTAGRAM",
+        permalinkUrl: "https://www.instagram.com/reel/old-post/", caption: null,
+        mediaUrl: null, mediaType: "REEL", postedAt: new Date("2026-07-01T10:00:00Z"),
+        viewCount: 91, likeCount: 8, commentCount: 3, shareCount: 2,
+        viewsSyncedAt: new Date("2026-07-15T10:00:00Z"), viewsFrozen: true,
+      }])
+      .mockResolvedValueOnce([{
+        connectedAccountId: "boosted", platform: "INSTAGRAM",
+        platformPostId: "old-post",
+        permalinkUrl: "https://www.instagram.com/reel/old-post/",
+        postedAt: new Date("2026-09-05T10:00:00Z"), viewsFrozen: false,
+      }]);
+    mocks.sync.mockResolvedValue({
+      synced: 0, errors: 0,
+      feedCoverage: {
+        complete: true,
+        observedAt: "2026-09-13T10:00:00Z",
+        platformPostIds: ["old-post"],
+        refreshedPlatformPostIds: [],
+      },
+    });
+
+    await refreshManualAccount(account({
+      boostedFeedSyncState: {
+        v: 1, platform: "INSTAGRAM", campaignId: "campaign", handle: "creator",
+        pageId: "native-ig", phase: "refresh", cursor: null, previousCursor: null,
+        startDate: null, completedAt: null, nextSyncAt: "2026-09-14T00:00:00Z", revision: 1,
+      },
+    }));
+
+    expect(mocks.persistPublic).not.toHaveBeenCalled();
+    expect(mocks.refreshPublic).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the exact target freeze-day boundary active", async () => {
     mocks.campaignFindFirst.mockResolvedValue({ viewFreezeDays: 14 });
     mocks.accountFindMany.mockResolvedValueOnce([pfm()]);
