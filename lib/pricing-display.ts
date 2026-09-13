@@ -853,7 +853,6 @@ export const PLAN_LANDING_NOT_INCLUDED_LITE = [
  */
 export const PLAN_LANDING_NOT_INCLUDED_PRO = [
   "AI research agent",
-  "Planner runway (open slots held per UGC Deal)",
 ] as const;
 
 /**
@@ -881,7 +880,7 @@ export const PLAN_LANDING_NOT_INCLUDED_PRO = [
  * render THIS, through `planLines` / `planNotLines` in that catalogue.
  *
  * "Not included" is the OWNER'S two per tier (*"Lite: video editing, boosted
- * deals"*; Pro: what Max adds — the agent and the planner runway, see
+ * deals"*; Pro: what Max adds — the research agent, see
  * `PLAN_LANDING_NOT_INCLUDED_PRO`). Max lacks nothing and prints no list.
  */
 export const PLAN_CARD_LINES: Readonly<
@@ -906,7 +905,7 @@ export const PLAN_CARD_LINES: Readonly<
       `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month`,
       "Inspiration library",
     ],
-    not: ["AI research agent", "Planner runway"],
+    not: ["AI research agent"],
   },
   max: {
     get: [
@@ -916,7 +915,7 @@ export const PLAN_CARD_LINES: Readonly<
       `Unlimited UGC deals, ${INCLUDED_BOOSTED_CAMPAIGNS.MAX} boosted included`,
       "Video editing done for you",
       `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month`,
-      "AI research agent, 4x planner runway",
+      "AI research agent",
     ],
     not: [],
   },
