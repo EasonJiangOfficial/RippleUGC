@@ -174,6 +174,84 @@ describe("Swello reads", () => {
     expect(result.data.posts[0].url).toBeNull();
     expect(result.data.posts[0].posted_at).toBeNull();
   });
+  it("accepts provider scheduled-date metadata without inventing a publication timestamp", async () => {
+    const { client } = setup(json(page({ posts: [
+      {
+        ...post,
+        status: "assigned",
+        posted_at: "2026-09-13",
+        posted_at_source: "scheduled",
+      },
+      {
+        ...post,
+        id: "tiktok_leap_day",
+        status: "assigned",
+        posted_at: "2028-02-29",
+        posted_at_source: "scheduled",
+      },
+    ] })));
+    const result = await client.posts({ status: "all" });
+    expect(result.data.posts[0]).toMatchObject({
+      status: "assigned",
+      posted_at: null,
+      posted_at_source: "scheduled",
+    });
+    expect(result.data.posts[1]).toMatchObject({
+      status: "assigned",
+      posted_at: null,
+      posted_at_source: "scheduled",
+    });
+  });
+  it("discards even an ISO timestamp when its provider provenance is scheduled", async () => {
+    const { client } = setup(json(page({ posts: [{
+      ...post,
+      status: "posted",
+      posted_at: "2026-09-13T17:32:00Z",
+      posted_at_source: "scheduled",
+    }] })));
+    const result = await client.posts({ status: "all" });
+    expect(result.data.posts[0]).toMatchObject({
+      status: "posted",
+      posted_at: null,
+      posted_at_source: "scheduled",
+    });
+  });
+  it.each([
+    ["2026-02-30", "scheduled"],
+    ["2026-9-13", "scheduled"],
+    ["2025-02-29", "scheduled"],
+    ["2026-09-13T17:32:00", "scheduled"],
+    ["2026-09-13junk", "scheduled"],
+    ["2026-09-13", undefined],
+    ["2026-09-13", "actual"],
+  ])("rejects ambiguous or invalid date-only posted_at %s with source %s", async (posted_at, posted_at_source) => {
+    await expect(setup(json(page({ posts: [{
+      ...post,
+      status: "posted",
+      posted_at,
+      ...(posted_at_source === undefined ? {} : { posted_at_source }),
+    }] }))).client.posts({ status: "all" })).rejects.toMatchObject({
+      outcome: "READ_FAILED",
+      kind: "INVALID_RESPONSE",
+    });
+  });
+  it("preserves a strict actual publication timestamp and keeps updated_at strict", async () => {
+    const published = await setup(json(page({ posts: [{
+      ...post,
+      status: "posted",
+      posted_at: "2026-09-13T17:32:00Z",
+      posted_at_source: "actual",
+    }] }))).client.posts({ status: "all" });
+    expect(published.data.posts[0].posted_at).toBe("2026-09-13T17:32:00Z");
+
+    await expect(setup(json(page({ posts: [{
+      ...post,
+      updated_at: "2026-09-13",
+    }] }))).client.posts({ status: "all" })).rejects.toMatchObject({
+      outcome: "READ_FAILED",
+      kind: "INVALID_RESPONSE",
+    });
+  });
   it("returns capabilities as unknown without guessing fields", async () => {
     const { client } = setup(json({ new_contract: ["opaque"] }));
     expect(await client.capabilities()).toEqual({ new_contract: ["opaque"] });

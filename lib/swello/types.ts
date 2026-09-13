@@ -2,6 +2,15 @@ import { z } from "zod";
 
 const id = z.number().int().positive();
 const iso = z.string().datetime({ offset: true });
+const calendarDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+const scheduledCalendarDate = z
+  .string()
+  .regex(calendarDatePattern)
+  .refine((value) => {
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(parsed.getTime())
+      && parsed.toISOString().slice(0, 10) === value;
+  }, "Invalid calendar date");
 const platform = z.enum(["instagram", "tiktok", "youtube", "facebook"]);
 // Scheduling handoff v1 (September 7): human-run accounts are assigned, then
 // "in progress" while publishing. Both still belong to the scheduled group.
@@ -49,7 +58,7 @@ export const swelloPostSchema = z
     content_id: id.optional(),
     status: state,
     url: z.string().url().nullable(),
-    posted_at: iso.nullable(),
+    posted_at: z.union([iso, scheduledCalendarDate]).nullable(),
     updated_at: iso.optional(),
     stats: z
       .object({
@@ -66,7 +75,23 @@ export const swelloPostSchema = z
     posted_at_source: z.string().nullable().optional(),
     facebook: z.unknown().optional(),
   })
-  .passthrough();
+  .passthrough()
+  .superRefine((post, context) => {
+    if (
+      post.posted_at
+      && calendarDatePattern.test(post.posted_at)
+      && post.posted_at_source !== "scheduled"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["posted_at"],
+        message: "Date-only posted_at requires scheduled provenance",
+      });
+    }
+  })
+  .transform((post) => post.posted_at_source === "scheduled"
+    ? { ...post, posted_at: null }
+    : post);
 export const swelloPostsPageSchema = z
   .object({
     data: z
