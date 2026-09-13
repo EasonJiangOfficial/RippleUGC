@@ -241,6 +241,7 @@ interface ApiCampaign {
 }
 
 interface ApiTarget {
+  status?: string;
   igFacebookCrosspost?: boolean | null;
   viewCount: number | null;
   connectedAccount: { platform: string; username?: string } | null;
@@ -3383,7 +3384,7 @@ function Row({
   });
   const scheduledLabel = formatScheduled(post.scheduledAt);
   const providerTimes = (post.targets ?? []).flatMap(target => {
-    const terminalStatus = ["FAILED", "CANCELLED"].includes(target.status) ? target.status.toLowerCase() : null;
+    const terminalStatus = target.status && ["FAILED", "CANCELLED"].includes(target.status) ? target.status.toLowerCase() : null;
     const hasTime = !!target.remoteScheduledFor && Number.isFinite(Date.parse(target.remoteScheduledFor));
     return hasTime || terminalStatus ? [{
       time: hasTime ? target.remoteScheduledFor : null,
