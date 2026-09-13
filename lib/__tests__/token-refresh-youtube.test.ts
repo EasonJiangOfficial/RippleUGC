@@ -79,6 +79,7 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     provider: "META_DIRECT",
     providerAccountId: null,
     boostedFacebookCrosspost: null,
+    boostedFacebookScrapeUrl: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     campaignId: null,

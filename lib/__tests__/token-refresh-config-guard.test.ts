@@ -96,6 +96,7 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     provider: "YOUTUBE_DIRECT",
     providerAccountId: null,
     boostedFacebookCrosspost: null,
+    boostedFacebookScrapeUrl: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     campaignId: null,
