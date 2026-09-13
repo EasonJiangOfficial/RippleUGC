@@ -69,7 +69,9 @@ export async function findPfmBoostedCounterpart(
 ): Promise<ConnectedAccount | null> {
   // PFM's TikTok platformUserId is an app-scoped open id, while the public
   // resolver returns a secUid. Post overlap cannot prove full feed coverage.
-  if (metricPlatform === "TIKTOK" || !nativeIdentity) return null;
+  // Public Facebook Page/profile ids and PFM's platformUserId have no proven
+  // shared namespace. Numeric equality is not identity evidence.
+  if (metricPlatform === "TIKTOK" || metricPlatform === "FACEBOOK" || !nativeIdentity) return null;
   const candidates = await prisma.connectedAccount.findMany({
     where: {
       userId: account.userId,

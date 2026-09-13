@@ -66,6 +66,12 @@ import {
   createManualRefreshContext,
   refreshManualAccount,
 } from "@/lib/sync/manual-account-refresh";
+import { findPfmBoostedCounterpart } from "@/lib/sync/pfm-boosted-bridge";
+
+it.each(["123456789", "opaque-page-token"])('does not equate Facebook public id %s with a PFM identity', async nativeId => {
+  expect(await findPfmBoostedCounterpart(account(), nativeId, "FACEBOOK")).toBeNull();
+  expect(mocks.accountFindMany).not.toHaveBeenCalled();
+});
 
 function account(patch: Partial<ConnectedAccount> = {}): ConnectedAccount {
   return {
