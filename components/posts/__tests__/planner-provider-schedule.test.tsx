@@ -13,7 +13,7 @@ const tiktokTime = "2026-09-13T00:29:00Z";
 const target = (platform: string, time: string | null) => ({
   status: "SCHEDULED",
   viewCount: null, connectedAccount: { platform, username: `${platform.toLowerCase()}_creator` },
-  remoteScheduledFor: time, providerStatus: "queued", providerPostedAt: "2026-09-13T00:31:00Z",
+  remoteScheduledFor: time, providerStatus: "queued" as string | null, providerPostedAt: "2026-09-13T00:31:00Z",
 });
 
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); });
