@@ -411,7 +411,7 @@ export function nextOverflowCategoryEnvVar(
   return `${base}_${MAX_OVERFLOW_CATEGORIES + 1}`;
 }
 
-export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/zfapJstXCx";
+export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/G7EqMRW5FU";
 
 /**
  * A Discord snowflake is a 64-bit id rendered as decimal digits. Discord's
@@ -446,7 +446,7 @@ export function discordCommunityInviteUrl(): string {
  * and `DISCORD_EDITOR_INVITE_URL` is the knob. Rotating the env var is an env
  * change; rotating the constant is a deploy.
  */
-export const DEFAULT_DISCORD_EDITOR_INVITE_URL = "https://discord.gg/pTyZQC4uHK";
+export const DEFAULT_DISCORD_EDITOR_INVITE_URL = "https://discord.gg/czZGwahdPB";
 
 /** The invite link shown to an EDITOR. Grants the Editor role on join. */
 export function discordEditorInviteUrl(): string {
