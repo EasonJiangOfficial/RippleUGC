@@ -57,7 +57,7 @@ vi.mock("@/lib/sync/boosted-feed-refresh", () => ({
   refreshBoostedFeedAccount: (...args: unknown[]) => mocks.refreshPublic(...args),
   persistBoostedFeedPage: (...args: unknown[]) => mocks.persistPublic(...args),
 }));
-vi.mock("@/worker/boosted-facebook-refresh", () => ({ refreshBoostedFacebookAccount: (...args: unknown[]) => mocks.refreshFacebook(...args) }));
+vi.mock("@/lib/sync/boosted-facebook-refresh", () => ({ refreshBoostedFacebookAccount: (...args: unknown[]) => mocks.refreshFacebook(...args) }));
 vi.mock("@/lib/analytics/view-snapshots", () => ({
   appendViewSnapshot: (...args: unknown[]) => mocks.snapshot(...args),
 }));

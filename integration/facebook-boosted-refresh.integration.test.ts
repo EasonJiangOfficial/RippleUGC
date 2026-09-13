@@ -15,7 +15,7 @@ vi.mock("@/lib/analytics/view-snapshots", async original => {
   } };
 });
 import { prisma as workerDb } from "@/lib/prisma";
-import { persistFacebookPage, runBoostedFacebookRefresh, type FacebookSyncState } from "@/worker/boosted-facebook-refresh";
+import { persistFacebookPage, runBoostedFacebookRefresh, type FacebookSyncState } from "@/lib/sync/boosted-facebook-refresh";
 import type { FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
 const db = makeTestPrisma();
 const NOW = new Date("2026-09-07T08:00:00Z");

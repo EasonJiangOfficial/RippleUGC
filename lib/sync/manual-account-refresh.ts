@@ -302,7 +302,7 @@ export async function refreshManualAccount(
   const context = options.context ?? createManualRefreshContext();
   const eligibleFacebook = account.platform === "INSTAGRAM" && account.provider === "PARTNER" && !!account.campaignId && !!account.boostedFacebookScrapeUrl && !account.disconnectedAt;
   const facebookPromise = eligibleFacebook
-    ? import("@/worker/boosted-facebook-refresh").then(({ refreshBoostedFacebookAccount }) => refreshBoostedFacebookAccount(
+    ? import("@/lib/sync/boosted-facebook-refresh").then(({ refreshBoostedFacebookAccount }) => refreshBoostedFacebookAccount(
         { userId: account.userId, accountId: account.id },
         { pfmContext: { syncs: context.pfmSyncs } },
       ))
