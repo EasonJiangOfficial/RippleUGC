@@ -3962,7 +3962,7 @@ export function PlannerSlideout({
                       {t.facebookAnalytics?.permalinkUrl ? <a href={t.facebookAnalytics.permalinkUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-themed hover:underline">Facebook<ExternalLink className="h-3 w-3 opacity-70" /></a> : <p className="text-sm font-medium text-themed">Facebook</p>}
                       <p className="text-[10px] text-themed-dim">Cross-posted via Instagram · {formatHandle(t.connectedAccount.username)}</p>
                       {t.facebookAnalytics && <p className="mt-0.5 text-[10px] text-themed-dim">{formatViewCount(t.facebookAnalytics.viewCount ?? 0)} views · {fmtNumber(t.facebookAnalytics.likeCount ?? 0)} likes</p>}
-                      {!t.facebookAnalytics && t.remoteScheduledFor && <time dateTime={t.remoteScheduledFor} className="mt-0.5 block text-[10px] text-themed-dim">{format(new Date(t.remoteScheduledFor), "MMM d, h:mm a")}</time>}
+                      {t.remoteScheduledFor && <time dateTime={t.remoteScheduledFor} className="mt-0.5 block text-[10px] text-themed-dim">{format(new Date(t.remoteScheduledFor), "MMM d, h:mm a")}</time>}
                     </div>
                     <Badge variant={t.status === "FAILED" ? "error" : t.facebookAnalytics ? "success" : "default"} className="shrink-0 text-[10px]">{t.status === "FAILED" ? "Scheduling failed" : t.facebookAnalytics ? "Published" : t.remoteScheduledFor ? "Scheduled via Instagram" : "Scheduling…"}</Badge>
                   </div>
