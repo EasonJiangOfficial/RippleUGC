@@ -1,15 +1,18 @@
 import { expect, it } from "vitest";
-import { spawn } from "node:child_process";
-import { mkdtempSync, existsSync, readFileSync, rmSync, rmdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { boundaryFile, boundaryScratch, installFullsuiteHelper, removeBoundaryScratch, spawnBoundaryBash } from "./helpers/offline-boundary";
 import path from "node:path";
 import { once } from "node:events";
 
-const helper = path.resolve("scripts/fullsuite.sh");
+const mkdtempSync = (_prefix: string) => boundaryScratch();
+const tmpdir = () => "/tmp";
+const existsSync = (file: string) => boundaryFile(path.dirname(file), "exists", path.basename(file)) === "true";
+const readFileSync = (file: string, _encoding: string) => boundaryFile(path.dirname(file), "read", path.basename(file));
+const rmdirSync = (file: string) => boundaryFile(path.dirname(file), "rmdir", path.basename(file));
+const rmSync = (file: string, options?: { recursive: boolean; force: boolean }) => options?.recursive ? removeBoundaryScratch(file) : boundaryFile(path.dirname(file), "unlink", path.basename(file));
 async function owner(lock: string) {
-  const child = spawn("bash", ["-c", 'source "$1"; fullsuite_lock_acquire 0 || exit 9; echo READY; read -r command; if [ "$command" = term ]; then kill -TERM "${BASHPID:-$$}"; fi; if [ "$command" = subshell ]; then ( fullsuite_lock_release ); test -d "$FULLSUITE_LOCK" || exit 21; fi', "proof", helper], {
-    env: { ...process.env, FULLSUITE_LOCK: lock, FULLSUITE_LOCK_OWNER: "synthetic-lock-test" }, stdio: ["pipe", "pipe", "pipe"],
-  });
+  const dir = path.dirname(lock);
+  installFullsuiteHelper(dir);
+  const child = spawnBoundaryBash(dir, 'source ./fullsuite.sh; fullsuite_lock_acquire 0 || exit 9; echo READY; read -r command; if [ "$command" = term ]; then kill -TERM "${BASHPID:-$$}"; fi; if [ "$command" = subshell ]; then ( fullsuite_lock_release ); test -d "$FULLSUITE_LOCK" || exit 21; fi', { FULLSUITE_LOCK: lock, FULLSUITE_LOCK_OWNER: "synthetic-lock-test" });
   const exited = once(child, "exit");
   await new Promise<void>((resolve, reject) => {
     child.stdout!.once("data", data => String(data).includes("READY") ? resolve() : reject(new Error("No lock receipt")));

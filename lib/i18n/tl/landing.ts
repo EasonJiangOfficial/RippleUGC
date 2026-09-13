@@ -653,6 +653,7 @@ export const landing = {
   "plan.getHeading": "Ang makukuha mo",
   "plan.notHeading": "Hindi kasama",
   "plan.recommendedForYou": "Inirerekomenda para sa iyo",
+  "plan.railsTipLabel": "Tungkol sa pag-post gamit ang phone at walang phone",
   "plan.railsSummary":
     "Libre ang automatic na pag-post sa bawat plan, at kailangan nito ng account na naka-warm up na, dahil hindi nito wina-warm up ang account para sa iyo. Ang Ripple team ang nagwa-warm up ng mga account mo sa totoong mga telepono at nagpo-post para sa iyo. Para lang sa hands-on na pag-post at sa pag-edit ang credits.",
 

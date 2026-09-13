@@ -629,6 +629,7 @@ export const landing = {
   "plan.getHeading": "Yang kamu dapat",
   "plan.notHeading": "Tidak termasuk",
   "plan.recommendedForYou": "Direkomendasikan untukmu",
+  "plan.railsTipLabel": "Tentang posting dengan dan tanpa ponsel",
   "plan.railsSummary":
     "Posting otomatis gratis di semua paket, dan butuh akun yang sudah dipanaskan, karena fitur ini tidak memanaskan akun untuk kamu. Tim Ripple memanaskan akun kamu di HP sungguhan dan memposting untuk kamu. Kredit hanya untuk posting yang dikerjakan tim dan untuk editing.",
 
