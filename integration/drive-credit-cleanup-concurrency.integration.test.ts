@@ -37,7 +37,7 @@ it("does not cascade a reference committed while cleanup waits for the Video row
       userId,
       filename: "drive-race.mp4",
       storagePath,
-      sizeBytes: 1n,
+      sizeBytes: BigInt(1),
       mimeType: "video/mp4",
       driveFileId: null,
     },
