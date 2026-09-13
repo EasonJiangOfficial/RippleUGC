@@ -713,7 +713,12 @@ export const postForMeProvider: PostingProvider = {
     }
 
     const feedDrain = cached
-      ? { items: cached.feed, seenPostIds: new Set(cached.seenPostIds), complete: false }
+      ? {
+          items: cached.feed,
+          seenPostIds: new Set(cached.seenPostIds),
+          refreshedPostIds: new Set<string>(),
+          complete: false,
+        }
       : await prepare(() => fetchSocialAccountFeed(
       providerAccountId,
       account.platform,
@@ -1606,6 +1611,7 @@ export const postForMeProvider: PostingProvider = {
               complete: feedDrain.complete,
               observedAt: observedAt.toISOString(),
               platformPostIds: [...seenPostIds],
+              refreshedPlatformPostIds: [...feedDrain.refreshedPostIds],
             },
           }
         : {}),
@@ -1960,6 +1966,7 @@ const DEFAULT_FEED_PAGE_RETRY_WAIT_MS = 1_000;
 interface PfmFeedDrain {
   items: PfmFeedItem[];
   seenPostIds: Set<string>;
+  refreshedPostIds: Set<string>;
   complete: boolean;
 }
 
@@ -1972,6 +1979,7 @@ async function fetchSocialAccountFeed(
 ): Promise<PfmFeedDrain> {
   const items: PfmFeedItem[] = [];
   const seenPostIds = new Set<string>();
+  const refreshedPostIds = new Set<string>();
   let cursor: string | null = null;
   // PFM doesn't promise sort order on the feed endpoint (see comment on
   // findRecentSocialAccount), so we can't assume "new videos always land on
@@ -2097,6 +2105,7 @@ async function fetchSocialAccountFeed(
           continue;
         }
       }
+      if (canonical) refreshedPostIds.add(canonical);
       items.push(item);
     }
 
@@ -2128,7 +2137,7 @@ async function fetchSocialAccountFeed(
   // single-page completion shape.
   const complete = !truncated &&
     (lastHasMore === false || (!cursor && lastHasMore !== true));
-  return { items, seenPostIds, complete };
+  return { items, seenPostIds, refreshedPostIds, complete };
 }
 
 /**
