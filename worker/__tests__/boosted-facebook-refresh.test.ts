@@ -10,11 +10,12 @@ vi.mock("@/lib/analytics/view-snapshots", () => ({ appendViewSnapshot: mocks.sna
 vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({ mirrorThumbnails: mocks.mirror, platformPostThumbnailFields: () => ({ mediaUrl: null, thumbnailMirroredAt: null }) }));
 vi.mock("@/lib/capacity/instrument", () => ({ meterRapidApiRequest: vi.fn(), captureRapidApiHeaders: vi.fn() }));
 vi.mock("@/lib/usage/meter", () => ({ meterUsage: vi.fn() }));
-import { checkpointFacebookPage, persistFacebookPage, runBoostedFacebookRefresh, type FacebookSyncState } from "../boosted-facebook-refresh";
+vi.mock("@/lib/swello/status-sync", () => ({ syncSwelloPostStatuses: vi.fn().mockResolvedValue({}) }));
+import { checkpointFacebookPage, persistFacebookPage, refreshBoostedFacebookAccount, runBoostedFacebookRefresh, type FacebookSyncState } from "../boosted-facebook-refresh";
 import { FacebookScraperError, type FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
 const NOW = new Date("2026-09-07T08:00:00Z");
-const state = (): FacebookSyncState => ({ v: 1, campaignId: "campaign", handle: "sample", pageId: "123", phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: NOW.toISOString(), revision: 0 });
-const account = () => ({ id: "account", userId: "owner", username: "sample", campaignId: "campaign", campaign: { viewFreezeDays: null }, boostedFacebookSyncState: null });
+const state = (): FacebookSyncState => ({ v: 1, campaignId: "campaign", handle: "https://www.facebook.com/sample", pageId: "123", phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: NOW.toISOString(), revision: 0 });
+const account = () => ({ id: "account", userId: "owner", username: "sample", campaignId: "campaign", boostedFacebookScrapeUrl: "https://www.facebook.com/sample", campaign: { viewFreezeDays: null }, boostedFacebookSyncState: null });
 const page = (cursor: string | null = null): FacebookPostPage => ({ cursor, posts: [{ id: "reel", sourceId: "source", url: "https://facebook.com/reel/123/", postedAt: NOW, caption: null, thumbnail: null, mediaType: "VIDEO", views: 150, likes: 10, comments: null, shares: 3 }] });
 const stored = (over = {}) => ({ id: "stored", viewCount: 200, likeCount: 20, commentCount: 5, shareCount: 7, postedAt: NOW, viewsFrozen: false, excludeFromEarnings: false, markedIrrelevantAt: null, scheduledPostTarget: null, ...over });
 beforeEach(() => {
@@ -23,7 +24,7 @@ beforeEach(() => {
   mocks.tx.$queryRaw.mockResolvedValue([{ id: "account" }]);
   mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFacebookSyncState: null });
   mocks.tx.connectedAccount.update.mockResolvedValue({});
-  mocks.tx.platformPost.findMany.mockResolvedValue([]);
+  mocks.tx.platformPost.findMany.mockImplementation(async ({ where }: { where: { OR?: unknown; platformPostId?: string } }) => where.OR ? [] : where.platformPostId === "reel" ? [{ id: "new" }] : []);
   mocks.tx.platformPost.createMany.mockResolvedValue({ count: 1 });
   mocks.tx.platformPost.updateMany.mockResolvedValue({ count: 0 });
   mocks.tx.platformPost.findUnique.mockResolvedValue({ id: "new" });
@@ -33,6 +34,25 @@ beforeEach(() => {
 });
 const persist = (over = {}) => persistFacebookPage({ account: account(), expected: null, state: state(), page: page(), now: NOW, siteFreezeDays: 14, autoRefreshHour: 6, ...over });
 describe("durable Facebook pagination", () => {
+  it("manual refresh queries only the authenticated Instagram account", async () => {
+    const scraper = { resolvePage: vi.fn().mockResolvedValue("123"), posts: vi.fn().mockResolvedValue(page()) };
+    await refreshBoostedFacebookAccount({ userId: "owner", accountId: "account" }, { scraper, now: () => NOW, maxPages: 1 });
+    expect(mocks.findAccounts).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "account", userId: "owner", platform: "INSTAGRAM", boostedFacebookScrapeUrl: { not: null } }) }));
+  });
+  it("manual refresh bypasses the daily window but not a provider Retry-After", async () => {
+    const scraper = { resolvePage: vi.fn(), posts: vi.fn().mockResolvedValue(page()) };
+    const future = { ...state(), phase: "refresh" as const, completedAt: NOW.toISOString(), nextSyncAt: "2026-09-08T06:00:00Z" };
+    mocks.findAccounts.mockResolvedValue([{ ...account(), boostedFacebookSyncState: future }]);
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFacebookSyncState: future });
+    await refreshBoostedFacebookAccount({ userId: "owner", accountId: "account" }, { scraper, now: () => NOW, maxPages: 1 });
+    expect(scraper.posts).toHaveBeenCalledTimes(1);
+
+    const cooldown = { ...future, retryAfterUntil: "2026-09-07T08:02:00Z" };
+    mocks.findAccounts.mockResolvedValue([{ ...account(), boostedFacebookSyncState: cooldown }]);
+    scraper.posts.mockClear();
+    await refreshBoostedFacebookAccount({ userId: "owner", accountId: "account" }, { scraper, now: () => NOW, maxPages: 1 });
+    expect(scraper.posts).not.toHaveBeenCalled();
+  });
   it("reaches newly attached accounts beyond 100 accounts waiting for refresh", async () => {
     const waiting = Array.from({ length: 100 }, (_, i) => ({ ...account(), id: `waiting-${i}`, boostedFacebookSyncState: { ...state(), nextSyncAt: "2026-09-07T14:00:00Z" } }));
     mocks.findAccounts.mockResolvedValueOnce(waiting).mockResolvedValueOnce([account()]);
@@ -73,7 +93,7 @@ describe("durable Facebook pagination", () => {
     mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFacebookSyncState: saved });
     const scraper = { resolvePage: vi.fn(), posts: vi.fn().mockRejectedValue(new FacebookScraperError("rate-limit", 120000)) };
     expect(await runBoostedFacebookRefresh({ scraper, now: () => NOW })).toMatchObject({ status: "rate-limit", errors: 1 });
-    expect(mocks.tx.connectedAccount.update.mock.calls[0][0].data.boostedFacebookSyncState).toMatchObject({ cursor: "resume", completedAt: null, nextSyncAt: "2026-09-07T08:02:00.000Z" });
+    expect(mocks.tx.connectedAccount.update.mock.calls[0][0].data.boostedFacebookSyncState).toMatchObject({ cursor: "resume", completedAt: null, nextSyncAt: "2026-09-07T08:02:00.000Z", retryAfterUntil: "2026-09-07T08:02:00.000Z" });
     expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
   });
   it("rejects repeated/cyclic cursor pages", () => {
@@ -131,7 +151,7 @@ describe("explicit profile selection",()=>{
   const scraper={resolvePage:vi.fn(),posts:vi.fn()};const profileScraper={resolveAccount:vi.fn().mockResolvedValue("4"),posts:vi.fn().mockResolvedValue(page("next"))};
   expect(await runBoostedFacebookRefresh({scraper,profileScraper,now:()=>NOW,maxPages:1})).toMatchObject({pages:1,discovered:1});
   expect(scraper.resolvePage).not.toHaveBeenCalled();expect(scraper.posts).not.toHaveBeenCalled();
-  expect(profileScraper.resolveAccount).toHaveBeenCalledWith("sample");
+  expect(profileScraper.resolveAccount).toHaveBeenCalledWith("https://www.facebook.com/sample");
   expect(mocks.tx.connectedAccount.update.mock.calls[0][0].data.boostedFacebookSyncState).toMatchObject({resourceKind:"PROFILE",pageId:"4",cursor:"next"});
   expect(mocks.findAccounts.mock.calls[0][0].where).toMatchObject({provider:"PARTNER",campaign:{is:{fulfilment:"BOOSTED"}}});
  });

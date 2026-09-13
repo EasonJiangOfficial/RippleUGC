@@ -200,6 +200,8 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     },
     select: {
       id: true,
+      platform: true,
+      facebookCrosspostTargetId: true,
       caption: true,
       postedAt: true,
       connectedAccountId: true,
@@ -225,7 +227,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
   );
 
   // Pre-compute normalized captions
-  const enriched = posts.map((p) => ({
+  const enriched = posts.filter((p) => !p.facebookCrosspostTargetId && !(p.platform === "FACEBOOK" && p.connectedAccount.platform === "INSTAGRAM")).map((p) => ({
     ...p,
     normalizedCaption: normalizeCaption(p.caption),
     hashValue: p.hash?.hashFailed === false ? (p.hash?.hashValue ?? "") : "",
@@ -273,7 +275,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       // Must be different accounts AND different platforms — a unified
       // group holds at most one post per platform (IG + TikTok + YouTube).
       if (a.connectedAccountId === b.connectedAccountId) continue;
-      if (a.connectedAccount.platform === b.connectedAccount.platform) continue;
+      if ((a.platform ?? a.connectedAccount.platform) === (b.platform ?? b.connectedAccount.platform)) continue;
 
       // Must belong to the SAME campaign. Posts from different campaigns
       // (or with a null campaignId) are never the same unified video — a
@@ -401,8 +403,8 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
   }
 
   for (const cand of candidates) {
-    const aPlatform = cand.a.connectedAccount.platform;
-    const bPlatform = cand.b.connectedAccount.platform;
+    const aPlatform = cand.a.platform ?? cand.a.connectedAccount.platform;
+    const bPlatform = cand.b.platform ?? cand.b.connectedAccount.platform;
     const gA = groupOfPost.get(cand.a.id);
     const gB = groupOfPost.get(cand.b.id);
 
@@ -530,6 +532,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
             platformPost: {
               select: {
                 id: true,
+                platform: true,
                 caption: true,
                 postedAt: true,
                 connectedAccount: {
@@ -554,11 +557,11 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     const backfillCandidates: BackfillCandidate[] = [];
 
     for (const post of ungrouped) {
-      const postPlatform = post.connectedAccount.platform;
+      const postPlatform = post.platform ?? post.connectedAccount.platform;
       for (const group of existingGroups) {
         if (group.links.length >= 4) continue; // group already full
         const memberPlatforms = new Set(
-          group.links.map((l) => l.platformPost.connectedAccount.platform),
+          group.links.map((l) => l.platformPost.platform ?? l.platformPost.connectedAccount.platform),
         );
         if (memberPlatforms.has(postPlatform)) continue; // platform slot taken
 

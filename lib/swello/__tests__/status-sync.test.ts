@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { safeSwelloPostUrl } from "../status-sync";
+import { facebookCrosspostRetryWhere, safeSwelloPostUrl } from "../status-sync";
 it.each([
   ["https://www.instagram.com/reel/abc/?access_token=secret#secret", "instagram", "https://www.instagram.com/reel/abc/"],
   ["https://user:secret@instagram.com/reel/abc/", "instagram", null],
@@ -11,4 +11,15 @@ it.each([
   ["https://facebook.com/123", "facebook", null],
 ])("sanitizes %s only for its platform", (url, platform, expected) => {
   expect(safeSwelloPostUrl(url, platform!)).toBe(expected);
+});
+
+it("scopes late Facebook linkage to one eligible published Instagram target", () => {
+  expect(facebookCrosspostRetryWhere({ userId: "owner", accountId: "ig-account" })).toEqual({
+    remoteStatus: "posted",
+    accountMapping: { platform: "INSTAGRAM", connectedAccountId: "ig-account" },
+    scheduledPost: { userId: "owner", targets: { some: {
+      connectedAccountId: "ig-account", status: "PUBLISHED", igFacebookCrosspost: true,
+      facebookCrosspostPlatformPost: { is: null }, connectedAccount: { boostedFacebookScrapeUrl: { not: null } },
+    } } },
+  });
 });
