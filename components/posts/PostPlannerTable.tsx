@@ -1,4 +1,5 @@
 "use client";
+import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
 
 /**
  * PostPlannerTable — Notion-style database table for the post planner.
@@ -241,7 +242,10 @@ interface ApiCampaign {
 
 interface ApiTarget {
   viewCount: number | null;
-  connectedAccount: { platform: string } | null;
+  connectedAccount: { platform: string; username?: string } | null;
+  remoteScheduledFor?: string | null;
+  providerStatus?: string | null;
+  providerPermalink?: string | null;
 }
 
 interface ApiPost {
@@ -3377,6 +3381,13 @@ function Row({
     description: post.description,
   });
   const scheduledLabel = formatScheduled(post.scheduledAt);
+  const providerTimes = (post.targets ?? []).flatMap(target =>
+    target.remoteScheduledFor && Number.isFinite(Date.parse(target.remoteScheduledFor)) ? [{
+      time: target.remoteScheduledFor,
+      label: target.connectedAccount ? `${target.connectedAccount.platform}${target.connectedAccount.username ? ` · @${target.connectedAccount.username}` : ""}` : undefined,
+      status: target.providerStatus,
+      permalink: target.providerPermalink,
+    }] : []);
 
   // Block-card row visual — restores the pre-Notion-table per-post block
   // look: rounded card, brand-color left border, more padding, soft border,
@@ -3711,7 +3722,9 @@ function Row({
         // Any selector that isn't scoped inside this cell silently grabs the
         // row instead (and then "hover" hovers 1,336px of empty space).
         data-testid="planner-date-cell"
-        className="col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"
+        className={providerTimes.length
+          ? "col-start-2 col-span-2 row-start-3 sm:col-start-4 sm:col-span-1 sm:row-start-auto min-w-0 flex flex-col gap-1"
+          : "col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"}
         // The row spreads dnd-kit's drag listeners on itself, so a press that
         // starts in this cell would otherwise arm a row drag.
         onPointerDown={(e) => e.stopPropagation()}
@@ -3722,6 +3735,7 @@ function Row({
           }
         }}
       >
+        {providerTimes.length > 0 && <span className="text-micro text-themed-dim">Requested</span>}
         {canEditSchedule ? (
           <DateTimePicker
             value={toLocalDatetimeValue(post.scheduledAt)}
@@ -3749,6 +3763,8 @@ function Row({
             {scheduledLabel}
           </span>
         )}
+        {providerTimes.length > 0 && <ProviderScheduleTimes times={providerTimes} compact />}
+        {providerTimes.length > 0 && providerTimes.length < (post.targets?.length ?? 0) && <span className="text-micro text-themed-dim">Other account times not returned</span>}
       </div>
     </div>
   );
