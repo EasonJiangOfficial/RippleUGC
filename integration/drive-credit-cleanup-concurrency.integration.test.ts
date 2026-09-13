@@ -51,9 +51,12 @@ it("does not cascade a reference committed while cleanup waits for the Video row
   const inserted = new Promise<void>((resolve) => {
     referenceInserted = resolve;
   });
+  let writerPid = 0;
 
   const writer = writerDb.$transaction(
     async (tx) => {
+      const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      writerPid = backend.pid;
       await tx.scheduledPost.create({
         data: {
           id: postId,
@@ -78,27 +81,30 @@ it("does not cascade a reference committed while cleanup waits for the Video row
 
   const deadline = Date.now() + 3_000;
   let cleanupWaitedForLock = false;
-  while (Date.now() < deadline && !cleanupWaitedForLock) {
-    const waits = await observerDb.$queryRaw<Array<{ waiting: boolean }>>`
-      SELECT TRUE AS waiting
-      FROM pg_stat_activity
-      WHERE datname = current_database()
-        AND usename = current_user
-        AND wait_event_type = 'Lock'
-        AND query ILIKE '%FOR UPDATE%'
-      LIMIT 1
-    `;
-    cleanupWaitedForLock = waits.length === 1;
-    if (!cleanupWaitedForLock) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+  try {
+    while (Date.now() < deadline && !cleanupWaitedForLock) {
+      const waits = await observerDb.$queryRaw<Array<{ waiting: boolean }>>`
+        SELECT TRUE AS waiting
+        FROM pg_stat_activity
+        WHERE datname = current_database()
+          AND usename = current_user
+          AND wait_event_type = 'Lock'
+          AND query ILIKE '%FOR UPDATE%'
+          AND ${writerPid} = ANY(pg_blocking_pids(pid))
+        LIMIT 1
+      `;
+      cleanupWaitedForLock = waits.length === 1;
+      if (!cleanupWaitedForLock) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
     }
+  } finally {
+    releaseWriter();
+    await writer;
   }
-  expect(cleanupWaitedForLock).toBe(true);
-
-  releaseWriter();
-  await writer;
 
   expect(await cleanup).toEqual({ rowDeleted: false, storageDeleted: false });
+  expect(cleanupWaitedForLock).toBe(true);
   expect(deleteStorageObject).not.toHaveBeenCalled();
   expect(await observerDb.video.count({ where: { id: videoId } })).toBe(1);
   expect(

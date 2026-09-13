@@ -23,10 +23,10 @@ function run(anchor: string, scope: Record<string, unknown>, tx: unknown) {
 function fixture(consent: boolean, needsApproval = false, targets: Record<string, unknown>[] = []) {
   const folder = { userId: "u", campaignId: "c", igFacebookCrosspost: consent, swelloUseAccountDefaults: null, campaign: { fulfilment: "BOOSTED", defaultHashtags: [] } };
   const row = { id: "post" };
-  const tx = { $queryRaw: vi.fn(), postTarget: { findMany: vi.fn(async () => targets), updateMany: vi.fn(), createMany: vi.fn() }, scheduledPost: { updateMany: vi.fn(async () => ({ count: 1 })), findUnique: vi.fn(async () => row), update: vi.fn(), create: vi.fn(async (args) => args.data) } };
+  const tx = { $queryRaw: vi.fn(), video: { updateMany: vi.fn(async () => ({ count: 1 })) }, postTarget: { findMany: vi.fn(async () => targets), updateMany: vi.fn(), createMany: vi.fn() }, scheduledPost: { updateMany: vi.fn(async () => ({ count: 1 })), findUnique: vi.fn(async () => row), update: vi.fn(), create: vi.fn(async (args) => args.data) } };
   const createScheduledPostRow = vi.fn(async (_intent, create) => create());
   const scope = { folder, hasExplicitSwelloIntent, lockDriveImportSettingsInTx: async () => [], buildDriveTargetSeeds: () => [], claimed: { id: "post", targets }, args: { videoId: "video", fileName: "video.mp4" }, rowStatus: needsApproval ? "PENDING_APPROVAL" : "SCHEDULED", label: "test", driveFolderRail: () => true, DriveSwelloSettingsRefusal: Error, resolveDriveIngestCaption: () => "caption", resolveFillHashtags: () => [], moved: false, hasOwnTargets: targets.length > 0, needsApproval, CAMPAIGN_FULFILMENT: { BOOSTED: "BOOSTED" }, stampPremiumRail: () => true, createScheduledPostRow, loadEffectivePlan: async () => "MAX", video: { id: "video" }, autoCaption: "caption", scheduleTime: new Date(), status: "SCHEDULED", INITIAL_TOP_SORT_ORDER: 1, fileIndex: 0, youtubeTitle: "video" };
-  return { tx, scope, createScheduledPostRow };
+  return { tx, scope: { ...scope, storagePath: "videos/video.mp4", file: { id: "drive-file" } }, createScheduledPostRow };
 }
 it.each([false, true])("refuses a planned native Instagram target under folder consent %s before writing", async consent => {
   const target = { id: "target", igFacebookCrosspost: null, swelloUseAccountDefaults: null, connectedAccount: { userId: "u", campaignId: "c", platform: "INSTAGRAM" } };
@@ -37,6 +37,7 @@ it.each([false, true])("refuses a planned native Instagram target under folder c
 it.each([false, true])("reserves lost-account new import consent %s without publishing/charge intent", async consent => {
   const { tx, scope, createScheduledPostRow } = fixture(consent);
   const result = await run("const driveCampaignBoosted", scope, tx);
+  expect(tx.video.updateMany).toHaveBeenCalledWith({ where: { id: "video", userId: "u", storagePath: "videos/video.mp4", driveFileId: null }, data: { driveFileId: "drive-file" } });
   expect(createScheduledPostRow.mock.calls[0][0]).toMatchObject({ willPublish: false, hasTargets: false });
   expect(result.publishTransport).toBe("SWELLO_PENDING");
 });
