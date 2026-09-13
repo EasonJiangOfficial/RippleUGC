@@ -4,7 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { refundableCredits, refundCreditsInTx } from "@/lib/credits/refund";
-import { isHalfCreditMultiple } from "@/lib/credits/rates";
+import { readSwelloBillingAllocation } from "./billing-allocation";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { SwelloClient } from "./client";
@@ -82,10 +82,10 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
     const cancels = all.filter(row => row.action === "CANCEL" && row.accountMappingId === op.accountMappingId);
     if (cancels.length > 1 || cancels.some(row => op.state !== "RECEIPT_CONFIRMED" || row.revision !== 1 || row.remoteAccountId !== op.remoteAccountId || row.remoteContentId !== op.remoteContentId || row.remotePostId !== op.remotePostId || row.requestHash !== hash(row.requestBody) || canonicalSwelloRequest(row.requestBody) !== canonicalSwelloRequest({ scheduleOperationId: op.id, remoteContentId: op.remoteContentId, remotePostId: op.remotePostId, platform: source.platform.toLowerCase() }))) return refuse("INVALID_GROUP");
   }
-  const unitRefund = stamp.credit.required / group.length;
+  const targetRefunds = readSwelloBillingAllocation(stamp.credit, stamp.source.targets);
   if (all.some(op => op.action === "CANCEL" && !group.some(schedule => schedule.accountMappingId === op.accountMappingId))) return refuse("INVALID_GROUP");
-  if (!isHalfCreditMultiple(unitRefund) || unitRefund <= 0 || stamp.credit.charged - stamp.credit.refunded !== stamp.credit.required) return refuse("INVALID_GROUP");
-  return { post, group, confirmed, all, targets, stamp, unitRefund };
+  if (!targetRefunds || stamp.credit.charged - stamp.credit.refunded !== stamp.credit.required) return refuse("INVALID_GROUP");
+  return { post, group, confirmed, all, targets, stamp, targetRefunds };
 }
 
 /** Entire paid group never attempted HTTP. Preserve its immutable journal;
@@ -136,11 +136,13 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     await acquireCreditAccountLock(tx, account.id);
     const funding = await refundableCredits(tx, account.id, "SCHEDULED_POST", input.scheduledPostId);
     const completed = scope.all.filter(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED");
-    if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + completed.length * scope.unitRefund || funding.refundableCredits < scope.unitRefund) return refuse("FUNDING_CHANGED");
+    const targetRefund = scope.targetRefunds[op.accountMappingId];
+    const completedRefunds = completed.reduce((total, row) => total + scope.targetRefunds[row.accountMappingId], 0);
+    if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + completedRefunds || funding.refundableCredits < targetRefund) return refuse("FUNDING_CHANGED");
     // Provider cancellation is durably proven; temporary NULL is private to
     // this refund transaction. Never weaken the shared legacy refund guard.
     await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: null } });
-    const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: input.scheduledPostId, credits: scope.unitRefund, idempotencyKey: `swello:remote-cancel:${op.id}`, memo: "Confirmed Swello target cancellation" });
+    const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: input.scheduledPostId, credits: targetRefund, idempotencyKey: `swello:remote-cancel:${op.id}`, memo: "Confirmed Swello target cancellation" });
     if (!refund.ok) return refuse("FUNDING_CHANGED");
     await tx.postTarget.update({ where: { id: target.id }, data: { status: "CANCELLED" } });
     const remaining = await tx.postTarget.count({ where: { scheduledPostId: input.scheduledPostId, status: { not: "CANCELLED" } } });

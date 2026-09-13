@@ -28,6 +28,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { RenderResult } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+vi.mock("@/components/credits/use-credit-balance", async importOriginal => ({ ...await importOriginal<typeof import("@/components/credits/use-credit-balance")>(), useCreditBalance: () => ({ balance: { metered: true, postCostCredits: 0.5 } }) }));
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -223,10 +224,10 @@ async function advanceTo(
   });
 }
 
-function renderComposer(): RenderResult {
+function renderComposer(campaign = CAMPAIGN): RenderResult {
   return render(
     <NewVideoComposer
-      campaigns={[CAMPAIGN]}
+      campaigns={[campaign]}
       onCreated={vi.fn()}
       onConnectAccounts={vi.fn()}
     />,
@@ -241,8 +242,8 @@ function fileInput(view: RenderResult): HTMLInputElement {
 }
 
 /** ONE campaign ⇒ no campaign step. Post path ⇒ video, caption, platforms, schedule. */
-async function walkToSchedule(user: ReturnType<typeof userEvent.setup>) {
-  const view = renderComposer();
+async function walkToSchedule(user: ReturnType<typeof userEvent.setup>, campaign = CAMPAIGN) {
+  const view = renderComposer(campaign);
   await user.click(screen.getByRole("button", { name: /^Post/ }));
   // Post asks one-or-many first now (owner, 2026-08) — "Just one" is the
   // single-post walk this file has always exercised.
@@ -264,6 +265,11 @@ async function walkToSchedule(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("the per-post rail toggle is gone", () => {
+  it.each([true, false, null])("quotes the inherited Facebook default %s on schedule", async boostedFacebookCrosspost => {
+    setupFetch(gate());
+    await walkToSchedule(userEvent.setup(), { ...CAMPAIGN, connectedAccounts: CAMPAIGN.connectedAccounts.map(a => ({ ...a, boostedFacebookCrosspost })) });
+    expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent(boostedFacebookCrosspost ? "1 credit" : "0.5 credits");
+  });
   it("never renders on the schedule step", async () => {
     setupFetch(gate());
     const user = userEvent.setup();

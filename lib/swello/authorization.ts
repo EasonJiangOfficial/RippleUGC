@@ -8,7 +8,8 @@ import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { refundableCredits } from "@/lib/credits/refund";
 import { debitCreditsInTx } from "@/lib/credits/debit";
 import { creditSpendRefusal } from "@/lib/credits/kill-switch";
-import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE, premiumPostChargeState, reconcilePremiumPostCharge } from "@/lib/scheduling/hooks";
+import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE, premiumPostChargeState } from "@/lib/scheduling/hooks";
+import { buildSwelloBillingAllocation, readSwelloBillingAllocation, swelloBillingSchema, type SwelloBillingAllocation } from "./billing-allocation";
 import { canonicalSwelloRequest, prepareSwelloOperationInTx } from "./operation-journal";
 import { buildSwelloScheduleSnapshotInTx, SWELLO_SOURCE_KIND } from "./schedule-snapshot";
 import { swelloScheduleDispatchConfig } from "./config";
@@ -31,7 +32,7 @@ export interface SwelloScheduleAuthorization {
   operationIds: string[];
   operationHashes: Record<string, string>;
   media: { issuedAt: string; expiresAt: string; sourceHash: string };
-  credit: { accountId: string; required: number; charged: number; refunded: number };
+  credit: { accountId: string; required: number; charged: number; refunded: number; billing?: SwelloBillingAllocation };
 }
 export class SwelloAuthorizationRefusal extends Error {
   constructor(readonly reason: "DISABLED" | "INVALID_INPUT" | "SOURCE_CHANGED" | "TRANSPORT_OWNED" | "PRIOR_OPERATION" | "MEDIA_EXPIRED" | "CREDIT_REFUSED" | "FUNDING_CHANGED") {
@@ -59,7 +60,7 @@ const authorizationSchema = z.object({
   expectedOperationCount: z.number().int().positive(), operationIds: z.array(z.string().min(1)).min(1),
   operationHashes: z.record(digestSchema),
   media: z.object({ issuedAt: z.string().datetime(), expiresAt: z.string().datetime(), sourceHash: digestSchema }).strict(),
-  credit: z.object({ accountId: z.string().min(1), required: z.number().positive().finite(), charged: z.number().nonnegative().finite(), refunded: z.number().nonnegative().finite() }).strict(),
+  credit: z.object({ accountId: z.string().min(1), required: z.number().positive().finite(), charged: z.number().nonnegative().finite(), refunded: z.number().nonnegative().finite(), billing: swelloBillingSchema.optional() }).strict(),
 }).strict();
 
 /** Untrusted persisted JSON must fail closed, including invalid dates/duplicates.
@@ -71,6 +72,7 @@ export function parseSwelloScheduleAuthorization(value: unknown): SwelloSchedule
   const stamp = parsed.data;
   // An older timestamp-based stamp must not gain broader authority on upgrade.
   if (stamp.source.kind !== SWELLO_SOURCE_KIND) return null;
+  if (!readSwelloBillingAllocation(stamp.credit, stamp.source.targets)) return null;
   const ids = new Set(stamp.operationIds);
   const lifetime = Date.parse(stamp.media.expiresAt) - Date.parse(stamp.media.issuedAt);
   if (ids.size !== stamp.operationIds.length || ids.size !== stamp.expectedOperationCount || Object.keys(stamp.operationHashes).length !== ids.size || [...ids].some(id => !stamp.operationHashes[id]) || !Number.isFinite(lifetime) || lifetime <= 0 || lifetime > MEDIA_LIFETIME_SECONDS * 1_000) return null;
@@ -134,14 +136,15 @@ export async function authorizeSwelloSchedule(input: {
     if (freshAccount.status === "FROZEN" || (await creditSpendRefusal(tx)).refused) return refuse("CREDIT_REFUSED");
     const totals = () => refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, input.scheduledPostId);
     let funding = await totals();
-    const required = PREMIUM_POST_CREDITS * source.targets.length;
+    let billing: SwelloBillingAllocation | undefined = buildSwelloBillingAllocation(source.targets);
+    let required = Object.values(billing.targetCredits).reduce((a, b) => a + b, 0);
 
     if (prior.length) {
       const stamp = parseSwelloScheduleAuthorization(prior[0].authorizationSnapshot);
       if (current.publishTransport !== "SWELLO" || !stamp || stamp.kind !== SWELLO_AUTHORIZATION_KIND || stamp.revision !== input.revision || stamp.expectedOperationCount !== source.targets.length || stamp.operationIds.length !== prior.length || prior.length !== source.targets.length || hash(stamp.source) !== stamp.sourceHash || stamp.sourceHash !== hash(fullSource)) return refuse("PRIOR_OPERATION");
       if (prior.some(op => op.action !== "SCHEDULE" || op.revision !== input.revision || op.state !== "INTENT" || op.firstAttemptAt || stamp.operationHashes?.[op.id] !== op.requestHash || hash(op.requestBody) !== op.requestHash || !stamp.operationIds.includes(op.id) || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp))) return refuse("PRIOR_OPERATION");
       if (new Set(prior.map(op => op.accountMappingId)).size !== source.targets.length || source.targets.some(t => !prior.some(op => op.accountMappingId === t.accountMappingId && op.remoteAccountId === t.remoteAccountId))) return refuse("PRIOR_OPERATION");
-      if (stamp.credit.accountId !== account.id || stamp.credit.required !== required || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.refundableCredits !== required) return refuse("FUNDING_CHANGED");
+      if (stamp.credit.accountId !== account.id || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.refundableCredits !== stamp.credit.required) return refuse("FUNDING_CHANGED");
       if (+new Date(stamp.media.issuedAt) > Date.now() || +new Date(stamp.media.expiresAt) - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
       return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: true };
     }
@@ -156,10 +159,14 @@ export async function authorizeSwelloSchedule(input: {
     }
     if (funding.refundableCredits === 0) {
       const charge = await premiumPostChargeState(input.userId, input.scheduledPostId, tx);
-      const debit = await debitCreditsInTx(tx, { userId: input.userId, plan: source.effectivePlan, action: "PREMIUM_POST", unitCount: source.targets.length, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, idempotencyKey: charge.idempotencyKey, memo: "Swello authorized schedule" });
+      const debit = await debitCreditsInTx(tx, { userId: input.userId, plan: source.effectivePlan, action: "PREMIUM_POST", unitCount: required / PREMIUM_POST_CREDITS, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, idempotencyKey: charge.idempotencyKey, memo: "Swello authorized schedule" });
       if (!debit.ok || !debit.metered) return refuse("CREDIT_REFUSED");
     } else {
-      await reconcilePremiumPostCharge({ tx, userId: input.userId, plan: source.effectivePlan, postId: input.scheduledPostId, targetCount: source.targets.length, onPremiumRail: true, origin: "CREATOR_API" });
+      // A pre-funded legacy post retains its actual historic platform charge.
+      // No retroactive surcharge, refund, or inferred new billing allocation.
+      required = PREMIUM_POST_CREDITS * source.targets.length;
+      billing = undefined;
+      if (funding.refundableCredits !== required) return refuse("FUNDING_CHANGED");
     }
     funding = await totals();
     if (funding.refundableCredits !== required) return refuse("FUNDING_CHANGED");
@@ -175,7 +182,7 @@ export async function authorizeSwelloSchedule(input: {
       operationIds: operations.map(op => op.id).sort(),
       operationHashes: Object.fromEntries(operations.map(op => [op.id, op.requestHash])),
       media: { issuedAt: issuedAt.toISOString(), expiresAt: expiresAt.toISOString(), sourceHash: hash(initialMedia) },
-      credit: { accountId: account.id, required, charged: funding.chargedCredits, refunded: funding.alreadyRefundedCredits },
+      credit: { accountId: account.id, required, charged: funding.chargedCredits, refunded: funding.alreadyRefundedCredits, ...(billing ? { billing } : {}) },
     };
     const stamped = await tx.swelloOperation.updateMany({ where: { id: { in: stamp.operationIds }, state: "INTENT", authorizationSnapshot: { equals: Prisma.DbNull } }, data: { authorizationSnapshot: stamp as unknown as Prisma.InputJsonObject } });
     if (stamped.count !== source.targets.length) return refuse("PRIOR_OPERATION");

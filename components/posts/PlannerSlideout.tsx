@@ -159,6 +159,7 @@ import {
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 interface CampaignAccountInfo {
+  boostedFacebookCrosspost?: boolean | null;
   swelloTikTokDefaultsAvailable?: boolean;
   swelloYouTubeDefaultsAvailable?: boolean;
   swelloInstagramAvailable?: boolean;
@@ -1249,6 +1250,9 @@ export function PlannerSlideout({
     if (!a.tokenExpiresAt) return true;
     return new Date(a.tokenExpiresAt) > new Date();
   });
+  // Facebook shares Instagram's remote target but adds one billable platform.
+  const scheduleBillablePlatforms = selectedAccounts.size + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && (swelloInstagramByAccount[a.id] ?? a.boostedFacebookCrosspost) === true).length : 0);
+  const existingBillablePlatforms = (existingPost?.targets.length ?? 0) + (existingPost?.premiumRail ? existingPost.targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && t.igFacebookCrosspost === true).length : 0);
 
   /**
    * ⛳ FLIPPING THE TOGGLE MUST NOT KEEP A SELECTION FROM THE OTHER RAIL.
@@ -3026,17 +3030,17 @@ export function PlannerSlideout({
                 <PremiumPostCostSuffix
                   partnerRail={existingPost.premiumRail === true}
                   boostLive={existingPost.premiumRail === true}
-                  platformCount={existingPost.targets.length}
+                  platformCount={existingBillablePlatforms}
                   testId="self-approve-cost-label"
                 />
               </Button>
               <span className="text-xs text-themed-dim">
                 {existingPost.premiumRail
                   ? hasExplicitSwelloConsent
-                    ? `Posting costs ${premiumApproveCredits(existingPost.targets.length)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
+                    ? `Posting costs ${premiumApproveCredits(existingBillablePlatforms)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
                     : approveSpendsCreditsCopy({
                       audience: "creator",
-                      credits: premiumApproveCredits(existingPost.targets.length),
+                      credits: premiumApproveCredits(existingBillablePlatforms),
                     })
                   : "Publishes at the scheduled time once approved."}
               </span>
@@ -5737,7 +5741,7 @@ export function PlannerSlideout({
           boostLive={
             activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
           }
-          platformCount={selectedAccounts.size}
+          platformCount={scheduleBillablePlatforms}
           // A HELD post is not debited on create — `POST /api/posts` passes
           // `willPublish: !needsApproval` — so the sentence must say WHEN, or
           // it promises a charge that does not land until Approve is pressed.
@@ -5782,7 +5786,7 @@ export function PlannerSlideout({
             boostLive={
               activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
             }
-            platformCount={selectedAccounts.size}
+            platformCount={scheduleBillablePlatforms}
             testId="schedule-post-cost-label"
           />
         </Button>

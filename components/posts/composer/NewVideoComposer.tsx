@@ -266,6 +266,7 @@ import type {
 // ─── Wire shapes ────────────────────────────────────────────────────────────
 
 export interface ComposerAccount {
+  readonly boostedFacebookCrosspost?: boolean | null;
   readonly id: string;
   readonly platform: string;
   readonly username: string;
@@ -1039,6 +1040,7 @@ export function NewVideoComposer({
    * (app/api/posts/route.ts:453). A pending deal therefore gets the note and
    * the note tells it that nothing is charged yet.
    */
+  const billablePlatforms = accountIds.length + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && a.boostedFacebookCrosspost === true).length : 0);
   const postCostNote = (
     <PremiumPostCostNote
       /* FOLLOWS THE TOGGLE once the boost is live: a normal pick is free, so a
@@ -1052,7 +1054,7 @@ export function NewVideoComposer({
             : false
       }
       boostLive={composerCampaignBoosted}
-      platformCount={accountIds.length}
+      platformCount={billablePlatforms}
     />
   );
 
@@ -5198,7 +5200,7 @@ export function NewVideoComposer({
                     <PremiumPostCostSuffix
                       partnerRail={premiumRail}
                       boostLive={composerCampaignBoosted}
-                      platformCount={accountIds.length}
+                      platformCount={billablePlatforms}
                       /* Same id the planner slide-out's suffix carries, so one
                          assertion covers both schedule controls. */
                       testId="schedule-post-cost-label"

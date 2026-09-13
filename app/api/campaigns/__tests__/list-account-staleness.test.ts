@@ -82,6 +82,15 @@ async function invoke() {
     }>;
   }>;
 }
+it("selects the saved Facebook default for the planner quote without selecting credentials", async () => {
+  campaignFindManyMock.mockResolvedValue([campaignWith([account({ boostedFacebookCrosspost: true })])]);
+  const [campaign] = await invoke();
+  expect(campaign.connectedAccounts[0]).toMatchObject({ boostedFacebookCrosspost: true });
+  const select = campaignFindManyMock.mock.calls[0][0].include.connectedAccounts.select;
+  expect(select.boostedFacebookCrosspost).toBe(true);
+  expect(select.accessToken).toBeUndefined();
+  expect(select.refreshToken).toBeUndefined();
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

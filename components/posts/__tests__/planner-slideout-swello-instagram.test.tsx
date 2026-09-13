@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-const f = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
+const f = vi.hoisted(() => ({ metered: false, toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
+vi.mock("@/components/credits/use-credit-balance", async importOriginal => ({ ...await importOriginal<typeof import("@/components/credits/use-credit-balance")>(), useCreditBalance: () => ({ balance: { metered: f.metered, postCostCredits: 0.5 } }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }) }));
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "synthetic-user" } }, status: "authenticated" }) }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => f.toast }));
@@ -11,7 +12,29 @@ import { PlannerSlideout, parsePlannerInstagramDraft } from "../PlannerSlideout"
 const account = { id: "mapped", platform: "INSTAGRAM", username: "synthetic", tokenExpiresAt: null, provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: true };
 const props = { open: true, onClose: vi.fn(), campaignId: "campaign", campaignName: "Synthetic", campaignColor: "#123456", campaignAccounts: [account], campaigns: [{ id: "campaign", name: "Synthetic", color: "#123456", fulfilment: "BOOSTED" as const, connectedAccounts: [account] }], prefillDate: "2026-10-01", onPostCreated: vi.fn() };
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); vi.stubGlobal("EventSource", class { close() {} }); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }))); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { f.metered = false; cleanup(); vi.unstubAllGlobals(); });
+it("quotes the Facebook half-credit on both existing schedule cost surfaces", async () => {
+  f.metered = true;
+  render(<PlannerSlideout {...props} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" }));
+  expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("0.5");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" }));
+  expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("1 credit");
+  expect(screen.getByTestId("schedule-post-cost")).toHaveTextContent("1 credit");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" }));
+  expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("0.5");
+});
+it("quotes the saved Facebook default until explicit Instagram-only overrides it", async () => {
+  f.metered = true;
+  const defaultOn = { ...account, boostedFacebookCrosspost: true };
+  render(<PlannerSlideout {...props} campaignAccounts={[defaultOn]} campaigns={[{ ...props.campaigns[0], connectedAccounts: [defaultOn] }]} />);
+  const mode = await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" });
+  expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("1 credit");
+  fireEvent.click(mode);
+  expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("0.5");
+  fireEvent.click(screen.getByTestId("post-rail-toggle-NORMAL"));
+  expect(screen.queryByTestId("schedule-post-cost-label")).toBeNull();
+});
 it("starts unconfirmed, persists explicit IG-only choice and keeps Boosted Trial Reels hidden", async () => {
   const view = render(<PlannerSlideout {...props} />);
   const mode = await screen.findByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" });

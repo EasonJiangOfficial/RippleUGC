@@ -81,6 +81,7 @@ export async function GET(req: NextRequest) {
           // Needed client-side to decide PFM-vs-direct: only the direct
           // YouTube path (provider === "YOUTUBE_DIRECT") honors categoryId.
           provider: true,
+          boostedFacebookCrosspost: true,
           // Credential health. Stripped from the response below — it only
           // feeds the computed `tokenExpired` boolean the composer filters on.
           needsReauthAt: true,

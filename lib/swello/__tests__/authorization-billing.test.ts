@@ -1,0 +1,85 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+const f = vi.hoisted(() => ({ source: {} as any, funding: 0, charged: 0, transport: null as string | null, operations: [] as any[], debit: vi.fn(), stamp: undefined as any }));
+vi.mock("@/lib/prisma", () => ({ prisma: {
+  scheduledPost: { findUnique: async () => ({ userId: "user", video: { ...f.source.video, userId: "user", sizeBytes: BigInt(100) } }) },
+  $transaction: async (fn: (tx: unknown) => unknown) => fn({
+    $queryRaw: async () => [],
+    scheduledPost: { findUniqueOrThrow: async () => ({ publishTransport: f.transport }), update: async ({ data }: any) => { f.transport = data.publishTransport; } },
+    campaign: { findUniqueOrThrow: async () => ({ defaultHashtags: "" }) },
+    creditAccount: { findUnique: async () => ({ id: "credit" }), findUniqueOrThrow: async () => ({ id: "credit", status: "ACTIVE" }) },
+    swelloOperation: { findMany: async () => f.operations, updateMany: async ({ data }: any) => { f.stamp = data.authorizationSnapshot; f.operations.forEach(op => { op.authorizationSnapshot = f.stamp; }); return { count: f.operations.length }; } },
+  }),
+} }));
+vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: async () => "https://example.invalid/video.mp4" }));
+vi.mock("@/lib/credits/tx", () => ({ CREDIT_TX_OPTIONS: {}, acquireCreditAccountLock: vi.fn() }));
+vi.mock("@/lib/credits/refund", () => ({ refundableCredits: async () => ({ chargedCredits: f.charged, alreadyRefundedCredits: f.charged - f.funding, refundableCredits: f.funding }) }));
+vi.mock("@/lib/credits/debit", () => ({ debitCreditsInTx: (...args: unknown[]) => f.debit(...args) }));
+vi.mock("@/lib/credits/kill-switch", () => ({ creditSpendRefusal: async () => ({ refused: false }) }));
+vi.mock("@/lib/scheduling/hooks", () => ({ PREMIUM_POST_CREDITS: 0.5, SCHEDULED_POST_REF_TYPE: "SCHEDULED_POST", premiumPostChargeState: async () => ({ idempotencyKey: "stable-charge" }) }));
+vi.mock("../config", () => ({ swelloScheduleDispatchConfig: () => ({}) }));
+vi.mock("../client", () => ({ validateSwelloScheduleInput: (value: unknown) => value }));
+vi.mock("../operation-journal", () => ({ canonicalSwelloRequest: JSON.stringify, prepareSwelloOperationInTx: async (_tx: unknown, input: any) => {
+  const target = f.source.targets.find((t: any) => t.accountMappingId === input.accountMappingId);
+  const op = { id: `op-${input.accountMappingId}`, accountMappingId: input.accountMappingId, remoteAccountId: target.remoteAccountId, action: "SCHEDULE", revision: 1, state: "INTENT", firstAttemptAt: null, requestBody: input.requestBody, requestHash: createHash("sha256").update(JSON.stringify(input.requestBody)).digest("hex") };
+  f.operations.push(op); return op;
+} }));
+vi.mock("../schedule-snapshot", () => ({ SWELLO_SOURCE_KIND: "ripple-swello-source-v2", buildSwelloScheduleSnapshotInTx: async () => f.source }));
+import { authorizeSwelloSchedule, parseSwelloScheduleAuthorization } from "../authorization";
+const run = () => authorizeSwelloSchedule({ userId: "user", scheduledPostId: "post", revision: 1, transport: "SWELLO" });
+beforeEach(() => {
+  f.funding = f.charged = 0; f.transport = null; f.operations = []; f.stamp = undefined;
+  f.source = { kind: "ripple-swello-source-v2", campaignId: "campaign", scheduledAt: new Date(Date.now() + 86_400_000).toISOString(), description: "caption", hashtags: "", effectivePlan: "MAX", video: { id: "video", storagePath: "synthetic.mp4", sizeBytes: "100", mimeType: "video/mp4" }, targets: [
+    { targetId: "ig", connectedAccountId: "ig", accountMappingId: "ig", remoteAccountId: 1, platform: "INSTAGRAM", facebookCrosspost: true },
+    { targetId: "tt", connectedAccountId: "tt", accountMappingId: "tt", remoteAccountId: 2, platform: "TIKTOK" },
+    { targetId: "yt", connectedAccountId: "yt", accountMappingId: "yt", remoteAccountId: 3, platform: "YOUTUBE" },
+  ] };
+  f.debit.mockReset().mockImplementation(async (_tx, input) => { f.funding = input.unitCount * 0.5; f.charged += f.funding; return { ok: true, metered: true }; });
+});
+it("charges four platform units once while sending only three remote targets, and replays without debit", async () => {
+  await run();
+  expect(f.debit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ unitCount: 4, idempotencyKey: "stable-charge" }));
+  expect(f.operations).toHaveLength(3);
+  expect(f.operations[0].requestBody).toMatchObject({ accounts: [1], facebook_crosspost: true });
+  expect(f.stamp.credit).toMatchObject({ required: 2, billing: { targetCredits: { ig: 1, tt: 0.5, yt: 0.5 } } });
+  expect(parseSwelloScheduleAuthorization(f.stamp)).not.toBeNull();
+  expect(await run()).toMatchObject({ replayed: true });
+  expect(f.debit).toHaveBeenCalledOnce();
+});
+it.each([false, undefined])("charges three units when Facebook choice is %s", async choice => {
+  f.source.targets[0].facebookCrosspost = choice;
+  await run(); expect(f.stamp.credit.required).toBe(1.5);
+});
+it("does not retroactively debit an already funded legacy post with Facebook on", async () => {
+  f.funding = f.charged = 1.5;
+  await run(); expect(f.debit).not.toHaveBeenCalled();
+  expect(f.stamp.credit).toEqual({ accountId: "credit", required: 1.5, charged: 1.5, refunded: 0 });
+  expect(await run()).toMatchObject({ replayed: true });
+});
+it("refuses a repriced legacy stamp even when the ledger matches it", async () => {
+  f.funding = f.charged = 1.5;
+  await run();
+  f.stamp.credit.required = f.stamp.credit.charged = f.funding = f.charged = 3;
+  expect(parseSwelloScheduleAuthorization(f.stamp)).toBeNull();
+  await expect(run()).rejects.toMatchObject({ reason: "PRIOR_OPERATION" });
+  expect(f.debit).not.toHaveBeenCalled();
+});
+it("refuses inconsistent legacy funding rather than topping up or refunding", async () => {
+  f.funding = f.charged = 1;
+  await expect(run()).rejects.toMatchObject({ reason: "FUNDING_CHANGED" });
+  expect(f.debit).not.toHaveBeenCalled(); expect(f.operations).toHaveLength(0);
+});
+it("refuses a debit failure before preparing any remote operation", async () => {
+  f.debit.mockResolvedValue({ ok: false });
+  await expect(run()).rejects.toMatchObject({ reason: "CREDIT_REFUSED" });
+  expect(f.operations).toHaveLength(0);
+});
+it.each(["version", "total", "allocation"])("persisted parser fails closed on corrupt %s", async corruption => {
+  await run();
+  if (corruption === "version") f.stamp.credit.billing.version = 99;
+  if (corruption === "total") f.stamp.credit.required = 1.5;
+  if (corruption === "allocation") f.stamp.credit.billing.targetCredits.ig = 0.5;
+  expect(parseSwelloScheduleAuthorization(f.stamp)).toBeNull();
+  await expect(run()).rejects.toMatchObject({ reason: "PRIOR_OPERATION" });
+  expect(f.debit).toHaveBeenCalledOnce();
+});
