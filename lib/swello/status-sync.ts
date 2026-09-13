@@ -10,12 +10,21 @@ import { createHash } from "node:crypto";
 import { isSettledSwelloEdit } from "./remote-edit";
 import { linkSwelloPlatformPostInTx } from "./platform-post-link";
 import { enqueueSwelloPublicationEmailInTx } from "./publication-email";
+import { linkFacebookCrosspostInTx } from "./facebook-crosspost-link";
 
 const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const MIN_POLL_MS = 60_000;
 const DEFAULT_BUDGET = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_000 };
 type Budget = typeof DEFAULT_BUDGET;
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
+
+export function facebookCrosspostRetryWhere(scope: { userId: string; accountId: string }) {
+  return {
+    remoteStatus: "posted" as const,
+    accountMapping: { platform: "INSTAGRAM" as const, connectedAccountId: scope.accountId },
+    scheduledPost: { userId: scope.userId, targets: { some: { connectedAccountId: scope.accountId, status: "PUBLISHED" as const, igFacebookCrosspost: true, facebookCrosspostPlatformPost: { is: null }, connectedAccount: { boostedFacebookScrapeUrl: { not: null } } } } },
+  };
+}
 
 /** Only public post paths. Never retain userinfo, fragments, arbitrary paths,
  * redirects, or query credentials from a provider envelope. */
@@ -118,6 +127,9 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     }
     if (observation.status === "posted") {
       await linkSwelloPlatformPostInTx(tx, op.id, op.version + 1);
+      if (source.platform === "INSTAGRAM" && target.igFacebookCrosspost === true) {
+        await linkFacebookCrosspostInTx(tx, { targetId: target.id, connectedAccountId: source.connectedAccountId, facebook: observation.facebook });
+      }
       if (["SCHEDULED", "PUBLISHING", "FAILED"].includes(target.status)) {
         await enqueueSwelloPublicationEmailInTx(tx, { operationId: op.id, postId: post.id, targetId: target.id, userId: uid }, safeSwelloPostUrl);
       }
@@ -130,7 +142,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
  * No remote writes, credit, metrics or earnings mutation. Confirmed publication
  * queues a per-operation email in the same transaction; it never sends here.
  * Existing PlatformPost identity links may be attached without changing facts. */
-export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}, budget: Budget = DEFAULT_BUDGET) {
+export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}, budget: Budget = DEFAULT_BUDGET, facebookAccountScope?: { userId: string; accountId: string }) {
   const result = { checked: 0, applied: 0, unresolved: 0, stale: 0, requests: 0, capped: false };
   if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) return result;
   const config = swelloConfig();
@@ -144,11 +156,14 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
     if (await tx.swelloOperation.findFirst({ where: { action: "SCHEDULE", statusCheckedAt: { gt: new Date() } }, select: { id: true } })) return [];
     return tx.swelloOperation.findMany({ where: {
     action: "SCHEDULE", state: "RECEIPT_CONFIRMED", firstAttemptAt: { not: null }, remoteContentId: { not: null }, remotePostId: { not: null },
+    ...(facebookAccountScope ? facebookCrosspostRetryWhere(facebookAccountScope) : {}),
     AND: [
       { OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: new Date(Date.now() - MIN_POLL_MS) } }] },
-      // Terminal facts leave the scan. A missing public link gets at most one
-      // day of bounded followups; metrics do not justify polling this forever.
-      { OR: [{ remoteStatus: null }, { remoteStatus: { notIn: ["posted", "failed"] } }, { remoteStatus: "posted", remoteUrl: null, remoteObservedAt: { gte: new Date(Date.now() - 86_400_000) } }] },
+      ...(facebookAccountScope ? [] : [{ OR: [
+        { remoteStatus: null },
+        { remoteStatus: { notIn: ["posted", "failed"] } },
+        { remoteStatus: "posted", remoteUrl: null, remoteObservedAt: { gte: new Date(Date.now() - 86_400_000) } },
+      ] }]),
     ],
     }, select: candidateSelect, orderBy: [{ statusCheckedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }], take: budget.maxOperations + 1 });
   }, TX);

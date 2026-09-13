@@ -2823,7 +2823,9 @@ model PostTarget {
   // RippleUGC is tracked (views/earnings/matching) identically to a scraped
   // post from the moment it goes live. Nullable: legacy targets and not-yet-
   // published targets have none.
-  platformPost     PlatformPost?
+  platformPost     PlatformPost? @relation("ScheduledPostTargetPlatformPost")
+  /// Facebook analytics row for this Instagram target's cross-post.
+  facebookCrosspostPlatformPost PlatformPost? @relation("FacebookCrosspostTargetPlatformPost")
 
   @@unique([scheduledPostId, connectedAccountId])
   @@index([connectedAccountId])
@@ -3199,6 +3201,7 @@ model PlatformPost {
   // Nullable: scraped/feed-synced posts have no originating target. Unique
   // so each target maps to at most one PlatformPost.
   scheduledPostTargetId String? @unique
+  facebookCrosspostTargetId String? @unique
 
   // Wall-clock instant this row's viewCount was last WRITTEN FROM A PROVIDER
   // fetch (IG/TikTok/YouTube direct sync, or the Post for Me feed sync incl.
@@ -3215,7 +3218,8 @@ model PlatformPost {
   swelloMetricsAsOf DateTime?
 
   connectedAccount    ConnectedAccount   @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
-  scheduledPostTarget PostTarget?        @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
+  scheduledPostTarget PostTarget?        @relation("ScheduledPostTargetPlatformPost", fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
+  facebookCrosspostTarget PostTarget?     @relation("FacebookCrosspostTargetPlatformPost", fields: [facebookCrosspostTargetId], references: [id], onDelete: SetNull)
   hash                PlatformPostHash?
   unifiedVideoLink    UnifiedVideoLink?
   viewSnapshots       PostViewSnapshot[]

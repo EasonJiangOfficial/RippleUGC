@@ -372,6 +372,12 @@ interface ExistingPost {
     platformPostId: string | null;
     connectedAccount: { id: string; platform: string; username: string };
     metrics: TargetMetrics | null;
+    facebookAnalytics?: {
+      viewCount: number | null;
+      likeCount: number | null;
+      commentCount: number | null;
+      permalinkUrl: string | null;
+    } | null;
     // Per-target TikTok compliance settings — GET /api/posts/[id] returns
     // these via `...t` (raw PostTarget columns). Used to hydrate the edit
     // form so a scheduled post's TikTok settings can be changed before it
@@ -3952,8 +3958,13 @@ export function PlannerSlideout({
                 {existingPost.premiumRail && existingPost.targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && t.igFacebookCrosspost === true).map(t => (
                   <div key={`facebook-via-${t.id}`} className="flex items-center gap-3 rounded-xl border border-themed p-3 surface-secondary">
                     <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)]"><PlatformGlyph platform="FACEBOOK" className="h-3.5 w-3.5" /></div>
-                    <div className="min-w-0 flex-1"><p className="text-sm font-medium text-themed">Facebook</p><p className="text-[10px] text-themed-dim">Cross-posted via Instagram · {formatHandle(t.connectedAccount.username)}</p>{t.remoteScheduledFor && <time dateTime={t.remoteScheduledFor} className="mt-0.5 block text-[10px] text-themed-dim">{format(new Date(t.remoteScheduledFor), "MMM d, h:mm a")}</time>}</div>
-                    <Badge variant={t.status === "FAILED" ? "error" : "default"} className="shrink-0 text-[10px]">{t.status === "FAILED" ? "Scheduling failed" : t.remoteScheduledFor ? "Scheduled via Instagram" : "Scheduling…"}</Badge>
+                    <div className="min-w-0 flex-1">
+                      {t.facebookAnalytics?.permalinkUrl ? <a href={t.facebookAnalytics.permalinkUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-themed hover:underline">Facebook<ExternalLink className="h-3 w-3 opacity-70" /></a> : <p className="text-sm font-medium text-themed">Facebook</p>}
+                      <p className="text-[10px] text-themed-dim">Cross-posted via Instagram · {formatHandle(t.connectedAccount.username)}</p>
+                      {t.facebookAnalytics && <p className="mt-0.5 text-[10px] text-themed-dim">{formatViewCount(t.facebookAnalytics.viewCount ?? 0)} views · {fmtNumber(t.facebookAnalytics.likeCount ?? 0)} likes</p>}
+                      {!t.facebookAnalytics && t.remoteScheduledFor && <time dateTime={t.remoteScheduledFor} className="mt-0.5 block text-[10px] text-themed-dim">{format(new Date(t.remoteScheduledFor), "MMM d, h:mm a")}</time>}
+                    </div>
+                    <Badge variant={t.status === "FAILED" ? "error" : t.facebookAnalytics ? "success" : "default"} className="shrink-0 text-[10px]">{t.status === "FAILED" ? "Scheduling failed" : t.facebookAnalytics ? "Published" : t.remoteScheduledFor ? "Scheduled via Instagram" : "Scheduling…"}</Badge>
                   </div>
                 ))}
               </div>

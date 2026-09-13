@@ -17,6 +17,7 @@ import { mirrorThumbnails, platformPostThumbnailFields } from "@/lib/inspiration
 import { createFacebookScraper, createFacebookResourceScraper, FacebookScraperError, type FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
 
 import { facebookResourceKind, type FacebookResourceKind } from "@/lib/partner-analytics/facebook-resource-kind";
+import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 
 export interface FacebookSyncState {
   resourceKind?: FacebookResourceKind;
@@ -30,11 +31,13 @@ export interface FacebookSyncState {
   startDate: string | null;
   completedAt: string | null;
   nextSyncAt: string;
+  retryAfterUntil?: string;
   revision: number;
 }
 export const FACEBOOK_PAGES_PER_PASS = 20;
 interface Account {
   id: string; userId: string; username: string; campaignId: string | null;
+  boostedFacebookScrapeUrl: string | null;
   boostedFacebookSyncState: Prisma.JsonValue | null;
   campaign: { viewFreezeDays: number | null } | null;
 }
@@ -43,7 +46,7 @@ export function readFacebookSyncState(value: unknown): FacebookSyncState | null 
   facebookResourceKind(value);
   if ((value as { v?: number }).v === 0 && Object.keys(value as object).every(k => ["v", "resourceKind"].includes(k))) return null;
   const s = value as FacebookSyncState;
-  if (s.v !== 1 || typeof s.campaignId !== "string" || typeof s.handle !== "string" || typeof s.pageId !== "string" || !["history", "refresh"].includes(s.phase) || !(s.cursor === null || typeof s.cursor === "string") || !(s.previousCursor === null || typeof s.previousCursor === "string") || !(s.startDate === null || /^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) || !(s.completedAt === null || Number.isFinite(Date.parse(s.completedAt))) || !Number.isFinite(Date.parse(s.nextSyncAt)) || !Number.isSafeInteger(s.revision)) throw new FacebookScraperError("payload");
+  if (s.v !== 1 || typeof s.campaignId !== "string" || typeof s.handle !== "string" || typeof s.pageId !== "string" || !["history", "refresh"].includes(s.phase) || !(s.cursor === null || typeof s.cursor === "string") || !(s.previousCursor === null || typeof s.previousCursor === "string") || !(s.startDate === null || /^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) || !(s.completedAt === null || Number.isFinite(Date.parse(s.completedAt))) || !Number.isFinite(Date.parse(s.nextSyncAt)) || !(s.retryAfterUntil === undefined || Number.isFinite(Date.parse(s.retryAfterUntil))) || !Number.isSafeInteger(s.revision)) throw new FacebookScraperError("payload");
   return s;
 }
 export function checkpointFacebookPage(state: FacebookSyncState, page: FacebookPostPage, now: Date, autoRefreshHour = 6): FacebookSyncState {
@@ -56,6 +59,7 @@ export function checkpointFacebookPage(state: FacebookSyncState, page: FacebookP
     completedAt: state.completedAt ?? (terminal ? now.toISOString() : null),
     startDate: terminal ? null : state.startDate,
     nextSyncAt: (terminal ? nextAutoRefreshWindow(now, autoRefreshHour) : now).toISOString(),
+    retryAfterUntil: undefined,
   };
 }
 function jsonState(state: FacebookSyncState): Prisma.InputJsonObject { return { ...state }; }
@@ -67,7 +71,7 @@ async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Accoun
     SELECT a."id" FROM "ConnectedAccount" a JOIN "Campaign" c ON c."id" = a."campaignId"
     WHERE a."id" = ${account.id} AND a."campaignId" = ${account.campaignId}
       AND a."userId" = ${account.userId}
-      AND a."username" = ${account.username} AND a."platform" = 'FACEBOOK'
+      AND a."username" = ${account.username} AND a."boostedFacebookScrapeUrl" = ${account.boostedFacebookScrapeUrl} AND a."platform" = 'INSTAGRAM'
       AND a."provider" = 'PARTNER' AND a."disconnectedAt" IS NULL
       AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL
     FOR UPDATE OF a, c`;
@@ -91,7 +95,7 @@ export async function persistFacebookPage(args: {
     // Once history is complete the provider date filter omits older rows.
     // Freeze them independently of which posts this page happens to contain.
     await tx.platformPost.updateMany({
-      where: { connectedAccountId: account.id, viewsFrozen: false,
+      where: { connectedAccountId: account.id, platform: "FACEBOOK", viewsFrozen: false,
         postedAt: { lt: subDays(now, freezeDays + 1) },
         OR: [{ scheduledPostTarget: { is: null } }, { scheduledPostTarget: { is: { scheduledPost: { premiumRail: true, publishHandoff: { not: null } } } } }],
       }, data: { viewsFrozen: true },
@@ -99,7 +103,7 @@ export async function persistFacebookPage(args: {
     let discovered = 0, updated = 0;
     for (const [index, post] of page.posts.entries()) {
       const matches = await tx.platformPost.findMany({
-        where: { connectedAccountId: account.id, OR: [{ platformPostId: { in: [post.id, post.sourceId] } }, { permalinkUrl: post.url }] },
+        where: { connectedAccountId: account.id, platform: "FACEBOOK", OR: [{ platformPostId: { in: [post.id, post.sourceId] } }, { permalinkUrl: post.url }] },
         select: { id: true },
       });
       if (matches.length > 1) throw new FacebookScraperError("payload");
@@ -115,9 +119,9 @@ export async function persistFacebookPage(args: {
           viewsFrozen: outsideWindow, viewsSyncedAt: post.views === null ? null : now,
           milestoneEmailedViews: highestTierReached(post.views ?? 0), ...pay,
         }] });
-        const found = await tx.platformPost.findUnique({ where: { connectedAccountId_platformPostId: { connectedAccountId: account.id, platformPostId: post.id } }, select: { id: true } });
-        if (!found) throw new Error("Facebook post insert did not resolve");
-        rowId = found.id;
+        const found = await tx.platformPost.findMany({ where: { connectedAccountId: account.id, platform: "FACEBOOK", platformPostId: post.id }, select: { id: true } });
+        if (found.length !== 1) throw new FacebookScraperError("payload");
+        rowId = found[0].id;
         if (created.count === 1) {
           discovered++;
           if (post.views !== null) await appendViewSnapshot(rowId, { views: post.views, likes: post.likes, comments: post.comments }, tx);
@@ -156,6 +160,9 @@ export async function persistFacebookPage(args: {
 }
 export async function runBoostedFacebookRefresh(options: {
   now?: () => Date; scraper?: ReturnType<typeof createFacebookScraper>; profileScraper?: ReturnType<typeof createFacebookResourceScraper>; maxPages?: number;
+  /** Authenticated exact-account scope used by manual refresh. */
+  accountScope?: { userId: string; accountId: string };
+  manual?: boolean;
 } = {}) {
   const result = { pages: 0, discovered: 0, updated: 0, errors: 0, status: "ok" };
   if (!options.scraper && !process.env.RAPIDAPI_KEY) return { ...result, status: "skipped-no-api-key" };
@@ -171,8 +178,8 @@ export async function runBoostedFacebookRefresh(options: {
   let afterAccountId: string | undefined;
   while (result.pages < maxPages && requests < maxRequests) {
     const accounts = await prisma.connectedAccount.findMany({
-      where: { platform: "FACEBOOK", provider: "PARTNER", disconnectedAt: null, campaign: { is: { fulfilment: "BOOSTED", archivedAt: null } } },
-      select: { id: true, userId: true, username: true, campaignId: true, boostedFacebookSyncState: true, campaign: { select: { viewFreezeDays: true } } },
+      where: { ...(options.accountScope ? { id: options.accountScope.accountId, userId: options.accountScope.userId } : {}), platform: "INSTAGRAM", provider: "PARTNER", boostedFacebookScrapeUrl: { not: null }, disconnectedAt: null, campaign: { is: { fulfilment: "BOOSTED", archivedAt: null } } },
+      select: { id: true, userId: true, username: true, campaignId: true, boostedFacebookScrapeUrl: true, boostedFacebookSyncState: true, campaign: { select: { viewFreezeDays: true } } },
       orderBy: { id: "asc" }, take: 100,
       ...(afterAccountId ? { cursor: { id: afterAccountId }, skip: 1 } : {}),
     });
@@ -180,16 +187,18 @@ export async function runBoostedFacebookRefresh(options: {
       if (result.pages >= maxPages || requests >= maxRequests) break;
       let expected = account.boostedFacebookSyncState;
       let state: FacebookSyncState | null = null;
+      let savedPage = false;
       try {
-        const resourceKind = facebookResourceKind(expected);
-        const resourceClient = resourceKind === "PROFILE" ? { resolvePage: profileScraper.resolveAccount, posts: profileScraper.posts } : scraper;
         state = readFacebookSyncState(expected);
-        if (state?.campaignId !== account.campaignId || state.handle !== account.username) state = null;
-        if (state && Date.parse(state.nextSyncAt) > now().getTime()) continue;
-        if (state?.completedAt && !settings.autoRefreshEnabled) continue;
+        if (state?.campaignId !== account.campaignId || state.handle !== account.boostedFacebookScrapeUrl) state = null;
+        const resourceKind = state?.resourceKind ?? facebookResourceKind(expected);
+        const resourceClient = resourceKind === "PROFILE" ? { resolvePage: profileScraper.resolveAccount, posts: profileScraper.posts } : scraper;
+        if (state?.retryAfterUntil && Date.parse(state.retryAfterUntil) > now().getTime()) continue;
+        if (state && !options.manual && Date.parse(state.nextSyncAt) > now().getTime()) continue;
+        if (state?.completedAt && !options.manual && !settings.autoRefreshEnabled) continue;
         if (!state) {
           requests++;
-          state = { v: 1, campaignId: account.campaignId!, handle: account.username, resourceKind, pageId: await resourceClient.resolvePage(account.username), phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: now().toISOString(), revision: 0 };
+          state = { v: 1, campaignId: account.campaignId!, handle: account.boostedFacebookScrapeUrl!, resourceKind, pageId: await resourceClient.resolvePage(account.boostedFacebookScrapeUrl!), phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: now().toISOString(), revision: 0 };
         }
         if (state.phase === "refresh" && !state.cursor) state = { ...state, startDate: subDays(now(), resolveViewFreezeDays(account.campaign?.viewFreezeDays ?? null, siteFreezeDays) + 1).toISOString().slice(0, 10) };
         const seen = new Set<string>();
@@ -202,17 +211,20 @@ export async function runBoostedFacebookRefresh(options: {
           const capturedAt = now();
           const saved = await persistFacebookPage({ account, expected, state, page, now: capturedAt, siteFreezeDays, autoRefreshHour });
           if (!saved.saved) break;
+          savedPage = true;
           result.discovered += saved.discovered; result.updated += saved.updated;
           state = checkpointFacebookPage(state, page, capturedAt, autoRefreshHour);
           expected = jsonState(state) as Prisma.JsonValue;
           if (!page.cursor) break;
         }
+        if (savedPage) await syncSwelloPostStatuses({}, { maxOperations: 3, maxRequests: 3, maxDurationMs: 15_000 }, { userId: account.userId, accountId: account.id });
       } catch (error) {
         result.errors++;
         // No cursor advances on failure. A rate limit stops the whole pass;
         // the next scheduled pass resumes the same page after Retry-After.
         if (error instanceof FacebookScraperError && state) {
-          const retry = { ...state, nextSyncAt: new Date(now().getTime() + error.retryAfterMs).toISOString() };
+          const retryAt = new Date(now().getTime() + error.retryAfterMs).toISOString();
+          const retry = { ...state, nextSyncAt: retryAt, retryAfterUntil: retryAt };
           await prisma.$transaction(async tx => {
             if (!await lockEligibleAccount(tx, account)) return;
             const current = await tx.connectedAccount.findUnique({ where: { id: account.id }, select: { boostedFacebookSyncState: true } });
@@ -227,4 +239,13 @@ export async function runBoostedFacebookRefresh(options: {
     afterAccountId = accounts[accounts.length - 1].id;
   }
   return result;
+}
+
+/** Manual refresh entry point: never scans another account or tenant. */
+export function refreshBoostedFacebookAccount(
+  scope: { userId: string; accountId: string },
+  options: Omit<Parameters<typeof runBoostedFacebookRefresh>[0], "accountScope"> = {},
+) {
+  if (!scope.userId || !scope.accountId) throw new Error("Exact Facebook refresh scope is required");
+  return runBoostedFacebookRefresh({ ...options, accountScope: scope, manual: true });
 }

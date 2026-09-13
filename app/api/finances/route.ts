@@ -616,7 +616,7 @@ export async function GET(req: NextRequest) {
       paymentOverride: override,
       scheduledPostId: null,
       targets: posts.map((p) => ({
-        platform: p.connectedAccount.platform,
+        platform: p.platform,
         username: p.connectedAccount.username,
         viewCount: p.viewCount,
         platformPostId: p.platformPostId,
@@ -652,7 +652,7 @@ export async function GET(req: NextRequest) {
   for (const earning of earnings) {
     for (const target of earning.targets) {
       const matchingPost = allPosts.find(
-        (p) => p.platformPostId === target.platformPostId && p.connectedAccount.platform === target.platform
+        (p) => p.platformPostId === target.platformPostId && p.platform === target.platform
       );
       if (matchingPost) {
         const key = `${matchingPost.connectedAccountId}:${matchingPost.platformPostId}`;
