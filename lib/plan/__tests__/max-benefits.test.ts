@@ -16,8 +16,7 @@
  *      single line of this module changing.
  *   3. A benefit built by TAKING SOMETHING FROM LITE OR PRO — recorded, or
  *      silently. The owner's standing instruction is "differentiate UP, never
- *      down"; the planner runway is the only new allowance here and its non-MAX
- *      value must stay byte-identical to the constant that shipped before it.
+ *      down" unless a later dated ruling is recorded here.
  *
  * ⛔ SECTION 3 WAS REFRAMED ON 2026-08-31, NOT WEAKENED. It used to assert that
  * EVERY entry's `takenFrom` is `"nothing"`. The owner then reversed the rule for
@@ -38,11 +37,8 @@ import path from "node:path";
 import {
   MAX_ONLY_BENEFITS,
   MAX_ONLY_BENEFIT_LABELS,
-  PLANNER_RUNWAY_ROWS_BASE,
-  PLANNER_RUNWAY_ROWS_MAX,
   hasMaxOnlyBenefits,
   maxBenefit,
-  plannerRunwayRows,
 } from "@/lib/plan/max-benefits";
 import { MAX_UNFILLED_AUTO_ROWS } from "@/lib/posts/ensure-daily-rows";
 import {
@@ -50,7 +46,6 @@ import {
   CURRENT_BILLABLE_ACTIONS,
 } from "@/lib/credits/rates";
 import { PLAN_LIMITS } from "@/lib/plan-features";
-import { PLAN_TIERS } from "@/lib/plan-tiers";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 
@@ -107,14 +102,14 @@ describe("every benefit is ENFORCED somewhere that exists", () => {
     }
   });
 
-  it("the three named enforcement points still contain their gate", () => {
+  it("the named enforcement points still contain their gate", () => {
     // Positive half: the file existing is not the same as it still gating.
     const read = (f: string) => readFileSync(path.join(REPO_ROOT, f), "utf8");
     expect(read("lib/plan.ts")).toContain("PLAN_LIMITS[plan].postsPerDay");
     expect(read("lib/refresh-cap.ts")).toContain(
       "export async function claimDailyRefresh",
     );
-    expect(read("lib/posts/ensure-daily-rows.ts")).toContain(
+    expect(read("lib/posts/ensure-daily-rows.ts")).not.toContain(
       "plannerRunwayRows(",
     );
   });
@@ -214,22 +209,9 @@ describe("differentiate UP, never down", () => {
     );
   });
 
-  it("the planner runway for every non-MAX tier is the ORIGINAL constant", () => {
-    // ⚠️ THE LOAD-BEARING ASSERTION OF THIS WHOLE CHANGE. 30 is the flat
-    // `MAX_UNFILLED_AUTO_ROWS` every tier shared before the runway became
-    // per-plan. If someone ever lowers it "so Max looks better", this fails.
-    expect(PLANNER_RUNWAY_ROWS_BASE).toBe(30);
-    expect(MAX_UNFILLED_AUTO_ROWS).toBe(PLANNER_RUNWAY_ROWS_BASE);
-    for (const plan of PLAN_TIERS) {
-      if (plan === "MAX" || plan === "ADMIN") continue;
-      expect(plannerRunwayRows(plan), plan).toBe(PLANNER_RUNWAY_ROWS_BASE);
-    }
-  });
-
-  it("MAX and ADMIN get strictly more, and it is a real increase", () => {
-    expect(plannerRunwayRows("MAX")).toBe(PLANNER_RUNWAY_ROWS_MAX);
-    expect(plannerRunwayRows("ADMIN")).toBe(PLANNER_RUNWAY_ROWS_MAX);
-    expect(PLANNER_RUNWAY_ROWS_MAX).toBeGreaterThan(PLANNER_RUNWAY_ROWS_BASE);
+  it("does not register finite auto-generation safety as a plan benefit", () => {
+    expect(maxBenefit("planner-runway")).toBeUndefined();
+    expect(MAX_UNFILLED_AUTO_ROWS).toBe(120);
   });
 
   it("`hasMaxOnlyBenefits` admits MAX/ADMIN and refuses everyone else", () => {
@@ -263,17 +245,10 @@ describe("differentiate UP, never down", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("marginal cost is stated honestly", () => {
-  it("at least one benefit is genuinely zero-marginal-cost", () => {
-    // Otherwise the whole exercise ("find what costs the owner ~nothing")
-    // produced nothing and the registry is just a re-labelling of quota.
-    expect(MAX_ONLY_BENEFITS.some((b) => b.marginalCost === "none")).toBe(true);
-  });
-
   it("the two rails that spend a PROVIDER budget say so — no free-lunch claims", () => {
     // API posting bills Post-for-Me; view refresh bills RapidAPI. Marking
     // either "none" would tell the owner his margin is safe when it is not.
     expect(maxBenefit("api-post-headroom")!.marginalCost).toBe("provider");
     expect(maxBenefit("view-refresh-headroom")!.marginalCost).toBe("provider");
-    expect(maxBenefit("planner-runway")!.marginalCost).toBe("none");
   });
 });

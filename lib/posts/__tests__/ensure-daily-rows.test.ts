@@ -36,14 +36,7 @@ import {
   isCampaignEligibleForDay,
   MAX_UNFILLED_AUTO_ROWS,
 } from "@/lib/posts/ensure-daily-rows";
-import { PLANNER_RUNWAY_ROWS_MAX } from "@/lib/plan/max-benefits";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
-
-import {
-  ENTITLED_PLAN_FIELDS,
-  FREE_PLAN_FIELDS,
-  lapsedManagedCreator,
-} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Pure helper: parseLocalDate ─────────────────────────────────────────────
 
 describe("parseLocalDate", () => {
@@ -380,26 +373,9 @@ describe("ensureDailyRows", () => {
     expect(mocks.prisma.scheduledPost.count).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * ═══ THE PER-PLAN PLANNER RUNWAY (2026-08-08, v2-max-tier lane) ═══════════
-   *
-   * The bound below used to be the flat `MAX_UNFILLED_AUTO_ROWS` for everybody.
-   * It is now `plannerRunwayRows(effectivePlan(owner))` — MAX/ADMIN 120, every
-   * other tier the SAME 30 as before. These four cases are the proof of both
-   * halves, and the LITE/PRO ones are the ones that matter: this change is only
-   * legitimate if it took nothing from a paying customer.
-   *
-   * They also pin that no EXTRA query was added — the plan columns ride along
-   * on the `user.findUnique` the managed-fulfilment gate already performs.
-   */
-  it.each([
-    ["LITE", MAX_UNFILLED_AUTO_ROWS],
-    ["PRO", MAX_UNFILLED_AUTO_ROWS],
-    ["MAX", PLANNER_RUNWAY_ROWS_MAX],
-    ["ADMIN", PLANNER_RUNWAY_ROWS_MAX],
-  ] as const)(
-    "%s stops at a runway of %i unfilled drafts",
-    async (plan, runway) => {
+  it.each(["FREE", "LITE", "PRO", "MAX", "ADMIN"] as const)(
+    "%s uses the same plan-independent auto-generation safety bound",
+    async (plan) => {
       mocks.prisma.user.findUnique.mockResolvedValue({
         plan,
         trialEndsAt: null,
@@ -415,7 +391,7 @@ describe("ensureDailyRows", () => {
       ]);
       mocks.prisma.scheduledPost.count
         .mockResolvedValueOnce(0) // deficit = 3
-        .mockResolvedValueOnce(runway); // exactly at THIS plan's runway
+        .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS);
 
       const res = await ensureDailyRows({
         userId: "u1",
@@ -425,18 +401,14 @@ describe("ensureDailyRows", () => {
 
       expect(res.created).toBe(0);
       expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
-      // No extra round trip for the plan — the fulfilment gate's read supplies it.
-      expect(mocks.prisma.user.findUnique).toHaveBeenCalledTimes(1);
+      expect(MAX_UNFILLED_AUTO_ROWS).toBe(120);
+      expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
     },
   );
 
-  it("MAX keeps generating exactly where PRO would have stopped", async () => {
-    // The positive half. At 30 accumulated drafts a PRO campaign creates 0
-    // (asserted above); a MAX campaign still has 90 slots of room, so the same
-    // fixture must produce a full day's fill. Without this, setting MAX's
-    // runway to 30 by accident would still pass every assertion above.
+  it("every plan keeps auto-generating beyond the retired 30-row tier wall", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue({
-      plan: "MAX",
+      plan: "FREE",
       trialEndsAt: null,
       stripeSubscriptionId: null,
       trialDecisionMade: true,
@@ -450,7 +422,7 @@ describe("ensureDailyRows", () => {
     ]);
     mocks.prisma.scheduledPost.count
       .mockResolvedValueOnce(0) // deficit = 3
-      .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS); // PRO's wall
+      .mockResolvedValueOnce(30); // retired plan-dependent wall
 
     const res = await ensureDailyRows({
       userId: "u1",
@@ -459,83 +431,7 @@ describe("ensureDailyRows", () => {
     });
 
     expect(res.created).toBe(3);
-    expect(PLANNER_RUNWAY_ROWS_MAX).toBeGreaterThan(MAX_UNFILLED_AUTO_ROWS);
-  });
-
-  // ⚠️ INVERTED TRIGGER, NOT DELETED (2026-08-15). Was "a LAPSED MAX trial
-  // gets the BASE runway, not Max's", triggered by a past `trialEndsAt`
-  // alone. Owner ruling: the trial ends on 5 posted videos, not a date — so
-  // this fixture now spends the post budget (`trialPostsPublished: 5`)
-  // instead of just aging the clock. `owner` flows straight into
-  // `effectivePlan` here (unlike the reconstructed literal
-  // `hasManagedFulfilmentEntitlement` builds), so the count IS read: it trips
-  // `needsTrialDecision`, `effectivePlan` resolves FREE, and the base runway
-  // applies — same MEANING as before ("a finished trial gets the base
-  // runway"), same result, new trigger. See the sibling test below for proof
-  // that a past date ALONE (budget unspent) no longer does this.
-  it("a trial that has SPENT its post budget gets the BASE runway, not Max's", async () => {
-    // Most stored MAX rows are trial-created. Reading the raw column instead of
-    // `effectivePlan` would hand the larger runway to every finished-trial
-    // free-rider.
-    mocks.prisma.user.findUnique.mockResolvedValue({
-      plan: "MAX",
-      trialEndsAt: new Date(Date.now() - 86_400_000),
-      stripeSubscriptionId: null,
-      trialDecisionMade: false,
-      trialPostsPublished: 5,
-    });
-    mocks.prisma.campaign.findMany.mockResolvedValue([
-      {
-        id: "camp-1",
-        dailyVideos: 3,
-        createdAt: new Date("2026-06-01T00:00:00Z"),
-      },
-    ]);
-    mocks.prisma.scheduledPost.count
-      .mockResolvedValueOnce(0)
-      .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS);
-
-    const res = await ensureDailyRows({
-      userId: "u1",
-      today: "2026-06-18",
-      tzOffsetMinutes: 0,
-    });
-
-    expect(res.created).toBe(0);
-  });
-
-  // ⚠️ THE DATE MOVED FROM PAST TO FUTURE (2026-08-31), AND THE CASE KEPT ITS
-  // POINT. It read "a PAST trial date alone (budget unspent) gets MAX's FULL
-  // runway — a date ends nothing". With the owner's clock back, a past date
-  // ends the trial, so the fixture would have been testing a LAPSED account's
-  // runway while claiming to test an unspent budget's. Seeded live, it still
-  // proves the thing it was written for: an unspent budget does not shorten the
-  // runway. The lapsed-account runway is covered by the spent-budget case above.
-  it("a LIVE trial with the budget unspent gets MAX's FULL runway", async () => {
-    mocks.prisma.user.findUnique.mockResolvedValue({
-      plan: "MAX",
-      trialEndsAt: new Date(Date.now() + 86_400_000),
-      stripeSubscriptionId: null,
-      trialDecisionMade: false,
-    });
-    mocks.prisma.campaign.findMany.mockResolvedValue([
-      {
-        id: "camp-1",
-        dailyVideos: 3,
-        createdAt: new Date("2026-06-01T00:00:00Z"),
-      },
-    ]);
-    mocks.prisma.scheduledPost.count
-      .mockResolvedValueOnce(0) // deficit = 3
-      .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS); // PRO's wall, not MAX's
-
-    const res = await ensureDailyRows({
-      userId: "u1",
-      today: "2026-06-18",
-      tzOffsetMinutes: 0,
-    });
-
-    expect(res.created).toBe(3);
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
   it("respects the MAX_UNFILLED bound: at the cap → creates 0", async () => {

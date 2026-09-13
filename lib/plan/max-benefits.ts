@@ -42,11 +42,9 @@
  * ═══ THE ONE RULE, AND THE ONE TIME THE OWNER REVERSED IT ══════════════════
  * ⚠️ **DIFFERENTIATE UP, NEVER DOWN.** Owner, 2026-08-08, verbatim: *"DO NOT
  * TAKE ANYTHING AWAY FROM LITE OR PRO TO MAKE MAX LOOK BETTER. Every current
- * customer must be unaffected."* Entries `api-post-headroom`,
- * `view-refresh-headroom` and `planner-runway` all obey it: each is either (a)
- * headroom MAX already had, now merely marketed honestly, or (b) a NEW
- * allowance whose LITE/PRO value is byte-identical to what shipped before this
- * module existed.
+ * customer must be unaffected."* Entries `api-post-headroom` and
+ * `view-refresh-headroom` obey it: both are headroom MAX already had, now
+ * merely marketed honestly.
  *
  * ⛔ **`research-agent` DOES NOT, AND THAT IS DELIBERATE.** Owner, 2026-08-31,
  * verbatim: *"Allow the new pro plan to have the inspiration page but don't
@@ -133,34 +131,6 @@ export interface MaxBenefit {
 }
 
 /**
- * ═══ PLANNER RUNWAY — THE ONE GENUINELY ZERO-COST ALLOWANCE ════════════════
- *
- * `ensureDailyRows` (lib/posts/ensure-daily-rows.ts) pre-creates EMPTY, fillable
- * `ScheduledPost` shells for each campaign's `dailyVideos`, and stops a campaign
- * accumulating them forever with an anti-runaway bound. That bound was a single
- * constant, `MAX_UNFILLED_AUTO_ROWS = 30`, whose own comment reads *"30 ≈ ten
- * days at 3/day"* — i.e. it was sized for a THREE-a-day creator.
- *
- * It is the same 30 for a MAX creator entitled to 100 API posts a day
- * (`PLAN_LIMITS.max.postsPerDay`), where it is not ten days of runway but about
- * two hours of one campaign. So the tier that pays the most hits a planner wall
- * the tier below it never reaches.
- *
- * MARGINAL COST: **none.** These are empty rows in our own Postgres — no video,
- * no targets, no publish job, explicitly skipped by the publish-recovery sweep.
- * They cost Ripple nothing until the creator fills one, at which point the
- * ordinary rail charges apply exactly as they do on PRO.
- *
- * LITE AND PRO ARE BYTE-IDENTICAL: {@link PLANNER_RUNWAY_ROWS_BASE} is the same
- * 30 the constant always was, and it is what every non-MAX tier resolves to.
- * This is purely additive.
- *
- * NOT PURCHASABLE: there is no `PLANNER_ROW` action in any rate table, current
- * or historical (lib/credits/rates.ts), so no top-up can raise it.
- */
-export const PLANNER_RUNWAY_ROWS_BASE = 30;
-
-/**
  * What one PREMIUM post PLATFORM TARGET costs, in credits — re-exported from
  * the live rate table (`priceCredits("PREMIUM_POST")`, lib/credits/rates.ts
  * v3) so the marketing surfaces can state the two rails truthfully without
@@ -180,36 +150,6 @@ export const PLANNER_RUNWAY_ROWS_BASE = 30;
  * never hard-code.
  */
 export const PREMIUM_POST_CREDITS = priceCredits("PREMIUM_POST");
-
-/**
- * MAX's runway. 120 = four times the base, which restores the constant's
- * ORIGINAL intent — *"≈ ten days"* of unfilled drafts — for a creator working
- * at roughly a dozen videos a day per campaign, rather than at three.
- *
- * It is deliberately NOT derived from `PLAN_LIMITS.max.postsPerDay`: that cap is
- * per USER across every campaign, while this bound is per CAMPAIGN, so tying
- * them together would multiply the runway by the campaign count — and campaigns
- * are unlimited on every sold tier. A flat, stated number is the honest shape.
- */
-export const PLANNER_RUNWAY_ROWS_MAX = 120;
-
-/**
- * Per-campaign cap on accumulated EMPTY unfilled planner drafts, by plan.
- *
- * ⚠️ EVERY NON-MAX TIER RETURNS {@link PLANNER_RUNWAY_ROWS_BASE}, WHICH IS THE
- * PRE-EXISTING CONSTANT. Do not "tidy" this into a per-tier record with smaller
- * numbers for LITE — that would be taking planner capacity away from a paying
- * customer to make a chart look better, which is the one thing this file forbids.
- *
- * ADMIN resolves through `isMaxTierPlan` (MAX + ADMIN), so operator accounts get
- * the larger runway too — the same direction every other unlimited-ADMIN rule in
- * the tree takes.
- */
-export function plannerRunwayRows(plan: Plan): number {
-  return isMaxTierPlan(plan)
-    ? PLANNER_RUNWAY_ROWS_MAX
-    : PLANNER_RUNWAY_ROWS_BASE;
-}
 
 /**
  * THE REGISTRY. Ordered by how much of the $200/month gap each one actually
@@ -261,16 +201,6 @@ export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
     takenFrom: "nothing",
     costNote:
       "Each refresh spends metered RapidAPI provider budget (lib/scrape/*-budget.ts); the extra 2/day is real cost, but no credit price exists for it either.",
-  },
-  {
-    id: "planner-runway",
-    label: "Four times the planner runway: 120 open slots per UGC Deal, not 30",
-    enforcedAt: "lib/posts/ensure-daily-rows.ts (plannerRunwayRows)",
-    marginalCost: "none",
-    purchasable: false,
-    takenFrom: "nothing",
-    costNote:
-      "Empty ScheduledPost shells in our own Postgres: no video, no targets, no publish job, skipped by the recovery sweep. Costs Ripple nothing until filled.",
   },
 ]);
 
