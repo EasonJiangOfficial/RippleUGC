@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { isAdminControlledConnect } from "@/lib/connected-account/admin-connect-policy";
 import { sameRailWhere } from "@/lib/connected-account/rails";
+import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
 import { swelloCreatorsSchema, type SwelloCreators } from "./types";
 
 export class SwelloMappingRefusal extends Error {
@@ -11,6 +12,16 @@ export class SwelloMappingRefusal extends Error {
   }
 }
 const validId = (id: number) => Number.isInteger(id) && id > 0 && id <= 2_147_483_647;
+
+async function withAccountTxRetry<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (attempt >= 3 || !isRetryableTxConflict(error)) throw error;
+    }
+  }
+}
 
 export function completeCreatorSnapshot(remote: SwelloCreators) {
   const snapshot = swelloCreatorsSchema.parse(remote);
@@ -98,7 +109,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
       if (Date.now() >= deadline || accountsProcessed >= budget.maxAccounts) return { counts, capped: true };
       accountsProcessed += 1;
       if (!validId(account.id)) { counts.invalid_remote_id = (counts.invalid_remote_id ?? 0) + 1; continue; }
-      const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const result = await withAccountTxRetry(() => prisma.$transaction(async (tx: Prisma.TransactionClient) => {
         // Parent-before-child order matches the journal. Cursor writes now share
         // this transaction, so acquire the creator-map lock BEFORE account writes.
         await tx.$queryRaw`SELECT id FROM "User" WHERE id=${progress.creatorUserId} FOR UPDATE`;
@@ -128,7 +139,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
               connected.userId !== current.creatorUserId) return "disconnected";
           if (connected.provider !== "PARTNER" || connected.accessToken !== "" || connected.providerAccountId !== String(account.id) || connected.platform !== platform || connected.platformUserId !== `partner:swello:${account.id}`) return "identity_conflict";
           if (known.observedAt > now) return "stale_observation";
-          await tx.connectedAccount.update({ where: { id: connected.id }, data: { username: account.username } });
+          if (connected.username !== account.username) await tx.connectedAccount.update({ where: { id: connected.id }, data: { username: account.username } });
           await tx.swelloAccountMapping.update({ where: { id: known.id }, data: {
             schedulable: account.schedulable, unschedulableReason: account.unschedulable_reason, observedAt: now,
             facebookLinked: platform === "INSTAGRAM" ? account.facebook_linked : null,
@@ -167,7 +178,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
           data: { lastSyncedAccountId: account.id },
         });
         return { outcome, progress: advanced };
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 1_000, timeout: 3_000 });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 1_000, timeout: 3_000 }));
       counts[result.outcome] = (counts[result.outcome] ?? 0) + 1;
       if (!result.progress) return { counts, capped: true };
       progress = result.progress;
