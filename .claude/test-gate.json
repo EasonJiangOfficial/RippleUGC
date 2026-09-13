@@ -2,18 +2,12 @@
   "version": 1,
   "cwd": ".",
   "argv": [
-    "env",
-    "NODE_OPTIONS=--no-experimental-webstorage",
-    "npx",
-    "vitest",
-    "run"
+    "scripts/qa/infra/qa.sh",
+    "vitest"
   ],
   "parallelArgv": [
-    "env",
-    "NODE_OPTIONS=--no-experimental-webstorage",
-    "npx",
+    "scripts/qa/infra/qa.sh",
     "vitest",
-    "run",
     "--pool.threads.maxThreads=4"
   ],
   "inputs": [
