@@ -247,8 +247,7 @@ describe("DRIVE WATCH-FOLDER POSTS ARE NO LONGER FREE", () => {
  * survives.
  */
 const h = vi.hoisted(() => ({
-  videoDelete: vi.fn(),
-  deleteStorageObject: vi.fn(),
+  cleanupUncommittedDriveVideo: vi.fn(),
   recordAlert: vi.fn(),
   findFirstPost: vi.fn(),
 }));
@@ -269,35 +268,35 @@ async function importOneFile(run: () => Promise<{ id: string }>) {
     return await run();
   } catch (err) {
     if (isRefusal(err)) {
-      await h.deleteStorageObject();
-      await h.videoDelete();
+      await h.cleanupUncommittedDriveVideo();
       await h.recordAlert({ severity: "WARN", outcome: "credits-refused" });
       return null;
     }
     // Everything else takes the commit-witness path.
     const committed = await h.findFirstPost();
     if (committed) return committed;
-    await h.deleteStorageObject();
-    await h.videoDelete();
+    await h.cleanupUncommittedDriveVideo();
     await h.recordAlert({ severity: "ERROR", outcome: "rollback-confirmed-cleaned" });
     return null;
   }
 }
 
 describe("a credit refusal degrades sanely instead of stalling delivery", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.cleanupUncommittedDriveVideo.mockResolvedValue({
+      rowDeleted: true,
+      storageDeleted: true,
+    });
+  });
 
-  it("clears the video + dedupe marker so the file re-imports after a top-up", async () => {
-    // The dedupe marker is `(userId, driveFileId)` on the Video row. Leaving it
-    // in place would block every future poll and silently lose the delivery
-    // forever; deleting it means the file lands the moment credits exist.
+  it("rolls the marker back and attempts DB-first cleanup", async () => {
     const post = await importOneFile(async () => {
       throw new FakeRefusal("insufficient credits");
     });
 
     expect(post).toBe(null);
-    expect(h.videoDelete).toHaveBeenCalledTimes(1);
-    expect(h.deleteStorageObject).toHaveBeenCalledTimes(1);
+    expect(h.cleanupUncommittedDriveVideo).toHaveBeenCalledTimes(1);
     expect(h.recordAlert).toHaveBeenCalledWith(
       expect.objectContaining({ severity: "WARN", outcome: "credits-refused" }),
     );
@@ -332,7 +331,7 @@ describe("a credit refusal degrades sanely instead of stalling delivery", () => 
     }).then((post) => {
       expect(post).toEqual({ id: "committed" });
       expect(h.findFirstPost).toHaveBeenCalledTimes(1);
-      expect(h.videoDelete).not.toHaveBeenCalled();
+      expect(h.cleanupUncommittedDriveVideo).not.toHaveBeenCalled();
     });
   });
 });
