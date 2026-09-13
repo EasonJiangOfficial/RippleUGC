@@ -133,7 +133,7 @@ describe("the expired-link dead end this endpoint exists to close", () => {
     expect(stored().reviewPublicId).not.toBe(dead);
     expect(stored().reviewPublicId).toMatch(REVIEW_TOKEN_RE);
     expect(body.reviewLink.url).toBe(
-      `https://app.rippleugc.com/review/${stored().reviewPublicId}`,
+      `${process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXTAUTH_URL ?? "https://app.rippleugc.com"}/review/${stored().reviewPublicId}`,
     );
     // ...with a fresh window, which is the entire point.
     expect(
@@ -171,7 +171,7 @@ describe("a live link is never rotated out from under a brand", () => {
     expect(res.status).toBe(200);
     expect(body.outcome).toBe("KEPT");
     expect(body.reviewLink.url).toBe(
-      `https://app.rippleugc.com/review/${live}`,
+      `${process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXTAUTH_URL ?? "https://app.rippleugc.com"}/review/${live}`,
     );
     // Not extended either: a live capability's window does not slide because
     // its owner pressed copy again.

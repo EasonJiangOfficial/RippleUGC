@@ -62,7 +62,7 @@ describe("sendDigestMessage — media attachment", () => {
     expect(id).toBe("msg-1");
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://discord.com/api/v10/channels/chan-99/messages");
+    expect(url).toBe(`${process.env.DISCORD_API_BASE?.trim() || "https://discord.com/api/v10"}/channels/chan-99/messages`);
     expect(init.method).toBe("POST");
     // Auth present; Content-Type is NOT hand-set (fetch sets the boundary).
     expect(init.headers.Authorization).toBe("Bot bot-token-123");

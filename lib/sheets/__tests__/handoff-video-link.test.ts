@@ -93,7 +93,8 @@ describe("signHandoffVideoToken / verifyHandoffVideoToken", () => {
 describe("buildHandoffVideoUrl", () => {
   it("builds an absolute URL under /api/posts/handoff-video/, never the storage path", () => {
     const url = buildHandoffVideoUrl({ postId: "post-1", videoId: "video-1" });
-    expect(url).toMatch(/^https:\/\/[^/]+\/api\/posts\/handoff-video\/.+/);
+    expect(new URL(url).origin).toBe(new URL(process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXTAUTH_URL ?? "https://www.rippleugc.com").origin);
+    expect(new URL(url).pathname).toMatch(/^\/api\/posts\/handoff-video\/.+/);
   });
 
   it("falls back to the canonical host when no app URL env var is set", () => {
@@ -108,6 +109,7 @@ describe("buildHandoffVideoUrl", () => {
   });
 
   it("prefers NEXT_PUBLIC_APP_URL, then NEXTAUTH_URL, over the fallback", () => {
+    delete process.env.NEXT_PUBLIC_APP_URL;
     process.env.NEXTAUTH_URL = "https://staging.rippleugc.com";
     expect(buildHandoffVideoUrl({ postId: "p", videoId: "v" })).toContain(
       "https://staging.rippleugc.com/",

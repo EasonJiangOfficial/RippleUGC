@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { walkFiles } from "@/__tests__/helpers/walk-files";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -97,12 +97,8 @@ describe("/roadmap is the only Ripple onboarding home", () => {
     // The generalisation of the original "one list" rule: proven by counting
     // render sites across the tree rather than by scanning one known file, so a
     // third surface mounting it is caught wherever it appears.
-    const sites = execSync(
-      "grep -rl '<CreatorOnboardingRoadmapCard' app components || true",
-      { cwd: resolve("."), encoding: "utf8" },
-    )
-      .split("\n")
-      .filter((f) => f.length > 0 && !f.includes("__tests__"));
+    const sites = ["app", "components"].flatMap(walkFiles)
+      .filter(f => !f.includes("__tests__") && readFileSync(f, "utf8").includes("<CreatorOnboardingRoadmapCard"));
     expect(sites).toEqual(["components/creator/CreatorRoadmapPageBody.tsx"]);
   });
 });

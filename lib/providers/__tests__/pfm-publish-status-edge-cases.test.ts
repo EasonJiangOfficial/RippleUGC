@@ -74,7 +74,7 @@ describe("getPostForMePublishStatus", () => {
     const { getPostForMePublishStatus } = await import("../post-for-me");
     await getPostForMePublishStatus("sp_query");
     const [url, opts] = mockAxiosGet.mock.calls[0];
-    expect(url).toBe("https://api.postforme.dev/v1/social-post-results");
+    expect(url).toBe(`${process.env.POST_FOR_ME_API_BASE ?? "https://api.postforme.dev"}/v1/social-post-results`);
     expect((opts as { params: Record<string, string> }).params).toEqual({ post_id: "sp_query" });
   });
 

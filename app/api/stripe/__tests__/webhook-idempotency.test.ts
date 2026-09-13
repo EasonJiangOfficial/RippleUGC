@@ -354,6 +354,7 @@ describe("Stripe webhook idempotency + per-event policy", () => {
 
   it("returns 500 + SECRET_MISSING alert when STRIPE_WEBHOOK_SECRET is unset", async () => {
     delete process.env.STRIPE_WEBHOOK_SECRET;
+    delete process.env.STRIPE_CONNECT_WEBHOOK_SECRET;
 
     const res = await POST(makeReq("sig"));
 
