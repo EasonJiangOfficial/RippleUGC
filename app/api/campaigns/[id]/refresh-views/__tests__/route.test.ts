@@ -156,6 +156,7 @@ describe("POST /api/campaigns/[id]/refresh-views — platform coverage", () => {
     expect(res.status).toBe(200);
     expect(mocks.syncPostsForAccount).toHaveBeenCalledWith(refreshed, {
       viewFreezeDays: 30,
+      manualContext: expect.any(Object),
     });
     expect(await res.json()).toMatchObject({ synced: 1, syncErrors: [] });
   });

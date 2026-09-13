@@ -124,6 +124,14 @@ export async function syncPostsForAccount(
   options: SyncOptions = {},
 ): Promise<SyncResult> {
   if (account.disconnectedAt) return { synced: 0, errors: 0 };
+  if (options.manualContext) {
+    const { refreshManualAccount } = await import("@/lib/sync/manual-account-refresh");
+    const result = await refreshManualAccount(account, {
+      context: options.manualContext,
+      viewFreezeDays: options.viewFreezeDays,
+    });
+    return { synced: result.synced, errors: result.errors };
+  }
   // A PARTNER-RAIL (BOOSTED) HANDLE IS NOT A FAILED SYNC — IT IS NOT OURS TO
   // FETCH. It has no credential at all (`accessToken: ""`), so
   // `getProviderForAccount` throws `NoApiRailError` for it. At a PUBLISH edge

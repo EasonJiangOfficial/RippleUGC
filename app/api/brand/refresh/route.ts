@@ -157,7 +157,7 @@ async function postHandler(_req: NextRequest) {
   // + follower sync per account, then cross-platform link + match for affected
   // creators). The same sweep the payday auto-refresh cron runs.
   const { synced, accountsSynced, creatorsAffected, syncErrors } =
-    await syncBrandRoster(brandId, { accounts });
+    await syncBrandRoster(brandId, { accounts, manual: true });
 
   // Counter was already atomically incremented in the claim — use its
   // authoritative post-claim count (falls back to the optimistic estimate).

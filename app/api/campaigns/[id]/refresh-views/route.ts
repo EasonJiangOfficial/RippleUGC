@@ -30,6 +30,7 @@ import { matchQueue } from "@/lib/queue";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh } from "@/lib/refresh-cap";
 import { formatHandle } from "@/lib/platform-display";
+import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -183,6 +184,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
   const settings = await getSiteSettings();
   let totalSynced = 0;
   const syncErrors: string[] = [];
+  const manualContext = createManualRefreshContext();
 
   // Full sync for each connected account in this campaign — ALL platforms.
   // The previous INSTAGRAM/TIKTOK filter silently skipped YouTube + Facebook
@@ -206,6 +208,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
     try {
       const result = await syncPostsForAccount(freshAccount, {
         viewFreezeDays: settings.viewFreezeDays,
+        manualContext,
       });
       totalSynced += result.synced;
       if (result.errors > 0) {

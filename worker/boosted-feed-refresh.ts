@@ -24,6 +24,13 @@ import {
   type BoostedFeedScraper,
   type BoostedFeedPlatform,
 } from "@/lib/scrape/boosted-public-feed";
+import {
+  buildCompletePfmBoostedPage,
+  createPfmBoostedBridgeContext,
+  findPfmBoostedCounterpart,
+  nativeIdentityFromBoostedPageId,
+  syncPfmBoostedSource,
+} from "@/lib/sync/pfm-boosted-bridge";
 
 export interface BoostedFeedSyncState {
   v: 1;
@@ -37,13 +44,15 @@ export interface BoostedFeedSyncState {
   startDate: string | null;
   completedAt: string | null;
   nextSyncAt: string;
+  /** Provider/persistence retry gate. Absent on checkpoints written before this field. */
+  retryAfterAt?: string | null;
   revision: number;
   /** Independent bounded old-row freeze scan; absent on older checkpoints. */
   swelloFreezeAfterId?: string | null;
 }
 export const BOOSTED_FEED_PAGES_PER_PASS = 20;
 export const BOOSTED_FEED_PAGES_PER_ACCOUNT = 4;
-interface Account {
+export interface BoostedFeedAccount {
   platform: BoostedFeedPlatform;
   id: string;
   userId: string;
@@ -69,6 +78,12 @@ export function readBoostedFeedSyncState(
     !(s.startDate === null || /^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) ||
     !(s.completedAt === null || Number.isFinite(Date.parse(s.completedAt))) ||
     !Number.isFinite(Date.parse(s.nextSyncAt)) ||
+    !(
+      s.retryAfterAt === undefined ||
+      s.retryAfterAt === null ||
+      (typeof s.retryAfterAt === "string" &&
+        Number.isFinite(Date.parse(s.retryAfterAt)))
+    ) ||
     !Number.isSafeInteger(s.revision) ||
     !(s.swelloFreezeAfterId === undefined || s.swelloFreezeAfterId === null || (typeof s.swelloFreezeAfterId === "string" && s.swelloFreezeAfterId.length > 0))
   )
@@ -99,6 +114,7 @@ export function checkpointBoostedFeedPage(
       ? nextAutoRefreshWindow(now, autoRefreshHour)
       : now
     ).toISOString(),
+    retryAfterAt: null,
   };
 }
 function jsonState(state: BoostedFeedSyncState): Prisma.InputJsonObject {
@@ -111,13 +127,41 @@ function sameState(a: unknown, b: unknown): boolean {
 /** Re-read and lock the account and campaign AFTER the provider returns. */
 async function lockEligibleAccount(
   tx: Prisma.TransactionClient,
-  account: Account,
+  account: BoostedFeedAccount,
+  trustedSource?: {
+    id: string;
+    userId: string;
+    platform: BoostedFeedPlatform;
+    platformUserId: string | null;
+    providerAccountId: string | null;
+  },
 ): Promise<boolean> {
   // Publication/linking locks campaign before account. PostgreSQL's joined
   // FOR UPDATE OF a,c locks a first and deadlocks against that order.
   // Pin the campaign explicitly, then revalidate both rows while locking a.
   if (!account.campaignId) return false;
   await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${account.campaignId} FOR UPDATE`;
+  if (trustedSource) {
+    if (!trustedSource.providerAccountId || !trustedSource.platformUserId) return false;
+    const providerAccountId = trustedSource.providerAccountId;
+    const platformUserId = trustedSource.platformUserId;
+    await tx.$queryRaw`SELECT "id" FROM "ConnectedAccount" WHERE "id" IN (${account.id}, ${trustedSource.id}) ORDER BY "id" FOR UPDATE`;
+    const source = await tx.connectedAccount.findFirst({
+      where: {
+        id: trustedSource.id,
+        userId: trustedSource.userId,
+        platform: trustedSource.platform,
+        platformUserId,
+        providerAccountId,
+        provider: "POST_FOR_ME",
+        accessToken: { not: "" },
+        disconnectedAt: null,
+      },
+      select: { id: true },
+    });
+    if (!source || trustedSource.userId !== account.userId || trustedSource.platform !== account.platform)
+      return false;
+  }
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT a."id" FROM "ConnectedAccount" a JOIN "Campaign" c ON c."id" = a."campaignId"
     WHERE a."id" = ${account.id} AND a."campaignId" = ${account.campaignId}
@@ -129,16 +173,30 @@ async function lockEligibleAccount(
   return rows.length === 1;
 }
 export async function persistBoostedFeedPage(args: {
-  account: Account;
+  account: BoostedFeedAccount;
   expected: Prisma.JsonValue | null;
   state: BoostedFeedSyncState;
   page: BoostedFeedPostPage;
   now: Date;
   siteFreezeDays: number | null;
   autoRefreshHour?: number;
+  /** Optional verified PFM source for a zero-public-call manual bridge. It is
+   * locked and revalidated in the same transaction as the target write. */
+  trustedSource?: {
+    id: string;
+    userId: string;
+    platform: BoostedFeedPlatform;
+    platformUserId: string | null;
+    providerAccountId: string | null;
+  };
 }): Promise<{ saved: boolean; discovered: number; updated: number; checkpoint?: BoostedFeedSyncState }> {
   const { account, expected, state, page, now } = args;
-  const next = checkpointBoostedFeedPage(state, page, now, args.autoRefreshHour);
+  const next = checkpointBoostedFeedPage(
+    state,
+    page,
+    now,
+    args.autoRefreshHour,
+  );
   // Asset fetches never hold a database lock. A failed mirror follows the
   // existing durable-thumbnail contract and never stalls cursor progress.
   const thumbnails = await mirrorThumbnails(
@@ -146,7 +204,7 @@ export async function persistBoostedFeedPage(args: {
   );
   return prisma.$transaction(
     async (tx) => {
-      if (!(await lockEligibleAccount(tx, account)))
+      if (!(await lockEligibleAccount(tx, account, args.trustedSource)))
         return { saved: false, discovered: 0, updated: 0 };
       const current = await tx.connectedAccount.findUnique({
         where: { id: account.id },
@@ -167,6 +225,7 @@ export async function persistBoostedFeedPage(args: {
       await tx.platformPost.updateMany({
         where: {
           connectedAccountId: account.id,
+          platform: account.platform,
           viewsFrozen: false,
           postedAt: { lt: subDays(now, freezeDays + 1) },
           OR: [
@@ -189,7 +248,7 @@ export async function persistBoostedFeedPage(args: {
       // authenticate its linked origin before applying the SAME old-row rule.
       if (account.platform === "INSTAGRAM") {
       const expiredSwello = await tx.platformPost.findMany({ where: {
-        connectedAccountId: account.id, viewsFrozen: false,
+        connectedAccountId: account.id, platform: account.platform, viewsFrozen: false,
         ...(state.swelloFreezeAfterId ? { id: { gt: state.swelloFreezeAfterId } } : {}),
         postedAt: { lt: subDays(now, freezeDays + 1) },
         scheduledPostTarget: { is: { scheduledPost: { publishTransport: "SWELLO" } } },
@@ -197,7 +256,7 @@ export async function persistBoostedFeedPage(args: {
       next.swelloFreezeAfterId = expiredSwello.length > 20 ? expiredSwello[19].id : null;
       for (const expired of expiredSwello.slice(0, 20)) {
         await tx.$queryRaw`SELECT id FROM "PlatformPost" WHERE id=${expired.id} FOR UPDATE`;
-        if (await isVerifiedSwelloMetricsOriginInTx(tx, expired.id)) await tx.platformPost.updateMany({ where: { id: expired.id, viewsFrozen: false, postedAt: { lt: subDays(now, freezeDays + 1) } }, data: { viewsFrozen: true } });
+        if (await isVerifiedSwelloMetricsOriginInTx(tx, expired.id)) await tx.platformPost.updateMany({ where: { id: expired.id, connectedAccountId: account.id, platform: account.platform, viewsFrozen: false, postedAt: { lt: subDays(now, freezeDays + 1) } }, data: { viewsFrozen: true } });
       }
       }
       let discovered = 0,
@@ -206,14 +265,18 @@ export async function persistBoostedFeedPage(args: {
         const matches = await tx.platformPost.findMany({
           where: {
             connectedAccountId: account.id,
+            platform: account.platform,
             OR: [
               { platformPostId: { in: [post.id, post.sourceId] } },
               { permalinkUrl: post.url },
             ],
           },
-          select: { id: true },
+          select: { id: true, platform: true },
         });
-        if (matches.length > 1) throw new BoostedFeedScraperError("payload");
+        if (
+          matches.length > 1 ||
+          matches.some((match) => match.platform !== account.platform)
+        ) throw new BoostedFeedScraperError("payload");
         let rowId = matches[0]?.id;
         const outsideWindow = differenceInDays(now, post.postedAt) > freezeDays;
         if (!rowId) {
@@ -240,17 +303,16 @@ export async function persistBoostedFeedPage(args: {
               },
             ],
           });
-          const found = await tx.platformPost.findUnique({
+          const found = await tx.platformPost.findFirst({
             where: {
-              connectedAccountId_platformPostId: {
-                connectedAccountId: account.id,
-                platformPostId: post.id,
-              },
+              connectedAccountId: account.id,
+              platform: account.platform,
+              platformPostId: post.id,
             },
-            select: { id: true },
+            select: { id: true, platform: true },
           });
-          if (!found)
-            throw new Error("BoostedFeed post insert did not resolve");
+          if (!found || found.platform !== account.platform)
+            throw new BoostedFeedScraperError("payload");
           rowId = found.id;
           if (created.count === 1) {
             discovered++;
@@ -274,6 +336,8 @@ export async function persistBoostedFeedPage(args: {
           where: { id: rowId },
           select: {
             id: true,
+            connectedAccountId: true,
+            platform: true,
             viewCount: true,
             likeCount: true,
             commentCount: true,
@@ -293,6 +357,8 @@ export async function persistBoostedFeedPage(args: {
         });
         if (
           !row ||
+          row.connectedAccountId !== account.id ||
+          row.platform !== account.platform ||
           row.viewsFrozen ||
           row.excludeFromEarnings ||
           row.markedIrrelevantAt
@@ -345,6 +411,206 @@ export async function persistBoostedFeedPage(args: {
     { timeout: 30_000 },
   );
 }
+export interface BoostedFeedAccountRefreshResult {
+  pages: number;
+  discovered: number;
+  updated: number;
+  errors: number;
+  requests: number;
+  skipped: boolean;
+  status: "ok" | "rate-limit" | "config" | "budget";
+}
+
+function finiteBudget(
+  value: number | undefined,
+  fallback: number,
+  ceiling: number,
+): number {
+  const candidate = value ?? fallback;
+  if (!Number.isFinite(candidate) || candidate < 0) return 0;
+  return Math.min(Math.floor(candidate), ceiling);
+}
+
+/**
+ * Refresh one caller-supplied Boosted account without discovering or touching
+ * any sibling account. The transaction in `persistBoostedFeedPage` remains the
+ * authority after every provider response: it locks and rechecks the exact
+ * account's owner, campaign, handle, platform, PARTNER rail and live state,
+ * then CASes the checkpoint before writing posts.
+ *
+ * `force` bypasses only the cadence timestamp. It does not bypass eligibility,
+ * cursor/CAS checks, per-account page limits, or provider request budgets.
+ */
+export async function refreshBoostedFeedAccount(options: {
+  account: BoostedFeedAccount;
+  scraper: BoostedFeedScraper;
+  siteFreezeDays: number | null;
+  autoRefreshHour?: number;
+  now?: () => Date;
+  maxPages?: number;
+  maxRequests?: number;
+  force?: boolean;
+}): Promise<BoostedFeedAccountRefreshResult> {
+  const result: BoostedFeedAccountRefreshResult = {
+    pages: 0,
+    discovered: 0,
+    updated: 0,
+    errors: 0,
+    requests: 0,
+    skipped: false,
+    status: "ok",
+  };
+  const now = options.now ?? (() => new Date());
+  const scraper = options.scraper;
+  const maxPages = finiteBudget(
+    options.maxPages,
+    BOOSTED_FEED_PAGES_PER_ACCOUNT,
+    BOOSTED_FEED_PAGES_PER_ACCOUNT,
+  );
+  const maxRequests = finiteBudget(
+    options.maxRequests,
+    maxPages + 1,
+    BOOSTED_FEED_PAGES_PER_ACCOUNT + 1,
+  );
+  const account = options.account;
+  if (
+    maxPages === 0 ||
+    maxRequests === 0 ||
+    !account.campaignId ||
+    account.platform !== scraper.platform
+  ) {
+    return { ...result, skipped: true };
+  }
+
+  let expected = account.boostedFeedSyncState;
+  let state: BoostedFeedSyncState | null = null;
+  try {
+    state = readBoostedFeedSyncState(expected);
+    if (
+      state?.campaignId !== account.campaignId ||
+      state.handle !== account.username ||
+      state.platform !== scraper.platform
+    )
+      state = null;
+    if (state) {
+      const nowMs = now().getTime();
+      if (
+        (state.retryAfterAt && Date.parse(state.retryAfterAt) > nowMs) ||
+        (!options.force && Date.parse(state.nextSyncAt) > nowMs)
+      )
+        return { ...result, skipped: true };
+    }
+    if (!state) {
+      if (result.requests >= maxRequests)
+        return { ...result, skipped: true };
+      result.requests++;
+      state = {
+        v: 1,
+        platform: scraper.platform,
+        campaignId: account.campaignId,
+        handle: account.username,
+        pageId: await scraper.resolve(account.username),
+        phase: "history",
+        cursor: null,
+        previousCursor: null,
+        startDate: null,
+        completedAt: null,
+        nextSyncAt: now().toISOString(),
+        revision: 0,
+      };
+    }
+    if (state.phase === "refresh" && !state.cursor)
+      state = {
+        ...state,
+        startDate: subDays(
+          now(),
+          resolveViewFreezeDays(
+            account.campaign?.viewFreezeDays ?? null,
+            options.siteFreezeDays,
+          ) + 1,
+        )
+          .toISOString()
+          .slice(0, 10),
+      };
+    const seen = new Set<string>();
+    while (
+      result.pages < maxPages &&
+      result.requests < maxRequests
+    ) {
+      result.requests++;
+      const page = await scraper.posts(
+        state.pageId,
+        state.cursor,
+        state.startDate ?? undefined,
+      );
+      result.pages++;
+      if (page.cursor && seen.has(page.cursor))
+        throw new BoostedFeedScraperError("payload");
+      if (page.cursor) seen.add(page.cursor);
+      const saved = await persistBoostedFeedPage({
+        account,
+        expected,
+        state,
+        page,
+        now: now(),
+        siteFreezeDays: options.siteFreezeDays,
+        autoRefreshHour: options.autoRefreshHour,
+      });
+      if (!saved.saved) break;
+      result.discovered += saved.discovered;
+      result.updated += saved.updated;
+      state = saved.checkpoint!;
+      expected = jsonState(state) as Prisma.JsonValue;
+      if (!page.cursor) break;
+    }
+  } catch (error) {
+    result.errors++;
+    // Leave the cursor on the failed page. Revalidate under the same locks used
+    // by successful persistence before touching the retry checkpoint.
+    await prisma.$transaction(async (tx) => {
+      if (!(await lockEligibleAccount(tx, account))) return;
+      const current = await tx.connectedAccount.findUnique({
+        where: { id: account.id },
+        select: { boostedFeedSyncState: true },
+      });
+      if (!current || !sameState(current.boostedFeedSyncState, expected))
+        return;
+      const delay =
+        error instanceof BoostedFeedScraperError
+          ? error.retryAfterMs
+          : 60_000;
+      const retryAfterAt = new Date(now().getTime() + delay).toISOString();
+      await tx.connectedAccount.update({
+        where: { id: account.id },
+        data: {
+          updatedAt: now(),
+          ...(state
+            ? {
+                boostedFeedSyncState: jsonState({
+                  ...state,
+                  nextSyncAt: retryAfterAt,
+                  retryAfterAt,
+                }),
+              }
+            : {}),
+        },
+      });
+    });
+    console.warn("[boosted-feed] scan failed", {
+      kind:
+        error instanceof BoostedFeedScraperError
+          ? error.kind
+          : "persistence",
+    });
+    if (
+      error instanceof BoostedFeedScraperError &&
+      ["rate-limit", "config", "budget"].includes(error.kind)
+    )
+      result.status = error.kind as "rate-limit" | "config" | "budget";
+  }
+  return result;
+}
+
 export async function runBoostedFeedRefresh(options: {
   now?: () => Date;
   scraper: BoostedFeedScraper;
@@ -371,6 +637,7 @@ export async function runBoostedFeedRefresh(options: {
   const settings = await getSiteSettings();
   const siteFreezeDays = settings.viewFreezeDays;
   const autoRefreshHour = getEffectiveAutoRefreshHour(settings);
+  const pfmContext = createPfmBoostedBridgeContext();
   let afterAccountId: string | undefined;
   while (result.pages < maxPages && requests < maxRequests) {
     const accounts = await prisma.connectedAccount.findMany({
@@ -395,138 +662,122 @@ export async function runBoostedFeedRefresh(options: {
     });
     for (const account of accounts) {
       if (result.pages >= maxPages || requests >= maxRequests) break;
-      let expected = account.boostedFeedSyncState;
-      let state: BoostedFeedSyncState | null = null;
+      let dueState: BoostedFeedSyncState | null = null;
       try {
-        state = readBoostedFeedSyncState(expected);
+        dueState = readBoostedFeedSyncState(account.boostedFeedSyncState);
         if (
-          state?.campaignId !== account.campaignId ||
-          state.handle !== account.username ||
-          state.platform !== scraper.platform
-        )
-          state = null;
-        if (state && Date.parse(state.nextSyncAt) > now().getTime()) continue;
-        if (state?.completedAt && !settings.autoRefreshEnabled) continue;
-        if (!state) {
-          requests++;
-          state = {
-            v: 1,
-            platform: scraper.platform,
-            campaignId: account.campaignId!,
-            handle: account.username,
-            pageId: await scraper.resolve(account.username),
-            phase: "history",
-            cursor: null,
-            previousCursor: null,
-            startDate: null,
-            completedAt: null,
-            nextSyncAt: now().toISOString(),
-            revision: 0,
-          };
-        }
-        if (state.phase === "refresh" && !state.cursor)
-          state = {
-            ...state,
-            startDate: subDays(
-              now(),
-              resolveViewFreezeDays(
-                account.campaign?.viewFreezeDays ?? null,
-                siteFreezeDays,
-              ) + 1,
-            )
-              .toISOString()
-              .slice(0, 10),
-          };
-        const seen = new Set<string>();
-        let accountPages = 0;
-        while (
-          result.pages < maxPages &&
-          requests < maxRequests &&
-          accountPages < BOOSTED_FEED_PAGES_PER_ACCOUNT
-        ) {
-          accountPages++;
-          requests++;
-          const page = await scraper.posts(
-            state.pageId,
-            state.cursor,
-            state.startDate ?? undefined,
-          );
-          result.pages++;
-          if (page.cursor && seen.has(page.cursor))
-            throw new BoostedFeedScraperError("payload");
-          if (page.cursor) seen.add(page.cursor);
-          const capturedAt = now();
-          const saved = await persistBoostedFeedPage({
-            account: { ...account, platform: scraper.platform },
-            expected,
-            state,
-            page,
-            now: capturedAt,
-            siteFreezeDays,
-            autoRefreshHour,
-          });
-          if (!saved.saved) break;
-          result.discovered += saved.discovered;
-          result.updated += saved.updated;
-          // Use the exact committed state, including the independent freeze
-          // cursor; rebuilding only the feed cursor breaks the next page CAS.
-          state = saved.checkpoint!;
-          expected = jsonState(state) as Prisma.JsonValue;
-          if (!page.cursor) break;
-        }
-      } catch (error) {
-        result.errors++;
-        // No cursor advances on failure. A rate limit stops the whole pass;
-        // the next scheduled pass resumes the same page after Retry-After.
-        // Touch the attempt even for an invalid checkpoint/resolver failure so
-        // an unreadable early handle cannot starve later accounts every tick.
-        await prisma.$transaction(async (tx) => {
-          if (
-            !(await lockEligibleAccount(tx, {
-              ...account,
-              platform: scraper.platform,
-            }))
-          )
-            return;
-          const current = await tx.connectedAccount.findUnique({
-            where: { id: account.id },
-            select: { boostedFeedSyncState: true },
-          });
-          if (!current || !sameState(current.boostedFeedSyncState, expected))
-            return;
-          const delay =
-            error instanceof BoostedFeedScraperError
-              ? error.retryAfterMs
-              : 60_000;
-          await tx.connectedAccount.update({
-            where: { id: account.id },
-            data: {
-              updatedAt: now(),
-              ...(state
-                ? {
-                    boostedFeedSyncState: jsonState({
-                      ...state,
-                      nextSyncAt: new Date(
-                        now().getTime() + delay,
-                      ).toISOString(),
-                    }),
-                  }
-                : {}),
-            },
-          });
-        });
-        console.warn("[boosted-feed] scan failed", {
-          kind:
-            error instanceof BoostedFeedScraperError
-              ? error.kind
-              : "persistence",
-        });
-        if (
-          error instanceof BoostedFeedScraperError &&
-          ["rate-limit", "config", "budget"].includes(error.kind)
-        )
-          return { ...result, status: error.kind };
+          dueState?.campaignId !== account.campaignId ||
+          dueState.handle !== account.username ||
+          dueState.platform !== scraper.platform
+        ) dueState = null;
+      } catch {
+        // The public exact-account path owns corrupt checkpoint retry state.
+        dueState = null;
       }
+      if (dueState?.completedAt && !settings.autoRefreshEnabled) continue;
+      if (dueState) {
+        const nowMs = now().getTime();
+        if (
+          (dueState.retryAfterAt && Date.parse(dueState.retryAfterAt) > nowMs) ||
+          Date.parse(dueState.nextSyncAt) > nowMs
+        ) continue;
+      }
+
+      if (dueState && scraper.platform !== "TIKTOK") {
+        const nativeIdentity = nativeIdentityFromBoostedPageId(
+          scraper.platform,
+          dueState.pageId,
+        );
+        let counterpart;
+        try {
+          counterpart = await findPfmBoostedCounterpart(
+            { ...account, platform: scraper.platform },
+            nativeIdentity,
+          );
+        } catch {
+          // A database identity lookup failure is not evidence that no PFM
+          // counterpart exists. Report it and avoid buying a fallback feed.
+          result.errors++;
+          continue;
+        }
+        if (counterpart) {
+          let providerResult;
+          try {
+            providerResult = await syncPfmBoostedSource(
+              counterpart,
+              pfmContext,
+              siteFreezeDays ?? undefined,
+            );
+            result.errors += providerResult.errors;
+          } catch {
+            result.errors++;
+            providerResult = null;
+          }
+          if (providerResult?.errors === 0 && providerResult.feedCoverage) {
+            let bridgePage;
+            try {
+              bridgePage = await buildCompletePfmBoostedPage(
+                { ...account, platform: scraper.platform },
+                counterpart,
+                providerResult.feedCoverage,
+              );
+            } catch {
+              // The PFM feed completed but its durable rows could not be read.
+              // A paid public call cannot heal that persistence failure.
+              result.errors++;
+              continue;
+            }
+            if (bridgePage) {
+              try {
+                const saved = await persistBoostedFeedPage({
+                  account: { ...account, platform: scraper.platform },
+                  expected: account.boostedFeedSyncState,
+                  state: dueState,
+                  page: bridgePage,
+                  now: now(),
+                  siteFreezeDays,
+                  autoRefreshHour,
+                  trustedSource: {
+                    id: counterpart.id,
+                    userId: counterpart.userId,
+                    platform: scraper.platform,
+                    platformUserId: counterpart.platformUserId,
+                    providerAccountId: counterpart.providerAccountId,
+                  },
+                });
+                if (saved.saved) {
+                  result.pages++;
+                  result.discovered += saved.discovered;
+                  result.updated += saved.updated;
+                }
+              } catch {
+                result.errors++;
+              }
+              // A complete PFM drain owns this account. Never buy the same
+              // feed after either a successful write or a DB/CAS failure.
+              continue;
+            }
+          }
+        }
+      }
+      const one = await refreshBoostedFeedAccount({
+        account: { ...account, platform: scraper.platform },
+        scraper,
+        now,
+        siteFreezeDays,
+        autoRefreshHour,
+        maxPages: Math.min(
+          BOOSTED_FEED_PAGES_PER_ACCOUNT,
+          maxPages - result.pages,
+        ),
+        maxRequests: maxRequests - requests,
+      });
+      requests += one.requests;
+      result.pages += one.pages;
+      result.discovered += one.discovered;
+      result.updated += one.updated;
+      result.errors += one.errors;
+      if (one.status !== "ok") return { ...result, status: one.status };
     }
     if (accounts.length < 100) break;
     afterAccountId = accounts[accounts.length - 1].id;
