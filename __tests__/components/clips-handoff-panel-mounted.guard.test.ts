@@ -41,6 +41,12 @@ describe("the multi-asset hand-off panel is actually mounted", () => {
     expect(clipsStep).not.toContain("<VideoStep");
   });
 
+  it("the shared picker explicitly accepts multiple files for every mounted surface", () => {
+    const panel = src("components/posts/ClipsHandoffPanel.tsx");
+    expect(panel).toMatch(/type="file"\s+multiple/);
+    expect(panel).toContain("Choose multiple files");
+  });
+
   it("clips stay OUT of the Post flow's video step (owner: plan flow only)", () => {
     const s = src("components/posts/composer/NewVideoComposer.tsx");
     const postStep = s.slice(
