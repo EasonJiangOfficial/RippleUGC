@@ -105,6 +105,53 @@ it("requires an actual publication time and never invents one", async () => {
   expect((await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, posted_at: null })) })).applied).toBe(0);
   expect(await db.postTarget.count({ where: { scheduledPostId: pid, publishedAt: { not: null } } })).toBe(0);
 });
+it("records assigned scheduled-date metadata without treating it as publication", async () => {
+  const creditsBefore = await db.creditLedgerEntry.count({ where: { userId: uid } });
+  const result = await syncSwelloPostStatuses({ fetch: provider(row => ({
+    ...row,
+    status: "assigned",
+    posted_at: row.account_id === 8101 ? "2026-09-13" : "2026-09-13T17:32:00Z",
+    posted_at_source: "scheduled",
+  })) });
+  expect(result.applied).toBe(2);
+  expect(await db.swelloOperation.count({ where: {
+    scheduledPostId: pid,
+    remoteStatus: "assigned",
+    remotePostedAt: null,
+  } })).toBe(2);
+  expect(await db.postTarget.count({ where: {
+    scheduledPostId: pid,
+    status: "PUBLISHED",
+  } })).toBe(0);
+  expect(await db.platformPost.count({ where: {
+    connectedAccountId: { startsWith: "swello-status-account-" },
+  } })).toBe(0);
+  expect(await db.emailOutbox.count({ where: { costOwnerUserId: uid } })).toBe(0);
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid } })).toBe(creditsBefore);
+});
+it("leaves a posted row unresolved when posted_at provenance is scheduled", async () => {
+  const creditsBefore = await db.creditLedgerEntry.count({ where: { userId: uid } });
+  const result = await syncSwelloPostStatuses({ fetch: provider(row => ({
+    ...row,
+    status: "posted",
+    posted_at: row.account_id === 8101 ? "2026-09-13" : "2026-09-13T17:32:00Z",
+    posted_at_source: "scheduled",
+  })) });
+  expect(result.applied).toBe(0);
+  expect(await db.swelloOperation.count({ where: {
+    scheduledPostId: pid,
+    remoteStatus: { not: null },
+  } })).toBe(0);
+  expect(await db.postTarget.count({ where: {
+    scheduledPostId: pid,
+    status: "PUBLISHED",
+  } })).toBe(0);
+  expect(await db.platformPost.count({ where: {
+    connectedAccountId: { startsWith: "swello-status-account-" },
+  } })).toBe(0);
+  expect(await db.emailOutbox.count({ where: { costOwnerUserId: uid } })).toBe(0);
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid } })).toBe(creditsBefore);
+});
 it.each(["posted", "failed"])("stops polling fully observed terminal %s accounts", async status => {
   await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, status })) });
   await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null } });
