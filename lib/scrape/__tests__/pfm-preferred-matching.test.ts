@@ -136,13 +136,13 @@ describe("findConnectedPfmAccount", () => {
 describe("isPlatformPostSyncFresh", () => {
   it("returns false when there is no synced PlatformPost row at all (empty)", async () => {
     platformPostFindFirst.mockResolvedValueOnce(null);
-    const fresh = await mod.isPlatformPostSyncFresh("ca1");
+    const fresh = await mod.isPlatformPostSyncFresh("ca1", "INSTAGRAM");
     expect(fresh).toBe(false);
   });
 
   it("returns false when the freshest row has no viewsSyncedAt watermark", async () => {
     platformPostFindFirst.mockResolvedValueOnce({ viewsSyncedAt: null });
-    const fresh = await mod.isPlatformPostSyncFresh("ca1");
+    const fresh = await mod.isPlatformPostSyncFresh("ca1", "INSTAGRAM");
     expect(fresh).toBe(false);
   });
 
@@ -151,7 +151,7 @@ describe("isPlatformPostSyncFresh", () => {
     platformPostFindFirst.mockResolvedValueOnce({
       viewsSyncedAt: new Date("2026-07-13T08:00:00Z"), // 4h ago
     });
-    const fresh = await mod.isPlatformPostSyncFresh("ca1", now);
+    const fresh = await mod.isPlatformPostSyncFresh("ca1", "INSTAGRAM", now);
     expect(fresh).toBe(true);
   });
 
@@ -160,7 +160,7 @@ describe("isPlatformPostSyncFresh", () => {
     platformPostFindFirst.mockResolvedValueOnce({
       viewsSyncedAt: new Date("2026-07-13T05:00:00Z"), // 7h ago
     });
-    const fresh = await mod.isPlatformPostSyncFresh("ca1", now);
+    const fresh = await mod.isPlatformPostSyncFresh("ca1", "INSTAGRAM", now);
     expect(fresh).toBe(false);
   });
 
@@ -169,7 +169,7 @@ describe("isPlatformPostSyncFresh", () => {
     platformPostFindFirst.mockResolvedValueOnce({
       viewsSyncedAt: new Date("2026-07-13T06:00:00Z"), // exactly 6h ago
     });
-    const fresh = await mod.isPlatformPostSyncFresh("ca1", now);
+    const fresh = await mod.isPlatformPostSyncFresh("ca1", "INSTAGRAM", now);
     expect(fresh).toBe(true);
   });
 });

@@ -712,13 +712,21 @@ export const postForMeProvider: PostingProvider = {
       incrementalSync = { knownPlatformPostIds };
     }
 
-    const { items: feed, seenPostIds } = cached ? { items: cached.feed, seenPostIds: new Set(cached.seenPostIds) } : await prepare(() => fetchSocialAccountFeed(
+    const feedDrain = cached
+      ? {
+          items: cached.feed,
+          seenPostIds: new Set(cached.seenPostIds),
+          refreshedPostIds: new Set<string>(),
+          complete: false,
+        }
+      : await prepare(() => fetchSocialAccountFeed(
       providerAccountId,
       account.platform,
       account.platformUserId,
       incrementalSync,
       options.signal,
     ));
+    const { items: feed, seenPostIds } = feedDrain;
     const observedAt = cached ? new Date(cached.observedAt) : new Date();
     let synced = 0;
     let errors = 0;
@@ -1594,7 +1602,20 @@ export const postForMeProvider: PostingProvider = {
     console.log(
       `[POST_FOR_ME sync] account=${account.id} synced=${synced} errors=${errors}`,
     );
-    return { synced, errors };
+    return {
+      synced,
+      errors,
+      ...(options.includeFeedCoverage
+        ? {
+            feedCoverage: {
+              complete: feedDrain.complete,
+              observedAt: observedAt.toISOString(),
+              platformPostIds: [...seenPostIds],
+              refreshedPlatformPostIds: [...feedDrain.refreshedPostIds],
+            },
+          }
+        : {}),
+    };
   },
 };
 
@@ -1945,6 +1966,8 @@ const DEFAULT_FEED_PAGE_RETRY_WAIT_MS = 1_000;
 interface PfmFeedDrain {
   items: PfmFeedItem[];
   seenPostIds: Set<string>;
+  refreshedPostIds: Set<string>;
+  complete: boolean;
 }
 
 async function fetchSocialAccountFeed(
@@ -1956,6 +1979,7 @@ async function fetchSocialAccountFeed(
 ): Promise<PfmFeedDrain> {
   const items: PfmFeedItem[] = [];
   const seenPostIds = new Set<string>();
+  const refreshedPostIds = new Set<string>();
   let cursor: string | null = null;
   // PFM doesn't promise sort order on the feed endpoint (see comment on
   // findRecentSocialAccount), so we can't assume "new videos always land on
@@ -2081,6 +2105,7 @@ async function fetchSocialAccountFeed(
           continue;
         }
       }
+      if (canonical) refreshedPostIds.add(canonical);
       items.push(item);
     }
 
@@ -2093,7 +2118,8 @@ async function fetchSocialAccountFeed(
   // If we exited because we hit the cap (cursor still present and PFM still
   // reports more), surface it so it's diagnosable in logs instead of users
   // wondering why recent uploads went missing.
-  if (page >= MAX_PAGES && cursor && lastHasMore !== false) {
+  const truncated = page >= MAX_PAGES && !!cursor && lastHasMore !== false;
+  if (truncated) {
     console.warn(
       `[POST_FOR_ME sync] account=${providerAccountId} feed truncated at MAX_PAGES=${MAX_PAGES} (${items.length} items fetched, PFM still has more). Bump MAX_PAGES if this account is real and not an API loop.`,
     );
@@ -2106,7 +2132,12 @@ async function fetchSocialAccountFeed(
     );
   }
 
-  return { items, seenPostIds };
+  // `has_more=true` without a cursor is contradictory and cannot prove the
+  // account feed is complete. Missing metadata with no cursor is the legacy
+  // single-page completion shape.
+  const complete = !truncated &&
+    (lastHasMore === false || (!cursor && lastHasMore !== true));
+  return { items, seenPostIds, refreshedPostIds, complete };
 }
 
 /**

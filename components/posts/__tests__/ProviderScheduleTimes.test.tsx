@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ProviderScheduleTimes } from "../ProviderScheduleTimes";
+import { ProviderScheduleTimes, ScheduleTimingInfo } from "../ProviderScheduleTimes";
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+it("keeps the slideout timing tooltip inside its left edge", () => {
+  render(<ScheduleTimingInfo align="start" />);
+  fireEvent.click(screen.getByRole("button", { name: "About platform schedule times" }));
+  expect(screen.getByRole("tooltip")).toHaveClass("left-0");
+  expect(screen.getByRole("tooltip")).not.toHaveClass("right-0");
+});
 it("keeps compact scheduled pills to icons and times, with status in accessible detail", () => {
   render(<ProviderScheduleTimes compact times={[{ time: "2026-09-08T12:17:00Z", label: "INSTAGRAM + FACEBOOK", status: "assigned", facebookCrosspost: true }]} />);
   expect(screen.queryByText(/assigned|Scheduled via Instagram/)).toBeNull();

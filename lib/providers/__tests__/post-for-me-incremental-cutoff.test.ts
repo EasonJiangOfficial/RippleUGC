@@ -156,7 +156,9 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
     mockPlatformPostUpsert.mockResolvedValue({});
     const { postForMeProvider } = await import("../post-for-me");
 
-    const result = await postForMeProvider.syncPosts(makeAccount());
+    const result = await postForMeProvider.syncPosts(makeAccount(), {
+      includeFeedCoverage: true,
+    });
 
     // 3 upserted (known-old filtered out), 1 HTTP call (no more pages).
     expect(result.synced).toBe(3);
@@ -167,6 +169,12 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
         (c[0] as { create: { platformPostId: string } }).create.platformPostId,
     );
     expect(upsertedIds).toEqual(["recent1", "recent2", "gap-old"]);
+    expect(result.feedCoverage).toEqual({
+      complete: true,
+      observedAt: expect.any(String),
+      platformPostIds: ["recent1", "recent2", "known-old", "gap-old"],
+      refreshedPlatformPostIds: ["recent1", "recent2", "gap-old"],
+    });
   });
 
   it("keeps draining pages even after a known + old hit so unordered feeds can't lose new uploads (codex P1-1)", async () => {

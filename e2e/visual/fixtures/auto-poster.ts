@@ -326,6 +326,24 @@ export const HARNESS_WORLDS = {
   populated: POPULATED,
   boostedDeal: BOOSTED_DEAL,
   boostedProvider: BOOSTED_PROVIDER,
+  boostedPublished: {
+    ...BOOSTED_PROVIDER,
+    posts: [post("provider-published", {
+      description: "Boosted Facebook analytics preview", premiumRail: true,
+      publishTransport: "SWELLO", publishHandoff: null, status: "PUBLISHED",
+      scheduledAt: hours(-2),
+      targets: PROVIDER_ACCOUNTS.map((account, index) => ({
+        id: `published-target-${index}`, connectedAccount: account, status: "PUBLISHED",
+        publishedAt: hours(-1), platformPostId: `published-${index}`,
+        remoteScheduledFor: hours(-2 + index / 4), providerStatus: "posted",
+        igFacebookCrosspost: account.platform === "INSTAGRAM",
+        metrics: { viewCount: 1200, likeCount: 80, commentCount: 5, shareCount: 3, permalinkUrl: null },
+        facebookAnalytics: account.platform === "INSTAGRAM"
+          ? { viewCount: 3400, likeCount: 210, commentCount: 12, permalinkUrl: "https://www.facebook.com/reel/123456789/" }
+          : null,
+      })),
+    })],
+  },
   normalDeal: NORMAL_DEAL,
   firstRun: FIRST_RUN,
   emptyQueue: EMPTY_QUEUE,

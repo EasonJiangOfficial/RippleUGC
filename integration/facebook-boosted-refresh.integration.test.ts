@@ -15,7 +15,7 @@ vi.mock("@/lib/analytics/view-snapshots", async original => {
   } };
 });
 import { prisma as workerDb } from "@/lib/prisma";
-import { persistFacebookPage, runBoostedFacebookRefresh, type FacebookSyncState } from "@/worker/boosted-facebook-refresh";
+import { persistFacebookPage, runBoostedFacebookRefresh, type FacebookSyncState } from "@/lib/sync/boosted-facebook-refresh";
 import type { FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
 const db = makeTestPrisma();
 const NOW = new Date("2026-09-07T08:00:00Z");
@@ -26,8 +26,8 @@ async function fixture() {
   const id = `${prefix}-${++counter}`; users.push(id);
   await db.user.create({ data: { id, email: `${id}@ripple.test`, role: "CREATOR" } });
   const campaign = await db.campaign.create({ data: { userId: id, name: "Facebook test deal", fulfilment: "BOOSTED", paymentPerVideo: 3 } });
-  const account = await db.connectedAccount.create({ data: { userId: id, campaignId: campaign.id, platform: "FACEBOOK", provider: "PARTNER", username: "sample", platformUserId: "partner:sample", accessToken: "" }, include: { campaign: { select: { viewFreezeDays: true } } } });
-  const state: FacebookSyncState = { v: 1, campaignId: campaign.id, handle: "sample", pageId: "123", phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: NOW.toISOString(), revision: 0 };
+  const account = await db.connectedAccount.create({ data: { userId: id, campaignId: campaign.id, platform: "INSTAGRAM", provider: "PARTNER", username: "sample", platformUserId: "partner:sample", accessToken: "", boostedFacebookScrapeUrl: "https://www.facebook.com/sample" }, include: { campaign: { select: { viewFreezeDays: true } } } });
+  const state: FacebookSyncState = { v: 1, campaignId: campaign.id, handle: "https://www.facebook.com/sample", pageId: "123", phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: NOW.toISOString(), revision: 0 };
   return { account, state };
 }
 function page(id = "100", cursor: string | null = null): FacebookPostPage {
@@ -46,6 +46,7 @@ describe("Facebook page transaction against disposable Postgres", () => {
     const result = await Promise.all(Array.from({ length: 8 }, () => persistFacebookPage(args)));
     expect(result.filter(r => r.saved)).toHaveLength(1);
     expect(await db.platformPost.count({ where: { connectedAccountId: f.account.id } })).toBe(1);
+    expect(await db.connectedAccount.count({ where: { userId: f.account.userId, platform: "FACEBOOK" } })).toBe(0);
     expect(await db.postViewSnapshot.count({ where: { platformPost: { connectedAccountId: f.account.id } } })).toBe(1);
     const row = await db.platformPost.findFirstOrThrow({ where: { connectedAccountId: f.account.id } });
     expect(Number(row.paymentPerVideoSnapshot)).toBe(3);
@@ -86,6 +87,19 @@ describe("Facebook page transaction against disposable Postgres", () => {
     expect(await persistFacebookPage({ ...f, expected: null, page: page(), now: NOW, siteFreezeDays: 14 })).toMatchObject({ discovered: 0, updated: 1 });
     expect(await db.platformPost.count({ where: { connectedAccountId: f.account.id } })).toBe(1);
     expect(await db.platformPost.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ viewCount: 300, likeCount: 20, commentCount: 5 });
+  });
+  it("revalidates a same-owner PFM Facebook source while persisting onto the IG analytics owner", async () => {
+    const f = await fixture();
+    const source = await db.connectedAccount.create({ data: { userId: f.account.userId, platform: "FACEBOOK", provider: "POST_FOR_ME", username: "page-source", platformUserId: "123", providerAccountId: "pfm-123", accessToken: "synthetic-credential" } });
+    const trustedSource = { id: source.id, userId: source.userId, platformUserId: source.platformUserId, providerAccountId: source.providerAccountId };
+    expect(await persistFacebookPage({ ...f, expected: null, page: page(), now: NOW, siteFreezeDays: 14, trustedSource })).toMatchObject({ saved: true, discovered: 1 });
+    expect(await db.platformPost.findFirstOrThrow({ where: { connectedAccountId: f.account.id } })).toMatchObject({ platform: "FACEBOOK", platformPostId: "100" });
+    expect(await db.connectedAccount.count({ where: { userId: f.account.userId, platform: "FACEBOOK", provider: "PARTNER" } })).toBe(0);
+
+    const next = (await db.connectedAccount.findUniqueOrThrow({ where: { id: f.account.id } })).boostedFacebookSyncState;
+    await db.connectedAccount.update({ where: { id: source.id }, data: { userId: (await fixture()).account.userId } });
+    expect(await persistFacebookPage({ account: f.account, expected: next, state: { ...f.state, revision: 1 }, page: page("200"), now: NOW, siteFreezeDays: 14, trustedSource })).toMatchObject({ saved: false });
+    expect(await db.platformPost.count({ where: { connectedAccountId: f.account.id } })).toBe(1);
   });
   it("resumes beyond a bounded first pass and only finishes on the terminal page", async () => {
     const f = await fixture();

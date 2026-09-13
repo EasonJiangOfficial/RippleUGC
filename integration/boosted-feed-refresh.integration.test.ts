@@ -41,7 +41,7 @@ import {
   persistBoostedFeedPage,
   runBoostedFeedRefresh,
   type BoostedFeedSyncState,
-} from "@/worker/boosted-feed-refresh";
+} from "@/lib/sync/boosted-feed-refresh";
 import type { BoostedFeedPostPage } from "@/lib/scrape/boosted-public-feed";
 const db = makeTestPrisma();
 const NOW = new Date("2026-09-07T08:00:00Z");

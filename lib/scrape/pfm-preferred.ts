@@ -332,10 +332,11 @@ export async function findConnectedPfmAccount(
  */
 export async function isPlatformPostSyncFresh(
   connectedAccountId: string,
+  platform: Platform,
   now: Date = new Date(),
 ): Promise<boolean> {
   const latest = await prisma.platformPost.findFirst({
-    where: { connectedAccountId },
+    where: { connectedAccountId, platform },
     orderBy: { viewsSyncedAt: "desc" },
     select: { viewsSyncedAt: true },
   });
@@ -415,7 +416,7 @@ async function buildVideosFromPlatformPosts(
   knownPlatformPostIds: ReadonlySet<string>,
 ): Promise<{ videos: InspirationVideoData[]; frozenVideoIds: ReadonlySet<string> }> {
   const posts = await prisma.platformPost.findMany({
-    where: { connectedAccountId: account.id },
+    where: { connectedAccountId: account.id, platform: creator.platform },
   });
 
   const frozenVideoIds = new Set<string>();
@@ -496,7 +497,7 @@ export async function tryPfmPreferredRefresh(
     };
   }
 
-  const fresh = await isPlatformPostSyncFresh(account.id);
+  const fresh = await isPlatformPostSyncFresh(account.id, creator.platform);
   if (!fresh) {
     return {
       usedPfm: false,

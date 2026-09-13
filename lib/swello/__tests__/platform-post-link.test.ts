@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { instagramLinkIdentity } from "../platform-post-link";
-import { readBoostedFeedSyncState } from "@/worker/boosted-feed-refresh";
+import { readBoostedFeedSyncState } from "@/lib/sync/boosted-feed-refresh";
 it("normalizes only an allowed Instagram post identity, never a remote opaque ID", () => {
   expect(
     instagramLinkIdentity("https://instagram.com/p/ABC_123/?token=hidden"),

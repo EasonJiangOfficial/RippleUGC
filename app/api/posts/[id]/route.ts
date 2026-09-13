@@ -74,6 +74,7 @@ import {
   BOOSTED_BEYOND_TRIAL_CODE,
 } from "@/lib/trial-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { safeFacebookPostUrl } from "@/lib/swello/facebook-crosspost-link";
 import { handOffDeadlinePatch, startDeadlinePatch } from "@/lib/editor/deadlines";
 import { isApprovalVideoReady } from "@/lib/posts/approval-ready";
 import {
@@ -564,6 +565,19 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           connectedAccount: {
             select: { id: true, platform: true, username: true },
           },
+          facebookCrosspostPlatformPost: {
+            select: {
+              id: true, platform: true, connectedAccountId: true, platformPostId: true,
+              viewCount: true, likeCount: true, commentCount: true, mediaUrl: true,
+              permalinkUrl: true, paymentPerVideoSnapshot: true,
+              basePayMinViewsSnapshot: true, viewBonusesSnapshot: true,
+              viewBonusModeSnapshot: true, cpmRateSnapshot: true,
+              cpmViewUnitSnapshot: true, cpmCapViewsSnapshot: true,
+              cpmTiersSnapshot: true, cpmModeSnapshot: true,
+              cpmMinViewsSnapshot: true, tierEvaluationModeSnapshot: true,
+              manualEarningsOverride: true,
+            },
+          },
         },
       },
       // Latest decided approval record — feeds the creator's "Brand feedback"
@@ -642,11 +656,13 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   // Fetch PlatformPost metrics for each published target.
   // CRITICAL: must scope by connectedAccountId AND platformPostId — `platformPostId`
   // alone is the external platform ID and is only unique per (account, post).
+  // Facebook analytics share the Instagram owner, so also require the target platform.
   const targetKeys = post.targets
     .filter((t): t is typeof t & { platformPostId: string } => !!t.platformPostId)
     .map((t) => ({
       connectedAccountId: t.connectedAccountId,
       platformPostId: t.platformPostId,
+      platform: t.connectedAccount.platform,
     }));
 
   const platformPosts = targetKeys.length > 0
@@ -655,6 +671,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           OR: targetKeys.map((k) => ({
             connectedAccountId: k.connectedAccountId,
             platformPostId: k.platformPostId,
+            platform: k.platform,
           })),
         },
         select: {
@@ -687,6 +704,18 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   const metricsMap = new Map(
     platformPosts.map((pp) => [`${pp.connectedAccountId}:${pp.platformPostId}`, pp]),
   );
+  const exactFacebookPost = (target: (typeof post.targets)[number]) =>
+    target.connectedAccount.platform === "INSTAGRAM" &&
+    target.igFacebookCrosspost === true &&
+    target.facebookCrosspostPlatformPost?.platform === "FACEBOOK" &&
+    target.facebookCrosspostPlatformPost.connectedAccountId === target.connectedAccountId
+      ? target.facebookCrosspostPlatformPost
+      : null;
+  const facebookPlatformPosts = post.targets.flatMap((target) => {
+    const row = exactFacebookPost(target);
+    return row ? [row] : [];
+  });
+  const payoutPlatformPosts = [...platformPosts, ...facebookPlatformPosts];
 
   const providerTimes = await loadSwelloTargetDetails([{ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) }], impersonating ? undefined : userId ?? undefined);
   // Build enriched targets with metrics
@@ -694,6 +723,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     const metrics = t.platformPostId
       ? metricsMap.get(`${t.connectedAccountId}:${t.platformPostId}`)
       : null;
+    const facebookMetrics = exactFacebookPost(t);
     return {
       ...t,
       ...(providerTimes.get(post.id)?.get(t.connectedAccount.id) ?? { remoteScheduledFor: null }),
@@ -708,6 +738,15 @@ async function getHandler(_req: NextRequest, { params }: Params) {
             permalinkUrl: metrics.permalinkUrl,
           }
         : null,
+      facebookAnalytics: facebookMetrics
+        ? {
+            viewCount: facebookMetrics.viewCount,
+            likeCount: facebookMetrics.likeCount,
+            commentCount: facebookMetrics.commentCount,
+            permalinkUrl: safeFacebookPostUrl(facebookMetrics.permalinkUrl),
+          }
+        : null,
+      facebookCrosspostPlatformPost: undefined,
     };
   });
 
@@ -719,7 +758,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   // `bestPlatformViews` below, re-opened the money path #1553 closed —
   // `PlatformPost.viewCount` is the sole source of truth for views.
   const totalViews = enrichedTargets.reduce(
-    (sum, t) => sum + (t.metrics?.viewCount ?? 0),
+    (sum, t) => sum + (t.metrics?.viewCount ?? 0) + (t.facebookAnalytics?.viewCount ?? 0),
     0
   );
 
@@ -729,7 +768,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   // calcPay: two targets at 600 views each must NOT clear a 1000-view
   // minimum just because 600 + 600 = 1200.
   const bestPlatformViews = enrichedTargets.reduce(
-    (max, t) => Math.max(max, t.metrics?.viewCount ?? 0),
+    (max, t) => Math.max(max, t.metrics?.viewCount ?? 0, t.facebookAnalytics?.viewCount ?? 0),
     0
   );
 
@@ -741,8 +780,8 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     ? await alignWithCampaignAggregate(
         post.campaign.id,
         post.campaign,
-        new Set(platformPosts.map((p) => p.id)),
-        computePayout(bestPlatformViews, platformPosts, post.campaign),
+        new Set(payoutPlatformPosts.map((p) => p.id)),
+        computePayout(bestPlatformViews, payoutPlatformPosts, post.campaign),
       )
     : null;
 
@@ -973,7 +1012,7 @@ async function handlePlatformPostFallback(
       linkId: l.id,
       unifiedVideoId: unified.id,
       connectedAccount: {
-        platform: l.platformPost.connectedAccount.platform,
+        platform: l.platformPost.platform,
         username: l.platformPost.connectedAccount.username,
       },
       metrics: {
@@ -1100,7 +1139,7 @@ async function handlePlatformPostFallback(
       publishedAt: platformPost.postedAt.toISOString(),
       viewCount: platformPost.viewCount,
       connectedAccount: {
-        platform: platformPost.connectedAccount.platform,
+        platform: platformPost.platform,
         username: platformPost.connectedAccount.username,
       },
       metrics: {

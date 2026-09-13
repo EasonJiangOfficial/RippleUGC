@@ -225,7 +225,7 @@ import { isVerifiedSwelloMetricsOriginInTx } from "@/lib/swello/boosted-metrics-
 import {
   persistBoostedFeedPage,
   readBoostedFeedSyncState,
-} from "@/worker/boosted-feed-refresh";
+} from "@/lib/sync/boosted-feed-refresh";
 import * as thumbnails from "@/lib/inspiration/thumbnail-mirror";
 
 async function tracked(nativeId = "fixture", extra = {}) {

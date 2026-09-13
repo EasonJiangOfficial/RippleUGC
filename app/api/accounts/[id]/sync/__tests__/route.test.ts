@@ -93,7 +93,10 @@ describe("POST /api/accounts/[id]/sync — platform coverage", () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ synced: 5, errors: 0 });
       expect(mockSyncPostsForAccount).toHaveBeenCalledTimes(1);
-      expect(mockSyncPostsForAccount).toHaveBeenCalledWith(account);
+      expect(mockSyncPostsForAccount).toHaveBeenCalledWith(
+        account,
+        expect.objectContaining({ manualContext: expect.any(Object) }),
+      );
       // Follower count (Audience tile) rides the same manual-sync trigger,
       // at the user-facing interactive budget tier.
       expect(mockSyncFollowerCount).toHaveBeenCalledTimes(1);
@@ -124,7 +127,10 @@ describe("POST /api/accounts/[id]/sync — token freshness", () => {
 
     expect(res.status).toBe(200);
     expect(mockEnsureFreshAccountToken).toHaveBeenCalledWith(stale);
-    expect(mockSyncPostsForAccount).toHaveBeenCalledWith(refreshed);
+    expect(mockSyncPostsForAccount).toHaveBeenCalledWith(
+      refreshed,
+      expect.objectContaining({ manualContext: expect.any(Object) }),
+    );
     // The follower refresh also receives the REFRESHED row.
     expect(mockSyncFollowerCount).toHaveBeenCalledWith(refreshed, {
       tier: "interactive",

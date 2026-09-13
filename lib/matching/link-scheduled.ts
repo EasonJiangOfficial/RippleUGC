@@ -144,15 +144,17 @@ export async function linkFromScheduledPosts(
   let linksCreated = 0;
 
   for (const post of scheduledPosts) {
-    if (post.targets.length < 2) continue;
+    if (post.targets.length < 1) continue;
 
     // Find the PlatformPost records for each target
     const allPlatformPosts = await prisma.platformPost.findMany({
-      where: {
-        scheduledPostTargetId: { in: post.targets.map((t) => t.id) },
-      },
+      where: { OR: [
+        { scheduledPostTargetId: { in: post.targets.map((t) => t.id) } },
+        { facebookCrosspostTargetId: { in: post.targets.map((t) => t.id) } },
+      ] },
       select: {
         id: true,
+        platform: true,
         connectedAccount: { select: { platform: true, campaignId: true } },
         unifiedVideoLink: { select: { unifiedVideoId: true } },
         // Money-safety (F3): carry brand-lock flags for the group guards below.
@@ -183,7 +185,7 @@ export async function linkFromScheduledPosts(
     // TikTok+YouTube, … or all four) should be grouped.
     const byPlatform = new Map<string, (typeof allPlatformPosts)[number]>();
     for (const p of sameCampaignPosts) {
-      const platform = p.connectedAccount.platform;
+      const platform = p.platform ?? p.connectedAccount.platform;
       if (!byPlatform.has(platform)) byPlatform.set(platform, p);
     }
     const platformPosts = Array.from(byPlatform.values());

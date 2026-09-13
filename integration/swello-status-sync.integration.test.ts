@@ -77,6 +77,16 @@ it("default off does not read the provider or touch targets", async () => {
   expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(0);
   expect(fetcher).not.toHaveBeenCalled();
 });
+it("a provider-wide cooldown blocks an otherwise eligible exact-account Facebook retry", async () => {
+  const accountId = "swello-status-account-8101";
+  await db.connectedAccount.update({ where: { id: accountId }, data: { boostedFacebookScrapeUrl: "https://facebook.com/example" } });
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: accountId }, data: { status: "PUBLISHED", igFacebookCrosspost: true } });
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid, accountMapping: { connectedAccountId: accountId } }, data: { remoteStatus: "posted", statusCheckedAt: null } });
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid, accountMapping: { connectedAccountId: "swello-status-account-8102" } }, data: { statusCheckedAt: new Date(Date.now() + 60_000) } });
+  const fetcher = provider();
+  expect((await syncSwelloPostStatuses({ fetch: fetcher }, { maxOperations: 3, maxRequests: 3, maxDurationMs: 15_000 }, { userId: uid, accountId })).requests).toBe(0);
+  expect(fetcher).not.toHaveBeenCalled();
+});
 it.each(["account_id", "content_id", "id", "platform", "client_reference"])("refuses missing or foreign %s identity", async field => {
   const fetcher = provider(row => ({ ...row, [field]: field.endsWith("_id") ? undefined : "foreign" }));
   expect((await syncSwelloPostStatuses({ fetch: fetcher })).applied).toBe(0);
@@ -198,7 +208,7 @@ it("includes a pending sibling's verified assigned time before it has a provider
   expect(intents).toHaveLength(1);
   expect(intents[0].htmlBody).toContain("2026-09-07 13:00:00 UTC");
   expect(intents[0].htmlBody).toContain("Pending");
-  expect(intents[0].htmlBody).toContain("Facebook crosspost requested; publication unconfirmed");
+  expect(intents[0].htmlBody).toContain("Facebook: Scheduled via Instagram. Publication is tracked separately.");
   expect(intents[0].htmlBody).not.toContain("do-not-store");
 });
 

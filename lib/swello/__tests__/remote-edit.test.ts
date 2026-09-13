@@ -4,6 +4,11 @@ import { evaluateSwelloEditReadback, isSettledSwelloEdit, validateSwelloEdit } f
 
 const intent = { remotePostId: "post-1", remoteContentId: 11, remoteAccountId: 22, platform: "instagram", patch: { caption: "new", scheduled_for: "2026-09-15T18:00:00Z" }, priorScheduledTimes: ["2026-09-15T18:10:00Z"] };
 const row = { id: "post-1", content_id: 11, account_id: 22, platform: "instagram", status: "queued", caption: "new", scheduled_for: "2026-09-15T18:20:00Z" };
+it("uses the same three-hour minimum for a new boosted edit time", () => {
+  const now = new Date("2026-09-13T12:00:00Z");
+  expect(() => validateSwelloEdit({ scheduled_for: "2026-09-13T14:59:59Z" }, now)).toThrow("INVALID_SCHEDULE");
+  expect(validateSwelloEdit({ scheduled_for: "2026-09-13T15:00:00Z" }, now)).toEqual({ scheduled_for: "2026-09-13T15:00:00Z" });
+});
 describe("Swello remote edit proof", () => {
   it("requires exact post, content, account and platform identity", () => {
     for (const bad of [{ id: "other" }, { content_id: 12 }, { account_id: 23 }, { platform: "tiktok" }]) expect(evaluateSwelloEditReadback(intent, { ...row, ...bad })).toBe("PENDING");

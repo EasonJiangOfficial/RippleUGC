@@ -64,6 +64,7 @@ import {
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 import { type ViewBonus } from "@/lib/pay-aggregate";
 import { syncPostsForAccount } from "@/lib/providers";
+import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { getSiteSettings } from "@/lib/site-settings";
@@ -922,6 +923,7 @@ export async function POST(_req: NextRequest) {
   });
 
   let totalSynced = 0;
+  const manualContext = createManualRefreshContext();
 
   for (const account of accounts) {
     try {
@@ -934,6 +936,7 @@ export async function POST(_req: NextRequest) {
       const freshAccount = await ensureFreshAccountToken(account);
       const result = await syncPostsForAccount(freshAccount, {
         viewFreezeDays: settings.viewFreezeDays,
+        manualContext,
       });
       totalSynced += result.synced;
       // Audience metric: followersCount rides the same refresh trigger
