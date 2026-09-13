@@ -61,6 +61,13 @@ describe("app/posts/create/page.tsx forwards every composer prop", () => {
     );
     expect(missing).toEqual([]);
   });
+
+  it("forwards the campaign approval fields used by the per-row lead-time policy", () => {
+    const jsx = callSite(page, "NewVideoComposer");
+    expect(jsx).toContain("requireApproval: c.requireApproval ?? false");
+    expect(jsx).toContain('approvalMode: c.approvalMode ?? "NONE"');
+    expect(jsx).toContain("brand: c.brand ? { orgType: c.brand.orgType ?? null } : null");
+  });
 });
 
 /**

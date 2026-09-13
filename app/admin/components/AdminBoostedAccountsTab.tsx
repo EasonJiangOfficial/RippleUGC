@@ -369,6 +369,9 @@ export default function AdminBoostedAccountsTab() {
 
   const canAttach =
     !!detail && detail.connectMode === "ADMIN_CONTROLLED" && !detail.unavailable;
+  const crosspostAccounts = (detail?.creatorAccounts ?? []).filter(account =>
+    account.platform === "INSTAGRAM" && account.provider === PARTNER_PROVIDER &&
+    account.campaignId === detail?.campaignId && !account.disconnectedAt);
 
   const [savingCrosspostId, setSavingCrosspostId] = useState<string | null>(null);
   const [crosspostError, setCrosspostError] = useState<{ campaignId: string; text: string } | null>(null);
@@ -766,7 +769,16 @@ export default function AdminBoostedAccountsTab() {
                     <button type="button" onClick={() => void loadDetail(detail.campaignId)} disabled={savingCrosspostId !== null} className="text-xs text-themed-muted hover:text-themed disabled:opacity-40">Refresh Facebook status</button>
                   </div>
                   <p className="text-xs text-themed-muted">Facebook uses the same Instagram account. Attach Instagram first, then choose whether its Boosted posts also go to its linked Facebook page.</p>
-                  {detail.creatorAccounts.filter(account => account.platform === "INSTAGRAM" && account.provider === PARTNER_PROVIDER && account.campaignId === detail.campaignId && !account.disconnectedAt).map(account => (
+                  {crosspostAccounts.length === 0 && (
+                    <div className="rounded-lg border border-themed p-3 space-y-1">
+                      <label className="flex items-center justify-between gap-3 text-sm text-themed">
+                        <span>Crosspost to Facebook</span>
+                        <Switch aria-label="Crosspost to Facebook" aria-describedby="facebook-crosspost-unavailable" checked={false} disabled className="shrink-0" />
+                      </label>
+                      <p id="facebook-crosspost-unavailable" className="text-xs text-themed-muted">Crossposting not connected. Attach a Boosted Instagram account first, then confirm its Facebook connection with the posting provider.</p>
+                    </div>
+                  )}
+                  {crosspostAccounts.map(account => (
                     <div key={account.id} className="rounded-lg border border-themed p-3 space-y-1">
                       <label className="flex items-center justify-between gap-3 text-sm text-themed">
                         <span className="min-w-0 break-words">Crosspost @{account.username} to Facebook</span>

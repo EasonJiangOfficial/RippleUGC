@@ -144,6 +144,10 @@ interface Campaign {
   /** Brand-set required platforms. Absent on stale payloads → no requirement. */
   requiredPlatforms?: string[];
   brandId?: string | null;
+  /** Brand approval policy is evaluated per row by the composer using the
+   * same helper as the POST route. */
+  requireApproval?: boolean | null;
+  approvalMode?: string | null;
   brand?: {
     id: string;
     brandName: string | null;
@@ -884,6 +888,9 @@ function AutoPosterPageInner() {
                 // decision, so the batch panel must not offer a creator toggle
                 // the server will ignore (lib/approval/gate.ts).
                 brandId: c.brandId ?? null,
+                requireApproval: c.requireApproval ?? false,
+                approvalMode: c.approvalMode ?? "NONE",
+                brand: c.brand ? { orgType: c.brand.orgType ?? null } : null,
                 // ⛳ Campaign rail stamp — premium
                 // posting only exists inside a boosted campaign (2026-08-12).
                 fulfilment: c.fulfilment ?? null,

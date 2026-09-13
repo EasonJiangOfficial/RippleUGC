@@ -188,8 +188,9 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
     expect(await enqueue()).toMatchObject({ destination: "SWELLO", swello: { status: "DISABLED" } });
     for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
   });
-  it("an untouched normal account set is not selected by the Swello rollout", async () => {
+  it("an ordinary-rail account set is not selected by the Swello rollout", async () => {
     await db.swelloAccountMapping.deleteMany({ where: { creatorMappingId: creatorMapId } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { premiumRail: false } });
     expect(await select()).toBe(false);
     expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBeNull();
   });

@@ -1,4 +1,5 @@
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
+import { warmupReminderAccounts, warmupReminderSelect } from "@/lib/posts/warmup-reminder-eligibility";
 import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/trial-end-reminder";
 /**
  * BullMQ worker — runs as a separate Node process alongside Next.js.
@@ -4787,20 +4788,11 @@ const postReminderWorker = roles.has("publish") ? new Worker<PostReminderJobData
       const post = await prisma.scheduledPost.findUnique({
         where: { id: scheduledPostId },
         select: {
-          id: true,
-          userId: true,
-          status: true,
+          ...warmupReminderSelect,
           user: {
             select: { email: true, name: true, emailOnPostReminder: true },
           },
           campaign: { select: { name: true } },
-          targets: {
-            select: {
-              connectedAccount: {
-                select: { platform: true, username: true },
-              },
-            },
-          },
         },
       });
 
@@ -4813,23 +4805,7 @@ const postReminderWorker = roles.has("publish") ? new Worker<PostReminderJobData
       // PFM/API-only — `isWarmupEligibleAccount` rejects them too — so asking
       // a user to "warm up" an FB Page is noise (Bugbot). A post targeting
       // ONLY Facebook sends no reminder at all.
-      const seen = new Set<string>();
-      const accounts = post.targets
-        .map((t) => t.connectedAccount)
-        .filter(
-          (
-            a,
-          ): a is {
-            platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
-            username: string;
-          } => a != null && a.platform !== "FACEBOOK",
-        )
-        .filter((a) => {
-          const key = `${a.platform}:${a.username}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
+      const accounts = warmupReminderAccounts(post);
       if (accounts.length === 0) return;
 
       // In-app Notification Center entry — fires whenever a warm-up reminder is

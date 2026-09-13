@@ -16,7 +16,7 @@
  * check-off may do.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, act } from "@testing-library/react";
+import { render, screen, waitFor, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   CreatorOnboardingRoadmap,
@@ -470,7 +470,8 @@ describe("MANUAL creators tick their own steps", () => {
 });
 
 
-it("shows Benson's existing booking URL on the credits step", async () => {
+it("shows Benson's existing booking URL on accounts, keeping native Start and credits completion", async () => {
+  const user = userEvent.setup();
   const roadmap = sequence({ currentIndex: 0, selfServe: true });
   roadmap.partnerCallBookingUrl = "https://example.com/existing-booking";
   roadmap.steps[0] = { ...roadmap.steps[0], id: "credits", title: "Boosted UGC deals and credits" };
@@ -478,6 +479,10 @@ it("shows Benson's existing booking URL on the credits step", async () => {
   mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
   render(<CreatorOnboardingRoadmapCard alwaysShow />);
   expect(await screen.findByText(/Boosted posts go out from real phones/)).toHaveTextContent("Your content and audience response still determine reach.");
-  expect(await screen.findByRole("link", { name: "Book a call with Benson" })).toHaveAttribute("href", roadmap.partnerCallBookingUrl);
+  expect(within(screen.getByTestId("onboarding-step-credits")).queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
   expect(screen.getByTestId("onboarding-step-check-credits")).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Connect your accounts" }));
+  const accounts = within(screen.getByTestId("onboarding-step-accounts"));
+  expect(await accounts.findByRole("link", { name: "Book a call with Benson" })).toHaveAttribute("href", roadmap.partnerCallBookingUrl);
+  expect(accounts.getByRole("link", { name: "Start" })).toHaveAttribute("href", roadmap.steps[1].href);
 });

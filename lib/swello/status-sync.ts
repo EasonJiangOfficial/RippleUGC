@@ -9,6 +9,7 @@ import type { SwelloPost } from "./types";
 import { createHash } from "node:crypto";
 import { isSettledSwelloEdit } from "./remote-edit";
 import { linkSwelloPlatformPostInTx } from "./platform-post-link";
+import { enqueueSwelloPublicationEmailInTx } from "./publication-email";
 
 const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const MIN_POLL_MS = 60_000;
@@ -115,13 +116,19 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       // All-cancelled is owned exclusively by the cancellation/refund flow.
       if (freshTargets.some(row => row.status !== "CANCELLED")) await tx.scheduledPost.update({ where: { id: post.id }, data: { status } });
     }
-    if (observation.status === "posted") await linkSwelloPlatformPostInTx(tx, op.id, op.version + 1);
+    if (observation.status === "posted") {
+      await linkSwelloPlatformPostInTx(tx, op.id, op.version + 1);
+      if (["SCHEDULED", "PUBLISHING", "FAILED"].includes(target.status)) {
+        await enqueueSwelloPublicationEmailInTx(tx, { operationId: op.id, postId: post.id, targetId: target.id, userId: uid }, safeSwelloPostUrl);
+      }
+    }
     return "applied" as const;
   }, TX);
 }
 
 /** Bounded exact-reference polling; no shared changed-feed watermark needed.
- * No remote writes, notification, credit, metrics or earnings mutation.
+ * No remote writes, credit, metrics or earnings mutation. Confirmed publication
+ * queues a per-operation email in the same transaction; it never sends here.
  * Existing PlatformPost identity links may be attached without changing facts. */
 export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}, budget: Budget = DEFAULT_BUDGET) {
   const result = { checked: 0, applied: 0, unresolved: 0, stale: 0, requests: 0, capped: false };

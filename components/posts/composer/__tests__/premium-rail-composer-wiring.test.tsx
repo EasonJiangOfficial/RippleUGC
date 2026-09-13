@@ -134,10 +134,13 @@ const CAMPAIGN: ComposerCampaign = {
      */
     {
       id: "acc-ig-partner",
+      swelloInstagramAvailable: true,
+      swelloFacebookCrosspostAvailable: true,
       platform: "INSTAGRAM",
       username: "glow.skin.partner",
       tokenExpiresAt: null,
       provider: "PARTNER",
+      boostedFacebookCrosspost: false,
     },
   ],
   // ⬅️ 2026-08-12: premium posting requires a BOOSTED campaign. This file is
@@ -265,10 +268,51 @@ async function walkToSchedule(user: ReturnType<typeof userEvent.setup>, campaign
 }
 
 describe("the per-post rail toggle is gone", () => {
-  it.each([true, false, null])("quotes the inherited Facebook default %s on schedule", async boostedFacebookCrosspost => {
+  it("sends single boosted Facebook overrides and explicit TikTok/YouTube defaults", async () => {
+    setupFetch(gate());
+    const user = userEvent.setup();
+    const campaign: ComposerCampaign = { ...CAMPAIGN, connectedAccounts: [...CAMPAIGN.connectedAccounts,
+      { id: "tt-partner", platform: "TIKTOK", username: "ttpartner", tokenExpiresAt: null, provider: "PARTNER", swelloTikTokDefaultsAvailable: true },
+      { id: "yt-partner", platform: "YOUTUBE", username: "ytpartner", tokenExpiresAt: null, provider: "PARTNER", swelloYouTubeDefaultsAvailable: true },
+    ] };
+    const view = renderComposer(campaign);
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /^Just one/ }));
+    await advanceTo(user, "Add your video");
+    await user.upload(fileInput(view), new File(["video"], "final.mp4", { type: "video/mp4" }));
+    await advanceTo(user, "Where should it post?");
+    expect(continueButton()).toBeDisabled();
+    expect(screen.queryByTestId("tiktok-settings")).toBeNull();
+    expect(screen.queryByTestId("youtube-settings")).toBeNull();
+    await user.click(screen.getByLabelText("Use this account’s posting defaults"));
+    await user.clear(screen.getByLabelText("Title *"));
+    await user.type(screen.getByLabelText("Title *"), "My public video");
+    await user.click(screen.getByLabelText("I confirm this video is public and not made for kids"));
+    await user.click(screen.getByLabelText("Also post to Facebook"));
+    expect(continueButton()).not.toBeDisabled();
+    await advanceTo(user, "When should it go out?");
+    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
+    const finalize = patchBodies[patchBodies.length - 1];
+    expect(finalize.tiktokSettings).toEqual({ "tt-partner": { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: null } });
+    expect(finalize.youtubeSettings).toEqual({ "yt-partner": { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "My public video", madeForKids: false } });
+    expect(finalize.instagramSettings).toEqual({ "acc-ig-partner": { mode: "SWELLO", facebookCrosspost: true } });
+  });
+  it.each([true, false])("quotes the inherited Facebook default %s on schedule", async boostedFacebookCrosspost => {
     setupFetch(gate());
     await walkToSchedule(userEvent.setup(), { ...CAMPAIGN, connectedAccounts: CAMPAIGN.connectedAccounts.map(a => ({ ...a, boostedFacebookCrosspost })) });
     expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent(boostedFacebookCrosspost ? "1 credit" : "0.5 credits");
+  });
+  it("requires an explicit Swello Instagram choice when the saved Facebook preference is unknown", async () => {
+    setupFetch(gate());
+    const user = userEvent.setup();
+    const view = renderComposer({ ...CAMPAIGN, connectedAccounts: CAMPAIGN.connectedAccounts.map(a => ({ ...a, boostedFacebookCrosspost: null })) });
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    await advanceTo(user, "Add your video");
+    await user.upload(fileInput(view), new File(["x"], "clip.mp4", { type: "video/mp4" }));
+    await advanceTo(user, "Where should it post?");
+    expect(screen.getByLabelText("Use Swello for a standard Instagram Reel")).not.toBeChecked();
+    expect(continueButton()).toBeDisabled();
   });
   it("never renders on the schedule step", async () => {
     setupFetch(gate());
@@ -285,5 +329,31 @@ describe("the per-post rail toggle is gone", () => {
     const finalize = patchBodies[patchBodies.length - 1];
     expect(finalize.premiumRail).toBe(true);
     expect(finalize.postToAccountIds).toEqual(["acc-ig-partner"]);
+  });
+
+  it("restores new-post rail and approval defaults after finishing without changing the current draft early", async () => {
+    setupFetch(gate());
+    const user = userEvent.setup();
+    const view = renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    await advanceTo(user, "Add your video");
+    await user.upload(fileInput(view), new File(["x"], "first.mp4", { type: "video/mp4" }));
+    const approval = screen.getByTestId("composer-require-approval");
+    await user.click(approval);
+    expect(approval).toHaveAttribute("aria-checked", "false");
+    await advanceTo(user, "Where should it post?");
+    await user.click(screen.getByRole("radio", { name: "Normal posting" }));
+    expect(screen.getByRole("radio", { name: "Normal posting" })).toBeChecked();
+    await advanceTo(user, "When should it go out?");
+    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
+
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    await advanceTo(user, "Add your video");
+    expect(screen.getByTestId("composer-require-approval")).toHaveAttribute("aria-checked", "true");
+    await user.upload(fileInput(view), new File(["x"], "second.mp4", { type: "video/mp4" }));
+    await advanceTo(user, "Where should it post?");
+    expect(screen.getByRole("radio", { name: "Boosted" })).toBeChecked();
   });
 });

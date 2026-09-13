@@ -16,8 +16,8 @@
  * covers the caption-save handler (handleSaveCaption); all 9 refetch call
  * sites share the same `refetchExistingPost` helper.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, within, act } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, within, act, cleanup } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 
 // ─── Mock surface (mirrors planner-slideout-caption-hint.test.tsx) ──────────
@@ -41,13 +41,14 @@ vi.mock("next-auth/react", () => ({
 
 const toastErrorMock = vi.fn();
 const toastSuccessMock = vi.fn();
+const toastInfoMock = vi.fn();
 
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({
     success: toastSuccessMock,
     error: toastErrorMock,
     warning: vi.fn(),
-    info: vi.fn(),
+    info: toastInfoMock,
   }),
 }));
 
@@ -130,7 +131,51 @@ beforeEach(() => {
   vi.unstubAllGlobals();
   toastErrorMock.mockClear();
   toastSuccessMock.mockClear();
+  toastInfoMock.mockClear();
   vi.stubGlobal("EventSource", FakeEventSource);
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("Swello reschedule receipt", () => {
+  it.each(["RECEIPT_PENDING", "UNKNOWN", "PARTIAL"])("keeps the editor open and avoids success for %s", async status => {
+    const post = { ...makeExistingPost(), publishTransport: "SWELLO", scheduledAt: "2077-11-01T12:00:00Z" };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => options?.method === "PATCH"
+      ? new Response(JSON.stringify({ swelloEdit: { status: "RESULTS", results: [{ status }] } }), { status: 202 })
+      : new Response(JSON.stringify(url === "/api/posts/post-1" ? post : {}))));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Change Time" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Update" })));
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+    expect(toastInfoMock).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument();
+    expect(screen.getByText(/Last change request was not confirmed in the response/)).toBeInTheDocument();
+  });
+  it.each([200, 423, 409])("keeps confirmed, locked and failed responses distinct (%i)", async status => {
+    const post = { ...makeExistingPost(), publishTransport: "SWELLO", scheduledAt: "2077-11-01T12:00:00Z" };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => options?.method === "PATCH"
+      ? new Response(JSON.stringify(status === 200 ? { swelloEdit: { status: "RESULTS", results: [{ status: "RECEIPT_CONFIRMED" }] } } : { error: "Synthetic refusal" }), { status })
+      : new Response(JSON.stringify(url === "/api/posts/post-1" ? post : {}))));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Change Time" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Update" })));
+    if (status === 200) { expect(toastSuccessMock).toHaveBeenCalledWith("Post rescheduled!"); expect(screen.queryByRole("button", { name: "Update" })).toBeNull(); }
+    else { expect(toastSuccessMock).not.toHaveBeenCalled(); expect(toastErrorMock).toHaveBeenCalledWith(status === 423 ? "This post is locked by Swello. Contact support to change it." : "Synthetic refusal"); expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument(); }
+  });
+  it("refreshes returned times without replacing an unsaved caption", async () => {
+    const post = makeExistingPost();
+    let remoteScheduledFor = "2026-11-01T08:30:00Z";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url === "/api/posts/post-1" ? { ...post, targets: [{ ...post.targets[0], remoteScheduledFor, igFacebookCrosspost: true, connectedAccount: { id: "ig", platform: "INSTAGRAM", username: "shared" } }] } : {}))));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    await screen.findByText("A planned caption");
+    fireEvent.click(within(screen.getByText("Caption").closest("div")!).getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByPlaceholderText("Write your caption..."), { target: { value: "Unsaved caption" } });
+    vi.useFakeTimers();
+    remoteScheduledFor = "2026-11-01T09:30:00Z";
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(screen.getByPlaceholderText("Write your caption...")).toHaveValue("Unsaved caption");
+    expect(document.querySelector('time[datetime="2026-11-01T09:30:00Z"]')).not.toBeNull();
+    expect(screen.getByText(/INSTAGRAM \+ FACEBOOK/)).toBeInTheDocument();
+  });
 });
 
 describe("PlannerSlideout — caption-save refetch guard", () => {

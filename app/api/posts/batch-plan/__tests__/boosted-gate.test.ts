@@ -225,4 +225,63 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
     // A plain batch must never reach the credit engine at all.
     expect(mockResolveGate).not.toHaveBeenCalled();
   });
+
+  it("keeps explicit Normal and Boosted rows distinct on the same Boosted deal", async () => {
+    const res = await POST(req({
+      campaignId: BOOSTED,
+      items: [
+        item(1, { premiumRail: false }),
+        item(2, { premiumRail: true }),
+      ],
+    }));
+
+    expect(res.status).toBe(200);
+    expect(
+      mockPrisma.scheduledPost.create.mock.calls.map(
+        ([arg]) => arg.data.premiumRail,
+      ),
+    ).toEqual([false, true]);
+  });
+
+  it("preserves the legacy campaign default when premiumRail is omitted", async () => {
+    const res = await POST(req({ campaignId: BOOSTED, items: [item(1)] }));
+
+    expect(res.status).toBe(200);
+    expect(mockPrisma.scheduledPost.create.mock.calls[0]?.[0].data.premiumRail).toBe(true);
+    expect(mockResolveGate).toHaveBeenCalledOnce();
+  });
+
+  it("applies the 3-hour lead only to the row whose resolved rail is Boosted", async () => {
+    const soon = new Date(Date.now() + 10 * 60_000).toISOString();
+    const res = await POST(req({
+      campaignId: BOOSTED,
+      items: [
+        item(1, { premiumRail: false, scheduledAt: soon }),
+        item(2, { premiumRail: true }),
+      ],
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockPrisma.scheduledPost.create.mock.calls[0]?.[0].data.premiumRail).toBe(false);
+    expect(mockPrisma.scheduledPost.create.mock.calls[1]?.[0].data.premiumRail).toBe(true);
+  });
+
+  it("allows a Normal row on another owned normal deal beside a Boosted row", async () => {
+    const res = await POST(req({
+      campaignId: BOOSTED,
+      items: [
+        item(1, { premiumRail: true }),
+        item(2, { campaignId: NORMAL, premiumRail: false }),
+      ],
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockPrisma.scheduledPost.create.mock.calls.map(([arg]) => ({
+      campaignId: arg.data.campaignId,
+      premiumRail: arg.data.premiumRail,
+    }))).toEqual([
+      { campaignId: BOOSTED, premiumRail: true },
+      { campaignId: NORMAL, premiumRail: false },
+    ]);
+  });
 });

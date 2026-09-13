@@ -53,4 +53,10 @@ describe("provider-returned scheduling in the planner row", () => {
     expect(within(cell).getByText("Other account times not returned")).toBeInTheDocument();
     expect(cell.querySelectorAll("time")).toHaveLength(1);
   });
+  it("labels Instagram and Facebook as one shared returned time", async () => {
+    const { cell } = await mount([{ ...target("INSTAGRAM", instagramTime), igFacebookCrosspost: true } as ReturnType<typeof target>]);
+    expect(within(cell).getByText(/INSTAGRAM \+ FACEBOOK/)).toBeInTheDocument();
+    expect(cell.querySelectorAll("time")).toHaveLength(1);
+    expect(cell.querySelector("time")?.dateTime).toBe(instagramTime);
+  });
 });

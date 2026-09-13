@@ -27,7 +27,7 @@
 // These cases navigate BY that title, so they follow it; what each one
 // asserts about the step is unchanged.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("framer-motion", () => {
@@ -213,14 +213,17 @@ vi.mock("@/components/ui/DateTimePicker", () => ({
     value,
     onChange,
     triggerAriaLabel,
+    minLeadMinutes,
   }: {
     value: string;
     onChange: (v: string) => void;
     triggerAriaLabel?: string;
+    minLeadMinutes?: number;
   }) => (
     <input
       type="datetime-local"
       data-testid="datetime-picker"
+      data-min-lead-minutes={minLeadMinutes}
       aria-label={triggerAriaLabel}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -228,9 +231,9 @@ vi.mock("@/components/ui/DateTimePicker", () => ({
   ),
 }));
 vi.mock("@/components/posts/TikTokPostSettings", () => ({
-  TikTokPostSettings: () => <div data-testid="tiktok-settings" />,
+  TikTokPostSettings: ({ onChange }: { onChange: (value: unknown) => void }) => <div data-testid="tiktok-settings"><button onClick={() => onChange({ privacyLevel: "INVALID" })}>Clear privacy</button><button onClick={() => onChange({ privacyLevel: "PUBLIC_TO_EVERYONE" })}>Choose public</button></div>,
   DEFAULT_TIKTOK_SETTINGS: { privacyLevel: "PUBLIC_TO_EVERYONE" },
-  isTikTokSettingsValid: () => true,
+  isTikTokSettingsValid: (value: { privacyLevel: string }) => value.privacyLevel !== "INVALID",
 }));
 vi.mock("@/components/posts/YouTubePostSettings", () => ({
   YouTubePostSettings: () => <div data-testid="youtube-settings" />,
@@ -240,7 +243,9 @@ vi.mock("@/components/posts/YouTubePostSettings", () => ({
 vi.mock("@/components/posts/InstagramPostSettings", () => ({
   InstagramPostSettings: () => <div data-testid="instagram-settings" />,
   DEFAULT_INSTAGRAM_SETTINGS: {},
+  shouldShowInstagramSettings: (_platform: string, options: { boosted: boolean }) => !options.boosted,
 }));
+vi.mock("@/components/posts/VideoCoverPicker", () => ({ VideoCoverPicker: ({ videoId }: { videoId: string }) => <div data-testid={`cover-${videoId}`} /> }));
 
 import {
   NewVideoComposer,
@@ -1027,12 +1032,12 @@ describe("per-video UGC deal, end to end", () => {
     // The union across the deals in use, GROUPED under each deal's name.
     const tiktok = screen.getByRole("button", { name: /@sunnyhaul/ });
     const youtube = screen.getByRole("button", { name: /@north\.bound/ });
-    expect(screen.getByTestId("composer-account-group-camp-glow")).toBeTruthy();
-    expect(screen.getByTestId("composer-account-group-camp-north")).toBeTruthy();
+    expect(screen.getByTestId("composer-batch-platform-video-1").textContent).toContain("Glow Skincare");
+    expect(screen.getByTestId("composer-batch-platform-video-2").textContent).toContain("Northbound Coffee");
     // …and the deal is no longer repeated on the row itself.
     expect(tiktok.textContent).not.toContain("Glow Skincare");
-    await user.click(tiktok);
-    await user.click(youtube);
+    expect(tiktok).toHaveAttribute("aria-pressed", "true");
+    expect(youtube).toHaveAttribute("aria-pressed", "true");
     await user.click(advance()); // -> schedule
     await user.click(advance()); // submit
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
@@ -1101,8 +1106,8 @@ describe("per-video UGC deal, end to end", () => {
     expect(tags("video-2").value).toBe("");
 
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
-    await user.click(screen.getByRole("button", { name: /@north\.bound/ }));
+    expect(screen.getByRole("button", { name: /@sunnyhaul/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /@north\.bound/ })).toHaveAttribute("aria-pressed", "true");
     await user.click(advance()); // -> schedule
     await user.click(advance()); // submit
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
@@ -1132,14 +1137,15 @@ describe("per-video UGC deal, end to end", () => {
     await user.click(advance()); // -> platforms
 
     const groups = screen
-      .getAllByTestId(/^composer-account-group-/)
+      .getAllByTestId(/^composer-batch-platform-/)
       .map((el) => el.textContent);
-    expect(groups).toEqual(["Glow Skincare", "Northbound Coffee"]);
+    expect(groups[0]).toContain("Glow Skincare");
+    expect(groups[1]).toContain("Northbound Coffee");
     // Video 1 is on Glow and video 2 on Northbound, in that board order — so
     // that is the order the headings come in.
     expect(
-      screen.getByTestId("composer-account-group-camp-glow").compareDocumentPosition(
-        screen.getByTestId("composer-account-group-camp-north"),
+      screen.getByTestId("composer-batch-platform-video-1").compareDocumentPosition(
+        screen.getByTestId("composer-batch-platform-video-2"),
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
@@ -1167,6 +1173,30 @@ describe("per-video UGC deal, end to end", () => {
     ).toBeTruthy();
   });
 
+  it("gives Normal Post batches the same five-minute approval floor the API enforces", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Post", "Many at once");
+    await user.click(advance()); // videos -> reference
+    await user.click(advance()); // reference -> final files
+    fireEvent.change(screen.getByTestId("batch-video-input"), {
+      target: { files: [videoFile("approval.mp4")] },
+    });
+    await waitFor(() => expect(screen.getByTestId("batch-queue-when-video-1")).toBeTruthy());
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+
+    const picker = screen.getByLabelText("Date and time for Video 1");
+    expect(picker).toHaveAttribute("data-min-lead-minutes", "5");
+    const near = new Date(Date.now() + 2 * 60_000);
+    const local = new Date(near.getTime() - near.getTimezoneOffset() * 60_000)
+      .toISOString()
+      .slice(0, 16);
+    fireEvent.change(picker, { target: { value: local } });
+    expect(screen.getByTestId("composer-batch-lead-video-1")).toHaveTextContent("5 minutes");
+    expect(advance()).toBeDisabled();
+  });
+
   /** With no deal anywhere there is genuinely nothing to offer, and it says
    *  why instead of showing an empty list with a misleading Connect button. */
   it("explains the empty platforms step when no deal has been picked", async () => {
@@ -1178,10 +1208,8 @@ describe("per-video UGC deal, end to end", () => {
     await user.click(advance()); // -> reference
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
-    expect(document.body.textContent).toContain(
-      "Each video posts to the accounts its own UGC deal allows.",
-    );
-    expect(screen.queryByRole("button", { name: "Connect an account" })).toBeNull();
+    expect(screen.getByTestId("composer-batch-platform-video-1").textContent).toContain("No UGC deal");
+    expect(document.body.textContent).toContain("No accounts of your own on this UGC deal yet");
     expect(advance()).not.toBeDisabled();
   });
 });
@@ -1206,30 +1234,25 @@ describe("the schedule step", () => {
   const timeInput = (n: number) =>
     screen.getByLabelText(`Date and time for Video ${n}`) as HTMLInputElement;
 
-  it("gives every video its own block, filled and editable", async () => {
+  it("gives every video its own block with no batch-wide spacing control", async () => {
     const user = userEvent.setup();
     await toSchedule(user, 3);
     for (const n of [1, 2, 3]) expect(timeInput(n).value).toBeTruthy();
-    fireEvent.change(screen.getByTestId("composer-batch-gap"), {
-      target: { value: "1" },
-    });
-    const t = [1, 2, 3].map((n) => new Date(timeInput(n).value).getTime());
-    expect(t[1]! - t[0]!).toBe(3_600_000);
+    expect(screen.queryByText("Start at")).toBeNull();
+    expect(screen.queryByTestId("composer-batch-gap")).toBeNull();
+    fireEvent.change(timeInput(2), { target: { value: "2030-01-01T09:00" } });
+    expect(timeInput(2).value).toBe("2030-01-01T09:00");
   });
 
-  it("a hand-set time survives a later fill, and the step says so", async () => {
+  it("changing one time never silently shifts the others", async () => {
     const user = userEvent.setup();
     await toSchedule(user, 3);
     fireEvent.change(timeInput(2), { target: { value: "2030-01-01T09:00" } });
-    expect(document.body.textContent).toContain(
-      "1 of these has a time you set by hand.",
-    );
-    fireEvent.change(screen.getByTestId("composer-batch-gap"), {
-      target: { value: "168" },
-    });
+    const first = timeInput(1).value;
+    const third = timeInput(3).value;
     expect(timeInput(2).value).toBe("2030-01-01T09:00");
-    await user.click(screen.getByTestId("composer-batch-times-reset"));
-    expect(timeInput(2).value).not.toBe("2030-01-01T09:00");
+    expect(timeInput(1).value).toBe(first);
+    expect(timeInput(3).value).toBe(third);
   });
 
   it("hides the gap at one video and says something true about the span", async () => {
@@ -1348,6 +1371,62 @@ describe("the Plan batch names its videos too", () => {
  * by the list moving onto its own step.
  */
 describe("the Post batch still publishes", () => {
+  it("changes one video's deal and cover rail without changing its sibling", async () => {
+    const user = userEvent.setup();
+    const boosted: ComposerCampaign = { ...GLOW, fulfilment: "BOOSTED", connectedAccounts: [{ id: "partner-ig", platform: "INSTAGRAM", username: "partner", provider: "PARTNER", tokenExpiresAt: null, swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: true }] };
+    render(<NewVideoComposer campaigns={[boosted, NORTH]} onCreated={vi.fn()} onConnectAccounts={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
+    await user.click(screen.getByTestId("composer-videos-add"));
+    await pickDeal("video-1", /Glow Skincare/);
+    await pickDeal("video-2", /Glow Skincare/);
+    await user.click(advance());
+    await user.click(advance());
+    fireEvent.change(screen.getByTestId("batch-video-input"), { target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] } });
+    await waitFor(() => expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy());
+    await user.click(advance()); // caption
+    expect(screen.queryByTestId("cover-vid-1")).toBeNull();
+    expect(screen.queryByTestId("cover-vid-2")).toBeNull();
+    await user.click(advance()); // platforms, settings now persisted
+    await user.click(within(screen.getByTestId("composer-batch-platform-video-2")).getByRole("button", { name: /partner/ }));
+    for (let index = 0; index < 4; index++) await user.click(screen.getByRole("button", { name: /^Back/ }));
+    await pickDeal("video-1", /Northbound Coffee/);
+    for (let index = 0; index < 3; index++) await user.click(advance());
+    expect(screen.getByTestId("cover-vid-1")).toBeTruthy();
+    expect(screen.queryByTestId("cover-vid-2")).toBeNull();
+    await user.click(advance());
+    const first = within(screen.getByTestId("composer-batch-platform-video-1"));
+    const second = within(screen.getByTestId("composer-batch-platform-video-2"));
+    expect(first.getByRole("button", { name: /north.bound/ })).toHaveAttribute("aria-pressed", "true");
+    expect(first.queryByRole("button", { name: /partner/ })).toBeNull();
+    expect(second.getByRole("button", { name: /partner/ })).toHaveAttribute("aria-pressed", "false");
+    expect(advance()).toBeDisabled();
+  });
+  it("gates the full platforms navigation on each video's settings and targets", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Post", "Many at once");
+    await user.click(advance());
+    await user.click(advance());
+    fireEvent.change(screen.getByTestId("batch-video-input"), { target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] } });
+    await waitFor(() => expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy());
+    await user.click(advance());
+    await user.click(advance());
+    const first = within(screen.getByTestId("composer-batch-platform-video-1"));
+    const second = within(screen.getByTestId("composer-batch-platform-video-2"));
+    expect(advance()).not.toBeDisabled();
+    if (first.getByRole("button", { name: "Advanced settings" }).getAttribute("aria-expanded") !== "true") await user.click(first.getByRole("button", { name: "Advanced settings" }));
+    await user.click(first.getByRole("button", { name: "Clear privacy" }));
+    expect(advance()).toBeDisabled();
+    await user.click(first.getByRole("button", { name: "Choose public" }));
+    expect(advance()).not.toBeDisabled();
+    await user.click(second.getByRole("button", { name: /sunnyhaul/ }));
+    expect(advance()).toBeDisabled();
+    expect(first.getByRole("button", { name: /sunnyhaul/ })).toHaveAttribute("aria-pressed", "true");
+    await user.click(second.getByRole("button", { name: /sunnyhaul/ }));
+    expect(advance()).not.toBeDisabled();
+    await user.click(advance());
+    expect(screen.getByRole("button", { name: /Schedule 2 videos/ })).toBeTruthy();
+  });
   it("drops several files at once, fills the list, and posts one per video", async () => {
     const user = userEvent.setup();
     await enter(user, "Post", "Many at once");
@@ -1377,11 +1456,8 @@ describe("the Post batch still publishes", () => {
       JSON.parse(String((c[1] as RequestInit).body)),
     );
     expect(bodies.map((b) => b.videoId)).toEqual(["vid-1", "vid-2"]);
-    // Spaced a day apart by default, and aimed at the account picked.
-    expect(
-      new Date(String(bodies[1].scheduledAt)).getTime() -
-        new Date(String(bodies[0].scheduledAt)).getTime(),
-    ).toBe(24 * 3_600_000);
+    // Each row carries the time shown in its own picker; no hidden gap applies.
+    expect(bodies[0].scheduledAt).toBe(bodies[1].scheduledAt);
     expect(bodies[0].accountIds).toEqual(["acc-tiktok"]);
     // ⛳ AND NOTHING WENT TO AN EDITOR.
     expect(

@@ -525,7 +525,7 @@ function renderWarmupAccountsList(accounts: ReminderAccount[]): string {
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:8px 0 20px;">${rows}</table>`;
 }
 
-function renderWarmupReminderHtml(
+export function renderWarmupReminderHtml(
   scheduledPostId: string,
   campaignName: string,
   accounts: ReminderAccount[],

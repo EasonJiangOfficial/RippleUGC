@@ -76,6 +76,14 @@ vi.mock("@/components/campaigns/InspirationSection", () => ({
   InspirationSection: () => null,
 }));
 
+vi.mock("@/components/posts/PostEditRequestSection", () => ({
+  PostEditRequestSection: ({ canRaiseRequest }: { canRaiseRequest: boolean }) => (
+    <section aria-label="Editing request history">
+      {canRaiseRequest && <button>Send this to an editor</button>}
+    </section>
+  ),
+}));
+
 class FakeEventSource {
   onmessage: ((e: MessageEvent) => void) | null = null;
   onerror: (() => void) | null = null;
@@ -190,6 +198,15 @@ function filledPost(over: Record<string, unknown> = {}) {
   });
 }
 
+describe("scheduled finished-video editor handoff", () => {
+  it.each([false, true])("keeps history but hides new editor requests on rail %s", async premiumRail => {
+    stubServer(filledPost({ premiumRail }), gate());
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    expect(await screen.findByRole("region", { name: "Editing request history" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send this to an editor" })).toBeNull();
+  });
+});
+
 function gate(over: Partial<PremiumRailGate> = {}): PremiumRailGate {
   return {
     plan: "MAX",
@@ -300,6 +317,29 @@ async function chooseNormalRail() {
 }
 
 describe("the per-post rail toggle", () => {
+  it("hides Post now initially on Boosted", async () => {
+    stubServer(null, gate());
+    render(<PlannerSlideout {...slideoutProps()} />);
+    await screen.findByTestId(TOGGLE);
+    expect(screen.queryByTestId("post-now-toggle")).toBeNull();
+  });
+
+  it("clears Native immediate intent when switching to Boosted and does not restore it on switchback", async () => {
+    stubServer(null, gate());
+    render(<PlannerSlideout {...slideoutProps()} />);
+    await chooseNormalRail();
+    const approval = screen.queryByTestId("creator-require-approval-toggle");
+    if (approval?.getAttribute("aria-checked") === "true") fireEvent.click(approval);
+    fireEvent.click(screen.getByTestId("post-now-switch"));
+    expect(screen.getByTestId("post-now-switch")).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(railRadio("BOOSTED"));
+    expect(screen.queryByTestId("post-now-toggle")).toBeNull();
+    expect(screen.getByText("Select date & time")).toBeTruthy();
+    expect(finalizeCall()).toBeUndefined();
+    fireEvent.click(railRadio("NORMAL"));
+    expect(screen.getByTestId("post-now-switch")).toHaveAttribute("aria-checked", "false");
+  });
+
   it("renders on the compose form of a boosted deal", async () => {
     stubServer(null, gate());
     render(<PlannerSlideout {...slideoutProps()} />);
@@ -314,6 +354,8 @@ describe("the per-post rail toggle", () => {
     attachAndSubmit();
     await waitFor(() => expect(finalizeCall()).toBeTruthy());
     expect(finalizeCall()?.body?.premiumRail).toBe(true);
+    expect(finalizeCall()?.body?.postNow).toBe(false);
+    expect(new Date(String(finalizeCall()?.body?.scheduledAt)).getTime()).toBeGreaterThan(Date.now() + 3 * 60 * 60 * 1000);
   });
 
   it("a BOOSTED blank draft stamps premiumRail: true on PATCH", async () => {

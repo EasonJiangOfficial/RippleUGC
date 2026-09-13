@@ -5,10 +5,14 @@ vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "ht
 import { prisma as appDb } from "@/lib/prisma";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
+import * as emailOutbox from "@/lib/email/outbox";
+import { createHash } from "node:crypto";
+import { canonicalSwelloRequest } from "@/lib/swello/operation-journal";
 const db = makeTestPrisma();
 const uid = "swello-status-user", admin = "swello-status-admin", cid = "swello-status-campaign", pid = "swello-status-post", vid = "swello-status-video", cmid = "swello-status-creator";
 const posted = "2026-09-07T12:01:02.123Z";
 async function clear() {
+  await db.emailOutbox.deleteMany({ where: { costOwnerUserId: uid } });
   await db.swelloOperation.deleteMany({ where: { scheduledPostId: pid } });
   await db.scheduledPost.deleteMany({ where: { id: pid } });
   await db.video.deleteMany({ where: { id: vid } });
@@ -176,6 +180,83 @@ it("concurrent recoverers apply each receipt once and never duplicate publicatio
   const results = await Promise.all([syncSwelloPostStatuses({ fetch: fetcher }), syncSwelloPostStatuses({ fetch: fetcher })]);
   expect(results.reduce((sum, result) => sum + result.applied, 0)).toBe(2);
   expect(await db.postTarget.count({ where: { scheduledPostId: pid, status: "PUBLISHED" } })).toBe(2);
+  await syncSwelloPostStatuses({ fetch: fetcher });
+  const operations = await db.swelloOperation.findMany({ where: { scheduledPostId: pid } });
+  const intents = await db.emailOutbox.findMany({ where: { costOwnerUserId: uid } });
+  expect(intents.map(row => row.messageKey).sort()).toEqual(operations.map(op => `swello-publication:${op.id}`).sort());
+  expect(intents.every(row => row.status === "PENDING")).toBe(true);
+});
+
+it("includes a pending sibling's verified assigned time before it has a provider post id", async () => {
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid, remoteAccountId: 8101 }, data: { remoteScheduledFor: new Date("2026-09-07T12:00:00Z") } });
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid, remoteAccountId: 8102 }, data: { remoteScheduledFor: new Date("2026-09-07T13:00:00Z") } });
+  await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { igFacebookCrosspost: true } });
+  await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, status: row.account_id === 8101 ? "posted" : "assigned", posted_at: row.account_id === 8101 ? posted : null })) });
+  const sibling = await db.postTarget.findFirstOrThrow({ where: { scheduledPostId: pid, connectedAccountId: "swello-status-account-8102" } });
+  expect(sibling).toMatchObject({ status: "SCHEDULED", providerPostId: null });
+  const intents = await db.emailOutbox.findMany({ where: { costOwnerUserId: uid } });
+  expect(intents).toHaveLength(1);
+  expect(intents[0].htmlBody).toContain("2026-09-07 13:00:00 UTC");
+  expect(intents[0].htmlBody).toContain("Pending");
+  expect(intents[0].htmlBody).toContain("Facebook crosspost requested; publication unconfirmed");
+  expect(intents[0].htmlBody).not.toContain("do-not-store");
+});
+
+it("rolls back publication and inserted outbox intent together, then retries once", async () => {
+  const original = emailOutbox.enqueueEmail;
+  const failure = vi.spyOn(emailOutbox, "enqueueEmail").mockImplementation(async (...args) => {
+    await original(...args);
+    throw new Error("synthetic failure after durable insert");
+  });
+  await expect(syncSwelloPostStatuses({ fetch: provider() })).rejects.toThrow("synthetic failure after durable insert");
+  expect(await db.postTarget.count({ where: { scheduledPostId: pid, status: "PUBLISHED" } })).toBe(0);
+  expect(await db.swelloOperation.count({ where: { scheduledPostId: pid, remoteStatus: "posted" } })).toBe(0);
+  expect(await db.emailOutbox.count({ where: { costOwnerUserId: uid } })).toBe(0);
+  failure.mockRestore();
+  expect((await syncSwelloPostStatuses({ fetch: provider() })).applied).toBe(2);
+  expect(await db.emailOutbox.count({ where: { costOwnerUserId: uid } })).toBe(2);
+});
+
+it.each(["foreign-provider", "replaced-target", "foreign-mapping"])("omits pending assigned time with %s identity", async kind => {
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid, remoteAccountId: 8102 }, data: { remoteScheduledFor: new Date("2026-09-07T13:00:00Z") } });
+  // Run the email producer under a real transaction with a published sibling;
+  // this isolates display identity checks from status-sync's stronger refusal.
+  const { enqueueSwelloPublicationEmailInTx } = await import("@/lib/swello/publication-email");
+  const op = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: pid, remoteAccountId: 8101 } });
+  const target = await db.postTarget.findFirstOrThrow({ where: { scheduledPostId: pid, connectedAccountId: "swello-status-account-8101" } });
+  await db.postTarget.update({ where: { id: target.id }, data: { status: "PUBLISHED", publishedAt: new Date(posted), providerPostId: op.remotePostId } });
+  if (kind === "foreign-provider") await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: "swello-status-account-8102" }, data: { providerPostId: "foreign" } });
+  if (kind === "foreign-mapping") await db.swelloAccountMapping.update({ where: { remoteAccountId: 8102 }, data: { remoteAccountId: 9999 } });
+  if (kind === "replaced-target") {
+    await db.postTarget.deleteMany({ where: { scheduledPostId: pid, connectedAccountId: "swello-status-account-8102" } });
+    await db.postTarget.create({ data: { scheduledPostId: pid, connectedAccountId: "swello-status-account-8102" } });
+  }
+  await db.$transaction(tx => enqueueSwelloPublicationEmailInTx(tx, { operationId: op.id, postId: pid, targetId: target.id, userId: uid }, () => null));
+  const intent = await db.emailOutbox.findFirstOrThrow({ where: { costOwnerUserId: uid } });
+  expect(intent.htmlBody).not.toContain("2026-09-07 13:00:00 UTC");
+});
+
+it("publishes without an email intent for an opted-out owner", async () => {
+  await db.user.update({ where: { id: uid }, data: { emailOnPostSuccess: false } });
+  expect((await syncSwelloPostStatuses({ fetch: provider() })).applied).toBe(2);
+  expect(await db.emailOutbox.count({ where: { costOwnerUserId: uid } })).toBe(0);
+});
+
+it.each(["valid", "content", "schedule", "hash"])("uses only a bound confirmed PATCH assigned time (%s)", async kind => {
+  const op = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: pid, remoteAccountId: 8102 } });
+  const requestBody = { scheduleOperationId: kind === "schedule" ? "foreign" : op.id };
+  await db.swelloOperation.create({ data: {
+    scheduledPostId: pid, accountMappingId: op.accountMappingId, action: "PATCH", revision: 2,
+    requestBody, requestHash: kind === "hash" ? "foreign" : createHash("sha256").update(canonicalSwelloRequest(requestBody)).digest("hex"),
+    clientReference: `email-patch-${op.id}`, idempotencyKey: `email-patch-${op.id}`,
+    remoteAccountId: op.remoteAccountId, remotePostId: op.remotePostId,
+    remoteContentId: kind === "content" ? 9999 : op.remoteContentId,
+    state: "RECEIPT_CONFIRMED", receiptConfirmedAt: new Date(), remoteScheduledFor: new Date("2026-09-07T14:00:00Z"),
+  } });
+  await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, status: row.account_id === 8101 ? "posted" : "assigned", posted_at: row.account_id === 8101 ? posted : null })) });
+  const intent = await db.emailOutbox.findFirstOrThrow({ where: { costOwnerUserId: uid } });
+  if (kind === "valid") expect(intent.htmlBody).toContain("2026-09-07 14:00:00 UTC");
+  else expect(intent.htmlBody).not.toContain("2026-09-07 14:00:00 UTC");
 });
 it("older reads never regress a published target or cancelled parent", async () => {
   await syncSwelloPostStatuses({ fetch: provider() });

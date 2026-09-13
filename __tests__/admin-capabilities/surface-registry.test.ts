@@ -77,7 +77,14 @@ describe("every admin PAGE on disk is claimed or explicitly allowlisted", () => 
    * middleware wall denies it to every scoped admin (fail-closed) and this test
    * makes that a deliberate decision rather than an accident.
    */
-  const FULL_ADMIN_PAGES = ["/admin"];
+  const FULL_ADMIN_PAGES = ["/admin", "/admin/credits/calculator"];
+
+  it("keeps the calculator full-admin-only and outside grantable surfaces", () => {
+    expect(adminSurfaceForPath("/admin/credits/calculator")).toBeNull();
+    const page = fs.readFileSync(path.join(ROOT, "app/admin/credits/calculator/page.tsx"), "utf8");
+    expect(page).toContain('import { isAdminAuthenticated } from "@/lib/admin-auth"');
+    expect(page).toMatch(/if\s*\(!\(await isAdminAuthenticated\(\)\)\)\s*notFound\(\)/);
+  });
 
   it("resolves or is allowlisted", () => {
     const dir = path.join(ROOT, "app/admin");

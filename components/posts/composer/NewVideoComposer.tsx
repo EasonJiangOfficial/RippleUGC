@@ -230,6 +230,16 @@ import {
   PlatformGlyph,
   PlatformsStep,
 } from "@/components/posts/composer/ComposerPlatformsStep";
+import {
+  batchPostCost,
+  batchPostLeadTime,
+  batchPlatformGaps,
+  seedBatchPostSettings,
+  resolveBatchPostSettings,
+  serializeBatchPostSettings,
+  type BatchPostSettings,
+  type BatchPostSettingsByRef,
+} from "@/components/posts/composer/batch-post-settings";
 import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 import {
   PostRailChoice,
@@ -243,6 +253,7 @@ import {
 } from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
+import { BoostedMark } from "@/components/posts/BoostedMark";
 import {
   EditCostNote,
   PremiumPostCostNote,
@@ -266,6 +277,10 @@ import type {
 // ─── Wire shapes ────────────────────────────────────────────────────────────
 
 export interface ComposerAccount {
+  readonly swelloTikTokDefaultsAvailable?: boolean;
+  readonly swelloYouTubeDefaultsAvailable?: boolean;
+  readonly swelloInstagramAvailable?: boolean;
+  readonly swelloFacebookCrosspostAvailable?: boolean;
   readonly boostedFacebookCrosspost?: boolean | null;
   readonly id: string;
   readonly platform: string;
@@ -342,6 +357,9 @@ export interface ComposerCampaign {
    * the same direction `PlannerSlideout` fails.
    */
   readonly brandId?: string | null;
+  readonly requireApproval?: boolean | null;
+  readonly approvalMode?: string | null;
+  readonly brand?: { readonly orgType?: string | null } | null;
   /**
    * ⛳ IS THIS A BOOSTED CAMPAIGN? The rail belongs to the campaign, not the
    * post. Absent/stale payload ⇒ treated as NOT boosted, the fail-safe
@@ -670,14 +688,16 @@ export function NewVideoComposer({
    * invisible: a creator could see and set when the FIRST one went out, and
    * nothing else.
    *
-   * `pinnedTimesRef` is the refs whose time the creator typed themselves.
-   * Re-filling from the start time and the gap deliberately SKIPS those — see
-   * `fillTimes`.
+   * No batch-wide start or gap exists: changing one entry can never rewrite
+   * another video's time.
    */
   const [timesByRef, setTimesByRef] = useState<Readonly<Record<string, string>>>(
     {},
   );
-  const pinnedTimesRef = useRef<Set<string>>(new Set());
+
+  /** Publishing choices belong to the video, just like its deal and time. */
+  const [batchSettingsByRef, setBatchSettingsByRef] =
+    useState<BatchPostSettingsByRef>({});
 
   /**
    * ⛳ THE BATCH'S IDENTITY, MINTED ONCE AND NEVER CHANGED.
@@ -716,8 +736,6 @@ export function NewVideoComposer({
    *  would re-issue a key the board still points at. */
   const stagedKeyRef = useRef(0);
 
-  /** Hours between one batch item and the next. */
-  const [gapHours, setGapHours] = useState(24);
 
   /** Non-null once the run has finished: the results screen replaces the step. */
   const [outcomes, setOutcomes] = useState<readonly BatchHandoffOutcome[] | null>(
@@ -882,6 +900,9 @@ export function NewVideoComposer({
   const [instagramByAccount, setInstagramByAccount] = useState<
     Record<string, InstagramSettings>
   >({});
+  const [swelloDefaultsByAccount, setSwelloDefaultsByAccount] = useState<Record<string, boolean>>({});
+  const [swelloSoundByAccount, setSwelloSoundByAccount] = useState<Record<string, string>>({});
+  const [facebookByAccount, setFacebookByAccount] = useState<Record<string, boolean | null>>({});
 
   // ─── Derived ──────────────────────────────────────────────────────────────
 
@@ -1040,7 +1061,7 @@ export function NewVideoComposer({
    * (app/api/posts/route.ts:453). A pending deal therefore gets the note and
    * the note tells it that nothing is charged yet.
    */
-  const billablePlatforms = accountIds.length + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && a.boostedFacebookCrosspost === true).length : 0);
+  const billablePlatforms = accountIds.length + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && (facebookByAccount[a.id] ?? a.boostedFacebookCrosspost) === true).length : 0);
   const postCostNote = (
     <PremiumPostCostNote
       /* FOLLOWS THE TOGGLE once the boost is live: a normal pick is free, so a
@@ -1286,6 +1307,29 @@ export function NewVideoComposer({
     [accountIds, campaignById, campaignForRef],
   );
 
+  const resolvedBatchSettings = useCallback(
+    (ref: string) => {
+      const resolved = resolveBatchPostSettings({
+        ref,
+        settingsByRef: batchSettingsByRef,
+        campaignAccounts:
+          (campaignById.get(campaignForRef(ref))?.connectedAccounts ?? []).filter(account => !composerAccountIsStale(account)),
+      });
+      return { ...resolved, youtubeByAccount: Object.fromEntries(resolved.accounts.filter(account => account.platform === "YOUTUBE").map(account => [account.id, resolved.youtubeByAccount[account.id] ?? { ...DEFAULT_YOUTUBE_SETTINGS, title: resolveYouTubeTitle({ caption: captionByRef[ref] ?? "" }) || nameFor(ref) }])) };
+    },
+    [batchSettingsByRef, campaignById, campaignForRef, captionByRef, nameFor],
+  );
+
+  const updateBatchSettings = useCallback(
+    (ref: string, update: (current: BatchPostSettings) => BatchPostSettings) =>
+      setBatchSettingsByRef((previous) => {
+        const current = previous[ref];
+        if (!current) return previous;
+        return { ...previous, [ref]: update(current) };
+      }),
+    [],
+  );
+
   /**
    * The hashtags ONE planned video posts with.
    *
@@ -1388,7 +1432,8 @@ export function NewVideoComposer({
    * Instagram is absent on purpose: its settings are ALWAYS valid (a missing
    * entry just publishes a normal reel), so it has no late-failure shape.
    */
-  const settingsGaps = useMemo<ReadonlyArray<PlatformSettingsGap>>(() => {
+  const nativeSettingsGaps = useMemo<ReadonlyArray<PlatformSettingsGap>>(() => {
+    if (batch || premiumRail) return [];
     const gaps: PlatformSettingsGap[] = [];
     for (const a of tiktokSelected) {
       const s = tiktokByAccount[a.id];
@@ -1411,12 +1456,16 @@ export function NewVideoComposer({
     // `tiktokSelected` / `youtubeSelected` are re-filtered every render, so
     // this memo re-runs every render. That is cheap and correct; what must
     // NOT churn is the effect below, which keys off the string instead.
-  }, [tiktokSelected, tiktokByAccount, youtubeSelected, resolveYouTube]);
+  }, [batch, premiumRail, tiktokSelected, tiktokByAccount, youtubeSelected, resolveYouTube]);
 
   /** Stable identity for the gap SET — the effect's real dependency. */
-  const settingsGapKey = settingsGaps
-    .map((g) => `${g.reason}:${g.username}`)
-    .join("|");
+  const singleSettings = useMemo(() => ({
+    rail: premiumRail ? "BOOSTED" as const : "NORMAL" as const,
+    selectedAccountIds: accountIds, accounts: selectedAccounts,
+    tiktokByAccount, youtubeByAccount: Object.fromEntries(youtubeSelected.map(account => [account.id, resolveYouTube(account.id)])), instagramByAccount,
+    facebookByAccount: Object.fromEntries(instagramSelected.map(account => [account.id, account.id in facebookByAccount ? facebookByAccount[account.id] : account.boostedFacebookCrosspost ?? null])),
+    swelloDefaultsByAccount, swelloSoundByAccount,
+  }), [premiumRail, accountIds, selectedAccounts, tiktokByAccount, youtubeSelected, resolveYouTube, instagramByAccount, instagramSelected, facebookByAccount, swelloDefaultsByAccount, swelloSoundByAccount]);
 
   /**
    * The flow's SHAPE is data-dependent on TWO facts: the campaign step exists
@@ -1723,10 +1772,56 @@ export function NewVideoComposer({
     });
   }, [path, queue, staged, board, nameFor]);
 
+  /** Seed each row once. Later deal/rail edits replace only that row's targets. */
+  useEffect(() => {
+    if (!batch) return;
+    setBatchSettingsByRef((previous) => {
+      let changed = false;
+      const next = { ...previous };
+      for (const item of batchItems) {
+        if (next[item.ref]) continue;
+        const rowCampaign = campaignById.get(campaignForRef(item.ref));
+        const rowRail: PostRail =
+          rowCampaign?.fulfilment === "BOOSTED" ? "BOOSTED" : "NORMAL";
+        const rowAccounts = eligibleAccounts(
+          rowCampaign?.connectedAccounts ?? [],
+          rowRail,
+        );
+        next[item.ref] = seedBatchPostSettings(rowRail, rowAccounts);
+        changed = true;
+      }
+      return changed ? next : previous;
+    });
+  }, [batch, step, batchItems, campaignById, campaignForRef]);
+
   /** Every planned video carries a real time. A cleared box is the only way
    *  this is false, and it is a real reason to hold the batch. */
   const everyTimeSet =
     batchItems.length > 0 && batchItems.every((i) => timesByRef[i.ref]);
+
+  const batchLeadFor = useCallback((ref: string) => {
+    const rowCampaign = campaignById.get(campaignForRef(ref));
+    return batchPostLeadTime(resolvedBatchSettings(ref), {
+      campaign: rowCampaign,
+      creatorRequireApproval: requireApproval,
+      planning: path !== "post",
+    });
+  }, [campaignById, campaignForRef, path, requireApproval, resolvedBatchSettings]);
+
+  const batchLeadWarnings = useMemo(() => {
+    if (!batch) return {} as Readonly<Record<string, string>>;
+    const nowMs = Date.now();
+    return Object.fromEntries(
+      batchItems.flatMap((item) => {
+        const when = new Date(timesByRef[item.ref] ?? "").getTime();
+        const lead = batchLeadFor(item.ref);
+        if (!Number.isNaN(when) && when - nowMs >= lead.ms) return [];
+        return [[item.ref, leadTimeRefusal(lead, nowMs)]];
+      }),
+    );
+  }, [batch, batchItems, timesByRef, batchLeadFor]);
+  const everyBatchTimeValid =
+    everyTimeSet && Object.keys(batchLeadWarnings).length === 0;
 
   /**
    * ⛳ THE BULK FILL, AND WHAT IT REFUSES TO TOUCH.
@@ -1742,39 +1837,21 @@ export function NewVideoComposer({
    * flows around it, and the step says how many are pinned with one control to
    * release them. Nothing is ever lost without being asked.
    */
-  const fillTimes = useCallback(
-    (start: string, gap: number) => {
-      const base = new Date(start).getTime();
-      if (Number.isNaN(base)) return;
-      setTimesByRef((prev) => {
-        const next = { ...prev };
-        batchItems.forEach((item, i) => {
-          if (pinnedTimesRef.current.has(item.ref)) return;
-          next[item.ref] = localDatetimeAt(base + i * gap * 3_600_000);
-        });
-        return next;
-      });
-    },
-    [batchItems],
-  );
-
-  /** Keep the list filled as videos are added or the batch is entered. Only
-   *  ever writes a time that is MISSING, so it can never clobber a choice. */
+  /** Give a newly visible row its own safe default. Existing choices never move. */
   useEffect(() => {
     if (!batch || step !== "schedule") return;
-    const base = new Date(scheduledAt).getTime();
-    if (Number.isNaN(base)) return;
     setTimesByRef((prev) => {
       let changed = false;
       const next = { ...prev };
-      batchItems.forEach((item, i) => {
+      batchItems.forEach((item) => {
         if (next[item.ref]) return;
-        next[item.ref] = localDatetimeAt(base + i * gapHours * 3_600_000);
+        const lead = batchLeadFor(item.ref);
+        next[item.ref] = localDatetimeAt(Date.now() + lead.ms + 15 * 60_000);
         changed = true;
       });
       return changed ? next : prev;
     });
-  }, [batch, step, batchItems, scheduledAt, gapHours]);
+  }, [batch, step, batchItems, batchLeadFor]);
 
   /**
    * ⛳ THE DEFAULTS, WRITTEN ONCE AND ONLY WHERE THERE IS NOTHING.
@@ -1819,15 +1896,8 @@ export function NewVideoComposer({
   }, [batch, step, batchItems, referenceByRef, hashtagsForRef]);
 
   const setOneTime = useCallback((ref: string, value: string) => {
-    pinnedTimesRef.current.add(ref);
     setTimesByRef((prev) => ({ ...prev, [ref]: value }));
   }, []);
-
-  /** Give the fill back the videos it was told to leave alone. */
-  const releasePinnedTimes = useCallback(() => {
-    pinnedTimesRef.current = new Set();
-    fillTimes(scheduledAt, gapHours);
-  }, [fillTimes, gapHours, scheduledAt]);
 
   /**
    * Does this batch actually reach an editor?
@@ -1863,6 +1933,10 @@ export function NewVideoComposer({
     [batchHandsOff, batchItems, referenceByRef],
   );
 
+  const settingsGaps = batch ? batchItems.flatMap(item => batchPlatformGaps(resolvedBatchSettings(item.ref))) : premiumRail ? batchPlatformGaps(singleSettings) : nativeSettingsGaps;
+  const settingsGapKey = settingsGaps.map(g => `${g.reason}:${g.username}`).join("|");
+  const batchAccountIds = batchItems.every(item => resolvedBatchSettings(item.ref).selectedAccountIds.length > 0)
+    ? batchItems.flatMap(item => [...resolvedBatchSettings(item.ref).selectedAccountIds]) : [];
   const state = {
     campaignId,
     // In a POST batch the step machine's "is there a video?" question is
@@ -1872,7 +1946,7 @@ export function NewVideoComposer({
       ? (queue.find((q) => q.videoId)?.videoId ?? null)
       : videoId,
     caption,
-    accountIds,
+    accountIds: batch ? batchAccountIds : accountIds,
     scheduledAt,
     // The `assets` step's completeness is the AGREEMENT of these two — see
     // `canAdvance` in lib/planner/composer-steps.ts.
@@ -2265,6 +2339,10 @@ export function NewVideoComposer({
       ),
     );
     setScheduledAt(localDatetimeIn(60));
+    // These are per-post choices. A finished or abandoned draft must not make
+    // its Normal rail or approval opt-out the defaults for the next post.
+    setRail("BOOSTED");
+    setRequireApproval(true);
     setReference(null);
     setUploadPct(0);
     setAdvancedOpen(false);
@@ -2301,8 +2379,10 @@ export function NewVideoComposer({
     setReferenceByRef({});
     setPickerForRef(null);
     setTimesByRef({});
-    pinnedTimesRef.current = new Set();
-    setGapHours(24);
+    setBatchSettingsByRef({});
+    setSwelloDefaultsByAccount({});
+    setSwelloSoundByAccount({});
+    setFacebookByAccount({});
     setOutcomes(null);
     // ⛳ A FRESH BATCH IS A FRESH IDENTITY. Every staged item is gone, so the
     // next batch's refs are new and could not collide with the old claims
@@ -2541,7 +2621,7 @@ export function NewVideoComposer({
         setQueue((qs) => qs.filter((q) => q.key !== videoId));
         setReferenceByRef(({ [videoId]: _r, ...rest }) => rest);
         setTimesByRef(({ [videoId]: _t, ...rest }) => rest);
-        pinnedTimesRef.current.delete(videoId);
+        setBatchSettingsByRef(({ [videoId]: _settings, ...rest }) => rest);
         return removeMaterialVideo(prev, videoId);
       }),
     [],
@@ -2606,6 +2686,17 @@ export function NewVideoComposer({
       };
       const cid = campaignForRef(ref);
       if (cid) body.campaignId = cid;
+      if (batch) {
+        const { accountIds: _accountIds, premiumRail: _premiumRail, ...platformBody } =
+          serializeBatchPostSettings(resolvedBatchSettings(ref));
+        Object.assign(body, platformBody);
+        return body;
+      }
+      if (premiumRail) {
+        const { accountIds: _ids, premiumRail: _rail, ...platformBody } = serializeBatchPostSettings(singleSettings);
+        Object.assign(body, platformBody);
+        return body;
+      }
       // Settings only for the accounts THIS video actually publishes to. A
       // setting for an account the row never targets is at best ignored and at
       // worst a 400.
@@ -2631,6 +2722,9 @@ export function NewVideoComposer({
     [
       accountsForRef,
       batch,
+      resolvedBatchSettings,
+      premiumRail,
+      singleSettings,
       campaignForRef,
       caption,
       captionOf,
@@ -2730,8 +2824,8 @@ export function NewVideoComposer({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...batchCommonBody(item.ref),
+            ...serializeBatchPostSettings(resolvedBatchSettings(item.ref)),
             videoId: item.videoId,
-            accountIds,
             scheduledAt: at.toISOString(),
             creatorRequireApproval: requireApproval,
           }),
@@ -2801,7 +2895,7 @@ export function NewVideoComposer({
         );
       }
     },
-    [accountIds, attachPendingReference, batchCommonBody, requireApproval],
+    [attachPendingReference, batchCommonBody, requireApproval, resolvedBatchSettings],
   );
 
   /**
@@ -2863,6 +2957,8 @@ export function NewVideoComposer({
               {
                 ref: item.ref,
                 scheduledAt: at.toISOString(),
+                premiumRail:
+                  resolvedBatchSettings(item.ref).rail === "BOOSTED",
                 // ⚠️ THIS VIDEO'S OWN CAMPAIGN, not the batch default. Owner:
                 // *"for vdieos I can also choose different campaigns for
                 // different videos"*. Sent PER ITEM, which is what
@@ -2989,6 +3085,7 @@ export function NewVideoComposer({
       }
 
       try {
+        const rowSettings = resolvedBatchSettings(item.ref);
         const res = await fetch(`/api/posts/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -3012,9 +3109,10 @@ export function NewVideoComposer({
             // campaigns there is no single account set; `accountsForRef` is
             // what keeps that offer honest, so a video on campaign A is never
             // aimed at an account only campaign B owns.
-            ...(accountsForRef(item.ref).length > 0
-              ? { postToAccountIds: accountsForRef(item.ref) }
+            ...(rowSettings.selectedAccountIds.length > 0
+              ? { postToAccountIds: rowSettings.selectedAccountIds }
               : {}),
+            premiumRail: rowSettings.rail === "BOOSTED",
             scheduledAt: at.toISOString(),
           }),
         });
@@ -3084,12 +3182,12 @@ export function NewVideoComposer({
       return landed(softFailure ?? undefined);
     },
     [
-      accountsForRef,
       batchCommonBody,
       batchHandsOff,
       campaignForRef,
       editorId,
       referenceByRef,
+      resolvedBatchSettings,
     ],
   );
 
@@ -3104,13 +3202,23 @@ export function NewVideoComposer({
   const runBatch = useCallback(
     async (only?: readonly string[]) => {
       if (submittingRef.current) return;
+      const pending = only ? batchItems.filter(item => only.includes(item.ref)) : batchItems;
+      for (const item of pending) {
+        const settings = resolvedBatchSettings(item.ref);
+        const gap = batchPlatformGaps(settings)[0];
+        if ((path === "post" && settings.selectedAccountIds.length === 0) || gap) {
+          setStep("platforms");
+          setAdvancedOpen(true);
+          toast.error(gap ? platformGapMessage(gap) : `Pick at least one account for ${item.label}.`);
+          return;
+        }
+      }
       submittingRef.current = true;
       setRunning(true);
       try {
         const items = only
           ? batchItems.filter((i) => only.includes(i.ref))
           : batchItems;
-        const start = new Date(scheduledAt).getTime();
         const results: BatchHandoffOutcome[] = [];
         for (const item of items) {
           /**
@@ -3127,14 +3235,8 @@ export function NewVideoComposer({
            * item's place in the BATCH, never its place in this run: a retry of
            * item 4 must land on slot 4's time, not on the start time.
            */
-          const slot = batchItems.findIndex((b) => b.ref === item.ref);
           const chosen = new Date(timesByRef[item.ref] ?? "").getTime();
-          const wanted = Number.isNaN(chosen)
-            ? start + slot * gapHours * 3_600_000
-            : chosen;
-          // A long batch can outlive its own start time. The floor keeps the
-          // server's "must be in the future" rule from failing the tail.
-          const at = new Date(Math.max(wanted, Date.now() + 5 * 60_000));
+          const at = new Date(chosen);
           results.push(
             path === "post"
               ? await runPostItem(item, at)
@@ -3155,7 +3257,7 @@ export function NewVideoComposer({
         setRunning(false);
       }
     },
-    [batchItems, gapHours, path, runPlanItem, runPostItem, scheduledAt, timesByRef],
+    [batchItems, path, runPlanItem, runPostItem, timesByRef, resolvedBatchSettings, toast],
   );
 
   // ─── Plan-path ingredients (owner, 2026-08-03) ────────────────────────────
@@ -3512,6 +3614,10 @@ export function NewVideoComposer({
       // and would put the post back on the boosted rail and charge for it. A
       // deal that is not boosted still sends nothing: it has no choice.
       if (composerCampaignBoosted) body.premiumRail = premiumRail;
+      if (premiumRail) {
+        const { accountIds: _ids, premiumRail: _rail, ...platformBody } = serializeBatchPostSettings(singleSettings);
+        Object.assign(body, platformBody);
+      } else {
       if (tiktokSelected.length > 0) {
         body.tiktokSettings = Object.fromEntries(
           tiktokSelected.map((a) => [a.id, tiktokByAccount[a.id]]),
@@ -3529,6 +3635,7 @@ export function NewVideoComposer({
             instagramByAccount[a.id] ?? DEFAULT_INSTAGRAM_SETTINGS,
           ]),
         );
+      }
       }
 
       const res = await fetch(`/api/posts/${id}`, {
@@ -3618,6 +3725,7 @@ export function NewVideoComposer({
     scheduledAt,
     sendToEditor,
     settingsGaps,
+    singleSettings,
     tiktokByAccount,
     tiktokSelected,
     toast,
@@ -3839,8 +3947,10 @@ export function NewVideoComposer({
         ? clipsBlocked
           : // ⛳ EVERY VIDEO NEEDS A TIME, and this is the step that holds the
             // control. Only reachable by clearing a box: they arrive filled.
-            step === "schedule" && !everyTimeSet
-            ? "Give every video a date and time."
+            step === "schedule" && !everyBatchTimeValid
+            ? !everyTimeSet
+              ? "Give every video a date and time."
+              : "Move each highlighted video to its earliest allowed time."
             : null;
 
   /** Batch mode re-words two steps. Everything else reads the same on both
@@ -3878,7 +3988,7 @@ export function NewVideoComposer({
               // FILLS the blocks and every one of them is then editable, so a
               // sentence describing the old derived-times rule would be a lie
               // about a control the creator can see.
-              "Every video gets its own time. Fill them all at once, then change any of them."
+              "Every video gets its own date and time. Set each one here."
             : step === "reference"
               ? // ⚠️ THE EDITOR IS ONLY NAMED TO SOMEONE WHO HAS ONE. The
                 // standing rule is "no assignment, no editor language on any
@@ -3901,9 +4011,12 @@ export function NewVideoComposer({
                 "Optional. Pick the accounts now, or leave it and choose them on each video later."
               : null;
 
-  const pinnedCount = batchItems.filter((i) =>
-    pinnedTimesRef.current.has(i.ref),
-  ).length;
+  const batchCreditTotal = batch
+    ? batchItems.reduce(
+        (total, item) => total + batchPostCost(resolvedBatchSettings(item.ref)).credits,
+        0,
+      )
+    : 0;
 
   /**
    * One true sentence about when this batch goes out, at EVERY count.
@@ -3951,12 +4064,8 @@ export function NewVideoComposer({
    * start-plus-gap guess, so walking Back does not show them a date they
    * already overrode.
    */
-  const batchTimeLabel = (index: number, ref?: string): string | null => {
-    const pinned = ref ? new Date(timesByRef[ref] ?? "") : null;
-    const start =
-      pinned && !Number.isNaN(pinned.getTime())
-        ? pinned
-        : new Date(new Date(scheduledAt).getTime() + index * gapHours * 3_600_000);
+  const batchTimeLabel = (_index: number, ref?: string): string | null => {
+    const start = new Date(ref ? timesByRef[ref] ?? "" : "");
     if (Number.isNaN(start.getTime())) return null;
     return start.toLocaleString(undefined, {
       weekday: "short",
@@ -4421,9 +4530,12 @@ export function NewVideoComposer({
                     ).length
                   : null;
               }}
-              onCampaign={(id, campaignId) =>
-                setCampaignByRef((prev) => ({ ...prev, [id]: campaignId }))
-              }
+              onCampaign={(id, nextCampaignId) => {
+                setCampaignByRef(prev => ({ ...prev, [id]: nextCampaignId }));
+                const nextCampaign = campaignById.get(nextCampaignId);
+                const nextRail = nextCampaign?.fulfilment === "BOOSTED" ? "BOOSTED" : "NORMAL";
+                setBatchSettingsByRef(prev => ({ ...prev, [id]: seedBatchPostSettings(nextRail, eligibleAccounts(nextCampaign?.connectedAccounts ?? [], nextRail)) }));
+              }}
               /* ⛳ NAMING, ON BOTH BATCH PATHS FROM ONE PLACE. `stepsForPath`
                  heads every batch with this step, Plan and Post alike, so the
                  owner's *"allow naming videos for both batch flows"* is one
@@ -4747,7 +4859,7 @@ export function NewVideoComposer({
                       {/* Cover choice rides with the copy for this video, so a
                           batch is still one pass down the list. Only rows that
                           already have an uploaded file can have one. */}
-                      {!premiumRail && item.videoId && (
+                      {resolvedBatchSettings(item.ref).rail === "NORMAL" && item.videoId && (
                         <VideoCoverPicker videoId={item.videoId} />
                       )}
                     </li>
@@ -4825,6 +4937,84 @@ export function NewVideoComposer({
           )}
 
           {step === "platforms" && (
+            batch ? (
+              <div className="space-y-4" data-testid="composer-batch-platforms">
+                {batchItems.map((item) => {
+                  const rowCampaign = campaignById.get(campaignForRef(item.ref));
+                  const row = resolvedBatchSettings(item.ref);
+                  const rowAccounts = (rowCampaign?.connectedAccounts ?? []).filter(
+                    (account) =>
+                      !composerAccountIsStale(account) &&
+                      selectablePlatform(account.platform, row.rail) &&
+                      accountMatchesRail(account, row.rail),
+                  );
+                  const selected = rowAccounts.filter((account) =>
+                    row.selectedAccountIds.includes(account.id),
+                  );
+                  const setMap = <T,>(
+                    key: "tiktokByAccount" | "youtubeByAccount" | "instagramByAccount",
+                    action: React.SetStateAction<Record<string, T>>,
+                  ) => updateBatchSettings(item.ref, (current) => ({
+                    ...current,
+                    [key]: typeof action === "function"
+                      ? action(current[key] as Record<string, T>)
+                      : action,
+                  }));
+                  const youtubeForRow = (id: string) =>
+                    row.youtubeByAccount[id] ?? {
+                      ...DEFAULT_YOUTUBE_SETTINGS,
+                      title: resolveYouTubeTitle({ caption: captionOf(item.ref) }) || item.label,
+                    };
+                  const rowCost = batchPostCost(row);
+                  return (
+                    <section key={item.ref} className="rounded-xl border border-themed p-3" data-testid={`composer-batch-platform-${item.ref}`}>
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div><p className="text-sm font-medium text-themed">{item.label}</p><p className="text-xs text-themed-dim">{rowCampaign?.name ?? "No UGC deal"}</p></div>
+                        {rowCampaign?.fulfilment === "BOOSTED" && (
+                          <PostRailChoice boostLive rail={row.rail} onRailChange={(nextRail) => {
+                            const nextAccounts = eligibleAccounts(rowCampaign.connectedAccounts, nextRail);
+                            updateBatchSettings(item.ref, (current) => ({
+                              ...current,
+                              rail: nextRail,
+                              selectedAccountIds: nextAccounts.map((account) => account.id),
+                              facebookByAccount: Object.fromEntries(nextAccounts.filter((account) => account.platform.toUpperCase() === "INSTAGRAM").map((account) => [account.id, account.boostedFacebookCrosspost ?? null])),
+                            }));
+                          }} />
+                        )}
+                      </div>
+                      <PlatformsStep
+                        hasCampaigns={campaigns.length > 0}
+                        accounts={rowAccounts}
+                        accountIds={row.selectedAccountIds}
+                        emptyNote={emptyRailNotice(row.rail)}
+                        emptyNoteConnect={row.rail === "NORMAL"}
+                        onToggleAccount={(id) => updateBatchSettings(item.ref, (current) => ({ ...current, selectedAccountIds: current.selectedAccountIds.includes(id) ? current.selectedAccountIds.filter((x) => x !== id) : [...current.selectedAccountIds, id] }))}
+                        onConnectAccounts={onConnectAccounts}
+                        advancedOpen={advancedOpen}
+                        onToggleAdvanced={() => setAdvancedOpen((value) => !value)}
+                        tiktokSelected={selected.filter((account) => account.platform.toUpperCase() === "TIKTOK")}
+                        youtubeSelected={selected.filter((account) => account.platform.toUpperCase() === "YOUTUBE")}
+                        instagramSelected={selected.filter((account) => account.platform.toUpperCase() === "INSTAGRAM")}
+                        tiktokByAccount={row.tiktokByAccount}
+                        resolveYouTube={youtubeForRow}
+                        instagramByAccount={row.instagramByAccount}
+                        setTiktokByAccount={(action) => setMap("tiktokByAccount", action)}
+                        setYoutubeByAccount={(action) => setMap("youtubeByAccount", action)}
+                        setInstagramByAccount={(action) => setMap("instagramByAccount", action)}
+                        boosted={row.rail === "BOOSTED"}
+                        swelloDefaultsByAccount={row.swelloDefaultsByAccount}
+                        swelloSoundByAccount={row.swelloSoundByAccount}
+                        facebookByAccount={row.facebookByAccount}
+                        onSwelloConsent={(id, checked) => updateBatchSettings(item.ref, current => ({ ...current, swelloDefaultsByAccount: { ...current.swelloDefaultsByAccount, [id]: checked } }))}
+                        onSwelloSound={(id, value) => updateBatchSettings(item.ref, current => ({ ...current, swelloSoundByAccount: { ...current.swelloSoundByAccount, [id]: value } }))}
+                        onFacebook={(id, value) => updateBatchSettings(item.ref, current => ({ ...current, facebookByAccount: { ...current.facebookByAccount, [id]: value } }))}
+                      />
+                      <p className="mt-2 text-xs text-themed-muted" data-testid={`composer-batch-cost-${item.ref}`}>{row.rail === "BOOSTED" ? `${rowCost.credits} credits · ${rowCost.destinations} destinations` : "Normal posting · 0 credits"}</p>
+                    </section>
+                  );
+                })}
+              </div>
+            ) : (
             <PlatformsStep
               hasCampaigns={campaigns.length > 0}
               accounts={availableAccounts}
@@ -4879,7 +5069,14 @@ export function NewVideoComposer({
               setYoutubeByAccount={setYoutubeByAccount}
               setInstagramByAccount={setInstagramByAccount}
               boosted={premiumRail}
+              swelloDefaultsByAccount={swelloDefaultsByAccount}
+              swelloSoundByAccount={swelloSoundByAccount}
+              facebookByAccount={singleSettings.facebookByAccount}
+              onSwelloConsent={(id, checked) => setSwelloDefaultsByAccount(prev => ({ ...prev, [id]: checked }))}
+              onSwelloSound={(id, value) => setSwelloSoundByAccount(prev => ({ ...prev, [id]: value }))}
+              onFacebook={(id, value) => setFacebookByAccount(prev => ({ ...prev, [id]: value }))}
             />
+            )
           )}
 
           {step === "schedule" && (
@@ -4887,18 +5084,12 @@ export function NewVideoComposer({
               {/* ⛳ THE START TIME. For ONE post it is the time. For a batch it
                   is the top of the bulk fill below, and the videos' own blocks
                   are what actually publish. */}
-              <div className="space-y-1.5">
-                {batch && (
-                  <label className="block text-xs font-medium text-themed-muted">
-                    Start at
-                  </label>
-                )}
+              {!batch && <div className="space-y-1.5">
                 <DateTimePicker
                   value={scheduledAt}
                   onChange={(v) => {
                     scheduledTouchedRef.current = true;
                     setScheduledAt(v);
-                    if (batch) fillTimes(v, gapHours);
                   }}
                   min={localDatetimeIn(minLeadMinutes)}
                   minLeadMinutes={minLeadMinutes}
@@ -4912,7 +5103,7 @@ export function NewVideoComposer({
                     {leadTimeWarning}
                   </p>
                 )}
-              </div>
+              </div>}
               {/*
                 Owner, verbatim: "for the scheduling section of the plan post
                 flow, if the person selected auto editing, mention how editing
@@ -4942,49 +5133,11 @@ export function NewVideoComposer({
                   {AUTO_EDIT_SCHEDULE_NOTICE}
                 </p>
               )}
-              {/* ⛳ THE GAP IS A BULK FILL NOW, NOT THE RULE — 2026-08-23.
-                  Owner: *"for this step there should be a block for each video
-                  and a time and date selector for each one"*. It used to be
-                  the ONLY control, and every video's time after the first was
-                  derived and invisible.
-
-                  It is kept and demoted rather than deleted: setting ten times
-                  by hand is exactly the tedium it prevents. Pressing it FILLS
-                  the blocks below, and every one of them is then editable on
-                  its own.
-
-                  ⚠️ HIDDEN AT ONE VIDEO. With nothing to space out, a control
-                  offering "1 week apart" acts on nothing. */}
-              {batch && batchItems.length > 1 && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="composer-batch-gap"
-                    className="block text-xs font-medium text-themed-muted"
-                  >
-                    Fill them this far apart
-                  </label>
-                  <select
-                    id="composer-batch-gap"
-                    value={gapHours}
-                    onChange={(e) => {
-                      const gap = Number(e.target.value);
-                      setGapHours(gap);
-                      fillTimes(scheduledAt, gap);
-                    }}
-                    data-testid="composer-batch-gap"
-                    className="w-full rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed"
-                  >
-                    <option value={1}>1 hour apart</option>
-                    <option value={3}>3 hours apart</option>
-                    <option value={6}>6 hours apart</option>
-                    <option value={12}>12 hours apart</option>
-                    <option value={24}>1 day apart</option>
-                    <option value={48}>2 days apart</option>
-                    <option value={168}>1 week apart</option>
-                  </select>
-                </div>
+              {batch && (
+                <p className="rounded-md border border-themed px-3 py-2 text-xs text-themed" data-testid="composer-batch-credit-total">
+                  Batch posting total: {batchCreditTotal} {batchCreditTotal === 1 ? "credit" : "credits"}. Normal rows are free; each Boosted destination is priced separately.
+                </p>
               )}
-
               {/* ⛳ ONE BLOCK PER PLANNED VIDEO, and the names match the two
                   material steps exactly — Video 1 is Video 1 all the way
                   through. A 40px row, not a card: N date pickers must not turn
@@ -4997,7 +5150,8 @@ export function NewVideoComposer({
                     className="max-h-72 overflow-y-auto rounded-md border border-themed sm:max-h-96"
                   >
                     {batchItems.map((item, i) => {
-                      const pinned = pinnedTimesRef.current.has(item.ref);
+                      const rowSettings = resolvedBatchSettings(item.ref);
+                      const rowLead = batchLeadFor(item.ref);
                       return (
                         <li
                           key={item.ref}
@@ -5009,11 +5163,7 @@ export function NewVideoComposer({
                           </span>
                           <span className="min-w-0 flex-1 truncate text-xs text-themed">
                             {item.label}
-                            {pinned && (
-                              <span className="ml-2 text-themed-dim">
-                                you set this
-                              </span>
-                            )}
+                            {rowSettings.rail === "BOOSTED" && <BoostedMark className="ml-2 inline-flex" />}
                           </span>
                           {/* ⛳ THE APP'S OWN PICKER, NOT THE BROWSER'S —
                               owner, 2026-08-23: *"im not sure why youre using
@@ -5032,37 +5182,21 @@ export function NewVideoComposer({
                           <DateTimePicker
                             value={timesByRef[item.ref] ?? ""}
                             onChange={(v) => setOneTime(item.ref, v)}
-                            min={localDatetimeIn(minLeadMinutes)}
-                            minLeadMinutes={minLeadMinutes}
+                            min={localDatetimeAt(Date.now() + rowLead.ms)}
+                            minLeadMinutes={rowLead.ms / 60_000}
                             size="sm"
                             className="shrink-0"
                             triggerAriaLabel={`Date and time for ${item.label}`}
                           />
+                          {batchLeadWarnings[item.ref] && (
+                            <p className="basis-full pl-8 text-xs text-[var(--color-danger)]" role="status" data-testid={`composer-batch-lead-${item.ref}`}>
+                              {batchLeadWarnings[item.ref]}
+                            </p>
+                          )}
                         </li>
                       );
                     })}
                   </ul>
-                  {/* ⛳ THE CONFLICT, NAMED RATHER THAN RESOLVED SILENTLY. A
-                      hand-set time survives a later change to the start time or
-                      the gap; this says so, and offers the one control that
-                      undoes it. */}
-                  {pinnedCount > 0 && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="flex-1 text-xs text-themed-dim">
-                        {pinnedCount === 1
-                          ? "1 of these has a time you set by hand. Filling them again leaves it alone."
-                          : `${pinnedCount} of these have times you set by hand. Filling them again leaves them alone.`}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={releasePinnedTimes}
-                        data-testid="composer-batch-times-reset"
-                        className="rounded-md border border-themed px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
-                      >
-                        Fill them all again
-                      </button>
-                    </div>
-                  )}
                   {/* ⚠️ TRUE AT EVERY COUNT, INCLUDING ONE. This used to read
                       "1 video, from Sun, Aug 23, 12:17 PM to Sun, Aug 23,
                       12:17 PM" — a range whose two ends are the same instant.
@@ -5116,8 +5250,8 @@ export function NewVideoComposer({
             where the button that spends the credits actually is. */}
         {!outcomes && isLastStep && (
           <div className="mt-4">
-            {railChoice}
-            {postCostNote}
+            {!batch && railChoice}
+            {!batch && postCostNote}
           </div>
         )}
 

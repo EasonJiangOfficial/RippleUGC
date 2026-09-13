@@ -1288,19 +1288,16 @@ export function buildCreatorOnboardingRoadmap(
       progress.videoWatchedAt != null && (progress.watchedLessonIds?.length ?? 0) === 0;
     const watchedIds = new Set(progress.watchedLessonIds ?? []);
     const at = stamp(progress.videoWatchedAt);
-    let locked = false;
     return lessonIds.map((lessonId) => {
       const watched = legacyAllWatched || watchedIds.has(lessonId);
-      const entry: CreatorStepVideo = {
+      return {
         lessonId,
         required,
         // ONE stamp for the whole step, so a legacy row still reads as watched.
         // The instant is not rendered anywhere; `!== null` is the whole signal.
         watchedAt: watched ? (at ?? WATCHED_WITHOUT_STAMP) : null,
-        locked,
+        locked: false,
       };
-      if (!watched) locked = true;
-      return entry;
     });
   };
 

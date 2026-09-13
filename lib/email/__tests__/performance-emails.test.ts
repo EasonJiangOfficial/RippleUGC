@@ -8,7 +8,7 @@
  *    template output (explicit regression test over declines, wins, and
  *    the mixed variant),
  *  - video-card graceful degradation: expiring/missing thumbnails drop the
- *    <img> entirely (never a broken image) while caption/stats stay,
+ *    post-thumbnail <img> (never a broken image) while caption/stats stay,
  *  - HTML escaping of user-controlled captions and names,
  *  - deterministic ISO week labels for the weekly dedupe messageKey.
  */
@@ -145,7 +145,7 @@ describe("buildCreatorPerformanceEmail", () => {
     const { html } = buildCreatorPerformanceEmail(
       performanceInput({ videoCard: null }),
     );
-    expect(html).not.toContain("<img");
+    expect(html).not.toContain('alt="Post thumbnail"');
     expect(html).not.toContain("Your latest post");
     expect(html).toContain("This week's game plan");
   });

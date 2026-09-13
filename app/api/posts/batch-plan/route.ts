@@ -239,9 +239,9 @@ const itemSchema = z.object({
    */
   campaignId: z.string().min(1).nullish(),
   /**
-   * ⛳ THE RAIL, PER ITEM. Sent only when the creator marked it; the column
-   * defaults to false, so an omitted field keeps the free API rail — the same
-   * convention `POST /api/posts` documents.
+   * ⛳ THE RAIL, PER ITEM. Boolean presence matters: explicit false is a
+   * creator's Normal choice, while omission preserves the legacy campaign
+   * default for older clients.
    */
   premiumRail: z.boolean().optional(),
   /**
@@ -983,6 +983,13 @@ export async function GET(): Promise<NextResponse> {
 
 // ─── POST ──────────────────────────────────────────────────────────────────
 
+function resolvedPremiumRail(
+  requested: boolean | undefined,
+  campaignBoosted: boolean,
+): boolean {
+  return typeof requested === "boolean" ? requested : campaignBoosted;
+}
+
 export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
     // Same kill switch as `POST /api/posts/draft`: this endpoint creates rows
@@ -1184,7 +1191,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // PREMIUM_REQUIRES_BOOSTED_CAMPAIGN rather than silently downgrade.
     const premiumCount = items.filter((i) => {
       const id = resolveRowDeal(i.campaignId, campaignId);
-      return i.premiumRail === true || Boolean(id && campaignBoostedById.get(id));
+      return resolvedPremiumRail(
+        i.premiumRail,
+        Boolean(id && campaignBoostedById.get(id)),
+      );
     }).length;
     const editCount = items.filter((i) => i.autoEdit === true).length;
 
@@ -1202,8 +1212,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const nowMsForLead = Date.now();
     const tooSoonBoosted = items.filter((i) => {
       const id = resolveRowDeal(i.campaignId, campaignId);
-      const isBoosted =
-        i.premiumRail === true || Boolean(id && campaignBoostedById.get(id));
+      const isBoosted = resolvedPremiumRail(
+        i.premiumRail,
+        Boolean(id && campaignBoostedById.get(id)),
+      );
       return (
         isBoosted &&
         new Date(i.scheduledAt).getTime() - nowMsForLead < boostedLead.ms
@@ -1330,10 +1342,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       // (`resolveRowDeal`). Planning the boosted rows and dropping the rest
       // is the half-sold batch this route refuses everywhere else.
       const everyPremiumRowIsBoosted = items.every(
-        (i) =>
-          i.premiumRail !== true ||
-          campaignBoostedById.get(resolveRowDeal(i.campaignId, campaignId) ?? "") ===
-            true,
+        (i) => {
+          const id = resolveRowDeal(i.campaignId, campaignId);
+          const campaignBoosted = Boolean(id && campaignBoostedById.get(id));
+          return !resolvedPremiumRail(i.premiumRail, campaignBoosted) || campaignBoosted;
+        },
       );
 
       const gate = await resolvePremiumRailGate(userId!, plan!, creditMetered);
@@ -1768,9 +1781,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
                 ...(item.videoId ? { videoId: item.videoId } : {}),
                 ...(rowCampaignId ? { campaignId: rowCampaignId } : {}),
-                // Stamp from the campaign, same as POST /api/posts.
-                premiumRail: Boolean(
-                  rowCampaignId && campaignBoostedById.get(rowCampaignId),
+                premiumRail: resolvedPremiumRail(
+                  item.premiumRail,
+                  Boolean(rowCampaignId && campaignBoostedById.get(rowCampaignId)),
                 ),
               },
               select: { id: true },

@@ -459,7 +459,11 @@ export type PlatformGapReason =
   /** creator_info has not answered yet, or failed — capabilities unknown. */
   | "tiktok-capabilities"
   | "youtube-title"
-  | "youtube-kids";
+  | "youtube-kids"
+  | "swello-unavailable"
+  | "swello-consent"
+  | "swello-facebook"
+  | "swello-sound";
 
 export interface PlatformSettingsGap {
   readonly reason: PlatformGapReason;
@@ -478,6 +482,10 @@ export interface PlatformSettingsGap {
  */
 export function platformGapMessage(gap: PlatformSettingsGap): string {
   switch (gap.reason) {
+    case "swello-unavailable": return `${formatHandle(gap.username)}: boosted posting is unavailable. Refresh or choose another account.`;
+    case "swello-consent": return `${formatHandle(gap.username)}: confirm the posting defaults under Advanced settings.`;
+    case "swello-facebook": return `${formatHandle(gap.username)}: Facebook crossposting is unavailable. Turn it off to continue.`;
+    case "swello-sound": return `${formatHandle(gap.username)}: use a canonical TikTok music link or clear it.`;
     case "tiktok-privacy":
       return `TikTok ${formatHandle(gap.username)}: pick who can view this post under Advanced settings.`;
     case "tiktok-capabilities":

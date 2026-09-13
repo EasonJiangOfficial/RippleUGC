@@ -32,6 +32,7 @@
  */
 import { useSearchParams } from "next/navigation";
 import { SessionProvider } from "next-auth/react";
+import { useEffect, useState } from "react";
 
 import { ToastProvider } from "@/lib/toast-context";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
@@ -41,42 +42,83 @@ import {
 } from "@/components/posts/composer/NewVideoComposer";
 import { PARTNER_PROVIDER } from "@/lib/connected-account/rails";
 
-/** The admin-set partner handle. No OAuth token exists for it — the team posts it by hand. */
-const PARTNER_ACCOUNT = {
-  id: "acc-partner-1",
-  platform: "INSTAGRAM",
-  username: "sleepgummies.partner",
-  tokenExpiresAt: null,
-  provider: PARTNER_PROVIDER,
-};
+/** Admin-set partner handles. No OAuth tokens exist — Swello publishes them. */
+const PARTNER_ACCOUNTS = [
+  {
+    id: "acc-partner-instagram",
+    platform: "INSTAGRAM",
+    username: "sleepgummies.partner",
+    tokenExpiresAt: null,
+    provider: PARTNER_PROVIDER,
+    swelloInstagramAvailable: true,
+    swelloFacebookCrosspostAvailable: true,
+    boostedFacebookCrosspost: true,
+  },
+  {
+    id: "acc-partner-tiktok",
+    platform: "TIKTOK",
+    username: "sleepgummies.tiktok",
+    tokenExpiresAt: null,
+    provider: PARTNER_PROVIDER,
+    swelloTikTokDefaultsAvailable: true,
+  },
+  {
+    id: "acc-partner-youtube",
+    platform: "YOUTUBE",
+    username: "Sleep Gummies",
+    tokenExpiresAt: null,
+    provider: PARTNER_PROVIDER,
+    swelloYouTubeDefaultsAvailable: true,
+  },
+];
 
 /** The creator's own accounts. A real token, so they publish through the API. */
 const OWN_ACCOUNTS = [
   {
-    id: "acc-own-1",
+    id: "acc-own-instagram",
     platform: "INSTAGRAM",
     username: "deskdaily",
     tokenExpiresAt: null,
     provider: "POST_FOR_ME",
   },
   {
-    // Deliberately INSTAGRAM again, not TikTok: a TikTok target mounts
-    // `TikTokPostSettings`, which reads a per-platform settings payload this
-    // harness's stub does not serve — it throws on an undefined array and the
-    // whole capture becomes an error card. The rails are told apart by the
-    // provider marker, never by the platform, so the mix proves nothing.
-    id: "acc-own-2",
-    platform: "INSTAGRAM",
-    username: "deskdaily.uk",
+    id: "acc-own-tiktok",
+    platform: "TIKTOK",
+    username: "deskdaily.tiktok",
+    tokenExpiresAt: null,
+    provider: "POST_FOR_ME",
+  },
+  {
+    id: "acc-own-youtube",
+    platform: "YOUTUBE",
+    username: "Desk Daily",
+    tokenExpiresAt: null,
+    provider: "POST_FOR_ME",
+  },
+  {
+    id: "acc-own-facebook",
+    platform: "FACEBOOK",
+    username: "Desk Daily Page",
     tokenExpiresAt: null,
     provider: "POST_FOR_ME",
   },
 ];
 
-const BOOSTED_ACCOUNTS = [PARTNER_ACCOUNT, ...OWN_ACCOUNTS];
+const BOOSTED_ACCOUNTS = [...PARTNER_ACCOUNTS, ...OWN_ACCOUNTS];
 
-function jsonResponse(body: unknown): Response {
-  return { ok: true, status: 200, json: async () => body } as unknown as Response;
+type CapturedSubmission = {
+  readonly method: string;
+  readonly path: string;
+  readonly body: unknown;
+};
+
+const CAPTURE_EVENT = "ripple:rail-harness-submission";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 /**
@@ -86,9 +128,14 @@ function jsonResponse(body: unknown): Response {
  */
 function installStubs(): void {
   if (typeof window === "undefined") return;
-  const w = window as unknown as { __railStubbed?: boolean; EventSource: unknown };
-  if (w.__railStubbed) return;
-  w.__railStubbed = true;
+  const w = window as unknown as {
+    __railStubbed?: number;
+    EventSource: unknown;
+  };
+  if (w.__railStubbed === 2) return;
+  w.__railStubbed = 2;
+  let uploadSequence = 0;
+  let postSequence = 0;
   w.EventSource = class {
     onmessage: ((e: MessageEvent) => void) | null = null;
     onerror: (() => void) | null = null;
@@ -102,15 +149,88 @@ function installStubs(): void {
   // fake id and url, and `XMLHttpRequest` (what `xhrPut` uses) reports an
   // immediate 200. Without these the capture stops on "Upload a video to
   // continue" and proves nothing about the step after it.
-  window.fetch = (async (input: RequestInfo | URL) => {
-    const url = String(typeof input === "string" ? input : (input as Request).url ?? input);
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(
+      typeof input === "string" ? input : ((input as Request).url ?? input),
+    );
+    const path = new URL(url, window.location.origin).pathname;
+    const method = (init?.method ?? "GET").toUpperCase();
+    let body: unknown = null;
+    if (typeof init?.body === "string") {
+      try {
+        body = JSON.parse(init.body) as unknown;
+      } catch {
+        body = init.body;
+      }
+    }
+    if (method !== "GET" && path.startsWith("/api/posts")) {
+      window.dispatchEvent(
+        new CustomEvent<CapturedSubmission>(CAPTURE_EVENT, {
+          detail: { method, path, body },
+        }),
+      );
+    }
     if (url.includes("/api/credits")) {
       return jsonResponse({ balance: 400, credits: 400 });
     }
     if (url.includes("/api/videos/presign")) {
-      return jsonResponse({ videoId: "vid-harness-1", uploadUrl: "https://stub.invalid/put" });
+      uploadSequence += 1;
+      return jsonResponse({
+        videoId: `vid-harness-${uploadSequence}`,
+        uploadUrl: `https://stub.invalid/put/${uploadSequence}`,
+      });
     }
-    return jsonResponse({});
+    if (path.includes("/tiktok-creator-info")) {
+      return jsonResponse({
+        creatorAvatarUrl: null,
+        creatorUsername: "deskdaily.tiktok",
+        creatorNickname: "Desk Daily",
+        privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+        commentDisabled: false,
+        duetDisabled: false,
+        stitchDisabled: false,
+        maxVideoPostDurationSec: 600,
+      });
+    }
+    if (path === "/api/creator/editors") {
+      return jsonResponse({
+        sendClips: {
+          allowed: false,
+          hasAssignedEditor: false,
+          editorName: null,
+          label: "Send clips to an editor",
+          editors: [],
+          defaultEditorUserId: null,
+          poolEligible: false,
+        },
+        autoEditing: { enabled: false },
+        remainingPostsToday: null,
+      });
+    }
+    if (path === "/api/editing/requests") {
+      return jsonResponse({ requests: [] });
+    }
+    if (path === "/api/posts/draft") {
+      postSequence += 1;
+      return jsonResponse({ id: `post-harness-${postSequence}` }, 201);
+    }
+    if (path === "/api/posts/batch-plan") {
+      const request = body as { items?: Array<{ ref?: string }> } | null;
+      const outcomes = (request?.items ?? []).map((item) => {
+        postSequence += 1;
+        return {
+          ref: item.ref,
+          status: "planned",
+          postId: `post-harness-${postSequence}`,
+        };
+      });
+      return jsonResponse({ outcomes }, 201);
+    }
+    if (path === "/api/posts" && method === "POST") {
+      postSequence += 1;
+      return jsonResponse({ id: `post-harness-${postSequence}` }, 201);
+    }
+    return jsonResponse({ ok: true });
   }) as typeof window.fetch;
   class StubXhr {
     status = 200;
@@ -176,7 +296,19 @@ function slideoutProps(boosted: boolean) {
 
 export function RailTogglePlacement() {
   const state = useSearchParams().get("state") ?? "slideout-boosted";
+  const [submissions, setSubmissions] = useState<
+    ReadonlyArray<CapturedSubmission>
+  >([]);
   installStubs();
+
+  useEffect(() => {
+    const capture = (event: Event) => {
+      const detail = (event as CustomEvent<CapturedSubmission>).detail;
+      setSubmissions((current) => [...current, detail]);
+    };
+    window.addEventListener(CAPTURE_EVENT, capture);
+    return () => window.removeEventListener(CAPTURE_EVENT, capture);
+  }, []);
 
   return (
     <SessionProvider
@@ -195,12 +327,41 @@ export function RailTogglePlacement() {
       <ToastProvider>
         <main data-testid="rail-placement-harness">
           {state === "composer" ? (
-            <div className="mx-auto max-w-3xl p-6">
-              <NewVideoComposer
-                campaigns={COMPOSER_CAMPAIGNS}
-                onCreated={() => {}}
-                onConnectAccounts={() => {}}
-              />
+            <div className="mx-auto grid max-w-6xl gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+              <div>
+                <NewVideoComposer
+                  campaigns={COMPOSER_CAMPAIGNS}
+                  onCreated={() => {}}
+                  onConnectAccounts={() => {}}
+                  editingAvailable={false}
+                />
+              </div>
+              <aside
+                className="h-fit rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:sticky lg:top-6"
+                data-testid="rail-harness-submissions"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Mock submissions
+                  </h2>
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-indigo-600"
+                    onClick={() => setSubmissions([])}
+                  >
+                    Clear
+                  </button>
+                </div>
+                <p className="mt-1 text-xs leading-5 text-slate-500">
+                  Local transport only. Use this payload to verify each
+                  video&apos;s rail, accounts, settings, and assigned time.
+                </p>
+                <pre className="mt-3 max-h-[70vh] overflow-auto whitespace-pre-wrap rounded-xl bg-slate-950 p-3 text-[11px] leading-5 text-slate-100">
+                  {submissions.length
+                    ? JSON.stringify(submissions, null, 2)
+                    : "Complete Post or Plan to capture its request."}
+                </pre>
+              </aside>
             </div>
           ) : (
             <PlannerSlideout {...slideoutProps(state !== "slideout-plain")} />

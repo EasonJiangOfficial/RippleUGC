@@ -120,6 +120,22 @@ beforeEach(() => {
 });
 
 describe("play — the sequential gate", () => {
+  it("plays either credits lesson before watching the first or finishing earlier steps", async () => {
+    const initial = roadmap({ states: { second: "locked" } });
+    initial.steps[1].videos = [
+      { lessonId: "boosted", required: true, watchedAt: null, locked: false },
+      { lessonId: LESSON, required: true, watchedAt: null, locked: false },
+    ];
+    mocks.getCreatorOnboardingRoadmap.mockResolvedValue(initial);
+    for (const lessonId of ["boosted", LESSON]) {
+      mocks.prisma.lesson.findFirst.mockResolvedValue({
+        id: lessonId, videoPath: `community-courses/${ORG}/${lessonId}/a.mp4`,
+        videoRenditionPath: null, durationSec: 100, _count: { orgResources: 0 },
+      });
+      const res = await play(new Request(`http://localhost/x?lessonId=${lessonId}`), ctx("second"));
+      expect(res.status).toBe(200);
+    }
+  });
   it("the CURRENT step plays", async () => {
     const res = await play(new Request("http://localhost/x"), ctx("second"));
     expect(res.status).toBe(200);
@@ -135,11 +151,10 @@ describe("play — the sequential gate", () => {
     expect(res.status).toBe(200);
   });
 
-  it("a LOCKED step is refused 403 and nothing is signed", async () => {
+  it("a later LOCKED step video still plays", async () => {
     const res = await play(new Request("http://localhost/x"), ctx("third"));
-    expect(res.status).toBe(403);
-    await expect(res.json()).resolves.toMatchObject({ code: "step_locked" });
-    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.createSignedDownloadUrl).toHaveBeenCalled();
   });
 
   it("a step with no attached lesson is 404, not an empty player", async () => {
@@ -214,10 +229,10 @@ describe("play — the sequential gate", () => {
 });
 
 describe("progress — the playhead, clamped", () => {
-  it("a LOCKED step cannot bank progress", async () => {
+  it("a later LOCKED step can bank progress", async () => {
     const res = await progress(post({ positionSec: 10 }), ctx("third"));
-    expect(res.status).toBe(403);
-    expect(mocks.prisma.lessonProgress.upsert).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.lessonProgress.upsert).toHaveBeenCalled();
   });
 
   it("a fabricated position is CLAMPED by the wall clock, not stored", async () => {
@@ -300,9 +315,12 @@ describe("finish — reaching the end", () => {
     expect(mocks.prisma.creatorOnboardingStepProgress.upsert).toHaveBeenCalled();
   });
 
-  it("a LOCKED step cannot be finished", async () => {
+  it("a later LOCKED step can be finished", async () => {
+    mocks.prisma.lessonProgress.findUnique.mockResolvedValue({
+      watchedAt: new Date(), lastPositionSec: 100, maxPositionSec: 100, updatedAt: new Date(),
+    });
     const res = await finish(post(), ctx("third"));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 });
 
@@ -416,7 +434,7 @@ describe("the lesson lock inside an open step", () => {
                   lessonId: TWO,
                   required: true,
                   watchedAt: null,
-                  locked: watchedAt === null,
+                  locked: false,
                 },
               ],
             }
@@ -429,22 +447,24 @@ describe("the lesson lock inside an open step", () => {
     mocks.getCreatorOnboardingRoadmap.mockResolvedValue(twoLessonRoadmap());
   });
 
-  it("the SECOND lesson is refused 403 while the first is unfinished, and nothing is signed", async () => {
+  it("the SECOND lesson plays while the first is unfinished", async () => {
     const res = await play(
       new Request(`http://localhost/x?lessonId=${TWO}`),
       ctx("second"),
     );
-    expect(res.status).toBe(403);
-    await expect(res.json()).resolves.toMatchObject({ code: "step_locked" });
-    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.createSignedDownloadUrl).toHaveBeenCalled();
   });
 
-  it("…and it cannot bank progress or be finished either", async () => {
+  it("…and it can bank progress and be finished", async () => {
     const p = await progress(post({ positionSec: 10, lessonId: TWO }), ctx("second"));
-    expect(p.status).toBe(403);
+    expect(p.status).toBe(200);
+    mocks.prisma.lessonProgress.findUnique.mockResolvedValue({
+      watchedAt: new Date(), lastPositionSec: 100, maxPositionSec: 100, updatedAt: new Date(),
+    });
     const f = await finish(post({ lessonId: TWO }), ctx("second"));
-    expect(f.status).toBe(403);
-    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).not.toHaveBeenCalled();
+    expect(f.status).toBe(200);
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).toHaveBeenCalled();
   });
 
   it("the FIRST lesson plays, and an absent `lessonId` still means it", async () => {
