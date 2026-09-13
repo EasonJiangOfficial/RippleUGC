@@ -245,13 +245,15 @@ export async function runBoostedFacebookRefresh(options: {
         // Prefer a verified same-owner native Facebook connection. The Page/
         // profile id resolved for this scrape source is the native identity;
         // usernames and campaign membership are never identity evidence.
-        let counterpart;
-        try {
-          counterpart = await findPfmBoostedCounterpart({ ...account, platform: "INSTAGRAM" }, state.pageId, "FACEBOOK");
-        } catch {
-          result.errors++;
-          await deferPfmSourceRetry(account, expected, state, now());
-          continue;
+        let counterpart = null;
+        if (resourceKind === "PAGE") {
+          try {
+            counterpart = await findPfmBoostedCounterpart({ ...account, platform: "INSTAGRAM" }, state.pageId, "FACEBOOK");
+          } catch {
+            result.errors++;
+            await deferPfmSourceRetry(account, expected, state, now());
+            continue;
+          }
         }
         if (counterpart) {
           let providerResult;
@@ -286,7 +288,10 @@ export async function runBoostedFacebookRefresh(options: {
                   result.updated += saved.updated;
                   await syncSwelloPostStatuses({}, { maxOperations: 3, maxRequests: 3, maxDurationMs: 15_000 }, { userId: account.userId, accountId: account.id });
                 }
-              } catch { result.errors++; }
+              } catch {
+                result.errors++;
+                await deferPfmSourceRetry(account, expected, state, now());
+              }
               // Complete PFM coverage owns this account. Never buy the same
               // feed after success or after a DB/CAS persistence failure.
               continue;
@@ -299,12 +304,12 @@ export async function runBoostedFacebookRefresh(options: {
         while (result.pages < maxPages && requests < maxRequests) {
           requests++;
           const page = await resourceClient.posts(state.pageId, state.cursor, state.startDate ?? undefined);
-          result.pages++;
           if (page.cursor && seen.has(page.cursor)) throw new FacebookScraperError("payload");
           if (page.cursor) seen.add(page.cursor);
           const capturedAt = now();
           const saved = await persistFacebookPage({ account, expected, state, page, now: capturedAt, siteFreezeDays, autoRefreshHour });
           if (!saved.saved) break;
+          result.pages++;
           savedPage = true;
           result.discovered += saved.discovered; result.updated += saved.updated;
           state = checkpointFacebookPage(state, page, capturedAt, autoRefreshHour);

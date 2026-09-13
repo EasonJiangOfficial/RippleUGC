@@ -88,6 +88,19 @@ describe("Facebook page transaction against disposable Postgres", () => {
     expect(await db.platformPost.count({ where: { connectedAccountId: f.account.id } })).toBe(1);
     expect(await db.platformPost.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ viewCount: 300, likeCount: 20, commentCount: 5 });
   });
+  it("revalidates a same-owner PFM Facebook source while persisting onto the IG analytics owner", async () => {
+    const f = await fixture();
+    const source = await db.connectedAccount.create({ data: { userId: f.account.userId, platform: "FACEBOOK", provider: "POST_FOR_ME", username: "page-source", platformUserId: "123", providerAccountId: "pfm-123", accessToken: "synthetic-credential" } });
+    const trustedSource = { id: source.id, userId: source.userId, platformUserId: source.platformUserId, providerAccountId: source.providerAccountId };
+    expect(await persistFacebookPage({ ...f, expected: null, page: page(), now: NOW, siteFreezeDays: 14, trustedSource })).toMatchObject({ saved: true, discovered: 1 });
+    expect(await db.platformPost.findFirstOrThrow({ where: { connectedAccountId: f.account.id } })).toMatchObject({ platform: "FACEBOOK", platformPostId: "100" });
+    expect(await db.connectedAccount.count({ where: { userId: f.account.userId, platform: "FACEBOOK", provider: "PARTNER" } })).toBe(0);
+
+    const next = (await db.connectedAccount.findUniqueOrThrow({ where: { id: f.account.id } })).boostedFacebookSyncState;
+    await db.connectedAccount.update({ where: { id: source.id }, data: { userId: (await fixture()).account.userId } });
+    expect(await persistFacebookPage({ account: f.account, expected: next, state: { ...f.state, revision: 1 }, page: page("200"), now: NOW, siteFreezeDays: 14, trustedSource })).toMatchObject({ saved: false });
+    expect(await db.platformPost.count({ where: { connectedAccountId: f.account.id } })).toBe(1);
+  });
   it("resumes beyond a bounded first pass and only finishes on the terminal page", async () => {
     const f = await fixture();
     // Hide earlier fixtures from the worker's roster; their own rows remain for cleanup.

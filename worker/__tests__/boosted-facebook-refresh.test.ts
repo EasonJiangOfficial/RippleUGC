@@ -92,6 +92,23 @@ describe("durable Facebook pagination", () => {
     await runBoostedFacebookRefresh({ scraper, now: () => NOW, maxPages: 1 });
     expect(scraper.posts).not.toHaveBeenCalled();
   });
+  it("does not count a public page rejected by the persistence CAS", async () => {
+    mocks.tx.$queryRaw.mockResolvedValue([]);
+    const saved = state();
+    mocks.findAccounts.mockResolvedValue([{ ...account(), boostedFacebookSyncState: saved }]);
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFacebookSyncState: saved });
+    const result = await runBoostedFacebookRefresh({ scraper: { resolvePage: vi.fn(), posts: vi.fn().mockResolvedValue(page()) }, now: () => NOW, maxPages: 1 });
+    expect(result).toMatchObject({ pages: 0, discovered: 0, updated: 0 });
+  });
+  it("rotates a complete PFM page after persistence throws", async () => {
+    const saved = state();
+    mocks.findAccounts.mockResolvedValue([{ ...account(), boostedFacebookSyncState: saved }]);
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFacebookSyncState: saved });
+    mocks.counterpart.mockResolvedValue({ id: "pfm", userId: "owner", platform: "FACEBOOK", platformUserId: "123", providerAccountId: "pfm-123" });
+    mocks.mirror.mockRejectedValueOnce(new Error("asset store unavailable"));
+    await runBoostedFacebookRefresh({ scraper: { resolvePage: vi.fn(), posts: vi.fn() }, now: () => NOW, maxPages: 1 });
+    expect(mocks.tx.connectedAccount.update).toHaveBeenCalledWith(expect.objectContaining({ data: { boostedFacebookSyncState: expect.objectContaining({ retryAfterUntil: "2026-09-07T08:01:00.000Z" }) } }));
+  });
   it("reaches newly attached accounts beyond 100 accounts waiting for refresh", async () => {
     const waiting = Array.from({ length: 100 }, (_, i) => ({ ...account(), id: `waiting-${i}`, boostedFacebookSyncState: { ...state(), nextSyncAt: "2026-09-07T14:00:00Z" } }));
     mocks.findAccounts.mockResolvedValueOnce(waiting).mockResolvedValueOnce([account()]);
@@ -116,15 +133,15 @@ describe("durable Facebook pagination", () => {
   });
 
   it("rotates checkpointed PFM failures behind untouched accounts on the next pass", async () => {
-    const first = Array.from({ length: 100 }, (_, i) => ({ ...account(), id: `first-${i}`, boostedFacebookSyncState: { ...state(), pageId: `native-first-${i}` } }));
-    const later = Array.from({ length: 30 }, (_, i) => ({ ...account(), id: `later-${i}`, boostedFacebookSyncState: { ...state(), pageId: `native-later-${i}` } }));
-    mocks.findAccounts.mockResolvedValueOnce(first).mockResolvedValueOnce(later);
+    const roster = Array.from({ length: 100 }, (_, i) => ({ ...account(), id: `row-${String(i).padStart(3, "0")}`, updatedAt: new Date(0), boostedFacebookSyncState: { ...state(), pageId: `native-${i}` } }));
+    mocks.findAccounts.mockImplementation(async () => [...roster].sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime() || a.id.localeCompare(b.id)).slice(0, 100));
     mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFacebookSyncState: state() });
     mocks.counterpart.mockRejectedValue(new Error("source unavailable"));
     await runBoostedFacebookRefresh({ scraper: { resolvePage: vi.fn(), posts: vi.fn() }, now: () => NOW });
+    for (const call of mocks.counterpart.mock.calls.slice(0, 30)) roster.find(row => row.id === call[0].id)!.updatedAt = NOW;
     await runBoostedFacebookRefresh({ scraper: { resolvePage: vi.fn(), posts: vi.fn() }, now: () => new Date(NOW.getTime() + 61_000) });
     expect(mocks.counterpart).toHaveBeenCalledTimes(60);
-    expect(mocks.counterpart.mock.calls.slice(30).map(call => call[0].id)).toEqual(later.map(row => row.id));
+    expect(mocks.counterpart.mock.calls.slice(30).map(call => call[0].id)).toEqual(roster.slice(30, 60).map(row => row.id));
   });
 
   it("does not mark history complete at a per-pass page budget", async () => {
@@ -235,6 +252,7 @@ describe("explicit profile selection",()=>{
   expect(await runBoostedFacebookRefresh({scraper,profileScraper,now:()=>NOW,maxPages:1})).toMatchObject({pages:1,discovered:1});
   expect(scraper.resolvePage).not.toHaveBeenCalled();expect(scraper.posts).not.toHaveBeenCalled();
   expect(profileScraper.resolveAccount).toHaveBeenCalledWith("https://www.facebook.com/sample");
+  expect(mocks.counterpart).not.toHaveBeenCalled();
   expect(mocks.tx.connectedAccount.update.mock.calls[0][0].data.boostedFacebookSyncState).toMatchObject({resourceKind:"PROFILE",pageId:"4",cursor:"next"});
   expect(mocks.findAccounts.mock.calls[0][0].where).toMatchObject({provider:"PARTNER",campaign:{is:{fulfilment:"BOOSTED"}}});
   vi.unstubAllEnvs();
