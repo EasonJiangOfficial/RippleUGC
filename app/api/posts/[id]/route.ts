@@ -656,11 +656,13 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   // Fetch PlatformPost metrics for each published target.
   // CRITICAL: must scope by connectedAccountId AND platformPostId — `platformPostId`
   // alone is the external platform ID and is only unique per (account, post).
+  // Facebook analytics share the Instagram owner, so also require the target platform.
   const targetKeys = post.targets
     .filter((t): t is typeof t & { platformPostId: string } => !!t.platformPostId)
     .map((t) => ({
       connectedAccountId: t.connectedAccountId,
       platformPostId: t.platformPostId,
+      platform: t.connectedAccount.platform,
     }));
 
   const platformPosts = targetKeys.length > 0
@@ -669,6 +671,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           OR: targetKeys.map((k) => ({
             connectedAccountId: k.connectedAccountId,
             platformPostId: k.platformPostId,
+            platform: k.platform,
           })),
         },
         select: {

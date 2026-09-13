@@ -426,12 +426,12 @@ const RUNBOOK_PATH = fileURLToPath(
 // 171 -> 172 then added the nullable Boosted Facebook default, no backfill.
 // Historical inventory notes above are superseded by the live read below.
 // Read production again immediately before applying the approved migration.
-// 2026-09-13 12:43 UTC live read: 172 applied, only analytics URL pending.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 173;
+// 2026-09-13 14:37 UTC live read: 173 applied, only cross-post relation pending.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 174;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20260913010000_boosted_facebook_scrape_url",
+  "20260913090000_facebook_crosspost_platform_post_relation",
 ];
 
 function migrationDirs(): string[] {

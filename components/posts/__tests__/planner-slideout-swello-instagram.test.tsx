@@ -111,6 +111,7 @@ it("shows exact-linked Facebook analytics as a separate published account card",
   expect(await screen.findByRole("link", { name: /Facebook/ })).toHaveAttribute("href", "https://facebook.com/reel/fb/");
   expect(screen.getByText("80 views · 3 likes")).toBeInTheDocument();
   expect(screen.getByText("Published")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Cancel post" })).toBeNull();
 });
 it("never calls an unverified or failed Facebook cross-post published", async () => {
   const post = { id: "post", status: "FAILED", publishTransport: "SWELLO", premiumRail: true, description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Synthetic", color: "#123456" }, targets: [{ id: "target", status: "FAILED", igFacebookCrosspost: true, remoteScheduledFor: "2077-10-01T12:05:00Z", connectedAccount: account, metrics: null, facebookAnalytics: null }], totalViews: 0, logs: [] };
@@ -118,6 +119,14 @@ it("never calls an unverified or failed Facebook cross-post published", async ()
   render(<PlannerSlideout {...props} existingPostId="post" />);
   expect(await screen.findByText("Scheduling failed")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /Facebook/ })).toBeNull();
+});
+it.each([["PARTIAL", "SCHEDULED"], ["PARTIAL", "CANCELLED"], ["PUBLISHED", "SCHEDULED"], ["CANCELLED", "SCHEDULED"], ["FAILED", "FAILED"]])("uses target cancellation state over parent %s (%s)", async (parentStatus, status) => {
+  const post = { id: "post", status: parentStatus, publishTransport: "SWELLO", premiumRail: true, description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Synthetic", color: "#123456" }, targets: [{ id: "posted", status: "PUBLISHED", connectedAccount: account, metrics: null }, { id: "remaining", status, connectedAccount: { ...account, id: "other" }, metrics: null }], totalViews: 0, logs: [] };
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => post })));
+  render(<PlannerSlideout {...props} existingPostId="post" />);
+  await screen.findAllByText("Synthetic");
+  if (status !== "CANCELLED") expect(screen.getByRole("button", { name: "Cancel post" })).toBeInTheDocument();
+  else expect(screen.queryByRole("button", { name: "Cancel post" })).toBeNull();
 });
 it.each(["capability", "facebook", "rail"])("blocks held intent on %s loss without native fallback", async loss => {
   const post = { id: "post", status: "PENDING_APPROVAL", creatorRequireApproval: true, approvalReady: true, publishTransport: null, premiumRail: loss !== "rail", description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Synthetic", color: "#123456" }, targets: [{ id: "target", status: "PENDING_APPROVAL", igFacebookCrosspost: true, connectedAccount: account, metrics: null }], totalViews: 0, logs: [] };

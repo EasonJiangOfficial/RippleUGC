@@ -11,6 +11,7 @@ import { SwelloError } from "./errors";
 import { CREDIT_EFFECTIVE_PLAN_SELECT, loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { unpaidTrialOverAt } from "@/lib/trial-gate";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 
 const TX = { maxWait: 5_000, timeout: 10_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
@@ -34,7 +35,7 @@ export function validateSwelloEdit(value: unknown, now = new Date()): Patch {
   const patch = patchSchema.parse(value);
   if (patch.scheduled_for) {
     const lead = Date.parse(patch.scheduled_for) - now.getTime();
-    if (lead < 2 * 60 * 60_000 || lead > 120 * 24 * 60 * 60_000) return refuse("INVALID_SCHEDULE");
+    if (lead < BOOSTED_MIN_LEAD_MS || lead > 120 * 24 * 60 * 60_000) return refuse("INVALID_SCHEDULE");
   }
   return patch;
 }

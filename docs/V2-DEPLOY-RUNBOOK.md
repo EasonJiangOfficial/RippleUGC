@@ -1,12 +1,12 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-09-13 12:43 UTC:** a read-only production
-migration inventory found 173 local directories, 172 applied, one pending and
-zero unresolved rows. Only `20260913010000_boosted_facebook_scrape_url` remains.
-The owner approved this one nullable TEXT column after tests and review; no
-backfill, deletion, posting change or earlier cutover replay is authorized here.
-This snapshot supersedes the historical pending counts below. The URL migration
-is not yet applied at this snapshot.
+**Latest verified snapshot — 2026-09-13 14:37 UTC:** a read-only production
+migration inventory found 174 local directories, 173 applied, one pending and
+zero unresolved rows. Only `20260913090000_facebook_crosspost_platform_post_relation`
+remains. The optional Facebook analytics URL is already applied. The owner
+approved the additional nullable analytics relation after tests and review;
+no backfill, deletion, publishing account or earlier cutover replay is authorized.
+This snapshot supersedes the historical pending counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
 prior Swello and planner properties migrations, including the approved
@@ -145,8 +145,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 173 migration
-   directories and 1 pending** against the 2026-09-13 12:43 UTC read (the figures §1 states, and the
+   both move. **The current local candidate carries 174 migration
+   directories and 1 pending** against the 2026-09-13 14:37 UTC read (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -444,22 +444,23 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-13 12:43 UTC
+### Current production snapshot — 2026-09-13 14:37 UTC
 
-`prisma/migrations/` has **173** migration directories in this branch. A fresh
-read-only production query verified 172 applied and zero unresolved migrations.
+`prisma/migrations/` has **174** migration directories in this branch. A fresh
+read-only production query verified 173 applied and zero unresolved migrations.
 **1 is pending** in the local candidate, in lexical apply order:
 
 ```text
-20260913010000_boosted_facebook_scrape_url
+20260913090000_facebook_crosspost_platform_post_relation
 ```
 
-This pending migration adds only `ConnectedAccount.boostedFacebookScrapeUrl`
-as nullable TEXT, with no default or backfill. It is analytics-only and does not
-change the Instagram cross-post toggle or create a Facebook publishing account.
-The owner approved application after checks pass. The earlier earnings-answer
-and Facebook-default migrations are already applied. The paragraphs below are
-historical descriptions, not a current pending list.
+This pending migration adds nullable `PlatformPost.facebookCrosspostTargetId`,
+a unique index and a foreign key to `PostTarget`, without backfill or deletion.
+It attributes a Facebook analytics result to its Instagram publishing target;
+it does not create a Facebook publishing account or change cross-posting.
+The owner approved application after checks pass. The earlier analytics URL,
+earnings-answer and Facebook-default migrations are already applied. The
+paragraphs below are historical descriptions, not a current pending list.
 
 The already-applied `20260913000000_boosted_facebook_crosspost_default` migration added only
 `ConnectedAccount.boostedFacebookCrosspost BOOLEAN`, nullable and without a default

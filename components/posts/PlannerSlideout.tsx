@@ -3807,7 +3807,7 @@ export function PlannerSlideout({
         {existingPost.targets.length > 0 && (
           <div>
             <div className="flex items-center justify-between mb-2">
-              <span className="inline-flex items-center gap-1"><label className="text-xs font-medium text-themed-dim">Accounts</label>{existingPost.premiumRail && existingPost.targets.some(t => t.remoteScheduledFor) && <ScheduleTimingInfo />}</span>
+              <span className="inline-flex items-center gap-1"><label className="text-xs font-medium text-themed-dim">Accounts</label>{existingPost.premiumRail && existingPost.targets.some(t => t.remoteScheduledFor) && <ScheduleTimingInfo align="start" />}</span>
               {canEdit && !isEditingAccounts && (
                 <button
                   onClick={() => {
@@ -4236,6 +4236,10 @@ export function PlannerSlideout({
         )}
 
         {/* Actions */}
+        {!((existingPost.publishTransport === "SWELLO" || existingPost.publishTransport === "SWELLO_PENDING") &&
+          (existingPost.targets.length > 0
+            ? existingPost.targets.every(target => ["PUBLISHED", "CANCELLED"].includes(target.status))
+            : ["PUBLISHED", "CANCELLED"].includes(existingPost.status))) && (
         <div className="flex items-center gap-2 pt-2 border-t border-themed">
           {/* The "Cancel warmup" button + its backend route
               (POST /api/posts/[id]/cancel-warmup) and the showCancelWarmupButton
@@ -4286,6 +4290,7 @@ export function PlannerSlideout({
             {existingPost.publishTransport === "SWELLO" || existingPost.publishTransport === "SWELLO_PENDING" ? (isDeleting ? "Cancelling..." : "Cancel post") : (isDeleting ? "Deleting..." : "Delete")}
           </button>
         </div>
+        )}
         {boostedDeleteLock && (
           <p
             data-testid="boosted-delete-lock"

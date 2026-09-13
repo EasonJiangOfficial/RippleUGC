@@ -15,12 +15,12 @@ export function ProviderTimeChangeNotice() {
   return <p role="status" className="text-xs text-[var(--color-warning)]">Last change request was not confirmed in the response. The times above are the latest returned observations, not confirmation of this change.</p>;
 }
 
-export function ScheduleTimingInfo() {
+export function ScheduleTimingInfo({ align = "end" }: { align?: "start" | "end" } = {}) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return <span className="relative inline-flex">
     <button type="button" aria-label="About platform schedule times" aria-describedby={open ? id : undefined} onClick={() => setOpen(true)} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)} className="rounded-full p-1 text-themed-dim hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"><Info className="h-3.5 w-3.5" /></button>
-    {open && <span id={id} role="tooltip" className="absolute right-0 top-full z-20 mt-1 w-64 rounded-lg border border-themed bg-[var(--surface)] p-2 text-xs leading-relaxed text-themed shadow-lg">Each platform is posted separately, so its scheduled time can vary slightly. Facebook cross-posts share Instagram’s time. The times shown are when each platform is scheduled to post.</span>}
+    {open && <span id={id} role="tooltip" className={`absolute ${align === "start" ? "left-0" : "right-0"} top-full z-20 mt-1 w-64 max-w-[calc(100vw-7rem)] rounded-lg border border-themed bg-[var(--surface-solid)] p-2 text-xs leading-relaxed text-themed shadow-lg`}>Each platform is posted separately, so its scheduled time can vary slightly. Facebook cross-posts share Instagram’s time. The times shown are when each platform is scheduled to post.</span>}
   </span>;
 }
 

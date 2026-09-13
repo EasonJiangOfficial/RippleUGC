@@ -281,6 +281,9 @@ describe("GET /api/posts/[id] — exact Facebook cross-post analytics", () => {
     expect(body.targets[0]).toMatchObject({ metrics: { viewCount: 60 }, facebookAnalytics: { viewCount: 40, permalinkUrl: "https://facebook.com/reel/fb/" } });
     expect(body.targets[0]).not.toHaveProperty("facebookCrosspostPlatformPost");
     expect(body.revenue).toMatchObject({ base: 0, total: 0 });
+    expect(platformPostFindManyMock).toHaveBeenCalledWith(expect.objectContaining({
+      where: { OR: [{ connectedAccountId: "ca-1", platformPostId: "ig-id", platform: "INSTAGRAM" }] },
+    }));
   });
   it.each([
     ["absent", null],
