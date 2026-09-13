@@ -13,6 +13,8 @@ import { postNeedsApproval, type ApprovalCampaignInput } from "@/lib/approval/ga
 
 export interface BatchPostSettings {
   readonly rail: PostRail;
+  /** Creator-owned hold for this video. Brand policy may still require approval. */
+  readonly creatorRequireApproval?: boolean;
   readonly selectedAccountIds: ReadonlyArray<string>;
   readonly tiktokByAccount: Readonly<Record<string, TikTokSettings>>;
   readonly youtubeByAccount: Readonly<Record<string, YouTubeSettings>>;
@@ -43,6 +45,7 @@ export interface ResolvedBatchPostSettings extends BatchPostSettings {
 
 const EMPTY_SETTINGS: BatchPostSettings = {
   rail: "NORMAL",
+  creatorRequireApproval: true,
   selectedAccountIds: [],
   tiktokByAccount: {},
   youtubeByAccount: {},
