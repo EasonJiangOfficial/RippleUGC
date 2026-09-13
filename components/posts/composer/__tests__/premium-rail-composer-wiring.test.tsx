@@ -281,13 +281,13 @@ describe("the per-post rail toggle is gone", () => {
     await advanceTo(user, "Add your video");
     await user.upload(fileInput(view), new File(["video"], "final.mp4", { type: "video/mp4" }));
     await advanceTo(user, "Where should it post?");
-    expect(continueButton()).toBeDisabled();
+    expect(continueButton()).not.toBeDisabled();
     expect(screen.queryByTestId("tiktok-settings")).toBeNull();
     expect(screen.queryByTestId("youtube-settings")).toBeNull();
-    await user.click(screen.getByLabelText("Use this account’s posting defaults"));
+    expect(screen.getByLabelText("Use this account’s posting defaults")).toBeChecked();
     await user.clear(screen.getByLabelText("Title *"));
     await user.type(screen.getByLabelText("Title *"), "My public video");
-    await user.click(screen.getByLabelText("I confirm this video is public and not made for kids"));
+    expect(screen.getByLabelText("Not made for kids")).toBeChecked();
     await user.click(screen.getByLabelText("Also post to Facebook"));
     expect(continueButton()).not.toBeDisabled();
     await advanceTo(user, "When should it go out?");
@@ -302,7 +302,7 @@ describe("the per-post rail toggle is gone", () => {
     await walkToSchedule(userEvent.setup(), { ...CAMPAIGN, connectedAccounts: CAMPAIGN.connectedAccounts.map(a => ({ ...a, boostedFacebookCrosspost })) });
     expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent(boostedFacebookCrosspost ? "1 credit" : "0.5 credits");
   });
-  it("requires an explicit Swello Instagram choice when the saved Facebook preference is unknown", async () => {
+  it("defaults a fresh Instagram target on while an unknown Facebook preference stays off", async () => {
     setupFetch(gate());
     const user = userEvent.setup();
     const view = renderComposer({ ...CAMPAIGN, connectedAccounts: CAMPAIGN.connectedAccounts.map(a => ({ ...a, boostedFacebookCrosspost: null })) });
@@ -311,8 +311,9 @@ describe("the per-post rail toggle is gone", () => {
     await advanceTo(user, "Add your video");
     await user.upload(fileInput(view), new File(["x"], "clip.mp4", { type: "video/mp4" }));
     await advanceTo(user, "Where should it post?");
-    expect(screen.getByLabelText("Use Swello for a standard Instagram Reel")).not.toBeChecked();
-    expect(continueButton()).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^@glow\.skin\.partner instagram$/i })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /Facebook cross-post via @glow\.skin\.partner/ })).toHaveAttribute("aria-pressed", "false");
+    expect(continueButton()).not.toBeDisabled();
   });
   it("never renders on the schedule step", async () => {
     setupFetch(gate());

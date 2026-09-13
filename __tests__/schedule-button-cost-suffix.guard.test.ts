@@ -80,7 +80,7 @@ describe("the price is on the control that spends it", () => {
           expect(derived).toContain("selectedAccounts.has(a.id)");
           expect(derived).toContain('a.provider === "PARTNER"');
           expect(derived).toContain('a.platform === "INSTAGRAM"');
-          expect(derived).toContain("(swelloInstagramByAccount[a.id] ?? a.boostedFacebookCrosspost) === true");
+          expect(derived).toContain("(a.id in swelloInstagramByAccount ? swelloInstagramByAccount[a.id] : a.boostedFacebookCrosspost) === true");
         }
         expect(derived).toMatch(/\.length : 0\)$/);
       }

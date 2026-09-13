@@ -3,6 +3,17 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProviderScheduleTimes } from "../ProviderScheduleTimes";
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+it("keeps compact scheduled pills to icons and times, with status in accessible detail", () => {
+  render(<ProviderScheduleTimes compact times={[{ time: "2026-09-08T12:17:00Z", label: "INSTAGRAM + FACEBOOK", status: "assigned", facebookCrosspost: true }]} />);
+  expect(screen.queryByText(/assigned|Scheduled via Instagram/)).toBeNull();
+  expect(screen.getByLabelText(/INSTAGRAM.*assigned/)).toBeInTheDocument();
+});
+it("keeps terminal status visible regardless of case and without a returned time", () => {
+  render(<ProviderScheduleTimes compact times={[{ time: null, label: "TIKTOK · @creator", status: "FAILED" }]} />);
+  expect(screen.getByText("failed")).toBeInTheDocument();
+  expect(screen.getByLabelText(/no returned time.*FAILED/i)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "About platform schedule times" })).toBeNull();
+});
 it("scopes a posted observation and link to Instagram, not its requested Facebook crosspost", () => {
   render(<ProviderScheduleTimes times={[{ time: "2026-09-08T12:17:00Z", label: "INSTAGRAM + FACEBOOK (shared time)", status: "posted", permalink: "https://www.instagram.com/reel/abc/", facebookCrosspost: true }]} />);
   expect(screen.getByText(/posted/)).toBeInTheDocument();
@@ -18,7 +29,8 @@ it("opens the timing explanation by pointer or keyboard focus", () => {
   render(<ProviderScheduleTimes times={[{ time: "2026-09-08T12:17:00Z", label: "TikTok" }]} />);
   const info = screen.getByRole("button", { name: "About platform schedule times" });
   fireEvent.click(info);
-  expect(screen.getByRole("tooltip")).toHaveTextContent("may go live at slightly different times");
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Each platform is posted separately");
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Facebook cross-posts share Instagram’s time");
   fireEvent.blur(info);
   expect(screen.queryByRole("tooltip")).toBeNull();
   fireEvent.focus(info);

@@ -13,11 +13,13 @@ const account = { id: "mapped", platform: "TIKTOK", username: "synthetic", token
 const props = { open: true, onClose: vi.fn(), campaignId: "campaign", campaignName: "Synthetic", campaignColor: "#123456", campaignAccounts: [account], campaigns: [{ id: "campaign", name: "Synthetic", color: "#123456", fulfilment: "BOOSTED" as const, connectedAccounts: [account] }], prefillDate: "2026-10-01", onPostCreated: vi.fn() };
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); vi.stubGlobal("EventSource", class { close() {} }); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }))); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-it("shows unchecked consent instead of native controls for a verified boosted account", async () => {
-  render(<PlannerSlideout {...props} />);
+it("preselects posting defaults instead of native controls for a verified boosted account", async () => {
+  const view = render(<PlannerSlideout {...props} />);
   const consent = await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" });
-  expect(consent).not.toBeChecked(); expect(f.native).not.toHaveBeenCalled();
-  fireEvent.click(consent); expect(consent).toBeChecked();
+  expect(consent).toBeChecked(); expect(f.native).not.toHaveBeenCalled();
+  fireEvent.click(consent); expect(consent).not.toBeChecked();
+  view.rerender(<PlannerSlideout {...props} campaigns={[{ ...props.campaigns[0], connectedAccounts: [{ ...account }] }]} />);
+  expect(screen.getByRole("checkbox", { name: "Use this account’s posting defaults" })).not.toBeChecked();
 });
 it("does not infer verified consent from PARTNER or BOOSTED", async () => {
   const unverified = { ...account, swelloTikTokDefaultsAvailable: false };
@@ -25,43 +27,42 @@ it("does not infer verified consent from PARTNER or BOOSTED", async () => {
   expect(await screen.findByTestId("native-mapped")).toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeNull();
 });
-it("revokes consent when capability disappears, even if it later returns", async () => {
+it("clears detached sound when capability disappears and reseeds eligible defaults", async () => {
   const view = render(<PlannerSlideout {...props} />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" }));
+  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   fireEvent.change(screen.getByRole("textbox", { name: "TikTok music link (optional)" }), { target: { value: "https://www.tiktok.com/music/synthetic-1234567890" } });
   const unavailable = { ...account, swelloTikTokDefaultsAvailable: false };
   view.rerender(<PlannerSlideout {...props} campaigns={[{ ...props.campaigns[0], connectedAccounts: [unavailable] }]} />);
   await screen.findByTestId("native-mapped");
   view.rerender(<PlannerSlideout {...props} />);
-  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).not.toBeChecked();
+  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   expect(screen.getByRole("textbox", { name: "TikTok music link (optional)" })).toHaveValue("");
 });
-it("new composer source never inherits a prior slot's sound or consent", async () => {
+it("new composer source resets prior sound and uses fresh posting defaults", async () => {
   const view = render(<PlannerSlideout {...props} />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" }));
+  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   fireEvent.change(screen.getByRole("textbox", { name: "TikTok music link (optional)" }), { target: { value: "https://www.tiktok.com/music/synthetic-1234567890" } });
   view.rerender(<PlannerSlideout {...props} prefillDate="2026-10-02" />);
-  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).not.toBeChecked();
+  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   expect(screen.getByRole("textbox", { name: "TikTok music link (optional)" })).toHaveValue("");
 });
 it("rail and campaign changes discard detached sound rather than submit it invisibly", async () => {
   const view = render(<PlannerSlideout {...props} />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" }));
+  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   fireEvent.change(screen.getByRole("textbox", { name: "TikTok music link (optional)" }), { target: { value: "https://www.tiktok.com/music/synthetic-1234567890" } });
   fireEvent.click(screen.getByRole("radio", { name: /Normal/ }));
   fireEvent.click(screen.getByRole("radio", { name: /Boosted/ }));
-  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).not.toBeChecked();
+  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   expect(screen.getByRole("textbox", { name: "TikTok music link (optional)" })).toHaveValue("");
-  fireEvent.click(screen.getByRole("checkbox", { name: "Use this account’s posting defaults" }));
   fireEvent.change(screen.getByRole("textbox", { name: "TikTok music link (optional)" }), { target: { value: "https://www.tiktok.com/music/synthetic-1234567890" } });
   const replacement = { ...account, id: "replacement" };
   view.rerender(<PlannerSlideout {...props} campaignId="other" campaignAccounts={[replacement]} campaigns={[{ ...props.campaigns[0], id: "other", connectedAccounts: [replacement] }]} />);
-  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).not.toBeChecked();
+  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   expect(screen.getByRole("textbox", { name: "TikTok music link (optional)" })).toHaveValue("");
 });
 it("restores explicit consent from a saved local draft without native defaults", async () => {
   const first = render(<PlannerSlideout {...props} />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" }));
+  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   fireEvent.change(screen.getByRole("textbox", { name: "TikTok music link (optional)" }), { target: { value: "https://www.tiktok.com/music/synthetic-1234567890" } });
   await waitFor(() => expect(Object.values(localStorage).some(value => value.includes("SWELLO_ACCOUNT_DEFAULTS"))).toBe(true), { timeout: 2000 });
   first.unmount();
@@ -76,14 +77,14 @@ it("strictly restores the union without treating native settings or malformed ma
   expect(parsePlannerTikTokDraft(JSON.stringify({ native, yes: { mode: "SWELLO_ACCOUNT_DEFAULTS" }, extra: { mode: "SWELLO_ACCOUNT_DEFAULTS", allowComment: false }, no: false, empty: null }))).toEqual({ native: { native }, swello: { yes: true }, sound: {} });
   expect(parsePlannerTikTokDraft("[]")).toEqual({ native: {}, swello: {}, sound: {} });
 });
-it("Discard removes restored sound and consent without autosaving them again", async () => {
+it("Discard removes restored sound and returns to fresh platform defaults", async () => {
   const sound = "https://www.tiktok.com/music/synthetic-1234567890";
   const youtube = { ...account, id: "youtube", platform: "YOUTUBE", swelloYouTubeDefaultsAvailable: true };
   const mixed = { ...props, campaignAccounts: [account, youtube], campaigns: [{ ...props.campaigns[0], connectedAccounts: [account, youtube] }] };
   const first = render(<PlannerSlideout {...mixed} />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" }));
+  expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   fireEvent.change(screen.getByRole("textbox", { name: "TikTok music link (optional)" }), { target: { value: sound } });
-  fireEvent.click(screen.getByRole("checkbox", { name: "I confirm this video is public and not made for kids" }));
+  expect(screen.getByRole("checkbox", { name: "Not made for kids" })).toBeChecked();
   fireEvent.change(screen.getByRole("textbox", { name: "Title *" }), { target: { value: "Saved title" } });
   await waitFor(() => expect(Object.values(localStorage).some(value => value.includes(sound))).toBe(true), { timeout: 2000 });
   first.unmount();
@@ -94,13 +95,13 @@ it("Discard removes restored sound and consent without autosaving them again", a
   render(<PlannerSlideout {...mixed} />);
   expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-  expect(screen.getByRole("checkbox", { name: "Use this account’s posting defaults" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   expect(screen.getByRole("textbox", { name: "TikTok music link (optional)" })).toHaveValue("");
-  expect(screen.getByRole("checkbox", { name: "I confirm this video is public and not made for kids" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Not made for kids" })).toBeChecked();
   fireEvent.change(screen.getByRole("textbox", { name: "Title *" }), { target: { value: "New title" } });
   fireEvent.change(screen.getByPlaceholderText(/caption/i), { target: { value: "A new draft" } });
   await waitFor(() => expect(Object.values(localStorage).some(value => value.includes("A new draft"))).toBe(true), { timeout: 2000 });
-  expect(Object.values(localStorage).some(value => value.includes(sound) || value.includes("SWELLO_ACCOUNT_DEFAULTS"))).toBe(false);
+  expect(Object.values(localStorage).some(value => value.includes(sound))).toBe(false);
 });
 it.each([true, false, null])("hydrates held/null-transport consent only for persisted true (%s), preserves it on refused save", async marker => {
   const post = { id: "post", status: "PENDING_APPROVAL", creatorRequireApproval: true, approvalReady: true, publishTransport: null, premiumRail: true, description: "Synthetic caption", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: { id: "video", filename: "synthetic.mp4", sizeBytes: "1024", mimeType: "video/mp4" }, videoUrl: null, campaign: { id: "campaign", name: "Synthetic", color: "#123456" }, targets: [{ id: "target", status: "PENDING_APPROVAL", swelloUseAccountDefaults: marker, connectedAccount: account, metrics: null }], totalViews: 0, logs: [] };
@@ -146,6 +147,6 @@ it.each(["capability", "rail"])("does not convert persisted consent into native 
   const label = await screen.findByText("TikTok settings"); fireEvent.click(within(label.parentElement!).getByRole("button", { name: "Edit" }));
   expect(screen.getByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeDisabled(); expect(f.native).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
-  expect(f.toast.error).toHaveBeenCalledWith("Swello posting defaults are unavailable for this account. Refresh or choose an eligible account.");
+  expect(f.toast.error).toHaveBeenCalledWith("Boosted posting defaults are unavailable for this account. Refresh or choose an eligible account.");
   expect(request.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
 });

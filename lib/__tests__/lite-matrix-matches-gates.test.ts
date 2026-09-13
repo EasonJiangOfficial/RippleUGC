@@ -99,7 +99,6 @@ const FEATURE_ROW_GATES: Readonly<Record<string, readonly string[]>> = {
     "app/api/videos/from-drive-folder/route.ts",
     "app/api/campaigns/[id]/drive-watch/route.ts",
   ],
-  "AI Video Feedback (brain-response scoring)": ["lib/sapient/access.ts"],
   "Auto-feedback via Discord & Slack": [
     "app/api/brand/messaging/[platform]/feedback-channel/route.ts",
     "lib/messaging/feedback.ts",

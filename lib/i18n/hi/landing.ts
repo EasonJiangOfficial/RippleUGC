@@ -510,6 +510,9 @@ export const landing = {
     "सामान्य पोस्टिंग मुफ़्त है, रोज़ {posts} तक.",
   "flow.jump.checkMinutes":
     "अपने मिनट देख लीजिए.",
+  "flow.capacity.scenario": "उतने ही वीडियो पर: {same}/माह। {deals} सक्रिय डील ({videos} वीडियो/दिन) पर, हर डील के वीडियो, भुगतान और प्रति वीडियो समय समान रखने पर: {scenario}/माह का उदाहरण। {limit}",
+  "flow.capacity.proLimit": "Pro में अधिकतम 5 डील हैं।",
+  "flow.capacity.maxLimit": "Max में डील की सीमा नहीं है; 10 डील केवल उदाहरण हैं, गारंटी नहीं।",
   "flow.jump.timeHeading":
     "एक वीडियो का समय कहाँ जाता है",
   "flow.jump.leg.ideate":
@@ -648,11 +651,10 @@ export const landing = {
   "plan.line.max.1": "अनलिमिटेड UGC डील, {boosted} बूस्टेड शामिल",
   "plan.line.max.2": "वीडियो एडिटिंग आपके लिए",
   "plan.line.max.3": "हर महीने {credits} क्रेडिट",
-  "plan.line.max.4": "AI रिसर्च एजेंट, 4x प्लानर रनवे",
+  "plan.line.max.4": "AI रिसर्च एजेंट",
   "plan.not.lite.0": "वीडियो एडिटिंग",
   "plan.not.lite.1": "बूस्टेड डील",
   "plan.not.pro.0": "AI रिसर्च एजेंट",
-  "plan.not.pro.1": "प्लानर रनवे",
   "plan.getHeading": "आपको क्या मिलता है",
   "plan.notHeading": "शामिल नहीं",
   "plan.recommendedForYou": "आपके लिए सुझाया गया",

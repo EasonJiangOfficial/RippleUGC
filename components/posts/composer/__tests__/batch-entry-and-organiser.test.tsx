@@ -1450,7 +1450,7 @@ describe("the Post batch still publishes", () => {
     expect(screen.queryByTestId("cover-vid-1")).toBeNull();
     expect(screen.queryByTestId("cover-vid-2")).toBeNull();
     await user.click(advance()); // platforms, settings now persisted
-    await user.click(within(screen.getByTestId("composer-batch-platform-video-2")).getByRole("button", { name: /partner/ }));
+    await user.click(within(screen.getByTestId("composer-batch-platform-video-2")).getByRole("button", { name: /^@partner instagram$/i }));
     for (let index = 0; index < 4; index++) await user.click(screen.getByRole("button", { name: /^Back/ }));
     await pickDeal("video-1", /Northbound Coffee/);
     for (let index = 0; index < 3; index++) await user.click(advance());
@@ -1461,7 +1461,7 @@ describe("the Post batch still publishes", () => {
     const second = within(screen.getByTestId("composer-batch-platform-video-2"));
     expect(first.getByRole("button", { name: /north.bound/ })).toHaveAttribute("aria-pressed", "true");
     expect(first.queryByRole("button", { name: /partner/ })).toBeNull();
-    expect(second.getByRole("button", { name: /partner/ })).toHaveAttribute("aria-pressed", "false");
+    expect(second.getByRole("button", { name: /^@partner instagram$/i })).toHaveAttribute("aria-pressed", "false");
     expect(advance()).toBeDisabled();
   });
   it("gates the full platforms navigation on each video's settings and targets", async () => {

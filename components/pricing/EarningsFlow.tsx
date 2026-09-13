@@ -1592,9 +1592,7 @@ function JumpBeat({
       dealCapacity.capacityScenario.totalMonthlyEarnings >
         dealCapacity.sameVolume.totalMonthlyEarnings ? (
         <p className="nums mt-4 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
-          Same volume: {formatMoney(dealCapacity.sameVolume.totalMonthlyEarnings)}/mo. At{" "}
-          {dealCapacity.scenarioDeals} active Deals ({dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 })} videos/day), keeping your videos per Deal, pay, and time per video the same:{" "}
-          {formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings)}/mo scenario. {rec.recommended === "pro" ? "Pro is capped at 5 Deals." : "Max has no Deal cap; 10 Deals is an illustration, not a guarantee."}
+          {t("flow.capacity.scenario", { same: formatMoney(dealCapacity.sameVolume.totalMonthlyEarnings), deals: dealCapacity.scenarioDeals, videos: dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 }), scenario: formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings), limit: t(rec.recommended === "pro" ? "flow.capacity.proLimit" : "flow.capacity.maxLimit") })}
         </p>
       ) : null}
 

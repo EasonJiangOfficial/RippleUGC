@@ -789,11 +789,11 @@ describe("the numbers those cards will print", () => {
     // Lite's two absences are the owner's two: editing and boosted deals.
     expect(PLAN_CARD_LINES.lite.not.join(" | ").toLowerCase()).toContain("editing");
     expect(PLAN_CARD_LINES.lite.not.join(" | ").toLowerCase()).toContain("boosted");
-    // Pro lacks what Max adds — the agent and the planner runway.
+    // Planning access is not a tier distinction; the research agent still is.
     expect(PLAN_CARD_LINES.pro.not.join(" | ").toLowerCase()).toContain("research agent");
-    expect(PLAN_CARD_LINES.pro.not.join(" | ").toLowerCase()).toContain("planner");
+    expect(PLAN_CARD_LINES.pro.not.join(" | ").toLowerCase()).not.toContain("planner");
     expect(PLAN_CARD_LINES.max.get.join(" | ").toLowerCase()).toContain("research agent");
-    expect(PLAN_CARD_LINES.max.get.join(" | ").toLowerCase()).toContain("planner");
+    expect(PLAN_CARD_LINES.max.get.join(" | ").toLowerCase()).not.toContain("planner");
   });
 
   it("the Lite bullet list is non-empty, and its absences are the two real ones", () => {

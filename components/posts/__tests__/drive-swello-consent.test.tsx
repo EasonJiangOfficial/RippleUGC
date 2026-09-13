@@ -45,7 +45,7 @@ it.each([true, false, null])("hydrates only stored true (%s) and keeps consent a
 it("blocks saved consent when current mapping is unavailable", async () => {
   await open({ marker: true, capable: false });
   expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: /Save Settings/ })); expect(f.bodies).toHaveLength(0); expect(f.native).not.toHaveBeenCalled(); expect(screen.getByRole("alert")).toHaveTextContent("verified Swello accounts");
+  fireEvent.click(screen.getByRole("button", { name: /Save Settings/ })); expect(f.bodies).toHaveLength(0); expect(f.native).not.toHaveBeenCalled(); expect(screen.getByRole("alert")).toHaveTextContent("eligible accounts for every selected TikTok account");
 });
 it("refuses mixed TikTok modes and requires fresh consent after selection correction", async () => {
   await open({ marker: true, mixed: true });

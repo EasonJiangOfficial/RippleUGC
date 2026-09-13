@@ -492,6 +492,9 @@ export const landing = {
     "Posting biasa gratis, sampai {posts} sehari.",
   "flow.jump.checkMinutes":
     "Cek lagi menitmu.",
+  "flow.capacity.scenario": "Volume yang sama: {same}/bulan. Dengan {deals} Deal aktif ({videos} video/hari), jumlah video per Deal, bayaran, dan waktu per video tetap sama: skenario {scenario}/bulan. {limit}",
+  "flow.capacity.proLimit": "Pro dibatasi hingga 5 Deal.",
+  "flow.capacity.maxLimit": "Max tidak membatasi jumlah Deal; 10 Deal hanya ilustrasi, bukan jaminan.",
   "flow.jump.timeHeading":
     "Ke mana waktu satu video pergi",
   "flow.jump.leg.ideate":
@@ -621,11 +624,10 @@ export const landing = {
   "plan.line.max.1": "Deal UGC tanpa batas, {boosted} boosted termasuk",
   "plan.line.max.2": "Editing video dikerjakan untukmu",
   "plan.line.max.3": "{credits} kredit sebulan",
-  "plan.line.max.4": "Agen riset AI, runway planner 4x",
+  "plan.line.max.4": "Agen riset AI",
   "plan.not.lite.0": "Editing video",
   "plan.not.lite.1": "Deal boosted",
   "plan.not.pro.0": "Agen riset AI",
-  "plan.not.pro.1": "Runway planner",
   "plan.getHeading": "Yang kamu dapat",
   "plan.notHeading": "Tidak termasuk",
   "plan.recommendedForYou": "Direkomendasikan untukmu",

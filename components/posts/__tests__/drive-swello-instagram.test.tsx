@@ -29,7 +29,7 @@ async function open(options: { marker?: boolean | null; capable?: boolean; faceb
 }
 beforeEach(() => { vi.clearAllMocks(); f.bodies.length = 0; f.hold = false; f.resume = null; sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-const mode = () => screen.getByRole("checkbox", { name: "Use Swello for a standard Instagram Reel" });
+const mode = () => screen.getByRole("checkbox", { name: "Standard Instagram Reel" });
 const save = () => fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
 it.each([false, true])("requires explicit choice and sends Swello only (%s)", async facebook => {
   await open(); expect(mode()).not.toBeChecked();

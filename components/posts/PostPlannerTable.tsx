@@ -3382,14 +3382,17 @@ function Row({
     description: post.description,
   });
   const scheduledLabel = formatScheduled(post.scheduledAt);
-  const providerTimes = (post.targets ?? []).flatMap(target =>
-    target.remoteScheduledFor && Number.isFinite(Date.parse(target.remoteScheduledFor)) ? [{
-      time: target.remoteScheduledFor,
+  const providerTimes = (post.targets ?? []).flatMap(target => {
+    const terminalStatus = ["FAILED", "CANCELLED"].includes(target.status) ? target.status.toLowerCase() : null;
+    const hasTime = !!target.remoteScheduledFor && Number.isFinite(Date.parse(target.remoteScheduledFor));
+    return hasTime || terminalStatus ? [{
+      time: hasTime ? target.remoteScheduledFor : null,
       label: providerScheduleLabel(target),
       facebookCrosspost: target.connectedAccount?.platform === "INSTAGRAM" && target.igFacebookCrosspost === true,
-      status: target.providerStatus,
+      status: terminalStatus ?? target.providerStatus,
       permalink: target.providerPermalink,
-    }] : []);
+    }] : [];
+  });
 
   // Block-card row visual — restores the pre-Notion-table per-post block
   // look: rounded card, brand-color left border, more padding, soft border,
@@ -3725,7 +3728,7 @@ function Row({
         // row instead (and then "hover" hovers 1,336px of empty space).
         data-testid="planner-date-cell"
         className={providerTimes.length
-          ? "col-start-2 col-span-2 row-start-3 sm:col-start-4 sm:col-span-1 sm:row-start-auto min-w-0 flex flex-col gap-1"
+          ? "col-start-2 col-span-2 row-start-3 sm:col-start-2 sm:col-span-3 sm:row-start-2 min-w-0 flex flex-col gap-1"
           : "col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"}
         // The row spreads dnd-kit's drag listeners on itself, so a press that
         // starts in this cell would otherwise arm a row drag.
@@ -3737,7 +3740,7 @@ function Row({
           }
         }}
       >
-        {canEditSchedule ? (
+        {providerTimes.length === 0 && (canEditSchedule ? (
           <DateTimePicker
             value={toLocalDatetimeValue(post.scheduledAt)}
             onChange={onScheduleChange}
@@ -3763,7 +3766,7 @@ function Row({
           <span className="whitespace-nowrap px-1 text-mono-data font-mono nums text-themed-muted">
             {scheduledLabel}
           </span>
-        )}
+        ))}
         {providerTimes.length > 0 && <ProviderScheduleTimes times={providerTimes} compact />}
         {providerTimes.length > 0 && providerTimes.length < (post.targets?.length ?? 0) && <span className="text-micro text-themed-dim">Other account times not returned</span>}
       </div>

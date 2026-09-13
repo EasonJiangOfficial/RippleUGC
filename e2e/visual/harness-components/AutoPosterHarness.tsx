@@ -173,6 +173,7 @@ function installStubFetch(world: HarnessWorldName) {
           tiktokIsBrandOrganic: false,
           tiktokIsBrandedContent: false,
           igTrialReelType: null,
+          ...t,
         })),
         totalViews: 0,
         revenue: null,

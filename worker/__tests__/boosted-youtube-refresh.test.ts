@@ -24,7 +24,7 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 vi.mock("@/lib/site-settings", () => ({
-  getSiteSettings: vi.fn().mockResolvedValue({ viewFreezeDays: 14 }),
+  getSiteSettings: vi.fn().mockResolvedValue({ viewFreezeDays: 14, autoRefreshEnabled: true }),
 }));
 vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({
   loadCampaignPaySnapshot: mocks.pay,
@@ -217,7 +217,7 @@ describe("durable BoostedFeed pagination", () => {
     const saved = {
       ...state(),
       phase: "refresh",
-      completedAt: NOW.toISOString(),
+      completedAt: new Date(NOW.getTime() - 24 * 60 * 60_000).toISOString(),
     };
     mocks.findAccounts.mockResolvedValue([
       {

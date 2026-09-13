@@ -36,12 +36,11 @@ it.each(["month", "week", "day"])("shows returned platform times and blocks froz
   expect(within(native).queryByText("Boosted", { exact: true })).toBeNull();
   expect(within(boosted).getByText(BOOSTED_FREEZE_LOCK_COPY)).toBeTruthy();
   expect(within(boosted).queryByText(/Requested/)).toBeNull();
-  expect(within(boosted).getByText(/assigned/)).toBeTruthy();
-  expect(within(boosted).getByText(/· queued/)).toBeTruthy();
+  expect(within(boosted).getByLabelText(/INSTAGRAM \+ FACEBOOK.*assigned/)).toBeTruthy();
+  expect(within(boosted).getByLabelText(/TIKTOK.*queued/)).toBeTruthy();
   expect(boosted.querySelector(`time[datetime="${returned}"]`)).toBeTruthy();
   expect(boosted.querySelector('time[datetime="2026-09-13T12:32:00Z"]')).toBeTruthy();
   expect(within(boosted).getByLabelText(/INSTAGRAM \+ FACEBOOK \(shared time\)/)).toBeTruthy();
-  expect(within(boosted).getByText(/Scheduled via Instagram/)).toBeTruthy();
   expect(fireEvent.dragStart(boosted)).toBe(false);
   expect(fetcher.mock.calls.filter(call => (call[1] as RequestInit | undefined)?.method === "PATCH")).toHaveLength(0);
 });

@@ -182,7 +182,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 59 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 60 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -302,7 +302,8 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // Runtime headroom samples both configured worker services.
     // +1: default-off, publish-role Swello authorized-intent recovery.
     // +1: bounded default-off Swello terminal status observer.
-    expect(cronLineIdxs.length).toBe(59);
+    // +1: bounded publish-role retry for credit-blocked Drive posts.
+    expect(cronLineIdxs.length).toBe(60);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {

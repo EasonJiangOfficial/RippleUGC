@@ -174,7 +174,7 @@ describe("Swello reschedule receipt", () => {
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
     expect(screen.getByPlaceholderText("Write your caption...")).toHaveValue("Unsaved caption");
     expect(document.querySelector('time[datetime="2026-11-01T09:30:00Z"]')).not.toBeNull();
-    expect(screen.getByText(/INSTAGRAM \+ FACEBOOK/)).toBeInTheDocument();
+    expect(screen.getByText("@shared")).toBeInTheDocument();
   });
 });
 

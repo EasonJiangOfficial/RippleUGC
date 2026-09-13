@@ -222,9 +222,7 @@ export function PlanEarningsBadge({
       dealCapacity.capacityScenario.totalMonthlyEarnings >
         dealCapacity.sameVolume.totalMonthlyEarnings ? (
         <p className="mt-1.5 max-w-xs text-[12px] leading-relaxed text-[var(--text-muted)]">
-          Same volume: {formatMoney(dealCapacity.sameVolume.totalMonthlyEarnings)}/mo. At{" "}
-          {dealCapacity.scenarioDeals} active Deals ({dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 })} videos/day), keeping your current videos per Deal, pay, and time per video:{" "}
-          {formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings)}/mo scenario. {plan === "pro" ? "Pro is capped at 5 Deals." : "Max has no Deal cap."}
+          {t("flow.capacity.scenario", { same: formatMoney(dealCapacity.sameVolume.totalMonthlyEarnings), deals: dealCapacity.scenarioDeals, videos: dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 }), scenario: formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings), limit: t(plan === "pro" ? "flow.capacity.proLimit" : "flow.capacity.maxLimit") })}
         </p>
       ) : null}
 
