@@ -845,6 +845,7 @@ describe("POST_FOR_ME provider", () => {
         complete: true,
         observedAt: expect.any(String),
         platformPostIds: ["p1", "p2", "p3"],
+        refreshedPlatformPostIds: ["p1", "p2", "p3"],
       });
       expect(mockAxiosGet).toHaveBeenCalledTimes(3);
       // cursor passed on requests 2 + 3
@@ -907,6 +908,7 @@ describe("POST_FOR_ME provider", () => {
         complete: false,
         observedAt: expect.any(String),
         platformPostIds: ["partial"],
+        refreshedPlatformPostIds: ["partial"],
       });
     });
 

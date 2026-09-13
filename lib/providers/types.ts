@@ -192,7 +192,10 @@ export interface SyncResult {
   feedCoverage?: {
     complete: boolean;
     observedAt: string;
+    /** Every canonical post id observed while draining the account feed. */
     platformPostIds: string[];
+    /** IDs selected for durable persistence from this exact observation. */
+    refreshedPlatformPostIds: string[];
   };
 }
 

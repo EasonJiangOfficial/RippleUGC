@@ -5,6 +5,7 @@ import { syncPostsForAccount, type SyncResult } from "@/lib/providers";
 import { createBoostedFeedScraper, type BoostedFeedPlatform } from "@/lib/scrape/boosted-public-feed";
 import { getSiteSettings } from "@/lib/site-settings";
 import { getEffectiveAutoRefreshHour } from "@/lib/refresh-orchestrator-hour";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import {
   readBoostedFeedSyncState,
   refreshBoostedFeedAccount,
@@ -210,11 +211,22 @@ async function refreshManualPrimaryAccount(
       pfmResult?.errors === 0 &&
       pfmResult.feedCoverage
     ) {
-      const page = await buildCompletePfmBoostedPage(account, counterpart, pfmResult.feedCoverage);
+      const settings = await getSiteSettings();
+      const page = await buildCompletePfmBoostedPage(
+        account,
+        counterpart,
+        pfmResult.feedCoverage,
+        account.platform,
+        {
+          targetFreezeDays: resolveViewFreezeDays(
+            campaign.viewFreezeDays,
+            settings.viewFreezeDays,
+          ),
+        },
+      );
       const now = new Date();
       const state = bridgeSyncState(account, resolvedPageId, now);
       if (page && state) {
-        const settings = await getSiteSettings();
         try {
           const saved = await persistBoostedFeedPage({
             account: {
