@@ -503,6 +503,9 @@ function CreditsPageInner() {
           Back to Auto Poster
         </Link>
         <h1 className="mt-3 text-heading-2 text-themed">Credits</h1>
+        <Link href="/credits/calculator" className="inline-flex min-h-11 items-center text-control text-[var(--link)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          Calculate credits for your posting plan
+        </Link>
         <p className="mt-2 max-w-2xl text-body-sm text-themed-muted">
           Credits buy the premium rail. A post plus its auto-warmup costs{" "}
           {credits(postCost)} per platform you publish to, and having an editor
