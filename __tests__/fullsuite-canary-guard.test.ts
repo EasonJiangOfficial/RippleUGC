@@ -15,7 +15,7 @@
  * losing the behaviour is not.
  */
 import { describe, expect, it } from "vitest";
-import { execFileSync } from "node:child_process";
+import { boundaryBash, boundaryScratch, installFullsuiteHelper, removeBoundaryScratch } from "./helpers/offline-boundary";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -145,19 +145,13 @@ describe("the canary is self-contained", () => {
 
 describe("verdict: a teardown error is not a red suite", () => {
   // Exercises the real bash, not a re-implementation of it.
-  const verdict = (vars: Record<string, string>) =>
-    execFileSync(
-      "bash",
-      [
-        "-c",
-        `source scripts/fullsuite.sh
-         ${Object.entries(vars)
-           .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
-           .join("\n")}
-         fullsuite_verdict`,
-      ],
-      { cwd: root, encoding: "utf8" },
-    ).trim();
+  const verdict = (vars: Record<string, string>) => {
+    const dir = boundaryScratch();
+    try {
+      installFullsuiteHelper(dir);
+      return boundaryBash(dir, "source ./fullsuite.sh; fullsuite_verdict", vars).trim();
+    } finally { removeBoundaryScratch(dir); }
+  };
 
   it("clean run exits pass", () => {
     expect(

@@ -938,6 +938,7 @@ export const landingPricing = {
   "plan.notHeading": "Not included",
   "plan.recommendedForYou": "Recommended for you",
 
+  "plan.railsTipLabel": "About phone vs non-phone posting",
   "plan.railsSummary":
     "Non-phone posting is free on every plan, and it needs an account that is already warmed up, because it does not warm one up for you. The Ripple team warms your accounts up on real phones and posts for you. Credits are only for hands-on posting and for editing.",
 

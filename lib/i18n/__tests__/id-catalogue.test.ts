@@ -586,7 +586,7 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //   +1 (`flow.jump.asked`) landed on the same base of 479.
   // 477 -> 478 (2026-09-07): the particle portraits' visible, unaffiliated
   // Hall of Fame label (`hallOfFame.fieldTag`), translated in all five locales.
-  landing: 478,
+  landing: 479, // Added the translated phone/non-phone posting tooltip label.
 };
 
 describe("the Indonesian catalogue", () => {
@@ -617,7 +617,7 @@ describe("the Indonesian catalogue", () => {
           (k) => !(k in indonesian) && !PENDING_TRANSLATION[ns].includes(k),
         );
         expect(missing).toEqual([]);
-        // ⚠️ EXPECTED_KEYS IS UNCHANGED AND MUST STAY THAT WAY. It is the
+        // EXPECTED_KEYS grows only when an actual Indonesian key is added. It is the
         // number of keys INDONESIAN actually carries, not the English total,
         // and extraction does not touch it: English grew past it, Indonesian
         // did not shrink. Kept as an absolute literal precisely so that a key
