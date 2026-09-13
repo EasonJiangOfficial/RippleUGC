@@ -329,10 +329,6 @@ export default function ReferralsPage() {
               </p>
             </li>
           </ul>
-          <p className="mt-3 text-xs text-themed-dim">
-            Referred creators also receive your referral discount on their first
-            paid month at checkout.
-          </p>
         </GlassCard>
       ) : null}
 

@@ -9,7 +9,9 @@ const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   creatorReferralCode: { findUnique: vi.fn(), create: vi.fn() },
 }));
+const ensurePromotionCode = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+vi.mock("@/lib/referral/stripe-promotion-code", () => ({ ensureReferrerStripePromotionCode: ensurePromotionCode }));
 
 vi.mock("@/lib/email/app-url", () => ({
   appUrl: () => "https://app.test.com",
@@ -21,6 +23,7 @@ import {
   buildReferralLink,
   generateReferralCode,
   resolveReferralCode,
+  ensureOrCreateReferralCode,
 } from "@/lib/referral/codes";
 
 beforeEach(() => {
@@ -128,6 +131,15 @@ describe("generateReferralCode", () => {
     await expect(generateReferralCode("missing")).rejects.toThrow(
       "User not found",
     );
+  });
+});
+
+describe("ensureOrCreateReferralCode", () => {
+  it("preserves a legacy promo id without provisioning or using it", async () => {
+    const existing = { id: "rc1", userId: "u1", code: "katie", stripePromotionCodeId: "promo_legacy", createdAt: new Date() };
+    mockPrisma.creatorReferralCode.findUnique.mockResolvedValue(existing);
+    await expect(ensureOrCreateReferralCode("u1")).resolves.toBe(existing);
+    expect(ensurePromotionCode).not.toHaveBeenCalled();
   });
 });
 

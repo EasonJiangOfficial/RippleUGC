@@ -9,24 +9,19 @@ import {
   CheckCircle2,
   DollarSign,
   Clock,
-  CreditCard,
   Power,
   MousePointerClick,
   UserPlus,
   TrendingUp,
   Percent,
   Wallet,
-
   RefreshCw,
   Ban,
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { StatCard } from "@/components/ui/StatCard";
-import {
-  SettingField,
-  SettingTextField,
-} from "./AdminUI";
+import { SettingField } from "./AdminUI";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminToggle } from "./AdminPrimitives";
 import type { ReferralProgramSettingsDto } from "@/lib/referral/types";
@@ -525,8 +520,6 @@ export default function AdminReferralsTab() {
           referrerRewardMaxCents: form.referrerRewardMaxCents,
           attributionWindowDays: form.attributionWindowDays,
           minWithdrawalCents: form.minWithdrawalCents,
-          stripeCouponId: form.stripeCouponId || null,
-          stripePromotionCodeId: form.stripePromotionCodeId || null,
         }),
       });
 
@@ -564,7 +557,7 @@ export default function AdminReferralsTab() {
                 Referral <em>program</em>
               </>
             }
-            description="Configure the native creator-to-creator referral program: rewards, attribution window, Stripe discount IDs, and minimum withdrawal."
+            description="Configure the native creator-to-creator referral program: cash rewards, attribution window, and minimum withdrawal."
             icon={Gift}
             accent="violet"
           />
@@ -667,31 +660,6 @@ export default function AdminReferralsTab() {
               />
             </SettingsGroup>
 
-            <SettingsGroup
-              icon={CreditCard}
-              iconBg="bg-[var(--surface-secondary)]"
-              iconColor="text-themed-muted"
-              title="Stripe discount"
-              hint="Base coupon. Each referrer gets a unique Stripe promotion code auto-created at checkout"
-              className="lg:col-span-2"
-            >
-              <SettingTextField
-                label="Stripe Coupon ID"
-                value={form.stripeCouponId ?? ""}
-                onChange={(v) =>
-                  setForm({ ...form, stripeCouponId: v || null })
-                }
-                placeholder="coupon_xxx"
-              />
-              <SettingTextField
-                label="Legacy program Promotion Code ID"
-                value={form.stripePromotionCodeId ?? ""}
-                onChange={(v) =>
-                  setForm({ ...form, stripePromotionCodeId: v || null })
-                }
-                placeholder="promo_xxx (fallback only)"
-              />
-            </SettingsGroup>
           </div>
 
           <div className="surface-card flex items-center justify-between gap-3 px-5 py-4">
