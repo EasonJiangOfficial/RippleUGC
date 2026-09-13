@@ -36,11 +36,11 @@ export async function findLinkedClickForCode(
 }
 
 /**
- * Signup-time fraud checks. Self-referral is handled by the caller.
- * Hard-blocks same-IP (linked click or any recent click from referrer).
+ * Signup-time risk signals. Self-referral is handled by the caller.
+ * Click IPs belong to visitors, not the referrer. A visitor clicking and
+ * signing up from the same connection is expected, not fraud evidence.
  */
 export async function evaluateSignupFraud({
-  referrerId,
   referralCodeId,
   signupIpHash,
 }: {
@@ -48,8 +48,6 @@ export async function evaluateSignupFraud({
   referralCodeId: string;
   signupIpHash?: string;
 }): Promise<FraudEvaluation> {
-  const settings = await getReferralProgramSettings();
-  const windowStart = attributionWindowStart(settings.attributionWindowDays);
   const flags: string[] = [];
 
   const linkedClick = await findLinkedClickForCode(referralCodeId);
@@ -58,34 +56,6 @@ export async function evaluateSignupFraud({
     flags.push("missing_signup_ip");
     if (!linkedClick) flags.push("no_linked_click");
     return { blocked: false, suspicious: true, flags };
-  }
-
-  if (linkedClick?.ipHash && signupIpHash === linkedClick.ipHash) {
-    return {
-      blocked: true,
-      reason: "same_ip",
-      suspicious: false,
-      flags: ["same_ip"],
-    };
-  }
-
-  const sameIpClick = await prisma.referralAttribution.findFirst({
-    where: {
-      referrerId,
-      status: "CLICKED",
-      clickedAt: { gte: windowStart },
-      ipHash: signupIpHash,
-    },
-    select: { id: true },
-  });
-
-  if (sameIpClick) {
-    return {
-      blocked: true,
-      reason: "same_ip",
-      suspicious: false,
-      flags: ["same_ip"],
-    };
   }
 
   if (!linkedClick) {
