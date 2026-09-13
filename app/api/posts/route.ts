@@ -1252,6 +1252,9 @@ export async function GET(req: NextRequest) {
         viewCount: true,
         status: true,
         platformPostId: true,
+        // Preserve all three intent states on the planner wire: true, false,
+        // and null (unset/account default) are semantically different.
+        igFacebookCrosspost: true,
         connectedAccount: {
           select: { id: true, platform: true, username: true },
         },

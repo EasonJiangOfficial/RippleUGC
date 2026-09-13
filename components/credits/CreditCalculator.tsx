@@ -37,8 +37,8 @@ export function CreditCalculator() {
   }
   return <div className="mx-auto max-w-4xl space-y-5 px-4 py-6">
     <header className="space-y-2">
-      <Link href="/credits" className="inline-flex min-h-11 items-center gap-1.5 text-control text-themed-muted hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to Credits
+      <Link href="/admin" className="inline-flex min-h-11 items-center gap-1.5 text-control text-themed-muted hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to Admin
       </Link>
       <h1 className="text-heading-2 text-themed">Credit calculator</h1>
       <p className="text-body-sm text-themed-muted">Plan a month of videos. See the credits for posting, editing, and any extra Boosted deals.</p>

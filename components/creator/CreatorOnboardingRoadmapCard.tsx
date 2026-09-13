@@ -431,7 +431,7 @@ export function CreatorOnboardingRoadmapCard({
                         )}
 
                         <div className="flex flex-wrap items-center gap-3">
-                          {step.id === "credits" && roadmap.partnerCallBookingUrl && (
+                          {step.id === "accounts" && roadmap.partnerCallBookingUrl && (
                             <a href={roadmap.partnerCallBookingUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-[var(--color-primary)] hover:opacity-80">
                               Book a call with Benson
                             </a>
@@ -512,42 +512,21 @@ function StepLessons({
         // is not there — absent reads as open, the fail-open direction this
         // whole module uses.
         const video = videos.find((v) => v.lessonId === lesson.lessonId) ?? null;
-        const creditsStepCanOpen =
-          step.id === "credits" && step.canCheckOff === true;
-        const locked =
-          (stateOf(step) === "locked" && !creditsStepCanOpen) ||
-          video?.locked === true;
         return (
           <li key={lesson.lessonId} data-testid={`step-lesson-${lesson.lessonId}`}>
-            {locked ? (
-              // A locked lesson never mounts the player, so its play URL is
-              // never even requested. That is what keeps "can't watch ahead"
-              // a SERVER rule rather than a UI one.
-              <p
-                data-testid={`step-lesson-locked-${lesson.lessonId}`}
-                className="flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5 text-sm text-themed-dim"
-              >
-                <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {video?.locked === true &&
-                (stateOf(step) !== "locked" || creditsStepCanOpen)
-                  ? "Finish the video above this one first."
-                  : "Finish the steps above this one first."}
-              </p>
-            ) : (
-              video && (
-                <CreatorStepVideo
-                  stepId={step.id}
-                  video={video}
-                  onFinished={onFinished}
-                />
-              )
+            {video && (
+              <CreatorStepVideo
+                stepId={step.id}
+                video={video}
+                onFinished={onFinished}
+              />
             )}
 
             {/* The lesson's OTHER material — PDF, notes, links, library files.
                 `showVideo={false}` always: the player above is the one whose
                 finish is banked, and a second <video> of the same lesson beside
                 it would be a watch that counts for nothing. */}
-            {!locked && <CreatorStepMediaBlock media={lesson} showVideo={false} />}
+            <CreatorStepMediaBlock media={lesson} showVideo={false} />
           </li>
         );
       })}

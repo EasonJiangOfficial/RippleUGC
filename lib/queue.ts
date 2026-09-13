@@ -1,4 +1,6 @@
 import { Queue } from "bullmq";
+import { prisma } from "@/lib/prisma";
+import { warmupReminderAccounts, warmupReminderSelect } from "@/lib/posts/warmup-reminder-eligibility";
 import { createHash } from "crypto";
 import { MIRROR_FAILURE_COOLDOWN_MS } from "@/lib/inspiration/video-mirror";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
@@ -183,6 +185,8 @@ export async function enqueuePostReminder(
 ): Promise<void> {
   const delayMs = scheduledAt.getTime() - now - POST_REMINDER_LEAD_MS;
   if (delayMs <= 0) return;
+  const post = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: warmupReminderSelect });
+  if (warmupReminderAccounts(post).length === 0) return;
   await postReminderQueue.add(
     "post-reminder",
     { scheduledPostId: postId } satisfies PostReminderJobData,

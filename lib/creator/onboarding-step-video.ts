@@ -159,20 +159,6 @@ export async function resolveCreatorStepVideo(
     };
   }
 
-  // `state` is absent only on a hand-built step; absent reads as `current`,
-  // the fail-open direction the whole roadmap module uses. A creator's roadmap
-  // always carries one.
-  if ((step.state ?? "current") === "locked") {
-    return {
-      ok: false,
-      response: refuse(
-        403,
-        CREATOR_STEP_VIDEO_REASONS.stepLocked,
-        "Finish the step above this one first.",
-      ),
-    };
-  }
-
   const videos = step.videos ?? [];
   const video =
     (typeof lessonId === "string" && lessonId.length > 0
@@ -182,21 +168,6 @@ export async function resolveCreatorStepVideo(
     return {
       ok: false,
       response: refuse(404, CREATOR_STEP_VIDEO_REASONS.noVideo, "No video on this step."),
-    };
-  }
-
-  // ⛔ THE SAME "CAN'T WATCH AHEAD" REFUSAL, ONE LEVEL DOWN. The step is open,
-  // but an EARLIER lesson on it is unfinished, so this one is not playable yet.
-  // Owner: *"the second unlocks when the first is finished"*. Reported with the
-  // step-locked code because it is the same rule and the same sentence.
-  if (video.locked) {
-    return {
-      ok: false,
-      response: refuse(
-        403,
-        CREATOR_STEP_VIDEO_REASONS.stepLocked,
-        "Finish the video before this one first.",
-      ),
     };
   }
 

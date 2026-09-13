@@ -45,6 +45,9 @@ import {
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
 import type { ComposerAccount } from "@/components/posts/composer/NewVideoComposer";
+import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
+import { SwelloYouTubeSettings } from "@/components/posts/SwelloYouTubeSettings";
+import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
 
 /** Stable empty default — a fresh `[]` per render would re-trigger memo deps. */
 const EMPTY_ACCOUNTS: ReadonlyArray<ComposerAccount> = [];
@@ -89,6 +92,12 @@ export function PlatformsStep({
   setYoutubeByAccount,
   setInstagramByAccount,
   boosted = false,
+  swelloDefaultsByAccount = {},
+  swelloSoundByAccount = {},
+  facebookByAccount = {},
+  onSwelloConsent,
+  onSwelloSound,
+  onFacebook,
 }: {
   readonly hasCampaigns: boolean;
   readonly accounts: ReadonlyArray<ComposerAccount>;
@@ -174,6 +183,12 @@ export function PlatformsStep({
   >;
   /** Phone posting cannot publish Instagram Trial Reels. */
   readonly boosted?: boolean;
+  readonly swelloDefaultsByAccount?: Readonly<Record<string, boolean>>;
+  readonly swelloSoundByAccount?: Readonly<Record<string, string>>;
+  readonly facebookByAccount?: Readonly<Record<string, boolean | null>>;
+  readonly onSwelloConsent?: (id: string, checked: boolean) => void;
+  readonly onSwelloSound?: (id: string, value: string) => void;
+  readonly onFacebook?: (id: string, value: boolean | null) => void;
 }) {
   // ⛳ ONE FLAT GROUP when the caller has no grouping of its own. The heading is
   // dropped at a single group (see the render), so this is the same flat list
@@ -363,6 +378,7 @@ export function PlatformsStep({
               hidden={!advancedOpen}
               className="space-y-5 border-t border-themed px-4 py-4">
               {tiktokSelected.map((a) => (
+                boosted ? <div key={a.id}><SwelloTikTokSettings accountId={a.id} username={a.username} checked={swelloDefaultsByAccount[a.id] === true} onChange={checked => onSwelloConsent?.(a.id, checked)} soundUrl={swelloSoundByAccount[a.id] ?? ""} onSoundUrlChange={value => onSwelloSound?.(a.id, value)} disabled={!a.swelloTikTokDefaultsAvailable} />{!a.swelloTikTokDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">Boosted posting is unavailable for this account.</p>}</div> :
                 <TikTokPostSettings
                   key={a.id}
                   accountId={a.id}
@@ -374,6 +390,7 @@ export function PlatformsStep({
                 />
               ))}
               {youtubeSelected.map((a) => (
+                boosted ? <div key={a.id}><SwelloYouTubeSettings accountId={a.id} username={a.username} title={resolveYouTube(a.id).title} checked={swelloDefaultsByAccount[a.id] === true} onTitleChange={title => setYoutubeByAccount(prev => ({ ...prev, [a.id]: { ...resolveYouTube(a.id), title } }))} onChange={checked => { setYoutubeByAccount(prev => ({ ...prev, [a.id]: resolveYouTube(a.id) })); onSwelloConsent?.(a.id, checked); }} disabled={!a.swelloYouTubeDefaultsAvailable} />{!a.swelloYouTubeDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">Boosted posting is unavailable for this account.</p>}</div> :
                 <YouTubePostSettings
                   key={a.id}
                   accountId={a.id}
@@ -384,6 +401,9 @@ export function PlatformsStep({
                   }
                 />
               ))}
+              {instagramSelected
+                .filter(() => boosted)
+                .map(a => <SwelloInstagramSettings key={a.id} accountId={a.id} username={a.username} value={a.id in facebookByAccount ? facebookByAccount[a.id] : a.boostedFacebookCrosspost ?? false} onChange={value => onFacebook?.(a.id, value)} available={a.swelloInstagramAvailable === true} facebookAvailable={a.swelloFacebookCrosspostAvailable === true} />)}
               {instagramSelected
                 .filter((a) =>
                   shouldShowInstagramSettings(a.platform, { boosted }),

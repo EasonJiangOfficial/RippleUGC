@@ -53,6 +53,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { warmupReminderAccounts, warmupReminderSelect } from "@/lib/posts/warmup-reminder-eligibility";
 import { computeFingerprint, recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
@@ -481,6 +482,30 @@ async function processOutboxRow(
   const attempts: AttemptRecord[] = Array.isArray(row.attempts)
     ? (row.attempts as AttemptRecord[])
     : [];
+
+  // Recheck persisted ownership at delivery, including old queued reminders.
+  if (row.messageKey.startsWith("warmup-reminder:")) {
+    const postId = row.messageKey.slice("warmup-reminder:".length);
+    const post = postId ? await prisma.scheduledPost.findUnique({
+      where: { id: postId }, select: { ...warmupReminderSelect,
+        user: { select: { email: true, name: true, emailOnPostReminder: true } },
+        campaign: { select: { name: true } },
+      },
+    }) : null;
+    const accounts = warmupReminderAccounts(post);
+    if (!post || accounts.length === 0 || !post.user.emailOnPostReminder ||
+        !post.user.email || normaliseEmail(post.user.email) !== normaliseEmail(row.to)) {
+      await prisma.emailOutbox.update({ where: { id: row.id }, data: {
+        status: "FAILED", failedAt: new Date(), lastError: "warmup-ineligible",
+      } });
+      return "failed";
+    }
+    // Rebuild old queued HTML: mixed targets may have changed since enqueue.
+    // Dynamic import avoids the notifications -> outbox module cycle at load.
+    const { renderWarmupReminderHtml } = await import("@/lib/notifications");
+    const rendered = renderWarmupReminderHtml(post.id, post.campaign?.name ?? "your campaign", accounts, { firstName: post.user.name });
+    row = { ...row, subject: rendered.subject, htmlBody: rendered.html };
+  }
 
   // 1. Suppression check — normalise BOTH sides of the lookup (FIX_TASKS
   // HIGH: "Email suppression silently bypassed for mixed-case stored emails").

@@ -51,6 +51,16 @@ const step = (r: CreatorOnboardingRoadmap, id: string): CreatorOnboardingStep =>
   r.steps.find((s) => s.id === id)!;
 
 describe("the walk: one current step, everything after it locked", () => {
+  it("opens both credits lessons immediately while keeping other lesson prerequisites", () => {
+    const r = build({}, { steps: {
+      credits: { lessonIds: ["boosted", "credits-video"] },
+      campaign: { lessonIds: ["campaign-one", "campaign-two"] },
+    } });
+    expect(step(r, "credits").videos?.map(v => v.locked)).toEqual([false, false]);
+    expect(step(r, "credits").canCheckOff).toBe(true);
+    expect(step(r, "credits").state).toBe("locked");
+    expect(step(r, "campaign").videos?.map(v => v.locked)).toEqual([false, false]);
+  });
   it("a brand-new creator has the FIRST step current and every later step locked", () => {
     const r = build();
     expect(stateOf(r)).toEqual({
@@ -310,13 +320,21 @@ describe("a step with TWO lessons: in order, and both required", () => {
   /** Everything above `credits` done, so the step itself is `current`. */
   const atCredits = { discordJoined: true };
 
-  it("the SECOND lesson is locked until the first is finished", () => {
+  it("the SECOND lesson is open before the first is finished", () => {
     const r = build(atCredits, twoOnCredits);
     expect(step(r, "credits").state).toBe("current");
     expect(step(r, "credits").videos).toEqual([
       { lessonId: "boosted", required: true, watchedAt: null, locked: false },
-      { lessonId: "credits-video", required: true, watchedAt: null, locked: true },
+      { lessonId: "credits-video", required: true, watchedAt: null, locked: false },
     ]);
+  });
+
+  it("keeps account connection directly after campaign without a separate booking step", () => {
+    const r = build({ partnerCallBookingUrl: "https://cal.example/benson" });
+    const ids = r.steps.filter((candidate) => !candidate.skipped).map((candidate) => candidate.id);
+    expect(ids).not.toContain("partner-call");
+    expect(ids.indexOf("accounts")).toBe(ids.indexOf("campaign") + 1);
+    expect(r.partnerCallBookingUrl).toBe("https://cal.example/benson");
   });
 
   it("finishing the first UNLOCKS the second and finishes nothing else", () => {

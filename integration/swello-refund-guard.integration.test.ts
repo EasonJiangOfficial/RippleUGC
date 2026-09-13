@@ -139,11 +139,18 @@ describe("Scheduled-post refund ownership under the credit lock", () => {
     expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBe("SWELLO");
   });
   it("exact old refund replay succeeds after authorization; a fresh key refuses", async () => {
-    await debit(); await refund(0.5); await prepare();
-    expect(await refund(0.5)).toMatchObject({ ok: true, duplicate: true, refundedCredits: 0.5 });
+    await debit(); await refund(1); await prepare();
+    expect(await refund(1)).toMatchObject({ ok: true, duplicate: true, refundedCredits: 1 });
     await expect(db.$transaction(tx => refundCreditsInTx(tx, args("fresh")))).rejects.toMatchObject({ reason: "TRANSPORT_OWNED" });
-    await expect(refund(1)).rejects.toMatchObject({ name: "IdempotencyPayloadMismatchError" });
+    await expect(refund(0.5)).rejects.toMatchObject({ name: "IdempotencyPayloadMismatchError" });
     expect(await balance()).toBe(9);
+  });
+  it("partial legacy funding refuses authorization without claiming transport", async () => {
+    await debit(); await refund(0.5);
+    await expect(prepare()).rejects.toMatchObject({ reason: "FUNDING_CHANGED" });
+    expect(await balance()).toBe(9.5);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBeNull();
   });
   it.each(["SWELLO", "FUTURE_PROVIDER"])("refuses new refund for %s", async transport => {
     await debit(); await db.scheduledPost.update({ where: { id: postId }, data: { publishTransport: transport } });

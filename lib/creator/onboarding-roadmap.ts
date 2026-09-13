@@ -782,10 +782,10 @@ export async function getCreatorOnboardingRoadmap(userId: string): Promise<Creat
   // payload and the padlocks in agreement at the step level.
   const signableLessonsByStep = new Map<string, ReadonlySet<string>>(
     roadmap.steps
-      .filter((s) => (s.state ?? "current") !== "locked" && !s.skipped)
+      .filter((s) => !s.skipped)
       .map((s) => [
         s.id,
-        new Set((s.videos ?? []).filter((v) => !v.locked).map((v) => v.lessonId)),
+        new Set((s.videos ?? []).map((v) => v.lessonId)),
       ]),
   );
   // ⛳ RESOLVED FOR EVERY STEP THIS CREATOR HAS, SIGNED ONLY FOR THE UNLOCKED

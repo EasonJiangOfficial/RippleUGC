@@ -1258,7 +1258,7 @@ describe("roadmapMode and per-step progress reach the builder", () => {
  * they can't watch ahead."* Owner, 2026-09-05: *"the second unlocks when the
  * first is finished"*. One ruling, two levels, one mechanism.
  */
-describe("the payload signs the open lesson and nothing past it", () => {
+describe("the payload signs every onboarding lesson regardless of sequence", () => {
   const TWO_ON_CREDITS = {
     creatorRoadmapOverrides: {
       steps: { credits: { lessonIds: ["boosted", "credits-video"] } },
@@ -1301,22 +1301,20 @@ describe("the payload signs the open lesson and nothing past it", () => {
     seedMaterial();
   });
 
-  it("a LOCKED lesson on the CURRENT step is present, titled, and unsigned", async () => {
+  it("both lessons on the current step are available before either is watched", async () => {
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     const credits = roadmap.steps.find((s) => s.id === "credits")!;
     expect(credits.state).toBe("current");
-    expect(credits.videos!.map((v) => v.locked)).toEqual([false, true]);
+    expect(credits.videos!.map((v) => v.locked)).toEqual([false, false]);
     expect(urlsOn(roadmap, "credits")).toEqual([
       "boosted:signed:lessons/boosted.mp4",
-      "credits-video:null",
+      "credits-video:signed:lessons/credits-video.mp4",
     ]);
-    // The padlocked row still has what it needs to be DRAWN.
     expect(credits.media![1].durationSec).toBe(200);
-    // …and nothing was even minted for it.
-    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalledWith("lessons/credits-video.mp4");
+    expect(mocks.createSignedDownloadUrl).toHaveBeenCalledWith("lessons/credits-video.mp4");
   });
 
-  it("finishing the first lesson is what signs the second", async () => {
+  it("finishing the first lesson keeps both lessons available", async () => {
     seedGates({
       discordConfigured: true,
       discordJoined: true,
@@ -1336,14 +1334,16 @@ describe("the payload signs the open lesson and nothing past it", () => {
     ]);
   });
 
-  it("a LOCKED STEP still signs nothing at all — the outer half of the same rule", async () => {
+  it("a locked step still makes every lesson available", async () => {
     // Nothing done, so `discord` is current and `credits` is locked behind it.
     seedGates({ discordConfigured: true, discordJoined: false });
     seedMaterial();
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "credits")!.state).toBe("locked");
-    expect(urlsOn(roadmap, "credits")).toEqual(["boosted:null", "credits-video:null"]);
-    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
+    expect(urlsOn(roadmap, "credits")).toEqual([
+      "boosted:signed:lessons/boosted.mp4",
+      "credits-video:signed:lessons/credits-video.mp4",
+    ]);
   });
 });
 

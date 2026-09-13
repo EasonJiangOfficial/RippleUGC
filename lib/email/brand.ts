@@ -54,7 +54,10 @@ const FONT_LINK =
 
 /** Outer branded card wrapper. `inner` is raw HTML (already escaped by caller). */
 export function emailShell(inner: string, maxWidth = 520): string {
-  return `${FONT_LINK}<div style="font-family:${FONT_SANS};max-width:${maxWidth}px;margin:0 auto;padding:40px 32px;background:${EMAIL_BRAND.card};color:${EMAIL_BRAND.ink};border-radius:16px;border:1px solid ${EMAIL_BRAND.border};">${inner}</div>`;
+  // Use the existing PNG rather than WebP for older email clients. Explicit
+  // dimensions reserve space; alt text keeps the brand readable with images off.
+  const logo = '<img src="https://www.rippleugc.com/Full-black-transparent.png" alt="Ripple" width="159" height="40" style="display:block;width:159px;height:40px;max-width:100%;border:0;color:#111111;font-size:24px;font-weight:700;">';
+  return `${FONT_LINK}<div style="font-family:${FONT_SANS};max-width:${maxWidth}px;margin:0 auto;padding:40px 32px;background:${EMAIL_BRAND.card};color:${EMAIL_BRAND.ink};border-radius:16px;border:1px solid ${EMAIL_BRAND.border};"><div style="margin:0 0 24px;">${logo}</div>${inner}</div>`;
 }
 
 /** Small uppercase brand eyebrow above the heading. */
@@ -62,6 +65,8 @@ export function emailEyebrow(
   text = "RippleUGC",
   color: string = EMAIL_BRAND.accent,
 ): string {
+  // The shared shell now supplies the brand header. Keep non-brand labels.
+  if (text === "RippleUGC") return "";
   return `<p style="margin:0 0 6px;color:${color};font-size:12px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">${text}</p>`;
 }
 

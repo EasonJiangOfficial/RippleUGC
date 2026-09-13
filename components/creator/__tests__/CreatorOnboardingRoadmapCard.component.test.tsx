@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { CreatorOnboardingRoadmapCard } from "../CreatorOnboardingRoadmapCard";
 
 vi.mock("../useCreatorOnboardingRoadmap", () => ({
@@ -282,7 +282,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
   });
 
-  it("opens the first credits video despite earlier locked steps, keeps lesson two gated, and removes Start only here", () => {
+  it("opens both credits videos despite earlier locked steps and keeps manual completion", () => {
     const credits = {
       id: "credits",
       title: "How boosted versus normal UGC deals and credits work",
@@ -316,13 +316,16 @@ describe("CreatorOnboardingRoadmapCard", () => {
       ],
       videos: [
         { lessonId: "campaign-boosted-vs-normal", required: true, watchedAt: null, locked: false },
-        { lessonId: "credits", required: true, watchedAt: null, locked: true },
+        { lessonId: "credits", required: true, watchedAt: null, locked: false },
       ],
     };
     mockHook.mockReturnValue({
       roadmap: {
         ...roadmap,
-        steps: [credits, ...roadmap.steps],
+        steps: [
+          credits,
+          ...roadmap.steps,
+        ],
         nextStep: credits,
         partnerCallBookingUrl: "https://cal.example/benson",
       },
@@ -335,12 +338,19 @@ describe("CreatorOnboardingRoadmapCard", () => {
     const row = screen.getByTestId("onboarding-step-credits");
     expect(within(row).getByTestId("step-video-campaign-boosted-vs-normal")).toBeInTheDocument();
     expect(within(row).queryByTestId("step-lesson-locked-campaign-boosted-vs-normal")).toBeNull();
-    expect(within(row).getByTestId("step-lesson-locked-credits")).toHaveTextContent(
-      "Finish the video above this one first.",
-    );
-    expect(within(row).getByRole("link", { name: "Book a call with Benson" })).toBeInTheDocument();
+    expect(within(row).getByTestId("step-video-credits")).toBeInTheDocument();
+    expect(within(row).queryByTestId("step-lesson-locked-credits")).toBeNull();
+    expect(within(row).queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
     expect(within(row).queryByRole("link", { name: "Start" })).toBeNull();
     expect(within(row).getByRole("button", { name: "Mark as completed" })).toBeInTheDocument();
+    expect(screen.queryByTestId("onboarding-step-partner-call")).toBeNull();
+    const callRow = screen.getByTestId("onboarding-step-accounts");
+    fireEvent.click(within(callRow).getByRole("button", { name: "Connect your accounts" }));
+    expect(within(callRow).getByRole("link", { name: "Book a call with Benson" })).toHaveAttribute(
+      "href",
+      "https://cal.example/benson",
+    );
+    expect(within(callRow).getByRole("link", { name: "Start" })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
   });
 
   /**

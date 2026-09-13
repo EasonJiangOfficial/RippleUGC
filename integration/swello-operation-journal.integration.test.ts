@@ -379,10 +379,10 @@ describe("Swello locked source snapshots (no dispatch or debit)", () => {
     expect(combined.id).toBe(wrapped.id);
     expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(1);
   });
-  it.each(["TIKTOK", "YOUTUBE"] as const)("refuses %s without a verified settings mapping", async platform => {
+  it.each([["TIKTOK", "UNSUPPORTED_SETTINGS"], ["YOUTUBE", "SCOPE_CHANGED"]] as const)("refuses %s after the account platform diverges from its verified mapping", async (platform, reason) => {
     await ready();
     await db.connectedAccount.update({ where: { id: accountId }, data: { platform } });
-    await expect(snapshot()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+    await expect(snapshot()).rejects.toMatchObject({ reason });
   });
   it("rejects a manual partner identity even if its remote ID was copied", async () => {
     await ready();
@@ -454,10 +454,10 @@ describe("Swello locked source snapshots (no dispatch or debit)", () => {
     await expect(snapshot()).rejects.toMatchObject({ reason: "UNSUPPORTED_FACEBOOK" });
     expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
   });
-  it("does not drop an Instagram trial reel setting", async () => {
+  it("strips an Instagram trial reel setting from the Boosted snapshot", async () => {
     await ready();
     await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { igTrialReelType: "manual" } });
-    await expect(snapshot()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+    expect((await snapshot()).targets[0]).not.toHaveProperty("igTrialReelType");
   });
   it("rechecks revoked mapping and refuses another creator", async () => {
     await ready();
@@ -492,22 +492,22 @@ describe("Swello observed-receipt reconciliation using actual HTTP client + real
   }
   const remotePost = (extra = {}) => ({ object: "post", id: "remote-post", account_id: 7788, content_id: 991, platform: "instagram", account: "fixture", status: "scheduled", url: null, posted_at: null, stats: null, ...extra });
   const response = (posts: unknown[], more = false, cursor: string | null = null) => new Response(JSON.stringify({ data: { object: "list", total: posts.length, has_more: more, next_cursor: cursor, metrics_as_of: null, posts } }), { status: 200, headers: { "Content-Type": "application/json" } });
-  it("confirms only exact observed identity after all pages, leaving publishing untouched", async () => {
+  it("confirms exact globally unique identity from the all-status feed, leaving publishing untouched", async () => {
     const operation = await observed();
     const ledgerBefore = await db.creditLedgerEntry.count();
-    const fetcher = vi.fn().mockResolvedValueOnce(response([], true, "next")).mockResolvedValueOnce(response([remotePost({ status: "posted" })])); vi.stubGlobal("fetch", fetcher);
-    expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 1, requests: 2, pending: 0 });
+    const fetcher = vi.fn().mockResolvedValue(response([remotePost({ status: "posted", account_id: undefined })], true, "next")); vi.stubGlobal("fetch", fetcher);
+    expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 1, requests: 1, pending: 0 });
     const [url, opts] = fetcher.mock.calls[0];
-    expect(new URL(String(url)).searchParams.get("client_reference")).toBe(operation.clientReference);
+    expect(new URL(String(url)).searchParams.get("status")).toBe("all");
+    expect(new URL(String(url)).searchParams.get("client_reference")).toBeNull();
     expect(opts.method).toBe("GET");
-    expect(new URL(String(fetcher.mock.calls[1][0])).searchParams.get("cursor")).toBe("next");
     const current = await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } });
     expect(current.state).toBe("RECEIPT_CONFIRMED");
     expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).status).toBe("SCHEDULED");
     expect(current.requestHash).toBe(operation.requestHash);
     expect(await db.creditLedgerEntry.count()).toBe(ledgerBefore);
   });
-  it.each([{ account_id: 999 }, { content_id: 992 }, { account_id: undefined }, { content_id: undefined }, { platform: "youtube" }, { client_reference: "wrong-reference" }])("keeps mismatched or absent identity pending: %j", async extra => {
+  it.each([{ account_id: 999 }, { content_id: 992 }, { content_id: undefined }, { platform: "youtube" }, { client_reference: "wrong-reference" }])("keeps mismatched or absent required identity pending: %j", async extra => {
     const operation = await observed(); vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([remotePost(extra)])));
     expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 1 });
     const current = await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } });
@@ -525,12 +525,12 @@ describe("Swello observed-receipt reconciliation using actual HTTP client + real
     expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ checked: 0, requests: 0 });
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it("does not confirm an early match when traversal is capped", async () => {
+  it("confirms an exact match without traversing future pages", async () => {
     await observed(); vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([remotePost()], true, "next")));
-    expect(await reconcileObservedSwelloReceipts(config, { maxOperations: 10, maxRequests: 1, maxDurationMs: 30000 })).toMatchObject({ confirmed: 0, pending: 1, capped: true });
+    expect(await reconcileObservedSwelloReceipts(config, { maxOperations: 10, maxRequests: 1, maxDurationMs: 30000 })).toMatchObject({ confirmed: 1, pending: 0, capped: false });
   });
-  it("rejects a conflicting duplicate identity on a later page", async () => {
-    await observed(); vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([remotePost()], true, "next")).mockResolvedValueOnce(response([remotePost({ account_id: 999 })])));
+  it("rejects a conflicting duplicate identity on the observed page", async () => {
+    await observed(); vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([remotePost(), remotePost({ account_id: 999 })])));
     expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 1 });
   });
   it("keeps revoked ownership pending after the provider request", async () => {
@@ -568,8 +568,8 @@ describe("Swello observed-receipt reconciliation using actual HTTP client + real
     expect(await reconcileObservedSwelloReceipts(config, budget)).toMatchObject({ confirmed: 1 });
     expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: first.id } })).firstAttemptAt).toEqual(first.firstAttemptAt);
   });
-  it("stops repeated cursors without confirming an earlier match", async () => {
-    await observed(); vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(response([remotePost()], true, "same"))));
+  it("stops repeated cursors while a known identity remains absent", async () => {
+    await observed(); vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(response([], true, "same"))));
     expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 1, requests: 2 });
   });
   it("stops at its wall-clock budget without confirming incomplete pages", async () => {
@@ -578,7 +578,7 @@ describe("Swello observed-receipt reconciliation using actual HTTP client + real
     const clockSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => { clock += 30001; return response([remotePost()], true, "next"); }));
     try {
-      expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 1, requests: 1, capped: true });
+      expect(await reconcileObservedSwelloReceipts(config)).toMatchObject({ confirmed: 0, pending: 0, requests: 1, capped: true });
     } finally { clockSpy.mockRestore(); }
   });
   it("provider errors leave the journal unchanged and fail the tick", async () => {

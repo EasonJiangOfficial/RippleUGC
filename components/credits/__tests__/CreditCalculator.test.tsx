@@ -5,6 +5,10 @@ import { CreditCalculator } from "../CreditCalculator";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("CreditCalculator", () => {
+  it("returns to the admin panel", () => {
+    render(<CreditCalculator />);
+    expect(screen.getByRole("link", { name: "Back to Admin" })).toHaveAttribute("href", "/admin");
+  });
   it("opens with 30 days and four charged destinations", () => {
     render(<CreditCalculator />);
     expect(screen.getByLabelText("Days per month")).toHaveValue(30);

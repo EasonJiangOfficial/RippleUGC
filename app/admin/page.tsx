@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { AnimatePresence } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -796,6 +797,11 @@ export default function AdminPage() {
               Platform overview, site settings, and operations
             </p>
           </div>
+          {isFullAdmin && (
+            <Link href="/admin/credits/calculator" className="inline-flex min-h-11 items-center text-control text-[var(--link)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              Credit calculator
+            </Link>
+          )}
         </div>
 
         {/* Brand-aligned tab strip — single row, edge-faded scroll on narrow

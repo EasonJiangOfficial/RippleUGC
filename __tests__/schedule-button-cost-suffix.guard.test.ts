@@ -67,7 +67,7 @@ describe("the price is on the control that spends it", () => {
           expect(derived).toContain("accountIds.includes(a.id)");
           expect(derived).toContain('a.provider === "PARTNER"');
           expect(derived).toContain('a.platform === "INSTAGRAM"');
-          expect(derived).toContain("a.boostedFacebookCrosspost === true");
+          expect(derived).toContain("(facebookByAccount[a.id] ?? a.boostedFacebookCrosspost) === true");
         } else if (count === "existingBillablePlatforms") {
           expect(derived).toMatch(/^\(existingPost\?\.targets\.length \?\? 0\) \+/);
           expect(derived).toContain("existingPost?.premiumRail");

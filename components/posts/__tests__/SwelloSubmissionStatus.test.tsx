@@ -3,10 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { SwelloSubmissionStatus, swelloSubmissionLabel } from "../SwelloSubmissionStatus";
 import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
-const hooks = vi.hoisted(() => ({ router: { push: vi.fn(), back: vi.fn() }, toast: { error: vi.fn(), success: vi.fn() } }));
+const hooks = vi.hoisted(() => ({ router: { push: vi.fn(), back: vi.fn() }, toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: "synthetic-post" }), useRouter: () => hooks.router }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => hooks.toast }));
-vi.mock("@/components/ImpersonationBanner", () => ({ useImpersonation: () => ({ readOnly: true }) }));
+vi.mock("@/components/ImpersonationBanner", () => ({ useImpersonation: () => ({ readOnly: false }) }));
 vi.mock("@/components/posts/PostCommentThread", () => ({ PostCommentThread: () => null }));
 vi.mock("@/components/posts/PostTranscriptCard", () => ({ PostTranscriptCard: () => null }));
 vi.mock("@/components/posts/SendClipsToEditorButton", () => ({ SendClipsToEditorButton: () => null }));
@@ -58,6 +58,40 @@ it("actual post page sends only the acknowledgment and refreshes without resendi
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("not confirmed"));
   const writes = fetcher.mock.calls.filter(([, init]) => init?.method === "POST"); expect(writes).toHaveLength(1);
   expect(writes[0][0]).toBe("/api/posts/synthetic-post/swello/confirm"); expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ operationId: "operation", expectedVersion: 2, acknowledged: true });
+});
+
+it.each([
+  ["caption", 202],
+  ["reschedule", 200],
+] as const)("standalone %s editor stays open while a Swello edit is unconfirmed", async (kind, status) => {
+  const post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", premiumRail: false, description: "Before", scheduledAt: "2077-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], campaign: null, targets: [] };
+  const patchBody = status === 202 ? {} : { swelloEdit: { status: "RESULTS", results: [{ status: "RECEIPT_CONFIRMED" }, { status: "RECEIPT_PENDING" }] } };
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => init?.method === "PATCH"
+    ? new Response(JSON.stringify(patchBody), { status })
+    : Response.json(url.endsWith("/view-history") ? { series: [] } : post));
+  vi.stubGlobal("fetch", fetcher);
+  render(<PostDetailPage />);
+  if (kind === "caption") {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fetcher.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(true));
+    await waitFor(() => expect(hooks.toast.warning).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  } else {
+    fireEvent.click(await screen.findByRole("button", { name: "Change Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(fetcher.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(true));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/confirmation is still pending/i));
+    expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument();
+  }
+});
+
+it("shows the shared boosted mark and freezes time changes inside the boosted window", async () => {
+  const post = { id: "synthetic-post", status: "SCHEDULED", premiumRail: true, description: "Boosted", scheduledAt: new Date(Date.now() + 60_000).toISOString(), createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], campaign: null, targets: [] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/view-history") ? { series: [] } : post)));
+  render(<PostDetailPage />);
+  expect(await screen.findByTestId("boosted-mark")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Change Time" })).toBeDisabled();
 });
 
 it.each(["UNCONFIRMED", "CONFIRMATION_REQUIRED", "REFUSED", null] as const)("standalone page reload never labels %s target Scheduled", async submissionStatus => {

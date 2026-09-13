@@ -199,17 +199,17 @@ it.each([false, true].flatMap(choice => ["enabled", "dispatch off", "key absent"
     expect(JSON.stringify(operation.authorizationSnapshot)).toContain(`"facebookCrosspost":${choice}`);
     expect(await claimAuthorizedSwelloSchedule(operation.id, uid)).toBeTruthy();
     expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
-    expect((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber()).toBe(10 - PREMIUM_POST_CREDITS);
+    expect((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber()).toBe(choice ? 9 : 10 - PREMIUM_POST_CREDITS);
   } else expect((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber()).toBe(10);
   await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
 });
-it.each([false, true])("Instagram settings retain native trial, same-account consent=%s, then native save revokes it", async choice => {
+it.each([false, true])("Boosted Instagram strips native trial across Swello consent=%s and later native saves", async choice => {
   await heldInstagram();
   expect((await PATCH(request({ instagramSettings: { [ttId]: instagramChoice(choice) } }), { params })).status).toBe(200);
   expect((await PATCH(request({ postToAccountIds: [ttId] }), { params })).status).toBe(200);
-  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: choice, igTrialReelType: "manual" });
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: choice, igTrialReelType: null });
   expect((await PATCH(request({ instagramSettings: { [ttId]: { trialReel: true, trialReelType: "performance" } } }), { params })).status).toBe(200);
-  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: null, igTrialReelType: "performance" });
+  expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: null, igTrialReelType: null });
 });
 it.each([false, true])("Instagram held consent=%s survives lost mapping without fallback or debit on release", async choice => {
   await heldInstagram();
@@ -333,20 +333,25 @@ it.each([undefined, null, selectedSound])("TikTok POST stores explicit defaults 
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: body.id, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true, tiktokSoundUrl: soundUrl ?? null });
   expect(edges.submit).not.toHaveBeenCalled();
 });
-it.each(["INSTAGRAM", "YOUTUBE"] as const)("mapped %s ready POST preserves legacy funding before Swello selection", async platform => {
+it.each(["INSTAGRAM", "YOUTUBE"] as const)("mapped %s ready POST defers funding until Swello authorization", async platform => {
   await db.connectedAccount.update({ where: { id: ttId }, data: { platform } });
   await db.swelloAccountMapping.update({ where: { id: `${ttId}-map` }, data: { platform } });
   const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "non-consent ready", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: false, premiumRail: true, ...(platform === "YOUTUBE" ? { youtubeSettings: { [ttId]: { title: "Fixture title", privacy: "public", madeForKids: false, categoryId: "22" } } } : {}) }) }));
   const body = await response.json();
   expect(response.status, JSON.stringify(body)).toBe(201);
   expect(await db.scheduledPost.findUnique({ where: { id: body.id } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
-  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
-  expect(Number((await db.creditAccount.findUnique({ where: { userId: uid } }))?.balanceCredits)).toBe(9.5);
+  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+  expect(Number((await db.creditAccount.findUnique({ where: { userId: uid } }))?.balanceCredits)).toBe(10);
   const authorization = authorizeSwelloSchedule({ userId: uid, scheduledPostId: body.id, revision: 1, transport: "SWELLO" });
-  if (platform === "INSTAGRAM") expect(await authorization).toMatchObject({ operationIds: [expect.any(String)], replayed: false });
-  else await expect(authorization).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
-  expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
-  expect(Number((await db.creditAccount.findUnique({ where: { userId: uid } }))?.balanceCredits)).toBe(9.5);
+  if (platform === "INSTAGRAM") {
+    expect(await authorization).toMatchObject({ operationIds: [expect.any(String)], replayed: false });
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+    expect(Number((await db.creditAccount.findUnique({ where: { userId: uid } }))?.balanceCredits)).toBe(9.5);
+  } else {
+    await expect(authorization).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+    expect(Number((await db.creditAccount.findUnique({ where: { userId: uid } }))?.balanceCredits)).toBe(10);
+  }
   await assertCreditInvariant((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).id);
 });
 it.each(["dispatch off", "key absent"])("TikTok publish-ready POST retains Swello ownership with %s", async disabled => {

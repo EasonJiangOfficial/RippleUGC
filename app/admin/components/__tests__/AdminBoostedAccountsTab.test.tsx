@@ -107,6 +107,17 @@ describe("the campaign picker", () => {
 });
 
 describe("the campaign detail panel, once a campaign is selected", () => {
+  it("keeps a disabled Facebook crosspost toggle visible without an attached partner Instagram", async () => {
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    const toggle = await screen.findByRole("switch", { name: "Crosspost to Facebook" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText(/Attach a Boosted Instagram account first/)).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+  });
+
   it("marks partner-managed rows in the existing-account picker", async () => {
     render(<AdminBoostedAccountsTab />);
     fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));

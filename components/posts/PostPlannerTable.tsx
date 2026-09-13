@@ -1,5 +1,5 @@
 "use client";
-import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
+import { ProviderScheduleTimes, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
 
 /**
  * PostPlannerTable — Notion-style database table for the post planner.
@@ -241,6 +241,7 @@ interface ApiCampaign {
 }
 
 interface ApiTarget {
+  igFacebookCrosspost?: boolean | null;
   viewCount: number | null;
   connectedAccount: { platform: string; username?: string } | null;
   remoteScheduledFor?: string | null;
@@ -3384,7 +3385,8 @@ function Row({
   const providerTimes = (post.targets ?? []).flatMap(target =>
     target.remoteScheduledFor && Number.isFinite(Date.parse(target.remoteScheduledFor)) ? [{
       time: target.remoteScheduledFor,
-      label: target.connectedAccount ? `${target.connectedAccount.platform}${target.connectedAccount.username ? ` · @${target.connectedAccount.username}` : ""}` : undefined,
+      label: providerScheduleLabel(target),
+      facebookCrosspost: target.connectedAccount?.platform === "INSTAGRAM" && target.igFacebookCrosspost === true,
       status: target.providerStatus,
       permalink: target.providerPermalink,
     }] : []);

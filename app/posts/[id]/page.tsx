@@ -28,7 +28,9 @@ import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalida
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
-import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
+import { BOOSTED_MIN_LEAD_MINUTES, boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
+import { isSwelloEditUnconfirmed, SWELLO_EDIT_LOCKED, SWELLO_EDIT_UNCONFIRMED } from "@/lib/swello/edit-response";
+import { BoostedMark } from "@/components/posts/BoostedMark";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
 import { SwelloSubmissionStatus, swelloSubmissionLabel } from "@/components/posts/SwelloSubmissionStatus";
@@ -535,6 +537,7 @@ export default function PostDetailPage() {
   const [showReschedule, setShowReschedule] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [isRescheduling, setIsRescheduling] = useState(false);
+  const [reschedulePending, setReschedulePending] = useState(false);
 
   // Delete state
   const [isDeleting, setIsDeleting] = useState(false);
@@ -889,10 +892,16 @@ export default function PostDetailPage() {
           scheduledAt: new Date(rescheduleDate).toISOString(),
         }),
       });
+      const result = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to reschedule");
+        throw new Error(res.status === 423 ? SWELLO_EDIT_LOCKED : result.error ?? "Failed to reschedule");
       }
+      if (isSwelloEditUnconfirmed(res.status, result)) {
+        setReschedulePending(true);
+        toast.warning(SWELLO_EDIT_UNCONFIRMED);
+        return;
+      }
+      setReschedulePending(false);
       toast.success("Post rescheduled successfully!");
       setShowReschedule(false);
       await fetchPost();
@@ -916,9 +925,13 @@ export default function PostDetailPage() {
           hashtags: editHashtags || null,
         }),
       });
+      const result = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to update");
+        throw new Error(res.status === 423 ? SWELLO_EDIT_LOCKED : result.error ?? "Failed to update");
+      }
+      if (isSwelloEditUnconfirmed(res.status, result)) {
+        toast.warning(SWELLO_EDIT_UNCONFIRMED);
+        return;
       }
       toast.success("Caption updated!");
       setIsEditingCaption(false);
@@ -997,6 +1010,7 @@ export default function PostDetailPage() {
                 : postStatusLabel(post.status)}
             </Badge>
           )}
+          {post.premiumRail && <BoostedMark className="shrink-0" />}
           {/* ⛳ The boosted change freeze — the partner already has this post,
               so the route will refuse. Same predicate, so the button and the
               409 cannot disagree. */}
@@ -1264,7 +1278,10 @@ export default function PostDetailPage() {
                 </div>
                 {canReschedule && (
                   <button
+                    disabled={boostedDeleteLock !== null}
+                    title={boostedDeleteLock ?? undefined}
                     onClick={() => {
+                      if (boostedDeleteLock) return;
                       setRescheduleDate(format(new Date(post.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
                       setShowReschedule(!showReschedule);
                     }}
@@ -1298,7 +1315,8 @@ export default function PostDetailPage() {
                   <DateTimePicker
                     value={rescheduleDate}
                     onChange={(v) => setRescheduleDate(v)}
-                    min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
+                    min={format(new Date(Date.now() + (post.premiumRail ? BOOSTED_MIN_LEAD_MINUTES * 60_000 : 0)), "yyyy-MM-dd'T'HH:mm")}
+                    minLeadMinutes={post.premiumRail ? BOOSTED_MIN_LEAD_MINUTES : 0}
                     size="sm"
                     className="flex-1"
                   />
@@ -1316,6 +1334,11 @@ export default function PostDetailPage() {
                   >
                     Cancel
                   </button>
+                  {reschedulePending && (
+                    <p role="status" className="text-xs text-[var(--color-warning)]">
+                      Time change requested. Provider confirmation is still pending.
+                    </p>
+                  )}
                 </div>
               )}
 

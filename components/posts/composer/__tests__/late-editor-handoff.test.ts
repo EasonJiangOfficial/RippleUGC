@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { expect, it, vi } from "vitest";
+import {
+  serializeBatchPostSettings,
+  type ResolvedBatchPostSettings,
+} from "@/components/posts/composer/batch-post-settings";
 import { editorSubmitRefusal } from "@/lib/editor/submit-refusal";
 import { planRefusalAction } from "@/lib/plan/refusal-action";
 
@@ -20,7 +24,41 @@ function callback(name: string, scope: Record<string, any>) {
   const code = ts.transpileModule(`(${arrow.getText(tree)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText.trim().replace(/;$/, "");
   return new Function("scope", `with (scope) { return ${code}; }`)(scope);
 }
+
+async function waitFor(
+  ready: () => boolean,
+  label: string,
+  attempts = 50,
+): Promise<void> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (ready()) return;
+    // Yield to timers and I/O too. A Promise.resolve-only loop can starve the
+    // request that is supposed to satisfy this handshake and hang the worker.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
 function fixture(reply: () => Promise<Response>) {
+  const singleSettings: ResolvedBatchPostSettings = {
+    rail: "BOOSTED",
+    selectedAccountIds: ["account"],
+    accounts: [
+      {
+        id: "account",
+        platform: "INSTAGRAM",
+        provider: "PARTNER",
+        swelloInstagramAvailable: true,
+        swelloFacebookCrosspostAvailable: true,
+      },
+    ],
+    tiktokByAccount: {},
+    youtubeByAccount: {},
+    instagramByAccount: {},
+    facebookByAccount: { account: false },
+    swelloDefaultsByAccount: {},
+    swelloSoundByAccount: {},
+  };
   const scope: Record<string, any> = {
     accountIds: ["account"], settingsGaps: [], scheduledAt: "2099-09-07T18:00:00Z", leadTimeWarning: null,
     composerGenerationRef: { current: 0 }, editorAttemptBodyRef: { current: null }, editorContextRef: { current: null },
@@ -29,6 +67,7 @@ function fixture(reply: () => Promise<Response>) {
     path: "plan", videoId: null, composerCampaignBoosted: true, premiumRail: true,
     tiktokSelected: [], youtubeSelected: [], instagramSelected: [], assets: [{ storagePath: "owned/clip" }],
     autoEdit: true, editingAvailable: true, reference: { referenceVideoId: "ref" }, editorNotes: "  Original notes  ",
+    serializeBatchPostSettings, singleSettings,
     safeJson: (res: Response) => res.json(), planRefusalAction, editorSubmitRefusal,
     loadEditGate: vi.fn(), notifyCreditsChanged: vi.fn(), setSubmitting: vi.fn(), setPlanRefusal: vi.fn(), setStep: vi.fn(),
     resetAll: vi.fn(), onCreated: vi.fn(), toast: { success: vi.fn(), error: vi.fn() },
@@ -95,7 +134,7 @@ it("ignores a refusal whose body arrives after the composer was reset", async ()
   let release!: (value: unknown) => void;
   const s = fixture(async () => ({ ok: false, json: () => new Promise((resolve) => { release = resolve; }) }) as Response);
   const pending = s.finish();
-  while (!release) await Promise.resolve();
+  await waitFor(() => typeof release === "function", "late refusal response");
   s.composerGenerationRef.current += 1;
   release({ reason: "INSUFFICIENT_CREDITS", error: "Late body" });
   await pending;
@@ -118,7 +157,7 @@ it("an obsolete request cannot release a new composer's submit lock", async () =
   let release!: (value: Response) => void;
   const s = fixture(() => new Promise((resolve) => { release = resolve; }));
   const pending = s.finish();
-  while (!release) await Promise.resolve();
+  await waitFor(() => typeof release === "function", "obsolete request");
   s.composerGenerationRef.current += 1;
   s.submittingRef.current = true;
   s.setSubmitting.mockClear();

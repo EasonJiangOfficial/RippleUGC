@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
+    scheduledPost: { findUnique: vi.fn() },
     emailOutbox: {
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -175,6 +176,38 @@ describe("enqueueEmail — idempotency", () => {
 });
 
 describe("drainOutbox — provider routing (codex revision)", () => {
+  it("blocks already queued Boosted warmup mail before any provider send", async () => {
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([makeOutboxRow({ messageKey: "warmup-reminder:post-123" })]);
+    prismaMock.scheduledPost.findUnique.mockResolvedValueOnce({ id: "post-123", premiumRail: true, status: "SCHEDULED", targets: [] });
+    const provider = makeStubProvider("resend", { status: "sent", providerMessageId: "unused" });
+    const result = await drainOutbox({ providers: [provider] });
+    expect(provider.send).not.toHaveBeenCalled();
+    expect(result.failed).toBe(1);
+    expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastError: "warmup-ineligible", status: "FAILED" }) }));
+  });
+
+  it("rebuilds old mixed warmup HTML with only current native accounts", async () => {
+    const native = { platform: "INSTAGRAM", username: "native-current", provider: "POST_FOR_ME", userId: "u", campaignId: "c", disconnectedAt: null };
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([makeOutboxRow({ messageKey: "warmup-reminder:post-123", htmlBody: "OLD PARTNER HANDLE" })]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+    prismaMock.scheduledPost.findUnique.mockResolvedValueOnce({ id: "post-123", userId: "u", campaignId: "c", premiumRail: false, publishTransport: null, publishHandoff: null, status: "SCHEDULED", user: { email: "user@example.com", name: "Creator", emailOnPostReminder: true }, campaign: { name: "Boosted campaign" }, targets: [native, { ...native, provider: "PARTNER", username: "partner-hidden" }].map(connectedAccount => ({ connectedAccount })) });
+    const provider = makeStubProvider("resend", { status: "sent", providerMessageId: "m1" });
+    await drainOutbox({ providers: [provider] });
+    expect(provider.send).toHaveBeenCalledOnce();
+    const html = vi.mocked(provider.send).mock.calls[0][0].html;
+    expect(html).toContain("native-current");
+    expect(html).not.toContain("partner-hidden");
+    expect(html).not.toContain("OLD PARTNER HANDLE");
+  });
+
+  it.each([null, { email: "other@example.com", emailOnPostReminder: true }, { email: "user@example.com", emailOnPostReminder: false }])("suppresses deleted posts or changed owner preferences %j", async user => {
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([makeOutboxRow({ messageKey: "warmup-reminder:post-123" })]);
+    prismaMock.scheduledPost.findUnique.mockResolvedValueOnce(user ? { id: "post-123", userId: "u", campaignId: "c", status: "SCHEDULED", premiumRail: false, publishTransport: null, publishHandoff: null, user, targets: [{ connectedAccount: { platform: "INSTAGRAM", username: "native", provider: "POST_FOR_ME", userId: "u", campaignId: "c", disconnectedAt: null } }] } : null);
+    const provider = makeStubProvider("resend", { status: "sent", providerMessageId: "unused" });
+    await drainOutbox({ providers: [provider] });
+    expect(provider.send).not.toHaveBeenCalled();
+  });
+
   it("marks SENT when Resend returns 'sent'", async () => {
     const row = makeOutboxRow();
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
