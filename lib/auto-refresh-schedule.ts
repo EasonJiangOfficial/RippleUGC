@@ -40,6 +40,27 @@ export type AutoRefreshDecision =
   | { run: true; reason: AutoRefreshRunReason }
   | { run: false; reason: AutoRefreshSkipReason };
 
+/** Next configured UTC refresh window after a completed provider pass.
+ * Before today's window it remains due today; at/after the window the next
+ * eligible run is tomorrow. The frequent cron supplies same-day catch-up. */
+export function nextAutoRefreshWindow(now: Date, targetHour: number): Date {
+  if (
+    !Number.isFinite(now.getTime()) ||
+    !Number.isInteger(targetHour) ||
+    targetHour < 0 ||
+    targetHour > 23
+  ) throw new Error("Invalid auto-refresh window");
+  const candidate = new Date(Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+    targetHour,
+  ));
+  if (candidate > now) return candidate;
+  candidate.setUTCDate(candidate.getUTCDate() + 1);
+  return candidate;
+}
+
 export interface AutoRefreshScheduleInput {
   /** `SiteSettings.autoRefreshEnabled` — master on/off toggle. */
   enabled: boolean;

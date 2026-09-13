@@ -7,6 +7,8 @@ import { Prisma } from "@prisma/client";
 import { differenceInDays, subDays } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
+import { getEffectiveAutoRefreshHour } from "@/lib/refresh-orchestrator-hour";
+import { nextAutoRefreshWindow } from "@/lib/auto-refresh-schedule";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
@@ -31,7 +33,6 @@ export interface FacebookSyncState {
   revision: number;
 }
 export const FACEBOOK_PAGES_PER_PASS = 20;
-const REFRESH_INTERVAL_MS = 6 * 60 * 60_000;
 interface Account {
   id: string; userId: string; username: string; campaignId: string | null;
   boostedFacebookSyncState: Prisma.JsonValue | null;
@@ -45,7 +46,7 @@ export function readFacebookSyncState(value: unknown): FacebookSyncState | null 
   if (s.v !== 1 || typeof s.campaignId !== "string" || typeof s.handle !== "string" || typeof s.pageId !== "string" || !["history", "refresh"].includes(s.phase) || !(s.cursor === null || typeof s.cursor === "string") || !(s.previousCursor === null || typeof s.previousCursor === "string") || !(s.startDate === null || /^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) || !(s.completedAt === null || Number.isFinite(Date.parse(s.completedAt))) || !Number.isFinite(Date.parse(s.nextSyncAt)) || !Number.isSafeInteger(s.revision)) throw new FacebookScraperError("payload");
   return s;
 }
-export function checkpointFacebookPage(state: FacebookSyncState, page: FacebookPostPage, now: Date): FacebookSyncState {
+export function checkpointFacebookPage(state: FacebookSyncState, page: FacebookPostPage, now: Date, autoRefreshHour = 6): FacebookSyncState {
   if (page.cursor && (page.cursor === state.cursor || page.cursor === state.previousCursor)) throw new FacebookScraperError("payload");
   const terminal = page.cursor === null;
   return {
@@ -54,7 +55,7 @@ export function checkpointFacebookPage(state: FacebookSyncState, page: FacebookP
     phase: terminal ? "refresh" : state.phase,
     completedAt: state.completedAt ?? (terminal ? now.toISOString() : null),
     startDate: terminal ? null : state.startDate,
-    nextSyncAt: new Date(now.getTime() + (terminal ? REFRESH_INTERVAL_MS : 0)).toISOString(),
+    nextSyncAt: (terminal ? nextAutoRefreshWindow(now, autoRefreshHour) : now).toISOString(),
   };
 }
 function jsonState(state: FacebookSyncState): Prisma.InputJsonObject { return { ...state }; }
@@ -74,10 +75,10 @@ async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Accoun
 }
 export async function persistFacebookPage(args: {
   account: Account; expected: Prisma.JsonValue | null; state: FacebookSyncState;
-  page: FacebookPostPage; now: Date; siteFreezeDays: number | null;
+  page: FacebookPostPage; now: Date; siteFreezeDays: number | null; autoRefreshHour?: number;
 }): Promise<{ saved: boolean; discovered: number; updated: number }> {
   const { account, expected, state, page, now } = args;
-  const next = checkpointFacebookPage(state, page, now);
+  const next = checkpointFacebookPage(state, page, now, args.autoRefreshHour);
   // Asset fetches never hold a database lock. A failed mirror follows the
   // existing durable-thumbnail contract and never stalls cursor progress.
   const thumbnails = await mirrorThumbnails(page.posts.map(p => ({ key: p.id, url: p.thumbnail })));
@@ -164,7 +165,9 @@ export async function runBoostedFacebookRefresh(options: {
   const maxPages = Math.max(1, Math.min(options.maxPages ?? FACEBOOK_PAGES_PER_PASS, FACEBOOK_PAGES_PER_PASS));
   let requests = 0;
   const maxRequests = maxPages + 10; // Resolver failures are bounded too.
-  const siteFreezeDays = (await getSiteSettings()).viewFreezeDays;
+  const settings = await getSiteSettings();
+  const siteFreezeDays = settings.viewFreezeDays;
+  const autoRefreshHour = getEffectiveAutoRefreshHour(settings);
   let afterAccountId: string | undefined;
   while (result.pages < maxPages && requests < maxRequests) {
     const accounts = await prisma.connectedAccount.findMany({
@@ -183,6 +186,7 @@ export async function runBoostedFacebookRefresh(options: {
         state = readFacebookSyncState(expected);
         if (state?.campaignId !== account.campaignId || state.handle !== account.username) state = null;
         if (state && Date.parse(state.nextSyncAt) > now().getTime()) continue;
+        if (state?.completedAt && !settings.autoRefreshEnabled) continue;
         if (!state) {
           requests++;
           state = { v: 1, campaignId: account.campaignId!, handle: account.username, resourceKind, pageId: await resourceClient.resolvePage(account.username), phase: "history", cursor: null, previousCursor: null, startDate: null, completedAt: null, nextSyncAt: now().toISOString(), revision: 0 };
@@ -196,10 +200,10 @@ export async function runBoostedFacebookRefresh(options: {
           if (page.cursor && seen.has(page.cursor)) throw new FacebookScraperError("payload");
           if (page.cursor) seen.add(page.cursor);
           const capturedAt = now();
-          const saved = await persistFacebookPage({ account, expected, state, page, now: capturedAt, siteFreezeDays });
+          const saved = await persistFacebookPage({ account, expected, state, page, now: capturedAt, siteFreezeDays, autoRefreshHour });
           if (!saved.saved) break;
           result.discovered += saved.discovered; result.updated += saved.updated;
-          state = checkpointFacebookPage(state, page, capturedAt);
+          state = checkpointFacebookPage(state, page, capturedAt, autoRefreshHour);
           expected = jsonState(state) as Prisma.JsonValue;
           if (!page.cursor) break;
         }
