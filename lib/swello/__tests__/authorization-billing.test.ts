@@ -74,6 +74,30 @@ it("refuses a debit failure before preparing any remote operation", async () => 
   await expect(run()).rejects.toMatchObject({ reason: "CREDIT_REFUSED" });
   expect(f.operations).toHaveLength(0);
 });
+it("retries the same pending post after funding and charges successfully only once", async () => {
+  f.transport = "SWELLO_PENDING";
+  f.debit.mockResolvedValueOnce({ ok: false });
+  await expect(run()).rejects.toMatchObject({ reason: "CREDIT_REFUSED" });
+  expect(f.operations).toHaveLength(0);
+
+  // The real transaction rollback preserves SWELLO_PENDING.
+  f.transport = "SWELLO_PENDING";
+  f.debit.mockImplementation(async (_tx, input) => {
+    f.funding = input.unitCount * 0.5;
+    f.charged += f.funding;
+    return { ok: true, metered: true };
+  });
+  expect(await run()).toMatchObject({ replayed: false });
+  expect(await run()).toMatchObject({ replayed: true });
+  expect(f.operations).toHaveLength(3);
+  expect(f.charged).toBe(2);
+});
+it("revalidates the shared three-hour Boosted lead time before debit", async () => {
+  f.source.scheduledAt = new Date(Date.now() + 2.5 * 3_600_000).toISOString();
+  await expect(run()).rejects.toMatchObject({ reason: "LEAD_TIME" });
+  expect(f.debit).not.toHaveBeenCalled();
+  expect(f.operations).toHaveLength(0);
+});
 it.each(["version", "total", "allocation"])("persisted parser fails closed on corrupt %s", async corruption => {
   await run();
   if (corruption === "version") f.stamp.credit.billing.version = 99;

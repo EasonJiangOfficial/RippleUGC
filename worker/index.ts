@@ -174,6 +174,7 @@ import {
 // lib/scheduling/__tests__/import-boundary.test.ts), so importing it here does
 // NOT widen the worker/Next.js boundary violation.
 import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { retryPendingDriveSwelloPosts } from "@/lib/swello/retry-pending-drive";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { runDiscordHealthSweep } from "./discord-health";
 import {
@@ -4432,6 +4433,12 @@ if (roles.has("publish")) cron.schedule("*/2 * * * *", () => {
     console.error("[swello-intent-recovery] recovery tick failed");
   });
 }, { name: "swello-intent-recovery" });
+
+if (roles.has("publish")) cron.schedule("*/2 * * * *", () => {
+  void safeWithCronLock("swello-drive-pending-retry", 90_000, async () => {
+    await retryPendingDriveSwelloPosts({ limit: 10 });
+  });
+}, { name: "swello-drive-pending-retry" });
 
 // Independently default-off; no creator-import dependency and no remote writes.
 if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
