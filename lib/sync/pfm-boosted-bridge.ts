@@ -6,7 +6,6 @@ import { syncPostsForAccount, type SyncResult } from "@/lib/providers";
 import type { FacebookPublicPost } from "@/lib/scrape/facebook-scraper3";
 
 const PFM_BRIDGE_MAX_POSTS = 200;
-const PFM_COUNTERPART_CANDIDATE_LIMIT = 20;
 
 export type PfmBoostedTargetAccount = Pick<
   ConnectedAccount,
@@ -76,14 +75,14 @@ export async function findPfmBoostedCounterpart(
     where: {
       userId: account.userId,
       platform: metricPlatform,
+      platformUserId: nativeIdentity,
       provider: "POST_FOR_ME",
       accessToken: { not: "" },
       disconnectedAt: null,
     },
     orderBy: { id: "asc" },
-    take: PFM_COUNTERPART_CANDIDATE_LIMIT + 1,
+    take: 2,
   });
-  if (candidates.length > PFM_COUNTERPART_CANDIDATE_LIMIT) return null;
   const matches = candidates.filter(
     (candidate) =>
       candidate.userId === account.userId &&

@@ -516,9 +516,9 @@ describe("refreshManualAccount", () => {
     }));
   });
 
-  it("falls back without syncing when counterpart selection exceeds its bound", async () => {
+  it("queries only the exact native identity and fails closed if storage returns duplicates", async () => {
     mocks.accountFindMany.mockResolvedValue(
-      Array.from({ length: 21 }, (_, index) => pfm({ id: `pfm-${index}` })),
+      Array.from({ length: 2 }, (_, index) => pfm({ id: `pfm-${index}` })),
     );
 
     const result = await refreshManualAccount(account({
@@ -526,8 +526,9 @@ describe("refreshManualAccount", () => {
     }));
 
     expect(mocks.accountFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ platformUserId: "native-ig" }),
       orderBy: { id: "asc" },
-      take: 21,
+      take: 2,
     }));
     expect(mocks.sync).not.toHaveBeenCalled();
     expect(mocks.refreshPublic).toHaveBeenCalledTimes(1);
