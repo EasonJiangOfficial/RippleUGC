@@ -29,7 +29,7 @@ const store = vi.hoisted(() => ({ seq: 0, posts: new Map<string, Record<string, 
 const db = vi.hoisted(() => ({
   $queryRaw: vi.fn(async () => []),
   // These native fixtures have no persisted Swello account-default consent.
-  postTarget: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+  postTarget: { findFirst: vi.fn(async () => null), findMany: vi.fn(async (_args: { where: { scheduledPostId: string } }): Promise<Array<{ id: string; connectedAccountId: string; connectedAccount: { boostedFacebookCrosspost: boolean | null } }>> => []) },
   user: { findUnique: vi.fn() },
   video: { findFirst: vi.fn() },
   // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts)
@@ -37,7 +37,7 @@ const db = vi.hoisted(() => ({
   // defaults to "satisfied" in beforeEach below.
   connectedAccount: { findMany: vi.fn(), count: vi.fn() },
   campaign: { findFirst: vi.fn() },
-  scheduledPost: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+  scheduledPost: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   $transaction: async (fn: (tx: unknown) => unknown) => fn(db),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -193,7 +193,7 @@ const PAID_MAX_ROW = {
   managedByVa: null,
 };
 
-function req(): NextRequest {
+function req(premiumRail = true): NextRequest {
   return new NextRequest("http://localhost/api/posts", {
     method: "POST",
     body: JSON.stringify({
@@ -205,7 +205,7 @@ function req(): NextRequest {
       // property. Without this the post takes the free API rail and there is no
       // handoff for this suite to be about. (The tier still has to be eligible
       // — see PAID_MAX_ROW — so both halves are exercised.)
-      premiumRail: true,
+      premiumRail,
       // ⬅️ 2026-08-12: premium posting also requires a BOOSTED campaign —
       // `db.campaign.findFirst` below answers BOOSTED for this id. Without it
       // the route's own 400 refusal would fire before this suite's Sheet
@@ -257,6 +257,15 @@ beforeEach(() => {
     return row;
   });
   db.scheduledPost.findUnique.mockImplementation(async ({ where }) => store.posts.get(where.id) ?? null);
+  db.scheduledPost.update.mockImplementation(async ({ where, data }) => {
+    const row = store.posts.get(where.id);
+    if (!row || row.publishTransport !== where.publishTransport) throw new Error("stale transport");
+    return Object.assign(row, data);
+  });
+  db.postTarget.findMany.mockImplementation(async ({ where }) => store.posts.has(where.scheduledPostId)
+    ? [{ id: "target-1", connectedAccountId: ACCOUNT_ID, connectedAccount: { boostedFacebookCrosspost: null } }]
+    : []);
+  swelloSubmitMock.mockResolvedValue({ status: "DISABLED" });
   db.scheduledPost.updateMany.mockImplementation(async ({ where, data }) => {
     const row = store.posts.get(where.id);
     if (!row || row.publishTransport !== where.publishTransport) return { count: 0 };
@@ -290,7 +299,7 @@ describe("POST /api/posts — Swello scheduling remains honest", () => {
   });
 });
 
-describe("POST /api/posts — a FAILED staff-Sheet handoff is surfaced honestly", () => {
+describe("POST /api/posts — unavailable Swello never falls back to the staff Sheet", () => {
   it("still returns 201 with the created post — never a 500, never a 402", async () => {
     // The post EXISTS and the credit was already refunded by the scheduling
     // layer. A 500 tells the creator to re-create a post that is already there,
@@ -322,11 +331,11 @@ describe("POST /api/posts — a FAILED staff-Sheet handoff is surfaced honestly"
     const body = (await res.json()) as { scheduleWarning?: string };
 
     expect(body.scheduleWarning).toBeTruthy();
-    expect(body.scheduleWarning).toMatch(/could not confirm/i);
+    expect(body.scheduleWarning).toMatch(/not confirmed/i);
     expect(body.scheduleWarning).not.toMatch(/sheet|staff|human|team member|spreadsheet/i);
   });
 
-  it("files an operator alert carrying the post id and the failure KIND", async () => {
+  it("does not attempt the configured Sheet or emit a fictitious Sheet failure alert", async () => {
     // The internal half of the Q10 trade. The kind is what tells an operator
     // whether to fix credentials (AUTH/NOT_CONFIGURED) or wait (TRANSIENT).
     sheetWriteMock.mockResolvedValue({
@@ -338,15 +347,10 @@ describe("POST /api/posts — a FAILED staff-Sheet handoff is surfaced honestly"
 
     await POST(req());
 
-    expect(recordAlertMock).toHaveBeenCalledTimes(1);
-    const alert = recordAlertMock.mock.calls[0][0];
-    expect(alert.severity).toBe("ERROR");
-    expect(alert.source).toBe(ALERT_SOURCES.API_POSTS_CREATE);
-    expect(alert.code).toBe(ALERT_CODES.SHEET_HANDOFF_PENDING_STALE);
-    expect(alert.entityId).toBe("post-1");
-    const context = alert.context as Record<string, unknown>;
-    expect(context.kind).toBe("NOT_CONFIGURED");
-    expect(context.missing).toEqual(["GOOGLE_CLIENT_ID"]);
+    expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(swelloSubmitMock).toHaveBeenCalledOnce();
+    expect(store.posts.get("post-1")?.publishTransport).toBe("SWELLO_PENDING");
   });
 
   it("never mints a publish job to 'rescue' the post", async () => {
@@ -366,14 +370,14 @@ describe("POST /api/posts — a FAILED staff-Sheet handoff is surfaced honestly"
 });
 
 describe("POST /api/posts — the ordinary responses are untouched", () => {
-  it("a SUCCESSFUL handoff returns a clean 201 with NO warning and NO alert", async () => {
-    const res = await POST(req());
+  it("a native queue schedule returns a clean 201 with NO warning and NO alert", async () => {
+    const res = await POST(req(false));
     const body = (await res.json()) as Record<string, unknown>;
 
     expect(res.status).toBe(201);
     expect("scheduleWarning" in body).toBe(false);
     expect(recordAlertMock).not.toHaveBeenCalled();
-    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
+    expect(queueMocks.postQueueAdd).toHaveBeenCalledOnce();
   });
 
   it("an ORDINARY queue failure keeps the old silent-but-non-fatal behaviour", async () => {
@@ -390,7 +394,7 @@ describe("POST /api/posts — the ordinary responses are untouched", () => {
     planMocks.effectivePlan.mockReturnValue("LITE");
     queueMocks.postQueueAdd.mockRejectedValue(new Error("redis unavailable"));
 
-    const res = await POST(req());
+    const res = await POST(req(false));
     const body = (await res.json()) as Record<string, unknown>;
 
     expect(res.status).toBe(201);

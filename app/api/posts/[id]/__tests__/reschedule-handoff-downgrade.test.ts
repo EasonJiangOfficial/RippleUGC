@@ -472,19 +472,25 @@ describe("⛳ a HANDED-OFF post is RE-HANDED OFF, never downgraded and never sil
     ).toBe(true);
   });
 
-  it("GUARDS THE GUARD — a NEVER-handed-off post still downgrades onto the queue", async () => {
+  it("a NEVER-handed-off Boosted post selects Swello without a Sheet or native fallback", async () => {
     // Without this, "no job on a downgrade" would pass on a route that stopped
     // enqueueing entirely. This is `patch-premium-rail.test.ts`'s refunded-post
     // case: same downgrade, but `publishHandoff` is NULL, so it is the correct
     // and only place for the post to go.
     currentRow = handedOffRow({ publishHandoff: null, publishHandoffAt: null });
     chargeCalls.netPaid = false;
+    prismaMock.postTarget.findMany.mockImplementation(async ({ where }: { where: { status?: unknown; OR?: unknown } }) =>
+      where.status || where.OR ? [] : targetStatuses.map((status, i) => ({ id: `target-${i}`, status, connectedAccountId: `account-${i}` })));
 
     const res = await reschedule();
     expect(res.status).toBe(200);
 
-    expect(currentRow.publishJobId).toEqual(expect.stringContaining(`post-${POST_ID}-`));
-    expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+    expect(currentRow.publishJobId).toBeNull();
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(swelloSubmit).toHaveBeenCalledOnce();
   });
 
   it("GUARDS THE GUARD — a paid, still-premium handed-off post is RE-handed off, not left stale", async () => {

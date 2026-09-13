@@ -422,10 +422,14 @@ describe("PATCH /api/posts/[id] — the target rail guard", () => {
   });
 
   it("ALLOWS a boosted-stamped finalize onto the partner handles", async () => {
+    prismaMock.postTarget.findMany.mockImplementation(async ({ where }: { where: { status?: unknown; OR?: unknown; igFacebookCrosspost?: null } }) =>
+      where.status || where.OR || where.igFacebookCrosspost === null ? [] : targetStatuses.map((status, i) => ({ id: `target-${i}`, status, connectedAccountId: "acct-partner" })));
     const res = await PATCH(makeReq(finalize(["acct-partner"], true)), { params });
     expect(res.status).toBe(200);
     expect(currentRow.premiumRail).toBe(true);
     expect(prismaMock.postTarget.createMany).toHaveBeenCalled();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(chargeCalls.intents).toHaveLength(0);
   });
 
   it("ALLOWS the normal rail with API accounts — every post in the product today", async () => {

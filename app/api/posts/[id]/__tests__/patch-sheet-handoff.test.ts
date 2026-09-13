@@ -310,7 +310,9 @@ beforeEach(() => {
     async (a: { where: { id?: string } }) => (a.where.id && CAMPAIGNS[a.where.id]) || null,
   );
   prismaMock.connectedAccount.findMany.mockResolvedValue([]);
-  prismaMock.postTarget.findMany.mockResolvedValue([]);
+  prismaMock.postTarget.findMany.mockImplementation(async ({ where }: { where: { status?: { in: string[] }; OR?: unknown } }) =>
+    where.OR ? [] : targetStatuses.filter(status => !where.status || where.status.in.includes(status))
+      .map((status, i) => ({ id: `target-${i}`, status, connectedAccountId: `account-${i}` })));
   prismaMock.postTarget.updateMany.mockImplementation(
     async (a: { where: Record<string, unknown>; data: { status: string } }) => {
       const filter = a.where.status as string | undefined;
@@ -379,7 +381,7 @@ function heldRow(): Row {
   });
 }
 
-describe("SITE 1 — release from hold routes a PRO/MAX post to the staff Sheet", () => {
+describe("SITE 1 — new Boosted release selects Swello, not the staff Sheet", () => {
   beforeEach(() => {
     configureSheet();
     currentRow = heldRow();
@@ -393,10 +395,11 @@ describe("SITE 1 — release from hold routes a PRO/MAX post to the staff Sheet"
     expect(currentRow.status).toBe("SCHEDULED");
     // THE decisive assertion.
     expect(postQueueAddMock).not.toHaveBeenCalled();
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
     expect(currentRow.publishHandoffAt).toBeNull();
     expect(currentRow.publishJobId).toBeNull();
-    expect(sheetWriteMock).toHaveBeenCalledWith(POST_ID);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
 
     // The marker rode INSIDE the release transaction's single update, alongside
     // the status flip — the row is never observable as (SCHEDULED, no rail),
@@ -404,10 +407,10 @@ describe("SITE 1 — release from hold routes a PRO/MAX post to the staff Sheet"
     const lockedWrite = prismaMock.scheduledPost.update.mock.calls
       .map((c: any[]) => c[0])
       .find((a: any) => a.data?.status === "SCHEDULED");
-    expect(lockedWrite.data).toMatchObject({
-      status: "SCHEDULED",
-      ...SHEET_HANDOFF_CLAIM_DATA,
-    });
+    expect(lockedWrite.data).toMatchObject({ status: "SCHEDULED" });
+    expect(prismaMock.scheduledPost.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: POST_ID, publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" },
+    }));
   });
 
   it("does NOT enqueue the warm-up REMINDER — it precedes a queued job that does not exist", async () => {
@@ -415,7 +418,7 @@ describe("SITE 1 — release from hold routes a PRO/MAX post to the staff Sheet"
     expect(enqueuePostReminderMock).not.toHaveBeenCalled();
   });
 
-  it("a FAILED Sheet write does NOT re-hold the post and never mints a job", async () => {
+  it("an unavailable Sheet is never attempted and cannot re-hold or redirect the Swello post", async () => {
     // ⛔ The opposite of the queue arm's rollback. Re-holding would let the next
     // release append a SECOND Sheet row (a failed append is not proof nothing
     // was appended) and a human would post the video twice. The row stays
@@ -430,21 +433,24 @@ describe("SITE 1 — release from hold routes a PRO/MAX post to the staff Sheet"
 
     expect(res.status).toBe(200);
     expect(currentRow.status).toBe("SCHEDULED");
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(sheetWriteMock).not.toHaveBeenCalled();
     expect(currentRow.publishJobId).toBeNull();
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 
-  it("LITE still releases onto the publish queue with a real job id", async () => {
+  it("a LITE plan cannot silently route an already Boosted-stamped release to native", async () => {
     prismaMock.user.findUnique.mockResolvedValue(LITE_USER);
 
     const res = await PATCH(makeReq({ campaignId: CAMP_OWN.id }), { params });
 
     expect(res.status).toBe(200);
     expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+    expect(postQueueAddMock).not.toHaveBeenCalled();
     expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishJobId).toMatch(/^post-post-1-\d+$/);
+    expect(currentRow.publishJobId).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
   });
 });
 
@@ -514,14 +520,17 @@ describe("SITE 2 — reschedule never drags a handed-off post back onto the queu
     expect(enqueuePostReminderMock).toHaveBeenCalledTimes(1);
   });
 
-  it("the ROLLOUT GATE still wins — an unconfigured Sheet keeps MAX on the queue", async () => {
+  it("an unconfigured Sheet never sends a new Boosted reschedule to the native queue", async () => {
+    currentRow = baseRow({ publishJobId: null });
     for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
     const newTime = new Date(Date.now() + 48 * 60 * 60 * 1000);
 
-    await PATCH(makeReq({ scheduledAt: newTime.toISOString() }), { params });
+    const res = await PATCH(makeReq({ scheduledAt: newTime.toISOString() }), { params });
 
+    expect(res.status).toBe(200);
     expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+    expect(postQueueAddMock).not.toHaveBeenCalled();
     expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
   });
 });
