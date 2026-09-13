@@ -18,9 +18,33 @@
 import { describe, it, expect } from "vitest";
 import {
   isAutoRefreshSettingsLoadFailure,
+  nextAutoRefreshWindow,
   shouldRunAutoRefresh,
   type AutoRefreshDecision,
 } from "@/lib/auto-refresh-schedule";
+
+describe("nextAutoRefreshWindow — shared daily provider cadence", () => {
+  it("uses today's UTC window before it opens and tomorrow's after it opens", () => {
+    expect(nextAutoRefreshWindow(at("2026-07-03T05:59:59Z"), 6)).toEqual(
+      at("2026-07-03T06:00:00Z"),
+    );
+    expect(nextAutoRefreshWindow(at("2026-07-03T06:00:00Z"), 6)).toEqual(
+      at("2026-07-04T06:00:00Z"),
+    );
+    expect(nextAutoRefreshWindow(at("2026-07-03T23:30:00Z"), 6)).toEqual(
+      at("2026-07-04T06:00:00Z"),
+    );
+    expect(nextAutoRefreshWindow(at("2026-12-31T23:30:00Z"), 4)).toEqual(
+      at("2027-01-01T04:00:00Z"),
+    );
+  });
+
+  it("rejects an invalid clock or configured hour instead of over-refreshing", () => {
+    for (const hour of [Number.NaN, -1, 24, 6.5])
+      expect(() => nextAutoRefreshWindow(at("2026-07-03T05:00:00Z"), hour)).toThrow();
+    expect(() => nextAutoRefreshWindow(new Date(Number.NaN), 6)).toThrow();
+  });
+});
 
 // Fixed UTC instants for deterministic assertions.
 const at = (iso: string) => new Date(iso);

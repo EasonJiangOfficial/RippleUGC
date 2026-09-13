@@ -7,6 +7,8 @@ import { Prisma } from "@prisma/client";
 import { differenceInDays, subDays } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
+import { getEffectiveAutoRefreshHour } from "@/lib/refresh-orchestrator-hour";
+import { nextAutoRefreshWindow } from "@/lib/auto-refresh-schedule";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
@@ -41,7 +43,6 @@ export interface BoostedFeedSyncState {
 }
 export const BOOSTED_FEED_PAGES_PER_PASS = 20;
 export const BOOSTED_FEED_PAGES_PER_ACCOUNT = 4;
-const REFRESH_INTERVAL_MS = 6 * 60 * 60_000;
 interface Account {
   platform: BoostedFeedPlatform;
   id: string;
@@ -78,6 +79,7 @@ export function checkpointBoostedFeedPage(
   state: BoostedFeedSyncState,
   page: BoostedFeedPostPage,
   now: Date,
+  autoRefreshHour = 6,
 ): BoostedFeedSyncState {
   if (
     page.cursor &&
@@ -93,8 +95,9 @@ export function checkpointBoostedFeedPage(
     phase: terminal ? "refresh" : state.phase,
     completedAt: state.completedAt ?? (terminal ? now.toISOString() : null),
     startDate: terminal ? null : state.startDate,
-    nextSyncAt: new Date(
-      now.getTime() + (terminal ? REFRESH_INTERVAL_MS : 0),
+    nextSyncAt: (terminal
+      ? nextAutoRefreshWindow(now, autoRefreshHour)
+      : now
     ).toISOString(),
   };
 }
@@ -132,9 +135,10 @@ export async function persistBoostedFeedPage(args: {
   page: BoostedFeedPostPage;
   now: Date;
   siteFreezeDays: number | null;
+  autoRefreshHour?: number;
 }): Promise<{ saved: boolean; discovered: number; updated: number; checkpoint?: BoostedFeedSyncState }> {
   const { account, expected, state, page, now } = args;
-  const next = checkpointBoostedFeedPage(state, page, now);
+  const next = checkpointBoostedFeedPage(state, page, now, args.autoRefreshHour);
   // Asset fetches never hold a database lock. A failed mirror follows the
   // existing durable-thumbnail contract and never stalls cursor progress.
   const thumbnails = await mirrorThumbnails(
@@ -364,7 +368,9 @@ export async function runBoostedFeedRefresh(options: {
   );
   let requests = 0;
   const maxRequests = maxPages + 10; // Resolver failures are bounded too.
-  const siteFreezeDays = (await getSiteSettings()).viewFreezeDays;
+  const settings = await getSiteSettings();
+  const siteFreezeDays = settings.viewFreezeDays;
+  const autoRefreshHour = getEffectiveAutoRefreshHour(settings);
   let afterAccountId: string | undefined;
   while (result.pages < maxPages && requests < maxRequests) {
     const accounts = await prisma.connectedAccount.findMany({
@@ -400,6 +406,7 @@ export async function runBoostedFeedRefresh(options: {
         )
           state = null;
         if (state && Date.parse(state.nextSyncAt) > now().getTime()) continue;
+        if (state?.completedAt && !settings.autoRefreshEnabled) continue;
         if (!state) {
           requests++;
           state = {
@@ -456,6 +463,7 @@ export async function runBoostedFeedRefresh(options: {
             page,
             now: capturedAt,
             siteFreezeDays,
+            autoRefreshHour,
           });
           if (!saved.saved) break;
           result.discovered += saved.discovered;

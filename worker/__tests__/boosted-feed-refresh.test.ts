@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   snapshot: vi.fn(),
   pay: vi.fn(),
   mirror: vi.fn(),
+  settings: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -24,7 +25,7 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 vi.mock("@/lib/site-settings", () => ({
-  getSiteSettings: vi.fn().mockResolvedValue({ viewFreezeDays: 14 }),
+  getSiteSettings: mocks.settings,
 }));
 vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({
   loadCampaignPaySnapshot: mocks.pay,
@@ -111,6 +112,7 @@ const stored = (over = {}) => ({
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.settings.mockResolvedValue({ viewFreezeDays: 14, refreshOrchestratorHour: null, autoRefreshHour: 6, autoRefreshEnabled: true });
   mocks.transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
     fn(mocks.tx),
   );
@@ -140,6 +142,7 @@ const persist = (over = {}) =>
     page: page(),
     now: NOW,
     siteFreezeDays: 14,
+    autoRefreshHour: 6,
     ...over,
   });
 describe("durable BoostedFeed pagination", () => {
@@ -183,6 +186,7 @@ describe("durable BoostedFeed pagination", () => {
       cursor: "next",
       phase: "history",
       completedAt: null,
+      nextSyncAt: NOW.toISOString(),
     });
   });
   it("resumes the persisted cursor on the next pass", async () => {
@@ -208,6 +212,7 @@ describe("durable BoostedFeed pagination", () => {
           boostedFeedSyncState: expect.objectContaining({
             phase: "refresh",
             completedAt: NOW.toISOString(),
+            nextSyncAt: "2026-09-08T06:00:00.000Z",
           }),
         },
       }),
@@ -236,6 +241,19 @@ describe("durable BoostedFeed pagination", () => {
     };
     await runBoostedFeedRefresh({ scraper, now: () => NOW });
     expect(scraper.posts).toHaveBeenCalledWith("123", null, "2026-09-03");
+  });
+  it("pauses completed refreshes when normal analytics is disabled without blocking discovery", async () => {
+    mocks.settings.mockResolvedValue({ viewFreezeDays: 14, refreshOrchestratorHour: 4, autoRefreshHour: 6, autoRefreshEnabled: false });
+    const scraper = { platform: "TIKTOK" as const, resolve: vi.fn(), posts: vi.fn() };
+    mocks.findAccounts.mockResolvedValue([{ ...account(), boostedFeedSyncState: { ...state(), phase: "refresh", completedAt: "2026-09-06T06:00:00Z" } }]);
+    await runBoostedFeedRefresh({ scraper, now: () => NOW });
+    expect(scraper.posts).not.toHaveBeenCalled();
+    mocks.findAccounts.mockResolvedValue([{ ...account(), boostedFeedSyncState: null }]);
+    scraper.resolve.mockResolvedValue("123");
+    scraper.posts.mockResolvedValue({ posts: [], cursor: null });
+    await runBoostedFeedRefresh({ scraper, now: () => NOW });
+    expect(scraper.posts).toHaveBeenCalledOnce();
+    expect(mocks.tx.connectedAccount.update.mock.calls.at(-1)![0].data.boostedFeedSyncState.nextSyncAt).toBe("2026-09-08T04:00:00.000Z");
   });
   it("leaves failed page at its cursor and honors Retry-After", async () => {
     const saved = { ...state(), cursor: "resume", revision: 1 };
@@ -271,6 +289,7 @@ describe("durable BoostedFeed pagination", () => {
         { ...state(), cursor: "A", previousCursor: "B" },
         page("B"),
         NOW,
+        6,
       ),
     ).toThrow("payload");
   });
