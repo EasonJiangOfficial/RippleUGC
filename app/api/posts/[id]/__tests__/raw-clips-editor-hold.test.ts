@@ -197,6 +197,7 @@ beforeEach(() => {
           update: txUpdateMock,
         },
         postTarget: {
+          count: prismaMock.postTarget.count,
           findMany: txLiveFindManyMock,
           deleteMany: deleteManyMock,
           createMany: createManyMock,

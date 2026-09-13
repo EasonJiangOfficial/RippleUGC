@@ -16,6 +16,7 @@ const store = vi.hoisted(() => ({ posts: [] as Array<Record<string, unknown>>, s
 
 const txStub = vi.hoisted(() => ({
   scheduledPost: {
+    findUnique: vi.fn(async ({ where }: { where: { id: string } }) => store.posts.find(post => post.id === where.id) ?? null),
     create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
       const id = `id-${++store.seq}`;
       const rec = { id, ...data, targets: [], campaign: null, user: { name: "C", email: "c@x.com" } };

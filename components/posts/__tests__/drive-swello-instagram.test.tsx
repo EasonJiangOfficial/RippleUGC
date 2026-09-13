@@ -33,7 +33,7 @@ const mode = () => screen.getByRole("checkbox", { name: "Use Swello for a standa
 const save = () => fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
 it.each([false, true])("requires explicit choice and sends Swello only (%s)", async facebook => {
   await open(); expect(mode()).not.toBeChecked();
-  expect(screen.getByRole("switch", { name: "Post as a Trial Reel" })).toBeChecked();
+  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
   fireEvent.click(mode()); if (facebook) fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" }));
   save(); await waitFor(() => expect(f.bodies).toHaveLength(1));
   expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: facebook });
@@ -67,11 +67,11 @@ it("restores the saved target subset along with consent after OAuth refresh", as
   await waitFor(() => expect(mode()).toBeChecked());
   expect(screen.getAllByRole("checkbox").filter(node => node.tagName === "INPUT")[1]).not.toBeChecked();
 });
-it("keeps native preferences when Swello is explicitly deselected", async () => {
+it("does not revive Trial Reels when explicit Swello settings are deselected on Boosted", async () => {
   await open(); fireEvent.click(mode()); fireEvent.click(mode());
-  expect(screen.getByRole("switch", { name: "Post as a Trial Reel" })).toBeChecked(); save();
+  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull(); save();
   await waitFor(() => expect(f.bodies).toHaveLength(1));
-  expect(f.bodies[0].igTrialReelType).toBe("manual"); expect(f.bodies[0]).not.toHaveProperty("instagramSettings");
+  expect(f.bodies[0].igTrialReelType).toBeNull(); expect(f.bodies[0]).not.toHaveProperty("instagramSettings");
 });
 it("allows saved IG-only mode without Facebook capability", async () => {
   await open({ marker: false, facebook: false });
@@ -82,7 +82,7 @@ it("does not carry consent into a different campaign", async () => {
   await open({ marker: true }); expect(mode()).toBeChecked();
   fireEvent.click(screen.getByTestId("drive-campaign-select")); fireEvent.click(await screen.findByRole("option", { name: /Other campaign/ }));
   await waitFor(() => expect(mode()).not.toBeChecked());
-  expect(screen.getByRole("switch", { name: "Post as a Trial Reel" })).toBeChecked();
+  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
 });
 it("ignores an old campaign OAuth response after switching campaigns", async () => {
   await open({ marker: true }); f.hold = true;
@@ -91,7 +91,7 @@ it("ignores an old campaign OAuth response after switching campaigns", async () 
   fireEvent.click(screen.getByTestId("drive-campaign-select")); fireEvent.click(await screen.findByRole("option", { name: /Other campaign/ }));
   await waitFor(() => expect(mode()).not.toBeChecked());
   await act(async () => { f.resume!(); });
-  await waitFor(() => expect(screen.getByRole("switch", { name: "Post as a Trial Reel" })).toBeChecked());
+  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
   expect(mode()).not.toBeChecked();
 });
 it("requires fresh consent after selecting a different source folder", async () => {
