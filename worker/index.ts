@@ -6016,11 +6016,29 @@ async function fillPlannedSlot(args: {
       // Release the claim untouched so the new-row path runs and its existing
       // empty-targets cleanup deletes the Video (clearing the dedup marker for
       // a retry once the folder's platform defaults are configured).
-      const released = await prisma.scheduledPost.updateMany({
-        where: { id: claimed.id, videoId: args.videoId },
-        data: { videoId: null, filledFromDriveAt: null },
+      const released = await prisma.$transaction(async (tx) => {
+        const row = await tx.scheduledPost.updateMany({
+          where: { id: claimed.id, videoId: args.videoId },
+          data: { videoId: null, filledFromDriveAt: null },
+        });
+        if (row.count !== 1) return false;
+        const marker = await tx.video.updateMany({
+          where: {
+            id: args.videoId,
+            userId: folder.userId,
+            storagePath: args.storagePath,
+            driveFileId: args.driveFileId,
+          },
+          data: { driveFileId: null },
+        });
+        if (marker.count !== 1) {
+          throw new Error(
+            `empty-target marker release for video ${args.videoId} matched ${marker.count} row(s)`,
+          );
+        }
+        return true;
       });
-      if (released.count !== 1) {
+      if (!released) {
         // The row no longer holds our video (external mutation mid-flight) —
         // the video's linkage is unknown, so the new-row fallback must NOT
         // run: its empty-target cleanup deletes the Video, and the
@@ -6029,7 +6047,7 @@ async function fillPlannedSlot(args: {
         // no-ops on the same count-0 guard and the per-file catch skips the
         // file, leaving the import marker for the next sweep to re-evaluate.
         throw new Error(
-          `release of planned row ${claimed.id} matched ${released.count} row(s) — skipping the new-row fallback to protect the video linkage`,
+          `release of planned row ${claimed.id} matched no row — skipping the new-row fallback to protect the video linkage`,
         );
       }
       return null;

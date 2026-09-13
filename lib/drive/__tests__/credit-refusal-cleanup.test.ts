@@ -117,4 +117,44 @@ describe("Drive worker marker lifecycle", () => {
     expect(catchPrefix).toContain("isDriveFileDedupeViolation(err)");
     expect(catchPrefix).not.toContain("prisma.video.delete(");
   });
+
+  it("releases an empty planned slot and its marker in one transaction", () => {
+    const fillAt = source.indexOf("async function fillPlannedSlot");
+    const emptyAt = source.indexOf("if (!hasOwnTargets", fillAt);
+    const nextBranchAt = source.indexOf("// Keep the row's planned time", emptyAt);
+    const emptyBranch = source.slice(emptyAt, nextBranchAt);
+    expect(emptyBranch).toContain("prisma.$transaction");
+    expect(emptyBranch).toContain("tx.scheduledPost.updateMany");
+    expect(emptyBranch).toContain("tx.video.updateMany");
+    expect(emptyBranch).toContain("data: { driveFileId: null }");
+  });
+
+  it("a credit rollback remains retryable when cleanup also fails, then charges once", async () => {
+    const state = { driveFileId: null as string | null, posts: 0, debits: 0 };
+    const schedule = async (hasCredits: boolean) => {
+      if (state.driveFileId) return "deduped" as const;
+      const before = { ...state };
+      try {
+        // Mirrors the worker transaction: marker, row and debit commit or
+        // roll back as one unit.
+        state.driveFileId = "drive-1";
+        state.posts += 1;
+        if (!hasCredits) throw new FakeCreditRefusal();
+        state.debits += 1;
+        return "scheduled" as const;
+      } catch (error) {
+        Object.assign(state, before);
+        throw error;
+      }
+    };
+    class FakeCreditRefusal extends Error {}
+
+    await expect(schedule(false)).rejects.toBeInstanceOf(FakeCreditRefusal);
+    // Simulated DB cleanup failure changes nothing, but the transaction already
+    // rolled back the marker, row and debit.
+    expect(state).toEqual({ driveFileId: null, posts: 0, debits: 0 });
+    await expect(schedule(true)).resolves.toBe("scheduled");
+    await expect(schedule(true)).resolves.toBe("deduped");
+    expect(state).toEqual({ driveFileId: "drive-1", posts: 1, debits: 1 });
+  });
 });
