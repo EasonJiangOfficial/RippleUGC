@@ -191,6 +191,7 @@ const ORPHAN_SELECT = {
   id: true,
   userId: true,
   campaignId: true,
+  premiumRail: true,
   status: true,
   scheduledAt: true,
   publishJobId: true,

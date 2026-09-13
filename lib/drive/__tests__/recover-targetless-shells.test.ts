@@ -271,6 +271,7 @@ describe("recoverDriveTargetlessShells", () => {
 
     // Query must apply the grace floor so we never race an in-flight create.
     const where = h.findManyPosts.mock.calls[0][0].where;
+    expect(h.findManyPosts.mock.calls[0][0].select.premiumRail).toBe(true);
     expect(where.createdAt.lte.getTime()).toBe(NOW - TARGETLESS_GRACE_MS);
     expect(where.video).toEqual({ driveFileId: { not: null } });
     expect(where.targets).toEqual({ none: {} });
