@@ -93,6 +93,7 @@ import {
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
+import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
@@ -690,7 +691,7 @@ export function DriveAutoPostSettings({
    * The safety answer is the token, asked in SQL, on the server.
    */
   const driveCampaignAccounts = driveAccountsOnCampaign.filter((a) =>
-    accountMatchesRail(a, driveRail),
+    selectablePlatform(a.platform, driveRail) && accountMatchesRail(a, driveRail),
   );
   // ── WYSIWYG posting targets (production bug, owner report 2026-07-29) ──────
   // The saved postToAccountIds array is loaded VERBATIM into
@@ -706,6 +707,8 @@ export function DriveAutoPostSettings({
   // account list so an in-flight /api/campaigns fetch can't momentarily blank
   // an otherwise valid selection.
   const selectableDriveAccountIds = new Set(driveCampaignAccounts.map((a) => a.id));
+  const legacyFacebookSelections = driveAccountsOnCampaign.filter(account =>
+    !selectablePlatform(account.platform, driveRail) && driveSelectedAccounts.has(account.id));
   const driveAccountIdsToSave =
     selectableDriveAccountIds.size > 0
       ? Array.from(driveSelectedAccounts).filter((id) =>
@@ -1131,7 +1134,7 @@ export function DriveAutoPostSettings({
     if (next !== driveRail) resetTikTokConsent();
     if (next !== driveRail) resetInstagramConsent();
     setDrivePremiumRail(next === "BOOSTED");
-    const nextAccounts = new Set(driveAccountsOnCampaign.filter(a => accountMatchesRail(a, next)).map(a => a.id));
+    const nextAccounts = new Set(driveAccountsOnCampaign.filter(a => selectablePlatform(a.platform, next) && accountMatchesRail(a, next)).map(a => a.id));
     if (driveSwelloMode && (nextAccounts.size !== driveSelectedAccounts.size || Array.from(nextAccounts).some(id => !driveSelectedAccounts.has(id)))) {
       // Consent belongs to the selected accounts, not every future rail target.
       // Retain the intent so a rail change cannot silently become native settings.
@@ -1150,6 +1153,7 @@ export function DriveAutoPostSettings({
   const handleSaveDriveSettings = async () => {
     if (!driveCampaignId) return;
     if (driveWatchLoading) return;
+    if (legacyFacebookSelections.length) { toast.error("Remove the legacy Facebook selection and choose Instagram crossposting before saving."); return; }
     if (driveInstagramIntent && !driveInstagramAvailable) { toast.error("Swello Instagram requires Boosted posting and verified Swello accounts for every selected Instagram account. Review your accounts before saving."); return; }
     if (driveInstagramReconfirmationRequired) { toast.error("Confirm Swello Instagram settings again for the selected accounts and folder before saving."); return; }
     if (driveSwelloInstagram === true && !driveFacebookAvailable) { toast.error("Facebook crossposting is unavailable for a selected account. Your saved choice has not changed."); return; }
@@ -2260,6 +2264,12 @@ export function DriveAutoPostSettings({
                           ))}
                         </div>
                       )}
+                      {legacyFacebookSelections.map(account => (
+                        <div key={account.id} role="alert" className="mt-2 rounded-lg border border-themed p-3 text-xs text-themed-muted">
+                          Legacy Facebook target @{account.username} is not supported for new Boosted posts. Use Instagram crossposting instead.
+                          <button type="button" className="ml-2 text-[var(--link)] underline" onClick={() => handleToggleDriveAccount(account.id)}>Remove legacy Facebook selection</button>
+                        </div>
+                      ))}
                       {driveCampaignAccounts.length > 0 && (
                         /* ⛳ THE COUNT FOLLOWS THE RAIL (owner, 2026-08-31:
                            *"make sure that the count selection for Boosted

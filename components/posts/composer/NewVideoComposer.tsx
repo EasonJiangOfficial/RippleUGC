@@ -242,6 +242,7 @@ import {
   type DisplayRail,
 } from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
+import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import {
   EditCostNote,
   PremiumPostCostNote,
@@ -422,7 +423,7 @@ function eligibleAccounts(
 ): ComposerAccount[] {
   return accounts.filter(
     (a) =>
-      (!rail || accountMatchesRail(a, rail)) &&
+      selectablePlatform(a.platform, rail) && (!rail || accountMatchesRail(a, rail)) &&
       (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()),
   );
 }
@@ -1195,7 +1196,7 @@ export function NewVideoComposer({
       // ⛳ ONE RAIL AT A TIME. DISPLAY predicate on the display marker — the
       // browser never holds `accessToken`; `assertApiRail` still guards the
       // publish edge. Null `listRail` leaves the list exactly as it was.
-      if (listRail && !accountMatchesRail(a, listRail)) continue;
+      if (!selectablePlatform(a.platform, listRail) || (listRail && !accountMatchesRail(a, listRail))) continue;
       seen.add(a.id);
       out.push(a);
     }

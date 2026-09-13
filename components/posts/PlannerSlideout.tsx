@@ -95,6 +95,7 @@ import {
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
+import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   BOOSTED_MIN_LEAD_MINUTES,
@@ -1240,6 +1241,7 @@ export function PlannerSlideout({
    */
   const listRail = boostLive ? rail : null;
   const validAccounts = campaignAccounts.filter((a) => {
+    if (!selectablePlatform(a.platform, listRail)) return false;
     if (!YOUTUBE_ENABLED && a.platform === "YOUTUBE") return false;
     // DISPLAY predicate on the display marker — the client never holds
     // `accessToken`. `assertApiRail` is still what stops a publish.
@@ -3814,7 +3816,7 @@ export function PlannerSlideout({
             </div>
             {isEditingAccounts ? (
               <div className="space-y-2">
-                {campaignAccounts.map((a) => (
+                {[...campaignAccounts, ...existingPost.targets.map(target => target.connectedAccount).filter(account => !campaignAccounts.some(candidate => candidate.id === account.id))].map((a) => (
                   <label
                     key={a.id}
                     className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
@@ -3825,6 +3827,8 @@ export function PlannerSlideout({
                   >
                     <input
                       type="checkbox"
+                      aria-label={formatHandle(a.username)}
+                      disabled={existingPost.premiumRail === true && a.platform === "FACEBOOK" && !editAccountIds.has(a.id)}
                       checked={editAccountIds.has(a.id)}
                       onChange={() => {
                         const next = new Set(editAccountIds);
@@ -3840,10 +3844,11 @@ export function PlannerSlideout({
                     <span className="text-sm font-medium text-themed truncate">{formatHandle(a.username)}</span>
                   </label>
                 ))}
+                {existingPost.premiumRail === true && existingPost.targets.some(target => target.connectedAccount.platform === "FACEBOOK" && editAccountIds.has(target.connectedAccount.id)) && <p role="alert" className="text-xs text-themed-muted">Remove the legacy Facebook target and use Instagram crossposting before saving. The saved target has not changed.</p>}
                 <div className="flex items-center gap-2 pt-1">
                   <button
                     onClick={handleSaveAccounts}
-                    disabled={isSavingAccounts || editAccountIds.size === 0}
+                    disabled={isSavingAccounts || editAccountIds.size === 0 || (existingPost.premiumRail === true && existingPost.targets.some(target => target.connectedAccount.platform === "FACEBOOK" && editAccountIds.has(target.connectedAccount.id)))}
                     className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
                   >
                     {isSavingAccounts ? "Saving..." : "Save"}

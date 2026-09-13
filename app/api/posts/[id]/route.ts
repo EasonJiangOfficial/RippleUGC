@@ -12,6 +12,7 @@ import { z } from "zod";
 import { isPlannerOnlyPostMutation, isSwelloRemoteEdit, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
 import { editRemoteSwelloPost, SwelloEditRefusal } from "@/lib/swello/remote-edit";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
+import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
 import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
@@ -4249,8 +4250,13 @@ async function patchHandler(
           },
         });
       }
+      const creatingFirstTargets = (await tx.postTarget.count({ where: { scheduledPostId: id } })) === 0;
       await tx.postTarget.deleteMany({ where: { scheduledPostId: id, scheduledPost: { publishTransport: null } } });
       await tx.postTarget.createMany({ data: targetRows });
+      if (creatingFirstTargets) {
+        const newTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id }, select: { id: true } });
+        await inheritBoostedFacebookCrosspostForNewTargets(tx, { scheduledPostId: id, userId: post.userId, newTargetIds: newTargets.map(target => target.id) });
+      }
 
       // ⛳ THE PLATFORM SET IS THE PRICE (owner, 2026-08-15). `PREMIUM_POST` is
       // 0.5 credits PER TARGET and the charge falls at schedule time, so the

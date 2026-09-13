@@ -203,6 +203,7 @@ import { runCreditCycle } from "@/lib/credits/cycle-driver";
 import { runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { logDrivePublishOutcome } from "./drive-publish-outcome";
+import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
 import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
 import {
@@ -5391,7 +5392,7 @@ async function processDriveWatchFolder(
       // the video's filename (without extension), truncated to 100 chars.
       const youtubeTitle = filenameWithoutExt.slice(0, 100);
       const targetSeeds = buildDriveTargetSeeds(
-        folder,
+        { ...folder, premiumRail: folderRail },
         postToAccounts,
         status,
         youtubeTitle,
@@ -5516,7 +5517,7 @@ async function processDriveWatchFolder(
         .$transaction(
           async (tx) => {
             const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
-            const lockedTargetSeeds = buildDriveTargetSeeds(folder, lockedAccounts, status, youtubeTitle, label);
+            const lockedTargetSeeds = buildDriveTargetSeeds({ ...folder, premiumRail: driveFolderRail(folder) }, lockedAccounts, status, youtubeTitle, label);
             // Shared scheduling layer (lib/scheduling/create.ts) — same tx,
             // same payload, same returned row. lib/scheduling is Prisma-only,
             // so this adds NO Next.js import to the worker's graph.
@@ -6020,7 +6021,7 @@ async function fillPlannedSlot(args: {
     // not relying on Prisma's 2s default maxWait under pool pressure).
     const updated = await prisma.$transaction(async (tx) => {
       const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
-      const lockedTargetSeeds = buildDriveTargetSeeds(folder, lockedAccounts, rowStatus, args.fileName.replace(/\.[^/.]+$/, "").slice(0, 100), label);
+      const lockedTargetSeeds = buildDriveTargetSeeds({ ...folder, premiumRail: driveFolderRail(folder) }, lockedAccounts, rowStatus, args.fileName.replace(/\.[^/.]+$/, "").slice(0, 100), label);
       await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${claimed.id} FOR UPDATE`;
       const currentTargets = await tx.postTarget.findMany({ where: { scheduledPostId: claimed.id }, include: { connectedAccount: true } });
       if (currentTargets.length !== claimed.targets.length || currentTargets.some(target =>
@@ -6105,6 +6106,10 @@ async function fillPlannedSlot(args: {
             scheduledPostId: claimed.id,
           })),
         });
+        if (row.premiumRail) {
+          const newTargets = await tx.postTarget.findMany({ where: { scheduledPostId: claimed.id }, select: { id: true } });
+          await inheritBoostedFacebookCrosspostForNewTargets(tx, { scheduledPostId: claimed.id, userId: row.userId, newTargetIds: newTargets.map(target => target.id) });
+        }
       }
       const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(hasExplicitSwelloIntent);
       // Held rows normally retain intent on their targets. When none carries

@@ -640,14 +640,14 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
     db.adminUpsert.mockResolvedValue({ id: "aac_p" });
   }
 
-  it("stores explicit profile selection only in the boosted partner rail",async()=>{
+  it("refuses new standalone Facebook handles and names the Instagram cross-post setting",async()=>{
     happyPartner();
-    expect((await adminAttachPartnerHandle({adminUserId:"admin_9",campaignId:"camp_b",platform:"FACEBOOK",handle:"public-handle",facebookResourceKind:"PROFILE"})).ok).toBe(true);
-    expect(db.accountUpsert.mock.calls[0][0].create).toMatchObject({provider:"PARTNER",accessToken:"",boostedFacebookSyncState:{v:0,resourceKind:"PROFILE"}});
+    expect(await adminAttachPartnerHandle({adminUserId:"admin_9",campaignId:"camp_b",platform:"FACEBOOK",handle:"public-handle",facebookResourceKind:"PROFILE"})).toMatchObject({ok:false,reason:"FACEBOOK_CROSSPOST_ONLY",message:expect.stringContaining("Instagram")});
+    expect(db.accountUpsert).not.toHaveBeenCalled();
   });
   it("refuses changing Page/profile identity after history exists",async()=>{
     happyPartner();db.accountFindUnique.mockResolvedValue({id:"existing",campaignId:"camp_b",username:"public-handle",boostedFacebookSyncState:{v:1,pageId:"123"}});
-    expect(await adminAttachPartnerHandle({adminUserId:"admin_9",campaignId:"camp_b",platform:"FACEBOOK",handle:"public-handle",facebookResourceKind:"PROFILE"})).toMatchObject({ok:false,reason:"CONFLICT"});expect(db.accountUpsert).not.toHaveBeenCalled();
+    expect(await adminAttachPartnerHandle({adminUserId:"admin_9",campaignId:"camp_b",platform:"FACEBOOK",handle:"public-handle",facebookResourceKind:"PROFILE"})).toMatchObject({ok:false,reason:"FACEBOOK_CROSSPOST_ONLY"});expect(db.accountUpsert).not.toHaveBeenCalled();
   });
   it("rejects a Facebook kind on another platform",async()=>{
     expect(await adminAttachPartnerHandle({adminUserId:"admin_9",campaignId:"camp_b",platform:"INSTAGRAM",handle:"public-handle",facebookResourceKind:"PROFILE"})).toMatchObject({ok:false,reason:"INVALID_HANDLE"});expect(db.accountUpsert).not.toHaveBeenCalled();

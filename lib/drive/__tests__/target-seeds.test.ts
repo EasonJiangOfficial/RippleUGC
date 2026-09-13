@@ -25,6 +25,11 @@ afterEach(() => {
 });
 
 describe("buildDriveTargetSeeds", () => {
+  it("refuses a legacy standalone Facebook choice on Boosted instead of silently dropping it", () => {
+    const accounts = [{ id: "fb", platform: "FACEBOOK", username: "legacy" }];
+    expect(() => buildDriveTargetSeeds({ ...folder, premiumRail: true }, accounts, "SCHEDULED", "Title", "test")).toThrow(/Instagram cross-post setting/);
+    expect(buildDriveTargetSeeds({ ...folder, premiumRail: false }, accounts, "SCHEDULED", "Title", "test")).toEqual([{ connectedAccountId: "fb", status: "SCHEDULED" }]);
+  });
   it("stamps sound only onto explicit Swello TikTok targets including held imports", () => {
     const sound = "https://www.tiktok.com/music/example-12345";
     const accounts = [{ id: "tt", platform: "TIKTOK", username: "tt" }, { id: "ig", platform: "INSTAGRAM", username: "ig" }];

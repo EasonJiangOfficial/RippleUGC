@@ -29,6 +29,8 @@ it.each([
   ["TIKTOK", { soundUrl: "https://www.tiktok.com/music/synthetic-1234567890" }, { sound_url: "https://www.tiktok.com/music/synthetic-1234567890" }],
   ["INSTAGRAM", { soundUrl: "https://www.tiktok.com/music/synthetic-1234567890" }, {}],
   ["INSTAGRAM", {}, {}],
+  ["INSTAGRAM", { facebookCrosspost: true }, { facebook_crosspost: true }],
+  ["INSTAGRAM", { facebookCrosspost: false }, { facebook_crosspost: false }],
 ])("validates target-specific %s payload before reaching credits", async (platform, options, expected) => {
   fixture.validate.mockReset().mockImplementation(() => { throw new Error("stop before credits"); });
   vi.mocked(buildSwelloScheduleSnapshotInTx).mockResolvedValue({

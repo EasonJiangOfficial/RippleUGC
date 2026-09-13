@@ -33,6 +33,7 @@
 import { assertSchedulingAllowed, recordScheduledPostsCreated } from "./hooks";
 import type { ScheduleIntent } from "./types";
 import { selectSwelloTransportInTx } from "@/lib/swello/transport-selection";
+import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 
 /**
  * Create ONE `ScheduledPost` row through the shared seam.
@@ -68,6 +69,9 @@ export async function createScheduledPostRow<R extends { id: string }>(
 ): Promise<R> {
   await assertSchedulingAllowed(intent);
   const row = await create();
+  if (intent.tx && intent.hasTargets) {
+    await inheritBoostedFacebookCrosspostForNewTargets(intent.tx, { scheduledPostId: row.id, userId: intent.userId, createdPost: true });
+  }
   // New Boosted posts select Swello before charging. Immutable authorization
   // owns the debit; disabled sending or missing mappings cannot charge here.
   // Held rows select on release. Native rows keep their existing behavior.

@@ -321,6 +321,7 @@ export async function creatorBindableCampaignId(
 // ─── The admin attach ────────────────────────────────────────────────────────
 
 export type AdminConnectRefusal =
+  | "FACEBOOK_CROSSPOST_ONLY"
   /** The campaign is not boosted, or could not be PROVEN boosted. */
   | "NOT_BOOSTED"
   /** No such campaign. */
@@ -341,6 +342,7 @@ export type AdminConnectRefusal =
   | "CONFLICT";
 
 export type AdminAttachPartnerRefusal =
+  | "FACEBOOK_CROSSPOST_ONLY"
   | "NOT_BOOSTED"
   | "CAMPAIGN_NOT_FOUND"
   | "PLATFORM_SLOT_TAKEN"
@@ -527,6 +529,7 @@ export async function adminConnectAccountToCampaign(
             "That account is disconnected. Reconnect it before binding it to a boosted campaign.",
           );
         }
+        if (account.platform === "FACEBOOK") throw new AdminConnectRefusalError("FACEBOOK_CROSSPOST_ONLY", "For Boosted posting, use the Instagram account's Facebook cross-post setting instead of attaching a separate Facebook handle.");
 
         if (account.platformUserId?.startsWith("partner:swello:") && !(await canRebindSwelloAccount(tx, {
           accountId: account.id, platformUserId: account.platformUserId, creatorUserId,
@@ -715,6 +718,7 @@ export async function adminAttachPartnerHandle(
 ): Promise<AdminConnectResult> {
   const now = input.now ?? new Date();
 
+  if (input.platform === "FACEBOOK") return { ok: false, reason: "FACEBOOK_CROSSPOST_ONLY", message: "For Boosted posting, use the Instagram account's Facebook cross-post setting instead of adding a separate Facebook handle." };
   if (!isPartnerHandlePlatform(input.platform)) {
     return {
       ok: false,

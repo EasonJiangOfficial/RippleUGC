@@ -176,6 +176,33 @@ beforeEach(() => {
 });
 
 describe("the cover picker follows the video, not the branch", () => {
+  it.each([true, false])("saved rail governs adding Facebook in Accounts Edit (Boosted=%s)", async premiumRail => {
+    const facebook = { id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page", tokenExpiresAt: null, provider: "PARTNER" };
+    stubFetch(makePost({ video: VIDEO, premiumRail }));
+    render(<PlannerSlideout {...slideoutProps({ campaignAccounts: [TARGET.connectedAccount, facebook] })} />);
+    await screen.findByText("serum.mp4");
+    fireEvent.click(screen.getByText("Accounts").parentElement!.querySelector("button")!);
+    const input = screen.getByRole("checkbox", { name: /legacy.page/ });
+    expect(input).not.toBeChecked();
+    if (premiumRail) expect(input).toBeDisabled();
+    else expect(input).not.toBeDisabled();
+  });
+
+  it("keeps an existing Boosted Facebook target visible and removable", async () => {
+    const facebook = { id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page", tokenExpiresAt: null, provider: "PARTNER" };
+    stubFetch(makePost({ video: VIDEO, premiumRail: true, targets: [TARGET, { ...TARGET, id: "target-fb", connectedAccount: facebook }] }));
+    render(<PlannerSlideout {...slideoutProps({ campaignAccounts: [TARGET.connectedAccount, facebook] })} />);
+    await screen.findByText("serum.mp4");
+    fireEvent.click(screen.getByText("Accounts").parentElement!.querySelector("button")!);
+    const input = screen.getByRole("checkbox", { name: /legacy.page/ });
+    expect(input).toBeChecked();
+    expect(input).not.toBeDisabled();
+    expect(screen.getByText(/Remove the legacy Facebook target/)).toBeInTheDocument();
+    fireEvent.click(input);
+    expect(input).not.toBeChecked();
+    expect(input).toBeDisabled();
+  });
+
   it("hides the cover on an existing Boosted post even without campaign props", async () => {
     stubFetch(makePost({ video: VIDEO, premiumRail: true, targets: [{ ...TARGET, igTrialReelType: "manual" }] }));
     render(<PlannerSlideout {...slideoutProps()} />);

@@ -90,6 +90,7 @@ import {
   hasActiveProductionMarker,
 } from "@/lib/posts/recover-scheduled";
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
+import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { lockDriveImportSettingsInTx } from "@/lib/swello/drive-settings";
 import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { recordAlert } from "@/lib/alerts/record";
@@ -344,13 +345,24 @@ export async function recoverDriveTargetlessShells(
             select: { id: true, platform: true, username: true },
           });
 
+    if (post.premiumRail && accounts.some((account) => account.platform === "FACEBOOK")) {
+      await recordAlert({
+        severity: "WARN", source: ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY,
+        code: ALERT_CODES.DRIVE_TARGETLESS_IDENTITY_UNKNOWN,
+        message: "Boosted Facebook selection requires manual repair: use the Instagram cross-post setting. The saved selection and imported content were preserved.",
+        entityType: "scheduledPost", entityId: post.id,
+      });
+      result.skippedIdentityUnknown += 1;
+      result.skippedIdentityUnknownIds.push(post.id);
+      continue;
+    }
     const status =
       post.status === "PENDING_APPROVAL" ? "PENDING_APPROVAL" : "SCHEDULED";
     const youtubeTitle = (post.description || post.video.filename || "video")
       .replace(/\.[^/.]+$/, "")
       .slice(0, 100);
     const seeds = buildDriveTargetSeeds(
-      folder,
+      { ...folder, premiumRail: post.premiumRail },
       accounts,
       status,
       youtubeTitle,
@@ -390,6 +402,10 @@ export async function recoverDriveTargetlessShells(
         data: seeds.map((seed) => ({ ...seed, scheduledPostId: post.id })),
         skipDuplicates: true,
       });
+      if (post.premiumRail) {
+        const newTargets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, select: { id: true } });
+        await inheritBoostedFacebookCrosspostForNewTargets(tx, { scheduledPostId: post.id, userId: post.userId, newTargetIds: newTargets.map(target => target.id) });
+      }
       return created.count;
     }, TARGET_INSERT_TX_OPTIONS);
 

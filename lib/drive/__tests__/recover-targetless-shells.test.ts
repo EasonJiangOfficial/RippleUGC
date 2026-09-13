@@ -229,6 +229,15 @@ beforeEach(() => {
 });
 
 describe("recoverDriveTargetlessShells", () => {
+  it("holds a legacy boosted Facebook selection without aborting the next shell", async () => {
+    h.findManyPosts.mockResolvedValue([orphan({ premiumRail: true }), orphan({ id: "post-2" })]);
+    h.findManyAccounts.mockResolvedValueOnce([{ id: "fb", platform: "FACEBOOK", username: "creator" }]);
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.skippedIdentityUnknownIds).toContain("post-1");
+    expect(result.targetsRestored).toBe(1);
+    expect(h.deleteStorageObject).not.toHaveBeenCalled();
+    expect(h.recordAlert).toHaveBeenCalledWith(expect.objectContaining({ entityId: "post-1", message: expect.stringContaining("Instagram") }));
+  });
   it("holds unknown historical intent instead of inheriting current folder consent", async () => {
     h.findManyPosts.mockResolvedValue([orphan()]);
     const folder = await h.findFirstFolder();

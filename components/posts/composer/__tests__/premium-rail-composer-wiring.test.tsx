@@ -96,7 +96,8 @@ vi.mock("@/components/posts/YouTubePostSettings", () => ({
   YouTubePostSettings: () => <div data-testid="youtube-settings" />,
   DEFAULT_YOUTUBE_SETTINGS: { title: "" },
 }));
-vi.mock("@/components/posts/InstagramPostSettings", () => ({
+vi.mock("@/components/posts/InstagramPostSettings", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/components/posts/InstagramPostSettings")>(),
   InstagramPostSettings: () => <div data-testid="instagram-settings" />,
   DEFAULT_INSTAGRAM_SETTINGS: {},
 }));
@@ -115,6 +116,7 @@ const CAMPAIGN: ComposerCampaign = {
   name: "Glow Skincare",
   defaultHashtags: "#glowskincare",
   connectedAccounts: [
+    { id: "legacy-facebook", platform: "FACEBOOK", username: "legacy.page", provider: "PARTNER", tokenExpiresAt: null },
     {
       id: "acc-ig",
       platform: "INSTAGRAM",
@@ -276,5 +278,6 @@ describe("the per-post rail toggle is gone", () => {
     await user.click(screen.getByRole("button", { name: /Schedule it/ }));
     const finalize = patchBodies[patchBodies.length - 1];
     expect(finalize.premiumRail).toBe(true);
+    expect(finalize.postToAccountIds).toEqual(["acc-ig-partner"]);
   });
 });

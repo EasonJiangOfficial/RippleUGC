@@ -1824,6 +1824,8 @@ enum Platform {
 }
 
 model ConnectedAccount {
+  /// Admin choice for new Boosted Instagram targets. Null is not consent.
+  boostedFacebookCrosspost Boolean?
   swelloAccountMapping SwelloAccountMapping?
   id             String    @id @default(cuid())
   userId         String

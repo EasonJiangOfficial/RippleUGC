@@ -204,6 +204,7 @@ function jsonRes(status: number, body: unknown): Response {
 
 function wireFetch(opts: {
   fulfilment: "NORMAL" | "BOOSTED";
+  extraAccounts?: Array<{ id: string; platform: string; username: string; provider: string; tokenExpiresAt: null }>;
   gate?: typeof GATE_OK;
   config?: ReturnType<typeof watchConfig>;
 }) {
@@ -223,7 +224,7 @@ function wireFetch(opts: {
         softwareFeaturesAvailable: true,
       });
     }
-    if (url === "/api/campaigns") return jsonRes(200, campaigns(opts.fulfilment));
+    if (url === "/api/campaigns") return jsonRes(200, campaigns(opts.fulfilment).map(campaign => ({ ...campaign, connectedAccounts: [...campaign.connectedAccounts, ...(opts.extraAccounts ?? [])] })));
     if (url === "/api/posts/premium-rail") {
       return jsonRes(200, opts.gate ?? GATE_OK);
     }
@@ -358,6 +359,22 @@ describe("Drive auto-post — the folder's rail control", () => {
  * across; it replaces them.
  */
 describe("Drive auto-post — the account list follows the rail", () => {
+  const legacyFacebook = { id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page", provider: "PARTNER", tokenExpiresAt: null };
+  it("blocks a retained legacy Facebook target until the user removes it", async () => {
+    await openPanel({ fulfilment: "BOOSTED", extraAccounts: [legacyFacebook], config: watchConfig({ postToAccountIds: ["acct-partner", "legacy-fb"] }) });
+    expect(await screen.findByText(/Legacy Facebook target @legacy.page/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
+    expect(patchBodies).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Remove legacy Facebook selection" }));
+    expect((await save()).postToAccountIds).toEqual(["acct-partner"]);
+  });
+  it("does not auto-select legacy Facebook after a rail round trip", async () => {
+    await openPanel({ fulfilment: "BOOSTED", extraAccounts: [legacyFacebook], config: watchConfig({ postToAccountIds: ["acct-partner"] }) });
+    expect(screen.queryByText(/legacy.page/)).toBeNull();
+    chooseRail("NORMAL");
+    chooseRail("BOOSTED");
+    expect((await save()).postToAccountIds).toEqual(["acct-partner"]);
+  });
   it("shows only the partner's handles while boosted is ON", async () => {
     await openPanel({ fulfilment: "BOOSTED" });
     expect(screen.queryByText(/ripplepartner/)).not.toBeNull();
