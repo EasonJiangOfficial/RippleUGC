@@ -84,6 +84,35 @@ beforeEach(() => {
 });
 
 describe("GET /api/campaigns/[id] — partnerManaged projection", () => {
+  it.each([
+    { change: {}, expected: true },
+    { change: { remoteAccountId: 471 }, expected: null },
+    { change: { schedulable: false }, expected: null },
+    { change: { connectedAccountId: "other" }, expected: null },
+    { change: { creatorMapping: { campaignId: "other", creatorUserId: USER_ID, revokedAt: null } }, expected: null },
+    { change: { creatorMapping: { campaignId: CAMPAIGN_ID, creatorUserId: "other", revokedAt: null } }, expected: null },
+    { change: { creatorMapping: { campaignId: CAMPAIGN_ID, creatorUserId: USER_ID, revokedAt: new Date() } }, expected: null },
+  ])("exposes only scoped, active Facebook capability ($expected)", async ({ change, expected }) => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign({ connectedAccounts: [partnerAccount({
+      platform: "INSTAGRAM", boostedFacebookCrosspost: true, providerAccountId: "470", platformUserId: "partner:swello:470",
+      swelloAccountMapping: { remoteAccountId: 470, connectedAccountId: "acct-partner", platform: "INSTAGRAM", schedulable: true, facebookLinked: true,
+        creatorMapping: { campaignId: CAMPAIGN_ID, creatorUserId: USER_ID, revokedAt: null }, ...change },
+    })] }));
+    const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
+    const body = await res.json();
+    expect(body.connectedAccounts[0].boostedFacebookCrosspost).toBe(true);
+    expect(body.connectedAccounts[0].swelloFacebookLinked).toBe(expected);
+    expect(body.connectedAccounts[0]).not.toHaveProperty("swelloAccountMapping");
+  });
+  it.each([{ providerAccountId: null }, { providerAccountId: "471" }, { platformUserId: "partner:legacy" }, { platformUserId: "partner:swello:471" }])("refuses stale local identity %j", async patch => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign({ connectedAccounts: [partnerAccount({
+      platform: "INSTAGRAM", providerAccountId: "470", platformUserId: "partner:swello:470", ...patch,
+      swelloAccountMapping: { remoteAccountId: 470, connectedAccountId: "acct-partner", platform: "INSTAGRAM", schedulable: true, facebookLinked: true,
+        creatorMapping: { campaignId: CAMPAIGN_ID, creatorUserId: USER_ID, revokedAt: null } },
+    })] }));
+    const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
+    expect((await res.json()).connectedAccounts[0].swelloFacebookLinked).toBeNull();
+  });
   it("marks a PARTNER handle as partnerManaged:true", async () => {
     mocks.prisma.campaign.findFirst.mockResolvedValue(
       baseCampaign({
