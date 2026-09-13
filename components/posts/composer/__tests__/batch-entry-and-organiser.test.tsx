@@ -1371,6 +1371,68 @@ describe("the Plan batch names its videos too", () => {
  * by the list moving onto its own step.
  */
 describe("the Post batch still publishes", () => {
+  it("keeps approval and campaign identity on each video instead of the batch", async () => {
+    const user = userEvent.setup();
+    const lovable: ComposerCampaign = {
+      ...NORTH,
+      id: "camp-lovable",
+      name: "Lovable",
+      logoUrl: "https://example.test/lovable.png",
+    };
+    const phrasly: ComposerCampaign = {
+      ...GLOW,
+      id: "camp-phrasly",
+      name: "Phrasly",
+      logoUrl: null,
+      fulfilment: "BOOSTED",
+      brandId: "brand-phrasly",
+      brand: { orgType: "BRAND" },
+      requireApproval: true,
+      approvalMode: "ON_SITE",
+      connectedAccounts: [{ id: "partner-ig", platform: "INSTAGRAM", username: "partner", provider: "PARTNER", tokenExpiresAt: null, swelloInstagramAvailable: true }],
+    };
+    render(<NewVideoComposer campaigns={[lovable, phrasly]} onCreated={vi.fn()} onConnectAccounts={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
+    await user.click(screen.getByTestId("composer-videos-add"));
+    await pickDeal("video-1", /Lovable/);
+    await pickDeal("video-2", /Phrasly/);
+    await user.click(advance());
+    await user.click(advance());
+    fireEvent.change(screen.getByTestId("batch-video-input"), { target: { files: [videoFile("lovable.mp4"), videoFile("phrasly.mp4")] } });
+    await waitFor(() => expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy());
+
+    expect(screen.queryByTestId("composer-require-approval")).toBeNull();
+    const firstApproval = screen.getByTestId("composer-require-approval-video-1");
+    const secondApproval = screen.getByTestId("composer-require-approval-video-2");
+    expect(firstApproval).toHaveAttribute("aria-checked", "true");
+    expect(secondApproval).toHaveAttribute("aria-checked", "true");
+    expect(secondApproval).toBeDisabled();
+    await user.click(firstApproval);
+    expect(firstApproval).toHaveAttribute("aria-checked", "false");
+    expect(secondApproval).toHaveAttribute("aria-checked", "true");
+
+    await user.click(advance());
+    const firstCopy = screen.getByTestId("composer-copy-video-1");
+    const secondCopy = screen.getByTestId("composer-copy-video-2");
+    expect(firstCopy.querySelector('img[src="https://example.test/lovable.png"]')).toBeTruthy();
+    expect(firstCopy).not.toHaveTextContent("Boosted");
+    expect(secondCopy).toHaveTextContent("Phrasly");
+    expect(secondCopy).toHaveTextContent("P");
+    expect(secondCopy).toHaveTextContent("Boosted");
+    expect(screen.getByTestId("cover-vid-1")).toBeTruthy();
+    expect(screen.queryByTestId("cover-vid-2")).toBeNull();
+
+    await user.click(advance()); // -> platforms
+    await user.click(within(screen.getByTestId("composer-batch-platform-video-2")).getByRole("radio", { name: /Normal/ }));
+    await user.click(screen.getByRole("button", { name: /^Back/ })); // -> caption
+    expect(screen.getByTestId("composer-copy-video-2")).not.toHaveTextContent("Boosted");
+    expect(screen.getByTestId("cover-vid-2")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^Back/ })); // -> files
+    expect(screen.getByTestId("composer-require-approval-video-1")).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("composer-require-approval-video-2")).toHaveAttribute("aria-checked", "true");
+  });
+
   it("changes one video's deal and cover rail without changing its sibling", async () => {
     const user = userEvent.setup();
     const boosted: ComposerCampaign = { ...GLOW, fulfilment: "BOOSTED", connectedAccounts: [{ id: "partner-ig", platform: "INSTAGRAM", username: "partner", provider: "PARTNER", tokenExpiresAt: null, swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: true }] };
@@ -1438,6 +1500,7 @@ describe("the Post batch still publishes", () => {
     await waitFor(() =>
       expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy(),
     );
+    await user.click(screen.getByTestId("composer-require-approval-video-1"));
 
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
@@ -1456,9 +1519,13 @@ describe("the Post batch still publishes", () => {
       JSON.parse(String((c[1] as RequestInit).body)),
     );
     expect(bodies.map((b) => b.videoId)).toEqual(["vid-1", "vid-2"]);
-    // Each row carries the time shown in its own picker; no hidden gap applies.
-    expect(bodies[0].scheduledAt).toBe(bodies[1].scheduledAt);
+    // Turning off the first row's approval hold can move only that row to its
+    // shorter valid default; the submitted times remain independently keyed.
+    expect(new Date(bodies[0].scheduledAt).getTime()).toBeLessThan(
+      new Date(bodies[1].scheduledAt).getTime(),
+    );
     expect(bodies[0].accountIds).toEqual(["acc-tiktok"]);
+    expect(bodies.map((body) => body.creatorRequireApproval)).toEqual([false, true]);
     // ⛳ AND NOTHING WENT TO AN EDITOR.
     expect(
       fetchMock.mock.calls.filter((c) =>

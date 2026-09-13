@@ -470,7 +470,7 @@ describe("MANUAL creators tick their own steps", () => {
 });
 
 
-it("shows Benson's existing booking URL on accounts, keeping native Start and credits completion", async () => {
+it("shows Benson's existing booking URL on accounts without a duplicate Start action", async () => {
   const user = userEvent.setup();
   const roadmap = sequence({ currentIndex: 0, selfServe: true });
   roadmap.partnerCallBookingUrl = "https://example.com/existing-booking";
@@ -484,5 +484,6 @@ it("shows Benson's existing booking URL on accounts, keeping native Start and cr
   await user.click(screen.getByRole("button", { name: "Connect your accounts" }));
   const accounts = within(screen.getByTestId("onboarding-step-accounts"));
   expect(await accounts.findByRole("link", { name: "Book a call with Benson" })).toHaveAttribute("href", roadmap.partnerCallBookingUrl);
-  expect(accounts.getByRole("link", { name: "Start" })).toHaveAttribute("href", roadmap.steps[1].href);
+  expect(accounts.queryByRole("link", { name: "Start" })).toBeNull();
+  expect(accounts.getByRole("button", { name: "Mark as completed" })).toBeEnabled();
 });

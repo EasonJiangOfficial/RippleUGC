@@ -118,6 +118,7 @@ interface CampaignAccount {
   swelloYouTubeDefaultsAvailable?: boolean;
   swelloInstagramAvailable?: boolean;
   swelloFacebookCrosspostAvailable?: boolean;
+  boostedFacebookCrosspost?: boolean | null;
   id: string;
   platform: string;
   username: string;
@@ -918,6 +919,11 @@ function AutoPosterPageInner() {
                   // normal-rail account and the boosted half of the toggle
                   // shows an empty list — see `accountMatchesRail`.
                   provider: a.provider ?? null,
+                  swelloTikTokDefaultsAvailable: a.swelloTikTokDefaultsAvailable,
+                  swelloYouTubeDefaultsAvailable: a.swelloYouTubeDefaultsAvailable,
+                  swelloInstagramAvailable: a.swelloInstagramAvailable,
+                  swelloFacebookCrosspostAvailable: a.swelloFacebookCrosspostAvailable,
+                  boostedFacebookCrosspost: a.boostedFacebookCrosspost,
                 })),
               }))}
               onCreated={() => {

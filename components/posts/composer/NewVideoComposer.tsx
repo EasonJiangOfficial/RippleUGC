@@ -1801,12 +1801,13 @@ export function NewVideoComposer({
 
   const batchLeadFor = useCallback((ref: string) => {
     const rowCampaign = campaignById.get(campaignForRef(ref));
-    return batchPostLeadTime(resolvedBatchSettings(ref), {
+    const rowSettings = resolvedBatchSettings(ref);
+    return batchPostLeadTime(rowSettings, {
       campaign: rowCampaign,
-      creatorRequireApproval: requireApproval,
+      creatorRequireApproval: rowSettings.creatorRequireApproval,
       planning: path !== "post",
     });
-  }, [campaignById, campaignForRef, path, requireApproval, resolvedBatchSettings]);
+  }, [campaignById, campaignForRef, path, resolvedBatchSettings]);
 
   const batchLeadWarnings = useMemo(() => {
     if (!batch) return {} as Readonly<Record<string, string>>;
@@ -2827,7 +2828,8 @@ export function NewVideoComposer({
             ...serializeBatchPostSettings(resolvedBatchSettings(item.ref)),
             videoId: item.videoId,
             scheduledAt: at.toISOString(),
-            creatorRequireApproval: requireApproval,
+            creatorRequireApproval:
+              resolvedBatchSettings(item.ref).creatorRequireApproval !== false,
           }),
         });
         if (res.ok) {
@@ -4229,10 +4231,19 @@ export function NewVideoComposer({
                     dealName:
                       campaigns.find((c) => c.id === campaignForRef(v.id))
                         ?.name ?? null,
+                    creatorRequireApproval:
+                      resolvedBatchSettings(v.id).creatorRequireApproval !== false,
+                    approvalRequiredByBrand: (() => {
+                      const rowCampaign = campaignById.get(campaignForRef(v.id));
+                      return Boolean(rowCampaign?.brandId && rowCampaign.brand?.orgType === "BRAND" && rowCampaign.requireApproval === true && rowCampaign.approvalMode !== "NONE");
+                    })(),
                   }))}
                   onAdd={addQueueFiles}
                   onRemove={removeQueueItem}
                   onAssign={assignQueueItem}
+                  onRequireApproval={(id, value) =>
+                    updateBatchSettings(id, (current) => ({ ...current, creatorRequireApproval: value }))
+                  }
                   blocked={batchBlockHere}
                 />
               ) : (
@@ -4270,7 +4281,7 @@ export function NewVideoComposer({
                   the "On: Ripple holds this post at Pending approval…"
                   sentence is gone. The label plus the switch's own on/off
                   state carry it. Do not put one back. */}
-              <Toggle
+              {!batch && <Toggle
                 checked={requireApproval}
                 onChange={setRequireApproval}
                 tone="blue"
@@ -4278,7 +4289,7 @@ export function NewVideoComposer({
                 className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
                 testId="composer-require-approval"
                 label="Require approval before publishing"
-              />
+              />}
 
               {/* NO raw-clips area here. The `video` step is POST-ONLY
                   (POST_TAIL has "video" where PLAN_TAIL has "clips"; both
@@ -4534,7 +4545,13 @@ export function NewVideoComposer({
                 setCampaignByRef(prev => ({ ...prev, [id]: nextCampaignId }));
                 const nextCampaign = campaignById.get(nextCampaignId);
                 const nextRail = nextCampaign?.fulfilment === "BOOSTED" ? "BOOSTED" : "NORMAL";
-                setBatchSettingsByRef(prev => ({ ...prev, [id]: seedBatchPostSettings(nextRail, eligibleAccounts(nextCampaign?.connectedAccounts ?? [], nextRail)) }));
+                setBatchSettingsByRef(prev => ({
+                  ...prev,
+                  [id]: {
+                    ...seedBatchPostSettings(nextRail, eligibleAccounts(nextCampaign?.connectedAccounts ?? [], nextRail)),
+                    creatorRequireApproval: prev[id]?.creatorRequireApproval ?? true,
+                  },
+                }));
               }}
               /* ⛳ NAMING, ON BOTH BATCH PATHS FROM ONE PLACE. `stepsForPath`
                  heads every batch with this step, Plan and Post alike, so the
@@ -4787,9 +4804,9 @@ export function NewVideoComposer({
             <div className="space-y-3" data-testid="composer-batch-copy">
               <ul className="max-h-[28rem] space-y-3 overflow-y-auto">
                 {batchItems.map((item, i) => {
-                  const dealName =
-                    campaigns.find((c) => c.id === campaignForRef(item.ref))
-                      ?.name ?? null;
+                  const rowCampaign =
+                    campaigns.find((c) => c.id === campaignForRef(item.ref)) ?? null;
+                  const rowSettings = resolvedBatchSettings(item.ref);
                   const fromReference =
                     referenceByRef[item.ref]?.snapshot?.title?.trim();
                   return (
@@ -4805,9 +4822,12 @@ export function NewVideoComposer({
                         <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
                           {item.label}
                         </span>
-                        {dealName && (
-                          <span className="shrink-0 text-xs text-themed-dim">
-                            {dealName}
+                        {rowCampaign && (
+                          <span className="min-w-0 max-w-full flex-1 sm:flex-none">
+                            <DealOptionRow
+                              compact
+                              campaign={{ ...rowCampaign, fulfilment: rowSettings.rail }}
+                            />
                           </span>
                         )}
                       </div>
@@ -4859,7 +4879,7 @@ export function NewVideoComposer({
                       {/* Cover choice rides with the copy for this video, so a
                           batch is still one pass down the list. Only rows that
                           already have an uploaded file can have one. */}
-                      {resolvedBatchSettings(item.ref).rail === "NORMAL" && item.videoId && (
+                      {rowSettings.rail === "NORMAL" && item.videoId && (
                         <VideoCoverPicker videoId={item.videoId} />
                       )}
                     </li>

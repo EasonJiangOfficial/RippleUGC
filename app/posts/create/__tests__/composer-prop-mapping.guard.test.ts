@@ -68,6 +68,17 @@ describe("app/posts/create/page.tsx forwards every composer prop", () => {
     expect(jsx).toContain('approvalMode: c.approvalMode ?? "NONE"');
     expect(jsx).toContain("brand: c.brand ? { orgType: c.brand.orgType ?? null } : null");
   });
+
+  it("forwards every Swello account capability and stored Facebook choice", () => {
+    const jsx = callSite(page, "NewVideoComposer");
+    for (const field of [
+      "swelloTikTokDefaultsAvailable",
+      "swelloYouTubeDefaultsAvailable",
+      "swelloInstagramAvailable",
+      "swelloFacebookCrosspostAvailable",
+      "boostedFacebookCrosspost",
+    ]) expect(jsx).toContain(`${field}: a.${field}`);
+  });
 });
 
 /**

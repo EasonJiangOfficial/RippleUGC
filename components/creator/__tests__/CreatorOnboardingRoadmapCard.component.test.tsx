@@ -249,6 +249,25 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(screen.queryByTestId("step-media-lesson-1")).toBeNull();
   });
 
+  it("uses the booking link instead of Start when accounts is current in compact mode", () => {
+    mockHook.mockReturnValue({
+      roadmap: {
+        ...roadmap,
+        nextStep: roadmap.steps[1],
+        partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard compact />);
+    const current = within(screen.getByTestId("roadmap-compact-current"));
+    expect(current.getByRole("link", { name: "Book a call with Benson" })).toHaveAttribute(
+      "href",
+      "https://calendly.com/swello-ai/onboarding",
+    );
+    expect(current.queryByRole("link", { name: "Start" })).toBeNull();
+  });
+
   it("a step whose material failed to resolve renders exactly as it does today", () => {
     const empty = {
       ...roadmap,
@@ -350,7 +369,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
       "href",
       "https://cal.example/benson",
     );
-    expect(within(callRow).getByRole("link", { name: "Start" })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
+    expect(within(callRow).queryByRole("link", { name: "Start" })).toBeNull();
   });
 
   /**
@@ -406,7 +425,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
    * SPOTLIGHT_TARGETS for a step in this fixture turns it red.
    */
   it("NO checklist CTA carries a ?spotlight= param any more (SPOTLIGHT_TARGETS is empty)", () => {
-    for (const step of roadmap.steps) {
+    for (const step of roadmap.steps.filter((candidate) => candidate.id !== "accounts")) {
       mockHook.mockReturnValue({
         roadmap: { ...roadmap, nextStep: step },
         loading: false,
@@ -419,14 +438,17 @@ describe("CreatorOnboardingRoadmapCard", () => {
     }
   });
 
-  it("'Connect your accounts' CTA (as nextStep) navigates PLAIN — no spotlight param (destination has 4 ambiguous connect buttons)", () => {
+  it("'Connect your accounts' uses booking instead of a duplicate Start CTA", () => {
     const accountsNext = {
       ...roadmap,
       nextStep: roadmap.steps[1], // accounts
+      partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
     };
     mockHook.mockReturnValue({ roadmap: accountsNext, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    expect(within(screen.getByTestId("onboarding-step-accounts")).getByRole("link", { name: "Start" })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
+    const row = within(screen.getByTestId("onboarding-step-accounts"));
+    expect(row.queryByRole("link", { name: "Start" })).toBeNull();
+    expect(row.getByRole("link", { name: "Book a call with Benson" })).toHaveAttribute("href", accountsNext.partnerCallBookingUrl);
   });
 
   /**

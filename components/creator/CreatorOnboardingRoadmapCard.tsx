@@ -246,13 +246,26 @@ export function CreatorOnboardingRoadmapCard({
       {compact && !complete && currentStep && (
         <div data-testid="roadmap-compact-current" className="mt-4 flex items-start gap-2 text-sm">
           <span className="min-w-0 flex-1 text-themed">{currentStep.title}</span>
-          <StepActionLink
-            step={currentStep}
-            roadmap={roadmap}
-            className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
-          >
-            Start
-          </StepActionLink>
+          {currentStep.id === "accounts" ? (
+            roadmap.partnerCallBookingUrl ? (
+              <a
+                href={roadmap.partnerCallBookingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+              >
+                Book a call with Benson
+              </a>
+            ) : null
+          ) : (
+            <StepActionLink
+              step={currentStep}
+              roadmap={roadmap}
+              className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+            >
+              Start
+            </StepActionLink>
+          )}
         </div>
       )}
 
@@ -436,7 +449,10 @@ export function CreatorOnboardingRoadmapCard({
                               Book a call with Benson
                             </a>
                           )}
-                          {state !== "done" && step.id !== "credits" && !(step.id === "discord" && roadmap.discord) && (
+                          {/* Account connection is handled by the booking CTA
+                              beside this slot; a second generic Start link asks
+                              the creator to take two different actions. */}
+                          {state !== "done" && step.id !== "credits" && step.id !== "accounts" && !(step.id === "discord" && roadmap.discord) && (
                             <StepActionLink
                               step={step}
                               roadmap={roadmap}
