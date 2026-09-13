@@ -179,7 +179,7 @@ describe("post detail page — platform card click-through", () => {
     const link = screen.queryByRole("link", { name: /@iggy/ });
     if (mode === "verified") {
       expect(link).toHaveAttribute("href", "https://www.instagram.com/reel/verified/");
-      expect(screen.getByText("Provider-chosen times")).toBeInTheDocument();
+      expect(screen.getByLabelText(/INSTAGRAM.*@iggy.*posted/)).toBeInTheDocument();
     } else expect(link).toBeNull();
   });
   it("links each PUBLISHED target to its live post via the shared URL builder", async () => {

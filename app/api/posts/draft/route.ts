@@ -27,8 +27,8 @@
  *                        CreativePhase enum lives on ScheduledPost since
  *                        the 20260523_creative_phase migration)
  *
- * Rate-limited (60/min) and plan-gated identically to POST /api/posts so
- * a free-trial-expired user can't flood the planner with draft rows.
+ * Rate-limited (60/min). Empty planning rows are not subject to posting quotas;
+ * publishing eligibility is checked when a creator schedules a finished post.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";

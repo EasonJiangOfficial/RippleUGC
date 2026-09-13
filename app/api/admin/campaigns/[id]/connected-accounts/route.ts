@@ -35,6 +35,8 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { saveBoostedFacebookCrosspost, BoostedFacebookCrosspostRefusal } from "@/lib/connected-account/boosted-facebook-crosspost";
+import { saveBoostedFacebookScrapeSource, BoostedFacebookScrapeSourceRefusal } from "@/lib/connected-account/boosted-facebook-scrape-source";
+import { facebookResourceKind } from "@/lib/partner-analytics/facebook-resource-kind";
 import { requireAdmin } from "@/lib/admin-auth";
 import { probeBoostedReadability } from "@/lib/connected-account/boosted-readability";
 // Opted in to the SCOPED admin layer (owner 2026-08-26): "the admin partner
@@ -150,6 +152,10 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
     provider: string;
     disconnectedAt: string | null;
     campaignId: string | null;
+    boostedFacebookCrosspost?: boolean | null;
+    swelloFacebookLinked?: boolean | null;
+    facebookScrapeUrl?: string | null;
+    facebookResourceKind?: "PAGE" | "PROFILE";
   }>;
 }> {
   const campaign = await prisma.campaign
@@ -168,11 +174,18 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
         disconnectedAt: true,
         campaignId: true,
         boostedFacebookCrosspost: true,
+        boostedFacebookScrapeUrl: true,
+        boostedFacebookSyncState: true,
         swelloAccountMapping: { select: { facebookLinked: true } },
       },
       orderBy: { platform: "asc" },
     })
-    .catch(() => []);
+    .catch((error: unknown) => {
+      // Missing newly-required metadata must be visible to operators instead
+      // of rendering a blank URL that looks like a successful empty value.
+      if ((error as { code?: unknown })?.code === "P2022") throw error;
+      return [];
+    });
 
   return {
     campaignName: campaign.name,
@@ -185,6 +198,10 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
       campaignId: a.campaignId,
       boostedFacebookCrosspost: a.boostedFacebookCrosspost ?? null,
       swelloFacebookLinked: a.swelloAccountMapping?.facebookLinked ?? null,
+      ...(a.platform === "INSTAGRAM" ? {
+        facebookScrapeUrl: a.boostedFacebookScrapeUrl ?? null,
+        facebookResourceKind: facebookResourceKind(a.boostedFacebookSyncState),
+      } : {}),
     })),
   };
 }
@@ -316,12 +333,19 @@ async function postHandler(req: Request, { params }: Params) {
 async function patchHandler(req: Request, { params }: Params) {
   const { error } = await requireAdmin("boosted-accounts.attach");
   if (error) return error;
-  const parsed = z.object({ connectedAccountId: z.string().min(1), boostedFacebookCrosspost: z.boolean() }).strict().safeParse(await parseJsonBody(req));
-  if (!parsed.success) return NextResponse.json({ error: "Choose an Instagram account and an explicit Facebook cross-post setting.", reason: "INVALID_INPUT" }, { status: 400 });
+  const parsed = z.union([
+    z.object({ connectedAccountId: z.string().min(1), boostedFacebookCrosspost: z.boolean() }).strict(),
+    z.object({ connectedAccountId: z.string().min(1), facebookScrapeUrl: z.string().min(1).max(500).nullable(), facebookResourceKind: z.enum(["PAGE", "PROFILE"]) }).strict(),
+  ]).safeParse(await parseJsonBody(req));
+  if (!parsed.success) return NextResponse.json({ error: "Choose one explicit Instagram Facebook setting.", reason: "INVALID_INPUT" }, { status: 400 });
   try {
-    return NextResponse.json(await saveBoostedFacebookCrosspost({ ...parsed.data, campaignId: (await params).id }));
+    const campaignId = (await params).id;
+    return NextResponse.json("boostedFacebookCrosspost" in parsed.data
+      ? await saveBoostedFacebookCrosspost({ ...parsed.data, campaignId })
+      : await saveBoostedFacebookScrapeSource({ ...parsed.data, campaignId }));
   } catch (error) {
     if (error instanceof BoostedFacebookCrosspostRefusal) return NextResponse.json({ error: error.message, reason: error.reason }, { status: 409 });
+    if (error instanceof BoostedFacebookScrapeSourceRefusal) return NextResponse.json({ error: error.message, reason: error.reason }, { status: error.reason === "INVALID_URL" ? 400 : 409 });
     throw error;
   }
 }

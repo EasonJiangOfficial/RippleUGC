@@ -634,6 +634,57 @@ describe("Instagram Facebook crosspost preference", () => {
   });
 });
 
+describe("Facebook public analytics URL", () => {
+  function setup(sourceUrl: string | null, preference: boolean) {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        return jsonResponse({ ok: true, connectedAccountId: "acct_1", ...body });
+      }
+      return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, creatorAccounts: [{
+        ...DETAIL_ADMIN_CONTROLLED.creatorAccounts[0], provider: "PARTNER",
+        boostedFacebookCrosspost: preference, swelloFacebookLinked: true,
+        facebookScrapeUrl: sourceUrl, facebookResourceKind: "PAGE",
+      }] });
+    });
+  }
+
+  async function open() {
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await screen.findByRole("switch", { name: "Crosspost @handle1 to Facebook" });
+  }
+
+  it("saves a Page URL while explicit cross-posting false stays false", async () => {
+    setup(null, false);
+    await open();
+    fireEvent.change(screen.getByLabelText("Facebook Page or public-profile URL for @handle1"), { target: { value: "https://facebook.com/acme?utm_source=test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Facebook analytics URL for @handle1" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH" && JSON.parse(String(init.body)).facebookScrapeUrl)).toBe(true));
+    const write = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!;
+    expect(JSON.parse(String(write[1].body))).toEqual({ connectedAccountId: "acct_1", facebookScrapeUrl: "https://facebook.com/acme?utm_source=test", facebookResourceKind: "PAGE" });
+    expect(screen.getByRole("switch", { name: "Crosspost @handle1 to Facebook" })).not.toBeChecked();
+  });
+
+  it("clears the URL while explicit cross-posting true stays true", async () => {
+    setup("https://www.facebook.com/acme", true);
+    await open();
+    fireEvent.change(screen.getByLabelText("Facebook Page or public-profile URL for @handle1"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear Facebook analytics URL for @handle1" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(true));
+    const write = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!;
+    expect(JSON.parse(String(write[1].body))).toEqual({ connectedAccountId: "acct_1", facebookScrapeUrl: null, facebookResourceKind: "PAGE" });
+    expect(screen.getByRole("switch", { name: "Crosspost @handle1 to Facebook" })).toBeChecked();
+  });
+
+  it("explains that the URL is analytics-only and does not enable posting", async () => {
+    setup(null, false);
+    await open();
+    expect(screen.getByText("Used to find public Facebook posts for analytics. Does not connect or enable posting; Boosted publishing still uses Instagram cross-posting.")).toBeInTheDocument();
+  });
+});
+
 describe("detach", () => {
   it("confirms, then DELETEs and reports success", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);

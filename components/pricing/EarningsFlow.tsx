@@ -88,6 +88,7 @@ import {
   PLAN_AUTOMATED_LEGS,
   VIDEO_LEGS,
   computeEarningsFlow,
+  computeDealCapacityProjection,
   computePlanVideoDay,
   exceedsPhysicalDay,
   formatHours,
@@ -1449,6 +1450,11 @@ function JumpBeat({
     planEditingBudget(rec.needs, rec.recommended),
   );
   const impossibleDay = exceedsPhysicalDay(answers);
+  const dealCapacity =
+    rec.needs.deals > 0 &&
+    (rec.recommended === "pro" || rec.recommended === "max")
+      ? computeDealCapacityProjection(answers, rec.recommended, rec.needs.deals)
+      : null;
   /**
    * Today first, then every sold tier — Lite included, because a comparison
    * that hides the tier the reader can also buy is an argument, not a figure.
@@ -1579,6 +1585,14 @@ function JumpBeat({
       {day.cappedByPlan ? (
         <p className="nums mt-4 max-w-[46ch] text-body-sm text-[var(--loud-muted)]">
           {t("flow.jump.cap", { plan, cap: day.postsPerDay })}
+        </p>
+      ) : null}
+      {dealCapacity &&
+      !dealCapacity.capacityLimitedByInput &&
+      dealCapacity.capacityScenario.totalMonthlyEarnings >
+        dealCapacity.sameVolume.totalMonthlyEarnings ? (
+        <p className="nums mt-4 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
+          {t("flow.capacity.scenario", { same: formatMoney(dealCapacity.sameVolume.totalMonthlyEarnings), deals: dealCapacity.scenarioDeals, videos: dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 }), scenario: formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings), limit: t(rec.recommended === "pro" ? "flow.capacity.proLimit" : "flow.capacity.maxLimit") })}
         </p>
       ) : null}
 

@@ -11,8 +11,9 @@ const requested = "2026-09-13T00:10:00Z";
 const instagramTime = "2026-09-12T23:47:00Z";
 const tiktokTime = "2026-09-13T00:29:00Z";
 const target = (platform: string, time: string | null) => ({
+  status: "SCHEDULED",
   viewCount: null, connectedAccount: { platform, username: `${platform.toLowerCase()}_creator` },
-  remoteScheduledFor: time, providerStatus: "queued", providerPostedAt: "2026-09-13T00:31:00Z",
+  remoteScheduledFor: time, providerStatus: "queued" as string | null, providerPostedAt: "2026-09-13T00:31:00Z",
 });
 
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); });
@@ -30,16 +31,15 @@ async function mount(targets: ReturnType<typeof target>[]) {
 }
 
 describe("provider-returned scheduling in the planner row", () => {
-  it("shows each returned account time, keeping requested and published instants separate", async () => {
+  it("shows compact returned account times without a competing requested summary", async () => {
     const { cell, onRowClick } = await mount([target("INSTAGRAM", instagramTime), target("TIKTOK", tiktokTime)]);
-    expect(within(cell).getByText("Swello scheduled")).toBeInTheDocument();
-    expect(within(cell).getByText(/Requested/)).toBeInTheDocument();
+    expect(within(cell).queryByText(/Requested|Swello scheduled/)).toBeNull();
     expect(Array.from(cell.querySelectorAll("time")).map(el => el.dateTime)).toEqual([instagramTime, tiktokTime]);
-    const format = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+    const format = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     expect(Array.from(cell.querySelectorAll("time")).map(el => el.textContent)).toEqual([instagramTime, tiktokTime].map(time => format.format(new Date(time))));
-    expect(cell.textContent).toContain("INSTAGRAM");
-    expect(cell.textContent).toContain("TIKTOK");
-    fireEvent.click(within(cell).getByText("Swello scheduled"));
+    expect(within(cell).getByLabelText(/INSTAGRAM.*queued/i)).toBeInTheDocument();
+    expect(within(cell).getByLabelText(/TIKTOK.*queued/i)).toBeInTheDocument();
+    fireEvent.click(cell.querySelector("time")!);
     expect(onRowClick).not.toHaveBeenCalled();
   });
   it.each([{ targets: [] }, { targets: [target("INSTAGRAM", null)] }, { targets: [target("INSTAGRAM", "invalid")] }])("keeps native or missing-provider rows unchanged (%j)", async ({ targets }) => {
@@ -55,8 +55,22 @@ describe("provider-returned scheduling in the planner row", () => {
   });
   it("labels Instagram and Facebook as one shared returned time", async () => {
     const { cell } = await mount([{ ...target("INSTAGRAM", instagramTime), igFacebookCrosspost: true } as ReturnType<typeof target>]);
-    expect(within(cell).getByText(/INSTAGRAM \+ FACEBOOK/)).toBeInTheDocument();
+    expect(within(cell).getByLabelText(/INSTAGRAM \+ FACEBOOK/)).toBeInTheDocument();
     expect(cell.querySelectorAll("time")).toHaveLength(1);
     expect(cell.querySelector("time")?.dateTime).toBe(instagramTime);
+  });
+  it("lets authoritative failure override a stale assigned provider status", async () => {
+    const failed = { ...target("INSTAGRAM", instagramTime), status: "FAILED", providerStatus: "assigned" };
+    const { cell } = await mount([failed]);
+    expect(within(cell).getByText(/failed/)).toBeInTheDocument();
+    expect(within(cell).queryByText("assigned")).toBeNull();
+    expect(cell.querySelector("time")?.dateTime).toBe(instagramTime);
+  });
+  it("shows a failed account even when no provider time was returned", async () => {
+    const failed = { ...target("TIKTOK", null), status: "FAILED", providerStatus: null };
+    const { cell } = await mount([failed]);
+    expect(within(cell).getByText("failed")).toBeInTheDocument();
+    expect(cell.querySelector("time")).toBeNull();
+    expect(within(cell).getByLabelText(/TIKTOK.*no returned time.*FAILED/i)).toBeInTheDocument();
   });
 });

@@ -296,9 +296,36 @@ export const NORMAL_DEAL: HarnessWorld = {
   })),
 };
 
+// Provider-backed targets exercise actual returned times and derived Facebook
+// presentation without fetching or submitting anything to a live provider.
+const PROVIDER_ACCOUNTS = ACCOUNTS.map(account => ({
+  ...account, id: `boosted-${account.id}`, provider: "PARTNER",
+  swelloTikTokDefaultsAvailable: account.platform === "TIKTOK",
+  swelloYouTubeDefaultsAvailable: account.platform === "YOUTUBE",
+  swelloInstagramAvailable: account.platform === "INSTAGRAM",
+  swelloFacebookCrosspostAvailable: account.platform === "INSTAGRAM",
+  boostedFacebookCrosspost: account.platform === "INSTAGRAM",
+}));
+export const BOOSTED_PROVIDER: HarnessWorld = {
+  ...BOOSTED_DEAL,
+  campaigns: [{ ...CAMPAIGNS[0], fulfilment: "BOOSTED", requiredPlatforms: [], connectedAccounts: [...ACCOUNTS, ...PROVIDER_ACCOUNTS] }],
+  posts: [post("provider-scheduled", {
+    description: "Boosted platform schedule preview", premiumRail: true,
+    publishTransport: "SWELLO", publishHandoff: null,
+    video: { id: "provider-video", filename: "preview.mp4", thumbnailUrl: null },
+    targets: PROVIDER_ACCOUNTS.map((account, index) => ({
+      id: `provider-target-${index}`, connectedAccount: account, status: "SCHEDULED",
+      remoteScheduledFor: hours(5 + index / 4), providerStatus: "assigned",
+      igFacebookCrosspost: account.platform === "INSTAGRAM", swelloUseAccountDefaults: true,
+      youtubeTitle: "Boosted platform schedule preview", viewCount: null,
+    })),
+  })],
+};
+
 export const HARNESS_WORLDS = {
   populated: POPULATED,
   boostedDeal: BOOSTED_DEAL,
+  boostedProvider: BOOSTED_PROVIDER,
   normalDeal: NORMAL_DEAL,
   firstRun: FIRST_RUN,
   emptyQueue: EMPTY_QUEUE,

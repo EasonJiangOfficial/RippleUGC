@@ -72,6 +72,15 @@ describe("documented requests and retries", () => {
 });
 
 describe("public profile provider contract", () => {
+  it.each(["opaque_profile_id", "pfbid0abc-XYZ_123"])("accepts an opaque resolved resource id %s", async resourceId => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ profile_id: resourceId })));
+    await expect(createFacebookResourceScraper("PROFILE", { apiKey: "synthetic", fetch }).resolveAccount("public-handle")).resolves.toBe(resourceId);
+  });
+  it("passes a validated public-profile URL to the resolver without query tracking", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ profile_id: "opaque_profile_id" })));
+    await createFacebookResourceScraper("PROFILE", { apiKey: "synthetic", fetch }).resolveAccount("https://m.facebook.com/profile.php?id=123&utm_source=x");
+    expect(new URL(fetch.mock.calls[0][0]).searchParams.get("url")).toBe("https://www.facebook.com/profile.php?id=123");
+  });
   it("uses verified profile resolver and cursor endpoint without page fallback", async () => {
     const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ profile_id: "4" }))).mockResolvedValueOnce(new Response(JSON.stringify({ results: [post({author:{id:"4"},video_view_count:null})], cursor:"opaque-next" })));
     const client=createFacebookResourceScraper("PROFILE",{apiKey:"synthetic",fetch});

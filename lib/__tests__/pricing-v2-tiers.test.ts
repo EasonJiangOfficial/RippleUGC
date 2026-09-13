@@ -323,7 +323,6 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     // software set".
     const softwareRows = [
       "Google Drive batch auto-import",
-      "AI Video Feedback (brain-response scoring)",
       "Auto-feedback via Discord & Slack",
     ];
     for (const name of softwareRows) {

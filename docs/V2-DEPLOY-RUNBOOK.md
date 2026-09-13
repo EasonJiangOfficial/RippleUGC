@@ -1,5 +1,13 @@
 # V2 DEPLOY RUNBOOK
 
+**Latest verified snapshot — 2026-09-13 12:43 UTC:** a read-only production
+migration inventory found 173 local directories, 172 applied, one pending and
+zero unresolved rows. Only `20260913010000_boosted_facebook_scrape_url` remains.
+The owner approved this one nullable TEXT column after tests and review; no
+backfill, deletion, posting change or earlier cutover replay is authorized here.
+This snapshot supersedes the historical pending counts below. The URL migration
+is not yet applied at this snapshot.
+
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
 prior Swello and planner properties migrations, including the approved
 Swello TikTok account-defaults consent migration, are applied. A read-only query through the
@@ -137,8 +145,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 172 migration
-   directories and 2 pending** against the 2026-09-10 00:29 UTC baseline (the figures §1 states, and the two
+   both move. **The current local candidate carries 173 migration
+   directories and 1 pending** against the 2026-09-13 12:43 UTC read (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -147,7 +155,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (1 as of 2026-09-08 01:29 UTC).
+2. **The current pending migrations in §1** (1 as of 2026-09-13 12:43 UTC).
    Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -436,24 +444,29 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-10 00:29 UTC
+### Current production snapshot — 2026-09-13 12:43 UTC
 
-`prisma/migrations/` has **172** migration directories in this branch. The historical
-verified main baseline has all 165 of its directories applied successfully.
-Swello's five 20260910 sound/consent/journal migrations applied with PR 1674.
-**2 are pending** in the local candidate, in lexical apply order:
+`prisma/migrations/` has **173** migration directories in this branch. A fresh
+read-only production query verified 172 applied and zero unresolved migrations.
+**1 is pending** in the local candidate, in lexical apply order:
 
 ```text
-20260910140000_user_earnings_answered_at
-20260913000000_boosted_facebook_crosspost_default
+20260913010000_boosted_facebook_scrape_url
 ```
 
-The new `20260913000000_boosted_facebook_crosspost_default` migration adds only
+This pending migration adds only `ConnectedAccount.boostedFacebookScrapeUrl`
+as nullable TEXT, with no default or backfill. It is analytics-only and does not
+change the Instagram cross-post toggle or create a Facebook publishing account.
+The owner approved application after checks pass. The earlier earnings-answer
+and Facebook-default migrations are already applied. The paragraphs below are
+historical descriptions, not a current pending list.
+
+The already-applied `20260913000000_boosted_facebook_crosspost_default` migration added only
 `ConnectedAccount.boostedFacebookCrosspost BOOLEAN`, nullable and without a default
 or backfill. NULL is unknown, false is explicit off, and true is opt-in for new
 Boosted Instagram targets. It does not change provider-observed Facebook linkage
-or existing posts. It was prepared locally only; production application still
-requires explicit owner approval and a fresh pending/checksum read.
+or existing posts. Its successful production application was verified in the
+2026-09-13 12:43 UTC inventory; do not apply it again.
 
 These add nullable/defaultless TikTok sound columns to `PostTarget` and
 `DriveWatchFolder`, nullable warning evidence to `SwelloOperation`, the

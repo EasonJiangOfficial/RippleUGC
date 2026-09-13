@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   findAccounts: vi.fn(), transaction: vi.fn(), snapshot: vi.fn(), pay: vi.fn(), mirror: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { connectedAccount: { findMany: mocks.findAccounts }, $transaction: mocks.transaction } }));
-vi.mock("@/lib/site-settings", () => ({ getSiteSettings: vi.fn().mockResolvedValue({ viewFreezeDays: 14 }) }));
+vi.mock("@/lib/site-settings", () => ({ getSiteSettings: vi.fn().mockResolvedValue({ viewFreezeDays: 14, refreshOrchestratorHour: null, autoRefreshHour: 6, autoRefreshEnabled: true }) }));
 vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({ loadCampaignPaySnapshot: mocks.pay }));
 vi.mock("@/lib/analytics/view-snapshots", () => ({ appendViewSnapshot: mocks.snapshot }));
 vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({ mirrorThumbnails: mocks.mirror, platformPostThumbnailFields: () => ({ mediaUrl: null, thumbnailMirroredAt: null }) }));
@@ -31,7 +31,7 @@ beforeEach(() => {
   mocks.mirror.mockResolvedValue([{}]); mocks.snapshot.mockResolvedValue(undefined);
   mocks.findAccounts.mockResolvedValue([account()]);
 });
-const persist = (over = {}) => persistFacebookPage({ account: account(), expected: null, state: state(), page: page(), now: NOW, siteFreezeDays: 14, ...over });
+const persist = (over = {}) => persistFacebookPage({ account: account(), expected: null, state: state(), page: page(), now: NOW, siteFreezeDays: 14, autoRefreshHour: 6, ...over });
 describe("durable Facebook pagination", () => {
   it("reaches newly attached accounts beyond 100 accounts waiting for refresh", async () => {
     const waiting = Array.from({ length: 100 }, (_, i) => ({ ...account(), id: `waiting-${i}`, boostedFacebookSyncState: { ...state(), nextSyncAt: "2026-09-07T14:00:00Z" } }));
@@ -46,7 +46,7 @@ describe("durable Facebook pagination", () => {
     const scraper = { resolvePage: vi.fn().mockResolvedValue("123"), posts: vi.fn().mockResolvedValue(page("next")) };
     expect(await runBoostedFacebookRefresh({ scraper, now: () => NOW, maxPages: 1 })).toMatchObject({ pages: 1, discovered: 1 });
     const checkpoint = mocks.tx.connectedAccount.update.mock.calls.at(-1)![0].data.boostedFacebookSyncState;
-    expect(checkpoint).toMatchObject({ cursor: "next", phase: "history", completedAt: null });
+    expect(checkpoint).toMatchObject({ cursor: "next", phase: "history", completedAt: null, nextSyncAt: NOW.toISOString() });
   });
   it("resumes the persisted cursor on the next pass", async () => {
     const saved = { ...state(), cursor: "resume", revision: 1 };
@@ -57,7 +57,7 @@ describe("durable Facebook pagination", () => {
     await runBoostedFacebookRefresh({ scraper, now: () => NOW, maxPages: 1 });
     expect(scraper.resolvePage).not.toHaveBeenCalled();
     expect(scraper.posts).toHaveBeenCalledWith("123", "resume", undefined);
-    expect(mocks.tx.connectedAccount.update).toHaveBeenCalledWith(expect.objectContaining({ data: { boostedFacebookSyncState: expect.objectContaining({ phase: "refresh", completedAt: NOW.toISOString() }) } }));
+    expect(mocks.tx.connectedAccount.update).toHaveBeenCalledWith(expect.objectContaining({ data: { boostedFacebookSyncState: expect.objectContaining({ phase: "refresh", completedAt: NOW.toISOString(), nextSyncAt: "2026-09-08T06:00:00.000Z" }) } }));
   });
   it("steady refresh uses the deal's date window and does not rewalk all history", async () => {
     const saved = { ...state(), phase: "refresh", completedAt: NOW.toISOString() };
@@ -77,7 +77,7 @@ describe("durable Facebook pagination", () => {
     expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
   });
   it("rejects repeated/cyclic cursor pages", () => {
-    expect(() => checkpointFacebookPage({ ...state(), cursor: "A", previousCursor: "B" }, page("B"), NOW)).toThrow("payload");
+    expect(() => checkpointFacebookPage({ ...state(), cursor: "A", previousCursor: "B" }, page("B"), NOW, 6)).toThrow("payload");
   });
 });
 describe("page write invariants", () => {

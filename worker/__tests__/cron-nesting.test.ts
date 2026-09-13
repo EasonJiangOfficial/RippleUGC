@@ -207,6 +207,7 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // 56 -> 57: guarded Swello account import, every five minutes under housekeeping.
     // 57 -> 58: bounded authorized-intent recovery under publish role.
     // 58 -> 59: bounded default-off Swello status observer under housekeeping.
-    expect(sites.length).toBe(59);
+    // 59 -> 60: bounded pending Drive retry under publish.
+    expect(sites.length).toBe(60);
   });
 });

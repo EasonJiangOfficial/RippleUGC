@@ -475,6 +475,9 @@ export const landing = {
     "عام پوسٹنگ مفت ہے، روزانہ {posts} تک۔",
   "flow.jump.checkMinutes":
     "اپنے منٹ دیکھ لیجیے۔",
+  "flow.capacity.scenario": "اتنی ہی ویڈیوز پر: {same}/ماہ۔ {deals} فعال ڈیلز ({videos} ویڈیوز/دن) پر، ہر ڈیل کی ویڈیوز، معاوضہ اور فی ویڈیو وقت یکساں رکھنے سے: {scenario}/ماہ کی مثال۔ {limit}",
+  "flow.capacity.proLimit": "Pro میں زیادہ سے زیادہ 5 ڈیلز ہیں۔",
+  "flow.capacity.maxLimit": "Max میں ڈیلز کی حد نہیں؛ 10 ڈیلز صرف مثال ہیں، ضمانت نہیں۔",
   "flow.jump.timeHeading":
     "ایک ویڈیو کا وقت کہاں جاتا ہے",
   "flow.jump.leg.ideate":
@@ -604,11 +607,10 @@ export const landing = {
   "plan.line.max.1": "لامحدود UGC ڈیلز، {boosted} بوسٹڈ شامل",
   "plan.line.max.2": "ویڈیو ایڈیٹنگ آپ کے لیے",
   "plan.line.max.3": "ہر ماہ {credits} کریڈٹس",
-  "plan.line.max.4": "AI ریسرچ ایجنٹ، 4x پلانر رن وے",
+  "plan.line.max.4": "AI ریسرچ ایجنٹ",
   "plan.not.lite.0": "ویڈیو ایڈیٹنگ",
   "plan.not.lite.1": "بوسٹڈ ڈیلز",
   "plan.not.pro.0": "AI ریسرچ ایجنٹ",
-  "plan.not.pro.1": "پلانر رن وے",
   "plan.getHeading": "آپ کو کیا ملتا ہے",
   "plan.notHeading": "شامل نہیں",
   "plan.recommendedForYou": "آپ کے لیے تجویز کردہ",

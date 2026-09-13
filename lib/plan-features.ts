@@ -37,7 +37,6 @@ import {
 } from "@/lib/plan/boosted-campaigns";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import {
-  PLANNER_RUNWAY_ROWS_MAX,
   PREMIUM_POST_CREDITS,
 } from "@/lib/plan/max-benefits";
 import type { PlanTier } from "@/lib/plan-tiers";
@@ -695,21 +694,6 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
-    // PRO gained this on 2026-08, LITE on 2026-08-15. Gate: lib/sapient/access.ts
-    // → `isSoftwareFeatureEligible`. Asked directly whether "all the features"
-    // covered the AI ones that cost real money per use, the owner said yes; the
-    // COGS bound is the per-USER monthly scan cap in that module, which did not
-    // move, so widening admission raises nobody's ceiling.
-    // (The creator-facing PAGE is separately disabled right now —
-    // app/video-feedback/page.tsx redirects — but the API gate is live and the
-    // marketed claim must match the gate, not the temporary UI closure.)
-    feature: "AI Video Feedback (brain-response scoring)",
-    name: "AI Video Feedback (brain-response scoring)",
-    lite: true,
-    pro: true,
-    max: true,
-  },
-  {
     // PRO gained this on 2026-08, LITE on 2026-08-15. TWO gates move together
     // and both now admit LITE: the setup route
     // (app/api/brand/messaging/[platform]/feedback-channel) and the sessionless
@@ -737,25 +721,5 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     lite: true,
     pro: true,
     max: true,
-  },
-  {
-    // ⬅️ THE FIRST MAX-ONLY ROW SINCE THE 2026-08 PARITY PASS, AND IT IS
-    // ADDITIVE. `lite`/`pro` are `false` because the allowance did not exist
-    // for ANY tier before this row did — LITE and PRO keep the exact same 30
-    // open slots per campaign they have always had
-    // (`PLANNER_RUNWAY_ROWS_BASE`), and a guard
-    // (lib/plan/__tests__/max-benefits.test.ts) pins that 30 so it can never be
-    // lowered to flatter this row.
-    //
-    // Why it is worth a row at all: `ensureDailyRows` pre-creates empty,
-    // fillable planner slots per campaign and stops at the runway. 30 was sized
-    // as "ten days at 3/day" — for a MAX creator entitled to 100 API posts a
-    // day it is about two hours of one campaign. Marginal cost to Ripple: zero
-    // (empty Postgres rows with no video, no targets and no publish job).
-    feature: "Planner runway: open slots held per campaign",
-    name: "Planner runway: open slots held per campaign",
-    lite: false,
-    pro: false,
-    max: `${PLANNER_RUNWAY_ROWS_MAX} slots`,
   },
 ] as const;

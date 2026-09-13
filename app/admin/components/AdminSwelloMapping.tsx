@@ -21,11 +21,11 @@ export default function AdminSwelloMapping({ campaignId }: { campaignId: string 
     try {
       const response = await fetch(endpoint, { cache: "no-store" });
       const data = swelloMappingStatusSchema.safeParse(await response.json());
-      if (!response.ok || !data.success) throw new Error("Swello account status could not be loaded. Try again.");
+      if (!response.ok || !data.success) throw new Error("Boosted account status could not be loaded. Try again.");
       if (owner.current !== current) return;
       setStatus(data.data); setLoadedCampaignId(current.campaignId);
     } catch {
-      if (owner.current === current) { setStatus(null); setLoadedCampaignId(current.campaignId); setError("Swello account status could not be loaded. Try again."); }
+      if (owner.current === current) { setStatus(null); setLoadedCampaignId(current.campaignId); setError("Boosted account status could not be loaded. Try again."); }
     } finally { if (owner.current === current) setLoading(false); }
   }, [endpoint]);
   useEffect(() => {
@@ -37,7 +37,7 @@ export default function AdminSwelloMapping({ campaignId }: { campaignId: string 
     event.preventDefault();
     if (loadedCampaignId !== campaignId || saving || loading || !status?.available || !status.creatorUserId || status.mapping) return;
     const numericId = Number(remoteId);
-    if (!/^\d+$/.test(remoteId.trim()) || !Number.isSafeInteger(numericId) || numericId < 1 || numericId > 2_147_483_647) { setError("Enter the numeric Swello creator ID."); return; }
+    if (!/^\d+$/.test(remoteId.trim()) || !Number.isSafeInteger(numericId) || numericId < 1 || numericId > 2_147_483_647) { setError("Enter the numeric posting-service creator ID."); return; }
     const current = owner.current;
     setSaving(true); setError(null);
     try {
@@ -53,23 +53,23 @@ export default function AdminSwelloMapping({ campaignId }: { campaignId: string 
   const mapping = currentStatus?.mapping;
   return <Card className="p-5 space-y-4">
     <div className="flex items-start justify-between gap-3">
-      <div><h3 className="text-base font-semibold text-themed">Swello account link</h3><p className="mt-1 text-sm text-themed-dim">Link this deal to the creator Benson set up in Swello.</p></div>
+      <div><h3 className="text-base font-semibold text-themed">Boosted account link</h3><p className="mt-1 text-sm text-themed-dim">Link this deal to the creator configured for Boosted posting.</p></div>
       <button type="button" onClick={() => void load()} disabled={loading || saving} className="shrink-0 text-sm font-semibold text-themed disabled:opacity-40">Refresh</button>
     </div>
     {currentLoading ? <p role="status" className="text-sm text-themed-dim">Loading account link…</p> : null}
     {loadedCampaignId === campaignId && error ? <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p> : null}
-    {!currentLoading && currentStatus && !currentStatus.available ? <p className="text-sm text-themed-dim">{currentStatus.reason === "campaign_unavailable" ? "This deal is not available for a Swello link." : "Swello account linking is not available yet. Server setup is required."}</p> : null}
+    {!currentLoading && currentStatus && !currentStatus.available ? <p className="text-sm text-themed-dim">{currentStatus.reason === "campaign_unavailable" ? "This deal is not available for a Boosted account link." : "Boosted account linking is not available yet. Server setup is required."}</p> : null}
     {!currentLoading && currentStatus?.available && mapping ? <div className="space-y-3">
-      <p className="text-sm text-themed">Swello creator <span className="font-mono">{mapping.remoteCreatorId}</span> · {mapping.revoked ? "Link revoked" : "Identity verified"}</p>
+      <p className="text-sm text-themed">Posting-service creator <span className="font-mono">{mapping.remoteCreatorId}</span> · {mapping.revoked ? "Link revoked" : "Identity verified"}</p>
       {!mapping.revoked && currentStatus.creatorUserId ? <AdminSwelloLegacyAdoption key={`${campaignId}-${mapping.remoteCreatorId}`} campaignId={campaignId} creatorUserId={currentStatus.creatorUserId} remoteCreatorId={mapping.remoteCreatorId} onApplied={() => void load()} /> : null}
       {!mapping.revoked && mapping.accounts.length === 0 ? <p className="text-sm text-themed-dim">Waiting for Benson to connect accounts. They will appear after the next account check.</p> : null}
-      {!mapping.revoked && mapping.accounts.length > 0 ? <ul className="space-y-2">{mapping.accounts.map(account => <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-themed"><span className="min-w-0 break-all">{account.platform} {account.username ? `@${account.username}` : ""}</span><span className="text-themed-dim">{account.state === "ready" ? "Account linked" : account.state === "waiting" ? "Waiting on Swello" : "Disconnected"}</span>{account.state === "waiting" && account.reason ? <span className="w-full break-words text-themed-dim">{account.reason}</span> : null}</li>)}</ul> : null}
+      {!mapping.revoked && mapping.accounts.length > 0 ? <ul className="space-y-2">{mapping.accounts.map(account => <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-themed"><span className="min-w-0 break-all">{account.platform} {account.username ? `@${account.username}` : ""}</span><span className="text-themed-dim">{account.state === "ready" ? "Account linked" : account.state === "waiting" ? "Waiting on posting service" : "Disconnected"}</span>{account.state === "waiting" && account.reason ? <span className="w-full break-words text-themed-dim">{account.reason}</span> : null}</li>)}</ul> : null}
     </div> : null}
     {!currentLoading && currentStatus?.available && !mapping ? <form onSubmit={save} className="space-y-3">
-      <div><label htmlFor={`swello-creator-${campaignId}`} className="mb-1 block text-sm font-semibold text-themed">Swello creator ID</label><input id={`swello-creator-${campaignId}`} inputMode="numeric" value={remoteId} onChange={event => setRemoteId(event.target.value)} disabled={saving} placeholder="Enter the verified creator ID" className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim" /></div>
+      <div><label htmlFor={`swello-creator-${campaignId}`} className="mb-1 block text-sm font-semibold text-themed">Posting-service creator ID</label><input id={`swello-creator-${campaignId}`} inputMode="numeric" value={remoteId} onChange={event => setRemoteId(event.target.value)} disabled={saving} placeholder="Enter the verified creator ID" className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim" /></div>
       <p className="text-sm text-themed-dim">Use the exact ID for this creator and deal, not a username.</p>
       <button type="submit" disabled={saving || !remoteId.trim()} className="rounded-lg glass-button-primary px-3.5 py-2 text-sm font-semibold disabled:opacity-40">{saving ? "Verifying…" : "Verify creator link"}</button>
     </form> : null}
-    <p className="text-sm text-themed-dim">This connects account identities only. Swello publishing has not been enabled.</p>
+    <p className="text-sm text-themed-dim">This connects account identities only. Boosted publishing has not been enabled.</p>
   </Card>;
 }

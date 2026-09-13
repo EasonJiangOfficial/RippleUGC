@@ -507,6 +507,9 @@ export const landing = {
     "Libre ang normal na pag-post, hanggang {posts} kada araw.",
   "flow.jump.checkMinutes":
     "Tingnan mo ulit ang minuto mo.",
+  "flow.capacity.scenario": "Sa parehong dami: {same}/buwan. Sa {deals} aktibong Deal ({videos} video/araw), kung pareho ang dami ng video bawat Deal, bayad, at oras bawat video: halimbawang {scenario}/buwan. {limit}",
+  "flow.capacity.proLimit": "Hanggang 5 Deal ang Pro.",
+  "flow.capacity.maxLimit": "Walang limitasyon sa Deal ang Max; halimbawa lang ang 10 Deal, hindi garantiya.",
   "flow.jump.timeHeading":
     "Saan napupunta ang oras ng isang video",
   "flow.jump.leg.ideate":
@@ -645,11 +648,10 @@ export const landing = {
   "plan.line.max.1": "Unlimited UGC deal, {boosted} boosted kasama",
   "plan.line.max.2": "Video editing na gawa para sa iyo",
   "plan.line.max.3": "{credits} credits kada buwan",
-  "plan.line.max.4": "AI research agent, 4x planner runway",
+  "plan.line.max.4": "AI research agent",
   "plan.not.lite.0": "Video editing",
   "plan.not.lite.1": "Boosted deal",
   "plan.not.pro.0": "AI research agent",
-  "plan.not.pro.1": "Planner runway",
   "plan.getHeading": "Ang makukuha mo",
   "plan.notHeading": "Hindi kasama",
   "plan.recommendedForYou": "Inirerekomenda para sa iyo",

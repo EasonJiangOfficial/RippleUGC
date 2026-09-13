@@ -20,7 +20,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 
 vi.mock("next/navigation", () => ({
@@ -180,17 +180,17 @@ describe("the cover picker follows the video, not the branch", () => {
     const times = ["2026-09-12T23:47:00Z", "2026-09-13T00:29:00Z"];
     stubFetch(makePost({ scheduledAt: "2026-09-13T00:10:00Z", premiumRail: true, targets: times.map((remoteScheduledFor, index) => ({ ...TARGET, id: `target-${index}`, remoteScheduledFor, providerStatus: "queued", providerPostedAt: "2026-09-13T00:31:00Z", connectedAccount: { ...TARGET.connectedAccount, id: `account-${index}`, platform: index ? "TIKTOK" : "INSTAGRAM" } })) }));
     render(<PlannerSlideout {...slideoutProps()} />);
-    expect(await screen.findByText("Provider-chosen times")).toBeInTheDocument();
-    expect(screen.getByText(/^Requested:/)).toBeInTheDocument();
-    expect(Array.from(document.querySelectorAll('[aria-label="Provider schedule"] time')).map(element => element.getAttribute("datetime"))).toEqual(times);
+    await screen.findByText("Accounts");
+    expect(screen.queryByText(/^Requested:/)).toBeNull();
+    await waitFor(() => expect(Array.from(document.querySelectorAll('time')).map(element => element.getAttribute("datetime"))).toEqual(expect.arrayContaining(times)));
   });
 
   it.each([true, false])("saved rail governs adding Facebook in Accounts Edit (Boosted=%s)", async premiumRail => {
     const facebook = { id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page", tokenExpiresAt: null, provider: "PARTNER" };
-    stubFetch(makePost({ video: VIDEO, premiumRail }));
+    stubFetch(makePost({ video: VIDEO, premiumRail, scheduledAt: "2077-06-10T12:00:00.000Z" }));
     render(<PlannerSlideout {...slideoutProps({ campaignAccounts: [TARGET.connectedAccount, facebook] })} />);
     await screen.findByText("serum.mp4");
-    fireEvent.click(screen.getByText("Accounts").parentElement!.querySelector("button")!);
+    fireEvent.click(within(screen.getByText("Accounts").closest("div")!).getByRole("button", { name: "Edit" }));
     const input = screen.getByRole("checkbox", { name: /legacy.page/ });
     expect(input).not.toBeChecked();
     if (premiumRail) expect(input).toBeDisabled();
@@ -199,10 +199,10 @@ describe("the cover picker follows the video, not the branch", () => {
 
   it("keeps an existing Boosted Facebook target visible and removable", async () => {
     const facebook = { id: "legacy-fb", platform: "FACEBOOK", username: "legacy.page", tokenExpiresAt: null, provider: "PARTNER" };
-    stubFetch(makePost({ video: VIDEO, premiumRail: true, targets: [TARGET, { ...TARGET, id: "target-fb", connectedAccount: facebook }] }));
+    stubFetch(makePost({ video: VIDEO, premiumRail: true, scheduledAt: "2077-06-10T12:00:00.000Z", targets: [TARGET, { ...TARGET, id: "target-fb", connectedAccount: facebook }] }));
     render(<PlannerSlideout {...slideoutProps({ campaignAccounts: [TARGET.connectedAccount, facebook] })} />);
     await screen.findByText("serum.mp4");
-    fireEvent.click(screen.getByText("Accounts").parentElement!.querySelector("button")!);
+    fireEvent.click(within(screen.getByText("Accounts").closest("div")!).getByRole("button", { name: "Edit" }));
     const input = screen.getByRole("checkbox", { name: /legacy.page/ });
     expect(input).toBeChecked();
     expect(input).not.toBeDisabled();

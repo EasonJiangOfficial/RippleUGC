@@ -8,6 +8,7 @@ import type { SwelloScheduleInput } from "./types";
 import { claimAuthorizedSwelloSchedule, SwelloAuthorizedClaimRefusal } from "./authorized-claim";
 import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
 import { isConfirmationWarningCode, normalizeConfirmationWarningCodes } from "./confirmation-warning-codes";
+import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 
 export type SwelloDispatchResult =
   | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" | "NOT_AUTHORIZED" }
@@ -29,7 +30,7 @@ function isConfirmationRequired(error: unknown): boolean {
     Object.keys(warning).every(key => ["code", "message"].includes(key)) && (warning.message === undefined || typeof warning.message === "string"));
 }
 
-const MIN_LEAD_MS = 2 * 60 * 60 * 1000;
+const MIN_LEAD_MS = BOOSTED_MIN_LEAD_MS;
 const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
 /** One committed intent, one bounded attempt. No sweep, routes or workers call

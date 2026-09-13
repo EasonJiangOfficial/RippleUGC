@@ -967,6 +967,7 @@ export default function PricingDecidePage() {
                       <PlanEarningsBadge
                         plan={c.key}
                         className="mt-4"
+                        activeDeals={answers?.needs.deals}
                         projection={
                           answers
                             ? computePersonalizedPlanProjection(

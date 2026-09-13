@@ -20,9 +20,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const requireAdminMock = vi.hoisted(() => vi.fn());
 const probeMock = vi.hoisted(() => vi.fn());
 const saveCrosspostMock = vi.hoisted(() => vi.fn());
+const saveScrapeSourceMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/connected-account/boosted-facebook-crosspost", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/connected-account/boosted-facebook-crosspost")>(),
   saveBoostedFacebookCrosspost: saveCrosspostMock,
+}));
+vi.mock("@/lib/connected-account/boosted-facebook-scrape-source", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/connected-account/boosted-facebook-scrape-source")>(),
+  saveBoostedFacebookScrapeSource: saveScrapeSourceMock,
 }));
 vi.mock("@/lib/connected-account/boosted-readability", () => ({ probeBoostedReadability: probeMock }));
 vi.mock("@/lib/admin-auth", () => ({
@@ -54,11 +59,13 @@ vi.mock("@/lib/connected-account/admin-connect", () => ({
 const prismaMock = vi.hoisted(() => ({
   campaignFindUnique: vi.fn(),
   accountFindMany: vi.fn(),
+  queryRaw: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaign: { findUnique: (...a: unknown[]) => prismaMock.campaignFindUnique(...a) },
     connectedAccount: { findMany: (...a: unknown[]) => prismaMock.accountFindMany(...a) },
+    $queryRaw: (...a: unknown[]) => prismaMock.queryRaw(...a),
   },
 }));
 
@@ -97,8 +104,31 @@ describe("PATCH Instagram Facebook default", () => {
   });
 });
 
+describe("PATCH Facebook analytics source", () => {
+  it.each([
+    { facebookScrapeUrl: "https://facebook.com/acme", facebookResourceKind: "PAGE" },
+    { facebookScrapeUrl: null, facebookResourceKind: "PROFILE" },
+  ])("saves or clears independently from cross-posting: %j", async source => {
+    saveScrapeSourceMock.mockResolvedValue({ ok: true, connectedAccountId: "ig1", ...source });
+    expect((await PATCH(post({ connectedAccountId: "ig1", ...source }), params("c1"))).status).toBe(200);
+    expect(saveScrapeSourceMock).toHaveBeenCalledWith({ campaignId: "c1", connectedAccountId: "ig1", ...source });
+    expect(saveCrosspostMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { facebookScrapeUrl: "https://facebook.com/acme", facebookResourceKind: "GROUP" },
+    { facebookScrapeUrl: "https://facebook.com/acme" },
+    { facebookScrapeUrl: "https://facebook.com/acme", facebookResourceKind: "PAGE", boostedFacebookCrosspost: true },
+  ])("rejects invalid or blended intent: %j", async body => {
+    expect((await PATCH(post({ connectedAccountId: "ig1", ...body }), params("c1"))).status).toBe(400);
+    expect(saveScrapeSourceMock).not.toHaveBeenCalled();
+    expect(saveCrosspostMock).not.toHaveBeenCalled();
+  });
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  saveScrapeSourceMock.mockResolvedValue({ ok: true });
   probeMock.mockResolvedValue({ status: "unknown", message: "Public posts could not be verified." });
   requireAdminMock.mockResolvedValue({ userId: "admin_1", error: null });
   driver.resolveMode.mockResolvedValue({
@@ -125,6 +155,7 @@ beforeEach(() => {
     userId: "creator_1",
   });
   prismaMock.accountFindMany.mockResolvedValue([]);
+  prismaMock.queryRaw.mockResolvedValue([]);
 });
 
 it("returns an advisory without undoing a saved partner attachment", async () => {
@@ -336,9 +367,9 @@ describe("GET surfaces a STALE admin connection instead of hiding it", () => {
 
 describe("GET also surfaces campaign identity + the owner's accounts, for the attach picker", () => {
   it("reports Instagram crosspost intent separately from observed Facebook capability", async () => {
-    prismaMock.accountFindMany.mockResolvedValue([{ id: "ig", platform: "INSTAGRAM", username: "same.name", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, boostedFacebookCrosspost: true, swelloAccountMapping: { facebookLinked: false } }]);
+    prismaMock.accountFindMany.mockResolvedValue([{ id: "ig", platform: "INSTAGRAM", username: "same.name", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, boostedFacebookCrosspost: true, boostedFacebookScrapeUrl: "https://www.facebook.com/acme", boostedFacebookSyncState: { v: 0, resourceKind: "PROFILE" }, swelloAccountMapping: { facebookLinked: false } }]);
     const body = await (await GET(undefined as never, params("c1"))).json();
-    expect(body.creatorAccounts[0]).toMatchObject({ boostedFacebookCrosspost: true, swelloFacebookLinked: false });
+    expect(body.creatorAccounts[0]).toMatchObject({ boostedFacebookCrosspost: true, swelloFacebookLinked: false, facebookScrapeUrl: "https://www.facebook.com/acme", facebookResourceKind: "PROFILE" });
   });
   it("returns campaignName and creatorAccounts from a PLAIN query — independent of the driver mock", async () => {
     prismaMock.accountFindMany.mockResolvedValue([
@@ -348,7 +379,7 @@ describe("GET also surfaces campaign identity + the owner's accounts, for the at
     const body = await (await GET(undefined as never, params("c1"))).json();
     expect(body.campaignName).toBe("Summer push");
     expect(body.creatorAccounts).toEqual([
-      { id: "a1", platform: "INSTAGRAM", username: "x", provider: "META_DIRECT", disconnectedAt: null, campaignId: "c1", boostedFacebookCrosspost: null, swelloFacebookLinked: null },
+      { id: "a1", platform: "INSTAGRAM", username: "x", provider: "META_DIRECT", disconnectedAt: null, campaignId: "c1", boostedFacebookCrosspost: null, swelloFacebookLinked: null, facebookScrapeUrl: null, facebookResourceKind: "PAGE" },
       { id: "a2", platform: "TIKTOK", username: "y", provider: "PARTNER", disconnectedAt: null, campaignId: null, boostedFacebookCrosspost: null, swelloFacebookLinked: null },
     ]);
     // Scoped to the CAMPAIGN OWNER, not the acting admin.
@@ -387,6 +418,12 @@ describe("GET also surfaces campaign identity + the owner's accounts, for the at
     const body = await (await GET(undefined as never, params("missing"))).json();
     expect(body.campaignName).toBeNull();
     expect(body.creatorAccounts).toEqual([]);
+  });
+
+  it("surfaces a missing Facebook metadata migration instead of reporting a blank saved URL", async () => {
+    prismaMock.accountFindMany.mockRejectedValue(Object.assign(new Error("missing column"), { code: "P2022" }));
+    const response = await GET(undefined as never, params("c1"));
+    expect(response.status).toBe(500);
   });
 });
 

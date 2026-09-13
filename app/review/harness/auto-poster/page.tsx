@@ -36,6 +36,7 @@ export default async function AutoPosterHarnessPage({
     world === "noCampaigns" ||
     world === "driveWatching" ||
     world === "boostedDeal" ||
+    world === "boostedProvider" ||
     world === "normalDeal"
       ? world
       : "populated";

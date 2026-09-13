@@ -5,6 +5,8 @@ export const CRON_REGISTRY = {
   "swello-status-sync": { schedule: "*/15 * * * *", role: "housekeeping", maxGapMs: 2700000 },
   // Two-minute cadence plus the ten-minute grace used by fast publish sweeps.
   "swello-intent-recovery": { schedule: "*/2 * * * *", role: "publish", maxGapMs: 720000 },
+  // Bounded Drive retries share the fast publish-sweep cadence and grace.
+  "swello-drive-pending-retry": { schedule: "*/2 * * * *", role: "publish", maxGapMs: 720000 },
   "swello-account-sync": { schedule: "*/5 * * * *", role: "housekeeping", maxGapMs: 900000 },
   "publish-stuck-recovery": {
     "schedule": "* * * * *",

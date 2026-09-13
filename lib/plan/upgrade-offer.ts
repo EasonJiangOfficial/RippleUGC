@@ -69,10 +69,6 @@
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import type { PlanTier } from "@/lib/plan-tiers";
-import {
-  PLANNER_RUNWAY_ROWS_BASE,
-  PLANNER_RUNWAY_ROWS_MAX,
-} from "@/lib/plan/max-benefits";
 import { PLAN_UPGRADE_ACTION, type PlanRefusalAction } from "./refusal-action";
 
 /** The only two tiers an upgrade prompt may ever name. */
@@ -185,7 +181,6 @@ export const MAX_UPGRADE_REASONS: readonly string[] = Object.freeze([
   `${PLAN_LIMITS.max.postsPerDay} API posts a day, up from ${PLAN_LIMITS.pro.postsPerDay}`,
   `${count(PLAN_LIMITS.max.campaigns)} UGC Deals, up from ${count(PLAN_LIMITS.pro.campaigns)}`,
   `${PLAN_LIMITS.max.refreshesPerDay} view refreshes a day, up from ${PLAN_LIMITS.pro.refreshesPerDay}`,
-  `${PLANNER_RUNWAY_ROWS_MAX} open planner slots per UGC Deal, up from ${PLANNER_RUNWAY_ROWS_BASE}`,
 ]);
 
 const REASONS: Readonly<Record<UpgradeTier, readonly string[]>> = Object.freeze({

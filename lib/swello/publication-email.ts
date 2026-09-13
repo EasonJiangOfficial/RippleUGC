@@ -22,7 +22,7 @@ export function renderSwelloPublicationEmail(platform: string, destinations: Des
       `Assigned time: ${time(row.assignedAt)}<br>` +
       (row.status === "PUBLISHED" ? `Published: ${time(row.publishedAt)}<br>` : "") +
       (row.status === "PUBLISHED" && row.url ? `<a href="${escapeHtml(row.url)}">View live post</a><br>` : "") +
-      (row.facebookCrosspost ? "Facebook crosspost requested; publication unconfirmed. It shares the Instagram assigned time." : "")
+      (row.facebookCrosspost ? "Facebook: Scheduled via Instagram. Publication is tracked separately." : "")
     )).join(""));
 }
 

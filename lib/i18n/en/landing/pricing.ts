@@ -684,6 +684,9 @@ export const landingPricing = {
   // the question requires a minute, so this is a hand-edited payload rather
   // than something a visitor can type. ⛔ Nothing is defaulted on their behalf.
   "flow.jump.checkMinutes": "Check your minutes.",
+  "flow.capacity.scenario": "Same volume: {same}/mo. At {deals} active Deals ({videos} videos/day), keeping your videos per Deal, pay, and time per video the same: {scenario}/mo scenario. {limit}",
+  "flow.capacity.proLimit": "Pro is capped at 5 Deals.",
+  "flow.capacity.maxLimit": "Max has no Deal cap; 10 Deals is an illustration, not a guarantee.",
 
   // ── BEAT ONE, GRAPHIC (a): where a video's time goes ───────────────────
   // ⬅️ `flow.jump.fromHeading`, `.posting`, `.editing` AND `.ideas` DELETED
@@ -929,11 +932,10 @@ export const landingPricing = {
   "plan.line.max.1": "Unlimited UGC deals, {boosted} boosted included",
   "plan.line.max.2": "Video editing done for you",
   "plan.line.max.3": "{credits} credits a month",
-  "plan.line.max.4": "AI research agent, 4x planner runway",
+  "plan.line.max.4": "AI research agent",
   "plan.not.lite.0": "Video editing",
   "plan.not.lite.1": "Boosted deals",
   "plan.not.pro.0": "AI research agent",
-  "plan.not.pro.1": "Planner runway",
   "plan.getHeading": "What you get",
   "plan.notHeading": "Not included",
   "plan.recommendedForYou": "Recommended for you",

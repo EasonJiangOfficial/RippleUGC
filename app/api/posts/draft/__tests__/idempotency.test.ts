@@ -127,4 +127,18 @@ describe("⛳ a replayed draft-row click mints ONE row, not two", () => {
     await route.POST(draftReq({ scheduledAt: "2026-09-01T09:00:00.000Z" }));
     expect(store.rows).toHaveLength(2);
   });
+
+  it("manual planning remains available beyond 120 rows", async () => {
+    for (let i = 0; i < 121; i++) {
+      const response = await route.POST(
+        draftReq({
+          scheduledAt: "2026-09-01T09:00:00.000Z",
+          clientRef: `manual-${i}`,
+        }),
+      );
+      expect(response.status).toBe(201);
+    }
+
+    expect(store.rows).toHaveLength(121);
+  });
 });

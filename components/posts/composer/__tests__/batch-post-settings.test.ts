@@ -77,19 +77,38 @@ describe("batch post settings", () => {
     expect(batchPostLeadTime(normal, { campaign: { ...brand, approvalMode: "NONE" }, creatorRequireApproval: true }).label).toBe("30 seconds");
   });
 
-  it("preserves unknown boosted Instagram Facebook consent while seeding explicit choices", () => {
+  it("defaults fresh eligible Instagram to standard Reel while respecting explicit Facebook on", () => {
     const instagram = (boostedFacebookCrosspost?: boolean | null) => ({
       id: `ig-${String(boostedFacebookCrosspost)}`,
       platform: "INSTAGRAM",
       provider: "PARTNER",
       boostedFacebookCrosspost,
+      swelloInstagramAvailable: true,
+      swelloFacebookCrosspostAvailable: true,
     });
     const seeded = seedBatchPostSettings("BOOSTED", [instagram(undefined), instagram(null), instagram(false), instagram(true)]);
     expect(seeded.facebookByAccount).toEqual({
-      "ig-undefined": null,
-      "ig-null": null,
+      "ig-undefined": false,
+      "ig-null": false,
       "ig-false": false,
       "ig-true": true,
     });
+  });
+
+  it("seeds every eligible Boosted platform after a Normal to Boosted rail switch", () => {
+    const seeded = seedBatchPostSettings("BOOSTED", [
+      { id: "tt", platform: "TIKTOK", provider: "PARTNER", swelloTikTokDefaultsAvailable: true },
+      { id: "yt", platform: "YOUTUBE", provider: "PARTNER", swelloYouTubeDefaultsAvailable: true },
+      { id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: true, boostedFacebookCrosspost: null },
+    ]);
+    expect(seeded.swelloDefaultsByAccount).toEqual({ tt: true, yt: true });
+    expect(seeded.facebookByAccount).toEqual({ ig: false });
+  });
+  it("does not carry a saved Facebook-on preference through lost eligibility", () => {
+    const seeded = seedBatchPostSettings("BOOSTED", [{ id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: false, boostedFacebookCrosspost: true }]);
+    expect(seeded.facebookByAccount).toEqual({ ig: false });
+    const resolved = resolveBatchPostSettings({ ref: "row", settingsByRef: { row: seeded }, campaignAccounts: [{ id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: false }] });
+    expect(batchPlatformGaps(resolved)).toEqual([]);
+    expect(batchPostCost(resolved)).toEqual({ destinations: 1, credits: 0.5 });
   });
 });
