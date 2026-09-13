@@ -1826,6 +1826,9 @@ enum Platform {
 model ConnectedAccount {
   /// Admin choice for new Boosted Instagram targets. Null is not consent.
   boostedFacebookCrosspost Boolean?
+  /// Optional admin-owned public Facebook account URL for analytics scraping.
+  /// This does not connect Facebook or affect Instagram cross-post publishing.
+  boostedFacebookScrapeUrl String? @db.Text
   swelloAccountMapping SwelloAccountMapping?
   id             String    @id @default(cuid())
   userId         String

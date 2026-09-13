@@ -89,6 +89,8 @@ interface CreatorAccountRow {
   campaignId: string | null;
   boostedFacebookCrosspost?: boolean | null;
   swelloFacebookLinked?: boolean | null;
+  facebookScrapeUrl?: string | null;
+  facebookResourceKind?: "PAGE" | "PROFILE";
 }
 
 interface CampaignDetail {
@@ -150,6 +152,7 @@ export default function AdminBoostedAccountsTab() {
   const [detail, setDetail] = useState<CampaignDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [scrapeDrafts, setScrapeDrafts] = useState<Record<string, { url: string; kind: "PAGE" | "PROFILE" }>>({});
 
   const loadDetail = useCallback(async (campaignId: string) => {
     setLoadingDetail(true);
@@ -157,7 +160,11 @@ export default function AdminBoostedAccountsTab() {
     try {
       const res = await fetch(`/api/admin/campaigns/${campaignId}/connected-accounts`);
       if (!res.ok) throw new Error("Failed to load this campaign's accounts");
-      setDetail((await res.json()) as CampaignDetail);
+      const next = (await res.json()) as CampaignDetail;
+      setDetail(next);
+      setScrapeDrafts(Object.fromEntries(next.creatorAccounts
+        .filter(account => account.platform === "INSTAGRAM")
+        .map(account => [account.id, { url: account.facebookScrapeUrl ?? "", kind: account.facebookResourceKind ?? "PAGE" }])));
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : "Failed to load");
       setDetail(null);
@@ -374,7 +381,9 @@ export default function AdminBoostedAccountsTab() {
     account.campaignId === detail?.campaignId && !account.disconnectedAt);
 
   const [savingCrosspostId, setSavingCrosspostId] = useState<string | null>(null);
+  const [savingScrapeId, setSavingScrapeId] = useState<string | null>(null);
   const [crosspostError, setCrosspostError] = useState<{ campaignId: string; text: string } | null>(null);
+  const [scrapeMessage, setScrapeMessage] = useState<Record<string, { text: string; ok: boolean }>>({});
   async function saveCrosspost(account: CreatorAccountRow) {
     if (!detail || !selectedCampaignId || detail.campaignId !== selectedCampaignId || !canAttach || savingCrosspostId) return;
     const campaignId = selectedCampaignId;
@@ -400,6 +409,36 @@ export default function AdminBoostedAccountsTab() {
       setCrosspostError({ campaignId, text: error instanceof Error ? error.message : "Could not save Facebook crossposting." });
     } finally {
       setSavingCrosspostId(null);
+    }
+  }
+
+  async function saveScrapeSource(account: CreatorAccountRow) {
+    if (!detail || !selectedCampaignId || detail.campaignId !== selectedCampaignId || !canAttach || savingScrapeId) return;
+    const campaignId = selectedCampaignId;
+    const draft = scrapeDrafts[account.id] ?? { url: account.facebookScrapeUrl ?? "", kind: account.facebookResourceKind ?? "PAGE" };
+    setSavingScrapeId(account.id);
+    setScrapeMessage(current => ({ ...current, [account.id]: { text: "", ok: true } }));
+    try {
+      const response = await fetch(`/api/admin/campaigns/${campaignId}/connected-accounts`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connectedAccountId: account.id, facebookScrapeUrl: draft.url.trim() || null, facebookResourceKind: draft.kind }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not save the Facebook analytics URL.");
+      if (result.connectedAccountId !== account.id || !(result.facebookScrapeUrl === null || typeof result.facebookScrapeUrl === "string")) {
+        throw new Error("Could not confirm the saved Facebook analytics URL. Refresh and try again.");
+      }
+      setDetail(current => current?.campaignId === campaignId ? {
+        ...current,
+        creatorAccounts: current.creatorAccounts.map(row => row.id === account.id ? { ...row, facebookScrapeUrl: result.facebookScrapeUrl, facebookResourceKind: result.facebookResourceKind } : row),
+      } : current);
+      setScrapeDrafts(current => ({ ...current, [account.id]: { url: result.facebookScrapeUrl ?? "", kind: result.facebookResourceKind } }));
+      setScrapeMessage(current => ({ ...current, [account.id]: { text: result.facebookScrapeUrl ? "Facebook analytics URL saved." : "Facebook analytics URL cleared.", ok: true } }));
+    } catch (error) {
+      setScrapeMessage(current => ({ ...current, [account.id]: { text: error instanceof Error ? error.message : "Could not save the Facebook analytics URL.", ok: false } }));
+    } finally {
+      setSavingScrapeId(null);
     }
   }
 
@@ -788,6 +827,46 @@ export default function AdminBoostedAccountsTab() {
                       </label>
                       <p className="text-xs text-themed-muted">{account.swelloFacebookLinked === true ? "Facebook page linked." : account.swelloFacebookLinked === false ? "No linked Facebook page. Link it with the posting provider before enabling crossposting." : "Facebook page link not confirmed. Refresh after checking the posting provider."} This setting does not connect a page.</p>
                       {account.boostedFacebookCrosspost == null && <p className="text-xs text-themed-dim">Not set · crossposting off.</p>}
+                      <div className="pt-3 mt-3 border-t border-themed space-y-2">
+                        <div className="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)_auto] sm:items-end">
+                          <label className="text-xs text-themed-muted">
+                            Public account type
+                            <select
+                              aria-label={`Facebook public account type for @${account.username}`}
+                              value={scrapeDrafts[account.id]?.kind ?? account.facebookResourceKind ?? "PAGE"}
+                              onChange={event => setScrapeDrafts(current => ({ ...current, [account.id]: { url: current[account.id]?.url ?? account.facebookScrapeUrl ?? "", kind: event.target.value as "PAGE" | "PROFILE" } }))}
+                              disabled={savingScrapeId === account.id}
+                              className={inputCls("mt-1 disabled:opacity-40")}
+                            >
+                              <option value="PAGE">Page</option>
+                              <option value="PROFILE">Public profile</option>
+                            </select>
+                          </label>
+                          <label className="text-xs text-themed-muted">
+                            Facebook URL (optional)
+                            <input
+                              type="url"
+                              aria-label={`Facebook Page or public-profile URL for @${account.username}`}
+                              value={scrapeDrafts[account.id]?.url ?? account.facebookScrapeUrl ?? ""}
+                              onChange={event => setScrapeDrafts(current => ({ ...current, [account.id]: { url: event.target.value, kind: current[account.id]?.kind ?? account.facebookResourceKind ?? "PAGE" } }))}
+                              placeholder="https://www.facebook.com/username"
+                              disabled={savingScrapeId === account.id}
+                              className={inputCls("mt-1 disabled:opacity-40")}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            aria-label={`${(scrapeDrafts[account.id]?.url ?? account.facebookScrapeUrl ?? "").trim() ? "Save" : "Clear"} Facebook analytics URL for @${account.username}`}
+                            onClick={() => void saveScrapeSource(account)}
+                            disabled={savingScrapeId === account.id}
+                            className="px-3.5 py-1.5 rounded-lg glass-button-secondary text-sm font-medium disabled:opacity-40"
+                          >
+                            {savingScrapeId === account.id ? "Saving…" : (scrapeDrafts[account.id]?.url ?? account.facebookScrapeUrl ?? "").trim() ? "Save URL" : "Clear URL"}
+                          </button>
+                        </div>
+                        <p className="text-xs text-themed-muted">Used to find public Facebook posts for analytics. Does not connect or enable posting; Boosted publishing still uses Instagram cross-posting.</p>
+                        {scrapeMessage[account.id]?.text && <p role={scrapeMessage[account.id].ok ? "status" : "alert"} className={`text-xs ${scrapeMessage[account.id].ok ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}>{scrapeMessage[account.id].text}</p>}
+                      </div>
                     </div>
                   ))}
                   {crosspostError?.campaignId === detail.campaignId && <p role="alert" className="text-xs text-[var(--color-danger)]">{crosspostError.text}</p>}
