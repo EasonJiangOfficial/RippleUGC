@@ -176,6 +176,32 @@ export async function buildCompletePfmBoostedPage(
   });
   if (rows.length !== ids.length) return null;
   const byId = new Map(rows.map((row) => [row.platformPostId, row]));
+  const safeUrlById = new Map<string, string>();
+  for (const id of ids) {
+    const row = byId.get(id);
+    if (!row) return null;
+    const url = safeBridgeUrl(metricPlatform, id, row.permalinkUrl);
+    if (!url) return null;
+    safeUrlById.set(id, url);
+  }
+  const targetRows = await prisma.platformPost.findMany({
+    where: {
+      connectedAccountId: requested.id,
+      platform: metricPlatform,
+      OR: [
+        { platformPostId: { in: ids } },
+        { permalinkUrl: { in: [...safeUrlById.values()] } },
+      ],
+    },
+    select: {
+      connectedAccountId: true,
+      platform: true,
+      platformPostId: true,
+      permalinkUrl: true,
+      postedAt: true,
+      viewsFrozen: true,
+    },
+  });
   const observedAtMs = Date.parse(coverage.observedAt);
   if (!Number.isFinite(observedAtMs)) return null;
   const posts: PfmBoostedBridgePost[] = [];
@@ -205,13 +231,26 @@ export async function buildCompletePfmBoostedPage(
         targetFreezeDays < 1 ||
         differenceInDays(new Date(observedAtMs), row.postedAt) <= targetFreezeDays
       ) return null;
+      const url = safeUrlById.get(id)!;
+      const matchingTargets = targetRows.filter(
+        (target) =>
+          target.connectedAccountId === requested.id &&
+          target.platform === metricPlatform &&
+          (target.platformPostId === id || target.permalinkUrl === url),
+      );
+      if (matchingTargets.length > 1) return null;
+      const target = matchingTargets[0];
+      if (
+        target &&
+        !target.viewsFrozen &&
+        differenceInDays(new Date(observedAtMs), target.postedAt) <= targetFreezeDays
+      ) return null;
       finalizedMetadata = {
         metricsObservedAt: row.viewsSyncedAt,
         metricsFinal: true,
       };
     }
-    const url = safeBridgeUrl(metricPlatform, id, row.permalinkUrl);
-    if (!url) return null;
+    const url = safeUrlById.get(id)!;
     posts.push({
       id,
       sourceId: id,

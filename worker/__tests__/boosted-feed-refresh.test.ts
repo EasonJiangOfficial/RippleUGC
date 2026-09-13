@@ -252,6 +252,34 @@ describe("durable BoostedFeed pagination", () => {
     expect(mocks.snapshot).not.toHaveBeenCalled();
   });
 
+  it("does not overwrite an active target whose stored date disagrees with finalized source metadata", async () => {
+    const finalizedPage = page();
+    finalizedPage.posts = [{
+      ...finalizedPage.posts[0],
+      postedAt: new Date("2026-07-01T08:00:00Z"),
+      metricsObservedAt: new Date("2026-07-15T08:00:00Z"),
+      metricsFinal: true,
+    } as typeof finalizedPage.posts[number]];
+    mocks.tx.platformPost.findMany.mockResolvedValueOnce([{ id: "stored", platform: "TIKTOK" }]);
+    mocks.tx.platformPost.findUnique.mockResolvedValueOnce(stored({
+      postedAt: new Date("2026-09-01T08:00:00Z"),
+      viewCount: 999,
+    }));
+
+    await persist({
+      page: finalizedPage,
+      trustedSource: {
+        id: "pfm", userId: "owner", platform: "TIKTOK",
+        platformUserId: "native", providerAccountId: "sa_1",
+      },
+    });
+
+    expect(mocks.tx.platformPost.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "stored" } }),
+    );
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+  });
+
   it("uses a complete verified scheduled PFM feed without a RapidAPI call", async () => {
     const due = {
       ...state(),
