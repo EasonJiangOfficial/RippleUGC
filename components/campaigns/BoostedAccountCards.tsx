@@ -79,6 +79,8 @@ import { formatHandle } from "@/lib/platform-display";
 export interface BoostedRailAccount {
   readonly platform: string;
   readonly username: string;
+  readonly boostedFacebookCrosspost?: boolean | null;
+  readonly swelloFacebookLinked?: boolean | null;
 }
 
 /**
@@ -161,7 +163,25 @@ export function BoostedAccountCards({
                 </span>
               </div>
 
-              {attached.length > 0 ? (
+              {key === "FACEBOOK" ? (
+                <div className="space-y-1.5">
+                  <p className="text-body-sm text-themed-muted">Boosted Facebook posts are cross-posted through Instagram.</p>
+                  {accounts.filter(a => a.platform.toUpperCase() === "INSTAGRAM").map(a => (
+                    <div key={a.username} className="border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-body-sm text-themed break-words">
+                      <p>{formatHandle(a.username)}</p>
+                      <p className="text-xs text-themed-muted">{a.boostedFacebookCrosspost === true && a.swelloFacebookLinked === true
+                        ? "Cross-posted from Instagram"
+                        : a.boostedFacebookCrosspost === false ? "Cross-posting is off"
+                        : a.boostedFacebookCrosspost !== true ? "Cross-posting is not enabled"
+                        : "Facebook linkage needs setup"}</p>
+                    </div>
+                  ))}
+                  {!accounts.some(a => a.platform.toUpperCase() === "INSTAGRAM") && (
+                    <p data-testid="boosted-account-empty-facebook" className="border border-dashed border-themed px-3 py-2 text-body-sm text-themed-muted">Instagram setup is needed. A Ripple partner can set up Facebook cross-posting on your call.</p>
+                  )}
+                  {attached.map(a => <p key={a.username} className="text-xs text-themed-muted break-words">Legacy Facebook handle: {formatHandle(a.username)}. This is not a separate Boosted connection.</p>)}
+                </div>
+              ) : attached.length > 0 ? (
                 /* Read-only on purpose. The creator cannot detach a
                    partner-attached handle — the server refuses it — so no
                    trash button is offered. */

@@ -212,6 +212,8 @@ interface Post {
 }
 
 interface ConnectedAccount {
+  boostedFacebookCrosspost?: boolean | null;
+  swelloFacebookLinked?: boolean | null;
   id: string;
   platform: string;
   username: string;

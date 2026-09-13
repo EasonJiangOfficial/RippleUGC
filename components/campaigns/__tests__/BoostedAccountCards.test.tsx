@@ -25,7 +25,7 @@
  * which is the cheapest guard against the fetch creeping back.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 
 import { BoostedAccountCards } from "@/components/campaigns/BoostedAccountCards";
 
@@ -35,6 +35,35 @@ afterEach(() => {
 });
 
 describe("BoostedAccountCards", () => {
+  it("shows confirmed Facebook cross-posting under the Instagram username, not the legacy Facebook handle", () => {
+    render(<BoostedAccountCards pending={false} accounts={[
+      { platform: "INSTAGRAM", username: "same.creator", boostedFacebookCrosspost: true, swelloFacebookLinked: true },
+      { platform: "FACEBOOK", username: "legacy.page" },
+    ]} />);
+    const facebook = within(screen.getByTestId("boosted-account-card-facebook"));
+    expect(facebook.getByText("Cross-posted from Instagram")).toBeTruthy();
+    expect(facebook.getByText("@same.creator")).toBeTruthy();
+    expect(facebook.getByText(/Legacy Facebook handle: @legacy.page/)).toBeTruthy();
+  });
+
+  it.each([
+    { boostedFacebookCrosspost: false, swelloFacebookLinked: true, message: "Cross-posting is off" },
+    { boostedFacebookCrosspost: null, swelloFacebookLinked: true, message: "Cross-posting is not enabled" },
+    { boostedFacebookCrosspost: true, swelloFacebookLinked: false, message: "Facebook linkage needs setup" },
+    { boostedFacebookCrosspost: true, swelloFacebookLinked: null, message: "Facebook linkage needs setup" },
+  ])("does not claim active cross-posting for $message", ({ message, ...state }) => {
+    render(<BoostedAccountCards pending={false} accounts={[{ platform: "INSTAGRAM", username: "creator", ...state }]} />);
+    const facebook = within(screen.getByTestId("boosted-account-card-facebook"));
+    expect(facebook.queryByText("Cross-posted from Instagram")).toBeNull();
+    expect(facebook.getByText(new RegExp(message))).toBeTruthy();
+  });
+
+  it("does not treat a legacy Facebook handle without Instagram as a working connection", () => {
+    render(<BoostedAccountCards pending={false} accounts={[{ platform: "FACEBOOK", username: "old.page" }]} />);
+    const facebook = within(screen.getByTestId("boosted-account-card-facebook"));
+    expect(facebook.getByText(/Instagram setup is needed/)).toBeTruthy();
+    expect(facebook.queryByText("Cross-posted from Instagram")).toBeNull();
+  });
   it("renders all four platform cards, in the self-serve grid's order", async () => {
     render(<BoostedAccountCards accounts={[]} pending={false} />);
 
@@ -79,9 +108,9 @@ describe("BoostedAccountCards", () => {
     // Losing the button must not lose the meaning: the empty card keeps the
     // sentence AND gains a dashed slot where the handle will appear, so the
     // state reads structurally too.
-    const empty = await screen.findByTestId("boosted-account-empty-facebook");
+    const empty = await screen.findByTestId("boosted-account-empty-youtube");
     expect(empty.textContent?.replace(/\s+/g, " ")).toContain(
-      "A Ripple partner connects your Facebook account on the setup call",
+      "A Ripple partner connects your YouTube account on the setup call",
     );
     expect(empty.className).toContain("border-dashed");
     // The connected one has a handle instead, and no empty slot.
@@ -109,7 +138,7 @@ describe("BoostedAccountCards", () => {
       />,
     );
 
-    expect(await screen.findByText(/ripple\.ugc/)).toBeTruthy();
+    expect(within(screen.getByTestId("boosted-account-card-instagram")).getByText(/ripple\.ugc/)).toBeTruthy();
     // `refuseAdminControlledCampaignWrite` refuses a creator detaching this,
     // so the UI must not offer it.
     expect(screen.queryByRole("button", { name: /disconnect/i })).toBeNull();
