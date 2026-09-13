@@ -31,7 +31,6 @@ import {
   columnLetter,
 } from "../handoff-writer";
 import { HANDOFF_SHEET_ENV_VARS } from "../handoff-config";
-import { verifyHandoffCoverToken } from "../handoff-cover-link";
 
 const FULL_ENV = {
   GOOGLE_CLIENT_ID: "client-id",
@@ -236,7 +235,7 @@ describe("the compliance answers reach the partner, and are not buried", () => {
     expect(row.yt_made_for_kids).toBe("");
     expect(row.tt_your_brand).toBe("");
     expect(row.tt_branded_content).toBe("");
-    expect(row.ig_trial_reel).toBe("performance");
+    expect(row.ig_trial_reel).toBe("");
   });
 
   it("keeps a nullable COPPA answer blank rather than reading null as a denial", async () => {
@@ -258,15 +257,13 @@ describe("every dropped posting parameter is in the row", () => {
     expect(row.yt_title).toBe("How I film a UGC Deal in one take");
     expect(row.yt_privacy).toBe("public");
     expect(row.yt_category_id).toBe("22");
-    expect(row.ig_trial_reel).toBe("performance");
+    expect(row.ig_trial_reel).toBe("");
     expect(row.tt_privacy).toBe("PUBLIC_TO_EVERYONE");
     expect(row.tt_allow_comment).toBe("YES");
     expect(row.tt_allow_duet).toBe("NO");
     expect(row.tt_allow_stitch).toBe("YES");
     expect(row.first_comment).toBe("Link in bio 👇");
-    expect(row.cover_url).toMatch(
-      /^https:\/\/www\.rippleugc\.com\/api\/posts\/handoff-cover\//,
-    );
+    expect(row.cover_url).toBe("");
   });
 
   it("attributes each answer to its handle when one platform has two accounts", async () => {
@@ -299,20 +296,15 @@ describe("every dropped posting parameter is in the row", () => {
 });
 
 describe("the cover cell", () => {
-  it("mints a token link on OUR domain, never a signed S3 URL", async () => {
+  it("ignores a saved frame cover on the Boosted handoff", async () => {
     stubHappyGoogle();
     await writeScheduledPostToHandoffSheet("post-1", NOW);
     const url = (await appendedRow()).cover_url;
 
-    expect(url).not.toMatch(/X-Amz-|Signature=|amazonaws\.com/);
-    const token = url.split("/handoff-cover/")[1];
-    expect(verifyHandoffCoverToken(token)).toEqual({
-      postId: "post-1",
-      videoId: "video-1",
-    });
+    expect(url).toBe("");
   });
 
-  it("links an UPLOADED cover image the same way as a picked frame", async () => {
+  it("ignores a saved uploaded cover on the Boosted handoff", async () => {
     db.scheduledPost.findUnique.mockResolvedValue(
       post({
         video: {
@@ -326,7 +318,7 @@ describe("the cover cell", () => {
     );
     stubHappyGoogle();
     await writeScheduledPostToHandoffSheet("post-1", NOW);
-    expect((await appendedRow()).cover_url).toContain("/api/posts/handoff-cover/");
+    expect((await appendedRow()).cover_url).toBe("");
   });
 
   it("leaves the cell EMPTY when the post has no cover — never a link that 404s", async () => {

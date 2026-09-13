@@ -176,6 +176,26 @@ beforeEach(() => {
 });
 
 describe("the cover picker follows the video, not the branch", () => {
+  it("hides the cover on an existing Boosted post even without campaign props", async () => {
+    stubFetch(makePost({ video: VIDEO, premiumRail: true }));
+    render(<PlannerSlideout {...slideoutProps()} />);
+    await screen.findByText("serum.mp4");
+    expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pick a frame" })).not.toBeInTheDocument();
+  });
+
+  it("hides the create cover on Boosted and restores it on Normal", async () => {
+    stubFetch(makeDraft());
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: undefined,
+      campaigns: [{ id: "camp-1", name: "Personal Brand", color: "#3b82f6", fulfilment: "BOOSTED", connectedAccounts: [] }],
+    })} />);
+    expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("post-rail-toggle-NORMAL"));
+    expect(await screen.findByTestId("cover-image-no-video")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("post-rail-toggle-BOOSTED"));
+    expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
+  });
+
   it("shows in the COMPOSE form once a video is attached", async () => {
     // The state the owner screenshotted: a draft with no targets (so the
     // create form renders) whose video is already uploaded.

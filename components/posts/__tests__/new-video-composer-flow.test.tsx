@@ -80,6 +80,9 @@ vi.mock("@/lib/upload/video-upload", () => ({
 }));
 
 // Heavy children the step order does not depend on.
+vi.mock("@/components/posts/VideoCoverPicker", () => ({
+  VideoCoverPicker: () => <div data-testid="video-cover-picker" />,
+}));
 vi.mock("@/components/posts/InspirationPickerPanel", () => ({
   InspirationPickerPanel: () => null,
 }));
@@ -121,7 +124,8 @@ vi.mock("@/components/posts/YouTubePostSettings", () => ({
   YouTubePostSettings: () => <div data-testid="youtube-settings" />,
   DEFAULT_YOUTUBE_SETTINGS: { title: "" },
 }));
-vi.mock("@/components/posts/InstagramPostSettings", () => ({
+vi.mock("@/components/posts/InstagramPostSettings", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/components/posts/InstagramPostSettings")>(),
   InstagramPostSettings: () => <div data-testid="instagram-settings" />,
   DEFAULT_INSTAGRAM_SETTINGS: {},
 }));
@@ -585,6 +589,37 @@ describe("campaign default hashtags still seed, and still never overwrite typing
 });
 
 describe("the draft row is minted with a campaign now that one is always chosen first", () => {
+  it.each(["BOOSTED", "NORMAL"] as const)("shows batch covers only on Normal (%s)", async fulfilment => {
+    const user = userEvent.setup();
+    renderComposer([{ ...GLOW, fulfilment }]);
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
+    await user.click(continueButton());
+    await user.click(continueButton());
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["x"], "batch-cover.webm", { type: "video/webm" })] },
+    });
+    await waitFor(() => expect(uploadVideoFile).toHaveBeenCalled());
+    await user.click(continueButton());
+    expect(stepHeading()).toBe("Choose a caption and hashtags");
+    if (fulfilment === "NORMAL") expect(await screen.findByTestId("video-cover-picker")).toBeInTheDocument();
+    else expect(screen.queryByTestId("video-cover-picker")).not.toBeInTheDocument();
+  });
+
+  it.each(["BOOSTED", "NORMAL"] as const)("shows a finished video's cover only on Normal (%s)", async fulfilment => {
+    const user = userEvent.setup();
+    renderComposer([{ ...GLOW, fulfilment }]);
+    await choosePath(user, "Post");
+    await user.click(continueButton()); // reference -> video
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["x"], "cover.webm", { type: "video/webm" })] },
+    });
+    await screen.findByText("cover.webm");
+    await waitFor(() => expect(uploadVideoFile).toHaveBeenCalled());
+    if (fulfilment === "NORMAL") expect(await screen.findByTestId("video-cover-picker")).toBeInTheDocument();
+    else expect(screen.queryByTestId("video-cover-picker")).not.toBeInTheDocument();
+  });
+
   it("POSTs /api/posts/draft carrying the campaignId", async () => {
     const user = userEvent.setup();
     renderComposer(TWO);

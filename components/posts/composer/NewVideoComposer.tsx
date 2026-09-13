@@ -4147,7 +4147,7 @@ export function NewVideoComposer({
               {/* Cover for the finished cut. Only once there IS a cut — there
                   is nothing to scrub before the upload lands. Batch rows get
                   theirs on the caption step, next to that video's copy. */}
-              {!batch && videoId && <VideoCoverPicker videoId={videoId} />}
+              {!premiumRail && !batch && videoId && <VideoCoverPicker videoId={videoId} />}
 
               {/* ── Require approval, ON by default ──────────────────────
                   It sits on THIS step because this is the step that produces
@@ -4744,7 +4744,7 @@ export function NewVideoComposer({
                       {/* Cover choice rides with the copy for this video, so a
                           batch is still one pass down the list. Only rows that
                           already have an uploaded file can have one. */}
-                      {item.videoId && (
+                      {!premiumRail && item.videoId && (
                         <VideoCoverPicker videoId={item.videoId} />
                       )}
                     </li>

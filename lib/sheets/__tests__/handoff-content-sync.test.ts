@@ -227,6 +227,21 @@ describe("the content columns can never reach a staff-owned cell", () => {
 });
 
 describe("a same-slot CONTENT change rewrites the live row", () => {
+  it("clears saved cover and Trial Reel instructions on a normal content sync", async () => {
+    const post = postRow();
+    db.scheduledPost.findUnique.mockResolvedValue({ ...post,
+      video: { ...post.video, coverImagePath: "covers/synthetic.jpg", coverFrameMs: null },
+      targets: post.targets.map(target => ({ ...target, igTrialReelType: "performance" })),
+    });
+    const row = sheetRow();
+    row[HANDOFF_SHEET_HEADER_ROW.indexOf("cover_url")] = "https://example.test/old-cover";
+    row[HANDOFF_SHEET_HEADER_ROW.indexOf("ig_trial_reel")] = "performance";
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], row]);
+    expect(await syncHandoffSheetRowContent("post-1", NOW)).toEqual({ ok: true, updated: 1, conflicted: 0 });
+    expect(wrote("cover_url")).toBe("");
+    expect(wrote("ig_trial_reel")).toBe("");
+  });
+
   it("writes the new caption, video link, hashtags, platform and handle", async () => {
     stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow()]);
 

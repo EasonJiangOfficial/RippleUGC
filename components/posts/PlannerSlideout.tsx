@@ -2868,7 +2868,9 @@ export function PlannerSlideout({
   // DISABLED with the reason rather than disappearing — same precedent as the
   // attach-video card and the send-to-editor control below it.
   const coverVideoId = persistedVideoId ?? existingPost?.video?.id ?? null;
-  const coverSection = coverVideoId ? (
+  // Existing posts follow their saved rail; drafts follow the compose toggle.
+  const coverDisabledForBoosted = isBlankDraftMode ? premiumRail : (existingPost?.premiumRail ?? premiumRail);
+  const coverSection = coverDisabledForBoosted ? null : coverVideoId ? (
     <VideoCoverPicker videoId={coverVideoId} />
   ) : (
     <div
