@@ -106,12 +106,12 @@ export function SendClipsToEditorButton({
   // previous render" and the whole tree dies. Q8 and the price both come off
   // this one read; see `cost` further down.
   const { balance } = useCreditBalance();
-  // Inside a ClipsHandoffPanel the FILES are footage too, not just `videoId`.
-  // EITHER counts: a legacy post whose raw footage is the attached video hands
-  // off exactly as it did, and a post whose footage is six dropped files hands
-  // off as well. Overriding `hasVideo` instead of widening it would break the
-  // first case, which is the whole planner slide-out.
-  const panelHasAssets = useHasEditAssets();
+  // Inside a ClipsHandoffPanel, confirmed FILES are footage too. Pending rows
+  // are stronger than the legacy `hasVideo` fallback: an existing planner
+  // video must not make Send eligible while a newly selected batch is still
+  // uploading, or the successful handoff can unmount the queue mid-transfer.
+  // `null` means there is no panel, so legacy callers still use `hasVideo`.
+  const panelAssets = useHasEditAssets();
   const toast = useToast();
   /**
    * ⛳ THE ENCLOSING CARD'S RE-READ. This control is passed into
@@ -425,9 +425,13 @@ export function SendClipsToEditorButton({
   // Only the has-no-clips-yet refusal can reach here now, and it still
   // EXPLAINS rather than hides: this creator has an editor and can fix it from
   // where they are standing. See lib/editor/send-clips-copy.ts.
+  const hasUsableFootage = panelAssets === null
+    ? hasVideo
+    : !panelAssets.hasPendingUploads &&
+      (hasVideo || panelAssets.hasStoredAssets);
   const reason = sendClipsRefusalReason({
     hasAssignedEditor: true,
-    hasVideo: hasVideo || panelHasAssets === true,
+    hasVideo: hasUsableFootage,
   });
   const disabled = pending || reason !== null;
   /**

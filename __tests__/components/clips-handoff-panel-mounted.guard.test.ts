@@ -65,7 +65,8 @@ describe("the multi-asset hand-off panel is actually mounted", () => {
     // must still hand off.
     const s = src("components/posts/SendClipsToEditorButton.tsx");
     expect(s).toContain("useHasEditAssets");
-    expect(s).toContain("hasVideo || panelHasAssets === true");
+    expect(s).toContain("!panelAssets.hasPendingUploads");
+    expect(s).toContain("hasVideo || panelAssets.hasStoredAssets");
   });
 });
 
