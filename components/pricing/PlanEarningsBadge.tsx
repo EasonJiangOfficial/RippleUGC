@@ -12,6 +12,7 @@ import {
 } from "@/lib/pricing-display";
 import {
   computePersonalizedPlanProjection,
+  computeDealCapacityProjection,
   formatMoney,
   warmupAccountsForPlan,
   type PlanProjection,
@@ -39,6 +40,8 @@ interface PlanEarningsBadgeProps {
    * only makes the number personal.
    */
   projection?: PlanProjection;
+  /** Active Deals stated in the pricing questionnaire. */
+  activeDeals?: number;
 }
 
 /**
@@ -102,6 +105,7 @@ export function PlanEarningsBadge({
   plan,
   className = "",
   projection,
+  activeDeals,
 }: PlanEarningsBadgeProps) {
   const t = useEditorT("landing");
   /**
@@ -178,6 +182,10 @@ export function PlanEarningsBadge({
         : "badge.bound.brands";
 
   const personal = projection ?? null;
+  const dealCapacity =
+    personal && activeDeals && (plan === "pro" || plan === "max")
+      ? computeDealCapacityProjection(personal.input, plan, activeDeals)
+      : null;
   const headline = personal
     ? t("badge.personal.cta", {
         amount: formatMoney(personal.totalMonthlyEarnings),
@@ -209,6 +217,16 @@ export function PlanEarningsBadge({
       </button>
 
       {personal ? <ClipLines t={t} projection={personal} /> : null}
+      {dealCapacity &&
+      !dealCapacity.capacityLimitedByInput &&
+      dealCapacity.capacityScenario.totalMonthlyEarnings >
+        dealCapacity.sameVolume.totalMonthlyEarnings ? (
+        <p className="mt-1.5 max-w-xs text-[12px] leading-relaxed text-[var(--text-muted)]">
+          Same volume: {formatMoney(dealCapacity.sameVolume.totalMonthlyEarnings)}/mo. At{" "}
+          {dealCapacity.scenarioDeals} active Deals ({dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 })} videos/day), keeping your current videos per Deal, pay, and time per video:{" "}
+          {formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings)}/mo scenario. {plan === "pro" ? "Pro is capped at 5 Deals." : "Max has no Deal cap."}
+        </p>
+      ) : null}
 
       {open && (
         <div className="overlay-shadow absolute start-0 top-full z-30 mt-2 w-72 max-w-[calc(100vw-3rem)] rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-4 text-start">
@@ -528,7 +546,7 @@ function PersonalPanel({
             "saves you no time" — which the owner's own 10-minutes-an-account
             figure made false. */}
         {p.warmupMinutesSaved > 0
-          ? `${t("badge.personal.warmup", { minutes: p.warmupMinutesSaved })} `
+          ? `${t("badge.personal.warmup", { minutes: p.warmupMinutesSaved })} Warm-up assumes 10 minutes a day on each of four platforms for every handled Boosted account set. `
           : ""}
         {t("badge.personal.caveat")}
       </p>

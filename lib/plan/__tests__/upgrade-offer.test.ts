@@ -89,6 +89,7 @@ describe("PRO → MAX sells volume, never features", () => {
     // Every line states a movement between two quantities.
     for (const reason of MAX_UPGRADE_REASONS) {
       expect(reason).toMatch(/up from/);
+      expect(reason).not.toMatch(/planner|runway|slot/i);
     }
   });
 

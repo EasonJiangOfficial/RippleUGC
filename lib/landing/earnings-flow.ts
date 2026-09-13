@@ -354,7 +354,8 @@ export const PLAN_AUTOMATED_LEGS: Readonly<
  * document; the same warning applies here as to every other constant in this
  * module (see the module header).
  */
-export const WARMUP_MINUTES_PER_ACCOUNT = 10;
+export const WARMUP_MINUTES_PER_PLATFORM_PER_DAY = 10;
+export const WARMUP_PLATFORMS_PER_ACCOUNT_SET = 4;
 
 /**
  * How many accounts a plan's auto-warm-up covers in a month.
@@ -382,8 +383,74 @@ export function warmupAccountsForPlan(plan: "free" | SoldTier): number {
 }
 
 /** Minutes of hand warm-up this plan removes in a month. Zero on LITE. */
-export function warmupMinutesSavedPerMonth(plan: "free" | SoldTier): number {
-  return warmupAccountsForPlan(plan) * WARMUP_MINUTES_PER_ACCOUNT;
+export function warmupMinutesSavedPerMonth(
+  plan: "free" | SoldTier,
+  activeAccountSets = warmupAccountsForPlan(plan),
+  boostedAccountSets = activeAccountSets,
+): number {
+  const handledSets = Math.min(
+    Math.max(0, Math.round(activeAccountSets)),
+    Math.max(0, Math.round(boostedAccountSets)),
+    warmupAccountsForPlan(plan),
+  );
+  return (
+    handledSets *
+    WARMUP_PLATFORMS_PER_ACCOUNT_SET *
+    WARMUP_MINUTES_PER_PLATFORM_PER_DAY *
+    DAYS_PER_MONTH
+  );
+}
+
+export interface DealCapacityProjection {
+  /** The visitor's current-volume result. This is the primary estimate. */
+  sameVolume: PlanProjection;
+  /** Deals used by the illustrative capacity scenario. */
+  scenarioDeals: number;
+  /** Current videos/day scaled by videos per active deal, then safely clamped. */
+  scenarioVideosPerDay: number;
+  /** A scenario, not a promise: pay and videos per deal are held constant. */
+  capacityScenario: PlanProjection;
+  dealLimit: number;
+  /** True when the input model's safety bound prevents a same-rate scenario. */
+  capacityLimitedByInput: boolean;
+}
+
+/**
+ * Compare today's volume with a transparent higher-deal-count scenario.
+ * Pro stops at its enforced five-Deal limit. Max is unlimited, so a numeric
+ * ceiling would be dishonest; ten active Deals is an explicit illustration,
+ * reusing the modelled Max workload already used by the generic card.
+ */
+export function computeDealCapacityProjection(
+  raw: EarningsFlowInput,
+  plan: "pro" | "max",
+  rawActiveDeals: number,
+): DealCapacityProjection {
+  const activeDeals = Math.max(1, Math.round(rawActiveDeals));
+  const dealLimit = PLAN_LIMITS[plan].campaigns;
+  const scenarioDeals = Number.isFinite(dealLimit)
+    ? dealLimit
+    : Math.max(activeDeals, MODELLED_BRANDS.max);
+  const perDealVideosPerDay = raw.videosPerDay / activeDeals;
+  const desiredScenarioVideosPerDay = perDealVideosPerDay * scenarioDeals;
+  const requestedScenarioVideosPerDay = Math.min(
+    INPUT_LIMITS.videosPerDay.max,
+    Math.max(INPUT_LIMITS.videosPerDay.min, desiredScenarioVideosPerDay),
+  );
+  const capacityScenario = computePersonalizedPlanProjection(
+    { ...raw, videosPerDay: requestedScenarioVideosPerDay },
+    plan,
+  );
+
+  return {
+    sameVolume: computePersonalizedPlanProjection(raw, plan),
+    scenarioDeals,
+    scenarioVideosPerDay: capacityScenario.input.videosPerDay,
+    capacityScenario,
+    dealLimit,
+    capacityLimitedByInput:
+      desiredScenarioVideosPerDay > INPUT_LIMITS.videosPerDay.max,
+  };
 }
 
 /**
@@ -588,6 +655,7 @@ function bestMinutesSaved(input: EarningsFlowInput): number {
 export function computePersonalizedPlanProjection(
   raw: EarningsFlowInput,
   plan: "free" | SoldTier,
+  boostedAccountSets = 0,
 ): PlanProjection {
   // Clamping, the month length and `minutesPerVideoToday` all come from the
   // one model. Nothing here re-derives an input.
@@ -643,7 +711,11 @@ export function computePersonalizedPlanProjection(
     postsPerDay,
     hoursSavedPerMonth: toHours(savedMinutesPerMonth),
     warmupAccounts: warmupAccountsForPlan(plan),
-    warmupMinutesSaved: warmupMinutesSavedPerMonth(plan),
+    warmupMinutesSaved: warmupMinutesSavedPerMonth(
+      plan,
+      boostedAccountSets,
+      boostedAccountSets,
+    ),
     uncappedExtraVideos,
     postingHeadroom,
     extraVideosPerMonth,
