@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { SwelloClient } from "./client";
 import { swelloConfig } from "./config";
-import { SwelloError } from "./errors";
+import { SwelloError, type SwelloErrorKind } from "./errors";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import type { SwelloPost } from "./types";
@@ -17,6 +17,15 @@ const MIN_POLL_MS = 60_000;
 const DEFAULT_BUDGET = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_000 };
 type Budget = typeof DEFAULT_BUDGET;
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
+
+export type StatusReadFailureTelemetry = { kind: SwelloErrorKind | "UNEXPECTED"; status: number | null };
+
+/** No provider body, request identity, caption, URL, token, or raw error text. */
+export function statusReadFailureTelemetry(error: unknown): StatusReadFailureTelemetry {
+  return error instanceof SwelloError
+    ? { kind: error.kind, status: error.status }
+    : { kind: "UNEXPECTED", status: null };
+}
 
 export function facebookCrosspostRetryWhere(scope: { userId: string; accountId: string }) {
   return {
@@ -143,7 +152,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
  * queues a per-operation email in the same transaction; it never sends here.
  * Existing PlatformPost identity links may be attached without changing facts. */
 export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}, budget: Budget = DEFAULT_BUDGET, facebookAccountScope?: { userId: string; accountId: string }) {
-  const result = { checked: 0, applied: 0, unresolved: 0, stale: 0, requests: 0, capped: false };
+  const result = { checked: 0, applied: 0, unresolved: 0, stale: 0, requests: 0, capped: false, readFailures: [] as StatusReadFailureTelemetry[] };
   if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) return result;
   const config = swelloConfig();
   if (!config) return result;
@@ -194,6 +203,9 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
       }
     } catch (error) {
       invalid = true;
+      const failure = statusReadFailureTelemetry(error);
+      result.readFailures.push(failure);
+      console.warn(`[swello-status-sync] provider read failed: kind=${failure.kind} status=${failure.status ?? "none"}`);
       if (error instanceof SwelloError && (error.status === 429 || error.retryAfterMs !== null)) {
         providerCooldown = true;
         const delay = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) ? Math.max(0, error.retryAfterMs) : 300_000;

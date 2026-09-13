@@ -192,6 +192,7 @@ it("honors Retry-After without blocking and stops the remaining batch", async ()
   const now = Date.now();
   const result = await syncSwelloPostStatuses({ fetch: fetcher });
   expect(result.requests).toBe(1);
+  expect(result.readFailures).toEqual([{ kind: "HTTP", status: 429 }]);
   const checked = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: pid, statusCheckedAt: { not: null } } });
   expect(checked.statusCheckedAt!.getTime()).toBeGreaterThanOrEqual(now + 3_600_000);
   // Durable cooldown also blocks an untouched sibling on a NEW invocation.
