@@ -69,6 +69,37 @@ afterEach(() => {
 });
 
 describe("picking a file calls the uploader", () => {
+  it.each([
+    "first.mov is too large to upload.",
+    "The upload connection failed.",
+  ])("continues to a valid later file after an earlier file fails: %s", async (message) => {
+    mockUpload
+      .mockRejectedValueOnce(new Error(message))
+      .mockResolvedValueOnce({
+        assetId: "asset-later",
+        kind: "VIDEO",
+        filename: "later.mov",
+        sizeBytes: 4,
+      });
+    render(
+      <ClipsHandoffPanel postId="p1">
+        <button data-testid="send-control">Send</button>
+      </ClipsHandoffPanel>,
+    );
+
+    const first = new File(["x"], "first.mov", { type: "video/quicktime" });
+    const later = new File(["y"], "later.mov", { type: "video/quicktime" });
+    fireEvent.change(await screen.findByTestId("clips-file-input"), {
+      target: { files: [first, later] },
+    });
+
+    await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(2));
+    expect(mockUpload.mock.calls.map((call) => call[1])).toEqual([first, later]);
+    expect(await screen.findByText("later.mov")).toBeTruthy();
+    expect(screen.queryByText("first.mov")).toBeNull();
+    expect(screen.getByTestId("clips-handoff-error").textContent).toBe(message);
+  });
+
   it("lets one picker selection queue every supported file and keeps a rejected file from blocking the rest", async () => {
     mockUpload
       .mockResolvedValueOnce({
