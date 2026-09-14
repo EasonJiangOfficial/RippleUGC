@@ -164,8 +164,11 @@ export async function lockLegacyEditorPost(
 ): Promise<boolean> {
   await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
   const row = await tx.scheduledPost.findUnique({
-    where: { id }, select: { userId: true, publishTransport: true },
+    where: { id }, select: { userId: true, publishTransport: true, status: true },
   });
-  return !!row && row.publishTransport === null &&
+  // Cancellation takes this same row lock. Re-read status only after the lock
+  // so a create that was waiting behind cancellation cannot charge credits or
+  // attach a new editor request to the now-terminal post.
+  return !!row && row.status !== "CANCELLED" && row.publishTransport === null &&
     creatorUserId !== null && row.userId === creatorUserId;
 }

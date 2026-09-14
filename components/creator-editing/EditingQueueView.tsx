@@ -141,6 +141,62 @@ function WithdrawButton({
   );
 }
 
+function CancelPostButton({ postId, onDone }: { postId: string; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+
+  const run = async () => {
+    if (busy || !confirm("Cancel this post? Your uploaded files will stay attached.")) return;
+    setBusy(true);
+    try {
+      // The post route also withdraws any still-unclaimed edit request in the
+      // same transaction. One request means a failed cancel cannot leave raw
+      // footage scheduled after the editing credits were refunded.
+      const response = await fetch(`/api/posts/${postId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "CANCELLED" }),
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        toast.error(body.error ?? "Couldn't cancel this post.");
+        onDone();
+        return;
+      }
+      notifyCreditsChanged();
+      toast.success("Post cancelled");
+      onDone();
+    } catch {
+      toast.error("Network error. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void run()}
+      disabled={busy}
+      className="relative mt-3 inline-flex items-center gap-1.5 text-label font-medium text-[var(--color-danger)] transition-colors duration-state ease-state hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:opacity-50 after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
+    >
+      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+      {busy ? "Cancelling..." : "Cancel post"}
+    </button>
+  );
+}
+
+const CANCELLABLE_POST_STATUSES = new Set(["SCHEDULED", "PENDING_APPROVAL", "FAILED"]);
+
+function canCancelPostFromEditing(row: EditingQueueRow): boolean {
+  if (!CANCELLABLE_POST_STATUSES.has(row.status)) return false;
+  if (row.state === "EDITOR_WORKING" || row.state === "REVISING") return false;
+  // AWAITING_EDITOR also covers claimed pool work; withdrawable distinguishes
+  // the still-unclaimed state without guessing from display copy.
+  if (row.state === "AWAITING_EDITOR") return row.withdrawable;
+  return true;
+}
+
 /**
  * What this creator can DO to a row, drawn under it by `EditingJobsList`.
  *
@@ -221,6 +277,9 @@ function RowActions({
       ) : null}
       {row.withdrawable ? (
         <WithdrawButton postId={row.id} onDone={onChanged} />
+      ) : null}
+      {canCancelPostFromEditing(row) ? (
+        <CancelPostButton postId={row.id} onDone={onChanged} />
       ) : null}
     </>
   );

@@ -137,6 +137,7 @@ export interface FakeEditorProfileRow {
  */
 export interface FakeScheduledPostRow {
   publishTransport?: string | null;
+  status?: string;
   userId?: string;
   creativePhase?: string;
   id: string;
@@ -1384,7 +1385,13 @@ export function createFakeMarketplacePrisma() {
       scheduledAt: Date | null,
       editAssets: Array<{ uploadedAt: Date | null }> = [],
     ) {
-      const row: FakeScheduledPostRow = { id, scheduledAt, editAssets, publishTransport: null };
+      const row: FakeScheduledPostRow = {
+        id,
+        scheduledAt,
+        editAssets,
+        publishTransport: null,
+        status: "SCHEDULED",
+      };
       scheduledPosts.set(id, row);
       return row;
     },

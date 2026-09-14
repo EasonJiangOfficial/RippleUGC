@@ -14,7 +14,7 @@
  * affordance is gone.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 import { ToastProvider } from "@/lib/toast-context";
 
@@ -47,6 +47,7 @@ const row = (over: Record<string, unknown>) => ({
   campaignName: null,
   editorName: "Sam",
   editorState: "NOT_STARTED",
+  status: "SCHEDULED",
   withdrawable: true,
   editRevisionCount: 0,
   editAssetCount: 0,
@@ -107,7 +108,79 @@ describe("editor unassigned while a post is still with them", () => {
     draw();
     await screen.findByTestId("editing-job-row");
     expect(screen.queryByTestId("editing-withdraw")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel post" })).toBeNull();
   });
+
+  it("cancels a staged post through the post route", async () => {
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url) === "/api/posts/p1") {
+        return { ok: true, json: async () => ({ status: "CANCELLED" }) };
+      }
+      return { ok: true, json: async () => ({
+        visible: true, editorName: null, hasAssignedEditor: false, orgs: [],
+        rows: [row({ state: "READY_TO_SEND", withdrawable: false, editAssetCount: 2 })],
+      }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    draw();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel post" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      "/api/posts/p1",
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ status: "CANCELLED" }) }),
+    ));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/withdraw"))).toBe(false);
+  });
+
+  it("uses one atomic post request when an unclaimed editing request also needs withdrawal", async () => {
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) === "/api/posts/p1") {
+        return { ok: true, json: async () => ({ status: "CANCELLED", editingCreditsRefunded: 4 }) };
+      }
+      return { ok: true, json: async () => ({
+        visible: true, editorName: null, hasAssignedEditor: false, orgs: [],
+        rows: [row({ state: "AWAITING_EDITOR" })],
+      }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    draw();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel post" }));
+
+    await waitFor(() => {
+      const mutations = fetchMock.mock.calls
+        .filter(([, init]) => init?.method === "POST" || init?.method === "PATCH")
+        .map(([url]) => String(url));
+      expect(mutations).toEqual(["/api/posts/p1"]);
+    });
+  });
+
+  it.each(["DELIVERED", "IN_USE", "EDITOR_FINISHED"])(
+    "offers cancellation after editor work is no longer active: %s",
+    async (state) => {
+      stubUnassignedWithInFlight([row({
+        state,
+        withdrawable: false,
+        editedVideo: state === "DELIVERED" ? { id: "cut", filename: "cut.mp4" } : null,
+        editedVideoUrl: state === "DELIVERED" ? "https://cdn/cut.mp4" : null,
+      })]);
+      draw();
+      expect(await screen.findByRole("button", { name: "Cancel post" })).toBeTruthy();
+    },
+  );
+
+  it.each(["EDITOR_WORKING", "REVISING"])(
+    "hides cancellation while editor work is active: %s",
+    async (state) => {
+      stubUnassignedWithInFlight([row({ state, withdrawable: false, editorState: "IN_PROGRESS" })]);
+      draw();
+      await screen.findByTestId("editing-job-row");
+      expect(screen.queryByRole("button", { name: "Cancel post" })).toBeNull();
+    },
+  );
 
   it("a delivered cut can still be accepted or refused", async () => {
     stubUnassignedWithInFlight([

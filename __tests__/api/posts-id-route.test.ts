@@ -102,6 +102,9 @@ const prismaTransactionMock = vi.fn(async (arg: unknown) => {
         findUnique: (a: unknown) => scheduledPostTxFindUniqueMock(a),
         // Retarget folds the parent write into the FOR UPDATE transaction.
         update: (a: unknown) => scheduledPostTxUpdateMock(a),
+        // Cancellation also owns its parent CAS inside the transaction so a
+        // simultaneous editor claim can roll the whole cancellation back.
+        updateMany: (a: unknown) => scheduledPostUpdateManyMock(a),
       },
       postTarget: {
         create: (a: unknown) => postTargetCreateMock(a),
