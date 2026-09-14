@@ -224,6 +224,23 @@ describe("editing-intake-05 — a duplicate submit carries clips too", () => {
 });
 
 describe("new pool intake defaults its linked post to Editing once", () => {
+  it("refuses a request created after its linked post was cancelled", async () => {
+    fake.seedUser({ id: CREATOR, plan: "PRO" });
+    await fake.seedCredits(CREATOR, 20);
+    const post = fake.seedScheduledPost("post_cancelled_before_edit", new Date());
+    post.userId = CREATOR;
+    post.status = "CANCELLED";
+
+    const result = await submit({ scheduledPostId: post.id });
+
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.reason).toBe("PUBLISHING_TRANSPORT_OWNED");
+    expect(fake.editRequests.size).toBe(0);
+    expect(
+      (await db.creditAccount.findUnique({ where: { userId: CREATOR } }))?.balanceCredits.toNumber(),
+    ).toBe(20);
+  });
+
   it("moves the owned planner row and leaves a later manual move alone on retry", async () => {
     fake.seedUser({ id: CREATOR, plan: "PRO" });
     await fake.seedCredits(CREATOR, 20);
