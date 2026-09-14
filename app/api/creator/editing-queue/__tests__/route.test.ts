@@ -300,6 +300,7 @@ describe("GET /api/creator/editing-queue", () => {
 
     expect(row.state).not.toBe("READY_TO_SEND");
     expect(row.state).toBe("AWAITING_EDITOR");
+    expect(row.withdrawable).toBe(true);
   });
 
   it("lists a batch-planned row, which carries no post-side editing marker at all", async () => {
@@ -316,6 +317,7 @@ describe("GET /api/creator/editing-queue", () => {
     const body = await (await GET()).json();
 
     expect(body.rows.map((r: { id: string }) => r.id)).toEqual(["batched"]);
+    expect(body.rows[0].withdrawable).toBe(false);
   });
 
   it("names the editor who picked the row up, falling back to the assigned one", async () => {

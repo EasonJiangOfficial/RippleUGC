@@ -37,6 +37,7 @@ import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 import { withdrawRefusal } from "@/lib/editing/withdraw-refusal";
 import { EDIT_TRANSPORT_REFUSAL } from "@/lib/editor/locked-post";
 import { finishDeadlinePatch } from "@/lib/editor/deadlines";
+import { cancelEditRequestByCreator } from "@/lib/editor/requests";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -62,13 +63,42 @@ export const POST = routeHandler<Params>(
     // raised the hand-off may take it back.
     const post = await prisma.scheduledPost.findFirst({
       where: { id, userId },
-      select: { id: true, publishTransport: true, creativePhase: true, editorState: true, editedVideoId: true, editClaimDueAt: true, editDeliveryDueAt: true, plannedEditRequests: { select: { status: true } } },
+      select: { id: true, publishTransport: true, creativePhase: true, editorState: true, editedVideoId: true, editClaimDueAt: true, editDeliveryDueAt: true, plannedEditRequests: { select: { id: true, status: true } } },
     });
     if (!post) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     }
 
     if (post.publishTransport !== null) return NextResponse.json({ error: EDIT_TRANSPORT_REFUSAL }, { status: 409 });
+
+    // Pool jobs leave the ScheduledPost in FILMING + NOT_STARTED. Their live
+    // state — and the creator's debit — belongs to the linked EditRequest, so
+    // the queue correctly renders them as AWAITING_EDITOR while the legacy
+    // post-only refusal below correctly says the post itself is not a named
+    // editor hand-off. Withdraw through the request's existing AVAILABLE-only
+    // CAS instead: it owns the refund, creator ownership check, and the guard
+    // that refuses once an editor has claimed the work.
+    //
+    // Prefer CLAIMED if corrupt/legacy data has more than one live request. A
+    // creator must not cancel an AVAILABLE sibling and receive success while
+    // an editor is already working on the same post.
+    const poolRequest = post.plannedEditRequests
+      .filter((request) => request.status === "CLAIMED" || request.status === "AVAILABLE")
+      .sort((left, right) => {
+        if (left.status !== right.status) return left.status === "CLAIMED" ? -1 : 1;
+        return left.id.localeCompare(right.id);
+      })[0];
+    if (poolRequest) {
+      const result = await cancelEditRequestByCreator(poolRequest.id, userId);
+      if (!result.ok) {
+        return NextResponse.json(
+          { error: result.message },
+          { status: result.status },
+        );
+      }
+      return NextResponse.json({ ok: true, refundedCredits: result.refundedCredits });
+    }
+
     const refusal = withdrawRefusal(post);
     if (refusal) return NextResponse.json({ error: refusal }, { status: 409 });
 
