@@ -54,6 +54,8 @@ export interface EditingQueueRow {
   readonly editorName: string | null;
   /** "IN_PROGRESS" once the editor started; the block reads it as "started". */
   readonly editorState: string;
+  /** Server-authoritative capability: pool CLAIMED and named started work are false. */
+  readonly withdrawable: boolean;
   /** How many times the creator has sent the cut back. 0 on a first pass. */
   readonly editRevisionCount: number;
   /** Clips/images/sounds attached for the editor (PostEditAsset rows). */
@@ -284,6 +286,9 @@ export async function GET() {
       (p.editedByUserId ? editorNames.get(p.editedByUserId) : null) ??
       access.editorName,
     editorState: p.editorState,
+    withdrawable:
+      state === "AWAITING_EDITOR" &&
+      !p.plannedEditRequests.some((request) => request.status === "CLAIMED"),
     editRevisionCount: p.editRevisionCount,
     editAssetCount: p._count.editAssets,
     editStartedAt: p.editStartedAt?.toISOString() ?? null,

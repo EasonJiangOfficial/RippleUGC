@@ -47,6 +47,7 @@ const row = (over: Record<string, unknown>) => ({
   campaignName: null,
   editorName: "Sam",
   editorState: "NOT_STARTED",
+  withdrawable: true,
   editRevisionCount: 0,
   editAssetCount: 0,
   editStartedAt: null,
@@ -97,6 +98,15 @@ describe("editor unassigned while a post is still with them", () => {
     stubUnassignedWithInFlight([row({ id: "out", state: "AWAITING_EDITOR" })]);
     draw();
     expect(await screen.findByTestId("editing-withdraw")).toBeTruthy();
+  });
+
+  it("hides pull-back after a pool editor has claimed the job", async () => {
+    stubUnassignedWithInFlight([
+      row({ id: "claimed", state: "AWAITING_EDITOR", withdrawable: false }),
+    ]);
+    draw();
+    await screen.findByTestId("editing-job-row");
+    expect(screen.queryByTestId("editing-withdraw")).toBeNull();
   });
 
   it("a delivered cut can still be accepted or refused", async () => {
