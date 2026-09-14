@@ -40,6 +40,34 @@ it.each(["during upload", "after confirmation"])("keeps a draft's file when an o
   expect(screen.getByRole("button", { name: "Send stored files" })).not.toBeDisabled();
   expect(screen.getAllByTestId("clips-asset-row")).toHaveLength(1);
 });
+it("keeps every file from the first multi-file selection when the new draft's empty list returns mid-batch", async () => {
+  const list = deferred<ReturnType<typeof json>>();
+  const first = deferred<typeof uploaded>();
+  const second = deferred<typeof uploaded>();
+  vi.stubGlobal("fetch", vi.fn(() => list.promise));
+  mocks.upload
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+
+  render(panel(null, async () => "new-post"));
+  pick(
+    new File(["one"], "one.mp4", { type: "video/mp4" }),
+    new File(["two"], "two.mp4", { type: "video/mp4" }),
+  );
+
+  await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+  expect(screen.getAllByTestId("clips-asset-row")).toHaveLength(2);
+  await act(async () => first.resolve({ ...uploaded, assetId: "one", filename: "one.mp4" }));
+  await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(2));
+
+  await act(async () => list.resolve(json([])));
+  expect(screen.getAllByTestId("clips-asset-row")).toHaveLength(2);
+
+  await act(async () => second.resolve({ ...uploaded, assetId: "two", filename: "two.mp4" }));
+  expect(screen.getByText("one.mp4")).toBeTruthy();
+  expect(screen.getByText("two.mp4")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Send stored files" })).not.toBeDisabled();
+});
 it("does not carry files or an old upload completion into another post", async () => {
   const upload = deferred<typeof uploaded>(); mocks.upload.mockReturnValue(upload.promise);
   vi.stubGlobal("fetch", vi.fn(async () => json([])));
