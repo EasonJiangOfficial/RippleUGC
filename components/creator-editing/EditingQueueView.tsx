@@ -63,7 +63,6 @@ import type { EditingQueueRow } from "@/app/api/creator/editing-queue/route";
 import {
   WITHDRAW_DONE,
   WITHDRAW_LABEL,
-  canWithdraw,
   rowLabel,
   stateNote,
 } from "@/components/creator-editing/editing-queue-format";
@@ -220,7 +219,7 @@ function RowActions({
           />
         </div>
       ) : null}
-      {canWithdraw(row.state) ? (
+      {row.withdrawable ? (
         <WithdrawButton postId={row.id} onDone={onChanged} />
       ) : null}
     </>

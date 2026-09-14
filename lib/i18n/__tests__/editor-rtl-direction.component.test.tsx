@@ -95,8 +95,10 @@ describe("the direction the locale resolves to", () => {
     async (locale, expected) => {
       served(locale);
       mount();
-      await waitFor(() => expect(inheritedDir("in-tree")).toBe(expected));
-      expect(document.documentElement.getAttribute("dir")).toBe(expected);
+      await waitFor(() => {
+        expect(inheritedDir("in-tree")).toBe(expected);
+        expect(document.documentElement.getAttribute("dir")).toBe(expected);
+      });
     },
   );
 
@@ -110,7 +112,10 @@ describe("portalled surfaces", () => {
   it("puts a document.body portal in the same direction as the page", async () => {
     served("ur");
     mount();
-    await waitFor(() => expect(inheritedDir("in-tree")).toBe("rtl"));
+    await waitFor(() => {
+      expect(inheritedDir("in-tree")).toBe("rtl");
+      expect(inheritedDir("portal-surface")).toBe("rtl");
+    });
 
     // The point of the whole exercise: the portalled node is NOT inside the
     // provider's subtree…
@@ -123,8 +128,10 @@ describe("portalled surfaces", () => {
   it("leaves a portal left-to-right for a left-to-right locale", async () => {
     served("id");
     mount();
-    await waitFor(() => expect(inheritedDir("in-tree")).toBe("ltr"));
-    expect(inheritedDir("portal-surface")).toBe("ltr");
+    await waitFor(() => {
+      expect(inheritedDir("in-tree")).toBe("ltr");
+      expect(inheritedDir("portal-surface")).toBe("ltr");
+    });
   });
 });
 

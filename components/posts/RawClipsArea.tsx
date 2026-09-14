@@ -54,7 +54,7 @@
  * yet", which the creator can fix from where they are standing. It no longer
  * holds for "you have no editor", which they cannot.
  */
-import { type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Scissors } from "lucide-react";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
@@ -125,6 +125,21 @@ export function RawClipsArea({
   readonly ensurePostId?: () => Promise<string | null>;
 }) {
   const access = useSendClipsAccess();
+  const [createdDraftId, setCreatedDraftId] = useState<string | null>(null);
+  const draftCreationInFlight = useRef(false);
+  const panelMounted = useRef(postId === null);
+
+  const ensurePanelPostId = useCallback(async () => {
+    if (!ensurePostId) return null;
+    draftCreationInFlight.current = true;
+    try {
+      const id = await ensurePostId();
+      setCreatedDraftId(id);
+      return id;
+    } finally {
+      draftCreationInFlight.current = false;
+    }
+  }, [ensurePostId]);
 
   /**
    * ⚠️ ONE READ OF THE ROW, NOT TWO. This used to hold its own
@@ -144,6 +159,24 @@ export function RawClipsArea({
     : editing.post
       ? hasFinalVideo(editing.post)
       : false;
+  // Creating this card's current draft changes null -> id before the file
+  // picker resumes. Keep its already-mounted upload queue alive while the new
+  // row is read; otherwise cleanup cancels the rest of a multi-file selection.
+  // An initial real post and an id -> id switch still wait behind the read, so
+  // final/awaiting posts never flash a live uploader.
+  const loadingCreatedDraft =
+    editing.loading &&
+    postId != null &&
+    createdDraftId === postId;
+  // Before ensurePostId returns there is no safe way to identify a new prop
+  // id as its result. Preserve the component instance, but render no uploader;
+  // the exact returned id above decides whether it may become visible.
+  const preserveHiddenDraftPanel =
+    draftCreationInFlight.current && postId != null && createdDraftId !== postId;
+  const postIdentityPending =
+    postId != null && editing.resolvedPostId !== postId;
+  const hidePreservedShell =
+    preserveHiddenDraftPanel || (postIdentityPending && !loadingCreatedDraft);
 
   if (access.status !== "ready") return null;
   // No assigned editor, or the creator switched auto editing off. Either way
@@ -151,7 +184,13 @@ export function RawClipsArea({
   if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
   // The post is finished with editing, or we do not know yet.
-  if (postId !== undefined && finalVideo !== false) return null;
+  if (
+    postId !== undefined &&
+    finalVideo !== false &&
+    !loadingCreatedDraft &&
+    !(panelMounted.current && hidePreservedShell)
+  )
+    return null;
 
   // ── THE CUT IS BACK AND UNDECIDED ─────────────────────────────────────────
   //
@@ -172,7 +211,7 @@ export function RawClipsArea({
   // This NARROWS the 2026-08-20 rule on a fact that rule never had, rather
   // than reversing it: the named rail has no request, so `finished` is false
   // there and its block still stays exactly as ruled.
-  if (editing.finished) return null;
+  if (!hidePreservedShell && editing.finished) return null;
 
   // THE WHOLE SECTION, REPLACED. Not the heading plus a notice under a live
   // drop zone: the heading names an upload that is no longer the thing to do.
@@ -183,7 +222,7 @@ export function RawClipsArea({
   // file list and the send control are `children` and the panel below, and
   // this branch renders NEITHER. There is no button left to press twice and no
   // drop zone still feeding a job that has already gone.
-  if (editing.awaiting) {
+  if (!hidePreservedShell && editing.awaiting) {
     return (
       <AwaitingFinalVideoCard
         claimed={editing.claimed}
@@ -196,6 +235,8 @@ export function RawClipsArea({
     );
   }
 
+  panelMounted.current = true;
+
   // THE SEND CONTROL IS `children`, SO IT NEEDS A WAY BACK IN. Wrapping the
   // section hands `refresh` to whatever the caller put inside it, and this
   // component's next render then takes the `editing.awaiting` branch above
@@ -205,6 +246,7 @@ export function RawClipsArea({
     <AwaitingEditorRefreshProvider value={editing.refresh}>
     <section
       data-testid="raw-clips-area"
+      hidden={hidePreservedShell}
       className="mt-3 rounded-md border border-themed p-3"
     >
       <h3 className="mb-2 flex items-center gap-2 text-[13px] font-medium text-themed">
@@ -217,7 +259,11 @@ export function RawClipsArea({
       {postId === undefined ? (
         children
       ) : (
-        <ClipsHandoffPanel postId={postId} ensurePostId={ensurePostId}>
+        <ClipsHandoffPanel
+          postId={postId}
+          ensurePostId={ensurePostId ? ensurePanelPostId : undefined}
+          hidden={hidePreservedShell}
+        >
           {children}
         </ClipsHandoffPanel>
       )}

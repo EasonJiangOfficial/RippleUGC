@@ -136,6 +136,8 @@ export interface ClipsHandoffPanelProps {
    * is written.
    */
   readonly ensurePostId?: () => Promise<string | null>;
+  /** Keep upload state and work alive without exposing the uploader. */
+  readonly hidden?: boolean;
   /** The send control. Rendered ONLY while the toggle is on. */
   readonly children?: ReactNode;
 }
@@ -143,6 +145,7 @@ export interface ClipsHandoffPanelProps {
 export function ClipsHandoffPanel({
   postId,
   ensurePostId,
+  hidden = false,
   children,
 }: ClipsHandoffPanelProps) {
   const access = useSendClipsAccess();
@@ -380,6 +383,8 @@ export function ClipsHandoffPanel({
     hasStoredAssets: rows.some((r) => r.progress === null),
     hasPendingUploads: rows.some((r) => r.progress !== null),
   };
+
+  if (hidden) return null;
 
   return (
     <EditAssetCountContext.Provider value={assetReadiness}>
