@@ -54,7 +54,7 @@
  * yet", which the creator can fix from where they are standing. It no longer
  * holds for "you have no editor", which they cannot.
  */
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Scissors } from "lucide-react";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
@@ -125,8 +125,7 @@ export function RawClipsArea({
   readonly ensurePostId?: () => Promise<string | null>;
 }) {
   const access = useSendClipsAccess();
-  const previousPostId = useRef(postId);
-  const createdDraftId = useRef<string | null>(null);
+  const [createdDraftId, setCreatedDraftId] = useState<string | null>(null);
   const draftCreationInFlight = useRef(false);
 
   const ensurePanelPostId = useCallback(async () => {
@@ -134,21 +133,12 @@ export function RawClipsArea({
     draftCreationInFlight.current = true;
     try {
       const id = await ensurePostId();
-      createdDraftId.current = id;
+      setCreatedDraftId(id);
       return id;
     } finally {
       draftCreationInFlight.current = false;
     }
   }, [ensurePostId]);
-
-  useEffect(() => {
-    if (postId !== previousPostId.current) {
-      if (!draftCreationInFlight.current && createdDraftId.current !== postId) {
-        createdDraftId.current = null;
-      }
-      previousPostId.current = postId;
-    }
-  }, [postId]);
 
   /**
    * ⚠️ ONE READ OF THE ROW, NOT TWO. This used to hold its own
@@ -176,7 +166,12 @@ export function RawClipsArea({
   const loadingCreatedDraft =
     editing.loading &&
     postId != null &&
-    (draftCreationInFlight.current || createdDraftId.current === postId);
+    createdDraftId === postId;
+  // Before ensurePostId returns there is no safe way to identify a new prop
+  // id as its result. Preserve the component instance, but render no uploader;
+  // the exact returned id above decides whether it may become visible.
+  const preserveHiddenDraftPanel =
+    draftCreationInFlight.current && postId != null && createdDraftId !== postId;
 
   if (access.status !== "ready") return null;
   // No assigned editor, or the creator switched auto editing off. Either way
@@ -184,7 +179,12 @@ export function RawClipsArea({
   if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
   // The post is finished with editing, or we do not know yet.
-  if (postId !== undefined && finalVideo !== false && !loadingCreatedDraft)
+  if (
+    postId !== undefined &&
+    finalVideo !== false &&
+    !loadingCreatedDraft &&
+    !preserveHiddenDraftPanel
+  )
     return null;
 
   // ── THE CUT IS BACK AND UNDECIDED ─────────────────────────────────────────
@@ -254,6 +254,7 @@ export function RawClipsArea({
         <ClipsHandoffPanel
           postId={postId}
           ensurePostId={ensurePostId ? ensurePanelPostId : undefined}
+          hidden={preserveHiddenDraftPanel}
         >
           {children}
         </ClipsHandoffPanel>

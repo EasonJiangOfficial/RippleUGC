@@ -148,6 +148,43 @@ it("does not show the uploader while an initially existing final post is loading
   });
   expect(screen.queryByTestId("clips-file-input")).toBeNull();
 });
+it("does not expose an externally selected post while another draft creation is pending", async () => {
+  const draft = deferred<string | null>();
+  const row = deferred<ReturnType<typeof json>>();
+  const request = deferred<ReturnType<typeof json>>();
+  vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) =>
+    String(url).endsWith("/edit-request") ? request.promise : row.promise,
+  ));
+
+  function SwitchingHarness() {
+    const [postId, setPostId] = useState<string | null>(null);
+    return (
+      <>
+        <button onClick={() => setPostId("existing-b")}>Open existing post</button>
+        <RawClipsArea postId={postId} ensurePostId={() => draft.promise}>
+          <Ready />
+        </RawClipsArea>
+      </>
+    );
+  }
+
+  render(<SwitchingHarness />);
+  pick(
+    new File(["one"], "one.mp4", { type: "video/mp4" }),
+    new File(["two"], "two.mp4", { type: "video/mp4" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open existing post" }));
+
+  expect(screen.queryByTestId("clips-file-input")).toBeNull();
+  await act(async () => draft.resolve("created-a"));
+  expect(screen.queryByTestId("clips-file-input")).toBeNull();
+  expect(mocks.upload).not.toHaveBeenCalled();
+
+  await act(async () => {
+    row.resolve(json([]));
+    request.resolve(json([]));
+  });
+});
 it("does not carry files or an old upload completion into another post", async () => {
   const upload = deferred<typeof uploaded>(); mocks.upload.mockReturnValue(upload.promise);
   vi.stubGlobal("fetch", vi.fn(async () => json([])));
