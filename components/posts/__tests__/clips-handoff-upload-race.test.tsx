@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ClipsHandoffPanel, useHasEditAssets } from "../ClipsHandoffPanel";
+import { RawClipsArea } from "../RawClipsArea";
 const mocks = vi.hoisted(() => ({ upload: vi.fn(), remove: vi.fn() }));
-vi.mock("@/components/posts/SendClipsAccess", () => ({ useSendClipsAccess: () => ({ editors: [], editorName: null }) }));
+vi.mock("@/components/posts/SendClipsAccess", () => ({ useSendClipsAccess: () => ({ status: "ready", allowed: true, autoEditingEnabled: true, editors: [], editorName: null }) }));
 vi.mock("@/lib/upload/edit-asset-upload", () => ({ uploadEditAssetFile: mocks.upload, deleteEditAsset: mocks.remove, isUploadCancelled: () => false }));
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; }
 const asset = { id: "stored", filename: "clip.mp4", kind: "VIDEO", sizeBytes: 4, uploadedAt: "2026-09-07T12:00:00Z" };
@@ -67,6 +69,84 @@ it("keeps every file from the first multi-file selection when the new draft's em
   expect(screen.getByText("one.mp4")).toBeTruthy();
   expect(screen.getByText("two.mp4")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Send stored files" })).not.toBeDisabled();
+});
+it("keeps the real raw-clips area mounted while its newly created draft is loading", async () => {
+  const row = deferred<ReturnType<typeof json>>();
+  const request = deferred<ReturnType<typeof json>>();
+  const assets = deferred<ReturnType<typeof json>>();
+  const first = deferred<typeof uploaded>();
+  const second = deferred<typeof uploaded>();
+  vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) => {
+    const path = String(url);
+    if (path.endsWith("/edit-request")) return request.promise;
+    if (path.endsWith("/edit-assets")) return assets.promise;
+    return row.promise;
+  }));
+  mocks.upload
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+
+  function DraftHarness() {
+    const [postId, setPostId] = useState<string | null>(null);
+    const ensurePostId = async () => {
+      setPostId("created-post");
+      return "created-post";
+    };
+    return (
+      <RawClipsArea postId={postId} ensurePostId={ensurePostId}>
+        <Ready />
+      </RawClipsArea>
+    );
+  }
+
+  render(<DraftHarness />);
+  pick(
+    new File(["one"], "one.mp4", { type: "video/mp4" }),
+    new File(["two"], "two.mp4", { type: "video/mp4" }),
+  );
+
+  await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+  expect(screen.getAllByTestId("clips-asset-row")).toHaveLength(2);
+  await act(async () => first.resolve({ ...uploaded, assetId: "one", filename: "one.mp4" }));
+  await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(2));
+  await act(async () => second.resolve({ ...uploaded, assetId: "two", filename: "two.mp4" }));
+
+  expect(screen.getByText("one.mp4")).toBeTruthy();
+  expect(screen.getByText("two.mp4")).toBeTruthy();
+  await act(async () => {
+    row.resolve(json([]));
+    request.resolve(json([]));
+    assets.resolve(json([]));
+  });
+});
+it("does not show the uploader while an initially existing final post is loading", async () => {
+  const row = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+  const request = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+  vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) =>
+    String(url).endsWith("/edit-request") ? request.promise : row.promise,
+  ));
+
+  render(
+    <RawClipsArea postId="existing-post">
+      <Ready />
+    </RawClipsArea>,
+  );
+
+  expect(screen.queryByTestId("raw-clips-area")).toBeNull();
+  expect(screen.queryByTestId("clips-file-input")).toBeNull();
+
+  await act(async () => {
+    row.resolve({
+      ok: true,
+      json: async () => ({
+        creativePhase: "NOT_STARTED",
+        videoId: "final-video",
+        editedVideoId: null,
+      }),
+    });
+    request.resolve({ ok: true, json: async () => ({ request: null }) });
+  });
+  expect(screen.queryByTestId("clips-file-input")).toBeNull();
 });
 it("does not carry files or an old upload completion into another post", async () => {
   const upload = deferred<typeof uploaded>(); mocks.upload.mockReturnValue(upload.promise);

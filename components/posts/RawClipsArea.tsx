@@ -54,7 +54,7 @@
  * yet", which the creator can fix from where they are standing. It no longer
  * holds for "you have no editor", which they cannot.
  */
-import { type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { Scissors } from "lucide-react";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
@@ -125,6 +125,30 @@ export function RawClipsArea({
   readonly ensurePostId?: () => Promise<string | null>;
 }) {
   const access = useSendClipsAccess();
+  const previousPostId = useRef(postId);
+  const createdDraftId = useRef<string | null>(null);
+  const draftCreationInFlight = useRef(false);
+
+  const ensurePanelPostId = useCallback(async () => {
+    if (!ensurePostId) return null;
+    draftCreationInFlight.current = true;
+    try {
+      const id = await ensurePostId();
+      createdDraftId.current = id;
+      return id;
+    } finally {
+      draftCreationInFlight.current = false;
+    }
+  }, [ensurePostId]);
+
+  useEffect(() => {
+    if (postId !== previousPostId.current) {
+      if (!draftCreationInFlight.current && createdDraftId.current !== postId) {
+        createdDraftId.current = null;
+      }
+      previousPostId.current = postId;
+    }
+  }, [postId]);
 
   /**
    * ⚠️ ONE READ OF THE ROW, NOT TWO. This used to hold its own
@@ -144,6 +168,15 @@ export function RawClipsArea({
     : editing.post
       ? hasFinalVideo(editing.post)
       : false;
+  // Creating this card's current draft changes null -> id before the file
+  // picker resumes. Keep its already-mounted upload queue alive while the new
+  // row is read; otherwise cleanup cancels the rest of a multi-file selection.
+  // An initial real post and an id -> id switch still wait behind the read, so
+  // final/awaiting posts never flash a live uploader.
+  const loadingCreatedDraft =
+    editing.loading &&
+    postId != null &&
+    (draftCreationInFlight.current || createdDraftId.current === postId);
 
   if (access.status !== "ready") return null;
   // No assigned editor, or the creator switched auto editing off. Either way
@@ -151,7 +184,8 @@ export function RawClipsArea({
   if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
   // The post is finished with editing, or we do not know yet.
-  if (postId !== undefined && finalVideo !== false) return null;
+  if (postId !== undefined && finalVideo !== false && !loadingCreatedDraft)
+    return null;
 
   // ── THE CUT IS BACK AND UNDECIDED ─────────────────────────────────────────
   //
@@ -217,7 +251,10 @@ export function RawClipsArea({
       {postId === undefined ? (
         children
       ) : (
-        <ClipsHandoffPanel postId={postId} ensurePostId={ensurePostId}>
+        <ClipsHandoffPanel
+          postId={postId}
+          ensurePostId={ensurePostId ? ensurePanelPostId : undefined}
+        >
           {children}
         </ClipsHandoffPanel>
       )}
