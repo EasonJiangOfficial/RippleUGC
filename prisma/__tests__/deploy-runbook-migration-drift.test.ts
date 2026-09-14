@@ -426,14 +426,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // 171 -> 172 then added the nullable Boosted Facebook default, no backfill.
 // Historical inventory notes above are superseded by the live read below.
 // Read production again immediately before applying the approved migration.
-// 2026-09-13 23:08 UTC live read: all 174 older local names applied; only the
-// cash-only referral defaults migration is pending. Six old attempts are
-// explicitly rolled back and therefore are not unresolved blockers.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 175;
+// 2026-09-14 01:32 UTC read-only refresh: all 175 older local names are applied; only the
+// newly-authored analytics account link migration is pending. Production has
+// zero unresolved rows; no migration was applied by this verification.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 176;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20260913233000_referral_cash_only_defaults",
+  "20260913180000_analytics_account_link",
 ];
 
 function migrationDirs(): string[] {

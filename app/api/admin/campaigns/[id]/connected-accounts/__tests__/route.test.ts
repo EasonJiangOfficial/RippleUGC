@@ -21,6 +21,13 @@ const requireAdminMock = vi.hoisted(() => vi.fn());
 const probeMock = vi.hoisted(() => vi.fn());
 const saveCrosspostMock = vi.hoisted(() => vi.fn());
 const saveScrapeSourceMock = vi.hoisted(() => vi.fn());
+const analyticsMock = vi.hoisted(() => ({ verify: vi.fn(), revoke: vi.fn(), list: vi.fn() }));
+vi.mock("@/lib/connected-account/analytics-account-link", () => ({
+  AnalyticsLinkError: class AnalyticsLinkError extends Error { constructor(readonly reason: string, message: string) { super(message); } },
+  verifyAnalyticsAccountLink: (...a: unknown[]) => analyticsMock.verify(...a),
+  revokeAnalyticsAccountLink: (...a: unknown[]) => analyticsMock.revoke(...a),
+  listAnalyticsAccountLinks: (...a: unknown[]) => analyticsMock.list(...a),
+}));
 vi.mock("@/lib/connected-account/boosted-facebook-crosspost", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/connected-account/boosted-facebook-crosspost")>(),
   saveBoostedFacebookCrosspost: saveCrosspostMock,
@@ -60,11 +67,12 @@ const prismaMock = vi.hoisted(() => ({
   campaignFindUnique: vi.fn(),
   accountFindMany: vi.fn(),
   queryRaw: vi.fn(),
+  accountFindFirst: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaign: { findUnique: (...a: unknown[]) => prismaMock.campaignFindUnique(...a) },
-    connectedAccount: { findMany: (...a: unknown[]) => prismaMock.accountFindMany(...a) },
+    connectedAccount: { findMany: (...a: unknown[]) => prismaMock.accountFindMany(...a), findFirst: (...a: unknown[]) => prismaMock.accountFindFirst(...a) },
     $queryRaw: (...a: unknown[]) => prismaMock.queryRaw(...a),
   },
 }));
@@ -126,6 +134,20 @@ describe("PATCH Facebook analytics source", () => {
   });
 });
 
+describe("PATCH verified analytics identity", () => {
+  it("passes the exact target, source, platform and real admin to the verifier", async () => {
+    prismaMock.accountFindFirst.mockResolvedValue({ id: "partner" });
+    analyticsMock.verify.mockResolvedValue({ id: "link" });
+    expect((await PATCH(post({ analyticsTargetAccountId: "partner", analyticsSourceAccountId: "pfm", metricPlatform: "YOUTUBE" }), params("c1"))).status).toBe(200);
+    expect(analyticsMock.verify).toHaveBeenCalledWith({ targetAccountId: "partner", sourceAccountId: "pfm", metricPlatform: "YOUTUBE", adminUserId: "admin_1" });
+  });
+  it("refuses a target outside the route campaign before verification", async () => {
+    prismaMock.accountFindFirst.mockResolvedValue(null);
+    expect((await PATCH(post({ analyticsTargetAccountId: "other", analyticsSourceAccountId: "pfm", metricPlatform: "INSTAGRAM" }), params("c1"))).status).toBe(409);
+    expect(analyticsMock.verify).not.toHaveBeenCalled();
+  });
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   saveScrapeSourceMock.mockResolvedValue({ ok: true });
@@ -155,7 +177,9 @@ beforeEach(() => {
     userId: "creator_1",
   });
   prismaMock.accountFindMany.mockResolvedValue([]);
+  prismaMock.accountFindFirst.mockResolvedValue(null);
   prismaMock.queryRaw.mockResolvedValue([]);
+  analyticsMock.list.mockResolvedValue([]);
 });
 
 it("returns an advisory without undoing a saved partner attachment", async () => {

@@ -39,6 +39,7 @@ import { saveBoostedFacebookScrapeSource, BoostedFacebookScrapeSourceRefusal } f
 import { facebookResourceKind } from "@/lib/partner-analytics/facebook-resource-kind";
 import { requireAdmin } from "@/lib/admin-auth";
 import { probeBoostedReadability } from "@/lib/connected-account/boosted-readability";
+import { AnalyticsLinkError, listAnalyticsAccountLinks, revokeAnalyticsAccountLink, verifyAnalyticsAccountLink } from "@/lib/connected-account/analytics-account-link";
 // Opted in to the SCOPED admin layer (owner 2026-08-26): "the admin partner
 // ... attaching social media accounts". SOCIAL_ACCOUNTS, on all three verbs —
 // a partner who may attach must be able to list and detach too, or the screen
@@ -214,6 +215,8 @@ async function getHandler(_req: Request, { params }: Params) {
   const resolved = await resolveCampaignConnectMode(campaignId);
   const connections = await listAdminConnections(campaignId);
   const { campaignName, creatorAccounts } = await loadCampaignAndCreatorAccounts(campaignId);
+  const targetAccountIds = creatorAccounts.filter(a => a.provider === "PARTNER" && a.campaignId === campaignId).map(a => a.id);
+  const analyticsAccountLinks = await listAnalyticsAccountLinks(targetAccountIds);
 
   // ⚠️ STALE ROWS ARE REPORTED, NEVER HIDDEN AND NEVER AUTO-CLEARED. An account
   // an admin bound while the campaign was boosted STAYS BOUND if the campaign
@@ -244,6 +247,7 @@ async function getHandler(_req: Request, { params }: Params) {
     hasStaleAdminConnections: stale,
     /** The campaign owner's live connected accounts — the attach picker's options. */
     creatorAccounts,
+    analyticsAccountLinks,
   });
 }
 
@@ -331,19 +335,29 @@ async function postHandler(req: Request, { params }: Params) {
 }
 
 async function patchHandler(req: Request, { params }: Params) {
-  const { error } = await requireAdmin("boosted-accounts.attach");
+  const { userId: adminUserId, error } = await requireAdmin("boosted-accounts.attach");
   if (error) return error;
   const parsed = z.union([
     z.object({ connectedAccountId: z.string().min(1), boostedFacebookCrosspost: z.boolean() }).strict(),
     z.object({ connectedAccountId: z.string().min(1), facebookScrapeUrl: z.string().min(1).max(500).nullable(), facebookResourceKind: z.enum(["PAGE", "PROFILE"]) }).strict(),
+    z.object({ analyticsTargetAccountId: z.string().min(1), analyticsSourceAccountId: z.string().min(1), metricPlatform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"]), revoke: z.literal(false).optional() }).strict(),
+    z.object({ analyticsTargetAccountId: z.string().min(1), metricPlatform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"]), revoke: z.literal(true) }).strict(),
   ]).safeParse(await parseJsonBody(req));
-  if (!parsed.success) return NextResponse.json({ error: "Choose one explicit Instagram Facebook setting.", reason: "INVALID_INPUT" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "Choose one explicit account setting.", reason: "INVALID_INPUT" }, { status: 400 });
   try {
     const campaignId = (await params).id;
+    if ("analyticsTargetAccountId" in parsed.data) {
+      const target = await prisma.connectedAccount.findFirst({ where: { id: parsed.data.analyticsTargetAccountId, campaignId, provider: "PARTNER" }, select: { id: true } });
+      if (!target) return NextResponse.json({ error: "The analytics target is not a partner account on this campaign." }, { status: 409 });
+      return NextResponse.json(parsed.data.revoke === true
+        ? await revokeAnalyticsAccountLink({ targetAccountId: target.id, metricPlatform: parsed.data.metricPlatform, adminUserId: adminUserId! })
+        : await verifyAnalyticsAccountLink({ targetAccountId: target.id, sourceAccountId: parsed.data.analyticsSourceAccountId, metricPlatform: parsed.data.metricPlatform, adminUserId: adminUserId! }));
+    }
     return NextResponse.json("boostedFacebookCrosspost" in parsed.data
       ? await saveBoostedFacebookCrosspost({ ...parsed.data, campaignId })
       : await saveBoostedFacebookScrapeSource({ ...parsed.data, campaignId }));
   } catch (error) {
+    if (error instanceof AnalyticsLinkError) return NextResponse.json({ error: error.message, reason: error.reason }, { status: 409 });
     if (error instanceof BoostedFacebookCrosspostRefusal) return NextResponse.json({ error: error.message, reason: error.reason }, { status: 409 });
     if (error instanceof BoostedFacebookScrapeSourceRefusal) return NextResponse.json({ error: error.message, reason: error.reason }, { status: error.reason === "INVALID_URL" ? 400 : 409 });
     throw error;

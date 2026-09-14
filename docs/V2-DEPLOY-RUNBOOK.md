@@ -1,11 +1,10 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-09-13 23:08 UTC:** the prescribed read-only
-production migration inventory found 175 local directories, all 174 older local
+**Latest verified snapshot — 2026-09-14 01:32 UTC read-only refresh:** the prescribed
+production migration inventory found 176 local directories, all 175 older local
 names applied, one pending and zero unresolved rows. Only
-`20260913233000_referral_cash_only_defaults` remains. Six older attempts are
-explicitly rolled back, not unresolved. The Facebook cross-post relation is
-already applied. No production write was performed for this inventory.
+`20260913180000_analytics_account_link` remains. The prior referral cash-only
+defaults migration is applied. No production write was performed for this inventory.
 This snapshot supersedes the historical pending counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -145,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 175 migration
-   directories and 1 pending** against the 2026-09-13 23:08 UTC read (the figures §1 states, and the
+   both move. **The current local candidate carries 176 migration
+   directories and 1 pending** against the 2026-09-14 01:32 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -155,7 +154,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (1 as of 2026-09-13 23:08 UTC).
+2. **The current pending migrations in §1** (1 as of the 2026-09-14 01:32 UTC read-only refresh).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -444,24 +443,23 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-13 23:08 UTC
+### Current production snapshot — 2026-09-14 01:32 UTC read-only refresh
 
-`prisma/migrations/` has **175** migration directories in this branch. A fresh
-read-only production query verified all 174 older local names applied and zero
-unresolved migrations. Six historical attempts are explicitly rolled back.
+`prisma/migrations/` has **176** migration directories in this branch. A fresh
+read-only production query verified all 175 older local names applied and zero
+unresolved migrations.
 **1 is pending** in the local candidate, in lexical apply order:
 
 ```text
-20260913233000_referral_cash_only_defaults
+20260913180000_analytics_account_link
 ```
 
-This pending migration changes only new-row referral cash reward defaults to
-Lite $5, Pro $15 and Max $30, with a $5 unknown-tier fallback. It contains no
-UPDATE, backfill, deletion, commission rewrite, checkout-session mutation or
-Stripe operation. The existing production settings row needs a separate,
-explicitly scoped authenticated update after deployment. The earlier Facebook
-analytics relation, URL, earnings-answer and default migrations are applied. The
-paragraphs below are historical descriptions, not a current pending list.
+This pending migration adds only the backend-owned `AnalyticsAccountLink` audit
+table, its indexes and restrictive foreign keys. It enables RLS in the same
+migration and adds no client policy, backfill, deletion, payment mutation or
+provider call. The prior referral cash-only defaults migration and earlier
+Facebook analytics migrations are applied. The paragraphs below are historical
+descriptions, not a current pending list.
 
 The already-applied `20260913000000_boosted_facebook_crosspost_default` migration added only
 `ConnectedAccount.boostedFacebookCrosspost BOOLEAN`, nullable and without a default

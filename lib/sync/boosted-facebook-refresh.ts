@@ -23,6 +23,8 @@ import {
   createPfmBoostedBridgeContext,
   findPfmBoostedCounterpart,
   syncPfmBoostedSource,
+  lockValidAnalyticsLinkProof,
+  type AnalyticsAccountLinkProof,
 } from "@/lib/sync/pfm-boosted-bridge";
 
 export interface FacebookSyncState {
@@ -85,6 +87,7 @@ async function deferPfmSourceRetry(account: Account, expected: Prisma.JsonValue 
 /** Re-read and lock the account and campaign AFTER the provider returns. */
 async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Account, trustedSource?: {
   id: string; userId: string; platformUserId: string | null; providerAccountId: string | null;
+  analyticsLinkProof?: AnalyticsAccountLinkProof;
 }): Promise<boolean> {
   if (!account.campaignId) return false;
   await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${account.campaignId} FOR UPDATE`;
@@ -93,6 +96,11 @@ async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Accoun
     await tx.$queryRaw`SELECT "id" FROM "ConnectedAccount" WHERE "id" IN (${account.id}, ${trustedSource.id}) ORDER BY "id" FOR UPDATE`;
     const source = await tx.connectedAccount.findFirst({ where: { id: trustedSource.id, userId: account.userId, platform: "FACEBOOK", platformUserId: trustedSource.platformUserId, providerAccountId: trustedSource.providerAccountId, provider: "POST_FOR_ME", accessToken: { not: "" }, disconnectedAt: null }, select: { id: true } });
     if (!source) return false;
+    if (trustedSource.analyticsLinkProof) {
+      const proof = trustedSource.analyticsLinkProof;
+      if (proof.targetAccountId !== account.id || proof.sourceAccountId !== trustedSource.id ||
+          proof.metricPlatform !== "FACEBOOK" || !(await lockValidAnalyticsLinkProof(tx, proof))) return false;
+    }
   }
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT a."id" FROM "ConnectedAccount" a JOIN "Campaign" c ON c."id" = a."campaignId"
@@ -107,7 +115,7 @@ async function lockEligibleAccount(tx: Prisma.TransactionClient, account: Accoun
 export async function persistFacebookPage(args: {
   account: Account; expected: Prisma.JsonValue | null; state: FacebookSyncState;
   page: FacebookPostPage; now: Date; siteFreezeDays: number | null; autoRefreshHour?: number;
-  trustedSource?: { id: string; userId: string; platformUserId: string | null; providerAccountId: string | null };
+  trustedSource?: { id: string; userId: string; platformUserId: string | null; providerAccountId: string | null; analyticsLinkProof?: AnalyticsAccountLinkProof };
 }): Promise<{ saved: boolean; discovered: number; updated: number }> {
   const { account, expected, state, page, now } = args;
   const next = checkpointFacebookPage(state, page, now, args.autoRefreshHour);
@@ -280,7 +288,7 @@ export async function runBoostedFacebookRefresh(options: {
             }
             if (bridgePage) {
               try {
-                const saved = await persistFacebookPage({ account, expected, state, page: bridgePage, now: now(), siteFreezeDays, autoRefreshHour, trustedSource: { id: counterpart.id, userId: counterpart.userId, platformUserId: counterpart.platformUserId, providerAccountId: counterpart.providerAccountId } });
+                const saved = await persistFacebookPage({ account, expected, state, page: bridgePage, now: now(), siteFreezeDays, autoRefreshHour, trustedSource: { id: counterpart.id, userId: counterpart.userId, platformUserId: counterpart.platformUserId, providerAccountId: counterpart.providerAccountId, analyticsLinkProof: counterpart.analyticsLinkProof } });
                 if (saved.saved) {
                   savedPage = true;
                   result.pages++;

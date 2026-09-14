@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   resolvePublic: vi.fn(),
   snapshot: vi.fn(),
   refreshFacebook: vi.fn(),
+  analyticsLink: vi.fn(),
+  analyticsEnabled: false,
 }));
 
 vi.mock("@/lib/prisma", () => {
@@ -36,6 +38,7 @@ vi.mock("@/lib/prisma", () => {
   };
   return {
     prisma: {
+      get analyticsAccountLink() { return mocks.analyticsEnabled ? { findUnique: mocks.analyticsLink } : undefined; },
       connectedAccount: { findMany: mocks.accountFindMany, findFirst: mocks.accountFindFirst },
       campaign: { findFirst: mocks.campaignFindFirst },
       platformPost: { findMany: mocks.postFindMany },
@@ -129,6 +132,8 @@ const pfm = (patch: Partial<ConnectedAccount> = {}) =>
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.sync.mockResolvedValue({ synced: 3, errors: 0 });
+  mocks.analyticsLink.mockResolvedValue(null);
+  mocks.analyticsEnabled = false;
   mocks.refreshFacebook.mockResolvedValue({ discovered: 0, updated: 0, errors: 0, status: "ok" });
   mocks.resolvePublic.mockResolvedValue("native-ig");
   mocks.createScraper.mockImplementation((platform: string) => ({
@@ -260,9 +265,47 @@ describe("refreshManualAccount", () => {
     expect(mocks.persistPublic).toHaveBeenCalledWith(expect.objectContaining({
       page: { posts: [expect.objectContaining({ id: "new-post", views: 25 })], cursor: null },
       trustedSource: {
+        analyticsLinkProof: {
+          kind: "absent",
+          targetAccountId: "boosted",
+          sourceAccountId: "pfm",
+          metricPlatform: "INSTAGRAM",
+        },
         id: "pfm", userId: "owner", platform: "INSTAGRAM",
         platformUserId: "native-ig", providerAccountId: "sa_1",
       },
+    }));
+    expect(result.source).toBe("provider-reuse");
+  });
+
+  it("uses only an explicit verified TikTok link to construct and persist the PFM page", async () => {
+    mocks.analyticsEnabled = true;
+    const target = account({ platform: "TIKTOK", platformUserId: "partner:tiktok", username: "creator" });
+    mocks.accountFindUnique.mockResolvedValue({ ...target, campaign: { fulfilment: "BOOSTED", archivedAt: null } });
+    const source = pfm({ platform: "TIKTOK", platformUserId: "pfm-open-id", username: "creator-pfm" });
+    mocks.analyticsLink.mockResolvedValue({
+      id: "link-tiktok", targetAccountId: target.id, sourceAccountId: source.id,
+      metricPlatform: "TIKTOK", revokedAt: null, updatedAt: new Date("2026-09-13T10:00:00Z"),
+      targetAccount: { ...target, provider: "PARTNER", disconnectedAt: null, campaign: { id: "campaign", fulfilment: "BOOSTED", archivedAt: null }, swelloAccountMapping: null },
+      sourceAccount: source,
+    });
+    mocks.postFindMany.mockResolvedValueOnce([{
+      platformPostId: "video-1", platform: "TIKTOK", permalinkUrl: "https://www.tiktok.com/@creator/video/123",
+      caption: "new", mediaUrl: null, mediaType: "VIDEO", postedAt: new Date("2026-09-12T10:00:00Z"),
+      viewCount: 25, likeCount: 4, commentCount: 2, shareCount: 1,
+      viewsSyncedAt: new Date("2026-09-13T10:00:00Z"), viewsFrozen: false,
+    }]).mockResolvedValueOnce([]);
+    mocks.sync.mockResolvedValue({ synced: 1, errors: 0, feedCoverage: {
+      complete: true, observedAt: "2026-09-13T10:00:00Z", platformPostIds: ["video-1"], refreshedPlatformPostIds: ["video-1"],
+    } });
+
+    const result = await refreshManualAccount(target);
+
+    expect(mocks.resolvePublic).toHaveBeenCalledWith("creator");
+    expect(mocks.persistPublic).toHaveBeenCalledWith(expect.objectContaining({
+      state: expect.objectContaining({ pageId: "native-ig" }),
+      page: { posts: [expect.objectContaining({ id: "video-1", url: "https://www.tiktok.com/@creator/video/123" })], cursor: null },
+      trustedSource: expect.objectContaining({ id: "pfm", platform: "TIKTOK", analyticsLinkProof: expect.objectContaining({ kind: "linked", id: "link-tiktok" }) }),
     }));
     expect(result.source).toBe("provider-reuse");
   });

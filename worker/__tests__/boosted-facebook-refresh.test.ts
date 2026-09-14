@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   tx: { $queryRaw: vi.fn(), connectedAccount: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() }, platformPost: { findMany: vi.fn(), findUnique: vi.fn(), createMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() } },
-  findAccounts: vi.fn(), transaction: vi.fn(), snapshot: vi.fn(), pay: vi.fn(), mirror: vi.fn(), counterpart: vi.fn(), providerSync: vi.fn(), bridgePage: vi.fn(),
+  findAccounts: vi.fn(), transaction: vi.fn(), snapshot: vi.fn(), pay: vi.fn(), mirror: vi.fn(), counterpart: vi.fn(), providerSync: vi.fn(), bridgePage: vi.fn(), lockProof: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { connectedAccount: { findMany: mocks.findAccounts }, $transaction: mocks.transaction } }));
 vi.mock("@/lib/site-settings", () => ({ getSiteSettings: vi.fn().mockResolvedValue({ viewFreezeDays: 14, refreshOrchestratorHour: null, autoRefreshHour: 6, autoRefreshEnabled: true }) }));
@@ -16,6 +16,7 @@ vi.mock("@/lib/sync/pfm-boosted-bridge", () => ({
   findPfmBoostedCounterpart: mocks.counterpart,
   syncPfmBoostedSource: mocks.providerSync,
   buildCompletePfmBoostedPage: mocks.bridgePage,
+  lockValidAnalyticsLinkProof: mocks.lockProof,
 }));
 import { checkpointFacebookPage, persistFacebookPage, refreshBoostedFacebookAccount, runBoostedFacebookRefresh, type FacebookSyncState } from "../boosted-facebook-refresh";
 import { FacebookScraperError, type FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
@@ -41,6 +42,7 @@ beforeEach(() => {
   mocks.counterpart.mockResolvedValue(null);
   mocks.providerSync.mockResolvedValue({ synced: 1, errors: 0, feedCoverage: { complete: true, platformPostIds: ["reel"], observedAt: NOW.toISOString() } });
   mocks.bridgePage.mockResolvedValue(page());
+  mocks.lockProof.mockResolvedValue(true);
 });
 const persist = (over = {}) => persistFacebookPage({ account: account(), expected: null, state: state(), page: page(), now: NOW, siteFreezeDays: 14, autoRefreshHour: 6, ...over });
 describe("durable Facebook pagination", () => {
@@ -183,6 +185,18 @@ describe("durable Facebook pagination", () => {
   });
 });
 describe("page write invariants", () => {
+  it("writes neither Facebook metrics nor cursor when its link is revoked before persistence", async () => {
+    mocks.lockProof.mockResolvedValue(false);
+    const saved = await persist({ trustedSource: {
+      id: "pfm-fb", userId: "owner", platformUserId: "123", providerAccountId: "pfm-123",
+      analyticsLinkProof: { kind: "linked", id: "link", targetAccountId: "account", sourceAccountId: "pfm-fb", metricPlatform: "FACEBOOK", updatedAt: new Date("2026-09-07T07:00:00Z") },
+    } });
+    expect(saved).toEqual({ saved: false, discovered: 0, updated: 0 });
+    expect(mocks.tx.platformPost.updateMany).not.toHaveBeenCalled();
+    expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+    expect(mocks.tx.connectedAccount.update).not.toHaveBeenCalled();
+  });
+
   it("commits posts, initial history and checkpoint inside the same transaction", async () => {
     await persist();
     expect(mocks.pay).toHaveBeenCalledWith("account", mocks.tx);
