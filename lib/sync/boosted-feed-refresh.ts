@@ -30,7 +30,9 @@ import {
   findPfmBoostedCounterpart,
   nativeIdentityFromBoostedPageId,
   syncPfmBoostedSource,
+  lockValidAnalyticsLinkProof,
 } from "@/lib/sync/pfm-boosted-bridge";
+import type { AnalyticsAccountLinkProof } from "@/lib/sync/pfm-boosted-bridge";
 
 export interface BoostedFeedSyncState {
   v: 1;
@@ -134,6 +136,7 @@ async function lockEligibleAccount(
     platform: BoostedFeedPlatform;
     platformUserId: string | null;
     providerAccountId: string | null;
+    analyticsLinkProof?: AnalyticsAccountLinkProof;
   },
 ): Promise<boolean> {
   // Publication/linking locks campaign before account. PostgreSQL's joined
@@ -161,6 +164,11 @@ async function lockEligibleAccount(
     });
     if (!source || trustedSource.userId !== account.userId || trustedSource.platform !== account.platform)
       return false;
+    if (trustedSource.analyticsLinkProof) {
+      const proof = trustedSource.analyticsLinkProof;
+      if (proof.targetAccountId !== account.id || proof.sourceAccountId !== trustedSource.id ||
+          proof.metricPlatform !== account.platform || !(await lockValidAnalyticsLinkProof(tx, proof))) return false;
+    }
   }
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT a."id" FROM "ConnectedAccount" a JOIN "Campaign" c ON c."id" = a."campaignId"
@@ -188,6 +196,7 @@ export async function persistBoostedFeedPage(args: {
     platform: BoostedFeedPlatform;
     platformUserId: string | null;
     providerAccountId: string | null;
+    analyticsLinkProof?: AnalyticsAccountLinkProof;
   };
 }): Promise<{ saved: boolean; discovered: number; updated: number; checkpoint?: BoostedFeedSyncState }> {
   const { account, expected, state, page, now } = args;
@@ -742,7 +751,7 @@ export async function runBoostedFeedRefresh(options: {
       // a pass whose early accounts repeatedly fail before saving a page.
       accountAttempts++;
 
-      if (dueState && scraper.platform !== "TIKTOK") {
+      if (dueState) {
         const nativeIdentity = nativeIdentityFromBoostedPageId(
           scraper.platform,
           dueState.pageId,
@@ -819,6 +828,7 @@ export async function runBoostedFeedRefresh(options: {
                     platform: scraper.platform,
                     platformUserId: counterpart.platformUserId,
                     providerAccountId: counterpart.providerAccountId,
+                    analyticsLinkProof: counterpart.analyticsLinkProof,
                   },
                 });
                 if (saved.saved) {

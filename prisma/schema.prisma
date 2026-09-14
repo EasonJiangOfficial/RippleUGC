@@ -59,6 +59,8 @@ enum OrgType {
 
 model User {
   plannerConfiguration PlannerConfiguration?
+  verifiedAnalyticsAccountLinks AnalyticsAccountLink[] @relation("AnalyticsAccountLinkVerifier")
+  revokedAnalyticsAccountLinks AnalyticsAccountLink[] @relation("AnalyticsAccountLinkRevoker")
   swelloCreatorMappings SwelloCreatorMapping[] @relation("SwelloCreatorOwner")
   verifiedSwelloMappings SwelloCreatorMapping[] @relation("SwelloMappingVerifier")
   id                       String    @id @default(cuid())
@@ -1960,10 +1962,38 @@ model ConnectedAccount {
   // corpus row(s) this account currently backs (usually 0 or 1; see
   // lib/inspiration/connected-account-popular-sync.ts).
   sourcedPublicCreators PublicCreator[]     @relation("PublicCreatorSourceAccount")
+  analyticsLinksAsTarget AnalyticsAccountLink[] @relation("AnalyticsAccountLinkTarget")
+  analyticsLinksAsSource AnalyticsAccountLink[] @relation("AnalyticsAccountLinkSource")
 
   @@unique([userId, platform, platformUserId])
   @@index([userId, disconnectedAt])
   @@index([campaignId])
+}
+
+/// An admin's explicit, audited statement that one credentialed account is the
+/// metrics identity for a Boosted partner account. Runtime readers revalidate
+/// every property; this row is evidence, never a cached authorization result.
+model AnalyticsAccountLink {
+  id                String   @id @default(cuid())
+  targetAccountId   String
+  metricPlatform    Platform
+  sourceAccountId   String
+  verifiedByUserId  String
+  verifiedAt        DateTime @default(now())
+  revokedAt         DateTime?
+  revokedByUserId   String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  targetAccount ConnectedAccount @relation("AnalyticsAccountLinkTarget", fields: [targetAccountId], references: [id], onDelete: Restrict)
+  sourceAccount ConnectedAccount @relation("AnalyticsAccountLinkSource", fields: [sourceAccountId], references: [id], onDelete: Restrict)
+  verifier      User             @relation("AnalyticsAccountLinkVerifier", fields: [verifiedByUserId], references: [id], onDelete: Restrict)
+  revoker       User?            @relation("AnalyticsAccountLinkRevoker", fields: [revokedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([targetAccountId, metricPlatform])
+  @@index([sourceAccountId])
+  @@index([verifiedByUserId])
+  @@index([revokedByUserId])
 }
 
 /// ⛳ WHO CONNECTED A BOOSTED CAMPAIGN'S POSTING ACCOUNT — the attribution row

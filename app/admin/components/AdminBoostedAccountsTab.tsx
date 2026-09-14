@@ -102,6 +102,7 @@ interface CampaignDetail {
   connections: AdminConnectionRow[];
   hasStaleAdminConnections: boolean;
   creatorAccounts: CreatorAccountRow[];
+  analyticsAccountLinks: Array<{ id: string; targetAccountId: string; sourceAccountId: string; metricPlatform: string; verifiedAt: string; revokedAt: string | null; valid: boolean; invalidReason: string | null; sourceAccount: { username: string } }>;
 }
 
 const labelCls = "block text-micro font-medium uppercase text-themed-dim mb-1";
@@ -384,6 +385,21 @@ export default function AdminBoostedAccountsTab() {
   const [savingScrapeId, setSavingScrapeId] = useState<string | null>(null);
   const [crosspostError, setCrosspostError] = useState<{ campaignId: string; text: string } | null>(null);
   const [scrapeMessage, setScrapeMessage] = useState<Record<string, { text: string; ok: boolean }>>({});
+  const [analyticsDrafts, setAnalyticsDrafts] = useState<Record<string, string>>({});
+  const [analyticsMessage, setAnalyticsMessage] = useState<Record<string, { text: string; ok: boolean }>>({});
+  async function saveAnalyticsLink(target: CreatorAccountRow, metricPlatform: string, revoke = false) {
+    if (!selectedCampaignId) return;
+    const key = `${target.id}:${metricPlatform}`;
+    const sourceId = analyticsDrafts[key];
+    if (!revoke && !sourceId) return;
+    const response = await fetch(`/api/admin/campaigns/${selectedCampaignId}/connected-accounts`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ analyticsTargetAccountId: target.id, metricPlatform, ...(revoke ? { revoke: true } : { analyticsSourceAccountId: sourceId }) }),
+    });
+    const result = await response.json().catch(() => ({}));
+    setAnalyticsMessage(current => ({ ...current, [key]: { ok: response.ok, text: response.ok ? (revoke ? "Analytics link revoked." : "Analytics identity verified.") : result.error ?? "Could not save analytics identity." } }));
+    await loadDetail(selectedCampaignId);
+  }
   async function saveCrosspost(account: CreatorAccountRow) {
     if (!detail || !selectedCampaignId || detail.campaignId !== selectedCampaignId || !canAttach || savingCrosspostId) return;
     const campaignId = selectedCampaignId;
@@ -800,6 +816,36 @@ export default function AdminBoostedAccountsTab() {
                   </p>
                 )}
               </div>
+
+              {canAttach && (
+                <div className="border-t border-themed pt-4 space-y-3">
+                  <p className={labelCls}>Verified analytics identity</p>
+                  <p className="text-xs text-themed-muted">Choose the exact live Post for Me account that represents each partner account. This is audited and rechecked on every refresh.</p>
+                  {(detail?.creatorAccounts ?? []).filter(a => a.provider === PARTNER_PROVIDER && a.platform !== "FACEBOOK" && a.campaignId === detail.campaignId).flatMap(target => {
+                    const platforms = target.platform === "INSTAGRAM" ? ["INSTAGRAM", ...(target.swelloFacebookLinked === true ? ["FACEBOOK"] : [])] : [target.platform];
+                    return platforms.map(metricPlatform => {
+                      const key = `${target.id}:${metricPlatform}`;
+                      const recorded = detail.analyticsAccountLinks?.find(link => link.targetAccountId === target.id && link.metricPlatform === metricPlatform);
+                      const current = recorded?.valid ? recorded : null;
+                      const sources = detail.creatorAccounts.filter(a => a.provider === "POST_FOR_ME" && a.platform === metricPlatform && !a.disconnectedAt);
+                      return <div key={key} className="rounded-lg border border-themed p-3 space-y-2">
+                        <p className="text-sm text-themed">@{target.username} · {metricPlatform}</p>
+                        {current && <p className="text-xs text-themed-muted">Verified source: @{current.sourceAccount.username}</p>}
+                        {recorded && !recorded.valid && <p className="text-xs text-[var(--color-warning)]">Recorded source @{recorded.sourceAccount.username} is {recorded.invalidReason === "REVOKED" ? "revoked" : "stale"} and is not used.</p>}
+                        <div className="flex flex-wrap gap-2">
+                          <select aria-label={`Analytics source for @${target.username} ${metricPlatform}`} value={analyticsDrafts[key] ?? ""} onChange={e => setAnalyticsDrafts(d => ({ ...d, [key]: e.target.value }))} className={inputCls("min-w-[220px]")}>
+                            <option value="">Select exact source…</option>
+                            {sources.map(source => <option key={source.id} value={source.id}>@{source.username}</option>)}
+                          </select>
+                          <button type="button" disabled={!analyticsDrafts[key]} onClick={() => void saveAnalyticsLink(target, metricPlatform)} className="px-3.5 py-1.5 rounded-lg glass-button-secondary text-sm disabled:opacity-40">Verify link</button>
+                          {current && <button type="button" onClick={() => void saveAnalyticsLink(target, metricPlatform, true)} className="px-3.5 py-1.5 rounded-lg glass-button-secondary text-sm">Revoke</button>}
+                        </div>
+                        {analyticsMessage[key] && <p role={analyticsMessage[key].ok ? "status" : "alert"} className={`text-xs ${analyticsMessage[key].ok ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}>{analyticsMessage[key].text}</p>}
+                      </div>;
+                    });
+                  })}
+                </div>
+              )}
 
               {canAttach && (
                 <div className="border-t border-themed pt-4 space-y-3">

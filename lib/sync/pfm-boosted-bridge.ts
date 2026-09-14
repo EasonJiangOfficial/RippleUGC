@@ -1,4 +1,4 @@
-import type { ConnectedAccount, Platform } from "@prisma/client";
+import type { ConnectedAccount, Platform, Prisma } from "@prisma/client";
 import { differenceInDays } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { hasApiRail } from "@/lib/connected-account/rails";
@@ -22,6 +22,70 @@ export type PfmBoostedBridgePost = FacebookPublicPost & {
 export interface PfmBoostedBridgePage {
   posts: PfmBoostedBridgePost[];
   cursor: null;
+}
+
+export type AnalyticsAccountLinkProof = {
+  kind: "linked";
+  id: string;
+  targetAccountId: string;
+  sourceAccountId: string;
+  metricPlatform: Platform;
+  updatedAt: Date;
+} | {
+  kind: "absent";
+  targetAccountId: string;
+  sourceAccountId: string;
+  metricPlatform: Platform;
+};
+
+export type PfmBoostedCounterpart = ConnectedAccount & {
+  analyticsLinkProof?: AnalyticsAccountLinkProof;
+};
+
+function withAnalyticsLinkProof(account: ConnectedAccount, proof: AnalyticsAccountLinkProof): PfmBoostedCounterpart {
+  return Object.defineProperty(account, "analyticsLinkProof", { value: proof, enumerable: false, configurable: true, writable: true });
+}
+
+/** Called only after campaign/account locks are held by the final writer. */
+export async function lockValidAnalyticsLinkProof(
+  tx: Prisma.TransactionClient,
+  proof: AnalyticsAccountLinkProof,
+): Promise<boolean> {
+  if (proof.kind === "absent") {
+    // The target account is already locked by the caller. Verification/upsert
+    // takes that same lock first, making this negative observation serializable.
+    const link = await tx.analyticsAccountLink.findUnique({
+      where: { targetAccountId_metricPlatform: { targetAccountId: proof.targetAccountId, metricPlatform: proof.metricPlatform } },
+      select: { id: true },
+    });
+    return link === null;
+  }
+  await tx.$queryRaw`SELECT "id" FROM "AnalyticsAccountLink" WHERE "id" = ${proof.id} FOR UPDATE`;
+  if (proof.metricPlatform === "FACEBOOK") {
+    const mapping = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "SwelloAccountMapping"
+      WHERE "connectedAccountId" = ${proof.targetAccountId} AND "facebookLinked" = true
+      FOR UPDATE`;
+    if (mapping.length !== 1) return false;
+  }
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT l."id" FROM "AnalyticsAccountLink" l
+    JOIN "ConnectedAccount" t ON t."id" = l."targetAccountId"
+    JOIN "ConnectedAccount" s ON s."id" = l."sourceAccountId"
+    JOIN "Campaign" c ON c."id" = t."campaignId"
+    WHERE l."id" = ${proof.id}
+      AND l."targetAccountId" = ${proof.targetAccountId}
+      AND l."sourceAccountId" = ${proof.sourceAccountId}
+      AND l."metricPlatform" = ${proof.metricPlatform}::"Platform"
+      AND l."updatedAt" = ${proof.updatedAt} AND l."revokedAt" IS NULL
+      AND t."provider" = 'PARTNER' AND t."disconnectedAt" IS NULL
+      AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL
+      AND s."userId" = t."userId" AND s."platform" = l."metricPlatform"
+      AND s."provider" = 'POST_FOR_ME' AND s."providerAccountId" IS NOT NULL
+      AND btrim(s."accessToken") <> '' AND s."disconnectedAt" IS NULL
+      AND ((l."metricPlatform" = 'FACEBOOK' AND t."platform" = 'INSTAGRAM')
+        OR (l."metricPlatform" <> 'FACEBOOK' AND t."platform" = l."metricPlatform"))`;
+  return rows.length === 1;
 }
 
 export interface PfmBoostedBridgeContext {
@@ -65,7 +129,52 @@ export async function findPfmBoostedCounterpart(
   account: PfmBoostedTargetAccount,
   nativeIdentity: string | null,
   metricPlatform: Platform = account.platform,
-): Promise<ConnectedAccount | null> {
+): Promise<PfmBoostedCounterpart | null> {
+  // A row (including a revoked/stale one) is an explicit operator decision.
+  // Never route around it through coincidental native-id equality: invalid
+  // links fail closed until an admin replaces or explicitly re-verifies them.
+  const explicit = await prisma.analyticsAccountLink?.findUnique({
+    where: { targetAccountId_metricPlatform: { targetAccountId: account.id, metricPlatform } },
+    include: {
+      sourceAccount: true,
+      targetAccount: {
+        include: {
+          campaign: { select: { id: true, fulfilment: true, archivedAt: true } },
+          swelloAccountMapping: { select: { facebookLinked: true } },
+        },
+      },
+    },
+  }) ?? null;
+  if (explicit) {
+    const target = explicit.targetAccount;
+    const source = explicit.sourceAccount;
+    const facebookCapable = metricPlatform !== "FACEBOOK" || (
+      target.platform === "INSTAGRAM" &&
+      target.swelloAccountMapping?.facebookLinked === true
+    );
+    const valid =
+      explicit.revokedAt === null &&
+      explicit.targetAccountId === account.id &&
+      explicit.metricPlatform === metricPlatform &&
+      target.id === account.id && target.userId === account.userId &&
+      target.provider === "PARTNER" && target.disconnectedAt === null &&
+      target.campaignId === account.campaignId &&
+      target.campaign?.id === account.campaignId &&
+      target.campaign.fulfilment === "BOOSTED" && target.campaign.archivedAt === null &&
+      (metricPlatform === "FACEBOOK" || target.platform === metricPlatform) &&
+      facebookCapable &&
+      source.id === explicit.sourceAccountId && source.userId === account.userId &&
+      source.platform === metricPlatform && source.provider === "POST_FOR_ME" &&
+      !!source.providerAccountId && source.disconnectedAt === null && hasApiRail(source);
+    return valid ? withAnalyticsLinkProof(source, {
+        kind: "linked",
+        id: explicit.id,
+        targetAccountId: explicit.targetAccountId,
+        sourceAccountId: explicit.sourceAccountId,
+        metricPlatform: explicit.metricPlatform,
+        updatedAt: explicit.updatedAt,
+      }) : null;
+  }
   // PFM's TikTok platformUserId is an app-scoped open id, while the public
   // resolver returns a secUid. Post overlap cannot prove full feed coverage.
   // Public Facebook Page/profile ids and PFM's platformUserId have no proven
@@ -92,7 +201,12 @@ export async function findPfmBoostedCounterpart(
       !candidate.disconnectedAt &&
       candidate.platformUserId === nativeIdentity,
   );
-  return matches.length === 1 ? matches[0] : null;
+  return matches.length === 1 ? withAnalyticsLinkProof(matches[0], {
+      kind: "absent",
+      targetAccountId: account.id,
+      sourceAccountId: matches[0].id,
+      metricPlatform,
+    }) : null;
 }
 
 function safeBridgeUrl(
@@ -107,7 +221,9 @@ function safeBridgeUrl(
         ? url.hostname === "instagram.com" || url.hostname.endsWith(".instagram.com")
         : platform === "FACEBOOK"
           ? url.hostname === "facebook.com" || url.hostname.endsWith(".facebook.com") || url.hostname === "fb.watch"
-          : url.hostname === "youtube.com" || url.hostname.endsWith(".youtube.com") || url.hostname === "youtu.be";
+          : platform === "TIKTOK"
+            ? url.hostname === "tiktok.com" || url.hostname.endsWith(".tiktok.com")
+            : url.hostname === "youtube.com" || url.hostname.endsWith(".youtube.com") || url.hostname === "youtu.be";
       if (url.protocol === "https:" && !url.username && !url.password && allowed)
         return url.toString();
     } catch {
@@ -127,6 +243,17 @@ export async function buildCompletePfmBoostedPage(
   metricPlatform: Platform = requested.platform,
   options: { targetFreezeDays?: number } = {},
 ): Promise<PfmBoostedBridgePage | null> {
+  // Provider sync can take seconds. Re-read the authorization after it returns
+  // so a revoke/remap/unboost during that work cannot reach persistence.
+  // Older isolated mocks omit the new delegate; production Prisma always has it.
+  if (prisma.analyticsAccountLink) {
+    const current = await findPfmBoostedCounterpart(
+      requested,
+      source.platformUserId,
+      metricPlatform,
+    );
+    if (!current || current.id !== source.id) return null;
+  }
   const ids = [...new Set(coverage.platformPostIds)];
   const refreshedIds = new Set(coverage.refreshedPlatformPostIds);
   if (

@@ -20,6 +20,7 @@ import {
   syncPfmBoostedSource,
   type PfmBoostedBridgeContext,
 } from "@/lib/sync/pfm-boosted-bridge";
+import type { PfmBoostedCounterpart } from "@/lib/sync/pfm-boosted-bridge";
 
 const PUBLIC_PLATFORMS = new Set<Platform>([
   "INSTAGRAM",
@@ -117,7 +118,7 @@ function bridgeSyncState(
 async function matchingPfmAccount(
   account: ConnectedAccount,
   resolvedPageId?: string | null,
-): Promise<ConnectedAccount | null> {
+): Promise<PfmBoostedCounterpart | null> {
   const nativeIdentity = resolvedNativeIdentity(account) ??
     (resolvedPageId
       ? nativeIdentityFromBoostedPageId(account.platform, resolvedPageId)
@@ -195,6 +196,16 @@ async function refreshManualPrimaryAccount(
   const counterpart = await matchingPfmAccount(account, resolvedPageId);
   let providerErrors = 0;
   if (counterpart) {
+    if (account.platform === "TIKTOK" && counterpart.analyticsLinkProof?.kind === "linked") {
+      try {
+        // The target checkpoint always belongs to the target's public adapter.
+        // Never persist PFM's app-scoped open id into that namespace.
+        resolvedPageId = await memoizedScraper.resolve(account.username);
+      } catch {
+        // Leave it null. The bridge cannot persist without a target-native
+        // checkpoint and falls through to the bounded public adapter below.
+      }
+    }
     let pfmResult: SyncResult | null = null;
     try {
       pfmResult = await syncPfmBoostedSource(
@@ -207,7 +218,7 @@ async function refreshManualPrimaryAccount(
       providerErrors = 1;
     }
     if (
-      account.platform !== "TIKTOK" &&
+      (account.platform !== "TIKTOK" || counterpart.analyticsLinkProof?.kind === "linked") &&
       pfmResult?.errors === 0 &&
       pfmResult.feedCoverage
     ) {
@@ -250,6 +261,7 @@ async function refreshManualPrimaryAccount(
               platform,
               platformUserId: counterpart.platformUserId,
               providerAccountId: counterpart.providerAccountId,
+              analyticsLinkProof: counterpart.analyticsLinkProof,
             },
           });
           return {

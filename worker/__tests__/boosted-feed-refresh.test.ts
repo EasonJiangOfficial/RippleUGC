@@ -3,6 +3,7 @@ const mocks = vi.hoisted(() => ({
   tx: {
     $queryRaw: vi.fn(),
     connectedAccount: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    analyticsAccountLink: { findUnique: vi.fn() },
     platformPost: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
@@ -21,9 +22,12 @@ const mocks = vi.hoisted(() => ({
   pay: vi.fn(),
   mirror: vi.fn(),
   settings: vi.fn(),
+  explicitLink: vi.fn(),
+  analyticsEnabled: false,
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    get analyticsAccountLink() { return mocks.analyticsEnabled ? { findUnique: mocks.explicitLink } : undefined; },
     connectedAccount: {
       findMany: mocks.findAccounts,
       findFirst: mocks.bridgeFindSource,
@@ -137,6 +141,8 @@ const stored = (over = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.settings.mockResolvedValue({ viewFreezeDays: 14, refreshOrchestratorHour: null, autoRefreshHour: 6, autoRefreshEnabled: true });
+  mocks.analyticsEnabled = false;
+  mocks.explicitLink.mockResolvedValue(null);
   mocks.transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
     fn(mocks.tx),
   );
@@ -145,6 +151,7 @@ beforeEach(() => {
     boostedFeedSyncState: null,
   });
   mocks.tx.connectedAccount.findFirst.mockResolvedValue({ id: "source" });
+  mocks.tx.analyticsAccountLink.findUnique.mockResolvedValue(null);
   mocks.tx.connectedAccount.update.mockResolvedValue({});
   mocks.tx.platformPost.findMany.mockResolvedValue([]);
   mocks.tx.platformPost.findFirst.mockResolvedValue({ id: "new", platform: "TIKTOK" });
@@ -175,6 +182,61 @@ const persist = (over = {}) =>
     ...over,
   });
 describe("durable BoostedFeed pagination", () => {
+  it("reuses the bridge-created target TikTok identity after its explicit link becomes invalid", async () => {
+    const targetCheckpoint = { ...state(), pageId: "target-secuid", nextSyncAt: "2026-09-07T07:00:00.000Z" };
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFeedSyncState: targetCheckpoint });
+    const scraper = {
+      platform: "TIKTOK" as const,
+      resolve: vi.fn().mockResolvedValue("target-secuid"),
+      posts: vi.fn().mockResolvedValue(page()),
+    };
+    await refreshBoostedFeedAccount({
+      account: { ...account(), boostedFeedSyncState: targetCheckpoint }, scraper,
+      siteFreezeDays: 14, now: () => NOW, maxPages: 1, maxRequests: 2,
+      force: true,
+    });
+    expect(scraper.resolve).not.toHaveBeenCalled();
+    expect(scraper.posts).toHaveBeenCalledWith("target-secuid", null, undefined);
+    expect(scraper.posts).not.toHaveBeenCalledWith("pfm-app-open-id", expect.anything(), expect.anything());
+  });
+
+  it("writes neither metrics nor cursor when the explicit link changes before final persistence", async () => {
+    mocks.tx.$queryRaw
+      .mockResolvedValueOnce([{ id: "campaign" }])
+      .mockResolvedValueOnce([{ id: "account" }])
+      .mockResolvedValueOnce([{ id: "link" }])
+      .mockResolvedValueOnce([]);
+    const saved = await persist({ trustedSource: {
+      id: "pfm", userId: "owner", platform: "TIKTOK", platformUserId: "native", providerAccountId: "sa_1",
+      analyticsLinkProof: { kind: "linked", id: "link", targetAccountId: "account", sourceAccountId: "pfm", metricPlatform: "TIKTOK", updatedAt: new Date("2026-09-07T07:00:00Z") },
+    } });
+    expect(saved).toEqual({ saved: false, discovered: 0, updated: 0 });
+    expect(mocks.tx.platformPost.updateMany).not.toHaveBeenCalled();
+    expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+    expect(mocks.tx.connectedAccount.update).not.toHaveBeenCalled();
+  });
+
+  it("keeps a no-link exact-native source on the existing persistence path", async () => {
+    mocks.tx.platformPost.findFirst.mockResolvedValue({ id: "new", platform: "INSTAGRAM" });
+    const saved = await persist({ trustedSource: {
+      id: "pfm", userId: "owner", platform: "INSTAGRAM", platformUserId: "native", providerAccountId: "sa_1",
+      analyticsLinkProof: { kind: "absent", targetAccountId: "account", sourceAccountId: "pfm", metricPlatform: "INSTAGRAM" },
+    }, account: { ...account(), platform: "INSTAGRAM" }, state: { ...state(), platform: "INSTAGRAM" } });
+    expect(saved.saved).toBe(true);
+    expect(mocks.tx.connectedAccount.update).toHaveBeenCalled();
+  });
+
+  it("rejects a native fallback when an explicit link appears before final persistence", async () => {
+    mocks.tx.analyticsAccountLink.findUnique.mockResolvedValue({ id: "new-link" });
+    const saved = await persist({ trustedSource: {
+      id: "pfm", userId: "owner", platform: "INSTAGRAM", platformUserId: "native", providerAccountId: "sa_1",
+      analyticsLinkProof: { kind: "absent", targetAccountId: "account", sourceAccountId: "pfm", metricPlatform: "INSTAGRAM" },
+    }, account: { ...account(), platform: "INSTAGRAM" }, state: { ...state(), platform: "INSTAGRAM" } });
+    expect(saved).toEqual({ saved: false, discovered: 0, updated: 0 });
+    expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+    expect(mocks.tx.connectedAccount.update).not.toHaveBeenCalled();
+  });
+
   it("persists trusted finalized discovery with its source watermark and no fresh snapshot", async () => {
     const sourceObservedAt = new Date("2026-07-15T08:00:00Z");
     const finalizedPage = page();
@@ -357,6 +419,40 @@ describe("durable BoostedFeed pagination", () => {
         }),
       }),
     );
+  });
+
+  it("uses a scheduled explicit TikTok link without allowing implicit TikTok matching", async () => {
+    mocks.analyticsEnabled = true;
+    const due = { ...state(), nextSyncAt: "2026-09-07T07:00:00.000Z" };
+    mocks.findAccounts.mockResolvedValue([{ ...account(), boostedFeedSyncState: due }]);
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFeedSyncState: due });
+    const linked = {
+      ...pfmAccount(),
+      analyticsLinkProof: { kind: "linked" as const, id: "link-tiktok", targetAccountId: "account", sourceAccountId: "pfm", metricPlatform: "TIKTOK" as const, updatedAt: NOW },
+    };
+    mocks.explicitLink.mockResolvedValue({
+      id: "link-tiktok", targetAccountId: "account", sourceAccountId: "pfm", metricPlatform: "TIKTOK", revokedAt: null, updatedAt: NOW,
+      targetAccount: { ...account(), provider: "PARTNER", disconnectedAt: null, campaign: { id: "campaign", fulfilment: "BOOSTED", archivedAt: null }, swelloAccountMapping: null },
+      sourceAccount: linked,
+    });
+    mocks.bridgeFindSource.mockResolvedValue({ id: "pfm" });
+    mocks.bridgeFindPosts.mockResolvedValueOnce([{
+      platformPostId: "reel", platform: "TIKTOK", permalinkUrl: "https://www.tiktok.com/@sample/video/123",
+      caption: null, mediaUrl: null, mediaType: "VIDEO", postedAt: NOW, viewCount: 150, likeCount: 10,
+      commentCount: null, shareCount: 3, viewsSyncedAt: NOW, viewsFrozen: false,
+    }]).mockResolvedValueOnce([]);
+    mocks.syncPfm.mockResolvedValue({ synced: 1, errors: 0, feedCoverage: { complete: true, observedAt: NOW.toISOString(), platformPostIds: ["reel"], refreshedPlatformPostIds: ["reel"] } });
+    const scraper = { platform: "TIKTOK" as const, resolve: vi.fn(), posts: vi.fn() };
+
+    await expect(runBoostedFeedRefresh({ scraper, now: () => NOW }))
+      .resolves.toMatchObject({ pages: 1, errors: 0 });
+
+    expect(mocks.explicitLink).toHaveBeenCalled();
+    expect(mocks.syncPfm).toHaveBeenCalledWith(expect.objectContaining({ id: "pfm" }), expect.objectContaining({ includeFeedCoverage: true, viewFreezeDays: 14 }));
+    expect((mocks.syncPfm.mock.calls[0][0] as { analyticsLinkProof?: { kind: string } }).analyticsLinkProof?.kind).toBe("linked");
+    expect(scraper.resolve).not.toHaveBeenCalled();
+    expect(scraper.posts).not.toHaveBeenCalled();
+    expect(mocks.tx.connectedAccount.update).toHaveBeenCalled();
   });
 
   it("falls back to the bounded public feed when scheduled PFM coverage is incomplete", async () => {
