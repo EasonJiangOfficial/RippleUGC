@@ -211,7 +211,7 @@ export function RawClipsArea({
   // This NARROWS the 2026-08-20 rule on a fact that rule never had, rather
   // than reversing it: the named rail has no request, so `finished` is false
   // there and its block still stays exactly as ruled.
-  if (editing.finished) return null;
+  if (!hidePreservedShell && editing.finished) return null;
 
   // THE WHOLE SECTION, REPLACED. Not the heading plus a notice under a live
   // drop zone: the heading names an upload that is no longer the thing to do.
@@ -222,7 +222,7 @@ export function RawClipsArea({
   // file list and the send control are `children` and the panel below, and
   // this branch renders NEITHER. There is no button left to press twice and no
   // drop zone still feeding a job that has already gone.
-  if (editing.awaiting) {
+  if (!hidePreservedShell && editing.awaiting) {
     return (
       <AwaitingFinalVideoCard
         claimed={editing.claimed}

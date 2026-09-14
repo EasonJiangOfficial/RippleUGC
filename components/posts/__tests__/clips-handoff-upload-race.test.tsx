@@ -242,6 +242,72 @@ it("hides the whole shell synchronously when a settled draft switches to an unre
   expect(screen.queryByTestId("raw-clips-area")).toBeNull();
   expect(screen.queryByRole("heading", { name: /Raw clips/i })).toBeNull();
 });
+it("does not render an awaiting post's stale card or cancel after switching posts", async () => {
+  const nextRow = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+  const nextRequest = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+  vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) => {
+    const path = String(url);
+    if (path.includes("existing-b") && path.endsWith("/edit-request")) {
+      return nextRequest.promise;
+    }
+    if (path.includes("existing-b")) return nextRow.promise;
+    if (path.endsWith("/edit-request")) {
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          request: {
+            id: "request-a",
+            state: "AVAILABLE",
+            creditsCharged: 4,
+            claimDeadlineAt: "2026-09-14T12:00:00Z",
+            deliveryDeadlineAt: null,
+            editor: null,
+          },
+        }),
+      });
+    }
+    return Promise.resolve({
+      ok: true,
+      json: async () => ({ creativePhase: "NOT_STARTED", videoId: null, editedVideoId: null }),
+    });
+  }));
+
+  function AwaitingSwitchHarness() {
+    const [postId, setPostId] = useState("awaiting-a");
+    return (
+      <>
+        <button onClick={() => setPostId("existing-b")}>Open next post</button>
+        <RawClipsArea postId={postId}>
+          <Ready />
+        </RawClipsArea>
+      </>
+    );
+  }
+
+  render(<AwaitingSwitchHarness />);
+  await screen.findByTestId("awaiting-final-video");
+  expect(screen.getByTestId("awaiting-final-video-cancel")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open next post" }));
+
+  expect(screen.queryByTestId("awaiting-final-video")).toBeNull();
+  expect(screen.queryByTestId("awaiting-final-video-cancel")).toBeNull();
+  expect(screen.getByTestId("raw-clips-area")).not.toBeVisible();
+  expect(screen.queryByRole("heading", { name: /Raw clips/i })).toBeNull();
+
+  await act(async () => {
+    nextRow.resolve({
+      ok: true,
+      json: async () => ({
+        creativePhase: "NOT_STARTED",
+        videoId: "final-video",
+        editedVideoId: null,
+      }),
+    });
+    nextRequest.resolve({ ok: true, json: async () => ({ request: null }) });
+  });
+  expect(screen.queryByTestId("awaiting-final-video")).toBeNull();
+  expect(screen.queryByTestId("raw-clips-area")).toBeNull();
+});
 it("does not carry files or an old upload completion into another post", async () => {
   const upload = deferred<typeof uploaded>(); mocks.upload.mockReturnValue(upload.promise);
   vi.stubGlobal("fetch", vi.fn(async () => json([])));
