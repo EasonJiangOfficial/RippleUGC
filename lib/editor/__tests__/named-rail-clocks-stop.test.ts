@@ -55,6 +55,11 @@ vi.mock("@/lib/prisma", () => {
         creativePhase: "EDITING",
         editorState: "NOT_STARTED",
         editedVideoId: null,
+        // This fixture is the named-editor rail. An AVAILABLE pool request is
+        // routed through cancelEditRequestByCreator instead (covered by the
+        // withdraw route tests), while no linked pool request must fall
+        // through to the named hand-off CAS below and clear its clocks.
+        plannedEditRequests: [],
       })),
     },
     editorEarning: {
