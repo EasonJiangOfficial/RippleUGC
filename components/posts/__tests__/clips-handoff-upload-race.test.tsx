@@ -175,8 +175,12 @@ it("does not expose an externally selected post while another draft creation is 
   );
   fireEvent.click(screen.getByRole("button", { name: "Open existing post" }));
 
+  expect(screen.getByTestId("raw-clips-area")).not.toBeVisible();
+  expect(screen.queryByRole("heading", { name: /Raw clips/i })).toBeNull();
   expect(screen.queryByTestId("clips-file-input")).toBeNull();
   await act(async () => draft.resolve("created-a"));
+  expect(screen.getByTestId("raw-clips-area")).not.toBeVisible();
+  expect(screen.queryByRole("heading", { name: /Raw clips/i })).toBeNull();
   expect(screen.queryByTestId("clips-file-input")).toBeNull();
   expect(mocks.upload).not.toHaveBeenCalled();
 
@@ -184,6 +188,59 @@ it("does not expose an externally selected post while another draft creation is 
     row.resolve(json([]));
     request.resolve(json([]));
   });
+});
+it("hides the whole shell synchronously when a settled draft switches to an unresolved final post", async () => {
+  const nextRow = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+  const nextRequest = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+  vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) => {
+    const path = String(url);
+    if (path.includes("existing-b") && path.endsWith("/edit-request")) {
+      return nextRequest.promise;
+    }
+    if (path.includes("existing-b")) return nextRow.promise;
+    if (path.endsWith("/edit-assets")) return Promise.resolve(json([]));
+    if (path.endsWith("/edit-request")) {
+      return Promise.resolve({ ok: true, json: async () => ({ request: null }) });
+    }
+    return Promise.resolve({
+      ok: true,
+      json: async () => ({ creativePhase: "NOT_STARTED", videoId: null, editedVideoId: null }),
+    });
+  }));
+
+  function SettledSwitchHarness() {
+    const [postId, setPostId] = useState("created-a");
+    return (
+      <>
+        <button onClick={() => setPostId("existing-b")}>Open final post</button>
+        <RawClipsArea postId={postId}>
+          <Ready />
+        </RawClipsArea>
+      </>
+    );
+  }
+
+  render(<SettledSwitchHarness />);
+  await screen.findByTestId("clips-file-input");
+  fireEvent.click(screen.getByRole("button", { name: "Open final post" }));
+
+  expect(screen.getByTestId("raw-clips-area")).not.toBeVisible();
+  expect(screen.queryByRole("heading", { name: /Raw clips/i })).toBeNull();
+  expect(screen.queryByTestId("clips-file-input")).toBeNull();
+
+  await act(async () => {
+    nextRow.resolve({
+      ok: true,
+      json: async () => ({
+        creativePhase: "NOT_STARTED",
+        videoId: "final-video",
+        editedVideoId: null,
+      }),
+    });
+    nextRequest.resolve({ ok: true, json: async () => ({ request: null }) });
+  });
+  expect(screen.queryByTestId("raw-clips-area")).toBeNull();
+  expect(screen.queryByRole("heading", { name: /Raw clips/i })).toBeNull();
 });
 it("does not carry files or an old upload completion into another post", async () => {
   const upload = deferred<typeof uploaded>(); mocks.upload.mockReturnValue(upload.promise);

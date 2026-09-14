@@ -104,6 +104,8 @@ export function isAwaitingEditor(
 export interface AwaitingEditorState {
   /** Still resolving. Callers render nothing rather than flashing a control. */
   readonly loading: boolean;
+  /** Post id whose completed reads produced `post` and `awaiting`. */
+  readonly resolvedPostId: string | null;
   readonly awaiting: boolean;
   /**
    * The editor's cut is BACK and undecided. A surface that offers "send these
@@ -174,6 +176,7 @@ export function useAwaitingEditor(
   const [post, setPost] = useState<AwaitingPostRow | null>(null);
   const [request, setRequest] = useState<CreatorRequestDto | null>(null);
   const [loading, setLoading] = useState(Boolean(postId));
+  const [resolvedPostId, setResolvedPostId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   /**
    * ⚠️ A REF BESIDE THE STATE, AND BOTH ARE NEEDED. `setCancelling(true)` does
@@ -190,6 +193,7 @@ export function useAwaitingEditor(
       setPost(null);
       setRequest(null);
       setLoading(false);
+      setResolvedPostId(null);
       return;
     }
     let cancelled = false;
@@ -211,6 +215,7 @@ export function useAwaitingEditor(
       if (cancelled) return;
       setPost(row);
       setRequest(req);
+      setResolvedPostId(postId);
       setLoading(false);
     })();
     return () => {
@@ -259,6 +264,7 @@ export function useAwaitingEditor(
 
   return {
     loading,
+    resolvedPostId,
     awaiting,
     finished: isFinishedByEditor(request),
     claimed,

@@ -127,6 +127,7 @@ export function RawClipsArea({
   const access = useSendClipsAccess();
   const [createdDraftId, setCreatedDraftId] = useState<string | null>(null);
   const draftCreationInFlight = useRef(false);
+  const panelMounted = useRef(postId === null);
 
   const ensurePanelPostId = useCallback(async () => {
     if (!ensurePostId) return null;
@@ -172,6 +173,10 @@ export function RawClipsArea({
   // the exact returned id above decides whether it may become visible.
   const preserveHiddenDraftPanel =
     draftCreationInFlight.current && postId != null && createdDraftId !== postId;
+  const postIdentityPending =
+    postId != null && editing.resolvedPostId !== postId;
+  const hidePreservedShell =
+    preserveHiddenDraftPanel || (postIdentityPending && !loadingCreatedDraft);
 
   if (access.status !== "ready") return null;
   // No assigned editor, or the creator switched auto editing off. Either way
@@ -183,7 +188,7 @@ export function RawClipsArea({
     postId !== undefined &&
     finalVideo !== false &&
     !loadingCreatedDraft &&
-    !preserveHiddenDraftPanel
+    !(panelMounted.current && hidePreservedShell)
   )
     return null;
 
@@ -230,6 +235,8 @@ export function RawClipsArea({
     );
   }
 
+  panelMounted.current = true;
+
   // THE SEND CONTROL IS `children`, SO IT NEEDS A WAY BACK IN. Wrapping the
   // section hands `refresh` to whatever the caller put inside it, and this
   // component's next render then takes the `editing.awaiting` branch above
@@ -239,6 +246,7 @@ export function RawClipsArea({
     <AwaitingEditorRefreshProvider value={editing.refresh}>
     <section
       data-testid="raw-clips-area"
+      hidden={hidePreservedShell}
       className="mt-3 rounded-md border border-themed p-3"
     >
       <h3 className="mb-2 flex items-center gap-2 text-[13px] font-medium text-themed">
@@ -254,7 +262,7 @@ export function RawClipsArea({
         <ClipsHandoffPanel
           postId={postId}
           ensurePostId={ensurePostId ? ensurePanelPostId : undefined}
-          hidden={preserveHiddenDraftPanel}
+          hidden={hidePreservedShell}
         >
           {children}
         </ClipsHandoffPanel>
