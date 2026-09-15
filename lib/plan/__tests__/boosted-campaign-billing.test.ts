@@ -150,6 +150,22 @@ afterEach(() => {
 });
 
 describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
+  it("re-proves a real ADMIN as MAX inside the transaction", async () => {
+    await fundCreator("admin", "MAX", MID_CYCLE);
+    Object.assign(fp.users.get("admin")!, { plan: "LITE", adminRole: "ADMIN" });
+    fp.seedCampaign({ id: "admin-campaign", userId: "admin" });
+
+    const res = await boostCampaign({
+      userId: "admin",
+      plan: "MAX",
+      campaignId: "admin-campaign",
+      now: MID_CYCLE,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(fulfilmentOf("admin-campaign")).toBe("BOOSTED");
+  });
+
   it("MUTATION SENTINEL — boosting flips the column and stamps boostedAt", async () => {
     // Before this unit, NOTHING in the tree could write BOOSTED. Make
     // `boostCampaign` a no-op and this is the first thing that fails.
@@ -485,6 +501,19 @@ describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
     expect(again).toMatchObject({ ok: true, alreadyBoosted: true, chargedCredits: 0 });
     expect(await balanceOf("u1")).toBe(after);
     expect(boostChargeEntries()).toHaveLength(1);
+  });
+});
+
+describe("real ADMIN recurring boost retention", () => {
+  it("does not suspend an admin's boost because the stored creator plan is LITE", async () => {
+    await fundCreator("admin", "MAX", MID_CYCLE);
+    Object.assign(fp.users.get("admin")!, { plan: "LITE", adminRole: "ADMIN" });
+    fp.seedCampaign({ id: "admin-live", userId: "admin", fulfilment: "BOOSTED", boostedAt: MID_CYCLE });
+
+    const summary = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(summary.suspendedIneligible).toBe(0);
+    expect(fulfilmentOf("admin-live")).toBe("BOOSTED");
   });
 });
 

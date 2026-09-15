@@ -89,6 +89,14 @@ describe("canCreatePost — the retired FREE plan is a wall on the API rail too"
     expect(res.allowed === false && res.reason).not.toMatch(/free trial/i);
   });
 
+  it("does not send a real ADMIN role on FREE to the decide wall", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(
+      userRow({ plan: "FREE", adminRole: "ADMIN" }),
+    );
+
+    expect((await canCreatePost("u1")).allowed).toBe(true);
+  });
+
   it("refuses a caught trial-recycler (the fingerprint guard's exact write)", async () => {
     prismaMock.user.findUnique.mockResolvedValue(
       userRow({ plan: "FREE", trialDecisionMade: true, creatorTrialGrantedAt: YESTERDAY }),

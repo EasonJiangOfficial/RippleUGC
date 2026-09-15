@@ -29,6 +29,7 @@ import {
 } from "@/lib/plan-features";
 import {
   EFFECTIVE_PLAN_SELECT,
+  effectiveCreatorPlan,
   effectivePlan,
   type EffectivePlanUser,
   INSPIRATION_PLANS,
@@ -219,6 +220,7 @@ export const PLAN_LIMITS = {
  */
 export {
   EFFECTIVE_PLAN_SELECT,
+  effectiveCreatorPlan,
   effectivePlan,
   INSPIRATION_PLANS,
   isInspirationEligible,
@@ -302,6 +304,7 @@ async function countPostsCreatedToday(userId: string): Promise<number> {
  */
 const WIND_DOWN_PLAN_SELECT = {
   ...EFFECTIVE_PLAN_SELECT,
+  adminRole: true,
   planExpiresAt: true,
   isCoachingAccount: true,
 } as const;
@@ -343,7 +346,7 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // books"*). It degrades cleanly: the refusal is `postsToday >= limit`, a
   // CREATION-time meter only, so nothing already scheduled is touched and a
   // member who is at 50 today simply cannot create a 51st.
-  const plan = effectivePlan(user as EffectivePlanUser, {
+  const plan = effectiveCreatorPlan(user as EffectivePlanUser & { adminRole?: string | null }, {
     communityWoundDown: await communityWoundDownFor(userId, user),
   });
 
@@ -375,7 +378,7 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // no longer end anything, posting on the API rail costs Ripple nothing, and
   // a query whose answer cannot change the verdict is pure latency.
   // ══════════════════════════════════════════════════════════════════════════
-  if (needsTrialDecision(user)) {
+  if (user.adminRole !== "ADMIN" && needsTrialDecision(user)) {
     return {
       allowed: false,
       reason: trialEndedReason(),
@@ -411,6 +414,7 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // same reasoning written out at the `needsDecision` composition below.
   // ══════════════════════════════════════════════════════════════════════════
   if (
+    user.adminRole !== "ADMIN" &&
     !isTrialFunded(user) &&
     needsFreePlanUpgrade({
       plan: user.plan,
@@ -420,6 +424,7 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
     return { allowed: false, reason: planDecisionRequiredReason() };
   }
   if (
+    user.adminRole !== "ADMIN" &&
     needsExpiredPlanDecision({
       creatorTrialAcceptedAt: user.creatorTrialAcceptedAt,
       creatorTrialCompletedAt: user.creatorTrialCompletedAt,
@@ -543,7 +548,7 @@ export async function remainingPostsToday(
   // is the QUANTITY behind that yes/no, and a quota display that disagreed with
   // the gate would tell a wound-down member they have 100 posts and then refuse
   // the 41st. `remaining` is already clamped at 0 below.
-  const plan = effectivePlan(user as EffectivePlanUser, {
+  const plan = effectiveCreatorPlan(user as EffectivePlanUser & { adminRole?: string | null }, {
     communityWoundDown: await communityWoundDownFor(userId, user),
   });
   const limit = PLAN_LIMITS[plan].postsPerDay;
@@ -1073,7 +1078,7 @@ async function requirePlanAccess(
   // `SOFTWARE_FEATURE_PLANS`, so the five software features that survive on
   // LITE survive here too — the override moves the tier, it does not invent a
   // new refusal set.
-  const plan = effectivePlan(user as EffectivePlanUser, {
+  const plan = effectiveCreatorPlan(user as EffectivePlanUser & { adminRole?: string | null }, {
     communityWoundDown: await communityWoundDownFor(userId!, user),
   });
   // ⚠️ THE TRIAL-FUNDED DENIAL THAT USED TO SIT HERE IS GONE (owner,
@@ -1245,7 +1250,7 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
   // The PAGE-level twin of the same wind-down override `requirePlanAccess`
   // applies at the route level. Both or neither: a page that renders while its
   // own API refuses is the drift this pair exists to prevent.
-  const plan = effectivePlan(user as EffectivePlanUser, {
+  const plan = effectiveCreatorPlan(user as EffectivePlanUser & { adminRole?: string | null }, {
     communityWoundDown: await communityWoundDownFor(userId, user),
   });
   // See the matching note in requirePlanAccess above: the trial-funded denial
@@ -1289,6 +1294,7 @@ export async function getPlanStatus(userId: string) {
       // the tier). `VaAssignment.creatorUserId` is @unique, so this optional
       // to-one relation is present exactly when the creator is on the roster.
       managedByVa: { select: { id: true } },
+      adminRole: true,
     },
   });
   if (!user) return null;
@@ -1387,8 +1393,8 @@ export async function getPlanStatus(userId: string) {
    *     campaign cap does not, so only the first moves.
    */
   const storedTierPlan = effectivePlan(planUser);
-  const plan = effectivePlan(planUser, { communityWoundDown });
-  const isAdmin = plan === "ADMIN";
+  const plan = effectiveCreatorPlan({ ...planUser, adminRole: user.adminRole }, { communityWoundDown });
+  const isAdmin = user.adminRole === "ADMIN" || plan === "ADMIN";
   /**
    * Is this creator on the VA staff-fulfilment roster? Replaces the old
    * `isUltra` PLAN flag (spec Q17 deleted ULTRA). Deliberately a MEMBERSHIP
@@ -1491,7 +1497,7 @@ export async function getPlanStatus(userId: string) {
     isCoachingAccount: user.isCoachingAccount,
   });
 
-  const needsDecision =
+  const needsDecision = user.adminRole !== "ADMIN" && (
     needsCreatorTrialOffer(user) ||
     needsTrialDecision(
       {
@@ -1538,7 +1544,8 @@ export async function getPlanStatus(userId: string) {
     // Before it, the column was written by four call sites and read by two
     // PRESENTATION surfaces, so a past date walled nobody. That is why setting
     // `cancel_at` in Stripe was not, by itself, enough to wind a cohort down.
-    (planExpired && !isCreatorRolloutTrialActive(user));
+    (planExpired && !isCreatorRolloutTrialActive(user))
+  );
 
   // ═══ WHICH WALL IS THIS? THE CREATOR CATALYST CASE ═════════════════════════
   // /pricing/decide has to name the reason it is blocking you, and for this
@@ -1766,7 +1773,7 @@ export async function getPlanStatus(userId: string) {
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
     needsDecision,
-    creatorTrialOfferAvailable: needsCreatorTrialOffer(user),
+    creatorTrialOfferAvailable: user.adminRole !== "ADMIN" && needsCreatorTrialOffer(user),
     /**
      * Does this account hold a REAL (`sub_…`) Stripe subscription right now?
      *

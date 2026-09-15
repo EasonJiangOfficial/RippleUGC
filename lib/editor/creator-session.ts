@@ -17,7 +17,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
-import { EFFECTIVE_PLAN_SELECT, effectivePlan } from "@/lib/plan";
+import { EFFECTIVE_PLAN_SELECT, effectiveCreatorPlan } from "@/lib/plan";
 import { isCreditMeteredUser } from "@/lib/credits/plans";
 import { isCommunityWoundDown } from "@/lib/credits/effective-plan";
 import { isTrialFunded } from "@/lib/trial-gate";
@@ -81,7 +81,7 @@ export async function requireCreatorWithPlan(): Promise<CreatorPlanSession> {
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: EFFECTIVE_PLAN_SELECT,
+    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
   });
   if (!user) {
     return {
@@ -124,12 +124,14 @@ export async function requireCreatorWithPlan(): Promise<CreatorPlanSession> {
    * the clock before it touches the database once the cutoff passes.
    */
   const woundDown = await isCommunityWoundDown(userId!);
-  const plan = effectivePlan(user, { communityWoundDown: woundDown });
+  const plan = effectiveCreatorPlan(user, { communityWoundDown: woundDown });
   return {
     userId: userId!,
     plan,
     creditMetered: isCreditMeteredUser({ ...user, plan }),
-    trialFunded: isTrialFunded({ ...user, plan }),
+    // Admin actions use the ordinary MAX ledger; an old trial marker must not
+    // turn the boost/credit paths into the trial-subsidised no-charge branch.
+    trialFunded: user.adminRole === "ADMIN" ? false : isTrialFunded({ ...user, plan }),
     error: null,
   };
 }

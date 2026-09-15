@@ -145,6 +145,27 @@ export const EFFECTIVE_PLAN_SELECT = {
 } as const;
 
 /**
+ * Resolve the creator-facing plan for a real full admin.
+ *
+ * `User.adminRole` is the authorization source for admin access; `User.plan`
+ * remains the creator subscription. Full admins need to exercise Boosted and
+ * its normal credit ledger even when that subscription would otherwise resolve
+ * to FREE/LITE. Mapping the role to MAX (rather than the legacy ADMIN plan)
+ * deliberately keeps the ordinary quote, balance, debit, freeze, and
+ * insufficient-credit paths in force.
+ *
+ * This is intentionally opt-in at creator credit/Boosted entry points. General
+ * plan limits keep using {@link effectivePlan}, and a plan-only ADMIN row keeps
+ * its existing unmetered behavior unless it also has the real ADMIN role.
+ */
+export function effectiveCreatorPlan(
+  user: EffectivePlanUser & { adminRole?: string | null },
+  options?: EffectivePlanOptions,
+): Plan {
+  return user.adminRole === "ADMIN" ? "MAX" : effectivePlan(user, options);
+}
+
+/**
  * ═══ THE CREATOR CATALYST WIND-DOWN OVERRIDE (owner, 2026-09-06) ═══════════
  *
  * Owner, verbatim, after being shown the objection that this strips editing,

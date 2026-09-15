@@ -16,7 +16,8 @@ const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     user: { findUnique: vi.fn() },
     scheduledPost: { count: vi.fn() },
-    campaign: { count: vi.fn() },
+    campaign: { count: vi.fn(), updateMany: vi.fn() },
+    brandMembership: { count: vi.fn() },
   },
 }));
 
@@ -43,9 +44,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.scheduledPost.count.mockResolvedValue(0);
   prismaMock.campaign.count.mockResolvedValue(0);
+  prismaMock.campaign.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.brandMembership.count.mockResolvedValue(0);
 });
 
-function mockUser(plan: string) {
+function mockUser(plan: string, over: Record<string, unknown> = {}) {
   prismaMock.user.findUnique.mockResolvedValue({
     plan,
     planExpiresAt: null,
@@ -54,6 +57,7 @@ function mockUser(plan: string) {
     trialCampaignsUsed: 0,
     trialDecisionMade: true,
     stripeSubscriptionId: null,
+    ...over,
   });
 }
 
@@ -80,5 +84,18 @@ describe("getPlanStatus — creditMetered", () => {
     mockUser("FREE");
     const status = await getPlanStatus("u1");
     expect(status?.creditMetered).toBe(false);
+  });
+
+  it("gives a real ADMIN role the MAX ledger and no decide redirect", async () => {
+    mockUser("FREE", { adminRole: "ADMIN", trialDecisionMade: false });
+    const status = await getPlanStatus("u1");
+    expect(status).toMatchObject({
+      plan: "MAX",
+      isAdmin: true,
+      creditMetered: true,
+      creditUnlimited: false,
+      needsDecision: false,
+      creatorTrialOfferAvailable: false,
+    });
   });
 });

@@ -70,6 +70,7 @@ const planMocks = vi.hoisted(() => ({
   incrementPostUsage: vi.fn(),
   EFFECTIVE_PLAN_SELECT: {},
   effectivePlan: vi.fn(() => "MAX"),
+  effectiveCreatorPlan: vi.fn(() => "MAX"),
 }));
 vi.mock("@/lib/plan", () => planMocks);
 
@@ -246,6 +247,22 @@ describe("POST /api/posts — the target rail guard", () => {
     const res = await POST(req(["acct-partner"], true));
     expect(res.status).toBe(201);
     expect(db.scheduledPost.create).toHaveBeenCalled();
+  });
+
+  it("uses MAX's charged creator rail for a real ADMIN role even on LITE", async () => {
+    db.user.findUnique.mockResolvedValueOnce({
+      ...PAID_MAX_ROW,
+      plan: "LITE",
+      adminRole: "ADMIN",
+      stripeSubscriptionId: null,
+    });
+
+    const res = await POST(req(["acct-partner"], true));
+
+    expect(res.status).toBe(201);
+    expect(planMocks.effectiveCreatorPlan).toHaveBeenCalledWith(
+      expect.objectContaining({ plan: "LITE", adminRole: "ADMIN" }),
+    );
   });
 
   it("ALLOWS the normal rail with API accounts — every post in the product today", async () => {
