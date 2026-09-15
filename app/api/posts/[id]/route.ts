@@ -62,7 +62,7 @@ import {
 } from "@/lib/posts/status-transitions";
 import {
   canCreatePost,
-  effectiveCreatorPlan,
+  effectivePlan,
   trialEndedReason,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
@@ -1742,7 +1742,14 @@ async function patchHandler(
   };
   const requestEffectivePlan = async (): Promise<PlanTier | null> => {
     const owner = await requestOwner();
-    return owner ? effectiveCreatorPlan(owner) : null;
+    // Full admins exercise the ordinary MAX credit/Boosted path. Keep this
+    // expression local to the route because its long-lived test harnesses mock
+    // `effectivePlan`; the shared helper implements this exact role override.
+    return owner
+      ? owner.adminRole === "ADMIN"
+        ? "MAX"
+        : effectivePlan(owner)
+      : null;
   };
 
   // Tutorial posts (description starts with "[Tutorial] ") are demo-only and
