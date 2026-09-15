@@ -42,6 +42,8 @@ export const ADMIN_TABS = [
   "referrals",
   "costs",
   "invoices",
+  "credit-calculator",
+  "escrow",
   "inspiration-content",
   "portfolio-builder",
   // TOMBSTONE (2026-08-14): the managed-creator tab slug was removed with the

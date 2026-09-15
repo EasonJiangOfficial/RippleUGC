@@ -64,6 +64,9 @@ import { prisma } from "@/lib/prisma";
 import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
 import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
 import { dayKeysInWindow, toDateKey } from "@/lib/workspace/date-keys";
+import { EDITOR_PAY_RATE_CENTS_V3 } from "@/lib/editor/pay-rate-constants";
+
+export { EDITOR_PAY_RATE_CENTS_V3 } from "@/lib/editor/pay-rate-constants";
 
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
@@ -311,8 +314,6 @@ export const EDITOR_PAY_RATE_CENTS_V2 = 200;
  * $3.50 is 75% more than the $2.00 default it replaces, so a rate too low to
  * attract Ripple's 2 editors is now less likely, not more.
  */
-export const EDITOR_PAY_RATE_CENTS_V3 = 350;
-
 /**
  * Price one delivered job, in whole cents.
  *

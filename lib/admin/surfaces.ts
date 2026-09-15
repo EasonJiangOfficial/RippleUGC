@@ -178,6 +178,15 @@ export const ADMIN_SURFACES = {
     actions: ["send"],
     grantable: true,
   },
+  /** Financial planning only. This surface is intentionally full-admin-only. */
+  "credit-calculator": {
+    label: "Credit Calculator",
+    group: "money",
+    tabs: ["credit-calculator"],
+    paths: ["/admin/credits/calculator"],
+    actions: [],
+    grantable: false,
+  },
   "inspiration-content": {
     label: "Inspiration",
     group: "content",
@@ -249,14 +258,14 @@ export const ADMIN_SURFACES = {
     grantable: true,
   },
   /**
-   * The highest-risk surface in the panel, and it has NO tab — it is reached
-   * only by pathname. `escrow.adjust` is the documented break-glass (it raises
+   * The highest-risk surface in the panel. `escrow.adjust` is the documented
+   * break-glass (it raises
    * API_ADMIN_ESCROW_ADJUST on every use) plus freeze/unfreeze/debt-repay.
    */
   escrow: {
     label: "Escrow",
     group: "money",
-    tabs: [],
+    tabs: ["escrow"],
     paths: ["/admin/escrow"],
     actions: ["adjust"],
     grantable: true,
@@ -334,6 +343,7 @@ export const ADMIN_GRANT_LABELS: Record<AdminGrant, string> = {
   "page:referrals": "Referrals",
   "page:costs": "Costs",
   "page:invoices": "Invoices",
+  "page:credit-calculator": "Credit Calculator (never grantable)",
   "page:inspiration-content": "Inspiration",
   "page:portfolio-builder": "Portfolio Builder",
   "page:editors": "Editors",
@@ -372,6 +382,7 @@ export const GRANT_IS_SENSITIVE: Record<AdminGrant, boolean> = {
   "page:referrals": true,
   "page:costs": true,
   "page:invoices": true,
+  "page:credit-calculator": true,
   "page:inspiration-content": false,
   "page:portfolio-builder": false,
   "page:editors": true, // editor payouts + W-9 / W-8 tax PII
