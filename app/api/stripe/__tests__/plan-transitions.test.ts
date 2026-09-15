@@ -349,13 +349,12 @@ describe("a live subscriber may step DOWN a tier in place (owner ruling, 2026-08
           items: [{ id: "si_1", price: toPrice }],
           // The credit for the unused part of the old price comes from THIS.
           proration_behavior: "create_prorations",
-          // ⚠️ Both fixes from earlier tonight survive the step down. Neither
-          // clears the other, and the Catalyst wind-down sets `cancel_at`.
-          cancel_at_period_end: false,
-          cancel_at: null,
         }),
         expect.anything(),
       );
+      const updateParams = mockSubscriptionUpdate.mock.calls[0][1];
+      expect(updateParams).not.toHaveProperty("cancel_at_period_end");
+      expect(updateParams).not.toHaveProperty("cancel_at");
       // ⛔ Never a second subscription — the in-place update is the ONLY path
       // that prorates. A fresh Checkout would double-bill the overlap.
       expect(mockCheckoutCreate).not.toHaveBeenCalled();

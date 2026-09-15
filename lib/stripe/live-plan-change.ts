@@ -221,6 +221,16 @@ export async function applyLivePlanChange(opts: {
   // Existing discounts affect prorations; the new once coupon applies to the
   // first eligible invoice, not a cash refund. Never calculate a refund locally.
 
+  // Stripe rejects an update that contains both cancellation parameters. Clear
+  // the kind of cancellation the live subscription actually carries: the flag
+  // for an at-period-end cancellation, or the timestamp for an explicit one.
+  // If nothing is scheduled, omit both fields.
+  const cancellationReset = subscription.cancel_at_period_end
+    ? { cancel_at_period_end: false as const }
+    : subscription.cancel_at
+      ? { cancel_at: null }
+      : {};
+
   const updatedSubscription = await stripe.subscriptions.update(
     user.stripeSubscriptionId,
     {
@@ -234,30 +244,7 @@ export async function applyLivePlanChange(opts: {
       // thing, yeah that's fine"*. Do not build a refund path. The buyer is
       // told, on /pricing/decide, before they click.
       proration_behavior: "create_prorations",
-      // ⚠️ BUYING A PLAN UN-SCHEDULES A PENDING CANCELLATION. Without this, a
-      // customer whose subscription is already set to end — every one of the
-      // ~40 the V2 merge-day sweep schedules
-      // (scripts/v2-merge-day-lite-migration.mts), plus anyone who cancelled
-      // themselves and changed their mind — would swap onto the new price
-      // here and STILL lose the plan at period end.
-      cancel_at_period_end: false,
-      // ⛔ AND `cancel_at` TOO — THEY ARE TWO SEPARATE FIELDS AND ONE DOES NOT
-      // CLEAR THE OTHER. `cancel_at_period_end: false` above only clears the
-      // "end at the period boundary" flag; an EXPLICIT `cancel_at` timestamp
-      // survives it untouched (they are independent, `Emptyable`
-      // `SubscriptionUpdateParams` keys).
-      //
-      // ⚠️ NOT HYPOTHETICAL. `scripts/creator-catalyst-winddown.mts` sets
-      // `cancel_at` — never `cancel_at_period_end` — on 24 live Creator
-      // Catalyst subscriptions, dated COMMUNITY_FUNDING_ENDS_AT (2026-09-15,
-      // lib/plan-expiry.ts). Without this line a member who buys a V2 plan on
-      // 1 September swaps onto the new price, gets `planExpiresAt` written
-      // back as 2026-09-15 from the response below, is walled by
-      // `needsExpiredPlanDecision` on the 15th, AND has Stripe delete the
-      // subscription they just paid for on the same day. Owner ruling,
-      // 2026-08-31: *"For September 15th only cancel the plan if they have
-      // not already chosen one of the new plans"*.
-      cancel_at: null,
+      ...cancellationReset,
       ...(loyaltyDiscounts ? { discounts: loyaltyDiscounts } : {}),
       metadata: {
         userId: user.id,

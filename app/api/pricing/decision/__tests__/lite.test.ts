@@ -179,8 +179,8 @@ describe("POST /api/pricing/decision/lite", () => {
     expect(subId).toBe("sub_live_pro");
     expect(params.items).toEqual([{ id: "si_1", price: "price_lite_month" }]);
     expect(params.proration_behavior).toBe("create_prorations");
-    expect(params.cancel_at_period_end).toBe(false);
-    expect(params.cancel_at).toBeNull();
+    expect(params).not.toHaveProperty("cancel_at_period_end");
+    expect(params).not.toHaveProperty("cancel_at");
   });
 
   /**
@@ -192,7 +192,7 @@ describe("POST /api/pricing/decision/lite", () => {
    * the proration, the period-end flag, AND the independent `cancel_at`
    * timestamp — clearing the flag does not clear the timestamp.
    */
-  it("a live MAX subscriber with a scheduled cancellation steps down to Lite, prorated, with BOTH cancel fields cleared", async () => {
+  it("clears an explicit cancel_at without also sending cancel_at_period_end", async () => {
     mockUserFindUnique.mockResolvedValue({
       ...eligible,
       plan: "MAX",
@@ -230,14 +230,52 @@ describe("POST /api/pricing/decision/lite", () => {
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
     const params = mockSubUpdate.mock.calls[0][1];
     expect(params.proration_behavior).toBe("create_prorations");
-    expect(params.cancel_at_period_end).toBe(false);
     expect(params.cancel_at).toBeNull();
+    expect(params).not.toHaveProperty("cancel_at_period_end");
     // And the DB stops walling them: the response's null cancel_at is written
     // back, so `needsExpiredPlanDecision` no longer fires on the 15th.
     const written = mockUserUpdate.mock.calls[0][0].data;
     expect(written.plan).toBe("LITE");
     expect(written.planExpiresAt).toBeNull();
     expect(written.trialDecisionMade).toBe(true);
+  });
+
+  it("clears an at-period-end cancellation without also sending cancel_at", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      ...eligible,
+      plan: "MAX",
+      stripeSubscriptionId: "sub_period_end",
+      stripePriceId: "price_max_month",
+      stripePriceInterval: "month",
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_period_end",
+      status: "active",
+      cancel_at: 1_789_430_400,
+      cancel_at_period_end: true,
+      items: {
+        data: [
+          {
+            id: "si_max",
+            price: { id: "price_max_month", recurring: { interval: "month" } },
+          },
+        ],
+      },
+    });
+    mockSubUpdate.mockResolvedValue({
+      id: "sub_period_end",
+      items: { data: [{ price: { id: "price_lite_month" } }] },
+      cancel_at: null,
+      cancel_at_period_end: false,
+    });
+
+    const res = await POST(makeReq({ interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    const params = mockSubUpdate.mock.calls[0][1];
+    expect(params.cancel_at_period_end).toBe(false);
+    expect(params).not.toHaveProperty("cancel_at");
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 
   /**
