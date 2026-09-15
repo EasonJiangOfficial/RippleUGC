@@ -6,12 +6,13 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { NonPhonePostingTip } from "@/components/pricing/NonPhonePostingTip";
+import { EditorLocaleProvider } from "@/lib/i18n/useEditorLocale";
 import {
   PLAN_CARD_LINES,
   phonePostingLineIndex,
   SOLD_TIERS,
 } from "@/lib/pricing-display";
-import { PLAN_RAILS_TIP } from "@/lib/plan-features";
+import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
 
 describe("phone posting on plan cards", () => {
   it("names phone posting once on every plan's inclusion or exclusion rows", () => {
@@ -45,7 +46,33 @@ describe("phone posting on plan cards", () => {
 
     fireEvent.focus(trigger);
 
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(PLAN_RAILS_TIP);
-    expect(PLAN_RAILS_TIP).toMatch(/normal posting without phone warm-up is also available/i);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(PLAN_RAILS_SUMMARY);
+    expect(PLAN_RAILS_SUMMARY).toMatch(/non-phone posting is free on every plan/i);
+  });
+
+  it("localizes the explanation on a non-English plan card", async () => {
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) =>
+          key === "ripple.editor.locale" ? "id" : null,
+        setItem: () => undefined,
+      },
+    });
+    render(
+      <EditorLocaleProvider persist={false}>
+        <NonPhonePostingTip />
+      </EditorLocaleProvider>,
+    );
+
+    const trigger = await screen.findByRole("button", {
+      name: "Tentang posting dengan dan tanpa ponsel",
+    });
+    fireEvent.focus(trigger);
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Posting otomatis gratis di semua paket",
+    );
+    expect(screen.getByRole("tooltip")).not.toHaveTextContent(PLAN_RAILS_SUMMARY);
   });
 });
