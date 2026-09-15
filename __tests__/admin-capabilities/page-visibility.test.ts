@@ -88,8 +88,16 @@ describe("tab visibility is derived from the granted pages", () => {
     expect(scopedAdminTabs(["boosted-accounts.attach"])).toEqual([]);
   });
 
-  it("escrow and refresh-tags own no tab, so granting them adds no tab", () => {
-    expect(scopedAdminTabs(["page:escrow", "page:refresh-tags"])).toEqual([]);
+  it("an escrow-only admin sees exactly the Escrow tab", () => {
+    expect(scopedAdminTabs(["page:escrow"])).toEqual(["escrow"]);
+    expect(scopedAdminTabs(["page:escrow", "page:refresh-tags"])).toEqual([
+      "escrow",
+    ]);
+  });
+
+  it("the calculator cannot be granted to a scoped admin", () => {
+    expect(sanitizeGrants(["page:credit-calculator"])).toEqual([]);
+    expect(scopedAdminTabs(["page:credit-calculator"])).toEqual([]);
   });
 });
 
