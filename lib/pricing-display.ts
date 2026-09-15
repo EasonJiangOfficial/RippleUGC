@@ -894,13 +894,13 @@ export const PLAN_CARD_LINES: Readonly<
       `${PLAN_LIMITS.lite.refreshesPerDay} view refresh a day`,
       "Google Drive batch import",
     ],
-    not: ["Video editing", "Boosted deals"],
+    not: ["Video editing", "Boosted phone posting"],
   },
   pro: {
     get: [
       `${PLAN_LIMITS.pro.postsPerDay} API posts a day`,
       // The ONE row on the card that says "boosted": the info icon sits here.
-      `${PLAN_LIMITS.pro.campaigns} UGC deals, ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted included`,
+      `${PLAN_LIMITS.pro.campaigns} UGC deals, ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} Boosted phone post included`,
       "Video editing done for you",
       `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month`,
       "Inspiration library",
@@ -912,7 +912,7 @@ export const PLAN_CARD_LINES: Readonly<
       `${PLAN_LIMITS.max.postsPerDay} API posts a day`,
       // MAX's total is genuinely unlimited (PLAN_LIMITS.max.campaigns is
       // Infinity) and is said in a word, never interpolated.
-      `Unlimited UGC deals, ${INCLUDED_BOOSTED_CAMPAIGNS.MAX} boosted included`,
+      `Unlimited UGC deals, ${INCLUDED_BOOSTED_CAMPAIGNS.MAX} Boosted phone posts`,
       "Video editing done for you",
       `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month`,
       "AI research agent",
@@ -920,6 +920,16 @@ export const PLAN_CARD_LINES: Readonly<
     not: [],
   },
 };
+
+/** The one phone-posting row on each short plan card, by shared source index. */
+export function phonePostingLineIndex(
+  plan: SoldTier,
+  section: "get" | "not",
+): number {
+  return PLAN_CARD_LINES[plan][section].findIndex((line) =>
+    /phone post/i.test(line),
+  );
+}
 
 /**
  * WHICH "What you get" ROW CARRIES THE CREDITS `i`, PER TIER. `-1` on a tier

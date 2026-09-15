@@ -42,12 +42,13 @@ import {
 import { NonPhonePostingTip } from "@/components/pricing/NonPhonePostingTip";
 import { PostingRailsNote } from "@/components/pricing/PostingRailsNote";
 import {
-  PLAN_CARD_HIGHLIGHTS,
+  PLAN_CARD_LINES,
   PLAN_CARD_TAGLINES,
   PRICING,
   formatPrice,
   ANNUAL_DISCOUNT_PERCENT_MAX,
   type SoldTier,
+  phonePostingLineIndex,
 } from "@/lib/pricing-display";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
@@ -980,8 +981,11 @@ export default function PricingDecidePage() {
                     </>
                   ) : null}
 
-                  <ul className="mt-6 flex flex-1 flex-col gap-2.5 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45] text-[var(--text-body)]">
-                    {PLAN_CARD_HIGHLIGHTS[c.key].map((item) => (
+                  <p className="mt-6 border-t border-[var(--glass-border)] pt-6 text-[13px] font-medium text-[var(--text-primary)]">
+                    What you get
+                  </p>
+                  <ul className="mt-2 flex flex-col gap-2.5 text-[13px] leading-[1.45] text-[var(--text-body)]">
+                    {PLAN_CARD_LINES[c.key].get.map((item, i) => (
                       <li key={item} className="flex items-start gap-2.5">
                         <Check
                           className={cn(
@@ -991,10 +995,36 @@ export default function PricingDecidePage() {
                               : "text-[var(--color-primary)]",
                           )}
                         />
-                        <span>{item}</span>
+                        <span className="inline-flex items-start gap-1">
+                          {item}
+                          {i === phonePostingLineIndex(c.key, "get") ? (
+                            <NonPhonePostingTip />
+                          ) : null}
+                        </span>
                       </li>
                     ))}
                   </ul>
+
+                  {PLAN_CARD_LINES[c.key].not.length > 0 ? (
+                    <div className="mt-4 border-t border-[var(--glass-border)] pt-4">
+                      <p className="text-[13px] font-medium text-[var(--text-muted)]">
+                        Not included
+                      </p>
+                      <ul className="mt-2 flex flex-col gap-2.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                        {PLAN_CARD_LINES[c.key].not.map((item, i) => (
+                          <li key={item} className="flex items-start gap-2.5">
+                            <X className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
+                            <span className="inline-flex items-start gap-1">
+                              {item}
+                              {i === phonePostingLineIndex(c.key, "not") ? (
+                                <NonPhonePostingTip />
+                              ) : null}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
 
                   <button
                     onClick={c.onClick}
