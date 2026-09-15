@@ -358,10 +358,10 @@ describe("the routing decision is resolved ONCE and threaded, not re-read per la
     ]) {
       const src = stripComments(fs.readFileSync(path.join(ROOT, relPath), "utf8"));
       expect(src, `${relPath} should bind the decision once`).toMatch(
-        /const requestEffectivePlan = planUser \? effectivePlan\(planUser\) : null/,
+        /const requestEffectivePlan = planUser \? effectiveCreatorPlan\(planUser\) : null/,
       );
       // Exactly one place derives it; everything else references the binding.
-      const derivations = [...src.matchAll(/effectivePlan\(planUser\)/g)];
+      const derivations = [...src.matchAll(/effectiveCreatorPlan\(planUser\)/g)];
       expect(
         derivations.length,
         `${relPath} derives the effective plan ${derivations.length} times — ` +

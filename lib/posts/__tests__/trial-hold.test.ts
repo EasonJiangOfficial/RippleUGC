@@ -67,6 +67,16 @@ describe("unpaidTrialOverAt — who is on Ripple's money, as of an instant", () 
     expect(unpaidTrialOverAt(lapsed, NOW)).toBe(true);
   });
 
+  it("a real ADMIN role is never held by stale trial fields", () => {
+    const admin = trialUser({
+      adminRole: "ADMIN",
+      plan: "LITE",
+      trialEndsAt: ms(NOW, -24 * 3600_000),
+    });
+    expect(unpaidTrialOverAt(admin, NOW)).toBe(false);
+    expect(trialLapsedHoldReason({ user: admin }, NOW)).toBeNull();
+  });
+
   it.each([
     ["a real Stripe subscriber", { stripeSubscriptionId: "sub_live" }],
     ["an operator-comped account", { stripeSubscriptionId: "admin-override" }],
@@ -228,6 +238,7 @@ describe("notTrialLapsedWhere — the SQL must be the same rule as the TypeScrip
       user: {
         OR: [
           { stripeSubscriptionId: { not: null } },
+          { adminRole: "ADMIN" },
           { plan: "ADMIN" },
           { trialEndsAt: null },
           // `gt`, not `gte`: the exact negation of `trialEndsAt <= now`. A
@@ -244,6 +255,7 @@ describe("notTrialLapsedWhere — the SQL must be the same rule as the TypeScrip
     // Evaluate the `where` by hand against the same users the predicate sees.
     const matchesWhere = (u: TrialFundedUser, now: Date) =>
       u.stripeSubscriptionId !== null ||
+      u.adminRole === "ADMIN" ||
       u.plan === "ADMIN" ||
       u.trialEndsAt === null ||
       u.trialEndsAt.getTime() > now.getTime();
@@ -255,6 +267,7 @@ describe("notTrialLapsedWhere — the SQL must be the same rule as the TypeScrip
       trialUser({ trialEndsAt: ms(NOW, 1) }),
       trialUser({ trialEndsAt: null }),
       trialUser({ plan: "ADMIN", trialEndsAt: ms(NOW, -1) }),
+      trialUser({ adminRole: "ADMIN", plan: "LITE", trialEndsAt: ms(NOW, -1) }),
       trialUser({ stripeSubscriptionId: "sub_x", trialEndsAt: ms(NOW, -1) }),
     ];
     for (const u of cases) {

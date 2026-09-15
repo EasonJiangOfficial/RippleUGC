@@ -249,6 +249,19 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
     ).resolves.toBe("EXTERNAL_SHEET");
   });
 
+  it("routes a real full admin on stored LITE as MAX when the intent has no threaded plan", async () => {
+    const { client } = clientReturning({
+      ...settledUser("LITE"),
+      adminRole: "ADMIN",
+      planExpiresAt: null,
+      isCoachingAccount: false,
+    });
+
+    await expect(
+      resolvePublishDestination(intent({ plan: undefined }), client),
+    ).resolves.toBe("EXTERNAL_SHEET");
+  });
+
   it("selects every EFFECTIVE_PLAN_SELECT column, plus the wind-down pair", async () => {
     const { client, findUnique } = clientReturning(settledUser("PRO"));
     await resolvePublishDestination(intent({ userId: "u-42" }), client);
@@ -265,6 +278,7 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
       where: { id: "u-42" },
       select: {
         ...HANDOFF_PLAN_SELECT,
+        adminRole: true,
         planExpiresAt: true,
         isCoachingAccount: true,
       },
@@ -526,10 +540,13 @@ describe("effectivePlanForHandoff mirrors the real effectivePlan", () => {
 // compensation. `plan` on the intent is that decision.
 describe("⛳ the routing decision is resolved ONCE, not re-read per layer", () => {
   it("a plan on the intent DECIDES, and the PLAN is never re-read", async () => {
-    const { client, findUnique } = clientReturning(settledUser("FREE"));
-    await expect(
-      resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(COMMUNITY_FUNDING_ENDS_AT.getTime() - 1));
+      const { client, findUnique } = clientReturning(settledUser("FREE"));
+      await expect(
+        resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
+      ).resolves.toBe("EXTERNAL_SHEET");
     // ⬅️ MOVED TO THE NEW RULING (2026-09-06), NOT WEAKENED. This asserted
     // `expect(findUnique).not.toHaveBeenCalled()` — "it never asked". The
     // Creator Catalyst wind-down override (owner: *"Force LITE anyway — I want
@@ -549,12 +566,15 @@ describe("⛳ the routing decision is resolved ONCE, not re-read per layer", () 
     // ⛳ AND IT SELF-DISARMS: `isCommunityWoundDown` opens with a clock
     // comparison against COMMUNITY_FUNDING_ENDS_AT, so after the cutoff the
     // read is not taken at all — the case immediately below.
-    expect(findUnique).toHaveBeenCalledTimes(1);
-    expect(findUnique.mock.calls[0][0].select).toEqual({
-      plan: true,
-      planExpiresAt: true,
-      isCoachingAccount: true,
-    });
+      expect(findUnique).toHaveBeenCalledTimes(1);
+      expect(findUnique.mock.calls[0][0].select).toEqual({
+        plan: true,
+        planExpiresAt: true,
+        isCoachingAccount: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("⛳ after the cutoff a threaded plan consults NOTHING at all", async () => {
@@ -644,35 +664,41 @@ describe("⛳ a THREADED plan and a RELOADED one resolve identically", () => {
   // property is exercised on MAX — the tier those rows were migrated to, and
   // the one that actually routes to EXTERNAL_SHEET.
   it("a paid MAX row routes the same threaded or reloaded", async () => {
-    const reloaded = clientReturning({
-      plan: "MAX",
-      trialEndsAt: null,
-      stripeSubscriptionId: "sub_live",
-      trialDecisionMade: true,
-    });
-    await expect(
-      resolvePublishDestination(premiumIntent(), reloaded.client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-    expect(reloaded.findUnique).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(COMMUNITY_FUNDING_ENDS_AT.getTime() - 1));
+      const reloaded = clientReturning({
+        plan: "MAX",
+        trialEndsAt: null,
+        stripeSubscriptionId: "sub_live",
+        trialDecisionMade: true,
+      });
+      await expect(
+        resolvePublishDestination(premiumIntent(), reloaded.client),
+      ).resolves.toBe("EXTERNAL_SHEET");
+      expect(reloaded.findUnique).toHaveBeenCalledTimes(1);
 
-    const threaded = clientReturning(null);
-    await expect(
-      resolvePublishDestination(
-        premiumIntent({ plan: "MAX" }),
-        threaded.client,
-      ),
-    ).resolves.toBe("EXTERNAL_SHEET");
+      const threaded = clientReturning(null);
+      await expect(
+        resolvePublishDestination(
+          premiumIntent({ plan: "MAX" }),
+          threaded.client,
+        ),
+      ).resolves.toBe("EXTERNAL_SHEET");
     // ⬅️ MOVED TO THE NEW RULING (2026-09-06) — see the long note on "a plan on
     // the intent DECIDES" above. The threaded branch now takes exactly ONE
     // read, and it is the Creator Catalyst wind-down gate's three columns, not
     // the plan. `clientReturning(null)` is still safe to hand it: a row that
     // does not exist is not a wound-down member, so the rail is unchanged.
-    expect(threaded.findUnique).toHaveBeenCalledTimes(1);
-    expect(threaded.findUnique.mock.calls[0][0].select).toEqual({
-      plan: true,
-      planExpiresAt: true,
-      isCoachingAccount: true,
-    });
+      expect(threaded.findUnique).toHaveBeenCalledTimes(1);
+      expect(threaded.findUnique.mock.calls[0][0].select).toEqual({
+        plan: true,
+        planExpiresAt: true,
+        isCoachingAccount: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(PLAN_TIERS)(

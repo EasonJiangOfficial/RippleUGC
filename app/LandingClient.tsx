@@ -30,14 +30,15 @@ import {
   computePlanEarnings,
   creditsLineIndex,
   formatPrice,
+  phonePostingLineIndex,
 } from "@/lib/pricing-display";
 // The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
 // fragment). These helpers read it through the SAME `t`, so there is still one
 // shared source per tier and no per-card literal can come back.
 import { planLines, planNotLines, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
 import { PostingRailsNote } from "@/components/pricing/PostingRailsNote";
+import { NonPhonePostingTip } from "@/components/pricing/NonPhonePostingTip";
 import {
-  BoostedTip,
   CreditsTip,
   EarningsFlow,
   NAV_HEIGHT_PX,
@@ -1215,10 +1216,10 @@ function LandingPageBody() {
                     <Check className="h-4 w-4 shrink-0 text-[var(--landing-blue)]" />
                     <span className="inline-flex items-center gap-1.5">
                       {item}
-                      {/* The info icon on the ONE row that says "boosted"
-                          (see BoostedTip). Matched on the word. */}
-                      {/boosted/i.test(item) ? (
-                        <BoostedTip t={t} className="text-[var(--landing-blue)]" />
+                      {/* Match the shared English source index so this stays
+                          attached in every locale. */}
+                      {i === phonePostingLineIndex(card.key, "get") ? (
+                        <NonPhonePostingTip />
                       ) : null}
                       {/* …AND THE ONE ROW THAT SAYS "credits", ON THE TWO
                           CREDIT-METERED TIERS. Owner, 2026-09-04: *"next to
@@ -1258,13 +1259,13 @@ function LandingPageBody() {
                     {t("plan.notHeading")}
                   </p>
                   <ul className="mt-2 flex flex-col gap-2 text-sm text-themed-dim">
-                    {planNotLines(t, card.key).map((item) => (
+                    {planNotLines(t, card.key).map((item, i) => (
                       <li key={item} className="flex items-center gap-2.5">
                         <X className="w-4 h-4 shrink-0" />
                         <span className="inline-flex items-center gap-1.5">
                           {item}
-                          {/boosted/i.test(item) ? (
-                            <BoostedTip t={t} className="text-[var(--landing-blue)]" />
+                          {i === phonePostingLineIndex(card.key, "not") ? (
+                            <NonPhonePostingTip />
                           ) : null}
                         </span>
                       </li>

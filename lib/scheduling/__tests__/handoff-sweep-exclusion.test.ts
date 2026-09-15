@@ -79,6 +79,7 @@ interface FakeRow {
    * this file keeps the verdict it had before the exclusion existed.
    */
   user: {
+    adminRole: string | null;
     stripeSubscriptionId: string | null;
     plan: string;
     trialEndsAt: Date | null;
@@ -252,7 +253,7 @@ function row(over: Partial<FakeRow> & { id: string }): FakeRow {
     plannedEditRequests: [],
     // A paying subscriber by default — the trial exclusion is inert for them,
     // so every fixture written before it existed behaves exactly as it did.
-    user: { stripeSubscriptionId: "sub_live", plan: "MAX", trialEndsAt: null },
+    user: { adminRole: null, stripeSubscriptionId: "sub_live", plan: "MAX", trialEndsAt: null },
     ...over,
   };
 }
@@ -618,6 +619,7 @@ describe("recovery sweep vs. the trial boundary (owner, 2026-09-06)", () => {
   // Activity list each round trip — the pathology lib/posts/editor-hold.ts
   // documents for its own reason 1.
   const lapsed = {
+    adminRole: null,
     stripeSubscriptionId: null,
     plan: "MAX",
     trialEndsAt: new Date(NOW - 24 * 60 * 60 * 1000),
@@ -678,6 +680,17 @@ describe("recovery sweep vs. the trial boundary (owner, 2026-09-06)", () => {
     seed([row({ id: "admin", user: { ...lapsed, plan: "ADMIN" } })]);
     const result = await recoverOverdueScheduledPosts(NOW);
     expect(result.recoveredIds).toEqual(["admin"]);
+  });
+
+  it("a real full admin on stored LITE is never paused by stale trial fields", async () => {
+    seed([
+      row({
+        id: "full-admin",
+        user: { ...lapsed, adminRole: "ADMIN", plan: "LITE" },
+      }),
+    ]);
+    const result = await recoverOverdueScheduledPosts(NOW);
+    expect(result.recoveredIds).toEqual(["full-admin"]);
   });
 
   it("changes NOTHING for a world with no lapsed-trial rows (the state today)", async () => {

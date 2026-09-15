@@ -1,10 +1,61 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderUi, screen, within } from "@testing-library/react";
+import { cloneElement, type ReactElement } from "react";
 import { CreditCalculator } from "../CreditCalculator";
+import { creditCalculatorEconomicsPayload } from "@/lib/admin/credit-plan-economics";
+
+const economics = creditCalculatorEconomicsPayload();
+function render(element: ReactElement) {
+  return renderUi(cloneElement(
+    element as ReactElement<{ initialEconomics?: typeof economics }>,
+    { initialEconomics: economics },
+  ));
+}
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("CreditCalculator", () => {
+  it("uses embedded admin layout without a second back link", () => {
+    render(<CreditCalculator embedded />);
+    expect(screen.queryByRole("link", { name: "Back to Admin" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Plan economics" })).toBeInTheDocument();
+  });
+  it("shows canonical plan economics for four destinations", () => {
+    render(<CreditCalculator embedded />);
+    const pro = screen.getByRole("region", { name: "PRO plan economics" });
+    expect(within(pro).getByText("$149.00", { exact: false })).toBeInTheDocument();
+    expect(within(pro).getByText("45 videos / month")).toBeInTheDocument();
+    expect(within(pro).getByText("15 videos / month")).toBeInTheDocument();
+    expect(within(pro).getByText("$61.00–$103.75")).toBeInTheDocument();
+    expect(screen.getByText(/\$0\.20 per phone-posted destination/)).toBeInTheDocument();
+    expect(screen.getAllByText(/before payment fees, infrastructure, support/).length).toBeGreaterThan(0);
+  });
+  it("states Lite's manual warm-up and non-phone posting path", () => {
+    render(<CreditCalculator embedded />);
+    const lite = screen.getByRole("region", { name: "LITE plan economics" });
+    expect(within(lite).getByText(/0 phone-posted videos/)).toBeInTheDocument();
+    expect(within(lite).getByText(/10 min\/platform\/day × 4 platforms/)).toBeInTheDocument();
+    expect(within(lite).getByText(/Normal non-phone posting remains available/)).toBeInTheDocument();
+    expect(within(lite).getByText("Not credit-metered")).toBeInTheDocument();
+  });
+  it("recomputes plan capacity when a destination is deselected", () => {
+    render(<CreditCalculator embedded />);
+    fireEvent.click(screen.getByLabelText("Facebook"));
+    const pro = screen.getByRole("region", { name: "PRO plan economics" });
+    expect(within(pro).getByText("60 videos / month")).toBeInTheDocument();
+    expect(within(pro).getByText("16 videos / month")).toBeInTheDocument();
+  });
+  it("does not quote phone-posting capacity for Facebook without Instagram", () => {
+    render(<CreditCalculator embedded />);
+    fireEvent.click(screen.getByLabelText("Instagram"));
+    expect(screen.getByRole("alert")).toHaveTextContent("requires Instagram");
+    expect(screen.queryByTestId("plan-economics")).not.toBeInTheDocument();
+    expect(screen.getByText(/Choose a valid Boosted destination set/)).toBeInTheDocument();
+  });
+  it("discloses full use of bundled account sets in direct-cost ranges", () => {
+    render(<CreditCalculator embedded />);
+    expect(screen.getByText(/all included Boosted account sets are active all month/)).toBeInTheDocument();
+  });
   it("returns to the admin panel", () => {
     render(<CreditCalculator />);
     expect(screen.getByRole("link", { name: "Back to Admin" })).toHaveAttribute("href", "/admin");

@@ -119,6 +119,32 @@ describe("GET — the quote the creator sees before confirming", () => {
 });
 
 describe("POST — turning boosting on", () => {
+  it("lets the resolved ADMIN creator plan reach the charging backend", async () => {
+    requireCreatorWithPlanMock.mockResolvedValue({
+      userId: "u1",
+      plan: "MAX",
+      creditMetered: true,
+      trialFunded: false,
+      error: null,
+    });
+    boostCampaignMock.mockResolvedValue({
+      ok: true,
+      campaignId: "c1",
+      chargedCredits: 30,
+      withinInclusion: false,
+    });
+
+    const res = await POST(req, params);
+
+    expect(res.status).toBe(200);
+    expect(boostCampaignMock).toHaveBeenCalledWith({
+      userId: "u1",
+      plan: "MAX",
+      campaignId: "c1",
+      creditMetered: true,
+    });
+  });
+
   it("returns the driver's result on success", async () => {
     boostCampaignMock.mockResolvedValue({
       ok: true,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
@@ -10,22 +10,66 @@ import { Checkbox } from "@/components/shadcn/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/shadcn/radio-group";
 import { calculateCreditUsage, calculateBrandQuote, CALCULATOR_PLATFORMS, type BrandAssumptions, type CalculatorField, type CalculatorMode, type CalculatorPlatform } from "@/lib/credits/calculator";
 import { priceCredits } from "@/lib/credits/rates";
+import type { CreditCalculatorEconomicsPayload } from "@/lib/admin/credit-plan-economics-contract";
 
 const names: Record<CalculatorPlatform, string> = { TIKTOK: "TikTok", INSTAGRAM: "Instagram", YOUTUBE: "YouTube", FACEBOOK: "Facebook" };
 const number = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 const dollars = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+const cents = (value: number) => dollars(value / 100);
 
-export function CreditCalculator() {
+export function CreditCalculator({
+  embedded = false,
+  initialEconomics = null,
+}: {
+  embedded?: boolean;
+  initialEconomics?: CreditCalculatorEconomicsPayload | null;
+}) {
   const [videosPerDay, setVideosPerDay] = useState("1");
   const [daysPerMonth, setDaysPerMonth] = useState("30");
   const [editedVideos, setEditedVideos] = useState("0");
   const [extraBoostedDeals, setExtraBoostedDeals] = useState("0");
   const [mode, setMode] = useState<CalculatorMode>("BOOSTED");
   const [platforms, setPlatforms] = useState<CalculatorPlatform[]>([...CALCULATOR_PLATFORMS]);
-  const [assumptions, setAssumptions] = useState<BrandAssumptions>({ creatorCount: "1", minPerDay: "1", selectedPerDay: "2", maxPerDay: "4", daysPerMonth: "30", editingPercent: "0", postingCost: "0.20", creatorSetCost: "25", editingCost: "3.50", marginPercent: "50", postingPrice: "1.60", creatorSetPrice: "50", editingPrice: "7" });
+  const [economics, setEconomics] = useState<CreditCalculatorEconomicsPayload | null>(initialEconomics);
+  const [economicsError, setEconomicsError] = useState(false);
+  const [assumptions, setAssumptions] = useState<BrandAssumptions>(() => ({ creatorCount: "1", minPerDay: "1", selectedPerDay: "2", maxPerDay: "4", daysPerMonth: "30", editingPercent: "0", postingCost: initialEconomics ? String(initialEconomics.directCosts.premiumPostDestinationCents / 100) : "", creatorSetCost: initialEconomics ? String(initialEconomics.directCosts.boostedAccountSetMonthCents / 100) : "", editingCost: initialEconomics ? (initialEconomics.directCosts.editCents / 100).toFixed(2) : "", marginPercent: "50", postingPrice: "1.60", creatorSetPrice: "50", editingPrice: "7" }));
+  useEffect(() => {
+    if (economics) return;
+    let cancelled = false;
+    void fetch("/api/admin/credit-calculator", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Unable to load plan economics");
+        return response.json() as Promise<CreditCalculatorEconomicsPayload>;
+      })
+      .then((payload) => {
+        if (cancelled) return;
+        setEconomics(payload);
+        setAssumptions((current) => ({
+          ...current,
+          postingCost: String(payload.directCosts.premiumPostDestinationCents / 100),
+          creatorSetCost: String(payload.directCosts.boostedAccountSetMonthCents / 100),
+          editingCost: (payload.directCosts.editCents / 100).toFixed(2),
+        }));
+      })
+      .catch(() => {
+        if (!cancelled) setEconomicsError(true);
+      });
+    return () => { cancelled = true; };
+  }, [economics]);
   const input = { videosPerDay, daysPerMonth, editedVideos, extraBoostedDeals, mode, platforms };
   const result = calculateCreditUsage(input);
   const brand = calculateBrandQuote(input, assumptions);
+  const planDestinationValidation = calculateCreditUsage({
+    videosPerDay: "0",
+    daysPerMonth: "1",
+    editedVideos: "0",
+    extraBoostedDeals: "0",
+    mode: "BOOSTED",
+    platforms,
+  });
+  const planEconomics = planDestinationValidation.ok && economics
+    ? economics.planEconomicsByDestination[String(platforms.length) as "1" | "2" | "3" | "4"]
+    : null;
   const errors = result.ok ? {} : result.errors;
   function field(id: CalculatorField, label: string, value: string, set: (value: string) => void, min = 0, max?: number) {
     const error = errors[id];
@@ -35,14 +79,56 @@ export function CreditCalculator() {
       {error && <p id={`${id}-error`} className="text-xs text-[var(--color-danger)]">{error}</p>}
     </div>;
   }
-  return <div className="mx-auto max-w-4xl space-y-5 px-4 py-6">
+  return <div className={embedded ? "space-y-5" : "mx-auto max-w-4xl space-y-5 px-4 py-6"}>
     <header className="space-y-2">
-      <Link href="/admin" className="inline-flex min-h-11 items-center gap-1.5 text-control text-themed-muted hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      {!embedded && <Link href="/admin" className="inline-flex min-h-11 items-center gap-1.5 text-control text-themed-muted hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to Admin
-      </Link>
+      </Link>}
       <h1 className="text-heading-2 text-themed">Credit calculator</h1>
       <p className="text-body-sm text-themed-muted">Plan a month of videos. See the credits for posting, editing, and any extra Boosted deals.</p>
     </header>
+
+    <Card className="space-y-4 p-4" aria-labelledby="plan-economics-heading">
+      <div className="space-y-1">
+        <h2 id="plan-economics-heading" className="text-heading-3 text-themed">Plan economics</h2>
+        <p className="text-body-sm text-themed-muted">
+          Capacity uses the {platforms.length || 0} selected platform destination{platforms.length === 1 ? "" : "s"}. Phone posting includes warm-up and posting; editing is charged once per video.
+        </p>
+      </div>
+      <p className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-xs text-themed-muted">
+        {economics ? <>Canonical direct costs: {cents(economics.directCosts.premiumPostDestinationCents)} per phone-posted destination, {cents(economics.directCosts.boostedAccountSetMonthCents)} per Boosted account set each month, and {cents(economics.directCosts.editCents)} per edit.</> : economicsError ? "Plan economics could not be loaded. Try again." : "Loading protected plan economics…"}
+      </p>
+      {planEconomics ? (
+        <div className="grid gap-3 lg:grid-cols-3" data-testid="plan-economics">
+          {planEconomics.map((plan) => (
+            <section key={plan.tier} className="space-y-3 rounded-lg border border-themed p-4" aria-label={`${plan.tier} plan economics`}>
+              <div>
+                <h3 className="text-sm font-medium text-themed">{plan.tier === "LITE" ? "Lite" : plan.tier === "PRO" ? "Pro" : "Max"}</h3>
+                <p className="text-2xl font-medium tabular-nums text-themed">{dollars(plan.monthlyListPrice)}<span className="text-xs font-normal text-themed-muted"> / month list</span></p>
+              </div>
+              <dl className="space-y-2 text-sm">
+                <div><dt className="text-themed-muted">Included Boosted account sets / deals</dt><dd>{plan.includedBoostedDeals}</dd></div>
+                <div><dt className="text-themed-muted">Included monthly credits</dt><dd>{plan.includedMonthlyCredits === null ? "Not credit-metered" : plan.includedMonthlyCredits}</dd></div>
+                <div><dt className="text-themed-muted">Phone warm-up + posting only</dt><dd>{plan.phonePostedVideos} videos / month</dd></div>
+                <div><dt className="text-themed-muted">Phone warm-up + posting + editing</dt><dd>{plan.phonePostedEditedVideos} videos / month</dd></div>
+                <div><dt className="text-themed-muted">Modeled direct cost, all credits used</dt><dd>{cents(plan.directCostMinCents)}–{cents(plan.directCostMaxCents)}</dd></div>
+                <div><dt className="text-themed-muted">Contribution / margin range</dt><dd>{cents(plan.contributionMinCents)}–{cents(plan.contributionMaxCents)} · {number(plan.contributionMarginMinPercent)}%–{number(plan.contributionMarginMaxPercent)}%</dd></div>
+              </dl>
+              {plan.tier === "LITE" && (
+                <p className="text-xs text-themed-muted">
+                  Lite includes 0 phone-posted videos. The creator handles manual warm-up (10 min/platform/day × 4 platforms). Normal non-phone posting remains available.
+                </p>
+              )}
+            </section>
+          ))}
+        </div>
+      ) : (
+        <p role="status" className="text-sm text-themed-muted">{!economics && !economicsError ? "Loading protected plan economics…" : economicsError ? "Plan economics could not be loaded. Try again." : "Choose a valid Boosted destination set to calculate plan capacity."}</p>
+      )}
+      <p className="text-xs text-themed-muted">
+        Contribution is monthly list price minus the modeled direct-cost range, before payment fees, infrastructure, support, and other overhead; it is not net profit. The range assumes every included credit is used entirely on phone posting at the low end or entirely on editing at the high end, and all included Boosted account sets are active all month. Lite’s modeled range excludes the provider cost of normal non-phone posting. Brand-team assumptions below are editable planning inputs.
+      </p>
+    </Card>
 
     <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
       <Card className="space-y-5 p-4">

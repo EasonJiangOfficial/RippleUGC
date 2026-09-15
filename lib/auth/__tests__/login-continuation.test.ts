@@ -12,6 +12,10 @@ describe("post-login creator offer",()=>{
    f.find.mockResolvedValue({...user(),stripeSubscriptionId:"sub_legacy",creatorMemberships:[{brandId:"catalyst"}]});
    expect(await resolveServerLoginDestination("u1","/community-view/catalyst",now)).toBe("/community-view/catalyst");
  });
+ it("never sends a real ADMIN role to the decide screen, even on a creator FREE plan",async()=>{
+   f.find.mockResolvedValue({...user(),plan:"FREE",adminRole:"ADMIN",stripeSubscriptionId:null});
+   expect(await resolveServerLoginDestination("u1","/posts/create",now)).toBe("/posts/create");
+ });
  it("offers unpaid Catalyst creators a trial; creator membership is not staff",async()=>{
    f.find.mockResolvedValue({...user(),stripeSubscriptionId:null,creatorMemberships:[{brandId:"catalyst"}]});
    expect(await resolveServerLoginDestination("u1","/community-view/catalyst",now)).toBe("/pricing/decide");

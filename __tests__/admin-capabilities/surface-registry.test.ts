@@ -77,10 +77,13 @@ describe("every admin PAGE on disk is claimed or explicitly allowlisted", () => 
    * middleware wall denies it to every scoped admin (fail-closed) and this test
    * makes that a deliberate decision rather than an accident.
    */
-  const FULL_ADMIN_PAGES = ["/admin", "/admin/credits/calculator"];
+  const FULL_ADMIN_PAGES = ["/admin"];
 
   it("keeps the calculator full-admin-only and outside grantable surfaces", () => {
-    expect(adminSurfaceForPath("/admin/credits/calculator")).toBeNull();
+    expect(adminSurfaceForPath("/admin/credits/calculator")).toBe("credit-calculator");
+    expect(ADMIN_SURFACES["credit-calculator"].tabs).toEqual(["credit-calculator"]);
+    expect(ADMIN_SURFACES["credit-calculator"].grantable).toBe(false);
+    expect(ADMIN_GRANTS).not.toContain("page:credit-calculator");
     const page = fs.readFileSync(path.join(ROOT, "app/admin/credits/calculator/page.tsx"), "utf8");
     expect(page).toContain('import { isAdminAuthenticated } from "@/lib/admin-auth"');
     expect(page).toMatch(/if\s*\(!\(await isAdminAuthenticated\(\)\)\)\s*notFound\(\)/);
@@ -113,6 +116,7 @@ describe("every admin PAGE on disk is claimed or explicitly allowlisted", () => 
   it("longest-prefix wins and an unclaimed path is null (fail closed)", () => {
     expect(adminSurfaceForPath("/admin/escrow")).toBe("escrow");
     expect(adminSurfaceForPath("/admin/escrow/abc123")).toBe("escrow");
+    expect(ADMIN_SURFACES.escrow.tabs).toEqual(["escrow"]);
     expect(adminSurfaceForPath("/admin/portfolios")).toBe("portfolio-builder");
     expect(adminSurfaceForPath("/admin/portfolio-brands")).toBe("portfolio-builder");
     expect(adminSurfaceForPath("/admin")).toBeNull();
@@ -129,8 +133,9 @@ describe("the grant list", () => {
       ADMIN_SURFACES[id].actions.map((a) => `${id}.${a}`),
     );
     expect(ADMIN_GRANTS.length).toBe(pages.length + actions.length);
-    // 19 surfaces, one of them (admins) deliberately ungrantable, 10 actions.
-    expect(ADMIN_SURFACE_IDS.length).toBe(19);
+    // 20 surfaces, two of them (Admins and Credit Calculator) deliberately
+    // ungrantable, 10 actions.
+    expect(ADMIN_SURFACE_IDS.length).toBe(20);
     expect(pages.length).toBe(18);
     expect(actions.length).toBe(10);
     expect(ADMIN_GRANTS.length).toBe(28);

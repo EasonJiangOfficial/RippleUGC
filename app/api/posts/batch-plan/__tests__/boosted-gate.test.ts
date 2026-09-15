@@ -217,6 +217,42 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
     expect(mockCreateRow).toHaveBeenCalledTimes(2);
   });
 
+  it("authorizes a real ADMIN role through the normal MAX credit gate", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "u1",
+      plan: "LITE",
+      adminRole: "ADMIN",
+    });
+
+    const res = await POST(req({
+      campaignId: BOOSTED,
+      items: [item(1, { premiumRail: true })],
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockResolveGate).toHaveBeenCalledWith("u1", "MAX", true);
+    expect(mockCreateRow).toHaveBeenCalledOnce();
+  });
+
+  it("does not apply the expired-trial decide wall to a real ADMIN role", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "u1",
+      plan: "FREE",
+      adminRole: "ADMIN",
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+      trialDecisionMade: false,
+      stripeSubscriptionId: null,
+    });
+
+    const res = await POST(req({
+      campaignId: BOOSTED,
+      items: [item(1, { premiumRail: true })],
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockResolveGate).toHaveBeenCalledWith("u1", "MAX", true);
+  });
+
   it("GUARDS THE GUARD — an UNMARKED batch on a normal campaign is untouched", async () => {
     const res = await POST(req({ campaignId: NORMAL, items: [item(1), item(2)] }));
 

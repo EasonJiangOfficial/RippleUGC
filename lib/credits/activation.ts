@@ -218,7 +218,7 @@ export async function grantCreditsOnPlanActivation(
 ): Promise<PlanActivationGrantResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, createdAt: true },
+    select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, adminRole: true, createdAt: true },
   });
   // A missing user is a bug or a race, never a free grant.
   if (!user) return NOTHING("USER_NOT_FOUND");

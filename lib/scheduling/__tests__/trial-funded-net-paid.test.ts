@@ -87,6 +87,15 @@ const PAYING_MAX = {
   trialDecisionMade: true,
 };
 
+const REAL_ADMIN_ON_LITE = {
+  id: "u-admin",
+  plan: "LITE" as const,
+  adminRole: "ADMIN",
+  trialEndsAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000),
+  stripeSubscriptionId: null,
+  trialDecisionMade: false,
+};
+
 beforeEach(() => {
   fp.reset();
 });
@@ -125,6 +134,15 @@ describe("premiumPostChargeState — a not-credit-metered creator owes nothing",
 });
 
 describe("GUARDS THE GUARD — a genuinely metered creator is still answered from the LEDGER", () => {
+  it("a real ADMIN role is metered as MAX even when its stored tier is LITE", async () => {
+    fp.seedUser(REAL_ADMIN_ON_LITE);
+    await getOrCreateCreditAccount(REAL_ADMIN_ON_LITE.id);
+
+    const state = await premiumPostChargeState(REAL_ADMIN_ON_LITE.id, POST_ID);
+
+    expect(state.paid).toBe(false);
+  });
+
   it("a paying MAX with an account and no debit for this post is NOT paid", async () => {
     fp.seedUser(PAYING_MAX);
     await grantCycleCredits({

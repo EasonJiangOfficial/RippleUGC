@@ -37,11 +37,11 @@ export async function buildSwelloScheduleSnapshotInTx(
   if (!post.premiumRail || post.status !== "SCHEDULED" || post.publishHandoff || post.publishJobId || post.scheduledAt <= now) return refuse("POST_NOT_READY");
   // Match the creator API's boosted scheduling rule, evaluated against the
   // locked current user at the intended posting time, not just today's plan.
-  const user = await tx.user.findUnique({ where: { id: input.userId }, select: CREDIT_EFFECTIVE_PLAN_SELECT });
+  const user = await tx.user.findUnique({ where: { id: input.userId }, select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, adminRole: true } });
   if (!user) return refuse("SCOPE_CHANGED");
   const plan = await loadEffectivePlan(input.userId, tx, now);
   if (!plan || !isExternalHandoffPlan(plan)) return refuse("PLAN_INELIGIBLE");
-  if (unpaidTrialOverAt(user, post.scheduledAt)) return refuse("BOOSTED_BEYOND_TRIAL");
+  if (user.adminRole !== "ADMIN" && unpaidTrialOverAt(user, post.scheduledAt)) return refuse("BOOSTED_BEYOND_TRIAL");
 
   // Parent row locks block concurrent child insertion through foreign keys;
   // explicit child locks also pin existing targets and active editor requests.

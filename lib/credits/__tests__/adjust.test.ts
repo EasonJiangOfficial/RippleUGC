@@ -367,6 +367,21 @@ describe("accounts that cannot hold credits are REFUSED, with the reason", () =>
     expect(JSON.stringify(res)).not.toContain("free trial");
   });
 
+  it("a real full admin can hold credits even when the stored creator plan is LITE", async () => {
+    fp.seedUser({ id: "u1", plan: "LITE", adminRole: "ADMIN" });
+
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 25,
+      clientRef: "ref-full-admin-lite",
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.account.balanceCredits.toNumber()).toBe(25);
+    expect((await deriveCreditBalance(res.account.id)).balanceCredits).toBe(25);
+  });
+
   it("⛔ a LEGACY LITE row moved onto a LIVE trial can hold credits — it IS a trial", async () => {
     // The sneakiest shape in this file, and the one that changed meaning rather
     // than direction. A LITE row with a live `trialEndsAt` resolves to MAX via

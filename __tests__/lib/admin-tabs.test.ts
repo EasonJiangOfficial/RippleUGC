@@ -70,6 +70,13 @@ describe("ADMIN_TABS allowlist", () => {
     expect(isAdminTab("creator-roadmap")).toBe(true);
   });
 
+  it("keeps both finance tools as real admin tabs", () => {
+    expect(ADMIN_TABS).toContain("credit-calculator");
+    expect(ADMIN_TABS).toContain("escrow");
+    expect(resolveAdminTab("credit-calculator")).toBe("credit-calculator");
+    expect(resolveAdminTab("escrow")).toBe("escrow");
+  });
+
   it("no longer exposes the retired manual Debug tab", () => {
     // The standalone Debug tab was retired (#181) — manual bug reporting is
     // superseded by automatic error capture (SystemAlert), and the historical

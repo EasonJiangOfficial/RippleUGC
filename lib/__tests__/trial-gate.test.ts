@@ -31,6 +31,7 @@ import {
   isTrialFunded,
   needsFreePlanUpgrade,
   needsTrialDecision,
+  unpaidTrialOverAt,
   TRIAL_FREE_EDITS,
   TRIAL_FREE_POSTS,
   type TrialGateUser,
@@ -146,6 +147,14 @@ describe("needsTrialDecision — gate does NOT fire", () => {
 
   it("does not gate an ADMIN-plan user", () => {
     expect(needsTrialDecision(user({ plan: "ADMIN" }), NOW)).toBe(false);
+  });
+
+  it("does not gate a real full admin whose stored creator plan and trial are stale", () => {
+    const fullAdmin = expired({ plan: "LITE", adminRole: "ADMIN" });
+
+    expect(needsTrialDecision(fullAdmin, NOW)).toBe(false);
+    expect(isTrialFunded(fullAdmin, NOW)).toBe(false);
+    expect(unpaidTrialOverAt(fullAdmin, NOW)).toBe(false);
   });
 
   it("does not gate a user with no trial date at all", () => {

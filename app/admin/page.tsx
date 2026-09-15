@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { AnimatePresence } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -24,6 +23,8 @@ import {
   Gift,
   FileText,
   Film,
+  Calculator,
+  Landmark,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -46,8 +47,6 @@ import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
 import AdminPartnerCallsTab from "./components/AdminPartnerCallsTab";
 import { AdminAdminsTab } from "./components/AdminAdminsTab";
 import {
-  ADMIN_SURFACES,
-  ADMIN_SURFACE_IDS,
   sanitizeGrants,
   scopedAdminTabs,
   type AdminGrant,
@@ -64,6 +63,8 @@ import {
   readAdminApiResponse,
   describeAdminApiError,
 } from "@/lib/admin/api-fetch";
+import { CreditCalculator } from "@/components/credits/CreditCalculator";
+import { AdminEscrowOverview } from "./escrow/AdminEscrowOverview";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -696,6 +697,8 @@ export default function AdminPage() {
     { id: "referrals", label: "Referrals", icon: Gift },
     { id: "costs", label: "Costs", icon: DollarSign },
     { id: "invoices", label: "Invoices", icon: FileText },
+    { id: "credit-calculator", label: "Credit Calculator", icon: Calculator },
+    { id: "escrow", label: "Escrow", icon: Landmark },
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
     // GATED ON THE KILL SWITCH. The old generated-static-site portfolio
     // builder is retired (lib/portfolio/builder-enabled.ts, owner 2026-08-27),
@@ -752,28 +755,6 @@ export default function AdminPage() {
     ? navItems.filter((item) => allowedTabs.includes(item.id))
     : navItems;
 
-  /**
-   * ── SURFACES THAT OWN A PATH AND NO TAB ─────────────────────────────────
-   * Escrow is the only one: `ADMIN_SURFACES.escrow` has `tabs: []` and
-   * `paths: ["/admin/escrow"]`, so it appears in NO tab strip and was linked
-   * from nowhere in the whole app — you reached it by typing the URL.
-   *
-   * For a scoped admin granted ONLY `page:escrow` that was a dead end, not an
-   * inconvenience: `allowedTabs` came back empty, the strip rendered with no
-   * buttons, `effectiveTab` fell back to `activeTab` ("stats"), and the body
-   * below rendered AdminStatsTab with `stats === null` — a permanent
-   * "Loading stats…" for a screen that was never going to load. Nothing had
-   * failed; there was simply nothing to click.
-   */
-  const pathOnlySurfaces = ADMIN_SURFACE_IDS.filter(
-    (id) =>
-      ADMIN_SURFACES[id].tabs.length === 0 &&
-      ADMIN_SURFACES[id].paths.length > 0 &&
-      (isFullAdmin || grants.includes(`page:${id}` as AdminGrant)),
-  );
-  // Every grant this admin holds is a path-only surface, so the strip is empty
-  // and `effectiveTab` points at a tab they cannot use. Render the links, not
-  // a tab body that can only spin.
   const stripIsEmpty = allowedTabs !== null && visibleNavItems.length === 0;
 
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
@@ -797,11 +778,6 @@ export default function AdminPage() {
               Platform overview, site settings, and operations
             </p>
           </div>
-          {isFullAdmin && (
-            <Link href="/admin/credits/calculator" className="inline-flex min-h-11 items-center text-control text-[var(--link)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              Credit calculator
-            </Link>
-          )}
         </div>
 
         {/* Brand-aligned tab strip — single row, edge-faded scroll on narrow
@@ -812,24 +788,6 @@ export default function AdminPage() {
           activeTab={effectiveTab}
           onSelect={handleSelectTab}
         />
-
-        {pathOnlySurfaces.length > 0 && (
-          <div
-            className="flex flex-wrap items-center gap-x-4 gap-y-2"
-            data-testid="admin-path-only-links"
-          >
-            <span className="text-caption text-themed-muted">Other pages:</span>
-            {pathOnlySurfaces.map((id) => (
-              <a
-                key={id}
-                href={ADMIN_SURFACES[id].paths[0]}
-                className="text-caption font-medium text-[var(--color-primary)] hover:underline"
-              >
-                {ADMIN_SURFACES[id].label}
-              </a>
-            ))}
-          </div>
-        )}
 
         {droppedSettings.length > 0 && (
           <p
@@ -853,9 +811,7 @@ export default function AdminPage() {
         {stripIsEmpty && (
           <p className="text-caption text-themed-muted" data-testid="admin-no-tabs">
             None of your permissions have a tab.{" "}
-            {pathOnlySurfaces.length > 0
-              ? "Use the page links above."
-              : "Ask a full admin to widen your access."}
+            Ask a full admin to widen your access.
           </p>
         )}
 
@@ -942,6 +898,10 @@ export default function AdminPage() {
             <AdminCostsTab />
           ) : effectiveTab === "invoices" ? (
             <AdminInvoicesTab />
+          ) : effectiveTab === "credit-calculator" ? (
+            <CreditCalculator embedded />
+          ) : effectiveTab === "escrow" ? (
+            <AdminEscrowOverview embedded />
           ) : effectiveTab === "inspiration-content" ? (
             <AdminInspirationTab />
           ) : effectiveTab === "portfolio-builder" ? (

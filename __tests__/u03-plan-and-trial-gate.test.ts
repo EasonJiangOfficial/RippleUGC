@@ -28,6 +28,7 @@ const { prismaMock } = vi.hoisted(() => ({
     user: { findUnique: vi.fn(), updateMany: vi.fn() },
     scheduledPost: { count: vi.fn() },
     campaign: { count: vi.fn() },
+    brandMembership: { count: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -83,6 +84,7 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   prismaMock.campaign.count.mockResolvedValue(0);
+  prismaMock.brandMembership.count.mockResolvedValue(0);
   prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
   mockPostCounts({});
 });

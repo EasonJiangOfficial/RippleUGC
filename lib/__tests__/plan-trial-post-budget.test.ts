@@ -27,6 +27,7 @@ const { prismaMock } = vi.hoisted(() => ({
     user: { findUnique: vi.fn(), updateMany: vi.fn() },
     scheduledPost: { count: vi.fn() },
     campaign: { count: vi.fn() },
+    brandMembership: { count: vi.fn() },
   },
 }));
 
@@ -46,6 +47,7 @@ beforeEach(() => {
   prismaMock.scheduledPost.count.mockResolvedValue(0);
   published.count = 0;
   prismaMock.campaign.count.mockResolvedValue(0);
+  prismaMock.brandMembership.count.mockResolvedValue(0);
 });
 
 /**

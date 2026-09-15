@@ -489,7 +489,7 @@ export const PLAN_RAILS_SUMMARY = `${PLAN_RAILS_SUMMARY_NO_CREDITS} Credits are 
 
 /** Hover copy on the `i` next to the rails sentence / non-phone posting row. */
 export const PLAN_RAILS_TIP =
-  "Non-phone posting goes out without a real phone. It only works if the account is already warmed up, and results are lower than phone posting and warmup. Phone posting and warmup is done on real phones by the Ripple team.";
+  "Boosted uses phone posting: Ripple warms up your accounts on real phones and posts for you. Normal posting without phone warm-up is also available on every plan.";
 
 export const NON_PHONE_POSTING_FEATURE = "Non-phone posting: no credits, ever";
 

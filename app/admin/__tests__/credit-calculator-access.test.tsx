@@ -41,10 +41,19 @@ describe("admin credit calculator access", () => {
     expect(notFound).not.toHaveBeenCalled();
   });
 
-  it("removes creator navigation and exposes the admin link only to full admins", () => {
+  it("removes creator navigation and embeds the calculator only in the admin tab", () => {
     const credits = readFileSync("app/credits/page.tsx", "utf8");
     const admin = readFileSync("app/admin/page.tsx", "utf8");
     expect(credits).not.toContain("/credits/calculator");
-    expect(admin).toMatch(/isFullAdmin && \(\s*<Link href="\/admin\/credits\/calculator"/);
+    expect(admin).toContain('{ id: "credit-calculator", label: "Credit Calculator"');
+    expect(admin).toContain('<CreditCalculator embedded />');
+    expect(admin).not.toContain('href="/admin/credits/calculator"');
+  });
+
+  it("keeps canonical costs out of the shared admin client bundle", () => {
+    const calculator = readFileSync("components/credits/CreditCalculator.tsx", "utf8");
+    expect(calculator).not.toContain('from "@/lib/admin/credit-plan-economics"');
+    expect(calculator).not.toContain('from "@/lib/credits/direct-costs"');
+    expect(calculator).toContain('fetch("/api/admin/credit-calculator"');
   });
 });

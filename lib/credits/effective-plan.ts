@@ -91,6 +91,7 @@ export const CREDIT_EFFECTIVE_PLAN_SELECT = {
 } as const;
 
 export interface CreditEffectivePlanUser {
+  adminRole?: string | null;
   /** The RAW column, narrowed on the way out. */
   plan: DbPlan;
   creatorTrialAcceptedAt?: Date | null;
@@ -280,6 +281,7 @@ export function allotmentPlan(
   user: CreditEffectivePlanUser,
   now: Date = new Date(),
 ): Plan {
+  if (user.adminRole === "ADMIN") return "MAX";
   // The STORED column is the tier Stripe just billed. `planTierFromDb` still
   // narrows the ULTRA tombstone, exactly as `resolveEffectivePlan` does.
   if (hasPaidSubscription(user)) return planTierFromDb(user.plan);
@@ -309,11 +311,17 @@ export async function loadEffectivePlan(
     // `EFFECTIVE_PLAN_SELECT`'s and both are shared by ~30 other reads.
     select: {
       ...CREDIT_EFFECTIVE_PLAN_SELECT,
+      adminRole: true,
       planExpiresAt: true,
       isCoachingAccount: true,
     },
   });
   if (!user) return null;
+  // A real full admin exercises the same MAX creator rail and ledger as the
+  // request-time resolver. Returning the legacy ADMIN plan here would bypass
+  // debits; returning FREE/LITE would reject or downgrade after the UI had
+  // already admitted the action.
+  if (user.adminRole === "ADMIN") return "MAX";
   const plan = resolveEffectivePlan(user, now);
   // ⛳⛳ THE CREDIT ENGINE IS WHERE THE WIND-DOWN HAS TO LAND, NOT THE UI.
   // `lib/scheduling/hooks.ts` (the three `intent.plan ?? loadEffectivePlan(…)`

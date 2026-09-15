@@ -15,6 +15,7 @@ const { prismaMock } = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     scheduledPost: { count: vi.fn() },
     campaign: { count: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    brandMembership: { count: vi.fn() },
   },
 }));
 
@@ -37,9 +38,23 @@ import { canCreateCampaign, getCampaignLimit, getPlanStatus } from "@/lib/plan";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.brandMembership.count.mockResolvedValue(0);
 });
 
 describe("canCreateCampaign — archive-aware", () => {
+  it("gives a real ADMIN role MAX's unlimited deal capacity on a stored LITE tier", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "LITE",
+      adminRole: "ADMIN",
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: true,
+    });
+
+    await expect(canCreateCampaign("u1")).resolves.toEqual({ allowed: true });
+    expect(prismaMock.campaign.count).not.toHaveBeenCalled();
+  });
+
   it("counts only active (archivedAt: null) campaigns toward the cap", async () => {
     prismaMock.user.findUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
     prismaMock.campaign.count.mockResolvedValue(0);
@@ -60,6 +75,19 @@ describe("canCreateCampaign — archive-aware", () => {
 });
 
 describe("getCampaignLimit — archive-aware", () => {
+  it("reports unlimited deals for a real ADMIN role on a stored LITE tier", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "LITE",
+      adminRole: "ADMIN",
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: true,
+    });
+    prismaMock.campaign.count.mockResolvedValue(8);
+
+    await expect(getCampaignLimit("u1")).resolves.toEqual({ used: 8, limit: null });
+  });
+
   it("reports used = active campaign count only", async () => {
     prismaMock.user.findUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
     prismaMock.campaign.count.mockResolvedValue(2);
@@ -114,6 +142,26 @@ describe("getPlanStatus — needsReconcile flag", () => {
     prismaMock.campaign.count.mockResolvedValue(50);
     const status = await getPlanStatus("u1");
     expect(status?.needsReconcile).toBe(false);
+  });
+
+  it("never flags a real full admin on stored LITE for reconcile", async () => {
+    mockUser("LITE");
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "LITE",
+      adminRole: "ADMIN",
+      planExpiresAt: null,
+      trialEndsAt: new Date("2020-01-01T00:00:00Z"),
+      trialPostsPublished: 0,
+      trialCampaignsUsed: 0,
+      trialDecisionMade: false,
+      stripeSubscriptionId: null,
+    });
+    prismaMock.campaign.count.mockResolvedValue(50);
+
+    const status = await getPlanStatus("u1");
+
+    expect(status?.needsReconcile).toBe(false);
+    expect(status?.campaigns.limit).toBe(Infinity);
   });
 
   it("counts active campaigns only (archivedAt: null) for the status", async () => {

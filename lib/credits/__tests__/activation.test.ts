@@ -101,6 +101,21 @@ describe("first activation — the day-one grant", () => {
     expect(res.creditedNow).toBe(MAX_CREDITS);
   });
 
+  it("grants MAX's allotment to a real full admin even when the stored creator plan is LITE", async () => {
+    fp.seedUser({
+      id: "u_admin",
+      plan: "LITE",
+      adminRole: "ADMIN",
+      createdAt: ANCHOR_15,
+    });
+
+    const res = await grantCreditsOnPlanActivation("u_admin", NOW);
+
+    expect(res.skipped).toBe(false);
+    expect(res.creditedNow).toBe(MAX_CREDITS);
+    expect(await balanceOf("u_admin")).toBe(MAX_CREDITS);
+  });
+
   it("grants MAX to a user whose TRIAL is active, whatever the stored column says", async () => {
     fp.seedUser({
       id: "u1",

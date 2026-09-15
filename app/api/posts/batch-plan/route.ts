@@ -1252,7 +1252,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // and the plan is the only place the answer lives.
     const planUser = await prisma.user.findUnique({
       where: { id: userId! },
-      select: EFFECTIVE_PLAN_SELECT,
+      select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
     });
     if (!planUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -1306,7 +1306,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // THE WHOLE BATCH, not per item: a lapsed trial is a property of the
     // ACCOUNT, so not one item in the request could ever be allowed to land.
     // Refused BEFORE any row is written, like the premium and editor refusals.
-    if (needsTrialDecision(planUser)) {
+    if (planUser.adminRole !== "ADMIN" && needsTrialDecision(planUser)) {
       return NextResponse.json(
         { error: trialEndedReason(), upgradeRequired: true },
         { status: 403 },
@@ -1315,7 +1315,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     // Resolved ONCE for both paid marks. It MUST be the EFFECTIVE plan: a
     // lapsed trial still stores MAX while `effectivePlan` collapses it to FREE.
-    const plan: Plan = effectivePlan(planUser as EffectivePlanUser);
+    const plan: Plan = planUser.adminRole === "ADMIN"
+      ? "MAX"
+      : effectivePlan(planUser as EffectivePlanUser);
     // Is this ACCOUNT credit-metered? Resolved alongside `plan` from the SAME
     // row, because a TRIALING creator resolves to MAX and is nonetheless
     // outside the credit system (owner, 2026-08-13) — see

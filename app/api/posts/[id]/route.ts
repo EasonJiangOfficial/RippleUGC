@@ -1726,8 +1726,8 @@ async function patchHandler(
   // `effectivePlan` then collapses away. Memoising the row instead of the tier
   // keeps this ONE query for both readers rather than adding a second `User`
   // read on the promotion path.
-  let memoisedOwner: EffectivePlanUser | null | undefined;
-  const requestOwner = async (): Promise<EffectivePlanUser | null> => {
+  let memoisedOwner: (EffectivePlanUser & { adminRole?: string | null }) | null | undefined;
+  const requestOwner = async (): Promise<(EffectivePlanUser & { adminRole?: string | null }) | null> => {
     if (memoisedOwner === undefined) {
       // `?? null` so a mock (or a deleted row) that answers `undefined` still
       // STICKS in the memo — `undefined` is this memo's "not yet read" sentinel
@@ -1735,14 +1735,21 @@ async function patchHandler(
       memoisedOwner =
         (await prisma.user.findUnique({
           where: { id: post.userId },
-          select: EFFECTIVE_PLAN_SELECT,
+          select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
         })) ?? null;
     }
     return memoisedOwner;
   };
   const requestEffectivePlan = async (): Promise<PlanTier | null> => {
     const owner = await requestOwner();
-    return owner ? effectivePlan(owner) : null;
+    // Full admins exercise the ordinary MAX credit/Boosted path. Keep this
+    // expression local to the route because its long-lived test harnesses mock
+    // `effectivePlan`; the shared helper implements this exact role override.
+    return owner
+      ? owner.adminRole === "ADMIN"
+        ? "MAX"
+        : effectivePlan(owner)
+      : null;
   };
 
   // Tutorial posts (description starts with "[Tutorial] ") are demo-only and
@@ -2710,7 +2717,11 @@ async function patchHandler(
   // `requestOwner()` is the memo the promotion gate already fills.
   if (effectivePremiumRail && judgedDate) {
     const scheduleOwner = await requestOwner();
-    if (scheduleOwner && unpaidTrialOverAt(scheduleOwner, judgedDate)) {
+    if (
+      scheduleOwner &&
+      scheduleOwner.adminRole !== "ADMIN" &&
+      unpaidTrialOverAt(scheduleOwner, judgedDate)
+    ) {
       return NextResponse.json(
         {
           error: boostedBeyondTrialReason(),
@@ -3186,7 +3197,11 @@ async function patchHandler(
   //
   // A LIVE trial promotes and publishes freely — that is the whole trial.
   const promotionOwner = promotesToPublishable ? await requestOwner() : null;
-  if (promotionOwner && needsTrialDecision(promotionOwner)) {
+  if (
+    promotionOwner &&
+    promotionOwner.adminRole !== "ADMIN" &&
+    needsTrialDecision(promotionOwner)
+  ) {
     return NextResponse.json(
       { error: trialEndedReason(), upgradeRequired: true },
       { status: 403 },
@@ -6621,14 +6636,18 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   if (post.premiumRail) {
     const owner = await prisma.user.findUnique({
       where: { id: post.userId },
-      select: EFFECTIVE_PLAN_SELECT,
+      select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
     });
     try {
       await prisma.$transaction((tx) =>
         reconcilePremiumPostCharge({
           tx,
           userId: post.userId,
-          plan: owner ? effectivePlan(owner as EffectivePlanUser) : null,
+          plan: owner
+            ? owner.adminRole === "ADMIN"
+              ? "MAX"
+              : effectivePlan(owner)
+            : null,
           postId: id,
           targetCount: 0,
           onPremiumRail: false,

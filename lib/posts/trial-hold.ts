@@ -165,6 +165,7 @@ export function notTrialLapsedWhere(
     user: {
       OR: [
         { stripeSubscriptionId: { not: null } },
+        { adminRole: "ADMIN" },
         { plan: "ADMIN" },
         { trialEndsAt: null },
         { trialEndsAt: { gt: now } },

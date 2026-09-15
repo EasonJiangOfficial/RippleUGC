@@ -21,7 +21,7 @@ export async function resolveServerLoginDestination(userId: string, callback: st
   // Do not broaden this exception to editor/creator workspace destinations.
   if (destination === "/become-editor") return resolveLoginRedirect(homeUser, destination);
   const creator = isRoadmapRolloutCreator(homeUser);
-  if (creator && needsCreatorTrialOffer(user, now)) return "/pricing/decide";
+  if (creator && user.adminRole !== "ADMIN" && needsCreatorTrialOffer(user, now)) return "/pricing/decide";
   if (creator && roadmapRolloutPresentation(user, now).rolloutPending) return "/roadmap";
   return resolveLoginRedirect(homeUser, destination);
 }
