@@ -61,7 +61,7 @@ import {
 import { formatHandle } from "@/lib/platform-display";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
-import { effectivePlan } from "@/lib/plan";
+import { effectiveCreatorPlan } from "@/lib/plan";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
@@ -360,7 +360,7 @@ export async function POST(req: NextRequest) {
     // Both the effective PLAN (credit/limit checks) and roster MEMBERSHIP (the
     // VA-grid snap) are read off this row — two different questions since spec
     // Q17; see lib/va/managed-creator.ts.
-    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_FULFILMENT_SELECT } as const,
+    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_FULFILMENT_SELECT, adminRole: true } as const,
   });
 
   /**
@@ -389,7 +389,7 @@ export async function POST(req: NextRequest) {
    * lib/scheduling/hooks.ts): it falls back to a fail-CLOSED database read
    * rather than silently skipping a charge.
    */
-  const requestEffectivePlan = planUser ? effectivePlan(planUser) : null;
+  const requestEffectivePlan = planUser ? effectiveCreatorPlan(planUser) : null;
 
   // Verify the video belongs to the user
   const video = await prisma.video.findFirst({

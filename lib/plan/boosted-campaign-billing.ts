@@ -444,8 +444,9 @@ export async function boostCampaign(input: {
       if (!plan || !isExternalHandoffPlan(plan)) {
         return { ok: false as const, reason: "PLAN_NOT_ELIGIBLE" as const, message: "Your plan changed. Review your plan before boosting this UGC Deal." };
       }
-      const currentUser = await tx.user.findUnique({ where: { id: input.userId }, select: CREDIT_EFFECTIVE_PLAN_SELECT });
-      const creditMetered = (input.creditMetered ?? true) && !!currentUser && !isTrialFunded({ ...currentUser, plan }, now);
+      const currentUser = await tx.user.findUnique({ where: { id: input.userId }, select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, adminRole: true } });
+      const creditMetered = (input.creditMetered ?? true) && !!currentUser &&
+        (currentUser.adminRole === "ADMIN" || !isTrialFunded({ ...currentUser, plan }, now));
       await lockCampaignRowForUpdate(tx, input.campaignId);
 
       const campaign = (await tx.campaign.findFirst({
@@ -1459,6 +1460,7 @@ interface SweepUser {
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  adminRole?: string | null;
 }
 
 /**
@@ -1502,7 +1504,7 @@ export async function runBoostedCampaignCharges(
       // per-user roster.
       const page = (await prisma.user.findMany({
         where: { campaigns: { some: { ...BOOSTED_CAMPAIGN_WHERE } } },
-        select: { id: true, createdAt: true, ...CREDIT_EFFECTIVE_PLAN_SELECT },
+        select: { id: true, createdAt: true, adminRole: true, ...CREDIT_EFFECTIVE_PLAN_SELECT },
         orderBy: { id: "asc" },
         take,
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -1546,7 +1548,7 @@ async function sweepOneUser(
   now: Date,
   summary: BoostedChargeRunSummary,
 ): Promise<void> {
-  const plan = resolveEffectivePlan(user, now);
+  const plan = user.adminRole === "ADMIN" ? "MAX" : resolveEffectivePlan(user, now);
   const cycleKey = billingCycleKey(user, now);
 
   const live = (await prisma.campaign.findMany({
@@ -1656,7 +1658,7 @@ async function sweepOneUser(
   // sweep would start charging trials 30 credits per campaign per month
   // against a 27.5-credit grant. The trial cap is the answer this argument
   // wants, so it asks the question that still means it.
-  const notTrialFunded = !isTrialFunded(
+  const notTrialFunded = user.adminRole === "ADMIN" || !isTrialFunded(
     { plan, trialEndsAt: user.trialEndsAt, stripeSubscriptionId: user.stripeSubscriptionId },
     now,
   );

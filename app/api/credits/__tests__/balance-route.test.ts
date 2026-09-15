@@ -166,6 +166,23 @@ describe("OWNER SPEC Q8 — a non-metered plan gets NO numbers", () => {
 });
 
 describe("a metered creator", () => {
+  it("returns the normal numeric ledger resolved for a real ADMIN role", async () => {
+    // requireCreatorWithPlan maps adminRole=ADMIN to the MAX creator plan; this
+    // route must keep the ordinary read/price shape rather than the legacy
+    // plan=ADMIN unlimited branch.
+    session.plan = "MAX";
+    session.creditMetered = true;
+    const { body } = await call();
+
+    expect(body).toMatchObject({
+      metered: true,
+      plan: "MAX",
+      balanceCredits: 42,
+      monthlyAllotmentCredits: MONTHLY_CREDIT_ALLOTMENT.MAX,
+      postCostCredits: priceCredits("PREMIUM_POST"),
+    });
+    expect(getCreditBalance).toHaveBeenCalledWith("u1");
+  });
   it("returns the balance, the allotment, and both prices", async () => {
     session.plan = "PRO";
     const { body } = await call();

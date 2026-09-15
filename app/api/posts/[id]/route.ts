@@ -62,7 +62,7 @@ import {
 } from "@/lib/posts/status-transitions";
 import {
   canCreatePost,
-  effectivePlan,
+  effectiveCreatorPlan,
   trialEndedReason,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
@@ -1726,8 +1726,8 @@ async function patchHandler(
   // `effectivePlan` then collapses away. Memoising the row instead of the tier
   // keeps this ONE query for both readers rather than adding a second `User`
   // read on the promotion path.
-  let memoisedOwner: EffectivePlanUser | null | undefined;
-  const requestOwner = async (): Promise<EffectivePlanUser | null> => {
+  let memoisedOwner: (EffectivePlanUser & { adminRole?: string | null }) | null | undefined;
+  const requestOwner = async (): Promise<(EffectivePlanUser & { adminRole?: string | null }) | null> => {
     if (memoisedOwner === undefined) {
       // `?? null` so a mock (or a deleted row) that answers `undefined` still
       // STICKS in the memo — `undefined` is this memo's "not yet read" sentinel
@@ -1735,14 +1735,14 @@ async function patchHandler(
       memoisedOwner =
         (await prisma.user.findUnique({
           where: { id: post.userId },
-          select: EFFECTIVE_PLAN_SELECT,
+          select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
         })) ?? null;
     }
     return memoisedOwner;
   };
   const requestEffectivePlan = async (): Promise<PlanTier | null> => {
     const owner = await requestOwner();
-    return owner ? effectivePlan(owner) : null;
+    return owner ? effectiveCreatorPlan(owner) : null;
   };
 
   // Tutorial posts (description starts with "[Tutorial] ") are demo-only and

@@ -85,6 +85,7 @@ export interface FakeUserRow {
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
   createdAt: Date;
+  adminRole?: string | null;
 }
 
 export interface FakeCreditCycleEventRow {
