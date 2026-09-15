@@ -60,7 +60,7 @@ const KNOWN_UNREFLOWED = [
   "app/admin/components/AdminSystemHealthTab.tsx",
   "app/admin/components/invoices/InvoiceTable.tsx",
   "app/admin/escrow/[brandId]/page.tsx",
-  "app/admin/escrow/page.tsx",
+  "app/admin/escrow/AdminEscrowOverview.tsx",
   "app/brand/payments/page.tsx",
   "app/onboarding/brand/page.tsx",
   "components/brand/EscrowLedgerTable.tsx",
