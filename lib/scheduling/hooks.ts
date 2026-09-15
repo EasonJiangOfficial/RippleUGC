@@ -763,13 +763,19 @@ export async function premiumPostChargeState(
   // row is a bug or a race, never a free tier.
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: CREDIT_EFFECTIVE_PLAN_SELECT,
+    select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, adminRole: true },
   });
 
+  const plan = user
+    ? user.adminRole === "ADMIN"
+      ? "MAX"
+      : resolveEffectivePlan(user)
+    : null;
   return {
     paid:
       user !== null &&
-      !isCreditMeteredUser({ ...user, plan: resolveEffectivePlan(user) }),
+      plan !== null &&
+      !isCreditMeteredUser({ ...user, plan }),
     idempotencyKey: idempotencyKeyForLedger,
   };
 }

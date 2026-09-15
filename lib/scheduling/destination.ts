@@ -350,6 +350,7 @@ export async function resolvePublishDestination(
    */
   let windDownRow: {
     plan: string;
+    adminRole?: string | null;
     planExpiresAt: Date | null;
     isCoachingAccount: boolean;
   } | null = null;
@@ -367,12 +368,13 @@ export async function resolvePublishDestination(
       where: { id: intent.userId },
       select: {
         ...HANDOFF_PLAN_SELECT,
+        adminRole: true,
         planExpiresAt: true,
         isCoachingAccount: true,
       },
     });
     if (!user) return "PUBLISH_QUEUE";
-    plan = effectivePlanForHandoff(user);
+    plan = user.adminRole === "ADMIN" ? "MAX" : effectivePlanForHandoff(user);
     windDownRow = user;
   }
 

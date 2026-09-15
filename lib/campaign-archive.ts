@@ -52,6 +52,7 @@ import {
 } from "@/lib/plan/boosted-campaigns";
 import {
   effectivePlan,
+  effectiveCreatorPlan,
   EFFECTIVE_PLAN_SELECT,
   PLAN_LIMITS,
   type EffectivePlanUser,
@@ -300,10 +301,10 @@ async function resolvePlanLimit(
 ): Promise<{ plan: Plan; campaignLimit: number } | null> {
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: EFFECTIVE_PLAN_SELECT,
+    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
   });
   if (!user) return null;
-  const plan = effectivePlan(user as EffectivePlanUser);
+  const plan = effectiveCreatorPlan(user);
   return { plan, campaignLimit: PLAN_LIMITS[plan].campaigns };
 }
 

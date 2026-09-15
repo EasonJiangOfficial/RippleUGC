@@ -1,7 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderUi, screen, within } from "@testing-library/react";
+import { cloneElement, type ReactElement } from "react";
 import { CreditCalculator } from "../CreditCalculator";
+import { creditCalculatorEconomicsPayload } from "@/lib/admin/credit-plan-economics";
+
+const economics = creditCalculatorEconomicsPayload();
+function render(element: ReactElement) {
+  return renderUi(cloneElement(
+    element as ReactElement<{ initialEconomics?: typeof economics }>,
+    { initialEconomics: economics },
+  ));
+}
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("CreditCalculator", () => {

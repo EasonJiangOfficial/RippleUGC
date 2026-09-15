@@ -44,7 +44,7 @@ function sourceInt(relPath: string, constName: string): number {
 describe("/editors landing — figures match the enforcing constants", () => {
   it("pay per edit matches EDITOR_PAY_RATE_CENTS_V3", () => {
     const rateCents = sourceInt(
-      "lib/editor/earnings.ts",
+      "lib/editor/pay-rate-constants.ts",
       "EDITOR_PAY_RATE_CENTS_V3",
     );
     expect(pageConst("PAY_PER_EDIT_CREDITS")).toBe(formatCredits(rateCents));
@@ -65,7 +65,7 @@ describe("/editors landing — figures match the enforcing constants", () => {
 
   it("Ripple's keep is the difference, never an independent number", () => {
     const rateCents = sourceInt(
-      "lib/editor/earnings.ts",
+      "lib/editor/pay-rate-constants.ts",
       "EDITOR_PAY_RATE_CENTS_V3",
     );
     const chargedCents = priceCredits("EDIT", 1) * 100;

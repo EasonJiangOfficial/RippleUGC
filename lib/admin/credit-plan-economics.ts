@@ -3,23 +3,12 @@ import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
 import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { PRICING } from "@/lib/pricing-display";
+import type {
+  CreditCalculatorEconomicsPayload,
+  PlanEconomics,
+} from "@/lib/admin/credit-plan-economics-contract";
 
-export type PlanEconomicsTier = "LITE" | "PRO" | "MAX";
-
-export interface PlanEconomics {
-  tier: PlanEconomicsTier;
-  monthlyListPrice: number;
-  includedBoostedDeals: number;
-  includedMonthlyCredits: number | null;
-  phonePostedVideos: number;
-  phonePostedEditedVideos: number;
-  directCostMinCents: number;
-  directCostMaxCents: number;
-  contributionMinCents: number;
-  contributionMaxCents: number;
-  contributionMarginMinPercent: number;
-  contributionMarginMaxPercent: number;
-}
+export type { PlanEconomics } from "@/lib/admin/credit-plan-economics-contract";
 
 const PLAN_INPUTS = [
   { tier: "LITE", price: PRICING.lite.monthly, credits: null },
@@ -71,4 +60,20 @@ export function calculatePlanEconomics(destinationCount: number): PlanEconomics[
       contributionMarginMaxPercent: (contributionMaxCents / revenueCents) * 100,
     };
   });
+}
+
+export function creditCalculatorEconomicsPayload(): CreditCalculatorEconomicsPayload {
+  return {
+    directCosts: {
+      premiumPostDestinationCents: CREDIT_DIRECT_COSTS.premiumPostDestinationCents,
+      boostedAccountSetMonthCents: CREDIT_DIRECT_COSTS.boostedAccountSetMonthCents,
+      editCents: CREDIT_DIRECT_COSTS.editCents,
+    },
+    planEconomicsByDestination: {
+      "1": calculatePlanEconomics(1),
+      "2": calculatePlanEconomics(2),
+      "3": calculatePlanEconomics(3),
+      "4": calculatePlanEconomics(4),
+    },
+  };
 }

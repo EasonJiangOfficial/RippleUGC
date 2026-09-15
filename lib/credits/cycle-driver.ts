@@ -184,12 +184,14 @@ export interface RunCreditCycleOptions {
 const CYCLE_DRIVER_SELECT = {
   id: true,
   createdAt: true,
+  adminRole: true,
   ...CREDIT_EFFECTIVE_PLAN_SELECT,
 } as const;
 
 interface CycleDriverUser {
   id: string;
   createdAt: Date;
+  adminRole: string | null;
   plan: Plan;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
@@ -227,6 +229,7 @@ interface CycleDriverUser {
 function candidateWhere(_now: Date) {
   return {
     OR: [
+      { adminRole: "ADMIN" as const },
       { plan: { in: [...CREDIT_METERED_PLANS] } },
       // ⚠️ THIS OBJECT IS NOT TYPE-CHECKED. `candidateWhere` is built and
       // returned untyped, so a wrong relation name here does NOT fail the

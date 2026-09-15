@@ -49,4 +49,11 @@ describe("admin credit calculator access", () => {
     expect(admin).toContain('<CreditCalculator embedded />');
     expect(admin).not.toContain('href="/admin/credits/calculator"');
   });
+
+  it("keeps canonical costs out of the shared admin client bundle", () => {
+    const calculator = readFileSync("components/credits/CreditCalculator.tsx", "utf8");
+    expect(calculator).not.toContain('from "@/lib/admin/credit-plan-economics"');
+    expect(calculator).not.toContain('from "@/lib/credits/direct-costs"');
+    expect(calculator).toContain('fetch("/api/admin/credit-calculator"');
+  });
 });

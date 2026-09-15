@@ -22,7 +22,7 @@ describe("admin finance tab wiring", () => {
     const calculator = read("app/admin/credits/calculator/page.tsx");
     const escrow = read("app/admin/escrow/page.tsx");
     expect(calculator).toContain("isAdminAuthenticated");
-    expect(calculator).toContain("<CreditCalculator />");
+    expect(calculator).toContain("<CreditCalculator initialEconomics={creditCalculatorEconomicsPayload()} />");
     expect(escrow).toContain("<AdminEscrowOverview />");
   });
 });

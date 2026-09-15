@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
+const trialGate = vi.hoisted(() => ({ unpaidTrialOverAt: vi.fn(() => false) }));
 vi.mock("@/lib/credits/effective-plan", () => ({ CREDIT_EFFECTIVE_PLAN_SELECT: {}, loadEffectivePlan: async () => "PRO" }));
-vi.mock("@/lib/trial-gate", () => ({ unpaidTrialOverAt: () => false }));
+vi.mock("@/lib/trial-gate", () => ({ unpaidTrialOverAt: trialGate.unpaidTrialOverAt }));
 vi.mock("@/lib/plan/publish-routing", () => ({ isExternalHandoffPlan: () => true }));
 vi.mock("@/lib/posts/approval-ready", () => ({ isApprovalVideoReady: () => true }));
 vi.mock("@/lib/posts/edit-gates", () => ({ EDIT_GATE_REQUEST_SELECT: {}, evaluateEditGates: () => ({ mayPublish: true }) }));
@@ -10,13 +11,25 @@ import { lockSwelloOperationScopeInTx } from "../operation-journal";
 import { buildSwelloScheduleSnapshotInTx } from "../schedule-snapshot";
 
 const now = new Date("2026-09-10T12:00:00Z");
-function fixture(platform: string, settings = {}) {
+function fixture(platform: string, settings = {}, user = {}) {
   const target = { id: "target", connectedAccountId: "account", connectedAccount: { platform }, status: "SCHEDULED", providerPostId: null, platformPostId: null, publishedAt: null, igTrialReelType: null, tiktokPrivacyLevel: null, tiktokAllowComment: false, tiktokAllowDuet: false, tiktokAllowStitch: false, tiktokIsBrandOrganic: false, tiktokIsBrandedContent: false, youtubeTitle: null, youtubePrivacy: null, youtubeCategoryId: null, youtubeMadeForKids: null, ...settings };
-  const tx = { $queryRaw: vi.fn(), scheduledPost: { findUnique: async () => ({ id: "post", userId: "user", campaignId: "campaign", videoId: "video", premiumRail: true, status: "SCHEDULED", scheduledAt: new Date(+now + 86_400_000) }) }, user: { findUnique: async () => ({}) }, editRequest: { findMany: async () => [] }, video: { findUnique: async () => ({ id: "video", userId: "user", storagePath: "synthetic.mp4", sizeBytes: BigInt(100), mimeType: "video/mp4", coverFrameMs: null, coverCrop: null }) }, postTarget: { findMany: async () => [target] }, swelloAccountMapping: { findUnique: async () => ({ id: "mapping" }) } };
+  const tx = { $queryRaw: vi.fn(), scheduledPost: { findUnique: async () => ({ id: "post", userId: "user", campaignId: "campaign", videoId: "video", premiumRail: true, status: "SCHEDULED", scheduledAt: new Date(+now + 86_400_000) }) }, user: { findUnique: async () => user }, editRequest: { findMany: async () => [] }, video: { findUnique: async () => ({ id: "video", userId: "user", storagePath: "synthetic.mp4", sizeBytes: BigInt(100), mimeType: "video/mp4", coverFrameMs: null, coverCrop: null }) }, postTarget: { findMany: async () => [target] }, swelloAccountMapping: { findUnique: async () => ({ id: "mapping" }) } };
   vi.mocked(lockSwelloOperationScopeInTx).mockResolvedValue({ id: "mapping", remoteAccountId: 287, platform } as never);
   return { tx, target, read: () => buildSwelloScheduleSnapshotInTx(tx as never, { userId: "user", scheduledPostId: "post" }, now) };
 }
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  trialGate.unpaidTrialOverAt.mockReturnValue(false);
+});
+
+it("does not apply a stale creator trial boundary to a real full admin schedule", async () => {
+  trialGate.unpaidTrialOverAt.mockReturnValue(true);
+
+  await expect(fixture("INSTAGRAM", {}, { adminRole: "ADMIN" }).read()).resolves.toMatchObject({
+    effectivePlan: "PRO",
+  });
+  expect(trialGate.unpaidTrialOverAt).not.toHaveBeenCalled();
+});
 it.each(["INSTAGRAM", "YOUTUBE"])("refuses a misplaced sound on %s rather than silently dropping intent", async platform => {
   await expect(fixture(platform, { tiktokSoundUrl: "https://www.tiktok.com/music/synthetic-1234567890" }).read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
 });

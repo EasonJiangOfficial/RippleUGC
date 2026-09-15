@@ -226,7 +226,7 @@ export async function resolveCreditHoldability(
 ): Promise<CreditHoldability> {
   const user = await client.user.findUnique({
     where: { id: userId },
-    select: CREDIT_EFFECTIVE_PLAN_SELECT,
+    select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, adminRole: true },
   });
   if (!user) {
     return {
@@ -237,7 +237,7 @@ export async function resolveCreditHoldability(
     };
   }
 
-  const plan = resolveEffectivePlan(user, now);
+  const plan = user.adminRole === "ADMIN" ? "MAX" : resolveEffectivePlan(user, now);
 
   // THE predicate — the same one `debitCreditsInTx` gates on. See the refusal
   // type's docblock for why a plan-name check was not enough.

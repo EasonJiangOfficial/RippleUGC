@@ -145,6 +145,22 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
     expect(await balanceOf("u_lite")).toBe(null);
   });
 
+  it("finds a real full admin on stored LITE and grants the MAX allotment", async () => {
+    fp.seedUser({
+      id: "u_admin",
+      plan: "LITE",
+      adminRole: "ADMIN",
+      createdAt: ANCHOR_15,
+    });
+
+    const s = await runCreditCycle({ now: MID_CYCLE });
+
+    expect(s.scanned).toBe(1);
+    expect(s.granted).toBe(1);
+    expect(s.grantedCredits).toBe(MAX_CREDITS);
+    expect(await balanceOf("u_admin")).toBe(MAX_CREDITS);
+  });
+
   it("⚠️ RE-INVERTED 2026-08-13 — an ACTIVE TRIAL is NOT metered and is granted NOTHING", async () => {
     // ═══ THIS TEST HAS NOW BEEN INVERTED TWICE. READ BOTH REASONS. ═════════
     // Originally it asserted `balanceOf("u_trial") === MAX_CREDITS`. On

@@ -91,6 +91,7 @@ export const CREDIT_EFFECTIVE_PLAN_SELECT = {
 } as const;
 
 export interface CreditEffectivePlanUser {
+  adminRole?: string | null;
   /** The RAW column, narrowed on the way out. */
   plan: DbPlan;
   creatorTrialAcceptedAt?: Date | null;
@@ -280,6 +281,7 @@ export function allotmentPlan(
   user: CreditEffectivePlanUser,
   now: Date = new Date(),
 ): Plan {
+  if (user.adminRole === "ADMIN") return "MAX";
   // The STORED column is the tier Stripe just billed. `planTierFromDb` still
   // narrows the ULTRA tombstone, exactly as `resolveEffectivePlan` does.
   if (hasPaidSubscription(user)) return planTierFromDb(user.plan);

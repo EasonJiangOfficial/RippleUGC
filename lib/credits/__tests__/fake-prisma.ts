@@ -608,6 +608,9 @@ export function createFakePrisma() {
     }
     const clauses = w.OR as Record<string, unknown>[];
     return clauses.some((clause) => {
+      if ("adminRole" in clause) {
+        return row.adminRole === clause.adminRole;
+      }
       if ("plan" in clause) {
         const p = clause.plan as { in: string[] };
         return p.in.includes(row.plan);

@@ -70,7 +70,6 @@ const planMocks = vi.hoisted(() => ({
   incrementPostUsage: vi.fn(),
   EFFECTIVE_PLAN_SELECT: {},
   effectivePlan: vi.fn(() => "MAX"),
-  effectiveCreatorPlan: vi.fn(() => "MAX"),
 }));
 vi.mock("@/lib/plan", () => planMocks);
 
@@ -109,6 +108,7 @@ vi.mock("@/lib/alerts/record", () => ({
 }));
 
 const sheetWriteMock = vi.hoisted(() => vi.fn());
+const recordScheduledPostsCreatedMock = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/sheets/handoff-writer", () => ({
   writeScheduledPostToHandoffSheet: (id: string) => sheetWriteMock(id),
 }));
@@ -120,7 +120,7 @@ vi.mock("@/lib/sheets/handoff-writer", () => ({
 // in lib/scheduling/__tests__.
 vi.mock("@/lib/scheduling/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/scheduling/hooks")>()),
-  recordScheduledPostsCreated: vi.fn(async () => {}),
+  recordScheduledPostsCreated: recordScheduledPostsCreatedMock,
   recordScheduledPostPublishable: vi.fn(async () => {}),
   refundUnplaceableScheduledPost: vi.fn(async () => {}),
 }));
@@ -260,8 +260,28 @@ describe("POST /api/posts — the target rail guard", () => {
     const res = await POST(req(["acct-partner"], true));
 
     expect(res.status).toBe(201);
-    expect(planMocks.effectiveCreatorPlan).toHaveBeenCalledWith(
-      expect.objectContaining({ plan: "LITE", adminRole: "ADMIN" }),
+    expect(recordScheduledPostsCreatedMock).toHaveBeenCalledWith(
+      expect.objectContaining({ plan: "MAX" }),
+      expect.any(Array),
+    );
+  });
+
+  it("does not send a real ADMIN role to Decide because of stale trial fields", async () => {
+    db.user.findUnique.mockResolvedValueOnce({
+      ...PAID_MAX_ROW,
+      plan: "LITE",
+      adminRole: "ADMIN",
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+      trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+    });
+
+    const res = await POST(req(["acct-partner"], true));
+
+    expect(res.status).toBe(201);
+    expect(recordScheduledPostsCreatedMock).toHaveBeenCalledWith(
+      expect.objectContaining({ plan: "MAX" }),
+      expect.any(Array),
     );
   });
 

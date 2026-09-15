@@ -165,13 +165,17 @@ describe("hole 3 — a scoped admin must not book credits to itself", () => {
     // The decision: allow the full admin, refuse the scoped one. A full admin
     // can already set their own plan to ADMIN (unlimited credits), so refusing
     // here buys nothing; the escalation being closed is the delegated grant.
-    // Getting PAST this guard is what is asserted: the call goes on to the
-    // ordinary holdability refusal against the stub row, which it could only
-    // reach if the self-target check let it through.
-    const res = await postManualCreditAdjustment(input, clientWith("ADMIN"));
+    // Getting PAST this guard is what is asserted: the call reaches the
+    // ordinary per-adjustment ceiling, which it could only reach if both the
+    // self-target and full-admin holdability checks let it through.
+    const res = await postManualCreditAdjustment(
+      { ...input, amountCredits: 5000.5 },
+      clientWith("ADMIN"),
+    );
     expect(res.ok).toBe(false);
     if (res.ok) return;
     expect(res.refusal).not.toBe("SELF_TARGET_NOT_PERMITTED");
+    expect(res.refusal).toBe("OVER_MAX");
   });
 });
 

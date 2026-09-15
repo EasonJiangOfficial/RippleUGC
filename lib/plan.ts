@@ -577,11 +577,11 @@ export async function canCreateCampaign(
 ): Promise<LimitCheckResult> {
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: EFFECTIVE_PLAN_SELECT,
+    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
   });
   if (!user) return { allowed: false, reason: "User not found" };
 
-  const plan = effectivePlan(user as EffectivePlanUser);
+  const plan = effectiveCreatorPlan(user);
   const limit = PLAN_LIMITS[plan].campaigns;
   if (limit === Infinity) return { allowed: true };
 
@@ -681,11 +681,11 @@ export async function getCampaignLimit(
 ): Promise<{ used: number; limit: number | null }> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: EFFECTIVE_PLAN_SELECT,
+    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
   });
   if (!user) return { used: 0, limit: 0 };
 
-  const plan = effectivePlan(user as EffectivePlanUser);
+  const plan = effectiveCreatorPlan(user);
   const rawLimit = PLAN_LIMITS[plan].campaigns;
   // Count only the creator's OWN active campaigns — archived ones and joined
   // brand/community program replicas (masterCampaignId set) don't consume a
@@ -1431,7 +1431,9 @@ export async function getPlanStatus(userId: string) {
   // would render a cap the API does not enforce.
   const limits = {
     ...PLAN_LIMITS[plan],
-    campaigns: PLAN_LIMITS[storedTierPlan].campaigns,
+    campaigns: isAdmin
+      ? PLAN_LIMITS[plan].campaigns
+      : PLAN_LIMITS[storedTierPlan].campaigns,
   };
   const postsToday = await countPostsCreatedToday(userId);
   // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we

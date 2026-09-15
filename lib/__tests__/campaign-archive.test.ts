@@ -133,6 +133,23 @@ describe("needsDowngradeReconcile / getReconcileStatus", () => {
     expect(status?.campaignLimit).toBe(Infinity);
   });
 
+  it("never reconcile-gates a real full admin whose stored creator plan is LITE", async () => {
+    db.user.findUnique.mockResolvedValue({
+      plan: "LITE",
+      adminRole: "ADMIN",
+      trialEndsAt: new Date("2020-01-01T00:00:00Z"),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    db.campaign.count.mockResolvedValue(999);
+
+    const status = await getReconcileStatus("u1", asDb(db));
+
+    expect(status?.needsReconcile).toBe(false);
+    expect(status?.plan).toBe("MAX");
+    expect(status?.campaignLimit).toBe(Infinity);
+  });
+
   it("treats an active trial as MAX (no reconcile up to 7)", async () => {
     db.user.findUnique.mockResolvedValue({
       plan: "FREE",

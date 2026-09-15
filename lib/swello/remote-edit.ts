@@ -25,9 +25,9 @@ export class SwelloEditRefusal extends Error {
 const refuse = (reason: string): never => { throw new SwelloEditRefusal(reason); };
 async function assertRescheduleEntitlement(tx: Prisma.TransactionClient, userId: string, patch: Patch) {
   if (!patch.scheduled_for) return;
-  const user = await tx.user.findUnique({ where: { id: userId }, select: CREDIT_EFFECTIVE_PLAN_SELECT });
+  const user = await tx.user.findUnique({ where: { id: userId }, select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, adminRole: true } });
   if (!user) return refuse("NOT_FOUND");
-  if (unpaidTrialOverAt(user, new Date(patch.scheduled_for))) return refuse("BOOSTED_BEYOND_TRIAL");
+  if (user.adminRole !== "ADMIN" && unpaidTrialOverAt(user, new Date(patch.scheduled_for))) return refuse("BOOSTED_BEYOND_TRIAL");
   const plan = await loadEffectivePlan(userId, tx, new Date());
   if (!plan || !isExternalHandoffPlan(plan)) return refuse("PLAN_INELIGIBLE");
 }

@@ -313,6 +313,7 @@ export const TRIAL_FREE_EDITS = 5;
 
 /** Minimal user shape needed to evaluate the trial gate. */
 export interface TrialGateUser {
+  adminRole?: string | null;
   creatorTrialAcceptedAt?: Date | null;
   creatorTrialCompletedAt?: Date | null;
   plan: string;
@@ -408,6 +409,7 @@ export function needsTrialDecision(
   user: TrialGateUser,
   now: Date = new Date(),
 ): boolean {
+  if (user.adminRole === "ADMIN") return false;
   if (user.plan !== "ADMIN" && user.creatorTrialAcceptedAt) {
     return !user.creatorTrialCompletedAt && !isCreatorRolloutTrialActive(user, now);
   }
@@ -442,6 +444,7 @@ export function isTrialFunded(
   user: TrialFundedUser,
   now: Date = new Date(),
 ): boolean {
+  if (user.adminRole === "ADMIN") return false;
   if (user.plan !== "ADMIN" && user.creatorTrialAcceptedAt) return isCreatorRolloutTrialActive(user, now);
   if (user.stripeSubscriptionId) return false;
   if (user.plan === "ADMIN") return false;
@@ -509,6 +512,7 @@ export function isTrialFunded(
  *   `scheduledAt` at schedule time.
  */
 export function unpaidTrialOverAt(user: TrialFundedUser, at: Date): boolean {
+  if (user.adminRole === "ADMIN") return false;
   if (user.plan !== "ADMIN" && user.creatorTrialAcceptedAt) {
     return !user.creatorTrialCompletedAt && isTrialOver(user, at);
   }
@@ -613,6 +617,8 @@ export function boostedBeyondTrialReason(): string {
  * PURE, like the rest of this module: `now` is injected, nothing is read.
  */
 export interface TrialFundedUser {
+  /** A real full admin is never subject to a creator trial boundary. */
+  adminRole?: string | null;
   trialDecisionMade?: boolean;
   creatorTrialAcceptedAt?: Date | null;
   creatorTrialCompletedAt?: Date | null;

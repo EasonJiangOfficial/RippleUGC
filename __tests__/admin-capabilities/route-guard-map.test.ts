@@ -34,6 +34,8 @@ const ROOT = process.cwd();
  * Files that stay `requireAdmin()` — FULL ADMIN ONLY — forever, with the reason.
  */
 const FULL_ADMIN_ONLY: Record<string, string> = {
+  "app/api/admin/credit-calculator/route.ts":
+    "Contains Ripple's private direct costs and contribution margins; never grantable to scoped admins.",
   "app/api/admin/admins/route.ts":
     "THE escalation door. A grant here would let a scoped admin grant itself everything.",
   "app/api/admin/scrape-smoke/route.ts":

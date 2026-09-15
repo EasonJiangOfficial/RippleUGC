@@ -142,7 +142,7 @@ import {
 } from "@/lib/posts/require-linked-account-campaign";
 import {
   EFFECTIVE_PLAN_SELECT,
-  effectiveCreatorPlan,
+  effectivePlan,
   remainingPostsToday,
   trialEndedReason,
   type EffectivePlanUser,
@@ -1315,7 +1315,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     // Resolved ONCE for both paid marks. It MUST be the EFFECTIVE plan: a
     // lapsed trial still stores MAX while `effectivePlan` collapses it to FREE.
-    const plan: Plan = effectiveCreatorPlan(planUser as EffectivePlanUser & { adminRole?: string | null });
+    const plan: Plan = planUser.adminRole === "ADMIN"
+      ? "MAX"
+      : effectivePlan(planUser as EffectivePlanUser);
     // Is this ACCOUNT credit-metered? Resolved alongside `plan` from the SAME
     // row, because a TRIALING creator resolves to MAX and is nonetheless
     // outside the credit system (owner, 2026-08-13) — see
