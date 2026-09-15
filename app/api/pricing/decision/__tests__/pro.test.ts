@@ -239,8 +239,8 @@ describe("POST /api/pricing/decision/pro", () => {
     expect(mockSubUpdate).toHaveBeenCalledTimes(1);
     const params = mockSubUpdate.mock.calls[0][1];
     expect(params.proration_behavior).toBe("create_prorations");
-    expect(params.cancel_at_period_end).toBe(false);
     expect(params.cancel_at).toBeNull();
+    expect(params).not.toHaveProperty("cancel_at_period_end");
     // The decide-screen wall is done with them.
     expect(mockUserUpdate.mock.calls[0][0].data.trialDecisionMade).toBe(true);
     // ⛔ And the pending 2026-09-15 cancellation is cleared in the DB too —

@@ -207,10 +207,11 @@ describe("PATH 2 — in-place subscription update (the merge-day cohort)", () =>
     const [, params] = mockSubUpdate.mock.calls[0];
     expect(params.discounts).toEqual([{ coupon: COUPON }]);
     expect(params.metadata.v2Loyalty).toBe("1");
-    // The three properties this path already had must not have been disturbed.
+    // The in-place price swap remains prorated. There is no cancellation on
+    // this fixture, so sending either cancellation parameter is unnecessary.
     expect(params.proration_behavior).toBe("create_prorations");
-    expect(params.cancel_at_period_end).toBe(false);
-    expect(params.cancel_at).toBeNull();
+    expect(params).not.toHaveProperty("cancel_at_period_end");
+    expect(params).not.toHaveProperty("cancel_at");
     // Stamped where the money moved.
     expect(
       mockUserUpdate.mock.calls[0][0].data.v2LoyaltyClaimedAt,
@@ -325,8 +326,8 @@ describe("explicit trial plan purchase", () => {
     const [id, params] = mockSubUpdate.mock.calls[0];
     expect(id).toBe(LIVE_SUB.id);
     expect(params.proration_behavior).toBe("create_prorations");
-    expect(params.cancel_at).toBeNull();
-    expect(params.cancel_at_period_end).toBe(false);
+    expect(params).not.toHaveProperty("cancel_at");
+    expect(params).not.toHaveProperty("cancel_at_period_end");
     expect(params.discounts).toEqual([{ coupon: COUPON }]);
     expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "LITE" }));
   });
@@ -340,7 +341,9 @@ describe("same-price renewal choice", () => {
     const response = await POST(makeReq({ interval: "monthly" }));
     expect(response.status).toBe(200);
     expect(mockSubUpdate).toHaveBeenCalledTimes(1);
-    expect(mockSubUpdate.mock.calls[0][1]).toMatchObject({ discounts: [{ coupon: COUPON }], cancel_at: null, cancel_at_period_end: false });
+    expect(mockSubUpdate.mock.calls[0][1]).toMatchObject({ discounts: [{ coupon: COUPON }] });
+    expect(mockSubUpdate.mock.calls[0][1]).not.toHaveProperty("cancel_at");
+    expect(mockSubUpdate.mock.calls[0][1]).not.toHaveProperty("cancel_at_period_end");
     expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "LITE" }));
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });

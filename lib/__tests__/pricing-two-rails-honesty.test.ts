@@ -23,9 +23,9 @@
  *
  * ═══ WHY IT SCANS FILES RATHER THAN RENDERING ══════════════════════════════
  * The three surfaces are heavy client pages (framer-motion, next/navigation,
- * Stripe checkout). Their own suites already render them; what no rendered test
- * can pin is that all three keep sourcing the ONE sentence instead of one of
- * them quietly re-typing a friendlier version of it.
+ * Stripe checkout). Their own suites already render them; this guard pins the
+ * audited source each surface uses so none can quietly re-type a partial version
+ * of the two-rail promise.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -49,6 +49,7 @@ import { BOOSTED_BENEFIT_HEADLINE } from "@/lib/plan/boosted-campaigns";
 import { landingPricing } from "@/lib/i18n/en/landing/pricing";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { CURRENT_BILLABLE_ACTIONS } from "@/lib/credits/rates";
+import { DECIDE_POSTING_OPTIONS_SUMMARY } from "@/components/pricing/PostingRailsNote";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
@@ -84,12 +85,12 @@ describe("the scan is not vacuous", () => {
   });
 });
 
-describe("every pricing surface states the two-rail rule, from ONE source", () => {
+describe("every pricing surface states the two-rail rule", () => {
   // ⚠️ `app/page.tsx` NO LONGER RENDERS THE CONSTANT, and that is correct.
   // The landing page was translated into hi/tl/ur/id on 2026-08-31, so its
   // copy has to come from the catalogue - a hard-coded English constant in a
-  // translated page is untranslatable by construction. The other two surfaces
-  // are NOT translated and still read the constant directly.
+  // translated page is untranslatable by construction. /pricing uses the
+  // comparison rows, while Decide uses its own ordered explanation.
   //
   // That split would ordinarily defeat this whole guard: one sentence, two
   // hand-maintained copies, free to drift into two different promises about
@@ -115,6 +116,7 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
   // NEITHER — is still forbidden, and `PLAN_FEATURES_STATES_THE_FACT` below
   // pins the rows that are now carrying it.
   const ROWS_SOURCED = new Set(["app/pricing/page.tsx"]);
+  const DECIDE_SOURCED = new Set(["app/pricing/decide/page.tsx"]);
 
   it.each(PRICING_SURFACES)("%s states the two-rail fact", (file) => {
     const code = SURFACE_CODE.get(file)!;
@@ -136,6 +138,11 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
         /(?:\{(?:CARD_FEATURES|PLAN_FEATURES)\.map\(|DELTA_FEATURES\[c\.key\])/,
       );
       expect(code).toContain("tierDeltaFeatures(CARD_FEATURES");
+      return;
+    }
+    if (DECIDE_SOURCED.has(file)) {
+      expect(code).toContain("DECIDE_POSTING_OPTIONS_SUMMARY");
+      expect(code).toMatch(/\{DECIDE_POSTING_OPTIONS_SUMMARY\}/);
       return;
     }
     expect(code).toContain("PLAN_RAILS_SUMMARY");
@@ -214,6 +221,12 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
     expect(s).toMatch(/edit/);
     // Same object, not a copy — pricing-display re-exports it.
     expect(REEXPORTED_SUMMARY).toBe(PLAN_RAILS_SUMMARY);
+  });
+
+  it("the Decide explanation introduces the two posting options in order", () => {
+    expect(DECIDE_POSTING_OPTIONS_SUMMARY).toBe(
+      "You have two posting options. Normal posting does not use phones and is free on every plan, but it requires accounts that are already warmed up. Ripple phone posting is the hands-on option: our team warms up your accounts and posts for you on real phones. Credits apply only to phone posting and editing.",
+    );
   });
 
   it("it speaks CUSTOMER language, not SUPPLIER vocabulary", () => {

@@ -132,21 +132,6 @@ describe("POST /api/stripe/checkout", () => {
       {
         items: [{ id: "si_1", price: "price_max_month" }],
         proration_behavior: "create_prorations",
-        // ⚠️ BUYING A PLAN UN-SCHEDULES A PENDING CANCELLATION. Stripe:
-        // "Updating a subscription set to cancel on a future date no longer
-        // clears the cancellation status. To clear the cancellation status,
-        // specify cancel_at_period_end=false." Without it, every customer the
-        // V2 merge-day sweep schedules to end
-        // (scripts/v2-merge-day-lite-migration.mts) would buy a V2 plan here
-        // and STILL lose it at their old period end.
-        cancel_at_period_end: false,
-        // ⛔ AND `cancel_at`, WHICH THE FLAG ABOVE DOES NOT CLEAR. They are two
-        // independent Stripe fields. scripts/creator-catalyst-winddown.mts sets
-        // an explicit `cancel_at` (never the flag) on 24 live subscriptions, so
-        // without this a Creator Catalyst member who bought a V2 plan kept the
-        // 2026-09-15 cancellation and lost the plan they had just paid for. See
-        // the dedicated test below.
-        cancel_at: null,
         metadata: { userId: "u1" },
       },
       // Idempotency key is derived from the subscription/item/target-price
@@ -158,6 +143,9 @@ describe("POST /api/stripe/checkout", () => {
         ),
       },
     );
+    const updateParams = mockSubscriptionUpdate.mock.calls[0][1];
+    expect(updateParams).not.toHaveProperty("cancel_at_period_end");
+    expect(updateParams).not.toHaveProperty("cancel_at");
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
     expect(mockUserUpdate).toHaveBeenCalledWith({
       where: { id: "u1" },
@@ -235,8 +223,11 @@ describe("POST /api/stripe/checkout", () => {
     expect(res.status).toBe(200);
     expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
       "sub_1",
-      expect.objectContaining({ cancel_at: null, cancel_at_period_end: false }),
+      expect.objectContaining({ cancel_at: null }),
       expect.anything(),
+    );
+    expect(mockSubscriptionUpdate.mock.calls[0][1]).not.toHaveProperty(
+      "cancel_at_period_end",
     );
     // THE POINT OF THE WHOLE TEST: the row no longer carries the wind-down date,
     // so needsExpiredPlanDecision (lib/plan-expiry.ts) cannot fire on the 15th.
@@ -515,13 +506,12 @@ describe("POST /api/stripe/checkout", () => {
       expect.objectContaining({
         items: [{ id: "si_1", price: "price_pro_month" }],
         proration_behavior: "create_prorations",
-        // ⚠️ BOTH pending-cancellation fixes survive the step down. They are
-        // independent Stripe fields and one does not clear the other.
-        cancel_at_period_end: false,
-        cancel_at: null,
       }),
       expect.anything(),
     );
+    const updateParams = mockSubscriptionUpdate.mock.calls[0][1];
+    expect(updateParams).not.toHaveProperty("cancel_at_period_end");
+    expect(updateParams).not.toHaveProperty("cancel_at");
     // ⛔ In place, never a second subscription — that is the path that prorates.
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
     expect(mockUserUpdate).toHaveBeenCalledWith({

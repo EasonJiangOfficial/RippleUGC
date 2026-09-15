@@ -36,11 +36,13 @@ import {
 import {
   NON_PHONE_POSTING_FEATURE,
   PLAN_FEATURES,
-  PLAN_RAILS_SUMMARY,
   type PlanFeature,
 } from "@/lib/plan-features";
 import { NonPhonePostingTip } from "@/components/pricing/NonPhonePostingTip";
-import { PostingRailsNote } from "@/components/pricing/PostingRailsNote";
+import {
+  DECIDE_POSTING_OPTIONS_SUMMARY,
+  PostingRailsNote,
+} from "@/components/pricing/PostingRailsNote";
 import {
   PLAN_CARD_LINES,
   PLAN_CARD_TAGLINES,
@@ -729,14 +731,12 @@ export default function PricingDecidePage() {
               No charge until you pick a paid plan.
             </span>
           </p>
-          {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
-            in the table below as their posting budget and prices the whole
-            product wrong — API posting is free on every plan. Sourced from
-            lib/plan-features.ts so all three pricing surfaces say it
-            identically and none of them can drift. Lost in the V2 merge and
-            restored; pinned by lib/__tests__/pricing-two-rails-honesty.test.ts. */}
+          {/* THE TWO RAILS. Without this explanation a buyer reads the credit
+            numbers below as their entire posting budget. This Decide-specific
+            wording introduces the normal option before the phone option; its
+            exact copy and source are pinned by pricing-two-rails-honesty.test. */}
           <PostingRailsNote
-            summary={PLAN_RAILS_SUMMARY}
+            summary={DECIDE_POSTING_OPTIONS_SUMMARY}
             className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]"
           />
           {/* THE WAY BACK, for a visit nobody forced. Only rendered when the app
