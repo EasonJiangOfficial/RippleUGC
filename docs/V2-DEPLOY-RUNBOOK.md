@@ -144,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 176 migration
-   directories and 1 pending** against the 2026-09-14 01:32 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 177 migration
+   directories and 2 pending** against the 2026-09-14 01:32 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -445,14 +445,19 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-09-14 01:32 UTC read-only refresh
 
-`prisma/migrations/` has **176** migration directories in this branch. A fresh
+`prisma/migrations/` has **177** migration directories in this branch. A fresh
 read-only production query verified all 175 older local names applied and zero
 unresolved migrations.
-**1 is pending** in the local candidate, in lexical apply order:
+**2 are pending** in the local candidate, in lexical apply order:
 
 ```text
 20260913180000_analytics_account_link
+20260917000000_user_welcome_video_seen_at
 ```
+
+`20260917000000_user_welcome_video_seen_at` adds one nullable
+`"User"."welcomeVideoSeenAt" TIMESTAMP(3)` for the first-visit welcome video
+popup. No default, no backfill, cannot fail on apply.
 
 This pending migration adds only the backend-owned `AnalyticsAccountLink` audit
 table, its indexes and restrictive foreign keys. It enables RLS in the same

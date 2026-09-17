@@ -107,6 +107,13 @@ const updateSchema = z
     platformDegradedBannerDismissed: z.boolean().optional(),
     tiktokBusinessBannerDismissed: z.boolean().optional(),
     v2LaunchBannerDismissed: z.boolean().optional(),
+    /**
+     * The first-visit welcome video popup was closed (owner, 2026-09-16).
+     * `literal(true)` and SERVER-stamped, like `v1NoticeDismissed`, but written
+     * ONCE: the update below only fills a NULL column, so two tabs closing the
+     * popup at once keep the first instant.
+     */
+    welcomeVideoSeen: z.literal(true).optional(),
   })
   .refine(
     (v) =>
@@ -130,12 +137,13 @@ const updateSchema = z
       v.roadmapDismissed !== undefined ||
       v.platformDegradedBannerDismissed !== undefined ||
       v.tiktokBusinessBannerDismissed !== undefined ||
-      v.v2LaunchBannerDismissed !== undefined,
+      v.v2LaunchBannerDismissed !== undefined ||
+      v.welcomeVideoSeen !== undefined,
     { message: "No fields to update" },
   );
 
 export async function PATCH(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { userId, actingAsTarget, error } = await requireSession();
   if (error) return error;
 
   let body: unknown;
@@ -229,6 +237,19 @@ export async function PATCH(req: NextRequest) {
   if (parsed.data.v2LaunchBannerDismissed !== undefined)
     data.v2LaunchBannerDismissed = parsed.data.v2LaunchBannerDismissed;
 
+  // ⚠️ THE WELCOME POPUP IS ADDRESSED TO THE ACCOUNT HOLDER. Under admin
+  // "Log in as", `userId` is the TARGET creator, and stamping here would spend
+  // that creator's one viewing. The neighbouring dismissal flags above do not
+  // guard this (their banners are hidden client-side under act-as instead);
+  // this one is guarded server-side too, so a stray PATCH cannot spend it.
+  // View-as (rc_impersonate) never reaches here: middleware 403s non-GET.
+  if (parsed.data.welcomeVideoSeen && !actingAsTarget) {
+    await prisma.user.updateMany({
+      where: { id: userId!, welcomeVideoSeenAt: null },
+      data: { welcomeVideoSeenAt: new Date() },
+    });
+  }
+
   const user = await prisma.user.update({
     where: { id: userId! },
     data,
@@ -259,6 +280,7 @@ export async function PATCH(req: NextRequest) {
       platformDegradedBannerDismissed: true,
       tiktokBusinessBannerDismissed: true,
       v2LaunchBannerDismissed: true,
+      welcomeVideoSeenAt: true,
     },
   });
 
@@ -345,6 +367,7 @@ export async function GET() {
       platformDegradedBannerDismissed: true,
       tiktokBusinessBannerDismissed: true,
       v2LaunchBannerDismissed: true,
+      welcomeVideoSeenAt: true,
       _count: {
         select: {
           connectedAccounts: true,

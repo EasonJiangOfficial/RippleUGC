@@ -691,6 +691,9 @@ model User {
   /// working at its URL and offers "Bring it back", which clears this to NULL.
   /// A one-way door on a page that shows real setup state is a support ticket.
   roadmapDismissedAt DateTime?
+  /// When this creator closed the first-visit welcome video popup (owner,
+  /// 2026-09-16). Display only; stamped once by PATCH /api/user/profile.
+  welcomeVideoSeenAt DateTime?
 
   /// The creatorTrialOfferAt version acknowledged after the roadmap rendered.
   /// Stores the offer timestamp (not viewing time); never step progress.
