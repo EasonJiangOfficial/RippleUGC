@@ -44,7 +44,7 @@
  * BELOW the content it acts on.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -298,6 +298,15 @@ export default function AdminCreatorRoadmapTab() {
    */
   const [saved, setSaved] = useState<CreatorRoadmapOverrides>({});
   const [draft, setDraft] = useState<CreatorRoadmapOverrides>({});
+  /**
+   * The persist-on-attach chain for the welcome video. Upload used to only
+   * edit `draft`, so the player stayed hidden until the admin remembered
+   * Save roadmap. Writes are serial so two fast picks cannot 409 each other
+   * by sending the same baseline.
+   */
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+  const welcomePersistChain = useRef(Promise.resolve());
   const [expanded, setExpanded] = useState<CreatorOnboardingStepId | null>(null);
   /** Lessons with content — what the "reuse existing material" picker offers. */
   const [lessons, setLessons] = useState<LessonOpt[]>([]);
@@ -570,6 +579,63 @@ export default function AdminCreatorRoadmapTab() {
     }
   }, [draft, saved]);
 
+  /**
+   * THE WELCOME VIDEO GOES LIVE ON ATTACH. Owner, 2026-09-17: attached the
+   * file on production and still did not see it — because attach only wrote
+   * `draft`, and `resolveCreatorWelcomeVideo` reads SiteSettings. Persist
+   * onto the last confirmed blob so unsaved copy edits on other fields stay
+   * dirty, and a later Save cannot 409 this write.
+   */
+  const persistWelcomeLesson = useCallback((lessonId: string | null) => {
+    const run = async () => {
+      const baseline = savedRef.current;
+      const payload = withWelcomeLesson(baseline, lessonId);
+      if (JSON.stringify(payload) === JSON.stringify(baseline)) return;
+      setSaving(true);
+      setSaveError(null);
+      setSavedNote(false);
+      try {
+        const res = await fetch("/api/admin/settings", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            creatorRoadmapOverrides: payload,
+            creatorRoadmapOverridesBaseline: baseline,
+          }),
+        });
+        if (res.status === 409) {
+          setSaveError(
+            "Someone else changed the roadmap since this tab loaded it, so the welcome video was not saved. Reload to see the current version.",
+          );
+          return;
+        }
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          const detail = typeof body?.error === "string" ? body.error : null;
+          throw new Error(detail ?? `Nothing was saved (${res.status})`);
+        }
+        const body = await res.json();
+        const parsed = parseCreatorRoadmapOverrides(body?.creatorRoadmapOverrides);
+        savedRef.current = parsed;
+        setSaved(parsed);
+        // A newer pick may already sit in draft. Do not write this response
+        // over it — the queued persist for that pick is next.
+        setDraft((d) =>
+          (d.welcomeLessonId ?? null) === lessonId
+            ? withWelcomeLesson(d, parsed.welcomeLessonId ?? null)
+            : d,
+        );
+        setSavedNote(true);
+      } catch (e) {
+        setSaveError(e instanceof Error ? e.message : "Could not save");
+      } finally {
+        setSaving(false);
+      }
+    };
+    welcomePersistChain.current = welcomePersistChain.current.then(run, run);
+    return welcomePersistChain.current;
+  }, []);
+
   const setField = useCallback(
     (id: CreatorOnboardingStepId, field: StepTextField, raw: string, codeDefault: string) => {
       setSavedNote(false);
@@ -794,8 +860,9 @@ export default function AdminCreatorRoadmapTab() {
         <p className={MICRO}>Welcome video</p>
         <p className={`mt-2 ${HELP}`}>
           The one video every creator sees: in a popup the first time they open Ripple,
-          and above the roadmap for as long as they want to re-watch it. Nothing waits
-          for it. A creator can close the popup and carry on.
+          and above the roadmap for as long as they want to re-watch it. Uploading or
+          picking a file saves it at once — you do not need Save roadmap for this video.
+          A creator can close the popup and carry on.
         </p>
         <div className="mt-3">
           <StepMaterial
@@ -811,7 +878,9 @@ export default function AdminCreatorRoadmapTab() {
               setSavedNote(false);
               // One video, so the LAST pick wins: choosing a second replaces the
               // first rather than queueing behind it.
-              setDraft((d) => withWelcomeLesson(d, ids.length > 0 ? ids[ids.length - 1]! : null));
+              const lessonId = ids.length > 0 ? ids[ids.length - 1]! : null;
+              setDraft((d) => withWelcomeLesson(d, lessonId));
+              void persistWelcomeLesson(lessonId);
             }}
             onClearLegacyMediaUrl={() => {}}
           />

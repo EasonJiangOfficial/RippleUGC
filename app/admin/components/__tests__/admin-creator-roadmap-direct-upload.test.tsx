@@ -103,7 +103,8 @@ function mockApi(options: {
       return Promise.resolve(okGet(coursesBody(library())));
     }
     if (href.includes("/api/admin/settings") && init?.method === "PATCH") {
-      return Promise.resolve(okGet({ creatorRoadmapOverrides: {} }));
+      const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return Promise.resolve(okGet({ creatorRoadmapOverrides: sent.creatorRoadmapOverrides }));
     }
     return Promise.resolve(okGet({ creatorRoadmapOverrides: overrides }));
   });
@@ -215,12 +216,16 @@ describe("the Welcome video can be uploaded on the admin tab", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
+    // Attach persists at once. Save roadmap is not required for the video to
+    // go live — that was the production miss: the file sat in draft only.
     await waitFor(() => expect(lastBody("/api/admin/settings", "PATCH")).not.toBeNull());
     const body = lastBody("/api/admin/settings", "PATCH")!;
     expect(
       (body.creatorRoadmapOverrides as { welcomeLessonId?: string }).welcomeLessonId,
     ).toBe(NEW_LESSON_ID);
+    expect(
+      (screen.getByRole("button", { name: /save roadmap/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it("a failed upload leaves NO half-created lesson attached to the step", async () => {
@@ -251,6 +256,7 @@ describe("the Welcome video can be uploaded on the admin tab", () => {
     expect(
       (screen.getByRole("button", { name: /save roadmap/i }) as HTMLButtonElement).disabled,
     ).toBe(true);
+    expect(lastBody("/api/admin/settings", "PATCH")).toBeNull();
   });
 
   it("takes MORE THAN ONE link, because the owner said links", async () => {
@@ -345,7 +351,6 @@ describe("the Welcome video can be uploaded on the admin tab", () => {
     const select = await screen.findByTestId("creator-roadmap-welcome-lessonId");
     fireEvent.change(select, { target: { value: "clx-reusable" } });
 
-    fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
     await waitFor(() => expect(lastBody("/api/admin/settings", "PATCH")).not.toBeNull());
     const body = lastBody("/api/admin/settings", "PATCH")!;
     expect(
