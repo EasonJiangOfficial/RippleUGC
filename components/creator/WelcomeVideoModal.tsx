@@ -56,8 +56,8 @@ export function WelcomeVideoModal({
       <div data-testid="welcome-video-modal" className="space-y-3">
         <WelcomeVideoPlayer video={video} />
         <p className="text-body-sm text-themed-muted">
-          A walkthrough of the whole product. Close it whenever you like — it stays at
-          the top of your onboarding page.
+            A walkthrough of the whole product. Close it whenever you like. It stays at
+            the top of your onboarding page.
         </p>
       </div>
     </Modal>

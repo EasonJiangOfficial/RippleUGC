@@ -795,7 +795,7 @@ export default function AdminCreatorRoadmapTab() {
         <p className={`mt-2 ${HELP}`}>
           The one video every creator sees: in a popup the first time they open Ripple,
           and above the roadmap for as long as they want to re-watch it. Nothing waits
-          for it — a creator can close the popup and carry on.
+          for it. A creator can close the popup and carry on.
         </p>
         <div className="mt-3">
           <StepMaterial

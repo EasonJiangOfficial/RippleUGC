@@ -35,7 +35,7 @@ export function WelcomeVideoPlayer({
       controls
       playsInline
       preload="metadata"
-      className={`w-full rounded-lg border border-[var(--hairline)] bg-black ${className ?? ""}`}
+      className={`w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] ${className ?? ""}`}
     />
   );
 }

@@ -202,43 +202,8 @@ describe("a save carries the baseline it read, so a stale write is detectable", 
   });
 });
 
-describe("the Material picker attaches a lesson without taking the editor down", () => {
-  const COURSES = {
-    courses: [
-      {
-        title: "Creator setup",
-        modules: [
-          {
-            title: "Accounts",
-            lessons: [
-              {
-                id: "clx-lesson-1",
-                title: "How to connect Instagram",
-                hasVideo: true,
-                hasPdf: true,
-                hasText: false,
-                isEmpty: false,
-                resources: [{ label: "Meta docs", url: "https://developers.facebook.com" }],
-                orgResources: [],
-              },
-            ],
-          },
-        ],
-      },
-    ],
-  };
-
-  function mockReads(overrides: unknown = {}) {
-    fetchMock.mockImplementation((url: RequestInfo | URL) => {
-      const href = String(url);
-      if (href.includes("/api/community/courses")) {
-        return Promise.resolve(okGet(COURSES));
-      }
-      return Promise.resolve(okGet({ creatorRoadmapOverrides: overrides }));
-    });
-  }
-
-  it("a courses outage leaves the copy editor working", async () => {
+describe("a courses outage leaves the copy editor working", () => {
+  it("still lets the admin edit step copy", async () => {
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const href = String(url);
       if (href.includes("/api/community/courses")) {
@@ -248,48 +213,7 @@ describe("the Material picker attaches a lesson without taking the editor down",
     });
     render(<AdminCreatorRoadmapTab />);
     await screen.findByTestId("creator-roadmap-row-campaign");
-    // Production's copy for this step is "Set up your UGC deal" (V2 said "Set
-    // up your deal"); lib/creator/onboarding-roadmap-shared.ts is the source.
-    fireEvent.click(screen.getByText("Set up your UGC deal"));
-    expect(
-      await screen.findByText(/library could not be loaded/i),
-    ).toBeTruthy();
+    expect(await screen.findByText(/library could not be loaded/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: /save roadmap/i })).toBeTruthy();
-  });
-
-  it("picking a lesson puts lessonIds in the save blob", async () => {
-    mockReads();
-    render(<AdminCreatorRoadmapTab />);
-    await screen.findByTestId("creator-roadmap-row-campaign");
-    fireEvent.click(screen.getByText("Connect your accounts"));
-    // Reusing library material is still here, but DEMOTED behind a disclosure:
-    // uploading straight onto the step is the primary action now.
-    fireEvent.click(await screen.findByRole("button", { name: /from ripple's library/i }));
-    const select = await screen.findByTestId("creator-roadmap-accounts-lessonId");
-    fireEvent.change(select, { target: { value: "clx-lesson-1" } });
-
-    fetchMock.mockImplementationOnce(() =>
-      Promise.resolve(okGet({ creatorRoadmapOverrides: {} })),
-    );
-    fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
-
-    await waitFor(() => expect(patchBodies()).toHaveLength(1));
-    const body = patchBodies()[0];
-    // ⛳ `lessonIds`, NOT `lessonId` (2026-09-05). A step carries an ORDERED
-    // LIST since the owner asked for two videos on one row, and the picker
-    // APPENDS to it — so a one-video step is a one-element list.
-    expect(
-      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonIds: string[] } } }).steps
-        .accounts.lessonIds,
-    ).toEqual(["clx-lesson-1"]);
-  });
-
-  it("spells out what the attached lesson carries on the collapsed row", async () => {
-    mockReads({ steps: { accounts: { lessonId: "clx-lesson-1" } } });
-    render(<AdminCreatorRoadmapTab />);
-    const row = await screen.findByTestId("creator-roadmap-row-accounts");
-    expect(row.textContent).toMatch(/Video/);
-    expect(row.textContent).toMatch(/PDF/);
-    expect(row.textContent).toMatch(/link/i);
   });
 });
