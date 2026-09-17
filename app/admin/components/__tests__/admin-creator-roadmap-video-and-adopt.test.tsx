@@ -214,11 +214,17 @@ describe("the one Welcome video section", () => {
     await screen.findByTestId("creator-roadmap-welcome-lesson-0");
     fireEvent.change(select, { target: { value: "clx-ours-2" } });
 
-    fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
-    await waitFor(() => expect(patchBodies()).toHaveLength(1));
+    await waitFor(() => {
+      const bodies = patchBodies();
+      expect(bodies.length).toBeGreaterThanOrEqual(1);
+      expect(
+        (bodies[bodies.length - 1].creatorRoadmapOverrides as { welcomeLessonId?: string })
+          .welcomeLessonId,
+      ).toBe("clx-ours-2");
+    });
     expect(
-      (patchBodies()[0].creatorRoadmapOverrides as { welcomeLessonId?: string }).welcomeLessonId,
-    ).toBe("clx-ours-2");
+      (screen.getByRole("button", { name: /save roadmap/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it("clearing it removes the field rather than storing an empty string", async () => {
@@ -232,11 +238,11 @@ describe("the one Welcome video section", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
-    await waitFor(() => expect(patchBodies()).toHaveLength(1));
-    expect(patchBodies()[0].creatorRoadmapOverrides).not.toHaveProperty("welcomeLessonId");
+    await waitFor(() => expect(patchBodies().length).toBeGreaterThanOrEqual(1));
+    const last = patchBodies()[patchBodies().length - 1];
+    expect(last.creatorRoadmapOverrides).not.toHaveProperty("welcomeLessonId");
     expect(
-      (patchBodies()[0].creatorRoadmapOverrides as { welcomeLessonId?: string }).welcomeLessonId,
+      (last.creatorRoadmapOverrides as { welcomeLessonId?: string }).welcomeLessonId,
     ).not.toBe("");
   });
 
