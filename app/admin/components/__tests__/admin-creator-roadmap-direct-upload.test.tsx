@@ -123,11 +123,10 @@ function lastBody(fragment: string, method: string): Record<string, unknown> | n
   return last ? JSON.parse(String((last[1] as RequestInit).body)) : null;
 }
 
-/** Open the "Connect your accounts" step's editor. */
-async function openAccountsStep(overridesLoaded = true) {
+/** Open the Welcome video section. Steps no longer carry their own media. */
+async function openWelcome(overridesLoaded = true) {
   render(<AdminCreatorRoadmapTab />);
-  if (overridesLoaded) await screen.findByTestId("creator-roadmap-row-campaign");
-  fireEvent.click(screen.getByText("Connect your accounts"));
+  if (overridesLoaded) await screen.findByTestId("creator-roadmap-welcome");
 }
 
 /**
@@ -165,7 +164,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("a roadmap step can carry media uploaded right on the step", () => {
+describe("the Welcome video can be uploaded on the admin tab", () => {
   it("uploads a video, attaches it, and puts the new lesson in the save blob", async () => {
     let uploaded = false;
     mockApi({
@@ -174,7 +173,7 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
           ? [
               {
                 id: NEW_LESSON_ID,
-                title: "Connect your accounts",
+                title: "Welcome to Ripple",
                 hasVideo: true,
                 hasPdf: false,
                 hasText: false,
@@ -190,9 +189,9 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
       return { path: "community-courses/org/lesson/abc.mp4" };
     });
 
-    await openAccountsStep();
+    await openWelcome();
 
-    const input = await slotInput("accounts", "video");
+    const input = await slotInput("welcome", "video");
     fireEvent.change(input, {
       target: { files: [new File(["x"], "intro.mp4", { type: "video/mp4" })] },
     });
@@ -201,7 +200,7 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
     await waitFor(() => expect(callsTo("/api/admin/creator-roadmap/material")).toHaveLength(1));
     expect(
       JSON.parse(String((callsTo("/api/admin/creator-roadmap/material")[0][1] as RequestInit).body)),
-    ).toEqual({ title: "Connect your accounts" });
+    ).toEqual({ title: "Welcome to Ripple" });
 
     // ...and the bytes went through the EXISTING lesson upload pipeline, not a
     // second one written for this screen.
@@ -216,28 +215,21 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
       }),
     );
 
-    // And the STEP now points at that lesson once saved.
     fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
     await waitFor(() => expect(lastBody("/api/admin/settings", "PATCH")).not.toBeNull());
     const body = lastBody("/api/admin/settings", "PATCH")!;
-    // ⛳ `lessonIds`, NOT `lessonId` (2026-09-05). A step carries an ORDERED
-    // LIST since the owner asked for two videos on one row (*"have both the
-    // credits video and the boosted video under that"*), and the admin tab
-    // writes only the list — leaving a stale single field behind would be a
-    // second, invisible answer to "what does this step play".
     expect(
-      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonIds: string[] } } }).steps
-        .accounts.lessonIds,
-    ).toEqual([NEW_LESSON_ID]);
+      (body.creatorRoadmapOverrides as { welcomeLessonId?: string }).welcomeLessonId,
+    ).toBe(NEW_LESSON_ID);
   });
 
   it("a failed upload leaves NO half-created lesson attached to the step", async () => {
     mockApi({});
     uploadLessonFile.mockRejectedValue(new Error("connection reset"));
 
-    await openAccountsStep();
+    await openWelcome();
 
-    const input = await slotInput("accounts", "video");
+    const input = await slotInput("welcome", "video");
     fireEvent.change(input, {
       target: { files: [new File(["x"], "big.mp4", { type: "video/mp4" })] },
     });
@@ -284,7 +276,7 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
             coursesBody([
               {
                 id: "clx-existing",
-                title: "Connect your accounts",
+                title: "Welcome to Ripple",
                 hasVideo: false,
                 hasPdf: false,
                 hasText: false,
@@ -297,20 +289,20 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
         );
       }
       return Promise.resolve(
-        okGet({ creatorRoadmapOverrides: { steps: { accounts: { lessonId: "clx-existing" } } } }),
+        okGet({ creatorRoadmapOverrides: { welcomeLessonId: "clx-existing" } }),
       );
     });
 
-    await openAccountsStep();
+    await openWelcome();
 
     for (const [label, url] of [
       ["Instagram help", "https://help.instagram.com"],
       ["TikTok help", "https://support.tiktok.com"],
     ] as const) {
-      fireEvent.change(await screen.findByTestId("creator-roadmap-accounts-link-label"), {
+      fireEvent.change(await screen.findByTestId("creator-roadmap-welcome-link-label"), {
         target: { value: label },
       });
-      fireEvent.change(screen.getByTestId("creator-roadmap-accounts-link-url"), {
+      fireEvent.change(screen.getByTestId("creator-roadmap-welcome-link-url"), {
         target: { value: url },
       });
       fireEvent.click(screen.getByRole("button", { name: /add link/i }));
@@ -328,9 +320,9 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
 
   it("offers exactly ONE way to attach a URL: the old MEDIA paste box is gone", async () => {
     mockApi({});
-    await openAccountsStep();
-    await slotInput("accounts", "video");
-    expect(screen.queryByTestId("creator-roadmap-accounts-mediaUrl")).toBeNull();
+    await openWelcome();
+    await slotInput("welcome", "video");
+    expect(screen.queryByTestId("creator-roadmap-welcome-mediaUrl")).toBeNull();
   });
 
   it("keeps picking an existing lesson, so one piece of material can serve two steps", async () => {
@@ -348,26 +340,16 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
         },
       ],
     });
-    await openAccountsStep();
-    // The picker is DEMOTED behind a disclosure now: uploading is the primary
-    // action, reusing existing material is the secondary one.
-    // ⛳ ITS LABEL CHANGED 2026-09-05 from "instead" to "Add": it APPENDS to
-    // the step's ordered list rather than replacing what is on it.
+    await openWelcome();
     fireEvent.click(await screen.findByRole("button", { name: /from ripple's library/i }));
-    const select = await screen.findByTestId("creator-roadmap-accounts-lessonId");
+    const select = await screen.findByTestId("creator-roadmap-welcome-lessonId");
     fireEvent.change(select, { target: { value: "clx-reusable" } });
 
     fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
     await waitFor(() => expect(lastBody("/api/admin/settings", "PATCH")).not.toBeNull());
     const body = lastBody("/api/admin/settings", "PATCH")!;
-    // ⛳ `lessonIds`, NOT `lessonId` (2026-09-05). A step carries an ORDERED
-    // LIST since the owner asked for two videos on one row (*"have both the
-    // credits video and the boosted video under that"*), and the admin tab
-    // writes only the list — leaving a stale single field behind would be a
-    // second, invisible answer to "what does this step play".
     expect(
-      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonIds: string[] } } }).steps
-        .accounts.lessonIds,
-    ).toEqual(["clx-reusable"]);
+      (body.creatorRoadmapOverrides as { welcomeLessonId?: string }).welcomeLessonId,
+    ).toBe("clx-reusable");
   });
 });

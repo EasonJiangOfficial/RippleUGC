@@ -429,11 +429,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // 2026-09-14 01:32 UTC read-only refresh: all 175 older local names are applied; only the
 // newly-authored analytics account link migration is pending. Production has
 // zero unresolved rows; no migration was applied by this verification.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 176;
+// 176 -> 177 on 2026-09-16: 20260917000000_user_welcome_video_seen_at adds ONE
+// nullable column, "User"."welcomeVideoSeenAt", for the once-only welcome popup.
+// No default, no backfill; pending until the next production deploy.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 177;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20260913180000_analytics_account_link",
+  "20260917000000_user_welcome_video_seen_at",
 ];
 
 function migrationDirs(): string[] {

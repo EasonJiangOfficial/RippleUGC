@@ -123,36 +123,15 @@ describe("every gated route keeps its own server guard", () => {
   });
 });
 
-describe("the onboarding video writer cannot ship a gate that does not gate", () => {
-  const script = read("scripts/attach-onboarding-videos.mts");
-
-  it("never writes an unmeasured duration into Lesson.durationSec", () => {
-    // A null `durationSec` leaves `canFinishLesson` with no denominator, so ONE
-    // request at playhead 1 finishes a mandatory step video of any length — and
-    // an unconditional write also clobbered a good value on a re-run from a box
-    // with no ffprobe.
-    expect(
-      /const durationSec = probeDurationSec\(file\);[\s\S]{0,600}?^\s+durationSec,/m.test(script),
-    ).toBe(false);
-    expect(script).toContain("durationSec === null ? {} : { durationSec }");
-  });
-
-  it("refuses the run when a video could not be measured at all", () => {
-    expect(script).toContain("unmeasured.length > 0");
-  });
-
-  it("reads the folder, so a recording attached to no step cannot be dropped", () => {
-    // The old summary printed `rows.length/MAPPING.length` — 7/7 by
-    // construction — while two of the owner's nine recordings reached nobody.
-    expect(script).toMatch(/readdirSync\(dir\)/);
-    expect(script).toContain("attached to no ");
-  });
-
-  it("attaches the FIRST step of the sequence, which had no material at all", () => {
-    const slugs = [...script.matchAll(/\{\s*slug:\s*"([^"]+)"/g)].map((m) => m[1]);
-    expect(slugs).toContain("discord");
-  });
-});
+// ⛳ THE ONBOARDING VIDEO WRITER'S GUARDS MOVED (2026-09-16). Owner: *"get rid
+// of all the other onboarding videos"*. `scripts/attach-onboarding-videos.mts`
+// is deleted with the step videos it fed, so the three cases that read its
+// MAPPING, its leftover-folder scan and its unmeasured-duration refusal have no
+// subject left. The ONE property that survived the change — a null
+// `probeDurationSec` must never overwrite a measured `Lesson.durationSec` — is
+// pinned on the replacement in `scripts/__tests__/attach-welcome-video.test.ts`,
+// which the default suite collects. It is not dropped, it lives beside the
+// script it guards.
 
 describe("the MANUAL backfill is bounded by the migration's own first run", () => {
   const SQL = read(

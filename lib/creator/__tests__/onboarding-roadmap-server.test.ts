@@ -16,10 +16,10 @@ const mocks = vi.hoisted(() => ({
     // ticked in MANUAL mode). It rides the same Promise.all. Defaults to [] in
     // `seedGates` — no rows is the correct starting state for every creator.
     creatorOnboardingStepProgress: { findMany: vi.fn() },
-    // The roadmap payload resolves the admin's attached lessons on this same
-    // path. Mocked so the "which lessons get SIGNED" seam can be driven end to
-    // end here rather than only at `resolveCreatorStepMedia`'s own door.
-    lesson: { findMany: vi.fn() },
+    // The welcome video is one `findFirst` scoped to the platform org — never
+    // `findMany`. Mocked so the tenant boundary and the signer can be driven
+    // through the real loader.
+    lesson: { findMany: vi.fn(), findFirst: vi.fn() },
     discordMemberProvision: { findFirst: vi.fn() },
   },
   platformCourseOrgId: vi.fn(),
@@ -64,10 +64,9 @@ vi.mock("@/lib/discord/creator-join-gate", () => ({
     !gate.allowed && (gate.reason === "not_linked" || gate.reason === "not_in_guild"),
 }));
 
-// The three collaborators `resolveCreatorStepMedia` uses. Replaced wholesale
-// (rather than spread over the real modules) exactly as
-// `creator-step-media.test.ts` does: importing the real `@/lib/storage` drags
-// in an S3 client this suite has no business constructing.
+// The two collaborators `resolveCreatorWelcomeVideo` uses. Replaced wholesale
+// rather than spread over the real modules: importing the real `@/lib/storage`
+// drags in an S3 client this suite has no business constructing.
 vi.mock("@/lib/editor/course-access", () => ({
   platformCourseOrgId: () => mocks.platformCourseOrgId(),
 }));
@@ -269,11 +268,12 @@ function seedGates(over: {
       watchedLessonIds: row.watchedLessonIds ?? [],
     })),
   );
-  // No material attached and no platform course — the state of every unedited
-  // deployment, and what keeps every media-blind expectation in this file
-  // describing exactly the roadmap it was written against.
+  // No welcome video attached and no platform course — the state of every
+  // unedited deployment, and what keeps every video-blind expectation in this
+  // file describing exactly the roadmap it was written against.
   mocks.platformCourseOrgId.mockResolvedValue(null);
   mocks.prisma.lesson.findMany.mockResolvedValue([]);
+  mocks.prisma.lesson.findFirst.mockResolvedValue(null);
   mocks.prisma.discordMemberProvision.findFirst.mockResolvedValue(null);
   mocks.createSignedDownloadUrl.mockImplementation(async (path: string) => `signed:${path}`);
   mocks.getPartnerCallBookingUrl.mockResolvedValue(
@@ -1241,208 +1241,85 @@ describe("roadmapMode and per-step progress reach the builder", () => {
 });
 
 /**
- * WHICH LESSON URLS THE PAYLOAD ACTUALLY HANDS OUT — the seam between the
- * sequence walk and the signer, driven through the real loader.
+ * THE ONE WELCOME VIDEO — signed through the real loader.
  *
- * ⛔ THIS WAS A LIVE HOLE UNTIL 2026-09-05, and the shape of the bug is the
- * reason the case lives HERE rather than at `resolveCreatorStepMedia`'s own
- * door. Both halves were individually correct: the builder marked lesson 2
- * `locked: true`, and the resolver refused to sign what it was told not to
- * sign. What was wrong was the sentence between them — the loader passed a set
- * of STEP ids, so "this step may be signed" signed every lesson on it.
- * Measured on a real account with `credits` current: lesson 2 arrived
- * `locked: true` beside a URL that answered 206 with 1024 bytes of video from
- * bare node, no cookie, no session.
- *
- * Owner, 2026-09-04: *"The video should be gated sequentially to make sure that
- * they can't watch ahead."* Owner, 2026-09-05: *"the second unlocks when the
- * first is finished"*. One ruling, two levels, one mechanism.
+ * Owner, 2026-09-16: *"replace all the entire onboarding vids with just this
+ * video, put it above the roadmap"*. Per-step `videos` / `media` are gone; the
+ * payload now carries at most one `welcomeVideo`, resolved by
+ * `resolveCreatorWelcomeVideo` via `prisma.lesson.findFirst` scoped to the
+ * platform org. ⚠️ NEVER THROWS: this backs `redirectIfCreatorNavLocked`.
  */
-describe("the payload signs every onboarding lesson regardless of sequence", () => {
-  const TWO_ON_CREDITS = {
-    creatorRoadmapOverrides: {
-      steps: { credits: { lessonIds: ["boosted", "credits-video"] } },
-    },
+describe("the payload signs the one welcome video, or nothing", () => {
+  const WELCOME_ID = "welcome-1";
+  const PLATFORM_ORG = "org-ripple";
+  const lesson = {
+    id: WELCOME_ID,
+    title: "Welcome to Ripple",
+    videoPath: "lessons/welcome.mov",
+    videoRenditionPath: "lessons/welcome.mp4",
+    durationSec: 89,
   };
 
-  const lesson = (id: string) => ({
-    id,
-    title: id,
-    videoPath: `lessons/${id}.mov`,
-    videoRenditionPath: `lessons/${id}.mp4`,
-    pdfPath: null,
-    textContent: null,
-    durationSec: 200,
-    resources: [],
-    orgResources: [],
+  const seedWelcome = () => {
+    mocks.getSiteSettings.mockResolvedValue({
+      creatorRoadmapOverrides: { welcomeLessonId: WELCOME_ID },
+    });
+    mocks.platformCourseOrgId.mockResolvedValue(PLATFORM_ORG);
+    mocks.prisma.lesson.findFirst.mockResolvedValue(lesson);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedPlan("MAX");
+    seedCounts({});
+    seedGates({ discordConfigured: true, discordJoined: true });
   });
 
-  const urlsOn = (roadmap: Awaited<ReturnType<typeof getCreatorOnboardingRoadmap>>, id: string) =>
-    (roadmap.steps.find((s) => s.id === id)?.media ?? []).map(
-      (m) => `${m.lessonId}:${m.videoUrl ?? "null"}`,
+  it("welcomeLessonId set + a platform-org lesson with a playable path → signed URL", async () => {
+    seedWelcome();
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.welcomeVideo).toEqual({
+      lessonId: WELCOME_ID,
+      title: "Welcome to Ripple",
+      videoUrl: "signed:lessons/welcome.mp4",
+      durationSec: 89,
+    });
+    expect(mocks.prisma.lesson.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: WELCOME_ID, module: { course: { brandId: PLATFORM_ORG } } },
+      }),
     );
-
-  /**
-   * The material seeds, re-applied after every `seedGates` call — `seedGates`
-   * resets them to "no platform course, no lessons", which is the default this
-   * suite's other 50 cases rely on.
-   */
-  const seedMaterial = () => {
-    mocks.getSiteSettings.mockResolvedValue(TWO_ON_CREDITS);
-    mocks.platformCourseOrgId.mockResolvedValue("org-ripple");
-    mocks.prisma.lesson.findMany.mockResolvedValue([lesson("boosted"), lesson("credits-video")]);
-  };
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    seedPlan("MAX");
-    seedCounts({});
-    seedGates({ discordConfigured: true, discordJoined: true });
-    seedMaterial();
+    expect(mocks.prisma.lesson.findMany).not.toHaveBeenCalled();
+    expect(mocks.createSignedDownloadUrl).toHaveBeenCalledWith("lessons/welcome.mp4");
   });
 
-  it("both lessons on the current step are available before either is watched", async () => {
+  it("missing welcomeLessonId → welcomeVideo null, and findFirst is never asked", async () => {
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    const credits = roadmap.steps.find((s) => s.id === "credits")!;
-    expect(credits.state).toBe("current");
-    expect(credits.videos!.map((v) => v.locked)).toEqual([false, false]);
-    expect(urlsOn(roadmap, "credits")).toEqual([
-      "boosted:signed:lessons/boosted.mp4",
-      "credits-video:signed:lessons/credits-video.mp4",
-    ]);
-    expect(credits.media![1].durationSec).toBe(200);
-    expect(mocks.createSignedDownloadUrl).toHaveBeenCalledWith("lessons/credits-video.mp4");
+    expect(roadmap.welcomeVideo).toBeNull();
+    expect(mocks.prisma.lesson.findFirst).not.toHaveBeenCalled();
   });
 
-  it("finishing the first lesson keeps both lessons available", async () => {
-    seedGates({
-      discordConfigured: true,
-      discordJoined: true,
-      stepProgress: [
-        {
-          stepId: "credits",
-          videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
-          watchedLessonIds: ["boosted"],
-        },
-      ],
-    });
-    seedMaterial();
+  it("a lesson in a FOREIGN org → null (the tenant boundary is the query)", async () => {
+    seedWelcome();
+    // The real query scopes by platform org. A foreign lesson is simply not
+    // this row — findFirst answers null rather than a lesson we then filter.
+    mocks.prisma.lesson.findFirst.mockResolvedValue(null);
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(urlsOn(roadmap, "credits")).toEqual([
-      "boosted:signed:lessons/boosted.mp4",
-      "credits-video:signed:lessons/credits-video.mp4",
-    ]);
+    expect(roadmap.welcomeVideo).toBeNull();
+    expect(mocks.prisma.lesson.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: WELCOME_ID, module: { course: { brandId: PLATFORM_ORG } } },
+      }),
+    );
   });
 
-  it("a locked step still makes every lesson available", async () => {
-    // Nothing done, so `discord` is current and `credits` is locked behind it.
-    seedGates({ discordConfigured: true, discordJoined: false });
-    seedMaterial();
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "credits")!.state).toBe("locked");
-    expect(urlsOn(roadmap, "credits")).toEqual([
-      "boosted:signed:lessons/boosted.mp4",
-      "credits-video:signed:lessons/credits-video.mp4",
-    ]);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-describe("a lesson that no longer resolves cannot gate a step (onboarding-01)", () => {
-  /**
-   * ⛔ THE LOCKOUT. `stepVideos` marks a step's video REQUIRED from the admin
-   * overrides blob alone — it never asks whether the lesson still exists. When
-   * an admin deletes it, all four creator routes refuse (play/progress/finish
-   * 404 `video_unavailable`, complete 409 `video_not_finished`), so
-   * `videoWatchedAt` can never be stamped, the step never leaves `current`, and
-   * `creatorOnboardingBounce` throws the creator back to /roadmap on EVERY
-   * navigation, permanently. No padlock either — nav rules read `completed`,
-   * which is true — so every link looks live and every click bounces.
-   *
-   * The loader now prunes lesson ids that do not resolve, BEFORE the build, so
-   * `required` means what it says.
-   */
-  const lessonRow = (id: string) => ({
-    id,
-    title: id,
-    videoPath: `lessons/${id}.mov`,
-    videoRenditionPath: `lessons/${id}.mp4`,
-    pdfPath: null,
-    textContent: null,
-    durationSec: 200,
-    resources: [],
-    orgResources: [],
-  });
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    seedPlan("MAX");
-    seedCounts({});
-    seedGates({ discordConfigured: true, discordJoined: true });
-  });
-
-  it("a deleted lesson leaves the step with NO required video", async () => {
-    mocks.getSiteSettings.mockResolvedValue({
-      creatorRoadmapOverrides: { steps: { accounts: { lessonId: "deleted-lesson" } } },
+  it("signing throw → null, and the loader itself does not throw", async () => {
+    seedWelcome();
+    mocks.createSignedDownloadUrl.mockRejectedValue(new Error("signer down"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(getCreatorOnboardingRoadmap(USER_ID)).resolves.toMatchObject({
+      welcomeVideo: null,
     });
-    mocks.platformCourseOrgId.mockResolvedValue("org-ripple");
-    // The row is gone: findMany answers with nothing for that id.
-    mocks.prisma.lesson.findMany.mockResolvedValue([]);
-
-    const roadmap = await getCreatorOnboardingRoadmap("u1");
-    const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
-    expect(
-      (accounts.videos ?? []).some((v) => v.required === true && v.watchedAt === null),
-      "a lesson nobody can play must not sit as an unsatisfiable required gate",
-    ).toBe(false);
-  });
-
-  it("a lesson that DOES resolve still gates — the fix is a prune, not a bypass", async () => {
-    // ⛳ THE HALF THAT PROVES IT IS NOT A DELETION OF THE GATE. If pruning were
-    // too eager, every video gate in the product would quietly stop working and
-    // nothing else in this file would notice.
-    mocks.getSiteSettings.mockResolvedValue({
-      creatorRoadmapOverrides: { steps: { accounts: { lessonId: "live-lesson" } } },
-    });
-    mocks.platformCourseOrgId.mockResolvedValue("org-ripple");
-    mocks.prisma.lesson.findMany.mockResolvedValue([lessonRow("live-lesson")]);
-
-    const roadmap = await getCreatorOnboardingRoadmap("u1");
-    const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
-    expect(
-      (accounts.videos ?? []).some((v) => v.lessonId === "live-lesson" && v.required === true),
-      "a resolvable lesson must still be a required gate",
-    ).toBe(true);
-  });
-
-  it("no platform course org prunes everything rather than gating on nothing", async () => {
-    // One of the measured causes: `platformCourseOrgId()` resolving to null
-    // makes every lesson id unresolvable at once.
-    mocks.getSiteSettings.mockResolvedValue({
-      creatorRoadmapOverrides: { steps: { accounts: { lessonId: "live-lesson" } } },
-    });
-    mocks.platformCourseOrgId.mockResolvedValue(null);
-    mocks.prisma.lesson.findMany.mockResolvedValue([lessonRow("live-lesson")]);
-
-    const roadmap = await getCreatorOnboardingRoadmap("u1");
-    const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
-    expect((accounts.videos ?? []).some((v) => v.required === true)).toBe(false);
-  });
-
-  it("a DB error leaves the overrides alone rather than stripping every gate", async () => {
-    // Fails OPEN on its own error, in the OTHER direction from the lockout: a
-    // blip must not silently disable video gating across the product.
-    mocks.getSiteSettings.mockResolvedValue({
-      creatorRoadmapOverrides: { steps: { accounts: { lessonId: "live-lesson" } } },
-    });
-    mocks.platformCourseOrgId.mockResolvedValue("org-ripple");
-    mocks.prisma.lesson.findMany.mockRejectedValue(new Error("db blip"));
-
-    const roadmap = await getCreatorOnboardingRoadmap("u1");
-    const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
-    expect(
-      (accounts.videos ?? []).some((v) => v.lessonId === "live-lesson"),
-      "a transient failure must not look like a deleted lesson",
-    ).toBe(true);
+    errorSpy.mockRestore();
   });
 });

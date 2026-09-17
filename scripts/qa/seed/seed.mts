@@ -1184,14 +1184,20 @@ async function seedEscrow() {
 //   2. a MANUAL creator with three steps ticked — the backfilled population,
 //      where `manualCompletedAt` stands in for the live predicate and the
 //      complete route is the only writer;
-//   3. a real Lesson with a real video object behind EVERY video step, because
-//      "you cannot move on until you have watched it" is unreachable when
-//      there is nothing to watch. The video is a 10-second stub committed at
+//   3. ONE real Lesson with a real video object behind it — the welcome video,
+//      which plays in the first-visit popup and at the top of /roadmap. The
+//      video is a 10-second stub committed at
 //      scripts/qa/seed/fixtures/onboarding-step-stub.mp4 and uploaded through
 //      the SAME key layout the admin lesson upload and
-//      scripts/attach-onboarding-videos.mts use (`lessonUploadKey`), into the
-//      QA MinIO bucket — never the owner's recordings, which are multi-megabyte
-//      and live in the production bucket.
+//      scripts/attach-welcome-video.mts use (`lessonUploadKey`), into the QA
+//      MinIO bucket — never the owner's recording, which is 89 MB and lives in
+//      the production bucket.
+//
+//      ⛳ SEVEN STUBS UNTIL 2026-09-16, one per video step, because "you cannot
+//      move on until you have watched it" was unreachable with nothing to
+//      watch. The owner retired those steps — *"get rid of all the other
+//      onboarding videos"* — and the gate with them, so one stub is now the
+//      whole fixture.
 //
 // ⚠️ THE STUB IS COMMITTED, NOT GENERATED. The seed runs under the egress
 // guard, whose child allow-list refuses `ffmpeg` and `ffprobe` by name; a seed
@@ -1200,18 +1206,9 @@ async function seedEscrow() {
 // seed's own contract — byte-identical rows on every run — which a re-encode
 // would not.
 
-/** The steps that carry a video, and the lesson title a creator reads. Same
- *  seven, same titles, as scripts/attach-onboarding-videos.mts — "discord" is
- *  the one step with no recording. */
-const ONBOARDING_VIDEO_STEPS = [
-  { stepId: "campaign", title: "Boosted vs normal posting, and UGC deals" },
-  { stepId: "accounts", title: "Connecting your accounts to UGC deals" },
-  { stepId: "inspiration", title: "Finding ideas in the inspiration section" },
-  { stepId: "editing", title: "Sending a post to editing" },
-  { stepId: "credits", title: "How credits work" },
-  { stepId: "finances", title: "Your finances page" },
-  { stepId: "publish", title: "Posting and planning" },
-] as const;
+/** The one lesson the welcome video lives on. Its title is what a creator
+ *  reads above the player, and it matches scripts/attach-welcome-video.mts. */
+const WELCOME_LESSON = { id: "qa-lesson-roadmap-welcome", title: "Welcome to Ripple" } as const;
 
 /** The four creator-facing plans (ADMIN is not one). */
 const ROADMAP_PLANS = ["FREE", "LITE", "PRO", "MAX"] as const;
@@ -1242,54 +1239,48 @@ async function seedOnboardingRoadmap() {
   });
   counted("Course + CourseModule", "the platform org's \"Creator roadmap material\" container", 2);
 
-  const steps: NonNullable<CreatorRoadmapOverrides["steps"]> = {};
-  for (const [index, entry] of ONBOARDING_VIDEO_STEPS.entries()) {
-    const lessonId = `qa-lesson-roadmap-${entry.stepId}`;
-    // A DETERMINISTIC uuid, not randomUUID(): the lesson-upload ownership check
-    // (`LESSON_OBJECT_NAME`, lib/community/lesson-upload-limits.ts) demands the
-    // object be named `<uuid>.<ext>` and nothing else, and a fresh uuid per run
-    // would leave an orphan object in the bucket on every re-seed.
-    const uuid = `00000000-0000-4000-8000-00000000000${index}`;
-    const key = lessonUploadKey(org.id, lessonId, uuid, "mp4");
-    await uploadLocalFile(key, STUB_VIDEO, "video/mp4");
-    await prisma.lesson.upsert({
-      where: { id: lessonId },
-      update: {
-        moduleId: courseModule.id,
-        title: entry.title,
-        videoPath: key,
-        durationSec: STUB_VIDEO_SECONDS,
-        sortOrder: index,
-        // Already web-sane, so the original IS the rendition — the schema's own
-        // word for "do not re-encode". Nothing enqueues a transcode here: only
-        // PATCH /api/community/courses/lessons/[id] does, and this is Prisma.
-        videoTranscodeStatus: "SKIPPED",
-        videoRenditionPath: null,
-      },
-      create: {
-        id: lessonId,
-        moduleId: courseModule.id,
-        title: entry.title,
-        videoPath: key,
-        durationSec: STUB_VIDEO_SECONDS,
-        sortOrder: index,
-        videoTranscodeStatus: "SKIPPED",
-      },
-      select: { id: true },
-    });
-    steps[entry.stepId] = { lessonId };
-  }
-  counted("Lesson", `a 10s stub video on each of the ${ONBOARDING_VIDEO_STEPS.length} video steps, in MinIO`, ONBOARDING_VIDEO_STEPS.length);
+  // A DETERMINISTIC uuid, not randomUUID(): the lesson-upload ownership check
+  // (`LESSON_OBJECT_NAME`, lib/community/lesson-upload-limits.ts) demands the
+  // object be named `<uuid>.<ext>` and nothing else, and a fresh uuid per run
+  // would leave an orphan object in the bucket on every re-seed.
+  const welcomeKey = lessonUploadKey(org.id, WELCOME_LESSON.id, "00000000-0000-4000-8000-000000000000", "mp4");
+  await uploadLocalFile(welcomeKey, STUB_VIDEO, "video/mp4");
+  await prisma.lesson.upsert({
+    where: { id: WELCOME_LESSON.id },
+    update: {
+      moduleId: courseModule.id,
+      title: WELCOME_LESSON.title,
+      videoPath: welcomeKey,
+      durationSec: STUB_VIDEO_SECONDS,
+      sortOrder: 0,
+      // Already web-sane, so the original IS the rendition — the schema's own
+      // word for "do not re-encode". Nothing enqueues a transcode here: only
+      // PATCH /api/community/courses/lessons/[id] does, and this is Prisma.
+      videoTranscodeStatus: "SKIPPED",
+      videoRenditionPath: null,
+    },
+    create: {
+      id: WELCOME_LESSON.id,
+      moduleId: courseModule.id,
+      title: WELCOME_LESSON.title,
+      videoPath: welcomeKey,
+      durationSec: STUB_VIDEO_SECONDS,
+      sortOrder: 0,
+      videoTranscodeStatus: "SKIPPED",
+    },
+    select: { id: true },
+  });
+  counted("Lesson", "a 10s stub behind the welcome video, in MinIO", 1);
 
-  // Every attached video is REQUIRED — required is the ABSENCE of an entry in
-  // `optionalVideoSteps`, so the key is left off entirely.
-  const overrides: CreatorRoadmapOverrides = { steps };
+  // ⛳ NO `steps` KEY AT ALL. The per-step lesson fields and `optionalVideoSteps`
+  // are no longer part of the overrides shape; the parser drops them on read.
+  const overrides: CreatorRoadmapOverrides = { welcomeLessonId: WELCOME_LESSON.id };
   await prisma.siteSettings.upsert({
     where: { id: "default" },
     update: { creatorRoadmapOverrides: overrides as object },
     create: { id: "default", creatorRoadmapOverrides: overrides as object },
   });
-  counted("SiteSettings", "creatorRoadmapOverrides: every video step required", 1);
+  counted("SiteSettings", "creatorRoadmapOverrides: the welcome video", 1);
 
   // ── the SYSTEM population: one per plan, no progress rows at all ─────────
   const passwordHash = await bcrypt.hash(PASSWORD, 10);

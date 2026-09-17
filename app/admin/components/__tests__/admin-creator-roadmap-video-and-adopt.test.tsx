@@ -1,32 +1,25 @@
 // @vitest-environment jsdom
 /**
- * Admin → Creator Roadmap: the two things stage 2 added, and the trap in each.
+ * Admin → Creator Roadmap: adopting a foreign course, and the one Welcome video.
  *
- * ═══ 1. THE PICKER NOW SEES EVERY ORG'S LIBRARY ═════════════════════════════
+ * ═══ 1. THE LIBRARY STILL SEES EVERY ORG ════════════════════════════════════
  *
  * Owner, 2026-09-04: *"There are already courses, like the course 'Feature
  * Build Out for Organizations'. Repurpose that for Ripple onboarding in
- * general."* Repurposing one means FINDING it, so the picker reads
- * `/api/community/courses?scope=all` — every org, not just Ripple's.
+ * general."* Repurposing one means FINDING it, so the tab reads
+ * `/api/community/courses?scope=all` — every org, not just Ripple's. A foreign
+ * lesson is listed DISABLED on the Welcome picker; adopt is what makes it real.
  *
- * ⚠️ AND A LESSON IT FINDS THERE IS NOT USABLE YET. `resolveCreatorStepMedia`
- * scopes by the platform org and renders anything else as NO material at all —
- * silently. So a foreign lesson that could be SELECTED would attach a video
- * that a creator never sees and nobody would find out until someone opened the
- * step. It is listed and DISABLED, and the adopt action is what makes it real.
+ * ═══ 2. ONE WELCOME VIDEO, NOT PER-STEP ═════════════════════════════════════
  *
- * ═══ 2. "VIDEO REQUIRED" IS STORED INVERTED, ON PURPOSE ═════════════════════
- *
- * Owner: *"Make it mandatory for them to watch it."* Required is therefore the
- * DEFAULT, and only the exception is written — as `optionalVideoSteps`, the
- * same "store only the meaningful value" convention `optional` and `hidden`
- * use. So an untouched deployment stores nothing and every attached video is
- * homework. Leaving the toggle on must write NOTHING; turning it off must write
- * the step id.
+ * Owner, 2026-09-16: *"replace all the entire onboarding vids with just this
+ * video"*. The per-step lesson picker and "Video required" toggle are gone.
+ * `welcomeLessonId` is the only field that names a video. Clearing it removes
+ * the field rather than storing an empty string.
  */
 import React, { createElement, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 
 vi.mock("framer-motion", () => ({
   motion: new Proxy({} as Record<string, unknown>, {
@@ -63,6 +56,14 @@ const COURSES = {
             {
               id: "clx-ours",
               title: "Connecting your accounts to UGC deals",
+              hasVideo: true,
+              isEmpty: false,
+              resources: [],
+              orgResources: [],
+            },
+            {
+              id: "clx-ours-2",
+              title: "A second welcome cut",
               hasVideo: true,
               isEmpty: false,
               resources: [],
@@ -131,12 +132,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openAccountsPicker() {
+async function openWelcomePicker() {
   render(<AdminCreatorRoadmapTab />);
-  await screen.findByTestId("creator-roadmap-row-accounts");
-  fireEvent.click(screen.getByText("Connect your accounts"));
-  fireEvent.click(await screen.findByRole("button", { name: /from ripple's library/i }));
-  return (await screen.findByTestId("creator-roadmap-accounts-lessonId")) as HTMLSelectElement;
+  const section = await screen.findByTestId("creator-roadmap-welcome");
+  fireEvent.click(within(section).getByRole("button", { name: /from ripple's library/i }));
+  return (await screen.findByTestId("creator-roadmap-welcome-lessonId")) as HTMLSelectElement;
 }
 
 describe("the picker reaches every library, but only Ripple's is attachable", () => {
@@ -149,22 +149,6 @@ describe("the picker reaches every library, but only Ripple's is attachable", ()
         fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/community/courses?scope=all")),
       ).toBe(true),
     );
-  });
-
-  it("lists a lesson from another org's course, and refuses to let it be picked", async () => {
-    mockReads();
-    const select = await openAccountsPicker();
-    const options = Array.from(select.querySelectorAll("option"));
-
-    const ours = options.find((o) => o.value === "clx-ours");
-    const theirs = options.find((o) => o.value === "clx-theirs");
-
-    // Listed: an admin has to be able to SEE the course they are about to adopt.
-    expect(theirs).toBeTruthy();
-    expect(theirs?.textContent).toContain("Acme Corp");
-    // Not attachable: `resolveCreatorStepMedia` would render it as no material.
-    expect(theirs?.disabled).toBe(true);
-    expect(ours?.disabled).toBe(false);
   });
 
   it("offers to adopt the foreign course, and sends its id", async () => {
@@ -215,62 +199,59 @@ describe("the picker reaches every library, but only Ripple's is attachable", ()
   });
 });
 
-describe("an attached video is homework unless the admin says otherwise", () => {
-  it("shows no toggle at all until something is attached", async () => {
+describe("the one Welcome video section", () => {
+  it("renders", async () => {
     mockReads();
     render(<AdminCreatorRoadmapTab />);
-    await screen.findByTestId("creator-roadmap-row-accounts");
-    fireEvent.click(screen.getByText("Connect your accounts"));
-    await screen.findByRole("button", { name: /from ripple's library/i });
-    expect(screen.queryByTestId("creator-roadmap-accounts-video-required")).toBeNull();
+    const section = await screen.findByTestId("creator-roadmap-welcome");
+    expect(section.textContent).toMatch(/Welcome video/);
   });
 
-  it("defaults to required, and leaving it on writes NOTHING to the blob", async () => {
-    mockReads({ steps: { accounts: { lessonId: "clx-ours" } } });
-    render(<AdminCreatorRoadmapTab />);
-    await screen.findByTestId("creator-roadmap-row-accounts");
-    fireEvent.click(screen.getByText("Connect your accounts"));
-
-    const box = (await screen.findByTestId(
-      "creator-roadmap-accounts-video-required",
-    )) as HTMLInputElement;
-    expect(box.checked).toBe(true);
-
-    // Something else has to change for the save button to be live at all.
-    fireEvent.change(screen.getByTestId("creator-roadmap-accounts-title"), {
-      target: { value: "Connect your accounts now" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
-
-    await waitFor(() => expect(patchBodies()).toHaveLength(1));
-    expect(patchBodies()[0].creatorRoadmapOverrides).not.toHaveProperty("optionalVideoSteps");
-  });
-
-  it("turning it off writes the step id, and turning it back on removes it again", async () => {
-    mockReads({ steps: { accounts: { lessonId: "clx-ours" } } });
-    render(<AdminCreatorRoadmapTab />);
-    await screen.findByTestId("creator-roadmap-row-accounts");
-    fireEvent.click(screen.getByText("Connect your accounts"));
-
-    const box = (await screen.findByTestId(
-      "creator-roadmap-accounts-video-required",
-    )) as HTMLInputElement;
-    fireEvent.click(box);
-    expect(box.checked).toBe(false);
+  it("attaching a platform-org lesson writes welcomeLessonId; the last pick wins", async () => {
+    mockReads();
+    const select = await openWelcomePicker();
+    fireEvent.change(select, { target: { value: "clx-ours" } });
+    await screen.findByTestId("creator-roadmap-welcome-lesson-0");
+    fireEvent.change(select, { target: { value: "clx-ours-2" } });
 
     fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
     await waitFor(() => expect(patchBodies()).toHaveLength(1));
     expect(
-      (patchBodies()[0].creatorRoadmapOverrides as { optionalVideoSteps?: string[] })
-        .optionalVideoSteps,
-    ).toEqual(["accounts"]);
+      (patchBodies()[0].creatorRoadmapOverrides as { welcomeLessonId?: string }).welcomeLessonId,
+    ).toBe("clx-ours-2");
+  });
 
-    // Back on, and the key is GONE rather than left as an empty array — an
-    // empty list is residue that makes an untouched deployment look edited.
-    fireEvent.click(box);
-    expect(box.checked).toBe(true);
+  it("clearing it removes the field rather than storing an empty string", async () => {
+    mockReads({ welcomeLessonId: "clx-ours" });
+    render(<AdminCreatorRoadmapTab />);
+    const section = await screen.findByTestId("creator-roadmap-welcome");
+    await screen.findByTestId("creator-roadmap-welcome-lessons");
+    fireEvent.click(
+      within(section).getByRole("button", {
+        name: /Remove Connecting your accounts to UGC deals from this step/i,
+      }),
+    );
+
     fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
-    await waitFor(() => expect(patchBodies()).toHaveLength(2));
-    expect(patchBodies()[1].creatorRoadmapOverrides).not.toHaveProperty("optionalVideoSteps");
+    await waitFor(() => expect(patchBodies()).toHaveLength(1));
+    expect(patchBodies()[0].creatorRoadmapOverrides).not.toHaveProperty("welcomeLessonId");
+    expect(
+      (patchBodies()[0].creatorRoadmapOverrides as { welcomeLessonId?: string }).welcomeLessonId,
+    ).not.toBe("");
+  });
+
+  it("lists a lesson from another org, and refuses to let it be picked", async () => {
+    mockReads();
+    const select = await openWelcomePicker();
+    const options = Array.from(select.querySelectorAll("option"));
+
+    const ours = options.find((o) => o.value === "clx-ours");
+    const theirs = options.find((o) => o.value === "clx-theirs");
+
+    // Listed: an admin has to be able to SEE the course they are about to adopt.
+    expect(theirs).toBeTruthy();
+    expect(theirs?.textContent).toContain("Acme Corp");
+    expect(theirs?.disabled).toBe(true);
+    expect(ours?.disabled).toBe(false);
   });
 });

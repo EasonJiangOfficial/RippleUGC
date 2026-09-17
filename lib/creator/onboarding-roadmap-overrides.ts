@@ -82,26 +82,15 @@ export const CREATOR_ROADMAP_HREF_MAX = 512;
 export const CREATOR_ROADMAP_LESSON_ID_MAX = 128;
 
 /**
- * HOW MANY LESSONS ONE STEP MAY CARRY. The id LENGTH was capped and the LIST
- * was not, so a blob with hundreds of ids became hundreds of `videos` entries
- * and hundreds of signed-URL calls on the creator dashboard's hot path. Admin
- * input, so this is a ceiling rather than a defence — but the ceiling is the
- * cheap half. Eight is already four times the two the owner asked for
- * (2026-09-05: *"have both the credits video and the boosted video under
- * that"*).
- */
-export const CREATOR_ROADMAP_LESSONS_PER_STEP_MAX = 8;
-
-/**
- * THE IMPLICIT CONTAINER for material uploaded straight onto a roadmap step.
+ * THE IMPLICIT CONTAINER for the creator welcome video.
  *
- * A `Lesson` needs a module, and a module needs a course, but an admin dropping
- * a video on "Connect your accounts" has no reason to know that. So
- * `POST /api/admin/creator-roadmap/material` finds-or-creates ONE course and
- * ONE module in the platform org under these names and puts every step's
- * material there. The course is left UNPUBLISHED: `resolveCreatorStepMedia`
- * scopes by platform org and lesson id and never reads `published`, so this
- * stays invisible to members while working perfectly on the roadmap.
+ * A `Lesson` needs a module, and a module needs a course, but an admin uploading
+ * the welcome video has no reason to know that. So
+ * `POST /api/admin/creator-roadmap/material` (and scripts/attach-welcome-video.mts)
+ * finds-or-creates ONE course and ONE module in the platform org under these
+ * names. The course is left UNPUBLISHED: the roadmap loader's welcome-video
+ * resolver scopes by platform org and lesson id and never reads `published`, so
+ * this stays invisible to members while working on the roadmap.
  *
  * They live here rather than in the route because an App Router `route.ts` may
  * only export the HTTP verbs Next recognises — see
@@ -135,58 +124,6 @@ export interface CreatorRoadmapStepOverride {
    * named in `NAV_RULES` — hiding a gating step would unlock its routes.
    */
   hidden?: true;
-  /**
-   * MATERIAL FOR THIS STEP — a `Lesson` from Ripple's own platform-org library.
-   *
-   * Owner 2026-08-15: *"I should be able to attach videos and stuff to the
-   * different parts of the flow"*, then: *"for roadmap items it should be able
-   * to hold videos, files, links, ect"*.
-   *
-   * A `Lesson` already holds a video, a PDF, notes, outbound links, and
-   * library attachments. Persist the id only — existence and ownership are
-   * checked at resolution time (`resolveCreatorStepMedia` scopes to the
-   * platform org). A missing or foreign id renders as no material.
-   *
-   * Not a completion signal on its own — see `lessonIds` below, which is what
-   * the builder actually reads.
-   *
-   * ⛳ KEPT, AND STILL WRITTEN BY NOTHING NEW. It is the ONE-LESSON spelling of
-   * `lessonIds`, and every stored blob written before 2026-09-05 uses it. Read
-   * both through {@link stepLessonIds} and never directly, so there is one
-   * answer to "what does this step play" and not two.
-   */
-  lessonId?: string;
-  /**
-   * THE STEP'S LESSONS, IN THE ORDER THE CREATOR MUST WATCH THEM.
-   *
-   * Owner, 2026-09-05, on the "Set up your UGC deal" row: *"this is boosted vs
-   * normal posting video theres another video on how to set up ugc deals thats
-   * what I was thinking to have, but you can have both videos here"*.
-   *
-   * ⚠️ ORDER IS BEHAVIOUR, NOT PRESENTATION. The second lesson is LOCKED until
-   * the first is finished, and the step's video requirement is met only when
-   * every required lesson has been reached the end of. So a reorder in the
-   * admin picker changes what a creator has to do next, which is why this is a
-   * list and not a set.
-   */
-  lessonIds?: string[];
-}
-
-/**
- * THE ONE READER OF BOTH LESSON FIELDS — ordered, de-duped, possibly empty.
- *
- * `lessonIds` wins when it is present; otherwise the legacy single `lessonId`
- * is read as a one-element list. Nothing else in the repo may look at either
- * field directly: two readers is how a step comes to play one video and gate on
- * another.
- */
-export function stepLessonIds(
-  override: CreatorRoadmapStepOverride | undefined,
-): string[] {
-  if (override?.lessonIds && override.lessonIds.length > 0) return override.lessonIds;
-  return typeof override?.lessonId === "string" && override.lessonId.length > 0
-    ? [override.lessonId]
-    : [];
 }
 
 export interface CreatorRoadmapOverrides {
@@ -220,26 +157,23 @@ export interface CreatorRoadmapOverrides {
    */
   navRules?: Record<string, string[]>;
   /**
-   * STEPS WHOSE ATTACHED VIDEO IS A REFERENCE, NOT HOMEWORK — by step id.
+   * THE WELCOME VIDEO — a `Lesson` id in Ripple's own platform-org library.
    *
-   * Owner, 2026-09-04: *"Make it mandatory for them to watch it."* So the
-   * DEFAULT for an attached lesson is REQUIRED, and this list is the admin's
-   * escape hatch for the odd step where the video is a nice-to-have. A step id
-   * that is not here, or that has no `lessonId` at all, is untouched.
+   * Owner, 2026-09-16: *"replace all the entire onboarding vids with just this
+   * video, put it above the roadmap, and get rid of all the other onboarding
+   * videos"*. One video for every creator, shown above the roadmap on /roadmap
+   * and in a once-only popup on their first visit.
    *
-   * ⛳ A TOP-LEVEL LIST RATHER THAN A PER-STEP FIELD, and that is a real
-   * constraint, not a preference. `CreatorRoadmapStepOverride` is written
-   * through one generic setter (`withStepField` in the admin tab) whose value
-   * type is `string | true | undefined`; every field on that interface is a
-   * string except the two true-only toggles, and a third value type there makes
-   * that setter uninferrable. `navRules` is already a top-level map keyed by
-   * something other than a step field, so this shape has precedent.
+   * Shape only here. Existence and ownership are checked where the database is
+   * (`resolveCreatorWelcomeVideo` in lib/creator/onboarding-roadmap.ts); a
+   * missing or foreign id renders as no welcome video, never an error.
    *
-   * Only the NON-DEFAULT is ever stored — the same "one meaningful value"
-   * convention `optional` and `hidden` use — so an untouched deployment holds
-   * nothing here and every attached video is mandatory.
+   * ⛳ STEPS CARRY NO VIDEOS. Stored blobs written before 2026-09-16 still hold
+   * per-step `lessonId` / `lessonIds` and a top-level `optionalVideoSteps`; the
+   * parser drops all three, so they gate nothing and the next admin save
+   * removes them from the stored blob.
    */
-  optionalVideoSteps?: string[];
+  welcomeLessonId?: string;
 }
 
 /**
@@ -338,26 +272,6 @@ export function parseCreatorRoadmapOverrides(raw: unknown): CreatorRoadmapOverri
       if (optional) step.optional = optional;
       const hidden = onlyTrue(v.hidden);
       if (hidden) step.hidden = hidden;
-      // Shape only — a non-empty, sanely-short string. EXISTENCE and OWNERSHIP
-      // are checked where the database is, in `resolveCreatorStepMedia`.
-      const lessonId = text(v.lessonId, CREATOR_ROADMAP_LESSON_ID_MAX);
-      if (lessonId) step.lessonId = lessonId;
-      // ORDER-STABLE AND DE-DUPED. A repeated id would give the step two rows
-      // for one lesson, the second of which could never unlock (it waits on
-      // itself). Shape only, same as `lessonId`: existence and ownership are
-      // checked where the database is.
-      if (Array.isArray(v.lessonIds)) {
-        const seen = new Set<string>();
-        const ids: string[] = [];
-        for (const raw of v.lessonIds) {
-          const id = text(raw, CREATOR_ROADMAP_LESSON_ID_MAX);
-          if (!id || seen.has(id)) continue;
-          seen.add(id);
-          ids.push(id);
-          if (ids.length >= CREATOR_ROADMAP_LESSONS_PER_STEP_MAX) break;
-        }
-        if (ids.length > 0) step.lessonIds = ids;
-      }
       // An entry with no surviving field is not an override — drop it, so a
       // saved-then-fully-reset step leaves no residue in the stored blob.
       if (Object.keys(step).length > 0) steps[id] = step;
@@ -365,19 +279,12 @@ export function parseCreatorRoadmapOverrides(raw: unknown): CreatorRoadmapOverri
     if (Object.keys(steps).length > 0) out.steps = steps;
   }
 
-  // Shape only: non-empty strings, de-duped, order-stable. An id for a step
-  // that does not exist is inert — the builder looks this list up BY step, so a
-  // stale id simply never matches.
-  if (Array.isArray(input.optionalVideoSteps)) {
-    const seen = new Set<string>();
-    const ids: string[] = [];
-    for (const id of input.optionalVideoSteps) {
-      if (typeof id !== "string" || id.length === 0 || seen.has(id)) continue;
-      seen.add(id);
-      ids.push(id);
-    }
-    if (ids.length > 0) out.optionalVideoSteps = ids;
-  }
+  // Shape only — a non-empty, sanely-short string. EXISTENCE and OWNERSHIP are
+  // checked where the database is. Legacy per-step `lessonId`/`lessonIds` and
+  // the top-level `optionalVideoSteps` are not read at all, so a stored blob
+  // that still carries them parses to steps with no videos.
+  const welcomeLessonId = text(input.welcomeLessonId, CREATOR_ROADMAP_LESSON_ID_MAX);
+  if (welcomeLessonId) out.welcomeLessonId = welcomeLessonId;
 
   const rawRules = input.navRules;
   if (typeof rawRules === "object" && rawRules !== null && !Array.isArray(rawRules)) {

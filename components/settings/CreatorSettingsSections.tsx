@@ -764,34 +764,30 @@ export function CreatorSettingsSections() {
           </Button>
         </div>
 
-        {/* ── Onboarding videos ─────────────────────────────────────────
+        {/* ── The welcome video ─────────────────────────────────────────
             Owner, 2026-09-06: *"You should be able to dismiss it. This page
             should not stay there. Videos will always be in settings."*
 
             ⚠️ ALWAYS RENDERED, dismissed or not — "always in settings" is the
             sentence, and a door that only appears after you have used the
-            dismiss button is not always. It is also the sentence the
-            completion card on /roadmap now points at by name, so it must be
-            here for every creator who reads that card BEFORE pressing.
+            dismiss button is not always.
 
-            ⛳ THE VIDEOS THEMSELVES LIVE ON THE STEP ROWS (`CreatorStepVideo` /
-            `CreatorStepMediaBlock`), and their play URLs are minted per request
-            by `GET /api/creator/onboarding-roadmap/steps/[stepId]/video/play`,
-            which REFUSES a locked step. Re-hosting the players here would need
-            a second consumer of that route and a second copy of the lock rule;
-            this is one link to the surface that already has both. `/roadmap`
-            renders for a dismissed creator on purpose — see
+            ⛳ ONE VIDEO SINCE 2026-09-16, and it plays at the TOP of /roadmap
+            (owner: *"replace all the entire onboarding vids with just this
+            video, put it above the roadmap"*). The per-step players and their
+            play route are gone, so this is a link to the one surface that has
+            it. `/roadmap` renders for a dismissed creator on purpose — see
             `creatorRoadmapHidden`, which hides the NAV ROW and never the page.
 
-            ⛔ IT DOES NOT CLEAR THE STAMP. Watching a video is not the same
+            ⛔ IT DOES NOT CLEAR THE STAMP. Watching the video is not the same
             request as putting the page back in the nav; that is the row below,
             and conflating them would re-add a row the creator removed every
-            time they wanted to re-watch something. */}
+            time they wanted to re-watch it. */}
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-themed pt-4">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-themed">Onboarding videos</p>
+            <p className="text-sm font-medium text-themed">Welcome video</p>
             <p className="mt-0.5 text-xs text-themed-muted">
-              Every onboarding video stays here. Re-watch any of them any time.
+              Re-watch the Ripple walkthrough any time.
             </p>
           </div>
           <Button
@@ -802,7 +798,7 @@ export function CreatorSettingsSections() {
             onClick={() => router.push(CREATOR_ROADMAP_PATH)}
           >
             <PlayCircle className="mr-2 h-4 w-4 shrink-0" />
-            Watch videos
+            Watch video
           </Button>
         </div>
 

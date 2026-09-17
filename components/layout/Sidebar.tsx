@@ -921,8 +921,9 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
        the whole difference between this filter and the one that was removed.
 
        ⛳ AND IT HIDES A ROW, NEVER THE DESTINATION. `/roadmap` still renders —
-       Settings -> Setup Guide -> "Watch videos" is the door the owner's third
-       sentence requires, and it must not lead to the empty `<main>` that a
+       Settings -> Setup Guide -> "Watch video" is the door the owner's third
+       sentence requires (one welcome video since 2026-09-16, at the top of
+       that page), and it must not lead to the empty `<main>` that a
        hide-the-page rule produced on 2026-09-05.
 
        Fails OPEN while `creatorRoadmap` is null (the hook has not answered

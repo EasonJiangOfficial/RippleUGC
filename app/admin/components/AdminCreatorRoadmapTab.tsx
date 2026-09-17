@@ -78,7 +78,6 @@ import {
   isSafeRoadmapHref,
   isSafeRoadmapMediaUrl,
   parseCreatorRoadmapOverrides,
-  stepLessonIds,
   type CreatorRoadmapOverrides,
   type CreatorRoadmapStepOverride,
 } from "@/lib/creator/onboarding-roadmap-overrides";
@@ -238,35 +237,22 @@ function withStepField(
 }
 
 /**
- * THE STEP'S LESSONS, IN ORDER — the one writer of `lessonIds`.
+ * THE ONE WELCOME VIDEO — the single writer of `welcomeLessonId`.
  *
- * Owner, 2026-09-05, on the renamed credits step: *"have both the credits video
- * and the boosted video under that"*. Order is BEHAVIOUR, not presentation: the
- * second lesson is locked until the first is finished, so this list is what an
- * admin is actually editing when they drag one video above another.
- *
- * ⛳ IT ALWAYS DELETES THE LEGACY `lessonId`. `stepLessonIds` reads `lessonIds`
- * first and falls back to the single field, so leaving a stale `lessonId`
- * behind would be a second, invisible answer to "what does this step play"
- * waiting for the list to be emptied. One field, written whole.
+ * Owner, 2026-09-16: *"replace all the entire onboarding vids with just this
+ * video ... and get rid of all the other onboarding videos"*. So a step carries
+ * no material at all any more, and the product has exactly one video: the one
+ * this field names. Clearing it removes the field rather than storing an empty
+ * string, the same one-meaningful-value convention every other override uses,
+ * so an untouched deployment stores nothing.
  */
-function withStepLessons(
+function withWelcomeLesson(
   overrides: CreatorRoadmapOverrides,
-  id: CreatorOnboardingStepId,
-  ids: string[],
+  lessonId: string | null,
 ): CreatorRoadmapOverrides {
-  const steps = { ...(overrides.steps ?? {}) };
-  const { lessonId: _legacy, lessonIds: _old, ...rest } = steps[id] ?? {};
-  const step: CreatorRoadmapStepOverride =
-    ids.length > 0 ? { ...rest, lessonIds: ids } : rest;
-  // An override with no fields left is not an override — same reset shape as
-  // `withStepField`, so "remove the last video" is indistinguishable from
-  // "this step was never touched".
-  if (Object.keys(step).length === 0) delete steps[id];
-  else steps[id] = step;
   const next: CreatorRoadmapOverrides = { ...overrides };
-  if (Object.keys(steps).length === 0) delete next.steps;
-  else next.steps = steps;
+  if (lessonId) next.welcomeLessonId = lessonId;
+  else delete next.welcomeLessonId;
   return next;
 }
 
@@ -452,12 +438,6 @@ export default function AdminCreatorRoadmapTab() {
     [courses],
   );
 
-  /** Attached video is homework unless the admin has explicitly excused it. */
-  const videoRequired = useCallback(
-    (id: CreatorOnboardingStepId) => !(draft.optionalVideoSteps ?? []).includes(id),
-    [draft.optionalVideoSteps],
-  );
-
   const reloadLibrary = useCallback(() => setLibraryNonce((n) => n + 1), []);
 
   /**
@@ -496,30 +476,6 @@ export default function AdminCreatorRoadmapTab() {
     },
     [],
   );
-
-  /**
-   * "Is this step's video homework?" — stored INVERTED, as the ids whose video
-   * is optional (`optionalVideoSteps`), because the owner's default is
-   * mandatory: *"Make it mandatory for them to watch it."* Only the
-   * non-default is ever written, the same one-meaningful-value convention
-   * `optional` and `hidden` use, so an untouched deployment stores nothing and
-   * every attached video is required.
-   */
-  const setVideoRequired = useCallback((id: CreatorOnboardingStepId, required: boolean) => {
-    setSavedNote(false);
-    setDraft((d) => {
-      const current = d.optionalVideoSteps ?? [];
-      const next = required
-        ? current.filter((s) => s !== id)
-        : current.includes(id)
-          ? current
-          : [...current, id];
-      const out: CreatorRoadmapOverrides = { ...d };
-      if (next.length === 0) delete out.optionalVideoSteps;
-      else out.optionalVideoSteps = next;
-      return out;
-    });
-  }, []);
 
   /**
    * The steps as a creator would see them ordered, with the draft's copy
@@ -827,6 +783,41 @@ export default function AdminCreatorRoadmapTab() {
         </div>
       )}
 
+      {/* ── THE ONE VIDEO ────────────────────────────────────────────────────
+          Owner, 2026-09-16: *"replace all the entire onboarding vids with just
+          this video, put it above the roadmap, and get rid of all the other
+          onboarding videos"*. A step carries no material any more, so this is
+          the only place a video is chosen, and `welcomeLessonId` is the only
+          field that names one. It plays above the roadmap and in the
+          first-visit popup — the same lesson in both, never two. */}
+      <div className={`${CARD} mb-6 px-4 py-3`} data-testid="creator-roadmap-welcome">
+        <p className={MICRO}>Welcome video</p>
+        <p className={`mt-2 ${HELP}`}>
+          The one video every creator sees: in a popup the first time they open Ripple,
+          and above the roadmap for as long as they want to re-watch it. Nothing waits
+          for it. A creator can close the popup and carry on.
+        </p>
+        <div className="mt-3">
+          <StepMaterial
+            id="welcome"
+            stepTitle="Welcome to Ripple"
+            lessons={lessons}
+            lessonById={lessonById}
+            attachedIds={draft.welcomeLessonId ? [draft.welcomeLessonId] : []}
+            state={lessonsState}
+            legacyMediaUrl={undefined}
+            onLibraryChanged={reloadLibrary}
+            onChangeIds={(ids) => {
+              setSavedNote(false);
+              // One video, so the LAST pick wins: choosing a second replaces the
+              // first rather than queueing behind it.
+              setDraft((d) => withWelcomeLesson(d, ids.length > 0 ? ids[ids.length - 1]! : null));
+            }}
+            onClearLegacyMediaUrl={() => {}}
+          />
+        </div>
+      </div>
+
       <ol className="space-y-2">
         {ordered.map((step, index) => {
           const override = draft.steps?.[step.id] ?? {};
@@ -839,10 +830,6 @@ export default function AdminCreatorRoadmapTab() {
           // What the row actually SHOWS. The move buttons name this and not the
           // code default, so a screen reader hears the same step the eye sees.
           const shown = override.title ?? step.title;
-          // ⛳ ORDERED, AND READ THROUGH THE ONE READER. `stepLessonIds` folds
-          // the legacy single `lessonId` in as a one-element list, so a step
-          // saved before 2026-09-05 edits here exactly like a new one.
-          const attachedIds = stepLessonIds(override);
 
           return (
             <li key={step.id}>
@@ -887,20 +874,6 @@ export default function AdminCreatorRoadmapTab() {
                     <span className="text-body-sm text-themed hover:underline">{shown}</span>
                     <span className={`ml-2 ${MICRO}`}>{step.id}</span>
                     {edited && <span className={`ml-2 ${MICRO}`}>· Edited</span>}
-                    {/* EVERY attached lesson, in play order. A step carries a
-                        list since 2026-09-05, and showing only the first would
-                        hide the very thing the owner asked for. */}
-                    {attachedIds.map((lessonId, i) => (
-                      <span
-                        key={lessonId}
-                        className={`ml-2 ${MICRO}`}
-                        style={
-                          lessonById.has(lessonId) ? undefined : { color: "var(--color-danger)" }
-                        }
-                      >
-                        · {i + 1}. {lessonById.get(lessonId)?.summary ?? "Material missing"}
-                      </span>
-                    ))}
                   </button>
 
                   <div className="flex shrink-0 items-center gap-3">
@@ -957,48 +930,6 @@ export default function AdminCreatorRoadmapTab() {
                       onChange={setField}
                       onReset={() => setDraft((d) => withStepField(d, step.id, "href", undefined))}
                     />
-                    <StepMaterial
-                      id={step.id}
-                      stepTitle={shown}
-                      lessons={lessons}
-                      lessonById={lessonById}
-                      attachedIds={attachedIds}
-                      state={lessonsState}
-                      legacyMediaUrl={override.mediaUrl}
-                      onLibraryChanged={reloadLibrary}
-                      onChangeIds={(ids) => {
-                        setSavedNote(false);
-                        setDraft((d) => withStepLessons(d, step.id, ids));
-                      }}
-                      onClearLegacyMediaUrl={() => {
-                        setSavedNote(false);
-                        setDraft((d) => withStepField(d, step.id, "mediaUrl", undefined));
-                      }}
-                    />
-
-                    {/* Only shown once something IS attached: a "must watch it"
-                        switch over a step with no video is a control with no
-                        subject. */}
-                    {attachedIds.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-                        <label className={`flex items-center gap-1.5 ${MICRO}`}>
-                          <input
-                            data-testid={`creator-roadmap-${step.id}-video-required`}
-                            type="checkbox"
-                            className="h-4 w-4 rounded-sm accent-[var(--color-primary)]"
-                            checked={videoRequired(step.id)}
-                            onChange={(e) => setVideoRequired(step.id, e.target.checked)}
-                          />
-                          Video required
-                        </label>
-                        <p className={HELP}>
-                          On, the creator has to play this video to the end before the step
-                          can be finished. Off, it is there to watch but nothing waits for
-                          it.
-                        </p>
-                      </div>
-                    )}
-
                     {toggleable ? (
                       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                         <label className={`flex items-center gap-1.5 ${MICRO}`}>
@@ -1207,8 +1138,9 @@ function StepMaterial({
   onClearLegacyMediaUrl,
   onLibraryChanged,
 }: {
-  id: CreatorOnboardingStepId;
-  /** What the admin sees this step called — the minted lesson's title. */
+  /** Test-id prefix only. "welcome" since 2026-09-16; steps carry no material. */
+  id: string;
+  /** What the admin sees this called — the minted lesson's title. */
   stepTitle: string;
   /** Lessons that already have content, for the reuse picker. */
   lessons: LessonOpt[];

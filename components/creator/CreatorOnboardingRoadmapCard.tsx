@@ -10,8 +10,6 @@ import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePane
 import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
-import { CreatorStepVideo } from "./CreatorStepVideo";
-import { CreatorStepMediaBlock } from "./CreatorStepMediaBlock";
 import type {
   CreatorOnboardingRoadmap,
   CreatorOnboardingStep,
@@ -402,23 +400,6 @@ export function CreatorOnboardingRoadmapCard({
                           <p className="text-sm text-themed-muted">Boosted posts go out from real phones, with gradual account warm-up before posting. Your content and audience response still determine reach.</p>
                         )}
 
-                        {/* ⛳ THE PLAYER IS BACK IN THE ROW. Owner, 2026-09-05:
-                            *"cancel this course thing, revert it to the video
-                            in the onbaridng"*, then *"revert the row"* against
-                            a screenshot of the poster link. This SUPERSEDES the
-                            2026-09-05 course-page ruling ("they click on the
-                            video and it takes them to a page with course
-                            videos"): the course page is gone and the video
-                            plays where the creator sees it.
-
-                            Still `CreatorStepVideo`, not a raw <video>. It
-                            mints the play URL per request, which IS the
-                            can't-watch-ahead gate (the payload deliberately
-                            carries no url), and it banks `videoWatchedAt` so a
-                            step that requires the watch can still finish. A
-                            plain <video> would play and count for nothing. */}
-                        <StepLessons step={step} onFinished={reload} />
-
                         {/* ── THE JOIN STEP'S ARGUMENT, IN ITS OWN ROW ──────
                             Owner, 2026-09-05, on a /roadmap screenshot: *"There
                             should be a 'Connect to Discord' button on the
@@ -461,7 +442,7 @@ export function CreatorOnboardingRoadmapCard({
                               Start
                             </StepActionLink>
                           )}
-                          {/* Self-completion is independent of videos and task activity. */}
+                          {/* Self-completion is independent of task activity. */}
                           {state !== "done" && step.canCheckOff === true && (
                             <Button
                               size="sm"
@@ -492,60 +473,5 @@ export function CreatorOnboardingRoadmapCard({
           the same destination its own Start link already carries — a second
           copy of the current step, not a way to reach it. */}
     </div>
-  );
-}
-
-/**
- * THE STEP'S LESSONS AS POSTERS, LINKING TO WHERE THEY PLAY.
- *
- * Owner, 2026-09-05: *"I was thinking htey click on the video and it takes them
- * to a page with course videos for how to use ripple."*
- *
- * ⛔ THERE IS NO `<video>` HERE, AND THAT IS THE POINT RATHER THAN AN
- * OVERSIGHT. A muted, controls-less player would still be a player: it would
- * request the signed asset on mount for every open row, and it would give a
- * creator a second place to watch a lesson whose finish only counts in one.
- * The poster is a titled tile with a play glyph and the length.
- *
- * `media` is absent whenever the admin attached nothing, or resolution failed;
- * `videos` without `media` is a step whose lesson row has gone. Both render
- * nothing, exactly as the row did before any material existed.
- */
-function StepLessons({
-  step,
-  onFinished,
-}: {
-  step: CreatorOnboardingStep;
-  onFinished: () => void;
-}) {
-  const media = step.media ?? [];
-  if (media.length === 0) return null;
-  const videos = step.videos ?? [];
-  return (
-    <ul data-testid={`step-lessons-${step.id}`} className="space-y-3">
-      {media.map((lesson) => {
-        // A lesson with no entry in `videos` cannot be locked by an entry that
-        // is not there — absent reads as open, the fail-open direction this
-        // whole module uses.
-        const video = videos.find((v) => v.lessonId === lesson.lessonId) ?? null;
-        return (
-          <li key={lesson.lessonId} data-testid={`step-lesson-${lesson.lessonId}`}>
-            {video && (
-              <CreatorStepVideo
-                stepId={step.id}
-                video={video}
-                onFinished={onFinished}
-              />
-            )}
-
-            {/* The lesson's OTHER material — PDF, notes, links, library files.
-                `showVideo={false}` always: the player above is the one whose
-                finish is banked, and a second <video> of the same lesson beside
-                it would be a watch that counts for nothing. */}
-            <CreatorStepMediaBlock media={lesson} showVideo={false} />
-          </li>
-        );
-      })}
-    </ul>
   );
 }
