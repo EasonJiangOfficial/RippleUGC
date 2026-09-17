@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { CreatorOnboardingRoadmapCard } from "../CreatorOnboardingRoadmapCard";
 
 vi.mock("../useCreatorOnboardingRoadmap", () => ({
@@ -9,12 +9,6 @@ vi.mock("../useCreatorOnboardingRoadmap", () => ({
 
 vi.mock("@/components/community/RoadmapJourneyTrack", () => ({
   RoadmapJourneyTrack: () => <div data-testid="journey-track" />,
-}));
-
-vi.mock("../CreatorStepVideo", () => ({
-  CreatorStepVideo: ({ video }: { video: { lessonId: string } }) => (
-    <div data-testid={`step-video-${video.lessonId}`} />
-  ),
 }));
 
 import { useCreatorOnboardingRoadmap } from "../useCreatorOnboardingRoadmap";
@@ -171,84 +165,6 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(screen.queryByText("Set up your deal")).toBeNull();
   });
 
-  const withMedia = {
-    ...roadmap,
-    steps: roadmap.steps.map((s) =>
-      s.id === "accounts"
-        ? {
-            ...s,
-            media: [{
-              lessonId: "lesson-1",
-              title: "How to connect Instagram",
-              videoUrl: "https://signed.example/web.mp4",
-              durationSec: 154,
-              pdfUrl: "https://signed.example/checklist.pdf",
-              textContent: "Follow along.",
-              links: [{ label: "Meta docs", url: "https://developers.facebook.com" }],
-              resources: [
-                {
-                  id: "res-1",
-                  kind: "PDF" as const,
-                  title: "Brand kit",
-                  url: null,
-                  downloadUrl: "https://signed.example/kit.pdf",
-                },
-              ],
-            }],
-          }
-        : s,
-    ),
-  };
-
-  it("renders a step's lesson material back inside the open row", () => {
-    /**
-     * ⛳ MOVED 2026-09-05, BACK TO WHERE IT STARTED. For four hours this case
-     * demanded a POSTER LINK to /roadmap/course and asserted the PDF, the notes
-     * and the links were ABSENT from the row ("I was thinking htey click on the
-     * video and it takes them to a page with course videos for how to use
-     * ripple"). The owner reversed it the same day: *"cancel this course thing,
-     * revert it to the video in the onbaridng"*, then, against a screenshot of
-     * the poster row, *"revert the row"*. The course page is deleted, so the
-     * material is on screen where the creator already is.
-     *
-     * ⚠️ ONE `<video>` PER LESSON, AND IT IS NOT THIS BLOCK'S. The row mounts
-     * `CreatorStepVideo`, which mints the play URL per request and banks the
-     * finish; `CreatorStepMediaBlock` sits beside it with `showVideo={false}`
-     * so a second raw player cannot take a watch that counts for nothing. This
-     * fixture carries `media` but no `videos`, so what is asserted here is the
-     * MATERIAL half and the absence of any raw `<video>`. The PLAYER half — the
-     * play request, the gate line, and the locked row that asks for no URL at
-     * all — is pinned in CreatorRoadmapSequence.component.test.tsx, which mocks
-     * fetch for it.
-     */
-    mockHook.mockReturnValue({
-      roadmap: { ...withMedia, nextStep: withMedia.steps[1] },
-      loading: false,
-      reload: vi.fn(),
-    });
-    const { container } = render(<CreatorOnboardingRoadmapCard />);
-
-    expect(screen.getByTestId("step-media-lesson-1")).toBeInTheDocument();
-    expect(screen.getByText("Open the PDF")).toBeInTheDocument();
-    expect(screen.getByText("Follow along.")).toBeInTheDocument();
-    expect(screen.getByText("Meta docs")).toBeInTheDocument();
-    expect(screen.getByText("Brand kit")).toBeInTheDocument();
-    // ⛔ NOT `media.videoUrl` IN A RAW <video>. `showVideo={false}` is passed
-    // beside the player on purpose — see the docblock above.
-    expect(container.querySelectorAll("video")).toHaveLength(0);
-  });
-
-  it("keeps material off the dense inline card", () => {
-    mockHook.mockReturnValue({
-      roadmap: { ...withMedia, nextStep: withMedia.steps[1] },
-      loading: false,
-      reload: vi.fn(),
-    });
-    render(<CreatorOnboardingRoadmapCard compact />);
-    expect(screen.queryByTestId("step-lessons-accounts")).toBeNull();
-    expect(screen.queryByTestId("step-media-lesson-1")).toBeNull();
-  });
-
   it("uses the booking link instead of Start when accounts is current in compact mode", () => {
     mockHook.mockReturnValue({
       roadmap: {
@@ -266,110 +182,6 @@ describe("CreatorOnboardingRoadmapCard", () => {
       "https://calendly.com/swello-ai/onboarding",
     );
     expect(current.queryByRole("link", { name: "Start" })).toBeNull();
-  });
-
-  it("a step whose material failed to resolve renders exactly as it does today", () => {
-    const empty = {
-      ...roadmap,
-      steps: roadmap.steps.map((s) =>
-        s.id === "accounts"
-          ? {
-              ...s,
-              media: [{
-                lessonId: "lesson-2",
-                title: "Gone",
-                videoUrl: null,
-                durationSec: null,
-                pdfUrl: null,
-                textContent: null,
-                links: [],
-                resources: [],
-              }],
-            }
-          : s,
-      ),
-    };
-    mockHook.mockReturnValue({
-      roadmap: { ...empty, nextStep: empty.steps[1] },
-      loading: false,
-      reload: vi.fn(),
-    });
-    const { container } = render(<CreatorOnboardingRoadmapCard />);
-
-    expect(screen.queryByTestId("step-media-lesson-2")).toBeNull();
-    expect(container.querySelector("video")).toBeNull();
-    expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
-  });
-
-  it("opens both credits videos despite earlier locked steps and keeps manual completion", () => {
-    const credits = {
-      id: "credits",
-      title: "How boosted versus normal UGC deals and credits work",
-      description: "Learn the boosted workflow.",
-      href: "/pricing",
-      completed: false,
-      skipped: false,
-      state: "locked" as const,
-      canCheckOff: true,
-      media: [
-        {
-          lessonId: "campaign-boosted-vs-normal",
-          title: "Boosted vs normal posting, and UGC deals",
-          videoUrl: null,
-          durationSec: 120,
-          pdfUrl: null,
-          textContent: null,
-          links: [],
-          resources: [],
-        },
-        {
-          lessonId: "credits",
-          title: "How credits work",
-          videoUrl: null,
-          durationSec: 90,
-          pdfUrl: null,
-          textContent: null,
-          links: [],
-          resources: [],
-        },
-      ],
-      videos: [
-        { lessonId: "campaign-boosted-vs-normal", required: true, watchedAt: null, locked: false },
-        { lessonId: "credits", required: true, watchedAt: null, locked: false },
-      ],
-    };
-    mockHook.mockReturnValue({
-      roadmap: {
-        ...roadmap,
-        steps: [
-          credits,
-          ...roadmap.steps,
-        ],
-        nextStep: credits,
-        partnerCallBookingUrl: "https://cal.example/benson",
-      },
-      loading: false,
-      reload: vi.fn(),
-    });
-
-    render(<CreatorOnboardingRoadmapCard />);
-
-    const row = screen.getByTestId("onboarding-step-credits");
-    expect(within(row).getByTestId("step-video-campaign-boosted-vs-normal")).toBeInTheDocument();
-    expect(within(row).queryByTestId("step-lesson-locked-campaign-boosted-vs-normal")).toBeNull();
-    expect(within(row).getByTestId("step-video-credits")).toBeInTheDocument();
-    expect(within(row).queryByTestId("step-lesson-locked-credits")).toBeNull();
-    expect(within(row).queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
-    expect(within(row).queryByRole("link", { name: "Start" })).toBeNull();
-    expect(within(row).getByRole("button", { name: "Mark as completed" })).toBeInTheDocument();
-    expect(screen.queryByTestId("onboarding-step-partner-call")).toBeNull();
-    const callRow = screen.getByTestId("onboarding-step-accounts");
-    fireEvent.click(within(callRow).getByRole("button", { name: "Connect your accounts" }));
-    expect(within(callRow).getByRole("link", { name: "Book a call with Benson" })).toHaveAttribute(
-      "href",
-      "https://cal.example/benson",
-    );
-    expect(within(callRow).queryByRole("link", { name: "Start" })).toBeNull();
   });
 
   /**

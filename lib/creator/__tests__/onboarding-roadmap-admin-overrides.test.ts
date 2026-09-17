@@ -29,7 +29,6 @@ import {
   CREATOR_ROADMAP_TITLE_MAX,
   CREATOR_ROADMAP_DESCRIPTION_MAX,
   CREATOR_ROADMAP_LESSON_ID_MAX,
-  CREATOR_ROADMAP_LESSONS_PER_STEP_MAX,
 } from "@/lib/creator/onboarding-roadmap-overrides";
 
 /** A creator with every gate configured and nothing done — every step present. */
@@ -528,49 +527,86 @@ describe("the parser is the trust boundary for a Json column", () => {
     expect(parsed).toEqual({ steps: { campaign: { title: "Renamed" } } });
   });
 
-  it("keeps a step whose ONLY override is attached material", () => {
-    const parsed = parseCreatorRoadmapOverrides({
-      steps: { publish: { lessonId: "clx123abc" } },
-    });
-    expect(parsed.steps).toEqual({ publish: { lessonId: "clx123abc" } });
-  });
+  // ⛳ FOUR PER-STEP LESSON CASES DELETED HERE 2026-09-16, and one RETARGETED
+  // below. They pinned `lessonId`, the ordered `lessonIds` list and its cap —
+  // fields the parser no longer reads at all. Owner, 2026-09-16: *"replace all
+  // the entire onboarding vids with just this video, put it above the roadmap,
+  // and get rid of all the other onboarding videos"*. There is one welcome
+  // video for every creator and no per-step attachment, so there is no
+  // behaviour left for those cases to describe. What the removal DID create is
+  // pinned by the two cases below: the legacy blob production still holds, and
+  // the single top-level id that replaced it.
+});
 
-  it("refuses a non-string or empty lesson id, and caps an absurd one", () => {
+/**
+ * ⛳ THE 2026-09-16 REMOVAL, FROM THE PARSER'S SIDE.
+ *
+ * Owner: *"replace all the entire onboarding vids with just this video, put it
+ * above the roadmap, and get rid of all the other onboarding videos"*.
+ *
+ * ⚠️ NO DATA MIGRATION SHIPPED WITH THAT, AND THAT IS DELIBERATE. Production's
+ * `SiteSettings` row still carries nine per-step lesson attachments and an
+ * `optionalVideoSteps` list. Dropping them on READ is what makes the removal
+ * need no migration — so the tolerance is a TEST, not an accident, and the
+ * first case here is the production blob itself.
+ */
+describe("the welcome video replaced every per-step video", () => {
+  it("a stored LEGACY blob loses its videos and KEEPS the copy edit", () => {
     const parsed = parseCreatorRoadmapOverrides({
       steps: {
-        campaign: { title: "Kept", lessonId: 42 },
-        accounts: { title: "Kept", lessonId: "   " },
-        publish: { title: "Kept", lessonId: "x".repeat(500) },
+        credits: { lessonIds: ["a", "b"], lessonId: "a" },
+        discord: { lessonId: "x" },
+        // The real copy override an admin saved beside them. It is the half
+        // that must SURVIVE: dropping the video keys is worth nothing if the
+        // owner's own words go with them.
+        campaign: { title: "Set up your UGC deal" },
       },
+      optionalVideoSteps: ["credits"],
     });
-    expect(parsed.steps!.campaign.lessonId).toBeUndefined();
-    expect(parsed.steps!.accounts.lessonId).toBeUndefined();
-    expect(parsed.steps!.publish.lessonId!.length).toBe(CREATOR_ROADMAP_LESSON_ID_MAX);
+    expect(parsed).toEqual({ steps: { campaign: { title: "Set up your UGC deal" } } });
+    // Spelled out, because `toEqual` above passes for the wrong reason if the
+    // shape ever changes: no lesson fields anywhere, and no optionalVideoSteps.
+    expect(JSON.stringify(parsed)).not.toContain("lesson");
+    expect(parsed).not.toHaveProperty("optionalVideoSteps");
+    // And a step whose ONLY stored override was a video leaves NO residue — the
+    // next admin save writes the blob back without it.
+    expect(parsed.steps).not.toHaveProperty("credits");
+    expect(parsed.steps).not.toHaveProperty("discord");
   });
 
-  it("the ORDERED list is de-duped, order-stable, and CAPPED", () => {
-    // The id LENGTH was capped and the LIST was not, so a blob with hundreds of
-    // ids became hundreds of `videos` rows and hundreds of signed-URL calls on
-    // the creator dashboard's hot path.
+  it("`welcomeLessonId` round-trips; junk, empty and whitespace are refused", () => {
+    expect(parseCreatorRoadmapOverrides({ welcomeLessonId: "clx123abc" })).toEqual({
+      welcomeLessonId: "clx123abc",
+    });
+    for (const bad of [42, "", "   ", null, [], { id: "x" }, true]) {
+      expect(
+        parseCreatorRoadmapOverrides({ welcomeLessonId: bad }).welcomeLessonId,
+        JSON.stringify(bad),
+      ).toBeUndefined();
+    }
+  });
+
+  it("an absurd id is capped, and an unknown key beside it is still dropped", () => {
     const parsed = parseCreatorRoadmapOverrides({
-      steps: {
-        credits: { lessonIds: ["boosted", "credits", "boosted", 42, "  ", null] },
-        publish: { lessonIds: Array.from({ length: 400 }, (_, i) => `lesson-${i}`) },
-      },
+      welcomeLessonId: "x".repeat(500),
+      welcomeLesson: "smuggled",
+      welcomeVideoUrl: "https://evil.example/x.mp4",
     });
-    expect(parsed.steps!.credits.lessonIds).toEqual(["boosted", "credits"]);
-    expect(parsed.steps!.publish.lessonIds!.length).toBe(
-      CREATOR_ROADMAP_LESSONS_PER_STEP_MAX,
-    );
-    // Order-stable: it is the FIRST n that survive, not an arbitrary n.
-    expect(parsed.steps!.publish.lessonIds![0]).toBe("lesson-0");
+    expect(parsed.welcomeLessonId!.length).toBe(CREATOR_ROADMAP_LESSON_ID_MAX);
+    expect(parsed).toEqual({ welcomeLessonId: "x".repeat(CREATOR_ROADMAP_LESSON_ID_MAX) });
   });
 
-  it("attaching material to a NAV-GATED step is allowed — it unlocks nothing", () => {
+  it("it is TOP LEVEL and cannot be smuggled in per step", () => {
+    // One video for EVERY creator. A per-step key naming it would re-create the
+    // per-step attachment the owner deleted, one step at a time.
     const gated = [...CREATOR_ROADMAP_NAV_GATED_STEP_IDS][0];
     const parsed = parseCreatorRoadmapOverrides({
-      steps: { [gated]: { lessonId: "clx123abc" } },
+      steps: {
+        publish: { welcomeLessonId: "clx123abc" },
+        [gated]: { welcomeLessonId: "clx123abc", lessonId: "clx123abc" },
+      },
     });
-    expect(parsed.steps![gated].lessonId).toBe("clx123abc");
+    expect(parsed.steps).toBeUndefined();
+    expect(parsed.welcomeLessonId).toBeUndefined();
   });
 });

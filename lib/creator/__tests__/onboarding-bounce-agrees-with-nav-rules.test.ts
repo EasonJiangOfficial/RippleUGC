@@ -47,12 +47,9 @@ const build = (
 ): CreatorOnboardingRoadmap =>
   buildCreatorOnboardingRoadmap({ ...BASE, ...over }, "MAX", overrides);
 
-/** Every step's live predicate met, with an unwatched required video on one. */
+/** Live predicates met except the visit stamps, so the roadmap is unfinished. */
 const setUpButUnwatched = () =>
-  build(
-    { campaignCount: 3, accountCount: 1, discordJoined: true },
-    { steps: { campaign: { lessonId: "lesson-campaign" } } },
-  );
+  build({ campaignCount: 3, accountCount: 1, discordJoined: true });
 
 /** The five rows the QA lane measured, all gated on satisfied steps. */
 const GATED_AND_EARNED = [

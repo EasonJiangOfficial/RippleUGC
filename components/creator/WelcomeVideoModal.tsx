@@ -46,19 +46,20 @@ export function WelcomeVideoModal({
     });
   }, []);
 
-  const open = !!video && seen === false && !closedHere;
+  // Unmount the whole overlay on close. Leaving <Modal isOpen={false}> up
+  // keeps AnimatePresence's exit tree in the document, which is a fade the
+  // owner did not ask for — "of course they can exit out of it" is instant.
+  if (!video || seen !== false || closedHere) return null;
 
   return (
-    <Modal isOpen={open} onClose={close} title="Welcome to Ripple" size="4xl">
-      {video && (
-        <div data-testid="welcome-video-modal" className="space-y-3">
-          <WelcomeVideoPlayer video={video} />
-          <p className="text-body-sm text-themed-muted">
-            A walkthrough of the whole product. Close it whenever you like — it stays at
-            the top of your onboarding page.
-          </p>
-        </div>
-      )}
+    <Modal isOpen onClose={close} title="Welcome to Ripple" size="4xl">
+      <div data-testid="welcome-video-modal" className="space-y-3">
+        <WelcomeVideoPlayer video={video} />
+        <p className="text-body-sm text-themed-muted">
+          A walkthrough of the whole product. Close it whenever you like — it stays at
+          the top of your onboarding page.
+        </p>
+      </div>
     </Modal>
   );
 }

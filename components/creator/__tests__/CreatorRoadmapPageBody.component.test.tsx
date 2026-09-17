@@ -204,13 +204,15 @@ describe("CreatorRoadmapPageBody — put away hides NOTHING", () => {
     expect(screen.getByTestId("roadmap-dismiss")).toBeTruthy();
   });
 
-  it("names SETTINGS as the videos' home, and never promises the page stays", () => {
+  it("never promises the page stays", () => {
     // The retracted sentence, asserted gone by its own words: the copy that
-    // made the owner file this ruling said "This page stays here".
+    // made the owner file this ruling said "This page stays here". The
+    // "your videos stay in Settings" promise went with the step videos
+    // (owner, 2026-09-16).
     render(<CreatorRoadmapPageBody roadmap={roadmapFixture()} />);
     const card = screen.getByTestId("roadmap-celebration").textContent ?? "";
     expect(card).not.toMatch(/page stays here/i);
-    expect(card).toMatch(/settings/i);
+    expect(card).not.toMatch(/your videos stay in Settings/i);
     expect(document.body.textContent ?? "").not.toMatch(/page stays here/i);
   });
 
@@ -270,3 +272,26 @@ it("does not acknowledge another creator's roadmap in a read-only view", () => {
  expect(screen.queryByText(/Your completed steps are saved/)).toBeNull();
  expect(screen.getByTestId("roadmap-card")).toBeInTheDocument();
 });
+
+describe("CreatorRoadmapPageBody — the welcome video sits above the roadmap", () => {
+  const video = {
+    lessonId: "welcome-1",
+    title: "Welcome to Ripple",
+    videoUrl: "https://signed.example/welcome.mp4",
+    durationSec: 89,
+  };
+
+  it("renders data-testid=roadmap-welcome-video when welcomeVideo is set", () => {
+    render(<CreatorRoadmapPageBody roadmap={roadmapFixture({ welcomeVideo: video })} />);
+    const section = screen.getByTestId("roadmap-welcome-video");
+    expect(section).toBeTruthy();
+    expect(screen.getByTestId("welcome-video-player")).toHaveAttribute("src", video.videoUrl);
+  });
+
+  it("omits the player when welcomeVideo is null", () => {
+    render(<CreatorRoadmapPageBody roadmap={roadmapFixture({ welcomeVideo: null })} />);
+    expect(screen.queryByTestId("roadmap-welcome-video")).toBeNull();
+    expect(screen.queryByTestId("welcome-video-player")).toBeNull();
+  });
+});
+

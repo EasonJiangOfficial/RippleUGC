@@ -49,6 +49,7 @@ beforeEach(() => {
   vi.mocked(requireSession).mockResolvedValue({
     session: { user: { id: USER_ID } } as never,
     userId: USER_ID,
+    actingAsTarget: false,
     error: null,
   });
   rateLimitMock.mockResolvedValue({ allowed: true });

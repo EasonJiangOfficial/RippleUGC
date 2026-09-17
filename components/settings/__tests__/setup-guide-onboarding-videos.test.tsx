@@ -1,30 +1,19 @@
 // @vitest-environment jsdom
 /**
- * Settings · Setup Guide — THE VIDEOS' PERMANENT HOME.
+ * Settings · Setup Guide — a link back to the one welcome video on /roadmap.
  *
  * Owner, 2026-09-06, against a screenshot of a 100%-complete Onboarding page:
  * *"You should be able to dismiss it. This page should not stay there. Videos
- * will always be in settings."*
+ * will always be in settings."* Owner, 2026-09-16: the videos became ONE
+ * welcome video at the top of /roadmap, so this row is a "Watch video" link
+ * there, not a player of its own.
  *
- * The third sentence is a promise the completion card on /roadmap now makes BY
- * NAME ("your videos stay in Settings -> Setup Guide"), so this row is the other
- * half of that sentence. Two properties, and both are the ruling:
+ * Two properties, and both are the ruling:
  *
- *  1. IT IS ALWAYS THERE. "Always in settings" is not "appears once you have
- *     used the dismiss button" — a creator reads the promise on /roadmap BEFORE
- *     pressing anything, and a door that is not there yet is not a promise kept.
- *  2. IT DOES NOT CLEAR THE STAMP. Re-watching a video is not a request to put
- *     the Onboarding row back in the nav; that is the "Bring back" row below it.
- *     Conflating them would re-add a row the creator removed every single time
- *     they wanted to see a video.
- *
- * ⛳ WHY A LINK AND NOT A PLAYER. The lessons live on the roadmap's step rows
- * (`CreatorStepVideo` / `CreatorStepMediaBlock`) and their play URLs are minted
- * per request by `GET /api/creator/onboarding-roadmap/steps/[stepId]/video/play`,
- * which refuses a LOCKED step. Re-hosting players here would be a second
- * consumer of that route and a second copy of the lock rule. `/roadmap` renders
- * for a dismissed creator on purpose (`creatorRoadmapHidden` hides the NAV ROW,
- * never the page), which is what makes one link enough.
+ *  1. IT IS ALWAYS THERE. A door that only appears after you have used the
+ *     dismiss button is not always.
+ *  2. IT DOES NOT CLEAR THE STAMP. Re-watching is not a request to put the
+ *     Onboarding row back in the nav; that is the "Bring back" row below it.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
