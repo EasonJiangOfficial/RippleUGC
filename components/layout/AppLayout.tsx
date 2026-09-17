@@ -48,8 +48,10 @@ import {
   creatorOnboardingUnfinished,
   CREATOR_ROADMAP_PATH,
   type CreatorOnboardingRoadmap,
+  type CreatorWelcomeVideo,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { V1MigrationNotice } from "@/components/plan/V1MigrationNotice";
+import { WelcomeVideoModal } from "@/components/creator/WelcomeVideoModal";
 
 export const AppLayout = ({
   children,
@@ -87,6 +89,16 @@ export const AppLayout = ({
    * see the settle site below. Only the FINISHED answer latches.
    */
   const onboardingSettledRef = useRef(false);
+
+  /**
+   * THE FIRST-VISIT WELCOME POPUP's two inputs, from the roadmap this layout
+   * already fetches for the onboarding gate — one request, not a second one.
+   * `null` until that answer arrives, so nothing flashes on a slow network.
+   */
+  const [welcome, setWelcome] = useState<{
+    video: CreatorWelcomeVideo | null;
+    seen: boolean | undefined;
+  } | null>(null);
 
   // Admin "Log in as" status — same problem as View-as, opposite direction:
   // while acting as a creator, the NextAuth JWT still belongs to the REAL
@@ -331,6 +343,14 @@ export const AppLayout = ({
               // somebody — the same direction `navLockStep` fails, and the
               // reason a slow request cannot flash a wall.
               if (!roadmap) return;
+              // ⛳ SET BEFORE EVERY EARLY RETURN BELOW. Owner, 2026-09-16:
+              // *"have that be the first thing they see"* — a creator the
+              // rollout push or the onboarding bounce is about to move must
+              // still get the popup, and it overlays wherever they land.
+              setWelcome({
+                video: roadmap.welcomeVideo ?? null,
+                seen: roadmap.display?.welcomeVideoSeen,
+              });
               if (roadmap.display?.rolloutPending && pathname !== "/roadmap") {
                 router.push("/roadmap");
                 return;
@@ -620,6 +640,17 @@ export const AppLayout = ({
             permanently so, which is why it is the only row in this stack gated
             on `showAnnouncements` (see the comment on that predicate). */}
         {showAnnouncements && <V2LaunchBanner />}
+        {/* THE WELCOME POPUP. Owner, 2026-09-16: *"when they get into ripple
+            for the first time, there should be a popup that has this video ...
+            have that be the first thing they see"*. It is a portalled modal, so
+            its place in this list is not its place on screen: it covers
+            whatever page the creator landed on, including /roadmap after the
+            rollout push. Gated on `showAnnouncements` like the launch banner —
+            an admin acting as a creator must not spend that creator's one
+            first-visit, and a student-view session is not the creator at all. */}
+        {showAnnouncements && welcome !== null && (
+          <WelcomeVideoModal video={welcome.video} seen={welcome.seen} />
+        )}
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Confetti } from "@/components/ui/Confetti";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
+import { WelcomeVideoPlayer } from "@/components/creator/WelcomeVideoPlayer";
 import {
   creatorRoadmapPutAway,
   type CreatorOnboardingRoadmap,
@@ -172,6 +173,22 @@ export function CreatorRoadmapPageBody({
         </p>
       ) : null}
 
+      {/* ── THE WELCOME VIDEO, ABOVE THE ROADMAP ─────────────────────────────
+          Owner, 2026-09-16: *"put it above the roadmap"*. The same lesson the
+          first-visit popup plays, so a creator who closed the popup has one
+          obvious place to find it again — and the reason the completion copy
+          below no longer promises the videos live in Settings. Nothing renders
+          when no admin has chosen one. */}
+      {roadmap.welcomeVideo && (
+        <section data-testid="roadmap-welcome-video" className="mb-4 rounded-2xl surface-card p-5">
+          <h2 className="text-heading-3 text-themed">Welcome to Ripple</h2>
+          <p className="mt-1 mb-3 text-sm text-themed-muted">
+            A walkthrough of the whole product. Re-watch it any time.
+          </p>
+          <WelcomeVideoPlayer video={roadmap.welcomeVideo} />
+        </section>
+      )}
+
       {/* The celebration is a card, not a poster: 48px display type is barred
           from in-app surfaces by __tests__/design/no-display-type-on-app-surfaces,
           and a finished checklist does not need shouting at. */}
@@ -184,23 +201,19 @@ export function CreatorRoadmapPageBody({
             <PartyPopper className="h-4 w-4 shrink-0 text-[var(--color-success)]" />
             <h2 className="text-heading-3 text-themed">You are set up</h2>
           </div>
-          {/* ⚠️ NAME THE PLACE THE VIDEOS WENT. The retracted sentence promised
-              this page would stay; the replacement has to answer the question
-              that promise was answering ("where do I find the videos later?")
-              or dismissing feels like deleting them. Settings -> Setup Guide ->
-              "Watch videos" opens this page without un-dismissing it.
-
-              ⛳ THE FIRST HALF FLIPS ONCE IT IS DONE, read off a capture: a
+          {/* ⛳ THE FIRST HALF FLIPS ONCE IT IS DONE, read off a capture: a
               creator who arrives here from that Settings row has ALREADY put
               the page away, and telling them to do it beside a button that is
-              no longer rendered is an instruction with no control. The second
-              half never changes, because it is the half that is a promise. */}
+              no longer rendered is an instruction with no control.
+
+              ⚠️ THE "your videos stay in Settings" PROMISE IS GONE with the
+              step videos (owner, 2026-09-16). Settings still opens this page,
+              and the welcome video is at the top of it, so the sentence would
+              now point past the very thing it was promising. */}
           <p className="mt-2 text-sm text-themed-muted">
             {dismissed
               ? "Every step is done. You put this page away."
-              : "Every step is done. Put this page away when you are finished with it."}{" "}
-            Your videos stay in Settings &rarr; Setup Guide, ready to re-watch
-            any time.
+              : "Every step is done. Put this page away when you are finished with it."}
           </p>
           {!dismissed && (
             <Button
