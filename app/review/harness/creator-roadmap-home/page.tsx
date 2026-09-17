@@ -14,9 +14,9 @@ import {
 
 const done: CreatorOnboardingRoadmap = {
   steps: [
-    { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false, state: "done", videos: [], canCheckOff: false },
-    { id: "accounts", title: "Connect your accounts", description: "d", href: "/posts/create?accounts=1", completed: true, skipped: false, state: "done", videos: [], canCheckOff: false },
-    { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create?tab=new", completed: true, skipped: false, state: "done", videos: [], canCheckOff: false },
+    { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false, state: "done", canCheckOff: false },
+    { id: "accounts", title: "Connect your accounts", description: "d", href: "/posts/create?accounts=1", completed: true, skipped: false, state: "done", canCheckOff: false },
+    { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create?tab=new", completed: true, skipped: false, state: "done", canCheckOff: false },
   ],
   trail: [
     { status: "done", completed: true },

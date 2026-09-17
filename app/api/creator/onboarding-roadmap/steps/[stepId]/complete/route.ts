@@ -1,14 +1,14 @@
-/** Creator self-checkoff. Task and video progress are guidance, never prerequisites. */
+/** Creator self-checkoff. Task progress is guidance, never prerequisites. */
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
-import {
-  CREATOR_STEP_VIDEO_REASONS,
-  refuse,
-} from "@/lib/creator/onboarding-step-video";
+
+function refuse(status: number, code: string, error: string) {
+  return NextResponse.json({ error, code }, { status });
+}
 
 async function postHandler(
   _req: Request,
@@ -21,7 +21,7 @@ async function postHandler(
   // already blocks non-GET under impersonation; this states it where the write
   // is, because a silently-ticked step is unattributable.
   if (acting.impersonating) {
-    return refuse(403, CREATOR_STEP_VIDEO_REASONS.readOnly, "View-as sessions are read only.");
+    return refuse(403, "read_only", "View-as sessions are read only.");
   }
   const userId = acting.actingUserId!;
 
@@ -36,7 +36,7 @@ async function postHandler(
 
   const step = roadmap.steps.find((s) => s.id === stepId);
   if (!step || step.skipped) {
-    return refuse(404, CREATOR_STEP_VIDEO_REASONS.stepNotFound, "Step not found.");
+    return refuse(404, "step_not_found", "Step not found.");
   }
 
   const state = step.state ?? "current";
