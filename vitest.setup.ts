@@ -56,6 +56,20 @@ if (isQaWorktree()) {
   guard.installEgressGuard();
 }
 
+// Host overlays from `.env.qa` / `.env.local` are for the running app, not
+// unit tests. They leak into assertions that never set the var:
+//   MEDIA_CDN_URL        → getPublicUrl emits media.rippleugc.com instead of S3
+//   TWO_FACTOR_ENABLED=false → /2fa/start returns {status:"ok"} (QA login valve)
+//   OPENAI_BASE_URL      → embeddings/ask hit the Bedrock gateway, not api.openai.com
+//   OPENAI_CHAT_MODEL    → ask pins gpt-oss-120b instead of gpt-5.6-luna
+// Tests that NEED an overlay set it themselves (storage-url CDN cases;
+// two-factor-kill-switch mocks the flag). Delete AFTER the QA preflight
+// above so the sealed-env check still sees the real lane.
+delete process.env.MEDIA_CDN_URL;
+delete process.env.TWO_FACTOR_ENABLED;
+delete process.env.OPENAI_BASE_URL;
+delete process.env.OPENAI_CHAT_MODEL;
+
 // Global guard: no test may ever construct a REAL ioredis client via
 // lib/redis-pubsub.ts. That module's getPublisher() returns a module-level,
 // never-closed client; five production modules (lib/capacity/instrument.ts,
