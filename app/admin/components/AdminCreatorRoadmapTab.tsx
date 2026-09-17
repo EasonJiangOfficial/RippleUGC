@@ -861,7 +861,7 @@ export default function AdminCreatorRoadmapTab() {
         <p className={`mt-2 ${HELP}`}>
           The one video every creator sees: in a popup the first time they open Ripple,
           and above the roadmap for as long as they want to re-watch it. Uploading or
-          picking a file saves it at once — you do not need Save roadmap for this video.
+          picking a file saves it at once. You do not need Save roadmap for this video.
           A creator can close the popup and carry on.
         </p>
         <div className="mt-3">
