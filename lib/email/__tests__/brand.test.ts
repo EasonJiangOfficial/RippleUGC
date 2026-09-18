@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { EMAIL_BRAND, emailEyebrow, emailShell } from "../brand";
+import {
+  EMAIL_BRAND,
+  emailEyebrow,
+  emailShell,
+  emailUnsubscribeBlock,
+  emailSettingsEmailsUrl,
+} from "../brand";
 
 describe("shared email logo", () => {
   it("renders one absolute PNG logo with dimensions and an accessible fallback", () => {
@@ -21,5 +27,13 @@ describe("shared email logo", () => {
     expect(emailEyebrow("Editor payouts")).toContain(">Editor payouts</p>");
     expect(emailShell(inner, 640)).toContain(inner);
     expect(emailShell(inner, 640)).toContain("max-width:640px");
+  });
+
+  it("puts an Unsubscribe button on every shell that opens Settings emails", () => {
+    const html = emailShell("<p>Post is live</p>");
+    expect(html).toContain(">Unsubscribe</a>");
+    expect(html).toContain("/settings#emails");
+    expect(html).toContain(emailSettingsEmailsUrl());
+    expect(emailUnsubscribeBlock()).toContain(">Unsubscribe</a>");
   });
 });

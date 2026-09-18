@@ -113,6 +113,7 @@ const isOwnerFlag = (testId: string): string | undefined =>
 describe("/settings facet groups — visibility keys on ownership", () => {
   beforeEach(() => {
     cleanup();
+    window.location.hash = "";
     sessionState = { status: "authenticated", data: null };
   });
 
@@ -514,5 +515,26 @@ describe("/settings — the partner-call card is mounted ONCE, ungated", () => {
     sessionState = { status: "loading", data: null };
     render(<SettingsPage />);
     expect(partnerCallCards()).toBe(0);
+  });
+});
+
+describe("/settings#emails from an unsubscribe email", () => {
+  beforeEach(() => {
+    cleanup();
+    window.location.hash = "#emails";
+  });
+  afterEach(() => {
+    window.location.hash = "";
+  });
+
+  it("opens the creator facet so Email notifications is on screen", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(groups().creator).toBe(true);
+    expect(groups().community).toBe(false);
   });
 });

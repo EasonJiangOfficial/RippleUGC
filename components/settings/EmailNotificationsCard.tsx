@@ -39,7 +39,7 @@ export function EmailNotificationsCard({
   onToggle,
 }: EmailNotificationsCardProps) {
   return (
-    <Card className="p-4" data-tutorial="settings-email-notifications">
+    <Card id="emails" className="p-4" data-tutorial="settings-email-notifications">
       <SettingsCardHeader icon={Bell} title="Email notifications" />
 
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
