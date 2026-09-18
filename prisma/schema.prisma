@@ -1185,6 +1185,9 @@ model User {
   editorAssignments   EditorAssignment[] @relation("EditorAssignments")
   managedByEditor     EditorAssignment[] @relation("ManagedByEditor")
   editorAssignmentOrg EditorAssignment[] @relation("EditorAssignmentOrg")
+  editorOrgChargeSettings     EditorOrgChargeSettings[] @relation("EditorOrgChargeEditor")
+  orgEditorChargeSettings     EditorOrgChargeSettings[] @relation("EditorOrgChargeOrg")
+  editorOrgChargeVideoRates   EditorOrgChargeVideoRate[] @relation("EditorOrgChargeVideoEditor")
   // ULTRA shared editor POOL (Inc 6b): as a creator, the pool edit tasks minted
   // from your Ultra script rows; as an editor, the tasks you claimed. Additive.
   // ULTRA Inc 8: editing breaks this user took as the acting editor. Additive.
@@ -2719,6 +2722,7 @@ model ScheduledPost {
   /// Human-attention queue rows raised against this post (a blown deadline, an
   /// editor asking for help). Additive; a healthy post has none.
   escalations        EditorEscalation[]
+  orgChargeVideoRates EditorOrgChargeVideoRate[]
 
   // Inc 9: a PARTIAL unique index on (campaignId, scheduledAt) over the
   // OCCUPYING statuses (SCHEDULED | PENDING_APPROVAL | PUBLISHING), WHERE
@@ -7876,6 +7880,53 @@ model EditorAssignment {
   @@index([brandId])
   @@index([editorUserId])
   @@index([creatorUserId])
+}
+
+/// ORG-EDITOR CHARGE RATES — editor-set, not Ripple pay.
+///
+/// Owner, 2026-09-18: editors on an organization do not receive Ripple
+/// credits. Their finished videos are still counted per creator so they can
+/// work out what the organization owes them. The editor sets credits-per-video
+/// and USD-per-video on their side. Those figures never enter EditorEarning
+/// and never raise the Ripple withdrawal balance.
+model EditorOrgChargeSettings {
+  id                   String   @id @default(cuid())
+  editorUserId         String
+  brandId              String
+  /// Credits the org owes per finished video, in cents (1 credit = 100).
+  creditsPerVideoCents Int      @default(0)
+  /// USD the org owes per finished video, in cents.
+  usdCentsPerVideo     Int      @default(0)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  editor User @relation("EditorOrgChargeEditor", fields: [editorUserId], references: [id], onDelete: Cascade)
+  org    User @relation("EditorOrgChargeOrg", fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@unique([editorUserId, brandId])
+  @@index([editorUserId])
+  @@index([brandId])
+}
+
+
+/// Per-video override of EditorOrgChargeSettings. Null row = use the default.
+/// Owner, 2026-09-18: some videos are lower effort and cost less; the rate is
+/// per video, with a default. These figures never enter EditorEarning.
+model EditorOrgChargeVideoRate {
+  id                   String   @id @default(cuid())
+  editorUserId         String
+  scheduledPostId      String
+  creditsPerVideoCents Int
+  usdCentsPerVideo     Int
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  editor User          @relation("EditorOrgChargeVideoEditor", fields: [editorUserId], references: [id], onDelete: Cascade)
+  post   ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+
+  @@unique([editorUserId, scheduledPostId])
+  @@index([editorUserId])
+  @@index([scheduledPostId])
 }
 
 /// ULTRA shared editor POOL task (Inc 6b, ultra-workflow-v2.md §1 / §5.x).

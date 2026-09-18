@@ -201,4 +201,36 @@ export const earnings = {
   "tax.who.W9": "एक US person (US नागरिक, निवासी, या US में बनी संस्था)।",
   "tax.who.W8BEN": "ऐसा व्यक्ति जो US person नहीं है।",
   "tax.who.W8BENE": "ऐसी कंपनी या अन्य संस्था जो US person नहीं है।",
+
+  "orgCharge.title": "संगठन का शुल्क",
+  "orgCharge.blurb":
+    "संगठन के काम के लिए Ripple आपको क्रेडिट नहीं देता। एक डिफ़ॉल्ट दर सेट करें, फिर जिस वीडियो में मेहनत कम या ज़्यादा हो उसे बदलें। कुल हर वीडियो की अपनी दर से बनता है।",
+  "orgCharge.creditsPerVideo": "डिफ़ॉल्ट क्रेडिट",
+  "orgCharge.usdPerVideo": "डिफ़ॉल्ट USD",
+  "orgCharge.save": "दरें सहेजें",
+  "orgCharge.saving": "सहेजा जा रहा है",
+  "orgCharge.saved":
+    "सहेज लिया। ये दरें इस बात का हिसाब लगाने के लिए हैं कि संगठन कितना देता है। Ripple यह रकम नहीं देता।",
+  "orgCharge.error.saveFailed": "वे दरें सहेजी नहीं जा सकीं",
+  "orgCharge.error.network": "नेटवर्क में दिक्कत, कुछ भी नहीं सहेजा गया।",
+  "orgCharge.creator": "क्रिएटर",
+  "orgCharge.videos": "एडिट किए गए वीडियो",
+  "orgCharge.creditsDue": "क्रेडिट",
+  "orgCharge.usdDue": "USD",
+  "orgCharge.emptyCreators": "इस संगठन के लिए अभी कोई पूरा वीडियो नहीं है।",
+  "orgCharge.totals": "कुल",
+  "orgCharge.rateHint": "1 क्रेडिट = $1.00. डिफ़ॉल्ट हर पूरे वीडियो पर लगता है, जब तक आप उस वीडियो पर अलग दर न सेट करें।",
+
+
+  "orgCharge.defaultTitle": "डिफ़ॉल्ट प्रति वीडियो",
+  "orgCharge.perVideoTitle": "हर वीडियो",
+  "orgCharge.perVideoHint":
+    "कम मेहनत वाला वीडियो डिफ़ॉल्ट से सस्ता हो सकता है। अलग दर चाहिए तभी पंक्ति बदलें।",
+  "orgCharge.useDefault": "डिफ़ॉल्ट लगाएँ",
+  "orgCharge.saveVideo": "सहेजें",
+  "orgCharge.videoSaved":
+    "उस वीडियो की दर सहेज ली। Ripple यह रकम नहीं देता।",
+  "orgCharge.usesDefault": "डिफ़ॉल्ट",
+  "orgCharge.customRate": "अलग",
+
 } satisfies Namespace;

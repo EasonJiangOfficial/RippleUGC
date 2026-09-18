@@ -203,4 +203,36 @@ export const earnings = {
     "Isang US person (mamamayan o residente ng US, o entidad na itinatag sa US).",
   "tax.who.W8BEN": "Isang indibidwal na hindi US person.",
   "tax.who.W8BENE": "Isang kompanya o ibang entidad na hindi US person.",
+
+  "orgCharge.title": "Singil sa organisasyon",
+  "orgCharge.blurb":
+    "Hindi ka binabayaran ng Ripple ng credits para sa trabaho sa organisasyon. Magtakda ng default rate, tapos palitan ang video na mas madali o mas mahirap. Ang total ay gamit ang sariling rate ng bawat video.",
+  "orgCharge.creditsPerVideo": "Default credits",
+  "orgCharge.usdPerVideo": "Default USD",
+  "orgCharge.save": "I-save ang rates",
+  "orgCharge.saving": "Sine-save",
+  "orgCharge.saved":
+    "Na-save. Ang mga rate na ito ay para makalkula mo kung magkano ang utang ng organisasyon. Hindi ito binabayaran ng Ripple.",
+  "orgCharge.error.saveFailed": "Hindi ma-save ang mga rate na iyon",
+  "orgCharge.error.network": "problema sa network, walang na-save.",
+  "orgCharge.creator": "Creator",
+  "orgCharge.videos": "Mga na-edit na video",
+  "orgCharge.creditsDue": "Credits",
+  "orgCharge.usdDue": "USD",
+  "orgCharge.emptyCreators": "Wala pang tapos na video para sa organisasyong ito.",
+  "orgCharge.totals": "Kabuuan",
+  "orgCharge.rateHint": "1 credit = $1.00. Ang default ang gamit sa bawat tapos na video hanggang magtakda ka ng ibang rate sa video na iyon.",
+
+
+  "orgCharge.defaultTitle": "Default kada video",
+  "orgCharge.perVideoTitle": "Bawat video",
+  "orgCharge.perVideoHint":
+    "Ang mas madaling video ay puwedeng mas mura kaysa default. Iwan sa default maliban kung iba ang rate na gusto mo.",
+  "orgCharge.useDefault": "Gamitin ang default",
+  "orgCharge.saveVideo": "I-save",
+  "orgCharge.videoSaved":
+    "Na-save ang rate ng video na iyon. Hindi ito binabayaran ng Ripple.",
+  "orgCharge.usesDefault": "Default",
+  "orgCharge.customRate": "Custom",
+
 } satisfies Namespace;

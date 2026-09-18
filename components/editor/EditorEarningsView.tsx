@@ -89,6 +89,7 @@ import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 import { EditorEarningsCalendar } from "./EditorEarningsCalendar";
 import { EditorPayoutDestinationCard } from "./EditorPayoutDestinationCard";
+import { EditorOrgChargeCard } from "./EditorOrgChargeCard";
 import {
   EditorTaxFormCard,
   type EditorTaxFormStatusDto,
@@ -627,6 +628,8 @@ export function EditorEarningsView() {
           SHARED creator component in its editor variant — see
           components/editor/EditorEarningsCalendar.tsx. */}
       <EditorEarningsCalendar />
+
+      <EditorOrgChargeCard onBanner={showBanner} />
 
       {/* ═══ ROW 3: your withdrawal requests ═════════════════════════════════
           ⛔ THIS USED TO SHARE A ROW WITH THE TAX FORM, AND THAT WAS THE WORST

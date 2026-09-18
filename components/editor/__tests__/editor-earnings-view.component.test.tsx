@@ -119,6 +119,7 @@ function stubFetch(opts: {
   presign?: { status: number; body: Record<string, unknown> };
   putStorage?: { status: number };
   confirmTax?: { status: number; body: Record<string, unknown> };
+  orgCharge?: { orgs: unknown[] };
 }) {
   const calls: { method: string; url: string; body?: unknown }[] = [];
   const fetchMock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
@@ -135,6 +136,12 @@ function stubFetch(opts: {
     // and answering both with the withdrawal summary would hand the tax card a
     // shape it does not have.
     if (method === "GET") {
+      if (href.includes("/api/editor/org-charge")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve(opts.orgCharge ?? { orgs: [] }),
+        });
+      }
       const payload = href.includes("/api/editor/tax-form")
         ? (opts.tax ?? taxStatus)()
         : opts.summary();

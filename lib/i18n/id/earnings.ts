@@ -230,4 +230,36 @@ export const earnings = {
     "Seorang US person (warga negara AS, penduduk AS, atau badan yang didirikan di AS).",
   "tax.who.W8BEN": "Perorangan yang bukan US person.",
   "tax.who.W8BENE": "Perusahaan atau badan lain yang bukan US person.",
+
+  "orgCharge.title": "Tagihan organisasi",
+  "orgCharge.blurb":
+    "Ripple tidak membayar kredit kepada Anda untuk kerja organisasi. Atur tarif default, lalu ubah video yang lebih mudah atau lebih berat. Total memakai tarif masing-masing video.",
+  "orgCharge.creditsPerVideo": "Kredit default",
+  "orgCharge.usdPerVideo": "USD default",
+  "orgCharge.save": "Simpan tarif",
+  "orgCharge.saving": "Menyimpan",
+  "orgCharge.saved":
+    "Tersimpan. Tarif ini untuk menghitung berapa yang organisasi berhutang. Ripple tidak membayar jumlah ini.",
+  "orgCharge.error.saveFailed": "Tidak bisa menyimpan tarif itu",
+  "orgCharge.error.network": "masalah jaringan, tidak ada yang disimpan.",
+  "orgCharge.creator": "Kreator",
+  "orgCharge.videos": "Video yang diedit",
+  "orgCharge.creditsDue": "Kredit",
+  "orgCharge.usdDue": "USD",
+  "orgCharge.emptyCreators": "Belum ada video selesai untuk organisasi ini.",
+  "orgCharge.totals": "Total",
+  "orgCharge.rateHint": "1 kredit = $1.00. Default dipakai setiap video selesai sampai Anda mengatur tarif berbeda pada video itu.",
+
+
+  "orgCharge.defaultTitle": "Tarif default per video",
+  "orgCharge.perVideoTitle": "Per video",
+  "orgCharge.perVideoHint":
+    "Video yang lebih mudah bisa lebih murah dari default. Biarkan baris di default kecuali Anda ingin tarif berbeda.",
+  "orgCharge.useDefault": "Pakai default",
+  "orgCharge.saveVideo": "Simpan",
+  "orgCharge.videoSaved":
+    "Tarif video itu tersimpan. Ripple tidak membayar jumlah ini.",
+  "orgCharge.usesDefault": "Default",
+  "orgCharge.customRate": "Khusus",
+
 } satisfies Namespace;
