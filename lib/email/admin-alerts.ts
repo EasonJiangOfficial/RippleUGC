@@ -14,6 +14,7 @@
  * first recipient).
  */
 import { enqueueEmail } from "@/lib/email/outbox";
+import { emailUnsubscribeBlock } from "@/lib/email/brand";
 import { adminRecipients } from "@/lib/admin-recipients";
 import { appUrl } from "@/lib/email/app-url";
 import type { CapacityFinding, FindingsSummary } from "@/lib/capacity/evaluate";
@@ -45,6 +46,7 @@ function shell(inner: string): string {
     <div style="font-family:Inter,Arial,sans-serif;max-width:640px;margin:0 auto;padding:32px 24px;background:#ffffff;color:#09090b;border-radius:16px;border:1px solid #e4e4e7;">
       ${inner}
       <p style="color:#a1a1aa;font-size:12px;margin-top:28px;text-align:center;">RippleUGC · Ops Alerts</p>
+      ${emailUnsubscribeBlock()}
     </div>`;
 }
 

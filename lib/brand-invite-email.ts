@@ -1,4 +1,5 @@
 import { sendEmailNow } from "@/lib/email/direct-send";
+import { emailUnsubscribeBlock } from "@/lib/email/brand";
 
 export interface BrandInviteEmailParams {
   to: string;
@@ -97,6 +98,7 @@ export async function sendBrandInviteEmail(
         ${inviteCode}
       </div>
       <p style="color:#a1a1aa;font-size:12px;margin-top:24px;text-align:center;">This invite expires on ${expiresLabel}. If you don't want to join, you can ignore this email.</p>
+      ${emailUnsubscribeBlock()}
     </div>
   `;
 

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { EMAIL_BRAND, emailEyebrow, emailShell } from "../brand";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import {
+  EMAIL_BRAND,
+  emailEyebrow,
+  emailShell,
+  emailUnsubscribeBlock,
+  emailSettingsEmailsUrl,
+} from "../brand";
 
 describe("shared email logo", () => {
   it("renders one absolute PNG logo with dimensions and an accessible fallback", () => {
@@ -22,4 +30,58 @@ describe("shared email logo", () => {
     expect(emailShell(inner, 640)).toContain(inner);
     expect(emailShell(inner, 640)).toContain("max-width:640px");
   });
+
+  it("puts an Unsubscribe button on every shell that opens Settings emails", () => {
+    const html = emailShell("<p>Post is live</p>");
+    expect(html).toContain(">Unsubscribe</a>");
+    expect(html).toContain("/settings#emails");
+    expect(html).toContain(emailSettingsEmailsUrl());
+    expect(emailUnsubscribeBlock()).toContain(">Unsubscribe</a>");
+  });
+
+  it("every Ripple HTML email sender uses the shared Unsubscribe block", () => {
+    const root = join(__dirname, "../../..");
+    const skip = new Set([
+      "lib/email/outbox.ts",
+      "lib/email/direct-send.ts",
+      "lib/email/providers.ts",
+      "lib/email/video-card.ts",
+    ]);
+    const missing: string[] = [];
+    for (const dir of ["lib", "app"]) {
+      for (const file of walkTs(join(root, dir))) {
+        const rel = file.slice(root.length + 1);
+        if (skip.has(rel)) continue;
+        const src = readFileSync(file, "utf8");
+        const flat = src.replace(/\s+/g, " ");
+        const sends =
+          flat.includes("enqueueEmail(") ||
+          flat.includes("sendEmailNow(") ||
+          flat.includes(".emails.send(") ||
+          flat.includes("emails .send(");
+        const hasHtml =
+          src.includes("<div") ||
+          src.includes("<p") ||
+          src.includes("<h1") ||
+          src.includes("<h2") ||
+          src.includes("<table");
+        if (!sends || !hasHtml) continue;
+        if (src.includes("emailShell(") || src.includes("emailUnsubscribeBlock(")) {
+          continue;
+        }
+        missing.push(rel);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
 });
+
+function walkTs(dir: string, acc: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name === "__tests__" || name === ".next") continue;
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) walkTs(p, acc);
+    else if (name.endsWith(".ts") || name.endsWith(".tsx")) acc.push(p);
+  }
+  return acc;
+}

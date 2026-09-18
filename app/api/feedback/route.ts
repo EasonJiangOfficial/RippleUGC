@@ -12,6 +12,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { resolveFromAddress } from "@/lib/email/providers";
+import { emailUnsubscribeBlock } from "@/lib/email/brand";
 import { meterUsage } from "@/lib/usage/meter";
 import { userAttributionKey } from "@/lib/usage/attribution";
 
@@ -159,6 +160,7 @@ export async function POST(req: NextRequest) {
             }
           </table>
           <p style="margin:16px 0 0;font-size:12px;color:#71717a;">View in admin panel: /admin → Debug Requests</p>
+          ${emailUnsubscribeBlock()}
         </div>
       `,
     })

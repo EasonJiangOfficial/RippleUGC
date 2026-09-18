@@ -41,7 +41,7 @@ exports[`sendFailureEmail > HTML body snapshot — IG live + TT failed (partial 
       You're receiving this because you have post-publish emails enabled.
       <a href="https://app.test.com/settings" style="color:#52525b;text-decoration:underline;">Manage email preferences</a>.
     </p>
-  </div>"
+  <p style="margin:28px 0 0;text-align:center;"><a href="https://app.test.com/settings#emails" style="display:inline-block;padding:11px 22px;border:1px solid #e4e4e7;background:#f7f7f8;color:#111111;text-decoration:none;border-radius:10px;font-weight:600;font-size:13px;">Unsubscribe</a></p><p style="color:#71717a;font-size:12px;margin:10px 0 0;text-align:center;line-height:1.5;">Opens Email notifications in Settings, where you can turn these emails off.</p></div>"
 `;
 
 exports[`sendPostSuccessEmail > HTML body snapshot — IG + TT both PUBLISHED 1`] = `
@@ -84,5 +84,5 @@ exports[`sendPostSuccessEmail > HTML body snapshot — IG + TT both PUBLISHED 1`
       You're receiving this because you have post-publish emails enabled.
       <a href="https://app.test.com/settings" style="color:#52525b;text-decoration:underline;">Manage email preferences</a>.
     </p>
-  </div>"
+  <p style="margin:28px 0 0;text-align:center;"><a href="https://app.test.com/settings#emails" style="display:inline-block;padding:11px 22px;border:1px solid #e4e4e7;background:#f7f7f8;color:#111111;text-decoration:none;border-radius:10px;font-weight:600;font-size:13px;">Unsubscribe</a></p><p style="color:#71717a;font-size:12px;margin:10px 0 0;text-align:center;line-height:1.5;">Opens Email notifications in Settings, where you can turn these emails off.</p></div>"
 `;

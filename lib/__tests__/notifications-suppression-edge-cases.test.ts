@@ -179,6 +179,8 @@ describe("messageKey idempotency keys collapse producer retries", () => {
   it("payment-failed keyed on the Stripe invoice id when present (webhook redelivery collapses)", async () => {
     await sendPaymentFailedEmail("u@example.com", "in_1ABC");
     expect(lastEnqueue().messageKey).toBe("payment-failed:in_1ABC");
+    expect(lastEnqueue().html).toContain(">Unsubscribe</a>");
+    expect(lastEnqueue().html).toContain("/settings#emails");
   });
 
   it("payment-failed falls back to <email>:<day> when no invoice id (no per-call uniqueness leak)", async () => {

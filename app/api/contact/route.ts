@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Resend } from "resend";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { resolveFromAddress } from "@/lib/email/providers";
+import { emailUnsubscribeBlock } from "@/lib/email/brand";
 import { meterUsage } from "@/lib/usage/meter";
 import { systemAttributionKey } from "@/lib/usage/attribution";
 
@@ -55,6 +56,7 @@ export async function POST(req: Request) {
             ${company ? `<tr><td style="padding:8px 0;color:#71717a;">Company</td><td>${escapeHtml(company)}</td></tr>` : ""}
           </table>
           <div style="margin-top:20px;padding:16px;background:#18181b;border:1px solid #3f3f46;border-radius:12px;color:#e4e4e7;font-size:14px;white-space:pre-wrap;">${escapeHtml(message)}</div>
+          ${emailUnsubscribeBlock()}
         </div>
       `,
     });

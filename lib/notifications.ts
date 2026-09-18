@@ -660,10 +660,10 @@ export async function sendPaymentFailedEmail(
     messageKey,
     to,
     subject: "⚠️ Your payment failed. Update your billing info",
-    html: `
-      <p>We were unable to process your latest payment for RippleUGC Pro.</p>
-      <p>Please <a href="${settingsUrl}">update your billing information</a> to keep your Pro features active.</p>
-      <p>If you need help, reply to this email.</p>
-    `,
+    html: emailShell(
+      `<p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">We were unable to process your latest payment for RippleUGC Pro.</p>
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">Please <a href="${settingsUrl}">update your billing information</a> to keep your Pro features active.</p>
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">If you need help, reply to this email.</p>`,
+    ),
   });
 }
