@@ -37,7 +37,7 @@
  * has to hold for the buyer who spends every credit on the most expensive thing.
  */
 import { priceCredits } from "@/lib/credits/rates";
-import { EDITOR_PAY_RATE_CENTS_V3 } from "@/lib/editor/earnings";
+import { EDITOR_PAY_RATE_CENTS_V3 } from "@/lib/editor/pay-rate-constants";
 
 /**
  * Stripe's standard card fee: 2.9% + 30c, taken off every charge.

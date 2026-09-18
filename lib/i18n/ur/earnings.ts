@@ -206,4 +206,36 @@ export const earnings = {
   "tax.who.W9": "ایک US person (US شہری، رہائشی، یا US میں بنی کوئی ادارہ)۔",
   "tax.who.W8BEN": "ایسا فرد جو US person نہیں ہے۔",
   "tax.who.W8BENE": "ایسی کمپنی یا ادارہ جو US person نہیں ہے۔",
+
+  "orgCharge.title": "تنظیم کا چارج",
+  "orgCharge.blurb":
+    "تنظیم کے کام پر Ripple آپ کو کریڈٹ نہیں دیتا۔ ایک ڈیفالٹ ریٹ سیٹ کریں، پھر جس ویڈیو میں محنت کم یا زیادہ ہو اسے بدل دیں۔ کل ہر ویڈیو کے اپنے ریٹ سے بنتا ہے۔",
+  "orgCharge.creditsPerVideo": "ڈیفالٹ کریڈٹ",
+  "orgCharge.usdPerVideo": "ڈیفالٹ USD",
+  "orgCharge.save": "ریٹس محفوظ کریں",
+  "orgCharge.saving": "محفوظ ہو رہا ہے",
+  "orgCharge.saved":
+    "محفوظ ہو گیا۔ یہ ریٹس اس حساب کے لیے ہیں کہ تنظیم کتنی دینی ہے۔ Ripple یہ رقم ادا نہیں کرتا۔",
+  "orgCharge.error.saveFailed": "وہ ریٹس محفوظ نہیں ہو سکیں",
+  "orgCharge.error.network": "نیٹ ورک میں مسئلہ، کچھ محفوظ نہیں ہوا۔",
+  "orgCharge.creator": "کریئیٹر",
+  "orgCharge.videos": "ایڈٹ شدہ ویڈیوز",
+  "orgCharge.creditsDue": "کریڈٹ",
+  "orgCharge.usdDue": "USD",
+  "orgCharge.emptyCreators": "اس تنظیم کے لیے ابھی کوئی مکمل ویڈیو نہیں۔",
+  "orgCharge.totals": "کل",
+  "orgCharge.rateHint": "1 کریڈٹ = $1.00۔ ڈیفالٹ ہر مکمل ویڈیو پر لگتا ہے جب تک آپ اس ویڈیو پر الگ ریٹ نہ سیٹ کریں۔",
+
+
+  "orgCharge.defaultTitle": "ڈیفالٹ فی ویڈیو",
+  "orgCharge.perVideoTitle": "ہر ویڈیو",
+  "orgCharge.perVideoHint":
+    "کم محنت والی ویڈیو ڈیفالٹ سے سستی ہو سکتی ہے۔ الگ ریٹ چاہیے تبھی قطار بدلیں۔",
+  "orgCharge.useDefault": "ڈیفالٹ لگائیں",
+  "orgCharge.saveVideo": "محفوظ کریں",
+  "orgCharge.videoSaved":
+    "اس ویڈیو کا ریٹ محفوظ ہو گیا۔ Ripple یہ رقم ادا نہیں کرتا۔",
+  "orgCharge.usesDefault": "ڈیفالٹ",
+  "orgCharge.customRate": "الگ",
+
 } satisfies Namespace;

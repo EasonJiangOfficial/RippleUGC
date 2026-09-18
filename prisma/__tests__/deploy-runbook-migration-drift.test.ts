@@ -432,12 +432,16 @@ const RUNBOOK_PATH = fileURLToPath(
 // 176 -> 177 on 2026-09-16: 20260917000000_user_welcome_video_seen_at adds ONE
 // nullable column, "User"."welcomeVideoSeenAt", for the once-only welcome popup.
 // No default, no backfill; pending until the next production deploy.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 177;
+// 177 -> 179 on 2026-09-18: EditorOrgChargeSettings + EditorOrgChargeVideoRate
+// (org-editor default rate and per-video override). RLS in the same files.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 179;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20260913180000_analytics_account_link",
   "20260917000000_user_welcome_video_seen_at",
+  "20260918120000_editor_org_charge_settings",
+  "20260918121000_editor_org_charge_video_rate",
 ];
 
 function migrationDirs(): string[] {

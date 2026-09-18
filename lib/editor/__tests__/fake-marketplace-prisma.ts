@@ -140,6 +140,9 @@ export interface FakeScheduledPostRow {
   status?: string;
   userId?: string;
   creativePhase?: string;
+  editedByUserId?: string | null;
+  editorState?: string | null;
+  description?: string | null;
   id: string;
   scheduledAt: Date | null;
   /**
@@ -381,6 +384,9 @@ export function createFakeMarketplacePrisma() {
   const users = new Map<string, FakeUserRow>();
   const editorDiscordIds = new Map<string, string | null>();
   const teamMembers = new Map<string, FakeBrandTeamMemberRow>();
+  const editorAssignments = new Map<string, { id: string; brandId: string; editorUserId: string; creatorUserId: string }>();
+  const orgChargeSettings = new Map<string, { id: string; editorUserId: string; brandId: string; creditsPerVideoCents: number; usdCentsPerVideo: number }>();
+  const orgChargeVideoRates = new Map<string, { id: string; editorUserId: string; scheduledPostId: string; creditsPerVideoCents: number; usdCentsPerVideo: number }>();
   const editorPayoutAccounts = new Map<string, FakeEditorPayoutAccountRow>();
   const editorTaxForms = new Map<string, FakeEditorTaxFormRow>();
 
@@ -1136,6 +1142,13 @@ export function createFakeMarketplacePrisma() {
   };
 
   const scheduledPost = {
+    async findMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      const out: FakeScheduledPostRow[] = [];
+      for (const row of scheduledPosts.values()) {
+        if (matches(row as unknown as Record<string, unknown>, where)) out.push({ ...row });
+      }
+      return out;
+    },
     async updateMany({ where, data }: { where: { id: string; userId: string }; data: { creativePhase: string } }) {
       const row = scheduledPosts.get(where.id);
       if (!row || row.userId !== where.userId) return { count: 0 };
@@ -1271,6 +1284,147 @@ export function createFakeMarketplacePrisma() {
     if (state === "member") discordFixtures.members.add(discordId);
   }
 
+  const editorAssignment = {
+    async findFirst({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      for (const row of editorAssignments.values()) {
+        if (matches(row as unknown as Record<string, unknown>, where)) return { ...row };
+      }
+      return null;
+    },
+    async findMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      const out: Array<{ id: string; brandId: string; editorUserId: string; creatorUserId: string }> = [];
+      for (const row of editorAssignments.values()) {
+        if (matches(row as unknown as Record<string, unknown>, where)) out.push({ ...row });
+      }
+      return out;
+    },
+  };
+
+  const editorOrgChargeSettings = {
+    async findUnique({
+      where,
+    }: {
+      where: { editorUserId_brandId?: { editorUserId: string; brandId: string }; id?: string };
+    }) {
+      if (where.editorUserId_brandId) {
+        const { editorUserId, brandId } = where.editorUserId_brandId;
+        for (const row of orgChargeSettings.values()) {
+          if (row.editorUserId === editorUserId && row.brandId === brandId) return { ...row };
+        }
+      }
+      if (where.id) {
+        const row = orgChargeSettings.get(where.id);
+        return row ? { ...row } : null;
+      }
+      return null;
+    },
+    async findMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      const out = [];
+      for (const row of orgChargeSettings.values()) {
+        if (matches(row as unknown as Record<string, unknown>, where)) out.push({ ...row });
+      }
+      return out;
+    },
+    async upsert({
+      where,
+      create,
+      update,
+    }: {
+      where: { editorUserId_brandId: { editorUserId: string; brandId: string } };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }) {
+      const { editorUserId, brandId } = where.editorUserId_brandId;
+      for (const [id, row] of orgChargeSettings) {
+        if (row.editorUserId === editorUserId && row.brandId === brandId) {
+          const next = { ...row, ...update };
+          orgChargeSettings.set(id, next as typeof row);
+          return { ...next };
+        }
+      }
+      const id = nextId("ocs");
+      const row = {
+        id,
+        editorUserId,
+        brandId,
+        creditsPerVideoCents: (create.creditsPerVideoCents as number) ?? 0,
+        usdCentsPerVideo: (create.usdCentsPerVideo as number) ?? 0,
+      };
+      orgChargeSettings.set(id, row);
+      return { ...row };
+    },
+  };
+
+
+  const editorOrgChargeVideoRate = {
+    async findMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      const out = [];
+      for (const row of orgChargeVideoRates.values()) {
+        if (matches(row as unknown as Record<string, unknown>, where)) out.push({ ...row });
+      }
+      return out;
+    },
+    async findUnique({
+      where,
+    }: {
+      where: {
+        editorUserId_scheduledPostId?: { editorUserId: string; scheduledPostId: string };
+        id?: string;
+      };
+    }) {
+      if (where.editorUserId_scheduledPostId) {
+        const { editorUserId, scheduledPostId } = where.editorUserId_scheduledPostId;
+        for (const row of orgChargeVideoRates.values()) {
+          if (row.editorUserId === editorUserId && row.scheduledPostId === scheduledPostId) {
+            return { ...row };
+          }
+        }
+      }
+      if (where.id) {
+        const row = orgChargeVideoRates.get(where.id);
+        return row ? { ...row } : null;
+      }
+      return null;
+    },
+    async upsert({
+      where,
+      create,
+      update,
+    }: {
+      where: { editorUserId_scheduledPostId: { editorUserId: string; scheduledPostId: string } };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }) {
+      const { editorUserId, scheduledPostId } = where.editorUserId_scheduledPostId;
+      for (const [id, row] of orgChargeVideoRates) {
+        if (row.editorUserId === editorUserId && row.scheduledPostId === scheduledPostId) {
+          const next = { ...row, ...update };
+          orgChargeVideoRates.set(id, next as typeof row);
+          return { ...next };
+        }
+      }
+      const id = nextId("ocv");
+      const row = {
+        id,
+        editorUserId,
+        scheduledPostId,
+        creditsPerVideoCents: (create.creditsPerVideoCents as number) ?? 0,
+        usdCentsPerVideo: (create.usdCentsPerVideo as number) ?? 0,
+      };
+      orgChargeVideoRates.set(id, row);
+      return { ...row };
+    },
+    async deleteMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      let count = 0;
+      for (const [id, row] of [...orgChargeVideoRates]) {
+        if (!matches(row as unknown as Record<string, unknown>, where)) continue;
+        orgChargeVideoRates.delete(id);
+        count += 1;
+      }
+      return { count };
+    },
+  };
+
   const client: Record<string, unknown> = {
     editRequest,
     editorProfile,
@@ -1281,6 +1435,9 @@ export function createFakeMarketplacePrisma() {
     editRequestRevision,
     user,
     brandTeamMember,
+    editorAssignment,
+    editorOrgChargeSettings,
+    editorOrgChargeVideoRate,
     editorPayoutAccount,
     editorTaxForm,
     editRequestAsset: {
@@ -1384,6 +1541,7 @@ export function createFakeMarketplacePrisma() {
       id: string,
       scheduledAt: Date | null,
       editAssets: Array<{ uploadedAt: Date | null }> = [],
+      extra: Partial<FakeScheduledPostRow> = {},
     ) {
       const row: FakeScheduledPostRow = {
         id,
@@ -1391,9 +1549,37 @@ export function createFakeMarketplacePrisma() {
         editAssets,
         publishTransport: null,
         status: "SCHEDULED",
+        ...extra,
       };
       scheduledPosts.set(id, row);
       return row;
+    },
+
+    seedEditorAssignment(partial: { brandId: string; editorUserId: string; creatorUserId: string }) {
+      const id = nextId("ea");
+      editorAssignments.set(id, { id, ...partial });
+      return id;
+    },
+
+    seedOrgChargeSettings(partial: {
+      editorUserId: string;
+      brandId: string;
+      creditsPerVideoCents: number;
+      usdCentsPerVideo: number;
+    }) {
+      const id = nextId("ocs");
+      const row = { id, ...partial };
+      orgChargeSettings.set(id, row);
+      return row;
+    },
+
+    getOrgChargeSettings(editorUserId: string, brandId: string) {
+      for (const row of orgChargeSettings.values()) {
+        if (row.editorUserId === editorUserId && row.brandId === brandId) {
+          return { ...row };
+        }
+      }
+      return null;
     },
 
     /** Seed a user (defaults to a credit-metered MAX creator). */
@@ -1538,6 +1724,9 @@ export function createFakeMarketplacePrisma() {
       for (const id of editorDiscordIds.values()) if (id) discordFixtures.members.delete(id);
       editorDiscordIds.clear();
       teamMembers.clear();
+      editorAssignments.clear();
+      orgChargeSettings.clear();
+      orgChargeVideoRates.clear();
       editorPayoutAccounts.clear();
       editorTaxForms.clear();
       scheduledPosts.clear();

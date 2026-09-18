@@ -78,7 +78,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // 129 -> 135: the three withdrawal status words and the three tax `who`
   // sentences, both re-keyed off values the SERVER still composes.
   // Payout method selection, translated across all locales.
-  earnings: 136,
+  // 136 -> 152 (2026-09-18): org-editor charging card.
+  // 152 -> 160 (2026-09-18): default + per-video rates, 8 keys, all four locales.
+  earnings: 160,
   // 110 -> 155 (2026-09-01): the CREATOR's own /editing page. `app/editing/page.tsx`
   // now mounts `EditorLocaleProvider`, and `components/creator-editing/**` was
   // 100% hard-coded English, so the selector on that page changed nothing. The

@@ -65,6 +65,7 @@ import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
 import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
 import { dayKeysInWindow, toDateKey } from "@/lib/workspace/date-keys";
 import { EDITOR_PAY_RATE_CENTS_V3 } from "@/lib/editor/pay-rate-constants";
+import { isOrgStaffRipplePaySkippedInTx } from "@/lib/editor/org-staff-pay";
 
 export { EDITOR_PAY_RATE_CENTS_V3 } from "@/lib/editor/pay-rate-constants";
 
@@ -450,6 +451,20 @@ export async function recordEditorEarningInTx(
     rateVersion?: number;
   },
 ): Promise<RecordEditorEarningResult> {
+  const request = await tx.editRequest.findUnique({
+    where: { id: input.editRequestId },
+    select: { brandId: true },
+  });
+  if (
+    await isOrgStaffRipplePaySkippedInTx(
+      tx,
+      input.editorUserId,
+      request?.brandId ?? null,
+    )
+  ) {
+    return { created: false, earningId: null, amountCents: 0 };
+  }
+
   const rateVersion = input.rateVersion ?? EDITOR_PAY_RATE_VERSION;
   const amountCents = editorPayCents(rateVersion);
 

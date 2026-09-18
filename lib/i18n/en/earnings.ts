@@ -277,4 +277,37 @@ export const earnings = {
   "calendar.paidDays.hint": "Paid days so far this month",
   "calendar.topVideo.label": "Top video",
   "calendar.topVideo.empty": "No videos this month",
+
+  // ═══ ORGANIZATION CHARGING (EditorOrgChargeCard) ═════════════════════════
+  // Ripple does not pay these figures. They never enter EditorEarning.
+  "orgCharge.title": "Organization charging",
+  "orgCharge.blurb":
+    "Ripple does not pay you credits for organization work. Set a default rate, then change any video that cost more or less effort. Totals use each video's own rate.",
+  "orgCharge.creditsPerVideo": "Default credits",
+  "orgCharge.usdPerVideo": "Default USD",
+  "orgCharge.save": "Save rates",
+  "orgCharge.saving": "Saving",
+  "orgCharge.saved":
+    "Saved. These rates are for you to calculate what the organization owes. Ripple does not pay this.",
+  "orgCharge.error.saveFailed": "Could not save those rates",
+  "orgCharge.error.network": "network problem, nothing was saved.",
+  "orgCharge.creator": "Creator",
+  "orgCharge.videos": "Videos edited",
+  "orgCharge.creditsDue": "Credits",
+  "orgCharge.usdDue": "USD",
+  "orgCharge.emptyCreators": "No finished videos yet for this organization.",
+  "orgCharge.totals": "Total",
+  "orgCharge.rateHint":
+    "1 credit = $1.00. The default applies to every finished video until you set a different rate on that video.",
+  "orgCharge.defaultTitle": "Default per video",
+  "orgCharge.perVideoTitle": "Per video",
+  "orgCharge.perVideoHint":
+    "A lower-effort video can cost less than the default. Leave a row on the default unless you want a different rate.",
+  "orgCharge.useDefault": "Use default",
+  "orgCharge.saveVideo": "Save",
+  "orgCharge.videoSaved":
+    "Saved that video's rate. Ripple does not pay this.",
+  "orgCharge.usesDefault": "Default",
+  "orgCharge.customRate": "Custom",
+
 } satisfies Namespace;
