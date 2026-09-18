@@ -15,7 +15,7 @@
  * Each section component is stubbed to a marker so the test asserts ONLY the
  * gate decisions, never the section internals.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 
 // --- Controllable session mock ---------------------------------------------

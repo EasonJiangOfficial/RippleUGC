@@ -78,6 +78,8 @@ describe("sendBrandInviteEmail", () => {
     const html: string = mockSend.mock.calls[0]![0].html;
     expect(html).toContain("https://app.rippleugc.test/invites/tok_unique");
     expect(html).toContain("FALLBACK-CODE-77");
+    expect(html).toContain(">Unsubscribe</a>");
+    expect(html).toContain("/settings#emails");
   });
 
   it("logs exhausted delivery while leaving invite creation successful", async () => {

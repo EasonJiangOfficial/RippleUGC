@@ -82,6 +82,8 @@ describe("buildDigestEmail", () => {
     expect(subject).toBe("[RippleUGC] 2 new system-health alert(s): CRITICAL");
     expect(html).toContain("PUBLISH_FAILED");
     expect(html).toContain("/admin");
+    expect(html).toContain(">Unsubscribe</a>");
+    expect(html).toContain("/settings#emails");
   });
 
   it("escapes HTML in the message", () => {

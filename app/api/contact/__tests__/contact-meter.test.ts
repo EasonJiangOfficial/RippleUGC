@@ -58,6 +58,8 @@ describe("POST /api/contact — metering", () => {
     );
     // occurredAt must be a Date captured before the send.
     expect(mocks.meterUsage.mock.calls[0][0].occurredAt).toBeInstanceOf(Date);
+    expect(mocks.send.mock.calls[0][0].html).toContain(">Unsubscribe</a>");
+    expect(mocks.send.mock.calls[0][0].html).toContain("/settings#emails");
   });
 
   it("books NOTHING when Resend resolves with an error (no real send happened)", async () => {

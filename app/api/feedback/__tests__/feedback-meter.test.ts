@@ -95,6 +95,8 @@ describe("POST /api/feedback — metering", () => {
       }),
     );
     expect(mocks.meterUsage.mock.calls[0][0].occurredAt).toBeInstanceOf(Date);
+    expect(mocks.send.mock.calls[0][0].html).toContain(">Unsubscribe</a>");
+    expect(mocks.send.mock.calls[0][0].html).toContain("/settings#emails");
   });
 
   it("books NOTHING when Resend resolves with an error (no real send happened)", async () => {
