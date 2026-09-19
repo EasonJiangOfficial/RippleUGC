@@ -66,6 +66,7 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/plan", () => ({
   ADMIN_OVERRIDE_SUBSCRIPTION_ID: "admin-override",
+  DUAL_ACCOUNT_SUBSCRIPTION_ID: "dual-account-max",
   cancelStripeSubscription: vi.fn(),
   isRealStripeSubscriptionId: (id: unknown) =>
     typeof id === "string" && id.startsWith("sub_"),

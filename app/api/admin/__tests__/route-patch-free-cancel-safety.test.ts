@@ -42,6 +42,7 @@ vi.mock("@/lib/prisma", () => ({
 const cancelStripeSubscriptionMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/plan", () => ({
   ADMIN_OVERRIDE_SUBSCRIPTION_ID: "admin-override",
+  DUAL_ACCOUNT_SUBSCRIPTION_ID: "dual-account-max",
   cancelStripeSubscription: (...args: unknown[]) =>
     cancelStripeSubscriptionMock(...args),
   // The REAL predicate's semantics: false for BOTH sentinels.

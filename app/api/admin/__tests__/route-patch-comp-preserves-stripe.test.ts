@@ -72,6 +72,7 @@ vi.mock("@/lib/stripe", () => ({
 
 vi.mock("@/lib/plan", () => ({
   ADMIN_OVERRIDE_SUBSCRIPTION_ID: "admin-override",
+  DUAL_ACCOUNT_SUBSCRIPTION_ID: "dual-account-max",
   cancelStripeSubscription: (...args: unknown[]) =>
     cancelStripeSubscriptionMock(...args),
   // The REAL predicate, not a stub that always agrees with the test: this is
