@@ -10,20 +10,21 @@
  * sits at a 0 balance and `debitCredits` refuses INSUFFICIENT_CREDITS on their
  * first schedule attempt. This module is the missing call.
  *
- * ═══ A BOUNDARY RUN GRANTS. IT EXPIRES NOTHING. CREDITS ROLL OVER. ════════
- * ⚠️ 2026-07-31 — THIS REVERSES OWNER SPEC Q2 ("Monthly allotment + top-ups,
- * unused expire"). The owner changed their mind: credits ROLL OVER, purchased
- * TOPUP credits included. This driver used to close the previous cycle with
- * `expireCycleCreditsInTx` before opening the new one; THAT LEG IS GONE. A
- * boundary run now does exactly one thing — grant the new allowance — and the
- * balance accumulates without limit.
+ * ═══ A BOUNDARY RUN EXPIRES UNUSED PLAN, THEN GRANTS. PACKS STAY. ════════
+ * ⚠️ 2026-09-18 — SECOND Q2. Unused CYCLE / PLAN_UPGRADE leftover dies at
+ * the closing cycle. Purchased TOPUP packs and the trial grant stay.
+ * Existing live balances are grandfathered as purchased
+ * (`planBalanceCredits` defaults to 0).
  *
- * The rollover is asserted as a POSITIVE, NAMED PROPERTY in
- * `__tests__/cycle-driver.test.ts` ("A BOUNDARY RUN EXPIRES NOTHING", "a balance
- * carries across TWO consecutive boundaries", "purchased TOPUP credits survive a
- * boundary"), not left as an absence of code. Re-adding a sweep here fails those
- * tests, which is the point: a stale comment claiming credits expire is how
- * somebody re-adds expiry in three months.
+ * The cron calls `expireUnusedPlanCreditsInTx` on the last granted
+ * `currentCycleKey` when it is strictly behind the period about to open,
+ * then grants, in THE SAME transaction. Do NOT call operator
+ * `expireCycleCreditsInTx` from this file — that zeros packs too.
+ *
+ * The split is asserted as a POSITIVE, NAMED PROPERTY in
+ * `__tests__/cycle-driver.test.ts` ("A BOUNDARY RUN EXPIRES UNUSED PLAN
+ * CREDITS AND KEEPS PACKS"). Re-adding a full-balance sweep fails those
+ * tests.
  *
  * `expireCycleCredits` still EXISTS — as an operator/support capability for
  * fraud, chargebacks and account closure (see cycle.ts). It has no scheduled
@@ -99,10 +100,9 @@
 import type { Plan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { billingCycleKey, formatCycleKey, nextBillingCycleKey } from "./billing-cycle";
-// ⚠️ `expireCycleCreditsInTx` is NOT imported, and must not be. Credits roll
-// over (2026-07-31, reverses spec Q2); expiry is an operator capability with no
-// scheduled caller. See the header.
-import { grantCycleCreditsInTx } from "./cycle";
+// ⚠️ `expireCycleCreditsInTx` is NOT imported, and must not be. That function
+// zeros PACKS. Unused-plan expiry is `expireUnusedPlanCreditsInTx`.
+import { expireUnusedPlanCreditsInTx, grantCycleCreditsInTx } from "./cycle";
 import { allotmentPlan, CREDIT_EFFECTIVE_PLAN_SELECT } from "./effective-plan";
 import { CREDIT_METERED_PLANS } from "./plans";
 import { CREDIT_TX_OPTIONS } from "./tx";
@@ -158,12 +158,9 @@ export interface CreditCycleRunSummary {
   grantDuplicates: number;
   /** Users skipped because their EFFECTIVE plan is not credit-metered (Q8). */
   notMetered: number;
-  // ⚠️ THERE ARE DELIBERATELY NO `expired` / `expiredCredits` / `expiryDuplicates`
-  // COUNTERS. They existed until 2026-07-31 and were removed with the expiry
-  // leg: credits roll over, so a boundary run can never expire anything and a
-  // counter that is structurally always 0 is worse than no counter — it reads
-  // like the sweep ran and found nothing. If you are adding them back, you are
-  // adding cycle expiry back; read the header first.
+  /** Users whose leftover PLAN credits were swept this run (packs stay). */
+  expired: number;
+  expiredCredits: number;
   /** Users whose roll-over threw. The run CONTINUED past each one. */
   failed: number;
   /** True when `CREDIT_CYCLE_MAX_USERS` cut the run short. */
@@ -260,9 +257,9 @@ function candidateWhere(_now: Date) {
  * because the grant itself is two writes — the ledger entry and the
  * CreditCycleEvent — and they are all-or-nothing (cycle.ts).
  *
- * ⚠️ A boundary run reads no balance and writes no negative entry. If you find
- * yourself adding a `creditAccount.findUnique` here to decide whether to sweep
- * something, you are re-adding cycle expiry. Read the file header.
+ * A boundary run expires leftover PLAN on the last granted cycle, then
+ * grants the new period. Packs are not in `planBalanceCredits` and must
+ * survive. Do not swap this for `expireCycleCreditsInTx`.
  */
 async function rollUserCycle(user: CycleDriverUser, now: Date) {
   // ⚠️ THE ALLOTMENT FOLLOWS THE MONEY, NOT THE ENTITLEMENT — and this driver
@@ -342,6 +339,7 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
         balanceCredits: 0,
         creditAccountId: null,
       },
+      expiredCredits: 0,
     } as const;
   }
 
@@ -385,6 +383,7 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
           balanceCredits: account.balanceCredits.toNumber(),
           creditAccountId: account.id,
         },
+        expiredCredits: 0,
       } as const;
     }
 
@@ -432,18 +431,26 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
     const grantKey =
       neverGranted && !periodOpenedToday ? nextBillingCycleKey(user, now) : cycleKey;
 
-    // OPEN the new period. Idempotent per (account, cycleKey, GRANT) — and that
-    // guard is now the ONLY thing standing between a redelivered tick and a
-    // permanent double allotment, because nothing sweeps it back.
+    // CLOSE leftover PLAN on the last granted cycle, then OPEN the new period.
+    // Expire even if the user is now LITE/FREE — packs stay, unused plan dies.
+    // Same transaction as the grant so a crash cannot expire without granting
+    // (or grant without expiring) for a metered user.
+    let expiredCredits = 0;
+    if (account?.currentCycleKey && account.currentCycleKey < grantKey) {
+      const expiry = await expireUnusedPlanCreditsInTx(tx, {
+        userId: user.id,
+        cycleKey: account.currentCycleKey,
+      });
+      if (!expiry.duplicate) expiredCredits = expiry.expiredCredits;
+    }
+
     const grant = await grantCycleCreditsInTx(tx, {
       userId: user.id,
       plan,
       cycleKey: grantKey,
-      // The allotment comes from the owner's table (Q7: PRO 100, MAX 500) and
-      // this driver never restates it.
     });
 
-    return { grant };
+    return { grant, expiredCredits };
   }, CREDIT_TX_OPTIONS);
 }
 
@@ -501,6 +508,8 @@ export async function runCreditCycle(
     grantedCredits: 0,
     grantDuplicates: 0,
     notMetered: 0,
+    expired: 0,
+    expiredCredits: 0,
     failed: 0,
     truncated: false,
     durationMs: 0,
@@ -529,7 +538,11 @@ export async function runCreditCycle(
 
     await mapWithConcurrency(page, concurrency, async (user) => {
       try {
-        const { grant } = await rollUserCycle(user, now);
+        const { grant, expiredCredits } = await rollUserCycle(user, now);
+        if (expiredCredits > 0) {
+          summary.expired += 1;
+          summary.expiredCredits += expiredCredits;
+        }
 
         if (grant.skipped) {
           summary.notMetered += 1;
