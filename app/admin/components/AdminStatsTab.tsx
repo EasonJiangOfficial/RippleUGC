@@ -32,6 +32,7 @@ import {
   CreditCard,
   RefreshCw,
   Instagram,
+  UserCheck,
 
   Trash2,
   HardDrive,
@@ -856,6 +857,18 @@ export default function AdminStatsTab({
               <StatCard label="On a paid tier, not paying" value={stats.users.nonPayingPaidTier} icon={Users} />
               <StatCard label="Active (7d)" value={stats.users.active7d} icon={Activity} tone="ok" />
             </div>
+
+            {stats.users.trialConversion && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                <StatCard
+                  label="Trial → paid"
+                  value={`${stats.users.trialConversion.ratePercent}%`}
+                  sub={`${stats.users.trialConversion.converted} of ${stats.users.trialConversion.started} paid themselves. Leaves out Catalyst, org-paid, and admin comps.`}
+                  icon={UserCheck}
+                  tone="ok"
+                />
+              </div>
+            )}
 
             <p className="text-caption text-themed-dim mt-4 mb-2">
               By plan. These five add up to Total Users.

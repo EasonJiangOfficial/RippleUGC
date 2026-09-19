@@ -33,6 +33,21 @@ export interface AdminStats {
     newThisWeek: number;
     newThisMonth: number;
     signupTrend: { date: string; count: number }[];
+    /**
+     * Trial → paid, own card only. Leaves out Catalyst cover, org-paid
+     * seats, and admin-comped plans. Optional so an old cached payload
+     * still renders.
+     */
+    trialConversion?: {
+      started: number;
+      converted: number;
+      ratePercent: number;
+      stillTrial: number;
+      notConverted: number;
+      excludedCatalyst: number;
+      excludedOrgPaid: number;
+      excludedManual: number;
+    };
   };
   posts: {
     total: number;
