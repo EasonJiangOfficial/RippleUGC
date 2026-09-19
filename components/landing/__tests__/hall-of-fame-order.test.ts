@@ -103,14 +103,15 @@ describe("hall of fame — the shipped point file", () => {
     };
     const bin = readFileSync(join(dir, "points.bin"));
     expect(bin.length).toBe(m.images * m.points * 5);
-    // 2026-09-08 owner cut the public field, put Akira back, then dropped Savarah.
-    expect(m.images).toBe(8);
+    // 2026-09-08 owner cut the public field, put Akira back, then dropped
+    // Savarah. 2026-09-18: Akira off the landing page again.
+    expect(m.images).toBe(7);
     // 2026-09-04, owner: "for the pixel field there needs to be more pixels ...
     // the images the pixels are creating don't have enough detail" — the budget
     // went 7,000 → 17,000 a card; then "Make the image size literally the
     // entire left-hand side of the screen so you need way more fish pixel
     // things" — 17,000 → 48,000, so the file is cards × 48,000 × 5 B
-    // (1,920,000 for the 8 cards still on the public field).
+    // (1,680,000 for the 7 cards still on the public field).
     expect(m.points).toBe(48000);
     expect(bin.length).toBe(m.images * 240_000);
     // 2026-09-04, owner: "did I name the image files? If I did, put the name
@@ -122,12 +123,12 @@ describe("hall of fame — the shipped point file", () => {
       { name: "Spencer", handle: "@beschyphrasing" },
       { name: "", handle: "@trywithbry" },
       { name: "", handle: "@baterinajomar" },
-      { name: "", handle: "@akira.ugc" },
       { name: "", handle: "@dear.kxtie" },
       { name: "", handle: "@hayman.39" },
     ]);
     const handles = m.cards.map((card) => card.handle);
     for (const gone of [
+      "@akira.ugc",
       "@wendy.studying",
       "@therichardlin",
       "@sun_nicoco",
