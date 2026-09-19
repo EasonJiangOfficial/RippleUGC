@@ -648,6 +648,21 @@ export const landingPricing = {
   "flow.result.plan": "Your plan",
   "flow.result.cards": "What it costs",
 
+  // ⛳ VA vs Ripple, ON THE PLAN BEAT (2026-09-18). Owner: compare the
+  // subscription to a VA at $2 per post per platform, Ripple at $2 across
+  // all 4, and say it is safer than VA / API posting (VPN drop = shadowban).
+  // Short labels — the table carries the fact.
+  "flow.plan.vaHeading": "VA vs Ripple",
+  "flow.plan.va.other": "VA / API",
+  "flow.plan.va.ripple": "Ripple",
+  "flow.plan.va.row.post": "Per post",
+  "flow.plan.va.other.post": "{rate} / platform",
+  "flow.plan.va.ripple.post": "{rate} all {platforms}",
+  "flow.plan.va.row.month": "Your month",
+  "flow.plan.va.row.vpn": "VPN drop",
+  "flow.plan.va.other.vpn": "Shadowban",
+  "flow.plan.va.ripple.vpn": "Safe",
+
   // ── BEAT ONE: THE REALISATION ──────────────────────────────────────────
   // Owner, 2026-09-04: *"The goal of the typeform is to make the creator
   // realize how many more videos they could be pumping out if they just

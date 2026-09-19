@@ -460,6 +460,17 @@ export const landing = {
   "flow.result.plan":
     "Ang plan mo",
   "flow.result.cards": "Magkano ito",
+  "flow.plan.vaHeading": "VA kontra Ripple",
+  "flow.plan.va.other": "VA / API",
+  "flow.plan.va.ripple": "Ripple",
+  "flow.plan.va.row.post": "Bawat post",
+  "flow.plan.va.other.post": "{rate} / platform",
+  "flow.plan.va.ripple.post": "{rate} lahat ng {platforms}",
+  "flow.plan.va.row.month": "Buwan mo",
+  "flow.plan.va.row.vpn": "VPN drop",
+  "flow.plan.va.other.vpn": "Shadowban",
+  "flow.plan.va.ripple.vpn": "Ligtas",
+
   "flow.result.next.plan":
     "Aling plan ang bagay",
   "flow.result.next.cards":
@@ -734,6 +745,21 @@ export const landing = {
   // ─── Testimonials (the band between the still deep and the floor) ───────
   // The five quotes themselves are NOT here: a testimonial is a quotation and
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
+  "compare.heading": "Mga scheduler kontra Ripple",
+  "compare.row.month": "4 na platform",
+  "compare.row.post": "Isang video",
+  "compare.row.edit": "Edit",
+  "compare.row.warmup": "Warmup",
+  "compare.row.vpn": "VPN drop",
+  "compare.price": "{price}/mo",
+  "compare.buffer.post": "Iskedyul",
+  "compare.repurpose.post": "Kopya",
+  "compare.ripple.post": "Isang post",
+  "compare.no": "Hindi",
+  "compare.yes": "Oo",
+  "compare.buffer.vpn": "Panganib sa API",
+  "compare.repurpose.vpn": "Panganib sa API",
+  "compare.ripple.vpn": "Ligtas",
   "testimonials.heading": "Mga creator na umaandar sa Ripple",
   "testimonials.role": "Creator ng UGC",
   "testimonials.readMore": "Basahin ang iba pa",

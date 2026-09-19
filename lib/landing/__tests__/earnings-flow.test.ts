@@ -27,6 +27,10 @@ import {
   computePlanVideoDay,
   formatHours,
   formatMoney,
+  vaWarmPostMonthUsd,
+  VA_WARM_POST_USD_PER_POST_PER_PLATFORM,
+  RIPPLE_WARM_POST_USD_PER_POST,
+  WARMUP_PLATFORMS_PER_ACCOUNT_SET,
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
 import { SOLD_TIERS } from "@/lib/pricing-display";
@@ -672,5 +676,17 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
     expect(day.hoursSavedPerMonth).toBe(
       (even.videosPerDay * day.minutesSavedPerVideo * DAYS_PER_MONTH) / 60,
     );
+  });
+});
+
+describe("VA warm-up and post vs Ripple", () => {
+  it("is $2 per post per platform, $2 all four on Ripple", () => {
+    expect(VA_WARM_POST_USD_PER_POST_PER_PLATFORM).toBe(2);
+    expect(RIPPLE_WARM_POST_USD_PER_POST).toBe(2);
+    expect(WARMUP_PLATFORMS_PER_ACCOUNT_SET).toBe(4);
+    // 5 a day × 30 days × 4 platforms × $2
+    expect(vaWarmPostMonthUsd(5)).toBe(5 * DAYS_PER_MONTH * 4 * 2);
+    expect(vaWarmPostMonthUsd(10)).toBe(2_400);
+    expect(vaWarmPostMonthUsd(0)).toBe(0);
   });
 });

@@ -8,7 +8,7 @@
  * key defined twice is a TYPE error rather than a silent last-one-wins.
  *
  * ⛔ PREFIXES THIS FILE OWNS, AND ONLY THESE: `nav.`, `hero.`, `statement.`, `hallOfFame.`, `wordStack.`,
- * `brandRibbon.`, `pricing.`, `footer.`, `contact.`. `demo.`, `flow.`, `badge.`, `plan.` and `trial.`
+ * `brandRibbon.`, `compare.`, `pricing.`, `footer.`, `contact.`. `demo.`, `flow.`, `badge.`, `plan.` and `trial.`
  * belong to the other two fragments.
  *
  * ═══ ⬅️ SEVEN PREFIXES WERE DELETED ON 2026-09-03 ═════════════════════════
@@ -338,6 +338,24 @@ export const landingPage = {
 
      Deleted from all five catalogues in the same commit. `pricing.perMonthUnit`
      ("/mo") and `pricing.yearlyBilling` survive and are the two the card uses. */
+  // ⛳ Buffer / Repurpose vs Ripple (2026-09-18). Checks, not a paragraph.
+  // Brand names stay literals at the table. Prices arrive as {price}.
+  "compare.heading": "Schedulers vs Ripple",
+  "compare.row.month": "4 platforms",
+  "compare.row.post": "One video",
+  "compare.row.edit": "Edit",
+  "compare.row.warmup": "Warmup",
+  "compare.row.vpn": "VPN drop",
+  "compare.price": "{price}/mo",
+  "compare.buffer.post": "Schedule",
+  "compare.repurpose.post": "Copy over",
+  "compare.ripple.post": "One post",
+  "compare.no": "No",
+  "compare.yes": "Yes",
+  "compare.buffer.vpn": "API risk",
+  "compare.repurpose.vpn": "API risk",
+  "compare.ripple.vpn": "Safe",
+
   "pricing.perMonthUnit": "/mo",
   // The `$` lives INSIDE the value, beside the token, so the bidi isolate
   // `translate()` adds keeps it on the correct side for Urdu.
