@@ -25,7 +25,11 @@ import {
   computeEarningsFlow,
   computePlanCeiling,
   computePlanVideoDay,
+  dealScaledMonthlyIncome,
+  dealScaledVideosPerDay,
   formatHours,
+  potentialDealsForPlan,
+  videosPerDealPerDay,
   formatMoney,
   vaWarmPostMonthUsd,
   VA_WARM_POST_USD_PER_POST_PER_PLATFORM,
@@ -482,9 +486,32 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
     const needs = { posted: 60, edited: 60, boosted: 0, deals: 1 };
     const pro = computePlanVideoDay(slowEdit, "pro", planEditingBudget(needs, "pro"));
     const max = computePlanVideoDay(slowEdit, "max", planEditingBudget(needs, "max"));
-    expect(pro.cappedByCredits).toBe(true);
-    expect(max.editedPerMonth).toBeGreaterThan(pro.editedPerMonth);
+    expect(pro.editedPerMonth).toBe(pro.editsRequestedPerMonth);
+    expect(max.editedPerMonth).toBe(max.editsRequestedPerMonth);
     expect(max.videosPerDay).toBeGreaterThan(pro.videosPerDay);
+  });
+
+  it("counts Max editing for the videos they asked for, even when boosting spent leftover credits", () => {
+    /**
+     * Owner, 2026-09-19, on a Max result that printed "0 of 120 edited for
+     * you": *"max covers editing im not sure why it's not being counted"*.
+     * Boosted posts used to be paid first; leftover credits landed on 0 and
+     * the time bar treated Max like a plan with no editing.
+     */
+    const asked: EarningsFlowInput = {
+      videosPerDay: 4,
+      basePayPerVideo: 25,
+      minutesPerLeg: { ideate: 20, film: 45, edit: 30, post: 30 },
+    };
+    const needs = { posted: 120, edited: 120, boosted: 120, deals: 10 };
+    const max = computePlanVideoDay(
+      asked,
+      "max",
+      planEditingBudget(needs, "max"),
+    );
+    expect(max.editsRequestedPerMonth).toBeGreaterThan(0);
+    expect(max.editedPerMonth).toBe(max.editsRequestedPerMonth);
+    expect(max.coverage.edit).toBe(1);
   });
 
   it("ties PRO and MAX when the visitor asked for no editing at all", () => {
@@ -676,6 +703,52 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
     expect(day.hoursSavedPerMonth).toBe(
       (even.videosPerDay * day.minutesSavedPerVideo * DAYS_PER_MONTH) / 60,
     );
+  });
+});
+
+describe("deal-scaled income — pay × videos per deal × future deals", () => {
+  /**
+   * Owner, 2026-09-19: the potential money figure is
+   * `amount made per vid × vids per deal × potential future deals`.
+   * Pro is 5 deals; Max is the 10-deal illustration. They must never print
+   * the same income or the same videos pumped out.
+   */
+  const pay = 25;
+  const videosPerDay = 6;
+  const deals = 3;
+
+  it("is pay × (videos a day / deals) × the plan's future deals × 30", () => {
+    expect(videosPerDealPerDay(videosPerDay, deals)).toBe(2);
+    expect(potentialDealsForPlan("pro", deals)).toBe(PLAN_LIMITS.pro.campaigns);
+    expect(potentialDealsForPlan("max", deals)).toBe(MODELLED_BRANDS.max);
+    expect(dealScaledVideosPerDay(videosPerDay, deals, "pro")).toBe(10);
+    expect(dealScaledVideosPerDay(videosPerDay, deals, "max")).toBe(20);
+    expect(dealScaledMonthlyIncome(pay, videosPerDay, deals, "pro")).toBe(
+      pay * 2 * PLAN_LIMITS.pro.campaigns * DAYS_PER_MONTH,
+    );
+    expect(dealScaledMonthlyIncome(pay, videosPerDay, deals, "max")).toBe(
+      pay * 2 * MODELLED_BRANDS.max * DAYS_PER_MONTH,
+    );
+  });
+
+  it("never lets Pro match or beat Max on income or videos", () => {
+    for (const day of [1, 4, 6, 10, 20]) {
+      for (const current of [1, 3, 5, 10]) {
+        const proVideos = dealScaledVideosPerDay(day, current, "pro");
+        const maxVideos = dealScaledVideosPerDay(day, current, "max");
+        const proPay = dealScaledMonthlyIncome(pay, day, current, "pro");
+        const maxPay = dealScaledMonthlyIncome(pay, day, current, "max");
+        expect(maxVideos, `${day}/day × ${current} deals`).toBeGreaterThan(
+          proVideos,
+        );
+        expect(maxPay, `${day}/day × ${current} deals`).toBeGreaterThan(proPay);
+      }
+    }
+  });
+
+  it("caps each plan at its own posts-per-day limit", () => {
+    expect(dealScaledVideosPerDay(50, 1, "pro")).toBe(PLAN_LIMITS.pro.postsPerDay);
+    expect(dealScaledVideosPerDay(50, 1, "max")).toBe(PLAN_LIMITS.max.postsPerDay);
   });
 });
 

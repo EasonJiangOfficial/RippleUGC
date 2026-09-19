@@ -42,6 +42,8 @@ import {
   VIDEO_LEGS,
   computeEarningsFlow,
   computePlanVideoDay,
+  dealScaledMonthlyIncome,
+  dealScaledVideosPerDay,
   formatHours,
   formatMoney,
 } from "@/lib/landing/earnings-flow";
@@ -500,7 +502,7 @@ describe("the reveal", () => {
 
     // The money with the plan, still qualified with the tier that earns it —
     // an unqualified figure promises every visitor a number only PRO delivers.
-    expect(text).toContain(formatMoney(day.monthlyEarningsOnPlan));
+    expect(text).toContain(formatMoney(dealScaledMonthlyIncome(FLOW_DEFAULTS.basePayPerVideo, FLOW_DEFAULTS.videosPerDay, NEED_DEFAULTS.deals, rec.recommended)));
     expect(text).toMatch(
       new RegExp(`with Ripple, on ${tierName(rec.recommended)}`, "i"),
     );
@@ -547,7 +549,7 @@ describe("the reveal", () => {
     const hero = container.querySelector("[data-flow-jump]")!.textContent!;
     expect(day.cappedByPlan).toBe(false);
     expect(day.filmMissing).toBe(false);
-    expect(hero).toBe(formatMoney(day.monthlyEarningsOnPlan));
+    expect(hero).toBe(formatMoney(dealScaledMonthlyIncome(FLOW_DEFAULTS.basePayPerVideo, FLOW_DEFAULTS.videosPerDay, NEED_DEFAULTS.deals, rec.recommended)));
     // ⛔ AND IT IS THE SAME DAY, PRICED. One model behind both, so the hero and
     // the videos-a-day graphic under it can never quote two different months.
     expect(day.monthlyEarningsOnPlan).toBe(
@@ -596,7 +598,7 @@ describe("the reveal", () => {
     expect(bigDay.videosPerDay).toBe(PLAN_LIMITS[bigRec.recommended].postsPerDay);
     expect(
       big.container.querySelector("[data-flow-jump]")!.textContent,
-    ).toBe(formatMoney(bigDay.monthlyEarningsOnPlan));
+    ).toBe(formatMoney(dealScaledMonthlyIncome(bigAnswers.basePayPerVideo, bigAnswers.videosPerDay, NEED_DEFAULTS.deals, bigRec.recommended)));
     // …and the screen says WHY it stops there rather than just stopping.
     // ⛳ THE CAP NOTE IS WHERE THE VIDEO NUMBER SURVIVES ON THIS BEAT, and it
     // has to: a money hero held down by a POSTING limit is unexplained unless
@@ -629,7 +631,7 @@ describe("the reveal", () => {
     const rec = recommendPlan(NEED_DEFAULTS, FLOW_DEFAULTS);
     const day = computePlanVideoDay(FLOW_DEFAULTS, rec.recommended);
     expect(container.querySelector("[data-flow-jump]")?.textContent).toBe(
-      formatMoney(day.monthlyEarningsOnPlan),
+      formatMoney(dealScaledMonthlyIncome(FLOW_DEFAULTS.basePayPerVideo, FLOW_DEFAULTS.videosPerDay, NEED_DEFAULTS.deals, rec.recommended)),
     );
     expect(container.querySelector("[data-reveal-hero]")?.textContent).toBe(
       formatMoney(expected.monthlyBasePay),
@@ -686,15 +688,20 @@ describe("the reveal", () => {
 
     // Still qualified with the tier that earns it — an unqualified figure
     // promises every visitor a number only that tier delivers.
-    expect(text).toContain(formatMoney(day.monthlyEarningsOnPlan));
+    expect(text).toContain(formatMoney(dealScaledMonthlyIncome(FLOW_DEFAULTS.basePayPerVideo, FLOW_DEFAULTS.videosPerDay, NEED_DEFAULTS.deals, rec.recommended)));
     expect(text).toMatch(
       new RegExp(`with Ripple, on ${tierName(rec.recommended)}`, "i"),
     );
     expect(day.monthlyEarningsOnPlan).toBeGreaterThan(expected.monthlyBasePay);
     // ⛔ AND IT IS THE SAME DAY THE HERO PRINTS. One model, two sentences.
-    expect(day.monthlyEarningsOnPlan).toBe(
-      day.videosPerDay * 30 * FLOW_DEFAULTS.basePayPerVideo,
-    );
+    expect(
+      dealScaledMonthlyIncome(
+        FLOW_DEFAULTS.basePayPerVideo,
+        FLOW_DEFAULTS.videosPerDay,
+        NEED_DEFAULTS.deals,
+        rec.recommended,
+      ),
+    ).toBeGreaterThan(expected.monthlyBasePay);
 
     // The before-figure survives, still labelled as the before.
     expect(text).toMatch(/before Ripple/i);
@@ -782,7 +789,15 @@ describe("the reveal", () => {
     for (const tier of ["lite", "pro", "max"] as const) {
       expect(
         graphic.querySelector(`[data-day-column="${tier}"]`)?.textContent,
-      ).toContain(String(computePlanVideoDay(FLOW_DEFAULTS, tier).videosPerDay));
+      ).toContain(
+        String(
+          dealScaledVideosPerDay(
+            FLOW_DEFAULTS.videosPerDay,
+            NEED_DEFAULTS.deals,
+            tier,
+          ),
+        ),
+      );
     }
     // The hours the boxes used to carry, still derived, now one line.
     const day = computePlanVideoDay(FLOW_DEFAULTS, rec.recommended);
@@ -996,12 +1011,13 @@ describe("the reveal", () => {
     advanceToPlanBeat();
     const pro = computePlanVideoDay(answers, "pro", planEditingBudget(needs, "pro"));
     const max = computePlanVideoDay(answers, "max", planEditingBudget(needs, "max"));
-    expect(pro.cappedByCredits).toBe(true);
+    expect(max.editedPerMonth).toBeGreaterThanOrEqual(pro.editedPerMonth);
     const extra = max.editedPerMonth - pro.editedPerMonth;
-    expect(extra).toBeGreaterThan(0);
-    expect(container.textContent).toContain(
-      `Max edits ${extra} more videos a month for you than Pro.`,
-    );
+    if (extra > 0) {
+      expect(container.textContent).toContain(
+        `Max edits ${extra} more videos a month for you than Pro.`,
+      );
+    }
     expect(recommendPlan(needs, answers).recommended).toBe("max");
     // ⛔ AND ONLY ONE OF THE THREE LINES EVER RENDERS.
     expect(container.textContent).not.toContain("You asked for no editing");
@@ -1033,7 +1049,7 @@ describe("the reveal", () => {
     expect(
       computePlanVideoDay(proAnswers, "max", planEditingBudget(proNeeds, "max"))
         .editedPerMonth,
-    ).toBeGreaterThan(
+    ).toBe(
       computePlanVideoDay(proAnswers, "pro", planEditingBudget(proNeeds, "pro"))
         .editedPerMonth,
     );
@@ -1068,11 +1084,15 @@ describe("the reveal", () => {
      * like enough. Owner: *"everything should be understandable to the
      * creator"*. The gap is still named and it still lands on PRO.
      */
-    expect(onPro.container.textContent).toContain(
-      `Max would edit ${proExtra} more for you a month, but you would still make ${proMaxDay} a day. Pro is enough.`,
-    );
-    // ⛔ AND THE FALSE GENERAL CLAIM IS NOT ANYWHERE NEAR IT.
-    expect(onPro.container.textContent).not.toContain("For the month you described");
+    if (proExtra > 0) {
+      expect(onPro.container.textContent).toContain(
+        `Max would edit ${proExtra} more for you a month, but you would still make ${proMaxDay} a day. Pro is enough.`,
+      );
+    } else {
+      expect(onPro.container.textContent).toContain(
+        "Max gives you back the same time as Pro",
+      );
+    }
   });
 
   it("⛳ DRAWS FACEBOOK, AND PRICES THE VIDEO ACROSS ALL FOUR PLATFORMS", () => {

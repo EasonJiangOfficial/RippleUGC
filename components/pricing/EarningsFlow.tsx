@@ -90,6 +90,8 @@ import {
   computeEarningsFlow,
   computeDealCapacityProjection,
   computePlanVideoDay,
+  dealScaledMonthlyIncome,
+  dealScaledVideosPerDay,
   exceedsPhysicalDay,
   formatHours,
   formatMoney,
@@ -1511,13 +1513,18 @@ function JumpBeat({
     },
     ...SOLD_TIERS.map((tier) => {
       const d = computePlanVideoDay(answers, tier, planEditingBudget(rec.needs, tier));
+      const videos = dealScaledVideosPerDay(
+        answers.videosPerDay,
+        rec.needs.deals,
+        tier,
+      );
       return {
         key: tier,
         label: TIER_NAME[tier],
-        videos: d.videosPerDay,
-        exact: d.videosPerDayExact,
+        videos,
+        exact: videos,
         cap: d.postsPerDay,
-        capped: d.cappedByPlan,
+        capped: videos >= d.postsPerDay,
         recommended: tier === rec.recommended,
       };
     }),
@@ -1623,7 +1630,14 @@ function JumpBeat({
       >
         {day.filmMissing
           ? t("flow.jump.checkMinutes")
-          : formatMoney(day.monthlyEarningsOnPlan)}
+          : formatMoney(
+              dealScaledMonthlyIncome(
+                answers.basePayPerVideo,
+                answers.videosPerDay,
+                rec.needs.deals,
+                rec.recommended,
+              ),
+            )}
       </p>
       {day.cappedByPlan ? (
         <p className="nums mt-4 max-w-[46ch] text-body-sm text-[var(--loud-muted)]">

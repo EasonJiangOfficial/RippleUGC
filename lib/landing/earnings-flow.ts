@@ -322,6 +322,76 @@ export function monthlyEarningsAt(
   return perDay * DAYS_PER_MONTH * pay;
 }
 
+/**
+ * Owner, 2026-09-19: potential income is
+ * `amount made per vid × vids per deal × potential future deals`.
+ *
+ * Videos a day they already make, divided by the deals they already run.
+ * ⛔ `deals` floors at 1 so a zero-deal answer cannot divide by zero.
+ */
+export function videosPerDealPerDay(
+  videosPerDay: number,
+  deals: number,
+): number {
+  const perDay = Math.max(0, videosPerDay);
+  const current = Math.max(1, Math.round(deals));
+  return perDay / current;
+}
+
+/**
+ * How many deals this plan can carry. Pro is the hard 5-deal cap. Max is
+ * unlimited, so the number is the same 10-deal illustration
+ * {@link computeDealCapacityProjection} already uses — or their own count
+ * when they already run more than ten.
+ */
+export function potentialDealsForPlan(
+  plan: SoldTier,
+  currentDeals: number,
+): number {
+  const cap = PLAN_LIMITS[plan].campaigns;
+  const current = Math.max(1, Math.round(currentDeals));
+  if (Number.isFinite(cap)) return cap;
+  return Math.max(current, MODELLED_BRANDS.max);
+}
+
+/**
+ * Videos a day at their own per-deal rate, on this plan's future deals.
+ * Capped at the plan's posting limit so the graphic cannot promise more
+ * than the product posts.
+ */
+export function dealScaledVideosPerDay(
+  videosPerDay: number,
+  currentDeals: number,
+  plan: SoldTier,
+): number {
+  const perDeal = videosPerDealPerDay(videosPerDay, currentDeals);
+  const deals = potentialDealsForPlan(plan, currentDeals);
+  const uncapped = perDeal * deals;
+  const capped = Math.min(PLAN_LIMITS[plan].postsPerDay, uncapped);
+  return Math.round(capped * 10) / 10;
+}
+
+/**
+ * The potential month: pay × videos-per-deal × future deals × 30.
+ * Uses the same videos figure the graphic prints, so the two cannot
+ * disagree. Videos are not rounded to a whole day first.
+ */
+export function dealScaledMonthlyIncome(
+  basePayPerVideo: number,
+  videosPerDay: number,
+  currentDeals: number,
+  plan: SoldTier,
+): number {
+  const videos = dealScaledVideosPerDay(videosPerDay, currentDeals, plan);
+  if (!Number.isFinite(videos) || !Number.isFinite(basePayPerVideo)) {
+    return 0;
+  }
+  const pay = Math.max(0, Math.round(basePayPerVideo));
+  // ⛔ Do not round videos first. 0.5/day on Pro and 1/day on Max both
+  // became "1" in {@link monthlyEarningsAt} and printed the same month.
+  return Math.round(Math.max(0, videos) * DAYS_PER_MONTH * pay);
+}
+
 /* ══════════════════════════════════════════════════════════════════════════
    THE PLAN CARDS — the same model, bounded by what each plan permits.
    ══════════════════════════════════════════════════════════════════════════ */
