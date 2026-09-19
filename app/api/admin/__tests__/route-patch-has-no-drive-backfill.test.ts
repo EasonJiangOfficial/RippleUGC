@@ -65,6 +65,7 @@ vi.mock("@/lib/admin-auth", () => ({
 
 vi.mock("@/lib/plan", () => ({
   ADMIN_OVERRIDE_SUBSCRIPTION_ID: "admin-override",
+  DUAL_ACCOUNT_SUBSCRIPTION_ID: "dual-account-max",
   cancelStripeSubscription: (...args: unknown[]) =>
     cancelStripeSubscriptionMock(...args),
   // D-7: the route's real-subscription guard now covers the PLAN branch too and

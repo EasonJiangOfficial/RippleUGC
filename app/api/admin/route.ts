@@ -31,6 +31,8 @@ import {
 import { monthlyRevenueDetail } from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
+import { EMPTY_TRIAL_CONVERSION } from "@/lib/admin/trial-conversion";
+import { loadTrialConversionStats } from "@/lib/admin/load-trial-conversion";
 
 // ─── User row → response shape ─────────────────────────────────────────────
 // Shared by the Stats-tab leaderboard (topUsers) and the Manage-tab full
@@ -223,6 +225,7 @@ export async function GET(_req: NextRequest) {
     // Affiliation badges (Manage tab)
     allMemberships,
     allTeamSeats,
+    trialConversion,
   ] = await Promise.all([
     // User analytics
     prisma.user.count(),
@@ -465,6 +468,11 @@ export async function GET(_req: NextRequest) {
         },
       },
     }),
+    // Trial → paid, organic self-pay only. Zeroed for manage-only admins
+    // the same way MRR is — conversion is a money funnel, not a Manage row.
+    canSeeMoney
+      ? loadTrialConversionStats(now)
+      : Promise.resolve(EMPTY_TRIAL_CONVERSION),
   ]);
 
   /**
@@ -606,6 +614,7 @@ export async function GET(_req: NextRequest) {
         date: r.date,
         count: Number(r.count),
       })),
+      trialConversion: canSeeMoney ? trialConversion : EMPTY_TRIAL_CONVERSION,
     },
     posts: {
       total: totalPosts,
