@@ -93,6 +93,10 @@ import {
   exceedsPhysicalDay,
   formatHours,
   formatMoney,
+  vaWarmPostMonthUsd,
+  VA_WARM_POST_USD_PER_POST_PER_PLATFORM,
+  RIPPLE_WARM_POST_USD_PER_POST,
+  WARMUP_PLATFORMS_PER_ACCOUNT_SET,
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
 import { PLAN_LIMITS } from "@/lib/plan-features";
@@ -146,6 +150,7 @@ import {
   DealsPossible,
   GraphicHeading,
   TimeSplit,
+  VaCompare,
   VideosADay,
   type CreditSegment,
   type DayColumn,
@@ -532,12 +537,13 @@ export function EarningsFlow({
     [isReveal, step],
   );
 
-  const advance = useCallback(() => {
+  const advance = useCallback((snapshot?: FlowAnswers) => {
     // ⛳ THE CHAPTER IS WALKED, NOT SCROLLED. Advancing past the last question
     // now keeps advancing — through the realisation, the plan and the cards —
     // and only the LAST beat is a dead end.
     if (step >= lastStep) return;
     const next = step + 1;
+    const payload = snapshot ?? all;
     goTo(next);
     if (next === REVEAL_STEP) {
       // ⚠️ localStorage IS the store for this feature (owner ruling — see
@@ -551,10 +557,13 @@ export function EarningsFlow({
        * contradiction, and the next reader of that key is not always this
        * component. Owner: *"initially in the form I said I can make 10 but its
        * saying 5 without ripple? this is a bug"*.
+       *
+       * ⚠️ WHEN A CHIP CLICK ADVANCES, pass the just-written snapshot. `setAll`
+       * has not committed yet, so `all` would still be the previous screen.
        */
-      const needs = { ...all.needs, posted: derivePosted(all.earnings) };
-      writeAnswers(all.earnings, needs);
-      onComplete?.(all.earnings, needs);
+      const needs = { ...payload.needs, posted: derivePosted(payload.earnings) };
+      writeAnswers(payload.earnings, needs);
+      onComplete?.(payload.earnings, needs);
     }
   }, [all, goTo, lastStep, onComplete, step]);
 
@@ -927,9 +936,10 @@ export function EarningsFlow({
                       contract wrong anyway (in a real radio group the arrows
                       move focus AND select; they do not merely move).
 
-                      Selecting a chip does NOT auto-advance. Auto-advance on
-                      selection is a screen-reader trap and steals the
-                      visitor's chance to change their mind.
+                      A click or tap on a chip writes the answer and goes
+                      forward. Arrow keys still only select — they fire
+                      `onChange` without `onClick` — so a screen-reader or
+                      keyboard user can change their mind without skipping.
                     */}
                     {s.control === "slider" ? (
                       /*
@@ -987,6 +997,18 @@ export function EarningsFlow({
                                 [s.id]: String(readField(all, s.field)),
                               }))
                             }
+                            onKeyDown={(e) => {
+                              if (e.key !== "Enter") return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const committed = readField(all, s.field);
+                              const nextAll = writeField(all, s.field, committed);
+                              setOtherText((o) => ({
+                                ...o,
+                                [s.id]: String(committed),
+                              }));
+                              advance(nextAll);
+                            }}
                             className="nums w-24 border border-[var(--loud-hairline)] bg-transparent px-3 py-2.5 text-end text-[16px] text-[var(--loud-text)] outline-none transition-colors duration-state ease-state focus:border-[var(--loud-link)]"
                             dir="ltr"
                           />
@@ -1024,8 +1046,16 @@ export function EarningsFlow({
                               className="sr-only"
                               checked={on}
                               onChange={() => {
+                                // Arrow keys select. They must not skip the
+                                // screen — only a click/tap is "I picked this".
                                 setOthersOpen((o) => ({ ...o, [s.id]: false }));
                                 setAll((a) => writeField(a, s.field, chip));
+                              }}
+                              onClick={() => {
+                                const nextAll = writeField(all, s.field, chip);
+                                setOthersOpen((o) => ({ ...o, [s.id]: false }));
+                                setAll(nextAll);
+                                advance(nextAll);
                               }}
                             />
                             {/* `inline-block`: the pop in app/globals.css is a
@@ -1117,12 +1147,25 @@ export function EarningsFlow({
                             }));
                           }}
                           onKeyDown={(e) => {
-                            // Enter COMMITS and moves to Next. It does not skip
-                            // a screen from inside the field.
+                            // Enter COMMITS the typed number and goes forward.
                             if (e.key !== "Enter") return;
                             e.preventDefault();
                             e.stopPropagation();
-                            nextRef.current?.focus();
+                            const raw = otherText[s.id] ?? String(value);
+                            const parsed = Number.parseInt(
+                              raw.replace(/[^\d]/g, ""),
+                              10,
+                            );
+                            const committed = Number.isFinite(parsed)
+                              ? Math.min(s.max, Math.max(s.min, parsed))
+                              : readField(all, s.field);
+                            const nextAll = writeField(all, s.field, committed);
+                            setAll(nextAll);
+                            setOtherText((o) => ({
+                              ...o,
+                              [s.id]: String(committed),
+                            }));
+                            advance(nextAll);
                           }}
                           className="nums w-full border border-[var(--loud-hairline)] bg-transparent px-3 py-2.5 text-[16px] text-[var(--loud-text)] outline-none transition-colors duration-state ease-state focus:border-[var(--loud-link)]"
                           dir="ltr"
@@ -2213,6 +2256,59 @@ function PlanBeat({
           />
           {t("flow.plan.freePosting", { posts: credits.freePostsPerDay })}
         </p>
+      </div>
+
+      {/* ═══ VA vs Ripple — last fact on this beat (2026-09-18) ═══════════
+          Owner: compare the subscription to hiring a VA ($2 / post /
+          platform vs $2 all 4), and that it is safer than VA / API posting
+          because a VPN drop shadowbans. A table with checks, not a paragraph.
+          Decide ends on this beat, so the compare lives HERE, not on cards. */}
+      <div
+        data-flow-va=""
+        className="mt-9 border-t border-[var(--loud-hairline)] pt-6"
+      >
+        <GraphicHeading>{t("flow.plan.vaHeading")}</GraphicHeading>
+        <VaCompare
+          otherLabel={t("flow.plan.va.other")}
+          rippleLabel={t("flow.plan.va.ripple")}
+          otherHero={formatMoney(
+            vaWarmPostMonthUsd(
+              answers.videosPerDay,
+              WARMUP_PLATFORMS_PER_ACCOUNT_SET,
+            ),
+          )}
+          rippleHero={formatMoney(price.monthly)}
+          rows={[
+            {
+              key: "post",
+              label: t("flow.plan.va.row.post"),
+              other: t("flow.plan.va.other.post", {
+                rate: formatMoney(VA_WARM_POST_USD_PER_POST_PER_PLATFORM),
+              }),
+              ripple: t("flow.plan.va.ripple.post", {
+                rate: formatMoney(RIPPLE_WARM_POST_USD_PER_POST),
+                platforms: WARMUP_PLATFORMS_PER_ACCOUNT_SET,
+              }),
+            },
+            {
+              key: "month",
+              label: t("flow.plan.va.row.month"),
+              other: formatMoney(
+                vaWarmPostMonthUsd(
+                  answers.videosPerDay,
+                  WARMUP_PLATFORMS_PER_ACCOUNT_SET,
+                ),
+              ),
+              ripple: formatMoney(price.monthly),
+            },
+            {
+              key: "vpn",
+              label: t("flow.plan.va.row.vpn"),
+              other: t("flow.plan.va.other.vpn"),
+              ripple: t("flow.plan.va.ripple.vpn"),
+            },
+          ]}
+        />
       </div>
     </div>
   );

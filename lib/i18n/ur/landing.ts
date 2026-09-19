@@ -428,6 +428,17 @@ export const landing = {
   "flow.result.plan":
     "آپ کا پلان",
   "flow.result.cards": "اس کی قیمت",
+  "flow.plan.vaHeading": "VA بمقابلہ Ripple",
+  "flow.plan.va.other": "VA / API",
+  "flow.plan.va.ripple": "Ripple",
+  "flow.plan.va.row.post": "ہر پوسٹ",
+  "flow.plan.va.other.post": "{rate} / پلیٹ فارم",
+  "flow.plan.va.ripple.post": "{rate} تمام {platforms}",
+  "flow.plan.va.row.month": "آپ کا مہینہ",
+  "flow.plan.va.row.vpn": "VPN ڈراپ",
+  "flow.plan.va.other.vpn": "شیڈوبان",
+  "flow.plan.va.ripple.vpn": "محفوظ",
+
   "flow.result.next.plan":
     "کون سا پلان ٹھیک ہے",
   "flow.result.next.cards":
@@ -693,6 +704,21 @@ export const landing = {
   // ─── Testimonials (the band between the still deep and the floor) ───────
   // The five quotes themselves are NOT here: a testimonial is a quotation and
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
+  "compare.heading": "شیڈیولرز بمقابلہ Ripple",
+  "compare.row.month": "4 پلیٹ فارم",
+  "compare.row.post": "ایک ویڈیو",
+  "compare.row.edit": "ایڈٹ",
+  "compare.row.warmup": "وارم اپ",
+  "compare.row.vpn": "VPN ڈراپ",
+  "compare.price": "{price}/mo",
+  "compare.buffer.post": "شیڈول",
+  "compare.repurpose.post": "کاپی",
+  "compare.ripple.post": "ایک پوسٹ",
+  "compare.no": "نہیں",
+  "compare.yes": "ہاں",
+  "compare.buffer.vpn": "API خطرہ",
+  "compare.repurpose.vpn": "API خطرہ",
+  "compare.ripple.vpn": "محفوظ",
   "testimonials.heading": "کریئیٹرز جو Ripple پر چلتے ہیں",
   "testimonials.role": "UGC کریئیٹر",
   "testimonials.readMore": "باقی پڑھیں",

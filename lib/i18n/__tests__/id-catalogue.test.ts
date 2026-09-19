@@ -588,7 +588,7 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //   +1 (`flow.jump.asked`) landed on the same base of 479.
   // 477 -> 478 (2026-09-07): the particle portraits' visible, unaffiliated
   // Hall of Fame label (`hallOfFame.fieldTag`), translated in all five locales.
-  landing: 481, // Remove one obsolete planner key; add three capacity-scenario strings.
+  landing: 506, // +10 VA compare +15 Buffer/Repurpose landing compare (2026-09-19).
 };
 
 describe("the Indonesian catalogue", () => {
