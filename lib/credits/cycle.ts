@@ -1,6 +1,6 @@
 /**
- * Hyper Credits — the monthly cycle: `grantCycleCredits`, plus the OPERATOR-ONLY
- * `expireCycleCredits` capability.
+ * Hyper Credits — the monthly cycle: `grantCycleCredits`, unused-plan expiry,
+ * plus the OPERATOR-ONLY `expireCycleCredits` capability.
  *
  * ═══ CREDITS ROLL OVER. NOTHING EXPIRES AT A CYCLE BOUNDARY. ══════════════
  * ⚠️ 2026-07-31 — THIS REVERSES OWNER SPEC Q2. Q2 read "Monthly allotment +
@@ -265,6 +265,111 @@ export async function grantCycleCredits(
   return prisma.$transaction(async (tx) => grantCycleCreditsInTx(tx, input), CREDIT_TX_OPTIONS);
 }
 
+export interface ExpireUnusedPlanCreditsInput {
+  userId: string;
+  /** The LAST GRANTED cycle being closed — `CreditAccount.currentCycleKey`,
+   *  never a computed previous key. */
+  cycleKey: string;
+  idempotencyKey?: string;
+  memo?: string | null;
+}
+
+export interface ExpireUnusedPlanCreditsResult {
+  duplicate: boolean;
+  /** Credits swept from the plan pile. 0 when leftover was already 0. */
+  expiredCredits: number;
+  balanceCredits: number;
+  creditAccountId: string;
+}
+
+/**
+ * THE CYCLE POLICY. Zeros leftover PLAN credits for `cycleKey` and leaves
+ * purchased packs. Writes a CreditCycleEvent EXPIRY even when leftover is 0
+ * so a retry cannot sweep a later grant.
+ *
+ * Must run in the SAME transaction as the following grant. Do NOT call
+ * `expireCycleCreditsInTx` from the cron — that zeros packs too.
+ */
+export async function expireUnusedPlanCreditsInTx(
+  tx: PrismaTx,
+  input: ExpireUnusedPlanCreditsInput,
+): Promise<ExpireUnusedPlanCreditsResult> {
+  assertCycleKey(input.cycleKey);
+
+  const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+  if (!account) {
+    return { duplicate: false, expiredCredits: 0, balanceCredits: 0, creditAccountId: "" };
+  }
+
+  const already = await tx.creditCycleEvent.findUnique({
+    where: {
+      creditAccountId_cycleKey_kind: {
+        creditAccountId: account.id,
+        cycleKey: input.cycleKey,
+        kind: "EXPIRY",
+      },
+    },
+  });
+  if (already) {
+    return {
+      duplicate: true,
+      expiredCredits: already.creditsApplied.toNumber(),
+      balanceCredits: account.balanceCredits.toNumber(),
+      creditAccountId: account.id,
+    };
+  }
+
+  const leftover = account.planBalanceCredits.toNumber();
+  const idempotencyKey =
+    input.idempotencyKey ?? `credit-plan-expire:${account.id}:${input.cycleKey}`;
+
+  let ledgerEntryId: string | null = null;
+  let balanceAfter = account.balanceCredits.toNumber();
+
+  if (leftover > 0) {
+    const posted = await postCreditEntryInTx(tx, {
+      creditAccountId: account.id,
+      type: "EXPIRY",
+      amountCredits: -leftover,
+      cycleKey: input.cycleKey,
+      refType: "CYCLE",
+      refId: input.cycleKey,
+      idempotencyKey,
+      memo: input.memo ?? `Unused plan credits expired for ${input.cycleKey}`,
+    });
+    ledgerEntryId = posted.entry.id;
+    balanceAfter = posted.account.balanceCredits.toNumber();
+  }
+
+  await tx.creditCycleEvent.create({
+    data: {
+      creditAccountId: account.id,
+      userId: account.userId,
+      cycleKey: input.cycleKey,
+      kind: "EXPIRY",
+      creditsApplied: leftover,
+      ledgerEntryId,
+      idempotencyKey,
+    },
+  });
+
+  return {
+    duplicate: false,
+    expiredCredits: leftover,
+    balanceCredits: balanceAfter,
+    creditAccountId: account.id,
+  };
+}
+
+export async function expireUnusedPlanCredits(
+  input: ExpireUnusedPlanCreditsInput,
+): Promise<ExpireUnusedPlanCreditsResult> {
+  return prisma.$transaction(
+    async (tx) => expireUnusedPlanCreditsInTx(tx, input),
+    CREDIT_TX_OPTIONS,
+  );
+}
+
 /**
  * ⚠️ OPERATOR / SUPPORT CAPABILITY — **NOT** THE CYCLE POLICY. ⚠️
  *
@@ -370,7 +475,7 @@ export async function expireCycleCreditsInTx(
       memo:
         input.memo ??
         `operator credit expiry (${input.cycleKey}); balance zeroed by hand — ` +
-          `credits roll over, so this is NEVER a cycle boundary`,
+          `this is NEVER the unused-plan cycle boundary`,
     });
     ledgerEntryId = posted.entry.id;
     balanceAfter = posted.account.balanceCredits.toNumber();

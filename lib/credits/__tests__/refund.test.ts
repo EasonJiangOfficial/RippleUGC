@@ -34,7 +34,7 @@ holder.current = fp.client;
 import { debitCredits } from "@/lib/credits/debit";
 import { refundCredits } from "@/lib/credits/refund";
 import { grantCycleCredits } from "@/lib/credits/cycle";
-import { assertCreditInvariant } from "@/lib/credits/ledger";
+import { assertCreditInvariant, postCreditEntry } from "@/lib/credits/ledger";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
 import { RefundExceedsChargeError } from "@/lib/credits/errors";
 
@@ -302,5 +302,44 @@ describe("scheduled-post refund ownership", () => {
     await refundCredits(input);
     fp.scheduledPosts.set(input.refId, { userId: "u1", publishTransport: "SWELLO" });
     expect(await refundCredits(input)).toMatchObject({ ok: true, duplicate: true, refundedCredits: 4 });
+  });
+});
+
+describe("refundCredits — restore packs first (LIFO vs plan-first spend)", () => {
+  async function purchaseTopUp(userId: string, credits: number, key: string) {
+    const account = await getOrCreateCreditAccount(userId);
+    return postCreditEntry({
+      creditAccountId: account.id,
+      type: "TOPUP",
+      amountCredits: credits,
+      refType: "STRIPE_TOPUP",
+      refId: key,
+      idempotencyKey: key,
+    });
+  }
+
+  it("a partial refund of a mixed spend restores purchased leftover first", async () => {
+    await getOrCreateCreditAccount("u1");
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 2 });
+    await purchaseTopUp("u1", 10, "pack-1");
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      ...EDIT_REF,
+      idempotencyKey: "mixed-charge",
+    });
+    // EDIT = 4: 2 from plan + 2 from pack. Refund 3 → 2 pack + 1 plan.
+    const res = await refundCredits({
+      userId: "u1",
+      ...EDIT_REF,
+      credits: 3,
+      idempotencyKey: "mixed-refund",
+    });
+    expect(res.ok).toBe(true);
+    const refund = [...fp.ledgerEntries.values()].find((e) => e.type === "REFUND")!;
+    expect(refund.planAmountCredits).toBe(1);
+    const account = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    expect(account?.planBalanceCredits.toNumber()).toBe(1);
   });
 });

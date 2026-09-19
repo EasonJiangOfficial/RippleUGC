@@ -293,19 +293,11 @@ export function CreditBalanceCard({
         </div>
       </div>
 
-      {/* REVERSAL of owner spec Q2 (2026-07-31, owner verbatim: "make it
-          rollover, including if they buy additional credits — I change my
-          mind"). Credits no longer expire at cycle end; the monthly allowance
-          is added ON TOP of whatever is left, and purchased credits roll over
-          too. See lib/credits/cycle-driver.ts.
-
-          This sentence sits where the balance is read because that is the only
-          place the rule is not a surprise. It said the OPPOSITE until today —
-          if you change the rollover policy, change this line in the same
-          commit. */}
+      {/* 2026-09-18 Q2 split: unused PLAN credits expire; bought packs stay.
+          If you change that rule, change this line in the same commit. */}
       <p className="mt-3 text-caption text-themed-dim">
-        Unused credits roll over: next month&apos;s allowance is added on top of
-        your balance.
+        Unused plan credits expire at the end of each month. Credits you buy
+        stay.
       </p>
 
       {!frozen && alert ? (

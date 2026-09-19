@@ -434,7 +434,9 @@ const RUNBOOK_PATH = fileURLToPath(
 // No default, no backfill; pending until the next production deploy.
 // 177 -> 179 on 2026-09-18: EditorOrgChargeSettings + EditorOrgChargeVideoRate
 // (org-editor default rate and per-video override). RLS in the same files.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 179;
+// 179 -> 180 on 2026-09-18: planBalanceCredits + planAmountCredits so unused
+// plan credits expire at cycle end while purchased packs stay.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 180;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
@@ -442,6 +444,7 @@ const EXPECTED_PENDING: string[] = [
   "20260917000000_user_welcome_video_seen_at",
   "20260918120000_editor_org_charge_settings",
   "20260918121000_editor_org_charge_video_rate",
+  "20260918180000_plan_balance_credits",
 ];
 
 function migrationDirs(): string[] {

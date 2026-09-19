@@ -1,11 +1,11 @@
 /**
  * U06 — THE CREDIT ALLOTMENT MUST FOLLOW THE MONEY.
  *
- * Two grant-sizing defects on the primary conversion path. Credits ROLL OVER
- * with no cap and no expiry sweep (lib/credits/cycle-driver.ts), so every
- * over-grant is PERMANENT free COGS — which is why every assertion below is on
- * the NET LEDGER POSITION (the balance, and the credits actually stamped on the
- * period's `CreditCycleEvent`), never on a return flag or a status code.
+ * Two grant-sizing defects on the primary conversion path. Unused PLAN leftover
+ * dies at the cycle boundary; purchased packs stay (lib/credits/cycle-driver.ts).
+ * Every assertion below is on the NET LEDGER POSITION (the balance, and the
+ * credits actually stamped on the period's `CreditCycleEvent`), never on a
+ * return flag or a status code.
  *
  * ═══ DEFECT 1 — THE ALLOTMENT WAS SIZED FROM THE TRIAL, NOT THE INVOICE ════
  * `activatePro` (app/api/stripe/webhook/route.ts) writes `plan: "PRO"` and the
@@ -197,7 +197,10 @@ describe("DEFECT 2 — one allotment per paid period, never a free partial one",
     await runCreditCycle({ now: new Date("2026-08-15T03:00:00.000Z") });
     await runCreditCycle({ now: new Date("2026-09-15T03:00:00.000Z") });
 
-    expect(await balanceOf("u_late")).toBe(2 * PRO_CREDITS);
+    // Pin moved 2026-09-18: unused PLAN leftover dies, then the new
+    // allotment lands. Both GRANT keys still exist — the fix deferred
+    // the key, it did not delete the grant.
+    expect(await balanceOf("u_late")).toBe(PRO_CREDITS);
     expect(grantEventKeys("u_late")).toEqual(["2026-08-15", "2026-09-15"]);
   });
 
