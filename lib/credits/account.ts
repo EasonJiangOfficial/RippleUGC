@@ -58,6 +58,8 @@ export interface CreditBalance {
   creditAccountId: string;
   userId: string;
   balanceCredits: number;
+  /** Leftover PLAN pile. Purchased leftover is balanceCredits - this. */
+  planBalanceCredits: number;
   currentCycleKey: string | null;
   status: "ACTIVE" | "FROZEN";
   /**
@@ -87,6 +89,7 @@ export async function getCreditBalance(
       creditAccountId: "",
       userId,
       balanceCredits: 0,
+      planBalanceCredits: 0,
       currentCycleKey: null,
       status: "ACTIVE",
       lifetimeGrantedCredits: 0,
@@ -99,6 +102,7 @@ export async function getCreditBalance(
     // `.toNumber()`: these four columns are `Prisma.Decimal` (2026-08-12),
     // and every consumer of `CreditBalance` expects a plain `number`.
     balanceCredits: row.balanceCredits.toNumber(),
+    planBalanceCredits: row.planBalanceCredits.toNumber(),
     currentCycleKey: row.currentCycleKey,
     status: row.status,
     lifetimeGrantedCredits: row.lifetimeGrantedCredits.toNumber(),

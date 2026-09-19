@@ -2,12 +2,11 @@
  * `grantCycleCredits` (lib/credits/cycle.ts) — the monthly allotment — plus the
  * OPERATOR-ONLY `expireCycleCredits` capability.
  *
- * ⚠️ 2026-07-31 — CREDITS ROLL OVER, REVERSING OWNER SPEC Q2 ("Monthly
- * allotment + top-ups, unused expire"). Nothing expires at a cycle boundary; the
- * balance accumulates, purchased TOPUP credits included. `expireCycleCredits`
- * survives ONLY as a hand-invoked support action (fraud, chargeback, closure)
- * and has no scheduled caller — the boundary-level proof of that lives in
- * __tests__/cycle-driver.test.ts.
+ * ⚠️ 2026-09-18 — unused PLAN leftover expires at a cycle boundary; purchased
+ * packs stay. That path is `expireUnusedPlanCredits` and is proven in
+ * __tests__/cycle-driver.test.ts. THIS FILE is the operator full-wipe:
+ * `expireCycleCredits` still zeros the whole balance (packs included) and has
+ * no scheduled caller.
  *
  * The grant is driven by a CRON, so it must be idempotent per (user, cycle): a
  * retried, redelivered or overlapping tick must never double-grant. That

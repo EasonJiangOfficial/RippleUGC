@@ -41,6 +41,7 @@ export interface FakeCreditAccountRow {
   id: string;
   userId: string;
   balanceCredits: number;
+  planBalanceCredits: number;
   currentCycleKey: string | null;
   // ⚠️ `number`, NOT `bigint`, SINCE 2026-08-12 — see the DECIMAL COERCION
   // note below. Both rollups can hold a fractional value now.
@@ -59,6 +60,7 @@ export interface FakeCreditLedgerEntryRow {
   type: string;
   amountCredits: number;
   balanceAfterCredits: number;
+  planAmountCredits: number | null;
   rateVersion: number;
   action: string | null;
   unitCount: number | null;
@@ -233,10 +235,11 @@ function matchesWhere(row: object, where: Record<string, unknown>): boolean {
 /** Decimal-column keys on each row shape — see the DECIMAL COERCION note above. */
 const ACCOUNT_DECIMAL_KEYS = [
   "balanceCredits",
+  "planBalanceCredits",
   "lifetimeGrantedCredits",
   "lifetimeSpentCredits",
 ] as const;
-const LEDGER_ENTRY_DECIMAL_KEYS = ["amountCredits", "balanceAfterCredits"] as const;
+const LEDGER_ENTRY_DECIMAL_KEYS = ["amountCredits", "balanceAfterCredits", "planAmountCredits"] as const;
 const CYCLE_EVENT_DECIMAL_KEYS = ["creditsApplied"] as const;
 
 function applyUpdateData(row: object, data: Record<string, unknown>): void {
@@ -331,6 +334,7 @@ export function createFakePrisma() {
         id: nextId("cacct"),
         userId: data.userId,
         balanceCredits: data.balanceCredits ?? 0,
+        planBalanceCredits: data.planBalanceCredits ?? 0,
         currentCycleKey: data.currentCycleKey ?? null,
         lifetimeGrantedCredits: data.lifetimeGrantedCredits ?? 0,
         lifetimeSpentCredits: data.lifetimeSpentCredits ?? 0,
@@ -446,6 +450,8 @@ export function createFakePrisma() {
         // BOTH as plain numbers internally, same as every other write path.
         amountCredits: toStoredNumber(data.amountCredits),
         balanceAfterCredits: toStoredNumber(data.balanceAfterCredits),
+        planAmountCredits:
+          data.planAmountCredits == null ? null : toStoredNumber(data.planAmountCredits),
       };
       ledgerEntries.set(row.id, row);
       ledgerByIdemKey.set(row.idempotencyKey, row.id);
