@@ -62,3 +62,12 @@ describe("pricing page renders no competitor-comparison section (follow-up remov
     expect(pricingActive).not.toMatch(/<CompetitorComparisonTable\b/);
   });
 });
+
+
+describe("landing mounts the Buffer / Repurpose compare (2026-09-18)", () => {
+  it("imports the new CompetitorCompare, not the old How we stack up table", () => {
+    expect(landingActive).toContain("CompetitorCompare");
+    expect(landingActive).toMatch(/<CompetitorCompare\s*\/>/);
+    expect(landingActive).not.toContain("CompetitorComparisonTable");
+  });
+});

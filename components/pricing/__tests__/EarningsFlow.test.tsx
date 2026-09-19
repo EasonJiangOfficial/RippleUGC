@@ -100,8 +100,11 @@ beforeEach(() => {
  * the other beats, so a test says which beat it means.
  */
 function advanceToReveal() {
-  for (let i = 0; i < FLOW_SCREENS.length; i++) {
-    fireEvent.click(screen.getByRole("button", { name: /Next|See what/i }));
+  for (let i = 0; i < FLOW_SCREENS.length + 2; i++) {
+    if (screen.queryByRole("button", { name: /Start over/i })) return;
+    const next = screen.queryByRole("button", { name: /Next|See what/i });
+    if (!next) return;
+    fireEvent.click(next);
   }
 }
 
@@ -375,11 +378,21 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     expect(active.querySelectorAll('[role="radio"]')).toHaveLength(0);
   });
 
-  it("selecting a chip does NOT auto-advance", () => {
-    // Auto-advance on selection is a screen-reader trap and steals the
-    // visitor's chance to change their mind.
+  it("selecting a chip goes to the next question", () => {
+    // Owner, 2026-09-18: if they pick an answer they should not have to
+    // hit Next. Arrow keys still only select — see the change-without-click
+    // test below.
     const { container } = render(<EarningsFlow />);
     fireEvent.click(within(container).getByText("10"));
+    expect(activeQuestion(container)).toContain(
+      "What's your base pay per video?",
+    );
+  });
+
+  it("arrowing a radio does NOT skip the screen", () => {
+    const { container } = render(<EarningsFlow />);
+    const ten = within(container).getByRole("radio", { name: /^10$/ });
+    fireEvent.change(ten, { target: { checked: true } });
     expect(activeQuestion(container)).toContain(
       "How many videos do you make in a day?",
     );
@@ -389,7 +402,6 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     const { container } = render(<EarningsFlow />);
     expect(screen.getByRole("button", { name: /Back/i })).toBeDisabled();
     fireEvent.click(within(container).getByText("10"));
-    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
     const active = container.querySelector('[data-flow-screen][data-active="true"]')!;
     const checked = active.querySelector<HTMLInputElement>(
@@ -1387,6 +1399,40 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
       container.querySelector("[data-flow-pick]")?.textContent?.toLowerCase(),
     ).toContain(expected.recommended);
   });
+
+  it("compares a VA month to the subscription, with checks on Ripple", () => {
+    // Owner, 2026-09-18: $2 / post / platform vs $2 all 4, and safer
+    // than VA / API (VPN drop = shadowban). Decide ends on this beat.
+    // VA price is videos/day × 30 × 4 platforms × $2 — their input, not a
+    // stored posted slider.
+    const needs: PlanNeeds = { posted: 150, edited: 60, boosted: 30, deals: 4 };
+    const { container } = runWith(needs);
+    const table = container.querySelector("[data-flow-va-compare]");
+    expect(table).not.toBeNull();
+    const text = table?.textContent ?? "";
+    expect(text).toContain("$2 / platform");
+    expect(text).toContain("$2 all 4");
+    expect(text).toContain("$1,200");
+    expect(text).toContain("Shadowban");
+    expect(text).toContain("Safe");
+    expect(container.querySelectorAll("[data-flow-va-row]")).toHaveLength(3);
+    expect(table?.querySelectorAll("svg").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("loads the VA price from videos a day × 30, not a stale posted count", () => {
+    const needs: PlanNeeds = { posted: 60, edited: 60, boosted: 30, deals: 2 };
+    const { container } = render(
+      <EarningsFlow
+        initialNeeds={needs}
+        initialAnswers={{ ...FLOW_DEFAULTS, videosPerDay: 10 }}
+      />,
+    );
+    advanceToPlanBeat();
+    expect(
+      container.querySelector('[data-flow-va-hero="other"]')?.textContent,
+    ).toBe("$2,400");
+  });
+
   it("SHOWS THE WORKING, on the CARDS beat where the three cards are", () => {
     /*
      * A bare verdict is an assertion the reader has to take on faith. The

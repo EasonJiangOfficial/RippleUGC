@@ -401,6 +401,28 @@ export function warmupMinutesSavedPerMonth(
   );
 }
 
+/**
+ * Owner, 2026-09-18: a VA to warm up and post is "$2 per post per platform".
+ * Ripple is "$2 total across all 4 platforms". The plan beat compares the
+ * visitor's own videos-a-day, times {@link DAYS_PER_MONTH}, at the VA rate.
+ *
+ * ⚠️ 4 IS {@link WARMUP_PLATFORMS_PER_ACCOUNT_SET}, not a second platform
+ * count. The same four accounts the warm-up model already names.
+ * ⛔ THE FIRST ARGUMENT IS VIDEOS A DAY, not a monthly count. The 30-day
+ * multiply lives here so JSX never does it.
+ */
+export const VA_WARM_POST_USD_PER_POST_PER_PLATFORM = 2;
+export const RIPPLE_WARM_POST_USD_PER_POST = 2;
+
+export function vaWarmPostMonthUsd(
+  videosPerDay: number,
+  platforms: number = WARMUP_PLATFORMS_PER_ACCOUNT_SET,
+): number {
+  const perDay = Math.max(0, Math.round(videosPerDay));
+  const p = Math.max(0, Math.round(platforms));
+  return perDay * DAYS_PER_MONTH * p * VA_WARM_POST_USD_PER_POST_PER_PLATFORM;
+}
+
 export interface DealCapacityProjection {
   /** The visitor's current-volume result. This is the primary estimate. */
   sameVolume: PlanProjection;

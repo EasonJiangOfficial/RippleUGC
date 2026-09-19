@@ -1390,3 +1390,124 @@ export function CreditSpend({
     </div>
   );
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   PLAN BEAT — VA vs Ripple
+   ══════════════════════════════════════════════════════════════════════════ */
+
+export interface VaCompareRow {
+  key: string;
+  label: string;
+  other: string;
+  ripple: string;
+}
+
+/**
+ * Two columns, checks on Ripple. Numbers arrive as props.
+ *
+ * Owner, 2026-09-18: subscription vs a VA at $2 / post / platform, Ripple at
+ * $2 across all four, and safer than VA / API (VPN drop = shadowban). Not a
+ * paragraph — a table with ticks.
+ */
+export function VaCompare({
+  otherLabel,
+  rippleLabel,
+  otherHero,
+  rippleHero,
+  rows,
+}: {
+  otherLabel: string;
+  rippleLabel: string;
+  otherHero?: string;
+  rippleHero?: string;
+  rows: VaCompareRow[];
+}) {
+  return (
+    <div
+      data-flow-va-compare=""
+      role="table"
+      className="mt-4 w-full max-w-[34rem]"
+    >
+      {otherHero && rippleHero ? (
+        <div className="mb-6 grid grid-cols-2 gap-3">
+          <div>
+            <p className="font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]">
+              {otherLabel}
+            </p>
+            <p
+              data-flow-va-hero="other"
+              className="nums mt-1 text-[clamp(1.75rem,5vw,3rem)] font-[700] leading-none tracking-[-0.02em] text-[var(--loud-muted)]"
+              dir="ltr"
+            >
+              {otherHero}
+            </p>
+          </div>
+          <div>
+            <p className="font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-text)]">
+              {rippleLabel}
+            </p>
+            <p
+              data-flow-va-hero="ripple"
+              className="nums mt-1 text-[clamp(1.75rem,5vw,3rem)] font-[700] leading-none tracking-[-0.02em] text-[var(--loud-text)]"
+              dir="ltr"
+            >
+              {rippleHero}
+            </p>
+          </div>
+        </div>
+      ) : null}
+      <div
+        role="row"
+        className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)] gap-2 border-b border-[var(--loud-hairline)] pb-2"
+      >
+        <div role="columnheader" />
+        <div
+          role="columnheader"
+          className="text-end font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]"
+        >
+          {otherLabel}
+        </div>
+        <div
+          role="columnheader"
+          className="text-end font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-text)]"
+        >
+          {rippleLabel}
+        </div>
+      </div>
+      {rows.map((row) => (
+        <div
+          key={row.key}
+          role="row"
+          data-flow-va-row={row.key}
+          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-2 border-b border-[var(--loud-hairline)] py-3 last:border-b-0"
+        >
+          <div
+            role="rowheader"
+            className="text-body-sm text-[var(--loud-muted)]"
+          >
+            {row.label}
+          </div>
+          <div
+            role="cell"
+            className="nums text-end text-body text-[var(--loud-muted)]"
+          >
+            {row.other}
+          </div>
+          <div
+            role="cell"
+            className="flex items-center justify-end gap-1.5 text-end"
+          >
+            <Check
+              className="h-4 w-4 shrink-0 text-[var(--loud-link)]"
+              aria-hidden="true"
+            />
+            <span className="nums text-body font-semibold text-[var(--loud-text)]">
+              {row.ripple}
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+

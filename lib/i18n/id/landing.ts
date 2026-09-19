@@ -445,6 +445,17 @@ export const landing = {
   "flow.result.plan":
     "Paket kamu",
   "flow.result.cards": "Berapa biayanya",
+  "flow.plan.vaHeading": "VA lawan Ripple",
+  "flow.plan.va.other": "VA / API",
+  "flow.plan.va.ripple": "Ripple",
+  "flow.plan.va.row.post": "Per postingan",
+  "flow.plan.va.other.post": "{rate} / platform",
+  "flow.plan.va.ripple.post": "{rate} semua {platforms}",
+  "flow.plan.va.row.month": "Bulan kamu",
+  "flow.plan.va.row.vpn": "VPN drop",
+  "flow.plan.va.other.vpn": "Shadowban",
+  "flow.plan.va.ripple.vpn": "Aman",
+
   "flow.result.next.plan":
     "Paket mana yang pas",
   "flow.result.next.cards":
@@ -710,6 +721,21 @@ export const landing = {
   // ─── Testimonials (the band between the still deep and the floor) ───────
   // The five quotes themselves are NOT here: a testimonial is a quotation and
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
+  "compare.heading": "Scheduler lawan Ripple",
+  "compare.row.month": "4 platform",
+  "compare.row.post": "Satu video",
+  "compare.row.edit": "Edit",
+  "compare.row.warmup": "Warmup",
+  "compare.row.vpn": "VPN drop",
+  "compare.price": "{price}/mo",
+  "compare.buffer.post": "Jadwal",
+  "compare.repurpose.post": "Salin",
+  "compare.ripple.post": "Satu post",
+  "compare.no": "Tidak",
+  "compare.yes": "Ya",
+  "compare.buffer.vpn": "Risiko API",
+  "compare.repurpose.vpn": "Risiko API",
+  "compare.ripple.vpn": "Aman",
   "testimonials.heading": "Kreator yang jalan pakai Ripple",
   "testimonials.role": "Kreator UGC",
   "testimonials.readMore": "Baca selengkapnya",
