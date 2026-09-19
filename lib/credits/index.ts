@@ -13,15 +13,15 @@
  * able to call `refundCredits`. Enforced at every depth by
  * lib/credits/__tests__/boundary.test.ts.
  *
- * ─── ⚠️ CREDITS ROLL OVER (2026-07-31, REVERSES OWNER SPEC Q2) ───────────
- * Spec Q2 read "Monthly allotment + top-ups, unused expire". The owner reversed
- * it. A cycle boundary now GRANTS the new allowance and EXPIRES NOTHING, so the
- * balance accumulates without limit — purchased TOPUP credits included. There is
- * no rollover cap and no inactivity expiry, deliberately.
+ * ─── ⚠️ UNUSED PLAN EXPIRES; PACKS STAY (2026-09-18, SECOND Q2) ──────────
+ * Unused CYCLE / PLAN_UPGRADE leftover dies at the next cycle boundary.
+ * Purchased TOPUP packs and the one-shot TRIAL grant stay. Live balances
+ * already on disk are grandfathered as purchased (`planBalanceCredits = 0`).
+ * The cron calls `expireUnusedPlanCreditsInTx`, never operator
+ * `expireCycleCredits` (that zeros packs too).
  *
- * `expireCycleCredits` is still exported below, but it is an OPERATOR/SUPPORT
- * capability (fraud, chargeback, account closure) with NO scheduled caller. Read
- * lib/credits/cycle.ts before wiring it into anything.
+ * `expireCycleCredits` is still exported below as an OPERATOR/SUPPORT
+ * capability (fraud, chargeback, account closure) with NO scheduled caller.
  *
  * ─── WHAT THIS MODULE OWNS, AND WHAT IT DOES NOT ─────────────────────────
  * Owns: the ledger, pricing, debit/refund/grant, balance reads, the operator
@@ -180,13 +180,24 @@ export {
 export {
   expireCycleCredits,
   expireCycleCreditsInTx,
+  expireUnusedPlanCredits,
+  expireUnusedPlanCreditsInTx,
   grantCycleCredits,
   grantCycleCreditsInTx,
   type ExpireCycleCreditsInput,
   type ExpireCycleCreditsResult,
+  type ExpireUnusedPlanCreditsInput,
+  type ExpireUnusedPlanCreditsResult,
   type GrantCycleCreditsInput,
   type GrantCycleCreditsResult,
 } from "./cycle";
+
+export {
+  nextPlanBalanceCredits,
+  refundPlanAmountCredits,
+  resolvePlanAmountCredits,
+  PLAN_GRANT_REF_TYPES,
+} from "./plan-balance";
 
 // ─── Ledger primitives + reconciliation ────────────────────────────────────
 export {

@@ -28,7 +28,7 @@ Open sub-questions (ask later, do not assume):
 
 ## Q2 — Replenishment and expiry
 
-> ⛔ **REVERSED 2026-07-31. Read the reversal below before the original.**
+> ⛔ **REVERSED 2026-07-31, then SPLIT 2026-09-18. Read both below.**
 
 ### Original decision (2026-07-30) — NO LONGER TRUE
 
@@ -75,6 +75,22 @@ Owner, verbatim:
    the dated-bucket schema change the original decision was trying to avoid.
 
 End-of-cycle dumping is no longer a concern: there is no reset to dump before.
+
+### SPLIT — plan expires, packs stay (2026-09-18)
+
+Owner asked for Higgsfield's rule: unused credits that come with the plan die
+at the end of each billing cycle; purchased credit packs stay.
+
+- Unused PLAN leftover (`CYCLE` / `PLAN_UPGRADE` grants) expires at the
+  boundary. The driver expires then grants in the same transaction.
+- Purchased packs (`TOPUP`) and the trial grant (`TRIAL`) do not expire.
+- Existing live balances are grandfathered as purchased
+  (`planBalanceCredits` defaults to 0) so the 2026-07-31 rollover promise is
+  not clawed back.
+- Spend is plan-first. A refund restores packs first so a mixed spend cannot
+  convert packs into expiring plan credits.
+- `expireCycleCredits` remains operator-only and still zeros the entire
+  balance, packs included. The cron calls `expireUnusedPlanCreditsInTx`.
 
 ## Q3 — Debit timing
 

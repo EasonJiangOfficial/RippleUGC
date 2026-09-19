@@ -10778,10 +10778,18 @@ model CreditAccount {
   /// environment when this moved, so there was no data to convert.
   balanceCredits Decimal @default(0) @db.Decimal(12, 2)
 
-  /// The billing cycle the current balance belongs to, e.g. "2026-07".
-  /// INFORMATIONAL/observability only — no logic branches on it, and it is
-  /// NOT what makes grant/expiry idempotent (CreditCycleEvent is). Kept so an
-  /// operator can see at a glance which cycle a stale balance is from.
+  /// Cached leftover of the last CYCLE / PLAN_UPGRADE grant. Purchased packs
+  /// live in `balanceCredits - planBalanceCredits`. Cycle expiry zeros ONLY
+  /// this pile. TOPUP / TRIAL / ADJUSTMENT never add to it.
+  ///
+  /// Existing rows default to 0 so already-promised rollover is treated as
+  /// purchased and is not clawed back (2026-09-18 Q2 split).
+  planBalanceCredits Decimal @default(0) @db.Decimal(12, 2)
+
+  /// The billing cycle the current PLAN leftover belongs to, e.g. "2026-07".
+  /// The cycle driver expires leftover plan when this key is strictly behind
+  /// the period about to open. Grant/expiry idempotency is still
+  /// CreditCycleEvent, not this column.
   currentCycleKey String?
 
   /// Lifetime rollups (cache; derivable) for the balance page + reconciliation.
@@ -10968,6 +10976,12 @@ model CreditLedgerEntry {
   /// `Decimal`, matching `amountCredits` and `CreditAccount.balanceCredits` —
   /// see there for why.
   balanceAfterCredits Decimal @db.Decimal(12, 2)
+
+  /// Signed slice of `amountCredits` that moved the plan pile. Null on rows
+  /// written before 2026-09-18. A DEBIT of -10 that ate 4 plan stores -4; the
+  /// matching REFUND stores +4 so a pack refund cannot become expiring plan
+  /// credits (and a plan refund cannot become a permanent pack).
+  planAmountCredits Decimal? @db.Decimal(12, 2)
 
   /// Which version of the rate table (lib/credits/rates.ts) priced this entry.
   /// Stamped on EVERY type, not just DEBIT, so the pricing regime in force is

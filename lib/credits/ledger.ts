@@ -16,18 +16,19 @@
  *
  *     balanceCredits = Σ CreditLedgerEntry.amountCredits   (signed, all types)
  *
- * That is the whole invariant, with no cycle-scoping. Two things keep it true:
+ * That is the whole invariant, with no cycle-scoping of the SUM. Two things
+ * keep it true:
  *
- *   - ⚠️ CREDITS ROLL OVER (2026-07-31, reverses spec Q2). A cycle boundary
- *     grants and expires NOTHING, so there is no periodic reset to scope the sum
- *     around and a single undated bucket is sufficient. The dated-bucket
- *     question ("which credits die first") only arises if a rollover cap or an
- *     inactivity expiry is ever added — see lib/credits/cycle-driver.ts;
- *   - EXPIRY, where an operator does invoke it, is posted as a real negative
- *     EXPIRY entry rather than by resetting the column. `expireCycleCredits`
- *     MUST never be reimplemented as a direct write to `balanceCredits`; doing
- *     so would make the cache permanently disagree with the entry sum and
- *     silently disable reconciliation forever. There is a test pinning this.
+ *   - ⚠️ 2026-09-18 Q2 SPLIT. Unused PLAN credits expire at cycle end;
+ *     purchased packs stay. `planBalanceCredits` is a second cache of the
+ *     leftover plan pile (spend plan-first). The total still sums every
+ *     signed entry. Existing rows stay at planBalance=0 so promised rollover
+ *     is treated as purchased.
+ *   - EXPIRY is posted as a real negative EXPIRY entry rather than by
+ *     resetting the column. Automatic expiry zeros ONLY the plan pile
+ *     (`expireUnusedPlanCreditsInTx`). `expireCycleCredits` still zeros the
+ *     ENTIRE balance and is operator-only. Neither MUST ever be a direct
+ *     write to `balanceCredits`.
  *
  * Two further rollups are cached and independently cross-checked, giving
  * `assertCreditInvariant` three chances to notice drift instead of one:
@@ -70,6 +71,7 @@ import {
   MAX_CREDIT_AMOUNT,
   type PrismaTx,
 } from "./tx";
+import { nextPlanBalanceCredits, resolvePlanAmountCredits } from "./plan-balance";
 
 export type { PrismaTx } from "./tx";
 
@@ -102,6 +104,12 @@ export interface PostCreditEntryInput {
   /** Set `CreditAccount.currentCycleKey` in the same CAS write. Used by
    *  grantCycleCredits so the account records which cycle it is on. */
   setCurrentCycleKey?: string | null;
+  /**
+   * REFUND only: how many of this refund restore the plan pile. Computed by
+   * `refundCreditsInTx` from the original DEBIT split. Other types ignore this
+   * and derive the slice from type + refType.
+   */
+  planAmountCredits?: number | null;
 }
 
 type LedgerEntryRow = Awaited<ReturnType<PrismaTx["creditLedgerEntry"]["findUniqueOrThrow"]>>;
@@ -247,6 +255,19 @@ export async function postCreditEntryInTx(
   // amount) increases it, a REFUND (positive amount) decreases it.
   const spentDelta = SPENT_ROLLUP_TYPES.includes(input.type) ? -input.amountCredits : 0;
 
+  const planAmountCredits = resolvePlanAmountCredits({
+    type: input.type,
+    signedAmountCredits: input.amountCredits,
+    planBalanceCredits: account.planBalanceCredits.toNumber(),
+    refType: input.refType ?? null,
+    explicitPlanAmountCredits: input.planAmountCredits,
+  });
+  const nextPlan = nextPlanBalanceCredits(
+    account.planBalanceCredits.toNumber(),
+    planAmountCredits,
+    newBalance.toNumber(),
+  );
+
   const accountCas = await tx.creditAccount.updateMany({
     // THE CAS. `version` AND `status` both in the predicate: two concurrent
     // writers that read the same pre-image can never both commit, and a
@@ -254,6 +275,7 @@ export async function postCreditEntryInTx(
     where: { id: account.id, version: account.version, status: account.status },
     data: {
       balanceCredits: newBalance,
+      planBalanceCredits: new Prisma.Decimal(nextPlan),
       version: { increment: 1 },
       // `lifetimeGrantedCredits` / `lifetimeSpentCredits` are ALSO `Decimal`
       // (not `BigInt`) since 2026-08-12: the trial grant sums a per-platform
@@ -284,6 +306,7 @@ export async function postCreditEntryInTx(
         type: input.type,
         amountCredits: input.amountCredits,
         balanceAfterCredits: newBalance,
+        planAmountCredits,
         rateVersion: input.rateVersion ?? CREDIT_RATE_VERSION,
         action: input.action ?? null,
         unitCount: input.unitCount ?? null,

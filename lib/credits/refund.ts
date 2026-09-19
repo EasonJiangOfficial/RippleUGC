@@ -43,6 +43,7 @@ import {
   RefundExceedsChargeError,
 } from "./errors";
 import { postCreditEntryInTx } from "./ledger";
+import { refundPlanAmountCredits } from "./plan-balance";
 import { isHalfCreditMultiple } from "./rates";
 import { acquireCreditAccountLock, CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
 
@@ -280,6 +281,28 @@ export async function refundCreditsInTx(
     );
   }
 
+  const [debitRows, refundRows] = await Promise.all([
+    tx.creditLedgerEntry.findMany({
+      where: { creditAccountId: account.id, refType: input.refType, refId: input.refId, type: "DEBIT" },
+    }),
+    tx.creditLedgerEntry.findMany({
+      where: { creditAccountId: account.id, refType: input.refType, refId: input.refId, type: "REFUND" },
+    }),
+  ]);
+  const planCharged = debitRows.reduce(
+    (sum, row) => sum + Math.max(0, -(row.planAmountCredits?.toNumber() ?? 0)),
+    0,
+  );
+  const planAlreadyRefunded = refundRows.reduce(
+    (sum, row) => sum + Math.max(0, row.planAmountCredits?.toNumber() ?? 0),
+    0,
+  );
+  const planAmountCredits = refundPlanAmountCredits({
+    requestedCredits: requested,
+    refundableCredits: bound.refundableCredits,
+    planRefundableCredits: Math.max(0, planCharged - planAlreadyRefunded),
+  });
+
   const posted = await postCreditEntryInTx(tx, {
     creditAccountId: account.id,
     type: "REFUND",
@@ -289,6 +312,7 @@ export async function refundCreditsInTx(
     refId: input.refId,
     idempotencyKey: input.idempotencyKey,
     memo: input.memo ?? null,
+    planAmountCredits,
   });
 
   return {

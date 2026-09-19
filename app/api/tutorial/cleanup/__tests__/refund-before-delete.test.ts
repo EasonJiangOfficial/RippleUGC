@@ -151,6 +151,7 @@ async function seedPaidTutorialPost(postId: string, credits = 1) {
       type: "DEBIT",
       amountCredits: -credits,
       balanceAfterCredits: 10 - credits,
+      planAmountCredits: 0,
       rateVersion: 1,
       action: "PREMIUM_POST",
       unitCount: credits,
