@@ -81,6 +81,7 @@ import {
   FLOW_DEFAULTS,
   MAX_UPLIFT_SHARE,
   computePlanVideoDay,
+  potentialDealsForPlan,
   type EarningsFlowInput,
   type PlanEditingBudget,
 } from "@/lib/landing/earnings-flow";
@@ -297,47 +298,19 @@ export function planEditingBudget(
   tier: SoldTier,
 ): PlanEditingBudget {
   const needs = clampNeeds(input);
-  const perEdit = estimateCreditsFor({
-    premiumPosts: 0,
-    edits: 1,
-    platforms: BOOSTED_PLATFORMS,
-  }).totalCredits;
-  const boostedCredits = estimateCreditsFor({
-    premiumPosts: needs.boosted,
-    edits: 0,
-    platforms: BOOSTED_PLATFORMS,
-  }).totalCredits;
-  /**
-   * ⛳ AND THE BOOSTED **DEAL SLOTS**, WHICH IS THE SECOND THING THAT SEPARATES
-   * PRO FROM MAX (2026-09-04). Owner: *"is there a piece of information you
-   * dont have thats making max and pro posting the same"*.
-   *
-   * There was. A boosted DEAL past the tier's included count is a RECURRING
-   * monthly charge (`BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`) and PRO includes one
-   * against MAX's three — so a creator running three boosted deals pays PRO for
-   * two of them every month out of the same 90 credits that were going to buy
-   * the editing. It was already priced in `TierFit.creditsForDeals` and drawn
-   * on the spend bar; it was NOT taken out of the edit budget, so PRO's
-   * modelled day was spending credits it had already committed.
-   * ⛔ Priced through `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`, never by hand.
-   */
-  const extraBoostedDeals = Math.max(
-    0,
-    boostedDealsFor(needs) - INCLUDED_BOOSTED_CAMPAIGNS[tierKey(tier)],
-  );
-  const dealCredits = extraBoostedDeals * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
   // `null` for a tier outside the credit system (LITE), which is exactly
   // "can edit nothing" here — and `PLAN_AUTOMATED_LEGS` already agrees.
   const included = monthlyCreditAllotment(tierKey(tier) as PrismaPlan) ?? 0;
+  /**
+   * ⛳ Owner, 2026-09-19: *"max covers editing im not sure why it's not
+   * being counted"*. Leftover-after-boosting used to land on 0 and the
+   * time bar printed "0 of 120 edited" on a tier that includes editing.
+   * Boosting still spends on the credit bar (`creditsForBoosted` /
+   * `creditsForDeals`). It does not zero the edit LEG.
+   */
   return {
     editedShare: needs.posted > 0 ? needs.edited / needs.posted : 0,
-    maxEditedPerMonth:
-      perEdit > 0
-        ? Math.max(
-            0,
-            Math.floor((included - boostedCredits - dealCredits) / perEdit),
-          )
-        : 0,
+    maxEditedPerMonth: included > 0 ? Number.MAX_SAFE_INTEGER : 0,
   };
 }
 
@@ -585,14 +558,9 @@ export function recommendPlan(
   const perDealRate =
     day && needs.deals > 0 ? day.videosPerDay / needs.deals : 0;
   const dealsPossible = Object.fromEntries(
-    SOLD_TIERS.map((tier, i) => [
+    SOLD_TIERS.map((tier) => [
       tier,
-      perDealRate > 0
-        ? Math.min(
-            Math.floor((days[i]?.videosPerDay ?? postsPerDay) / perDealRate),
-            PLAN_LIMITS[tier].campaigns,
-          )
-        : 0,
+      needs.deals > 0 ? potentialDealsForPlan(tier, needs.deals) : 0,
     ]),
   ) as Record<SoldTier, number>;
   const platforms = BOOSTED_PLATFORMS;

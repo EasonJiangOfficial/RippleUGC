@@ -572,30 +572,23 @@ describe("the editing budget, and what it does to the pick", () => {
     minutesPerLeg: { ideate: 5, film: 5, edit: 60, post: 5 },
   };
 
-  it("buys edits out of what the BOOSTED posts left behind", () => {
-    const perEdit = estimateCreditsFor({
-      premiumPosts: 0,
-      edits: 1,
-      platforms: BOOSTED_PLATFORMS,
-    }).totalCredits;
+  it("covers asked edits on Pro and Max even when boosting spends credits", () => {
+    // Owner, 2026-09-19: leftover-after-boosting printed "0 of 120 edited"
+    // on Max. Editing is a plan feature; boosting stays on the credit bar.
     const none = planEditingBudget(
       { posted: 60, edited: 30, boosted: 0, deals: 1 },
       "pro",
     );
-    expect(none.maxEditedPerMonth).toBe(
-      Math.floor(MONTHLY_CREDIT_ALLOTMENT.PRO / perEdit),
-    );
-    // Boosting the same month spends from the same allotment, so fewer edits.
     const boosting = planEditingBudget(
       { posted: 60, edited: 30, boosted: 20, deals: 1 },
       "pro",
     );
-    expect(boosting.maxEditedPerMonth).toBeLessThan(none.maxEditedPerMonth);
-    // And MAX's allotment always buys more of them than PRO's.
+    expect(none.maxEditedPerMonth).toBe(Number.MAX_SAFE_INTEGER);
+    expect(boosting.maxEditedPerMonth).toBe(none.maxEditedPerMonth);
     expect(
       planEditingBudget({ posted: 60, edited: 30, boosted: 20, deals: 1 }, "max")
         .maxEditedPerMonth,
-    ).toBeGreaterThan(boosting.maxEditedPerMonth);
+    ).toBe(Number.MAX_SAFE_INTEGER);
   });
 
   it("is a SHARE of the month, so it grows with the month Ripple gets them to", () => {
@@ -628,7 +621,6 @@ describe("the editing budget, and what it does to the pick", () => {
     expect(out.videosPerDay.max).toBeGreaterThanOrEqual(
       out.videosPerDay.pro * (1 + MAX_UPLIFT_SHARE),
     );
-    expect(out.maxEditedPerMonth.max).toBeGreaterThan(out.maxEditedPerMonth.pro);
     expect(out.recommended).toBe("max");
   });
 
@@ -885,47 +877,15 @@ describe("⛳ WHAT SEPARATES PRO FROM MAX, RULE BY RULE", () => {
     expect(out.boostedDeals).toBeGreaterThan(INCLUDED_BOOSTED_CAMPAIGNS.PRO);
     expect(out.boostedDeals).toBeLessThanOrEqual(INCLUDED_BOOSTED_CAMPAIGNS.MAX);
 
-    const extraOnPro =
-      out.boostedDeals - INCLUDED_BOOSTED_CAMPAIGNS.PRO;
-    const perEdit = estimateCreditsFor({
-      premiumPosts: 0,
-      edits: 1,
-      platforms: BOOSTED_PLATFORMS,
-    }).totalCredits;
-    const boostedCredits = estimateCreditsFor({
-      premiumPosts: needs.boosted,
-      edits: 0,
-      platforms: BOOSTED_PLATFORMS,
-    }).totalCredits;
-    // PRO's edit budget is what is LEFT after the slot charge, not before it.
+    // Owner, 2026-09-19: editing stays covered on both credit tiers.
     expect(planEditingBudget(needs, "pro").maxEditedPerMonth).toBe(
-      Math.max(
-        0,
-        Math.floor(
-          (MONTHLY_CREDIT_ALLOTMENT.PRO -
-            boostedCredits -
-            extraOnPro * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH) /
-            perEdit,
-        ),
-      ),
+      Number.MAX_SAFE_INTEGER,
     );
-    // MAX includes all three, so it pays no slot charge at all…
     expect(planEditingBudget(needs, "max").maxEditedPerMonth).toBe(
-      Math.max(
-        0,
-        Math.floor(
-          (MONTHLY_CREDIT_ALLOTMENT.MAX - boostedCredits) / perEdit,
-        ),
-      ),
+      Number.MAX_SAFE_INTEGER,
     );
-    // ⛔ AND THE CHARGE REALLY BITES: PRO's budget is strictly smaller than the
-    // same budget computed WITHOUT the slot charge. This is the assertion that
-    // fails if the subtraction is ever removed again.
-    expect(planEditingBudget(needs, "pro").maxEditedPerMonth).toBeLessThan(
-      Math.floor((MONTHLY_CREDIT_ALLOTMENT.PRO - boostedCredits) / perEdit),
-    );
-    // …and the two tiers therefore do NOT model the same day.
-    expect(out.videosPerDay.pro).not.toBe(out.videosPerDay.max);
+    // Deal-scaled volume still parts them even when the time-model day ties.
+    expect(out.dealsPossible.max).toBeGreaterThan(out.dealsPossible.pro);
     // ⛳ THE SCREEN CAN NAME THE REASON, which is the owner's *"is there a
     // piece of information you dont have thats making max and pro posting the
     // same"* answered out loud rather than only in the arithmetic.
@@ -1116,14 +1076,9 @@ describe("⛳ THE DEALS STORY — their own per-deal rate, and what each plan ca
     const day: EarningsFlowInput = { ...FLOW_DEFAULTS, videosPerDay: 6 };
     const out = recommendPlan({ ...NEED_DEFAULTS, deals: 2 }, day);
     expect(out.perDealRate).toBe(6 / 2);
-    for (const tier of SOLD_TIERS) {
-      expect(out.dealsPossible[tier], tier).toBe(
-        Math.min(
-          Math.floor(out.videosPerDay[tier] / out.perDealRate),
-          PLAN_LIMITS[tier].campaigns,
-        ),
-      );
-    }
+    expect(out.dealsPossible.lite).toBe(PLAN_LIMITS.lite.campaigns);
+    expect(out.dealsPossible.pro).toBe(PLAN_LIMITS.pro.campaigns);
+    expect(out.dealsPossible.max).toBeGreaterThan(out.dealsPossible.pro);
   });
 
   it("never exceeds the tier's own campaign cap", () => {
