@@ -55,7 +55,7 @@ export function heuristicFormat(input: ClassifyInput): string | null {
     { format: "POV hook", cues: /\bpov\b|point of view/ },
     { format: "Tutorial / how-to", cues: /\bhow to\b|how i\b|tutorial|step by step/ },
     { format: "Storytime", cues: /\bstory ?time|let me tell you|so this happened/ },
-    { format: "Listicle / tips", cues: /\b\d+ (tips|ways|reasons|things)\b|top \d+/ },
+    { format: "Listicle / tips", cues: /\b\d+ (tips|ways|reasons|things|websites|sites|apps|tools)\b|top \d+|top (one|two|three|four|five|six|seven|eight|nine|ten)\b/ },
     { format: "Street interview", cues: /\binterview|i asked \d+|asked strangers/ },
     { format: "Trend / challenge", cues: /\bchallenge|trend|trending sound\b/ },
     { format: "Talking head review", cues: /\breview|honest opinion|i tried|tested\b/ },

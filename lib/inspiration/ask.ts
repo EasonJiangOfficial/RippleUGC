@@ -41,6 +41,10 @@ import {
   type AskIntent,
   type AskRequestedCount,
 } from "./ask-intent";
+import {
+  detectAskFormatPattern,
+  rewriteAskVideoSearchQuery,
+} from "./ask-format-query";
 import { parseAskTimeWindow, type AskTimeWindow } from "./ask-time";
 import {
   ASK_MAX_LADDER_PROBES,
@@ -1189,7 +1193,11 @@ async function popularCreatorVideoSearch(
   // and use the stricter name floor — see ASK_NAME_TOKEN_MIN_LENGTH. Tokens
   // consumed by scope resolution (a matched campaign name) never become
   // keyword predicates — see AskRetrievalFilters.consumedTokens.
-  const consumed = new Set(filters.consumedTokens ?? []);
+  const formatPattern = detectAskFormatPattern(question);
+  const consumed = new Set([
+    ...(filters.consumedTokens ?? []),
+    ...(formatPattern?.consumedTokens ?? []),
+  ]);
   const captionTokens = tokenizeAskQuestion(question).filter(
     (t) => !consumed.has(t),
   );
@@ -1202,7 +1210,23 @@ async function popularCreatorVideoSearch(
   const usernameOr = nameTokens.map((t) => ({
     creator: { username: { contains: t, mode: "insensitive" as const } },
   }));
-  const tokenOr = [...captionOr, ...usernameOr];
+  // Format asks live on hook / transcript / format — leftover words like
+  // "three" or "website" must not be required in the caption.
+  const formatOr = (formatPattern?.needles ?? [])
+    .map((n) => {
+      let next = n;
+      for (const token of consumed) {
+        next = next.replace(new RegExp(`\\b${token}\\b`, "ig"), " ");
+      }
+      return next.replace(/\s+/g, " ").trim();
+    })
+    .filter((n) => n.length >= 3)
+    .flatMap((n) => [
+      { hook: { contains: n, mode: "insensitive" as const } },
+      { transcript: { contains: n, mode: "insensitive" as const } },
+      { format: { contains: n, mode: "insensitive" as const } },
+    ]);
+  const tokenOr = [...captionOr, ...usernameOr, ...formatOr];
 
   // The time window and the transcript requirement sit OUTSIDE `withTokens`
   // on purpose: the keyword widen-on-miss below re-runs without the token
@@ -1947,7 +1971,9 @@ async function retrieveVideosOnce(
 ): Promise<VideoRetrievalResult> {
   let videoSearchResults: TrendVideoSearchResult[] = [];
   try {
-    videoSearchResults = await searchTrendVideos(question, {
+    videoSearchResults = await searchTrendVideos(
+      rewriteAskVideoSearchQuery(question),
+      {
       nicheId: filters.nicheId,
       nicheIds: filters.nicheIds,
       excludeNicheIds: filters.excludeNicheIds,
@@ -2071,7 +2097,9 @@ async function askQueryEmbedding(
 ): Promise<readonly number[] | null> {
   if (!hasOpenAIKey()) return null;
   try {
-    const embedding = await embedText(question.trim());
+    const embedding = await embedText(
+      rewriteAskVideoSearchQuery(question).trim(),
+    );
     return embedding && embedding.length === EMBEDDING_DIMENSIONS
       ? embedding
       : null;
@@ -2658,10 +2686,16 @@ export async function retrieveAskContext(
   // niche or a creator handle, and no other honesty channel fired. A question
   // with no subject words at all ("what's trending this week?") is genuinely
   // answered by the corpus top, so it must stay silent here.
+  // A format-pattern ask already named its subject (the hook / listicle).
+  // Leftover words like "three" / "website" are format descriptors, not an
+  // unmatched niche/campaign/creator — treating them as a total miss is
+  // what made the agent say the corpus had no matching items.
+  const formatPattern = detectAskFormatPattern(question);
   const unmatchedSubjectTokens =
     !filters.nicheName &&
     !filters.campaignName &&
     !widened &&
+    !formatPattern &&
     extractAskCreatorHandles(question).length === 0
       ? tokenizeAskQuestionForNames(question)
       : [];
@@ -2679,6 +2713,7 @@ export async function retrieveAskContext(
   const scopeNote = describeAskScope(intent, {
     campaignName: filters.campaignName,
     nicheName: filters.nicheName,
+    formatPattern,
     widenedTokens: widenedTokens.length > 0 ? widenedTokens : null,
     videosBelowSimilarityFloor,
     weakMatchTokens: videoWeakMatchTokens,

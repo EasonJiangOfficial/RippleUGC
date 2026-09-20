@@ -49,6 +49,10 @@ import {
   describeAskFallback,
   type AskFallbackReport,
 } from "./ask-fallback";
+import {
+  detectAskFormatPattern,
+  type AskFormatPattern,
+} from "./ask-format-query";
 
 /**
  * The most items ONE ask may retrieve, whatever number it names.
@@ -490,7 +494,11 @@ export function classifyAskEntityIntent(question: string): AskIntent {
     if (aspect !== "hook" && HOOK_ASPECT_TOKENS.has(t)) aspect = "hook";
     if (aspect === null && SCRIPT_ASPECT_TOKENS.has(t)) aspect = "script";
   }
-  const popularityRanked = isPopularityRankedAsk(question);
+  // A top-N-SUBJECT ask ("top three website videos") matches `\btop\b` but
+  // is a FORMAT, not a view ranking — see ./ask-format-query.ts.
+  const popularityRanked =
+    isPopularityRankedAsk(question) &&
+    detectAskFormatPattern(question) === null;
   if (named.length === 1) {
     return { entity: named[0]!, ambiguous: false, popularityRanked, aspect };
   }
@@ -646,6 +654,13 @@ export function describeAskScope(
      * dishonesty as hiding one that did.
      */
     fallback?: AskFallbackReport | null;
+    /**
+     * The question named a video FORMAT (listicle / pasted hook), so
+     * retrieval searched hooks, scripts and format labels — not leftover
+     * words as caption keywords. Announced so the answer does not open
+     * with "no matching items for three or website".
+     */
+    formatPattern?: AskFormatPattern | null;
   } = {},
 ): string {
   const parts: string[] = [];
@@ -665,6 +680,14 @@ export function describeAskScope(
       `The question is about ${intent.entity.toUpperCase()}S, so ONLY ${intent.entity}s ` +
         `were retrieved. Do not answer about the other entity types, and do not ` +
         `apologise for their absence.`,
+    );
+  }
+  if (scope.formatPattern) {
+    parts.push(
+      `The question named a video FORMAT (${scope.formatPattern.kind}) whose ` +
+        `HOOK/SCRIPT sounds like "${scope.formatPattern.hook}". Retrieval ` +
+        `searched hooks, scripts, and format labels for that pattern — not ` +
+        `leftover words as caption keywords. Lead with the matching openings.`,
     );
   }
   if (intent.aspect) {
