@@ -68,14 +68,24 @@ export function initErrorCapture() {
   // ── Capture unhandled promise rejections ──────────────────
   window.addEventListener("unhandledrejection", (event) => {
     const reason = event.reason;
-    const message = reason instanceof Error
-      ? reason.message
-      : typeof reason === "string" ? reason : JSON.stringify(reason);
+    // Never serialize a rejection object. It may be cyclic or contain a
+    // request body, and a throw here used to stop alert forwarding entirely.
+    let message = "Non-Error promise rejection";
+    let stack: string | undefined;
+    if (typeof reason === "string") message = reason;
+    else if (typeof reason === "object" && reason !== null) {
+      try {
+        if (typeof reason.message === "string") message = reason.message;
+      } catch { /* hostile getter: retain generic summary */ }
+      try {
+        if (typeof reason.stack === "string") stack = reason.stack;
+      } catch { /* hostile getter: omit stack */ }
+    }
     push({
       timestamp: new Date().toISOString(),
       type: "rejection",
-      message,
-      stack: reason instanceof Error ? reason.stack : undefined,
+      message: message.slice(0, 1_000),
+      stack: stack?.slice(0, 4_000),
     });
     // Automatic alert forwarding (deduped + noise-filtered inside reportClientError).
     reportClientError("unhandledrejection", reason);
