@@ -811,6 +811,20 @@ describe("fetchSingleVideo — TikTok via RapidAPI, oEmbed-only fallback, NEVER 
     expect(meta.author).toBeNull();
   });
 
+  it("recovers a short-link video id from TikTok's oEmbed markup", async () => {
+    const shortUrl = "https://vm.tiktok.com/ZMabc123/";
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      title: "short link caption",
+      html: '<blockquote class="tiktok-embed" cite="https://www.tiktok.com/@creator/video/6718335390845095173" data-video-id="6718335390845095173"></blockquote>',
+    }), { status: 200 }));
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(shortUrl);
+
+    expect(meta.platformVideoId).toBe("6718335390845095173");
+    expect(mockExecFile).not.toHaveBeenCalled();
+  });
+
   it("falls back to oEmbed (NEVER yt-dlp) when the RapidAPI result is empty", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
