@@ -692,6 +692,61 @@ describe("POST /api/stripe/checkout", () => {
     expect(body.url).toBe("https://checkout.stripe.test/trial-max");
   });
 
+  it("lets a subscriber reselect the same price to clear a scheduled cancellation", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+      stripePriceId: "price_pro_month",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      cancel_at: 1_800_000_000,
+      cancel_at_period_end: false,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_1",
+      expect.objectContaining({ cancel_at: null }),
+      expect.anything(),
+    );
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("treats an unchanged same-price subscription as a no-op", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+      stripePriceId: "price_pro_month",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      cancel_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+
   it("still 409s ADMIN as already subscribed", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
