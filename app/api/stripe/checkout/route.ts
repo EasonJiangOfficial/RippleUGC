@@ -24,7 +24,6 @@ import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/che
 import {
   applyV2LoyaltyDiscountToCheckoutSessionParams,
   V2_LOYALTY_MEMBERSHIP_INCLUDE,
-  isCreatorTrialPlanChoice,
 } from "@/lib/billing/v2-loyalty";
 // ⛔ ONE in-place update path for every surface that sells to a LIVE
 // subscriber — /pricing, /billing AND /pricing/decide. See its header: the
@@ -116,14 +115,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
 
-  if (
-    hasLiveSubscription &&
-    user.plan === parsed.data.tier &&
-    user.stripePriceId === priceId &&
-    !isCreatorTrialPlanChoice(user)
-  ) {
-    return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
-  }
+  // The DB's price cannot tell whether Stripe has a pending cancellation.
+  // Even a same-price choice must reach applyLivePlanChange: it clears a
+  // scheduled cancellation, or returns a no-op for an unchanged live sub.
 
   // ═══ MONEY DOWN, NARROWED TO THE COMMITMENT — OWNER RULING 2026-08-31 ═══
   //

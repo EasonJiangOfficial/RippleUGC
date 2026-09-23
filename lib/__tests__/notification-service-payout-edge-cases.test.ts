@@ -17,7 +17,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
-  notification: { create: vi.fn() },
+  notification: { create: vi.fn(), findUnique: vi.fn() },
   user: { findUnique: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -52,6 +52,7 @@ function createdData(): {
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.notification.create.mockResolvedValue({ id: "notif-1" });
+  mockPrisma.notification.findUnique.mockResolvedValue(null);
   // No user email → email step is skipped, isolating the mapping logic.
   mockPrisma.user.findUnique.mockResolvedValue({ email: null });
   mockSend.mockResolvedValue({ id: "email-1" });

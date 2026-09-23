@@ -40,16 +40,29 @@ interface ReportExtra {
 const DEDUP_MS = 30_000;
 const recentlySent = new Map<string, number>();
 
-function extract(error: unknown): { name: string; message: string; stack?: string } {
-  if (error instanceof Error) {
-    return { name: error.name || "Error", message: error.message || "", stack: error.stack };
-  }
-  if (typeof error === "string") return { name: "Error", message: error };
+function stringField(error: object, key: "name" | "message" | "stack"): string | undefined {
   try {
-    return { name: "Error", message: JSON.stringify(error) };
+    const value = (error as Record<string, unknown>)[key];
+    return typeof value === "string" ? value : undefined;
   } catch {
-    return { name: "Error", message: String(error) };
+    return undefined;
   }
+}
+
+function extract(error: unknown): { name: string; message: string; stack?: string } {
+  if (typeof error === "string") return { name: "Error", message: error.slice(0, 1_000) };
+  // Cross-realm Error objects and serialized rejections fail instanceof Error.
+  // Never stringify an arbitrary rejection: it can contain request bodies,
+  // credentials or other user data, and ordinary Errors stringify as "{}".
+  if (typeof error !== "object" || error === null) return { name: "Error", message: "" };
+  const message = stringField(error, "message") ?? "";
+  const stack = stringField(error, "stack");
+  if (!message && !stack) return { name: "Error", message: "" };
+  return {
+    name: (stringField(error, "name") || "Error").slice(0, 200),
+    message: message.slice(0, 1_000),
+    stack: stack?.slice(0, 4_000),
+  };
 }
 
 function firstStackFrame(stack?: string): string {

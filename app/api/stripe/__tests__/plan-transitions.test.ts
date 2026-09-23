@@ -40,7 +40,8 @@
  *     the refusal carries a real button, and /billing hands it to the Stripe
  *     portal, which shows the price and the effective date and takes the
  *     confirmation.
- *   · NOWHERE (same tier, same price) — still 409, and ONLY here.
+ *   · SAME TIER AND PRICE — successful no-op after checking live Stripe, so
+ *     a pending cancellation can be cleared if one exists.
  *
  * Every Stripe call is a fake. Nothing in this file may reach the network.
  */
@@ -290,12 +291,15 @@ describe("same-tier interval change (P2 — was structurally unreachable)", () =
     expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
   });
 
-  it("still 409s the genuine no-op: same tier, same price, live subscription", async () => {
+  it("returns a successful no-op for the same tier and price without touching Stripe", async () => {
     subscriber("PRO", "price_pro_month");
 
     const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
 
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(200);
+    expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+    expect(mockSubscriptionRetrieve).toHaveBeenCalledWith("sub_1");
     expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });

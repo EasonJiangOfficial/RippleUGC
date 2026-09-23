@@ -368,6 +368,7 @@ export function parseVideoUrl(input: string): ParsedVideoUrl | null {
 interface OEmbedResult {
   caption: string | null;
   thumbnailUrl: string | null;
+  platformVideoId: string | null;
 }
 
 /** Fetch caption + thumbnail via the platform oEmbed endpoint. */
@@ -392,10 +393,17 @@ async function fetchViaOEmbed(
     const data = (await res.json()) as {
       title?: string;
       thumbnail_url?: string;
+      html?: string;
     };
     return {
       caption: data.title ?? null,
       thumbnailUrl: data.thumbnail_url ?? null,
+      // TikTok's documented oEmbed markup includes data-video-id. Short
+      // vm/vt links have no id in the input URL, so keep this numeric id for
+      // the reference attach path after oEmbed resolves the link.
+      platformVideoId: parsed.platform === "TIKTOK"
+        ? data.html?.match(/\bdata-video-id=["'](\d+)["']/)?.[1] ?? null
+        : null,
     };
   } catch {
     return null;
@@ -667,7 +675,7 @@ async function fetchTikTokSingleVideo(
   }
   return {
     platform: "TIKTOK",
-    platformVideoId: parsed.platformVideoId,
+    platformVideoId: parsed.platformVideoId ?? oembed.platformVideoId,
     caption: oembed.caption,
     thumbnailUrl: oembed.thumbnailUrl,
     viewCount: 0,
