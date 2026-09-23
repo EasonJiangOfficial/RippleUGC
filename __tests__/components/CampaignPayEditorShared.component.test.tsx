@@ -161,16 +161,28 @@ describe("CampaignPayEditor — saving through PATCH /api/campaigns/[id]", () =>
   });
 
   it("keeps the editor open and never fires onSaved when the server rejects", async () => {
-    const fetchMock = installFetch(400);
+    let rejectRequest!: (response: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => {
+      rejectRequest = resolve;
+    }));
+    vi.stubGlobal("fetch", fetchMock);
     const onSaved = renderEditor();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit pay structure" }));
     fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /^Saving…$/ })).toBeDisabled();
+    rejectRequest({
+      ok: false,
+      json: () => Promise.resolve({ error: "Rejected by server" }),
+    } as Response);
+
+    // The failed request settles; editing is still available for a retry.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled(),
+    );
     expect(onSaved).not.toHaveBeenCalled();
-    // Still editing — Save button remains, summary Edit toggle does not.
-    expect(screen.getByRole("button", { name: /^Save$/ })).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Edit pay structure" }),
     ).not.toBeInTheDocument();

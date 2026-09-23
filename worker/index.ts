@@ -3925,6 +3925,14 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
           ` (scanned ${r.scanned + a.scanned}, kept ${r.kept + a.kept}, failed ${failed})`,
         Date.now() - sweepStart,
       );
+      if (failed === 0) {
+        await noteAlertRecovery({
+          source: ALERT_SOURCES.WORKER_PROCESS,
+          code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+          entityType: "ServiceHeartbeat",
+          entityId: "clip-retention-sweep",
+        });
+      }
     } catch (err) {
       console.error("[cron] Clip retention sweep error:", err);
       await heartbeat(
