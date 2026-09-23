@@ -19,7 +19,20 @@ export async function probeStorageRead(): Promise<StorageProbeResult> {
   let sample: { id: string; storagePath: string; sizeBytes: bigint } | null;
   try {
     sample = await prisma.$transaction(tx => tx.video.findFirst({
-      where: { clipsDeletedAt: null, sizeBytes: { gt: 0 }, createdAt: { lt: new Date(Date.now() - 10 * 60_000) } },
+      // Upload routes pre-create Video rows before S3 accepts bytes. An
+      // abandoned upload can leave a permanent row with no object. Sample a
+      // video that reached a consumer instead of treating that row as bucket
+      // failure; a missing attached object remains an error below.
+      where: {
+        clipsDeletedAt: null,
+        sizeBytes: { gt: 0 },
+        createdAt: { lt: new Date(Date.now() - 10 * 60_000) },
+        OR: [
+          { scheduledPosts: { some: {} } },
+          { deliveredForPosts: { some: {} } },
+          { unifiedVideos: { some: {} } },
+        ],
+      },
       orderBy: { createdAt: "desc" },
       select: { id: true, storagePath: true, sizeBytes: true },
     }), { maxWait: 1_000, timeout: 5_000 });
@@ -42,9 +55,18 @@ export async function probeStorageRead(): Promise<StorageProbeResult> {
     if (status === 404) {
       try {
         const fresh = await prisma.$transaction(tx => tx.video.findUnique({
-          where: { id: sample.id }, select: { storagePath: true, clipsDeletedAt: true },
+          where: { id: sample.id },
+          select: {
+            storagePath: true, clipsDeletedAt: true,
+            scheduledPosts: { select: { id: true }, take: 1 },
+            deliveredForPosts: { select: { id: true }, take: 1 },
+            unifiedVideos: { select: { id: true }, take: 1 },
+          },
         }), { maxWait: 1_000, timeout: 5_000 });
-        if (!fresh || fresh.clipsDeletedAt || fresh.storagePath !== sample.storagePath) return { status: "unknown", reason: "sample-changed" };
+        if (!fresh || fresh.clipsDeletedAt || fresh.storagePath !== sample.storagePath ||
+          (!fresh.scheduledPosts.length && !fresh.deliveredForPosts.length && !fresh.unifiedVideos.length)) {
+          return { status: "unknown", reason: "sample-changed" };
+        }
         return { status: "error", reason: "missing-object" };
       } catch { return { status: "unknown", reason: "database-unavailable" }; }
     }

@@ -41,4 +41,19 @@ describe("clip-retention sweep is registered behind a cron lock", () => {
     const arg = /safeWithCronLock\(\s*"([^"]+)"\s*,/.exec(code.slice(openIdx));
     expect(arg?.[1]).toBe("clip-retention-sweep");
   });
+
+  it("recovers only the entity-scoped retention alert after both halves finish with zero failures", () => {
+    const clip = code.indexOf("const r = await runClipRetentionSweep()");
+    const assets = code.indexOf("const a = await runEditAssetRetentionSweep()");
+    const failed = code.indexOf("const failed = r.failed + a.failed", assets);
+    const heartbeat = code.indexOf('await heartbeat(\n        "clip-retention-sweep"', failed);
+    const catchStart = code.indexOf("} catch (err) {", heartbeat);
+    const success = code.slice(heartbeat, catchStart);
+
+    expect(clip).toBeGreaterThan(-1);
+    expect(assets).toBeGreaterThan(clip);
+    expect(failed).toBeGreaterThan(assets);
+    expect(heartbeat).toBeGreaterThan(failed);
+    expect(success).toMatch(/if \(failed === 0\)\s*\{\s*await noteAlertRecovery\(\{\s*source: ALERT_SOURCES\.WORKER_PROCESS,\s*code: ALERT_CODES\.WORKER_UNHANDLED_ERROR,\s*entityType: "ServiceHeartbeat",\s*entityId: "clip-retention-sweep",\s*\}\);\s*\}/);
+  });
 });
