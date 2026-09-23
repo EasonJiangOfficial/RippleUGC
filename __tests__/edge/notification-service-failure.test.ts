@@ -62,6 +62,10 @@ function matchesStatus(
 const mockPrisma = vi.hoisted(() => {
   const prisma = {
     notification: {
+      findUnique: vi.fn(async ({ where }: { where: { dedupeKey: string } }) =>
+        state.notifications.find((row) =>
+          (row as { dedupeKey?: string }).dedupeKey === where.dedupeKey,
+        ) ?? null),
       create: vi.fn(async ({ data }: { data: unknown }) => {
         state.notifications.push(data);
         // Real Prisma returns { id } (select: { id: true }) — the service

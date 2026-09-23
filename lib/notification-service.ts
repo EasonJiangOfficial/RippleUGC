@@ -89,17 +89,37 @@ export async function createInAppNotification(
 ): Promise<InAppNotificationResult> {
   const { userId, type, title, body, linkUrl, dedupeKey } = params;
   try {
+    // Long-running sweeps revisit the same key every tick. Prisma logs a
+    // P2002 before our catch can classify it, so avoid the expected collision.
+    // The unique constraint below still resolves concurrent first writers.
+    if (dedupeKey) {
+      const existing = await prisma.notification.findUnique({
+        where: { dedupeKey },
+        select: { id: true },
+      });
+      if (existing) return { ok: true, deduped: true };
+    }
     const created = await prisma.notification.create({
       data: { userId, type, title, body, linkUrl, dedupeKey },
       select: { id: true },
     });
     return { ok: true, notificationId: created.id };
   } catch (err) {
+    const uniqueTarget =
+      typeof err === "object" && err !== null
+        ? (err as { meta?: { target?: unknown } }).meta?.target
+        : undefined;
     if (
       dedupeKey &&
       typeof err === "object" &&
       err !== null &&
-      (err as { code?: string }).code === "P2002"
+      (err as { code?: string }).code === "P2002" &&
+      // Prisma versions and test doubles may omit target. A known different
+      // unique constraint is a real DB failure, even with a supplied key.
+      (uniqueTarget == null ||
+        (Array.isArray(uniqueTarget)
+          ? uniqueTarget.includes("dedupeKey")
+          : String(uniqueTarget).includes("dedupeKey")))
     ) {
       return { ok: true, deduped: true };
     }

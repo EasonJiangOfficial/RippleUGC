@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
-  notification: { create: vi.fn() },
+  notification: { create: vi.fn(), findUnique: vi.fn() },
   user: { findUnique: vi.fn() },
   editorAssignment: { findMany: vi.fn() },
 }));
@@ -48,6 +48,7 @@ beforeEach(() => {
   mockPrisma.editorAssignment.findMany.mockResolvedValue([{ editorUserId: "editor-1" }]);
   mockPrisma.user.findUnique.mockResolvedValue({ name: "Jordan Lee", email: "editor@test.com" });
   mockPrisma.notification.create.mockResolvedValue({ id: "notif-1" });
+  mockPrisma.notification.findUnique.mockResolvedValue(null);
   mockEnqueueEmail.mockResolvedValue(undefined);
 });
 
@@ -61,6 +62,10 @@ describe("notifyEditorsRevisionRequested — FIX 2 revision-note threading", () 
     });
 
     expect(mockPrisma.notification.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.notification.findUnique).toHaveBeenCalledWith({
+      where: { dedupeKey: "editor-revision:post-1:editor-1" },
+      select: { id: true },
+    });
     const body = createdBody();
     expect(body).toBe(
       'Jordan Lee sent "Nike spring cut" back for revision. Revision note: tighten the hook to 2 seconds',

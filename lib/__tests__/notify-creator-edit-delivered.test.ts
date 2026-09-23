@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
-  notification: { create: vi.fn() },
+  notification: { create: vi.fn(), findUnique: vi.fn() },
   user: { findUnique: vi.fn() },
   editorAssignment: { findMany: vi.fn() },
 }));
@@ -32,6 +32,7 @@ beforeEach(() => {
   mockPrisma.notification.create.mockImplementation(async () => ({
     id: `notif-${++n}`,
   }));
+  mockPrisma.notification.findUnique.mockResolvedValue(null);
   mockPrisma.user.findUnique.mockResolvedValue({
     name: "Sam Rivera",
     email: "creator@test.com",

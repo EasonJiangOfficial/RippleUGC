@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ── Mock Prisma ────────────────────────────────────────────────────────────
 const mockPrisma = vi.hoisted(() => ({
-  notification: { create: vi.fn() },
+  notification: { create: vi.fn(), findUnique: vi.fn() },
   user: { findUnique: vi.fn() },
   editorAssignment: { findMany: vi.fn() },
   vaAssignment: { findUnique: vi.fn() },
@@ -54,6 +54,7 @@ beforeEach(() => {
   mockPrisma.notification.create.mockImplementation(async () => ({
     id: `notif-${++n}`,
   }));
+  mockPrisma.notification.findUnique.mockResolvedValue(null);
   // Recipient email lookup (createNotification) + creator name lookup (notifier)
   // share this mock; each reads only the field it selected.
   mockPrisma.user.findUnique.mockResolvedValue({
