@@ -484,3 +484,70 @@ describe("auto-refresh completed-with-errors alert and scoped recovery",()=>{
     await expect(checkHeartbeatStaleness()).resolves.toBeDefined();expect(mockUpdateMany).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("normal heartbeat error recovery", () => {
+  const completedAt = "2026-09-23T18:50:03.000Z";
+
+  it("closes only an older open error for a fresh completed success", async () => {
+    mockReadAllHeartbeats.mockResolvedValue({ services: {
+      "swello-account-sync": { service: "swello-account-sync", status: "ok", message: "4 accounts checked", lastRunAt: completedAt, stale: false },
+    }, workerStartedAt: null });
+    await checkHeartbeatStaleness();
+    expect(mockUpdateMany).toHaveBeenCalledWith({
+      where: { source: ALERT_SOURCES.INTERNAL_ALERTS, code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        entityType: "ServiceHeartbeat", entityId: "swello-account-sync", resolvedAt: null,
+        lastSeenAt: { lt: new Date(completedAt) } },
+      data: { resolvedAt: expect.any(Date), resolvedBy: "auto/heartbeat-error-recovery" },
+    });
+  });
+
+  it.each([
+    { status: "error", message: "Failed", stale: false },
+    { status: "running", message: "Running", stale: false },
+    { status: "ok", message: "Skipped: disabled; no Swello requests", stale: false },
+    { status: "ok", message: "rotation skipped (not-errored-today)", stale: false },
+    { status: "ok", message: "rotation skipped (retries-exhausted)", stale: false },
+    { status: "ok", message: "4 accounts checked", stale: true },
+    { status: "ok", message: "4 accounts checked", stale: false, time: "invalid" },
+  ] as { status: string; message: string; stale: boolean; time?: string }[])("does not close on error, running, skipped, stale, or invalid completion", async ({ status, message, stale, time }) => {
+    mockReadAllHeartbeats.mockResolvedValue({ services: {
+      "swello-account-sync": { service: "swello-account-sync", status, message, lastRunAt: time ?? completedAt, stale },
+    }, workerStartedAt: null });
+    await checkHeartbeatStaleness();
+    expect(mockUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("treats a completed summary with zero skipped items as successful", async () => {
+    mockGetSiteSettings.mockResolvedValue({ autoRefreshEnabled: true, inspirationAutoRefresh: true });
+    mockReadAllHeartbeats.mockResolvedValue({ services: {
+      "refresh-orchestrator": { service: "refresh-orchestrator", status: "ok", message: "Scanned 0, skipped 0", lastRunAt: completedAt, stale: false },
+    }, workerStartedAt: null });
+    await checkHeartbeatStaleness();
+    expect(mockUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ entityId: "refresh-orchestrator" }) }));
+  });
+
+  it.each([
+    ["0 violation(s), treasury skipped, 0 stale reservation(s)", false],
+    ["1 violation(s), treasury ok, 0 stale reservation(s)", false],
+    ["Clean — 4 account(s), treasury OK", true],
+  ])("requires a clean escrow reconciliation: %s", async (message, clean) => {
+    mockReadAllHeartbeats.mockResolvedValue({ services: {
+      "escrow-reconcile": { service: "escrow-reconcile", status: "ok", message, lastRunAt: completedAt, stale: false },
+    }, workerStartedAt: null });
+    await checkHeartbeatStaleness();
+    expect(mockUpdateMany).toHaveBeenCalledTimes(clean ? 1 : 0);
+  });
+
+  it("uses an atomic newer-than-failure guard and leaves auto-refresh to its stricter path", async () => {
+    mockUpdateMany.mockResolvedValue({ count: 0 }); // newer failure or another resolver won
+    mockGetSiteSettings.mockResolvedValue({ autoRefreshEnabled: true });
+    mockReadAllHeartbeats.mockResolvedValue({ services: {
+      "swello-account-sync": { service: "swello-account-sync", status: "ok", lastRunAt: completedAt, stale: false },
+      "auto-refresh-views": { service: "auto-refresh-views", status: "ok", message: "old arbitrary success", lastRunAt: completedAt, stale: false },
+    }, workerStartedAt: null });
+    await expect(checkHeartbeatStaleness()).resolves.toBeDefined();
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mockUpdateMany.mock.calls[0][0].where.entityId).toBe("swello-account-sync");
+    expect(mockUpdateMany.mock.calls[0][0].where.lastSeenAt).toEqual({ lt: new Date(completedAt) });
+  });
+});

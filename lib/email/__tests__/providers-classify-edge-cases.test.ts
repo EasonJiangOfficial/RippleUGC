@@ -50,17 +50,23 @@ beforeEach(() => {
 });
 
 describe("ResendProvider — success path", () => {
+  it("removes subject line breaks and controls before sending, preserving Unicode and the idempotency key", async () => {
+    sendMock.mockResolvedValueOnce({ data: { id: "resend-abc" }, error: null });
+    await provider.send({ to: "creator@example.com", subject: "New edit job: “Brooo😭😭…\n❤️”\r\t", html: "<p>h</p>", messageKey: "job:1" });
+    expect(sendMock.mock.calls[0][0]).toMatchObject({ subject: "New edit job: “Brooo😭😭… ❤️”" });
+    expect(sendMock.mock.calls[0][0]).not.toHaveProperty("headers");
+    expect(sendMock.mock.calls[0][1]).toEqual({ idempotencyKey: "job:1" });
+  });
   it("returns sent with the provider message id on { data.id }", async () => {
     sendMock.mockResolvedValueOnce({ data: { id: "resend-abc" }, error: null });
     expect(await send()).toEqual({ status: "sent", providerMessageId: "resend-abc" });
   });
 
-  it("passes the messageKey through as an Idempotency-Key header", async () => {
+  it("passes the messageKey as the SDK request idempotency key", async () => {
     sendMock.mockResolvedValueOnce({ data: { id: "x" }, error: null });
     await send();
-    expect(sendMock.mock.calls[0][0].headers).toEqual({
-      "Idempotency-Key": "post-success:post-1",
-    });
+    expect(sendMock.mock.calls[0][0]).not.toHaveProperty("headers");
+    expect(sendMock.mock.calls[0][1]).toEqual({ idempotencyKey: "post-success:post-1" });
   });
 
   it("AMBIGUOUS when Resend returns neither error NOR an id (cannot prove acceptance)", async () => {

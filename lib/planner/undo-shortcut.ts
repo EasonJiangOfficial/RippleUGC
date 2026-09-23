@@ -23,7 +23,7 @@ export interface UndoShortcutEvent {
  * text undo instead of resurrecting a deleted row.
  */
 export function isUndoDeleteShortcut(event: UndoShortcutEvent): boolean {
-  if (event.key.toLowerCase() !== "z") return false;
+  if (typeof event.key !== "string" || event.key.toLowerCase() !== "z") return false;
   if (!(event.metaKey || event.ctrlKey)) return false;
   if (event.shiftKey) return false;
   const target = event.target;

@@ -699,6 +699,20 @@ describe("drainOutbox — atomic claim (MEDIUM: concurrent drainers double-send)
 });
 
 describe("drainOutbox — alert routing on all-providers-definite-failure (post-mortem #14)", () => {
+  it("does not call a rejected subject plus SES IAM denial a recipient rejection", async () => {
+    const row = makeOutboxRow({ subject: "New edit job: “Brooo\n❤️”" });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+    const resend = makeStubProvider("resend", { status: "definite-failure", failureKind: "recipient", error: "Invalid message subject" });
+    const ses = makeStubProvider("ses", { status: "definite-failure", failureKind: "systemic", error: "User arn:aws:iam::123:user/auto-ugc is not authorized to perform ses:SendEmail on identity/x@example.com" });
+    await drainOutbox({ providers: [resend, ses] });
+    const codes = recordAlertMock.mock.calls.map((c) => c[0]?.code);
+    expect(codes).toContain("EMAIL_DELIVERY_FAILED");
+    expect(codes).not.toContain("EMAIL_RECIPIENT_REJECTED");
+    const alert = recordAlertMock.mock.calls.find((c) => c[0]?.code === "EMAIL_DELIVERY_FAILED")?.[0];
+    expect(alert?.message).toContain("Invalid message subject");
+    expect(alert?.message).not.toContain("not authorized");
+  });
   // The incident: a single bad/suppressed recipient hard-failing fired the loud
   // EMAIL_PROVIDER_DOWN ×135 as if all email was down. The fix splits the
   // terminal definite-failure branch: SYSTEMIC (provider unconfigured / auth)

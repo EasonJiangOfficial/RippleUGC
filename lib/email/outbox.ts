@@ -752,6 +752,21 @@ async function processOutboxRow(
     return "failed";
   }
 
+  // A rejected payload is not evidence that the recipient address is bad.
+  // In particular, Resend's invalid-subject 4xx followed by an SES IAM denial
+  // used to produce EMAIL_RECIPIENT_REJECTED for a healthy recipient.
+  const subjectFailure = definiteFailures.find((a) => /invalid message subject/i.test(a.error ?? ""));
+  if (subjectFailure) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
+      code: ALERT_CODES.EMAIL_DELIVERY_FAILED,
+      message: `Email payload rejected by ${subjectFailure.provider}: ${subjectFailure.error}`,
+      context: { outboxId: row.id, messageKey: row.messageKey, attempts },
+    });
+    return "failed";
+  }
+
   // PER-RECIPIENT — at least one provider rejected THIS address (invalid /
   // suppressed / hard-bounced) rather than failing systemically. Email is NOT
   // down; one recipient is bad. Quiet, WARN-level, and ENTITY-SCOPED to the

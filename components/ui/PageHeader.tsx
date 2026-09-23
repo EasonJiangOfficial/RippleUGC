@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * PageHeader — the page title block (Ripple V2.1 · Signal · Grid · Klein).
  *
