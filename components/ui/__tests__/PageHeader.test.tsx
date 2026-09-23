@@ -7,6 +7,8 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { SVGProps } from "react";
 import { PageHeader } from "@/components/ui/PageHeader";
 
@@ -17,6 +19,13 @@ afterEach(cleanup);
 const Icon = (props: SVGProps<SVGSVGElement>) => <svg data-testid="icon" {...props} />;
 
 describe("PageHeader", () => {
+  it("stays server safe when a server page passes a Lucide icon component", () => {
+    // /billing passes CreditCard from a server component. A client directive
+    // here makes that function prop fail RSC serialization before render.
+    const source = readFileSync(join(__dirname, "..", "PageHeader.tsx"), "utf8");
+    expect(source).not.toMatch(/^\s*["']use client["']\s*;/);
+  });
+
   it("renders the title as a real level-1 heading at the PAGE-TITLE size, not a display size", () => {
     render(<PageHeader title="Settings" />);
     const h1 = screen.getByRole("heading", { level: 1 });

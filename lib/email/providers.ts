@@ -73,6 +73,11 @@ export interface EmailProvider {
 
 const FROM_DEFAULT = "RippleUGC <noreply@rippleugc.com>";
 
+/** Provider subjects are a single header line. Keep readable Unicode intact. */
+function safeSubject(subject: string): string {
+  return subject.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/ {2,}/g, " ").trim();
+}
+
 /**
  * Resolve the Resend `from` address, guarding against the #1 email-outage
  * footgun: a leftover `RESEND_FROM` pointing at Resend's SHARED SANDBOX sender
@@ -248,12 +253,9 @@ export class ResendProvider implements EmailProvider {
       const res = await resend.emails.send({
         from: FROM_ADDRESS,
         to: args.to,
-        subject: args.subject,
+        subject: safeSubject(args.subject),
         html: args.html,
-        // Resend supports an idempotency key header on its REST API;
-        // the SDK passes it through when set.
-        headers: { "Idempotency-Key": args.messageKey },
-      });
+      }, { idempotencyKey: args.messageKey });
 
       // The Resend SDK v6 returns a discriminated union — `error` set means
       // the request was REJECTED before send (data: null). On success
@@ -342,7 +344,7 @@ export class SESProvider implements EmailProvider {
         Source: SES_FROM_ADDRESS,
         Destination: { ToAddresses: [args.to] },
         Message: {
-          Subject: { Data: args.subject, Charset: "UTF-8" },
+          Subject: { Data: safeSubject(args.subject), Charset: "UTF-8" },
           Body: {
             Html: { Data: args.html, Charset: "UTF-8" },
           },

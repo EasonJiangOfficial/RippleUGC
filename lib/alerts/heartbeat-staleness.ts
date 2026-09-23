@@ -180,6 +180,7 @@ export async function checkHeartbeatStaleness(signal?: AbortSignal): Promise<Sta
 
   signal?.throwIfAborted();
   await resolveCleanAutoRefresh(all, disabled, signal);
+  await resolveRecoveredHeartbeatErrors(all, disabled, signal);
   const recoveredServices = await autoResolveRecoveredHeartbeats(all, signal);
   const absent = absentExpectedServices(all, disabled);
 
@@ -192,6 +193,38 @@ export async function checkHeartbeatStaleness(signal?: AbortSignal): Promise<Sta
     skippedDisabled,
     recoveredServices,
   };
+}
+
+/** A normal service's successful, completed tick closes only an older error.
+ * The time and ownership checks are part of the write so a newer failure
+ * recorded while this scan runs remains open. Auto-refresh has its own
+ * stricter full-clean-completion proof above. */
+async function resolveRecoveredHeartbeatErrors(
+  all: Awaited<ReturnType<typeof readAllHeartbeats>>,
+  disabled: Set<string>,
+  signal?: AbortSignal,
+): Promise<void> {
+  for (const [serviceName, hb] of Object.entries(all.services)) {
+    if (serviceName === "auto-refresh-views" || disabled.has(serviceName) ||
+        hb.service !== serviceName || hb.stale || hb.status !== "ok" ||
+        (typeof hb.message === "string" && /^\s*(?:skipped\b|rotation skipped\b)/i.test(hb.message)) ||
+        (serviceName === "escrow-reconcile" &&
+          (typeof hb.message !== "string" || !/^Clean — \d+ account\(s\), treasury OK$/.test(hb.message)))) continue;
+    const completedAt = new Date(hb.lastRunAt);
+    if (!Number.isFinite(completedAt.getTime()) || completedAt.getTime() > Date.now()) continue;
+    signal?.throwIfAborted();
+    await prisma.systemAlert.updateMany({
+      where: {
+        source: ALERT_SOURCES.INTERNAL_ALERTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        entityType: "ServiceHeartbeat",
+        entityId: serviceName,
+        resolvedAt: null,
+        lastSeenAt: { lt: completedAt },
+      },
+      data: { resolvedAt: new Date(), resolvedBy: "auto/heartbeat-error-recovery" },
+    });
+  }
 }
 
 /** A full, newer clean pass may close this monitor's own failure incident.
