@@ -45,6 +45,8 @@ vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
 vi.mock("@/lib/campaign-archive", () => ({
   restoreCampaignsOnUpgrade: vi.fn(),
   healMisarchivedJoinedCampaigns: vi.fn(),
+  ownActiveCampaignWhere: (userId: string) => ({ userId, archivedAt: null, masterCampaignId: null }),
+  getActiveCampaignCount: (userId: string) => prismaMock.campaign.count({ where: { userId, archivedAt: null, masterCampaignId: null } }),
 }));
 
 import { canCreatePost, getPlanStatus, syncPlanFromStripe } from "@/lib/plan";
