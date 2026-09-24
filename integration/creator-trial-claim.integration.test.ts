@@ -42,23 +42,21 @@ afterAll(async () => {
 });
 
 describe("creator rollout claim on real Postgres", () => {
-  it("concurrent paid creator claims grant exactly once and retry preserves the clock and billing", async () => {
+  it("concurrent paid creator claims are refused without changing the paid plan", async () => {
     const id = await creator("paid");
     const replies = await Promise.all(Array.from({ length: 8 }, () => POST()));
-    expect(replies.map(r => r.status)).toEqual(Array(8).fill(200));
-    const ends = await Promise.all(replies.map(async r => (await r.json()).trialEndsAt));
-    expect(new Set(ends).size).toBe(1);
+    expect(replies.map(r => r.status)).toEqual(Array(8).fill(403));
     const claimed = await db.user.findUniqueOrThrow({ where: { id } });
-    const account = await db.creditAccount.findUniqueOrThrow({ where: { userId: id } });
-    expect(Number(account.balanceCredits)).toBe(30);
-    expect(await db.creditLedgerEntry.count({ where: { userId: id } })).toBe(1);
+    expect(await db.creditAccount.findUnique({ where: { userId: id } })).toBeNull();
+    expect(await db.creditLedgerEntry.count({ where: { userId: id } })).toBe(0);
     expect(claimed.plan).toBe("PRO");
     expect(claimed.stripeSubscriptionId).toBe("sub_test_paid");
-    expect((await POST()).status).toBe(200);
+    expect(claimed.creatorTrialAcceptedAt).toBeNull();
+    expect((await POST()).status).toBe(403);
     const replayed = await db.user.findUniqueOrThrow({ where: { id } });
-    expect(replayed.creatorTrialAcceptedAt).toEqual(claimed.creatorTrialAcceptedAt);
+    expect(replayed.creatorTrialAcceptedAt).toBeNull();
     expect(replayed.trialEndsAt).toEqual(claimed.trialEndsAt);
-    expect(await db.creditLedgerEntry.count({ where: { userId: id } })).toBe(1);
+    expect(await db.creditLedgerEntry.count({ where: { userId: id } })).toBe(0);
   });
 
   it("continues a native trial without extending its clock or adding to an old 27.5-credit grant", async () => {
@@ -74,14 +72,14 @@ describe("creator rollout claim on real Postgres", () => {
   });
 
   it("rolls the claim and clock back when the real ledger rejects a frozen account, then retries once", async () => {
-    const id = await creator("rollback");
+    const id = await creator("rollback", { plan: "MAX", stripeSubscriptionId: null, trialDecisionMade: false });
     const account = await db.creditAccount.create({ data: { userId: id, status: "FROZEN" } });
     await expect(POST()).rejects.toThrow();
     const rejected = await db.user.findUniqueOrThrow({ where: { id } });
     expect(rejected.creatorTrialAcceptedAt).toBeNull();
     expect(rejected.creatorTrialGrantedAt).toBeNull();
     expect(rejected.trialEndsAt).toBeNull();
-    expect(rejected.trialDecisionMade).toBe(true);
+    expect(rejected.trialDecisionMade).toBe(false);
     expect(await db.creditLedgerEntry.count({ where: { userId: id } })).toBe(0);
     await db.creditAccount.update({ where: { id: account.id }, data: { status: "ACTIVE" } });
     expect((await POST()).status).toBe(200);

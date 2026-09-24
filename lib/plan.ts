@@ -1,4 +1,6 @@
 import { creatorRolloutTrialEndsAt, isCreatorRolloutTrialActive, needsCreatorTrialOffer } from "@/lib/plan/creator-trial-rollout";
+import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, DUAL_ACCOUNT_SUBSCRIPTION_ID } from "@/lib/plan/grant-markers";
+export { ADMIN_OVERRIDE_SUBSCRIPTION_ID, DUAL_ACCOUNT_SUBSCRIPTION_ID } from "@/lib/plan/grant-markers";
 /**
  * Plan enforcement helpers.
  * Call these in API routes before creating posts, campaigns, uploads, or
@@ -122,7 +124,6 @@ export type DbPlan = PrismaPlan;
  * it — there is no Stripe subscription to reconcile against and a sync must
  * never clobber an operator's manual grant back to FREE.
  */
-export const ADMIN_OVERRIDE_SUBSCRIPTION_ID = "admin-override";
 
 /**
  * Sentinel `stripeSubscriptionId` written when a dual-account creator opt-in
@@ -138,7 +139,6 @@ export const ADMIN_OVERRIDE_SUBSCRIPTION_ID = "admin-override";
  * `isRealStripeSubscriptionId` returns false for it, so every "real payer" gate
  * (checkout, billing, reconcile) already classifies it as a non-Stripe grant.
  */
-export const DUAL_ACCOUNT_SUBSCRIPTION_ID = "dual-account-max";
 
 export type LimitCheckResult =
   | { allowed: true }
@@ -726,15 +726,18 @@ export async function incrementUploadCount(userId: string): Promise<void> {
   });
 }
 
-export type SyncPlanResult = { success: true } | { success: false; error: string };
+export type SyncPlanResult =
+  | { success: true; verifiedUnpaidCustomerId?: string }
+  | { success: false; error: string };
 
 /**
- * Syncs the user's plan from Stripe if they have a real subscription. Handles
- * missed webhooks and maps Stripe price IDs to PRO vs MAX.
+ * Syncs the user's plan from Stripe and verifies customer-linked MAX rows
+ * whose subscription marker is missing. Handles missed webhooks and maps
+ * Stripe price IDs to paid tiers.
  *
  * Concurrency (optimistic lock — no schema migration): we capture the user's
- * `stripeSubscriptionId` at read time (`expectedSubId`) and gate every write
- * on `WHERE stripeSubscriptionId = expectedSubId`. If a concurrent webhook
+ * `stripeSubscriptionId` and `stripeCustomerId` at read time and gate heals
+ * on both. If a concurrent webhook
  * mutated the subscription id between our read and write (e.g. a webhook set
  * plan=FREE while this stale sync would re-write PRO, or vice-versa), the
  * guarded `updateMany` matches 0 rows and we abort instead of clobbering the
@@ -760,6 +763,8 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
       stripeCustomerId: true,
       stripeSubscriptionId: true,
       trialEndsAt: true,
+      creatorTrialAcceptedAt: true,
+      creatorTrialCompletedAt: true,
     },
   });
   if (!user) return { success: true };
@@ -788,7 +793,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   // stranding a paying user on FREE with no retry path. (Codex review HIGH.)
   if (user.plan === "FREE" && !user.stripeSubscriptionId && !user.stripeCustomerId)
     return { success: true };
-  if ((user.plan === "PRO" || user.plan === "MAX") && !user.stripeSubscriptionId)
+  if ((user.plan === "PRO" || (user.plan === "MAX" && !user.stripeCustomerId)) && !user.stripeSubscriptionId)
     return { success: true };
   // Manual operator grant — there is no real Stripe subscription to reconcile,
   // and syncing must never downgrade it. See the constant's doc comment.
@@ -834,11 +839,21 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
         where: {
           id: userId,
           stripeSubscriptionId: expectedSubId,
+          stripeCustomerId: user.stripeCustomerId,
           plan: expectedPlan,
+          ...(user.creatorTrialAcceptedAt && !user.creatorTrialCompletedAt
+            ? { creatorTrialAcceptedAt: user.creatorTrialAcceptedAt, creatorTrialCompletedAt: null }
+            : {}),
         },
         data: {
           plan,
           stripeSubscriptionId: activeSub.id,
+          // A verified paid heal must finish an accepted rollout trial in the
+          // SAME conditional write. Its decision gate otherwise ignores the
+          // new subscription ID and keeps resolving the paid plan to FREE.
+          ...(user.creatorTrialAcceptedAt && !user.creatorTrialCompletedAt
+            ? { creatorTrialCompletedAt: new Date() }
+            : {}),
           stripePriceId: priceId,
           // Record WHAT IS BILLED, not just which price — the tier alone
           // cannot price a grandfathered subscriber (see lib/pricing-revenue.ts).
@@ -923,7 +938,12 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
           ? new Date(trialingSub.cancel_at * 1000)
           : null;
         const { count } = await prisma.user.updateMany({
-          where: { id: userId, stripeSubscriptionId: expectedSubId },
+          where: {
+            id: userId,
+            stripeSubscriptionId: expectedSubId,
+            stripeCustomerId: user.stripeCustomerId,
+            plan: expectedPlan,
+          },
           data: {
             plan,
             stripeSubscriptionId: trialingSub.id,
@@ -956,6 +976,24 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
         limit: 1,
       });
       if (graceSubs.data.length > 0) return { success: true };
+
+      // A legacy MAX trial can have a Stripe customer but no saved sub ID.
+      // Check every status before offering the caller proof of nonpayment:
+      // a missed active webhook heals above, while an incomplete or otherwise
+      // unresolved subscription keeps the row untouched. Do not let a page's
+      // six-second sync timeout count as proof; only this completed response
+      // carries the exact customer ID used by the guarded FREE write.
+      if (user.plan === "MAX" && expectedSubId === null) {
+        const allSubs = await stripe.subscriptions.list({
+          customer: user.stripeCustomerId,
+          status: "all",
+          limit: 100,
+        });
+        if (allSubs.has_more || allSubs.data.some((sub) =>
+          sub.status !== "canceled" && sub.status !== "incomplete_expired"
+        )) return { success: true };
+        return { success: true, verifiedUnpaidCustomerId: user.stripeCustomerId };
+      }
 
       const { count } = await prisma.user.updateMany({
         where: { id: userId, stripeSubscriptionId: expectedSubId },

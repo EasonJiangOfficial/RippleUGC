@@ -1,4 +1,5 @@
 import { creatorRolloutTrialEndsAt, isCreatorRolloutTrialActive } from "@/lib/plan/creator-trial-rollout";
+import { isExplicitPlanGrant } from "@/lib/plan/grant-markers";
 /**
  * THE TRIAL RULE — ONE AUTHORITY, ONE BOUND: THE CLOCK.
  *
@@ -44,8 +45,9 @@ import { creatorRolloutTrialEndsAt, isCreatorRolloutTrialActive } from "@/lib/pl
  * the copy and the code must name the SAME ending. The 08-15 damage was that
  * they did not.
  *
- * When the seven days are up the plan is NOT auto-downgraded and the user is
- * NOT charged. The app blocks them until they choose on /pricing/decide:
+ * When the seven days are up the user is NOT charged. The next plan-status
+ * read persists FREE for an unpaid MAX trial, and the app blocks them at
+ * /pricing/decide until a paid choice is verified:
  *   - Downgrade to Free  → plan = FREE,  trialDecisionMade = true
  *   - Continue with paid → Stripe checkout → plan = PRO/MAX, trialDecisionMade = true
  *
@@ -397,12 +399,13 @@ export function isTrialOver(
  * `now` is a real parameter again. Callers that omit it get `new Date()`;
  * `lib/plan.ts` and the tests inject it.
  *
- * A user on a real Stripe subscription (`sub_...`) has committed to a paid plan
- * and is never gated. The "admin-override" and "dual-account-max" sentinels are
- * likewise truthy, so manually-granted accounts are never gated either.
+ * A legacy trial with a Stripe subscription is not gated. An accepted rollout
+ * trial requires its completion marker, which verified payment healing writes
+ * with the paid tier. The two explicit operator grant markers bypass the
+ * rollout gate even when its completion marker is missing.
  *
  * `plan` is intentionally not part of the condition: a spent trial keeps
- * `plan: "MAX"` (no auto-downgrade), so gating must key off the trial fields
+ * `plan: "MAX"` until the next plan-status read persists FREE, so gating must key off the trial fields
  * and the decision flag, not the plan value.
  */
 export function needsTrialDecision(
@@ -410,12 +413,14 @@ export function needsTrialDecision(
   now: Date = new Date(),
 ): boolean {
   if (user.adminRole === "ADMIN") return false;
+  if (isExplicitPlanGrant(user.stripeSubscriptionId)) return false;
   if (user.plan !== "ADMIN" && user.creatorTrialAcceptedAt) {
     return !user.creatorTrialCompletedAt && !isCreatorRolloutTrialActive(user, now);
   }
   if (user.trialDecisionMade) return false;
 
-  // A real paid subscription, or an operator sentinel, means committed.
+  // A legacy trial with a subscription has chosen a plan. The two explicit
+  // grant markers returned above also bypass the rollout branch.
   if (user.stripeSubscriptionId) return false;
 
   // ADMIN plan is granted manually and never trial-gated.
@@ -432,7 +437,7 @@ export function needsTrialDecision(
 
 /**
  * Is this account's paid-tier access being funded by Ripple's free trial right
- * now? TRUE iff it has the trial marker, no subscription, is not ADMIN, and
+ * now? TRUE iff it has the trial marker, no explicit grant, is not ADMIN, and
  * {@link isTrialOver} is false — i.e. the seven days have not run out.
  *
  * Deliberately NOT the same question as `needsTrialDecision`, which asks
@@ -445,6 +450,7 @@ export function isTrialFunded(
   now: Date = new Date(),
 ): boolean {
   if (user.adminRole === "ADMIN") return false;
+  if (isExplicitPlanGrant(user.stripeSubscriptionId)) return false;
   if (user.plan !== "ADMIN" && user.creatorTrialAcceptedAt) return isCreatorRolloutTrialActive(user, now);
   if (user.stripeSubscriptionId) return false;
   if (user.plan === "ADMIN") return false;
@@ -513,6 +519,7 @@ export function isTrialFunded(
  */
 export function unpaidTrialOverAt(user: TrialFundedUser, at: Date): boolean {
   if (user.adminRole === "ADMIN") return false;
+  if (isExplicitPlanGrant(user.stripeSubscriptionId)) return false;
   if (user.plan !== "ADMIN" && user.creatorTrialAcceptedAt) {
     return !user.creatorTrialCompletedAt && isTrialOver(user, at);
   }

@@ -251,7 +251,7 @@ export async function GET(_req: NextRequest) {
      */
     prisma.user.groupBy({ by: ["plan"], _count: { _all: true } }),
     // PAYING = on a SOLD tier with a subscription id. Registration sets
-    // plan="MAX" for the trial and it is never auto-downgraded, so a plain
+    // plan="MAX" for the trial and may remain so until the next plan read, so a plain
     // `plan IN (…)` count folds in every active + lapsed-undecided trial
     // (stripeSubscriptionId = null) and badly inflates the "paying" number.
     // Filtering on a non-null subscription id excludes those. (effectivePlan
