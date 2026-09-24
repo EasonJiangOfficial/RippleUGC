@@ -240,7 +240,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const outcome = await prisma.$transaction(async (tx) => {
       await acquireEditorClaimLock(tx, userId!);
       if (await countActiveClaims(userId!, tx, id) >= EDITOR_MAX_ACTIVE_CLAIMS) {
-        return { status: 429 as const, message: `You can work on ${EDITOR_MAX_ACTIVE_CLAIMS} job at a time. Finish your active job before starting another.` };
+        return { status: 429 as const, message: `You can work on ${EDITOR_MAX_ACTIVE_CLAIMS} jobs at a time. Finish an active job before starting another.` };
       }
       const started = await tx.scheduledPost.updateMany({
         where: { id, publishTransport: null, editorState: post.editorState, creativePhase: post.creativePhase, AND: [OUT_AT_EDITOR_WHERE] },

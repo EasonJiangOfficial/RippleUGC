@@ -2,7 +2,7 @@
  * lib/editor/capacity.ts — THE EDITOR ACTIVE-JOB CAP, AND THE LOCK THAT MAKES
  * IT SAFE.
  *
- * Owner, 2026-09-23: "also only allow an editor to do 1 job at a time".
+ * Owner, 2026-09-24: editors may hold up to six active jobs.
  *
  * ═══ WHY THIS IS ITS OWN LEAF MODULE ═══════════════════════════════════════
  * FOUR unrelated places need the number: the claim gate (lib/editor/requests.ts),
@@ -24,12 +24,12 @@ import { prisma } from "@/lib/prisma";
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
 /**
- * THE ONE-JOB LIMIT LIVES HERE. Every gate, every read, every
+ * THE SIX-JOB LIMIT LIVES HERE. Every gate, every read, every
  * sentence of copy imports this. A cap enforced with one literal and displayed
  * with another is a cap that silently stops agreeing with itself, and this repo
  * has been bitten by a client control being more permissive than its server.
  */
-export const EDITOR_MAX_ACTIVE_CLAIMS = 1;
+export const EDITOR_MAX_ACTIVE_CLAIMS = 6;
 
 /**
  * ═══ WHAT "ACTIVE" MEANS, DERIVED FROM THE LIFECYCLE — NOT ASSUMED ═════════

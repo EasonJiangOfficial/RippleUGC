@@ -212,11 +212,12 @@ describe("the gate", () => {
   it("counts a named in-progress job before allowing a marketplace claim", async () => {
     await seedFundedCreator();
     fake.seedEditor(EDITOR, { globalScope: true });
+    seedClaimed(5);
     fake.seedScheduledPost("named_job", null, [], { editedByUserId: EDITOR, editorState: "IN_PROGRESS" });
     expect((await getEditorRequestQueue(EDITOR, null)).activeScheduledPostIds).toContain("named_job");
     const id = await submitRequest("New pool job");
     const result = await claimEditRequest(id, EDITOR, null);
-    expect(result).toMatchObject({ ok: false, reason: CLAIM_REFUSAL.AT_CAPACITY, activeClaims: 1 });
+    expect(result).toMatchObject({ ok: false, reason: CLAIM_REFUSAL.AT_CAPACITY, activeClaims: 6 });
     expect(fake.editRequests.get(id)?.status).toBe(EDIT_REQUEST_STATUS.AVAILABLE);
   });
 
@@ -237,11 +238,11 @@ describe("the gate", () => {
     expect(await countActiveClaims(EDITOR)).toBe(1);
   });
 
-  it("admits one claim and refuses a second active job", async () => {
+  it("admits a sixth claim and refuses a seventh active job", async () => {
     await seedFundedCreator();
     fake.seedEditor(EDITOR, { globalScope: true });
-    expect(EDITOR_MAX_ACTIVE_CLAIMS).toBe(1);
-    seedClaimed(0);
+    expect(EDITOR_MAX_ACTIVE_CLAIMS).toBe(6);
+    seedClaimed(5);
 
     const sixth = await submitRequest("The sixth");
     const ok = await claimEditRequest(sixth, EDITOR, null);
@@ -388,7 +389,7 @@ describe("the client twin — the board reads the SERVER's count", () => {
     expect(queue.capacity).toEqual({
       activeClaims: 2,
       maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
-      atCapacity: true,
+      atCapacity: false,
     });
   });
 
@@ -427,7 +428,7 @@ describe("the client twin — the board reads the SERVER's count", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the number lives in ONE place", () => {
-  it("is 1, as the owner specified", () => {
-    expect(EDITOR_MAX_ACTIVE_CLAIMS).toBe(1);
+  it("is 6, as the owner specified", () => {
+    expect(EDITOR_MAX_ACTIVE_CLAIMS).toBe(6);
   });
 });

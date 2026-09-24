@@ -9,6 +9,7 @@ const editorId = `editor-one-${suffix}`;
 const creatorId = `creator-one-${suffix}`;
 const postId = `post-one-${suffix}`;
 const requestId = `request-one-${suffix}`;
+const existingRequestIds = Array.from({ length: 5 }, (_, i) => `request-existing-${i}-${suffix}`);
 
 beforeAll(async () => {
   await db.$connect();
@@ -23,16 +24,22 @@ beforeAll(async () => {
     id: requestId, creatorUserId: creatorId, referenceVideoId: "https://example.test/reference", status: "AVAILABLE",
     claimDeadlineAt: new Date(Date.now() + 86_400_000),
   } });
+  await db.editRequest.createMany({ data: existingRequestIds.map((id) => ({
+    id, creatorUserId: creatorId, referenceVideoId: "https://example.test/reference",
+    status: "CLAIMED" as const, editorUserId: editorId,
+    claimDeadlineAt: new Date(Date.now() + 86_400_000),
+  })) });
 });
 
 afterAll(async () => {
-  await db.editRequest.deleteMany({ where: { id: requestId } });
+  await db.editRequest.deleteMany({ where: { id: { in: [requestId, ...existingRequestIds] } } });
   await db.scheduledPost.deleteMany({ where: { id: postId } });
   await db.user.deleteMany({ where: { id: { in: [editorId, creatorId] } } });
   await db.$disconnect();
 });
 
-it("serializes a pool claim and named START at zero capacity so exactly one wins", async () => {
+it("serializes a pool claim and named START at five jobs so only a sixth wins", async () => {
+  expect(await countActiveClaims(editorId, db)).toBe(5);
   async function admit(write: (tx: Prisma.TransactionClient) => Promise<{ count: number }>) {
     return db.$transaction(async (tx) => {
       await acquireEditorClaimLock(tx, editorId);
@@ -46,5 +53,5 @@ it("serializes a pool claim and named START at zero capacity so exactly one wins
     admit((tx) => tx.scheduledPost.updateMany({ where: { id: postId, editorState: "NOT_STARTED" }, data: { editorState: "IN_PROGRESS", editedByUserId: editorId } })),
   ]);
   expect(Number(claimed) + Number(started)).toBe(1);
-  expect(await countActiveClaims(editorId, db)).toBe(1);
+  expect(await countActiveClaims(editorId, db)).toBe(6);
 });
