@@ -37,6 +37,7 @@ import { addDeliveredEditToPlanner } from "@/lib/editor/creator-requests";
 const bodySchema = z.object({
   /** REQUIRED (Q12.6) — "The creator needs to choose a campaign". */
   campaignId: z.string().trim().min(1).max(255),
+  deliveryIndex: z.number().int().min(0).max(19).optional(),
 });
 
 async function postHandler(
@@ -74,6 +75,7 @@ async function postHandler(
     creatorUserId: userId!,
     editRequestId: id,
     campaignId: parsed.data.campaignId,
+    deliveryIndex: parsed.data.deliveryIndex,
   });
 
   if (!result.ok) {

@@ -10,6 +10,9 @@ type Submission = {
   scheduledPostId?: string | null;
   autoEdit?: boolean;
   storagePaths?: string[];
+  videoCount?: number;
+  plannedPostIds?: string[];
+  ingredientGroups?: string[][];
 };
 
 /** Recover a committed job before evaluating eligibility for a NEW paid job.
@@ -31,7 +34,10 @@ export async function findExactEditSubmissionReplay(creatorUserId: string, input
     || (existing.referenceVideoType ?? null) !== (input.referenceVideoType ?? null)
     || (existing.campaignId ?? null) !== (input.campaignId ?? null)
     || (existing.scheduledPostId ?? null) !== (input.scheduledPostId ?? null)
-    || existing.autoEdit !== (input.autoEdit === true)) return {
+    || existing.autoEdit !== (input.autoEdit === true)
+    || JSON.stringify(existing.plannedPostIds ?? null) !== JSON.stringify(input.plannedPostIds ?? null)
+    || JSON.stringify(existing.ingredientGroups ?? null) !== JSON.stringify(input.ingredientGroups ?? null)
+    || existing.videoCount !== (input.videoCount ?? 1)) return {
     status: 409,
     body: { error: "This request key belongs to another editing submission. Return to the saved request before trying again.", reason: "REQUEST_IDENTITY_CONFLICT" },
   };

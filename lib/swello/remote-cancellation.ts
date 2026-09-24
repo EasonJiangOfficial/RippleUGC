@@ -40,7 +40,10 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
     if (input.emptyOnly && (post.videoId || await tx.postEditAsset.count({ where: { scheduledPostId: post.id } }))) return refuse("HAS_FOOTAGE");
     await tx.$queryRaw`SELECT id FROM "EditRequest" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
     const requests = await tx.editRequest.findMany({ where: { scheduledPostId: post.id }, select: EDIT_HOLD_REQUEST_SELECT });
-    const editing = { ...post, plannedEditRequests: requests };
+    const batchEditRequest = post.batchEditRequestId
+      ? await tx.editRequest.findUnique({ where: { id: post.batchEditRequestId }, select: EDIT_HOLD_REQUEST_SELECT })
+      : null;
+    const editing = { ...post, plannedEditRequests: requests, batchEditRequest };
     if (isOutAtEditor(editing) || hasOpenPaidEditRequest(editing)) return refuse("EDITOR_ACTIVE");
   }
   await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;

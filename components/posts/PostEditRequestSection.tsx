@@ -120,6 +120,7 @@ function PostEditRequestSectionBody({
    * Turning it off is still possible and still means "no editor".
    */
   const [autoEdit, setAutoEdit] = useState(true);
+  const [videoCount, setVideoCount] = useState(1);
   /** The creator's directions for the editor (owner, 2026-08-08). */
   const [notes, setNotes] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -222,6 +223,7 @@ function PostEditRequestSectionBody({
           storagePaths: assets.map((a) => a.storagePath),
           scheduledPostId: postId,
           autoEdit,
+          videoCount,
           clientKey: editSubmitKeyRef.current,
         });
       const res = await fetch("/api/editing/requests", {
@@ -342,7 +344,7 @@ function PostEditRequestSectionBody({
    * choose, unlike the retired board where the planner row did not exist yet.
    * The server still re-authorizes it against `listPostableCampaigns`.
    */
-  const handleAddDelivery = useCallback(async () => {
+  const handleAddDelivery = useCallback(async (deliveryIndex = 0) => {
     if (!request || !campaignId || busy) return;
     setBusy(true);
     try {
@@ -351,7 +353,7 @@ function PostEditRequestSectionBody({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ campaignId }),
+          body: JSON.stringify(deliveryIndex === 0 ? { campaignId } : { campaignId, deliveryIndex }),
         },
       );
       const body = await safeJson<{ error?: string }>(res);
@@ -444,6 +446,8 @@ function PostEditRequestSectionBody({
       canRaiseRequest={canRaiseRequest}
       assets={assets}
       autoEdit={autoEdit}
+      videoCount={videoCount}
+      onVideoCountChange={setVideoCount}
       notes={notes}
       uploading={uploading}
       submitting={submitting}

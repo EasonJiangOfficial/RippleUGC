@@ -160,6 +160,7 @@ export async function sweepEditGateHeldPosts(
       plannedEditRequests: {
         select: { ...EDIT_GATE_REQUEST_SELECT, ...EDIT_HOLD_REQUEST_SELECT },
       },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
     },
   });
 

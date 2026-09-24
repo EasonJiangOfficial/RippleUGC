@@ -23,6 +23,7 @@ const CASES = [
   "empty",
   "populated",
   "claimed",
+  "claimed-multi",
   // The delivery box's own states — see `EditorMarketplaceStates`. `claimed`
   // covers empty and (after attaching through the real picker) attached.
   "claimed-uploading",

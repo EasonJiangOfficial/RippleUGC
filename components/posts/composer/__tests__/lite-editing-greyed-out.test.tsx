@@ -224,6 +224,17 @@ describe("④ REGRESSION GUARD — the paying tiers are untouched", () => {
 });
 
 describe("⑤ A TRIAL-FUNDED CREATOR IS JUDGED ON THE TRIAL, NOT ON `plan`", () => {
+  it("explains a request larger than the remaining trial allowance without calling the trial exhausted or the plan ineligible", () => {
+    renderStep({ ...PRO_GATE, plan: "MAX", creditMetered: false, balanceCredits: 0, trialEditsRemaining: 1 }, {
+      autoEdit: true, videoCount: 2, onVideoCountChange: vi.fn(),
+    });
+    const refusal = screen.getByTestId("composer-assets-refusal");
+    expect(refusal).toHaveTextContent(/2 finished videos.*1.*remaining/i);
+    expect(refusal).not.toHaveTextContent(/used up|not included in your plan/i);
+    expect(screen.getByTestId("assets-auto-edit-locked")).not.toHaveTextContent(/not included in your plan/i);
+    expect(screen.getByLabelText("Finished videos requested")).toBeInTheDocument();
+    expect(screen.queryByTestId("composer-assets-refusal-action")).toBeNull();
+  });
   /**
    * A trialing creator's STORED plan is MAX. Reading the plan alone would treat
    * a spent trial as a paying MAX account and hand them a live toggle for edits

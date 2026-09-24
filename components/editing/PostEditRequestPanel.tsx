@@ -105,6 +105,8 @@ export interface PostEditRequestPanelProps {
    *  `PostEditRequestSection`'s state: the creator got in by pressing a button
    *  that says "Send this to an editor", so the opt-in already happened. */
   readonly autoEdit: boolean;
+  readonly videoCount?: number;
+  readonly onVideoCountChange?: (count: number) => void;
   /** The creator's directions for the editor (owner, 2026-08-08). */
   readonly notes: string;
   readonly uploading: boolean;
@@ -119,7 +121,7 @@ export interface PostEditRequestPanelProps {
   // ── an existing request ─────────────────────────────────────────────────
   readonly busy?: boolean;
   readonly onWithdraw?: () => void;
-  readonly onAddDelivery?: () => void;
+  readonly onAddDelivery?: (index?: number) => void;
   readonly onLateChoiceDone?: () => void;
   /** Reject a delivered cut with feedback — same PATCH /auto-edit already uses. */
   readonly onRequestRevision?: (note: string) => void;
@@ -145,6 +147,8 @@ export function PostEditRequestPanel({
   canRaiseRequest = true,
   assets,
   autoEdit,
+  videoCount = 1,
+  onVideoCountChange,
   notes,
   uploading,
   submitting,
@@ -170,12 +174,12 @@ export function PostEditRequestPanel({
     planEligible: gate?.planEligible ?? false,
     creditMetered: gate?.creditMetered ?? false,
     balanceCredits: gate?.balanceCredits ?? 0,
-    requiredCredits: gate?.requiredCredits ?? 0,
+    requiredCredits: (gate?.requiredCredits ?? 0) * videoCount,
     // The free trial's subsidised-edit budget. `?? null` covers BOTH "the gate
     // has not landed yet" and "an older bundle parsed a response without the
     // field" — and null means "do not block", so this can never be the reason
     // a legitimate creator loses their Submit button.
-    trialEditsRemaining: gate?.trialEditsRemaining ?? null,
+    trialEditsRemaining: gate?.trialEditsRemaining == null ? null : gate.trialEditsRemaining - videoCount + 1,
     hasReferenceVideo,
     ingredientCount: assets.length,
     ingredientBytes: assets.reduce((n, a) => n + a.sizeBytes, 0),
@@ -218,7 +222,7 @@ export function PostEditRequestPanel({
    */
   const submitLabel =
     gate?.creditMetered && gate.requiredCredits > 0
-      ? `Send to editors · ${credits(gate.requiredCredits)}`
+      ? `Send to editors · ${credits(gate.requiredCredits * videoCount)}`
       : "Send to editors";
   /**
    * ⚠️ THE ONE RULE THIS SURFACE ADDS ON TOP OF THE SHARED PREDICATE.
@@ -354,6 +358,8 @@ export function PostEditRequestPanel({
             >
               <ComposerAssetsStep
                 gate={gate}
+                videoCount={videoCount}
+                onVideoCountChange={onVideoCountChange}
                 hasReferenceVideo={hasReferenceVideo}
                 assets={assets}
                 autoEdit={autoEdit}
@@ -511,7 +517,7 @@ export function CreatorRequestStatePanel({
   busy: boolean;
   canMutate: boolean;
   onWithdraw?: () => void;
-  onAddDelivery?: () => void;
+  onAddDelivery?: (index?: number) => void;
   onLateChoiceDone?: () => void;
   onRequestRevision?: (note: string) => void;
 }) {
@@ -542,6 +548,7 @@ export function CreatorRequestStatePanel({
 
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-themed-dim">
         <span>{credits(request.assets.length, "ingredient")}</span>
+        <span>{request.videoCount ?? 1} finished video{(request.videoCount ?? 1) === 1 ? "" : "s"}</span>
         {request.state === "AVAILABLE" && (
           <span className="inline-flex items-center gap-1">
             <Clock className="w-3 h-3" />
@@ -632,12 +639,17 @@ export function CreatorRequestStatePanel({
         </p>
       )}
 
-      {canAdd &&
+      {(request.videoCount ?? 1) > 1 && request.state === "DELIVERED" && request.deliveries?.map((delivery) => <div key={delivery.index} className="mt-3 flex flex-wrap items-center gap-2 text-body-sm text-themed">
+        <span className="me-auto">Finished video {delivery.index + 1}</span>
+        <a href={`/editing/requests/${encodeURIComponent(request.id)}`} className="text-[var(--link)]">Preview / download</a>
+        {delivery.addedScheduledPostId ? <span className="text-[var(--color-success)]">Added to planner</span> : canMutate && campaignId && onAddDelivery ? <Button size="sm" disabled={busy} onClick={() => onAddDelivery(delivery.index)}>Add to planner</Button> : null}
+      </div>)}
+      {(request.videoCount ?? 1) === 1 && canAdd &&
         (canMutate ? (
           <div className="mt-3">
             <Button
               size="sm"
-              onClick={onAddDelivery}
+              onClick={() => onAddDelivery?.(0)}
               disabled={busy || !campaignId}
               data-testid="post-edit-request-add"
             >

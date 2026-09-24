@@ -33,14 +33,20 @@ import { routeHandler } from "@/lib/api/json-boundary";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { EDIT_REQUEST_STATUS, isOwnedEditDeliveryPath } from "@/lib/editor/requests";
 import { EDIT_REQUEST_ASSET_URL_TTL_SECONDS } from "@/lib/editor/asset-access";
+import { currentDeliveryPaths } from "@/lib/editor/delivery-state";
 
 type Params = { params: Promise<{ id: string }> };
 
-async function getHandler(_req: Request, { params }: Params) {
+async function getHandler(req: Request, { params }: Params) {
   const { userId, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   const { id } = await params;
+  const rawIndex = new URL(req.url).searchParams.get("index") ?? "0";
+  const index = Number(rawIndex);
+  if (!Number.isInteger(index) || index < 0 || index > 19) {
+    return NextResponse.json({ error: "Invalid video index." }, { status: 400 });
+  }
 
   const rl = await checkRateLimit(`edit-request-delivery-download:${userId}`, {
     maxRequests: 60,
@@ -57,7 +63,8 @@ async function getHandler(_req: Request, { params }: Params) {
   // creator does not match, and misses look identical to a genuine 404.
   const request = await prisma.editRequest.findFirst({
     where: { id, creatorUserId: userId! },
-    select: { status: true, deliveredAssetPath: true },
+    select: { status: true, videoCount: true, deliveredAssetPath: true,
+      deliveries: { where: { index }, select: { index: true, assetPath: true } } },
   });
 
   const NOT_AVAILABLE = NextResponse.json(
@@ -67,17 +74,18 @@ async function getHandler(_req: Request, { params }: Params) {
 
   if (!request) return NOT_AVAILABLE;
   if (request.status !== EDIT_REQUEST_STATUS.DELIVERED) return NOT_AVAILABLE;
-  if (!request.deliveredAssetPath) return NOT_AVAILABLE;
+  const assetPath = currentDeliveryPaths(request).find((delivery) => delivery.index === index)?.assetPath;
+  if (!assetPath) return NOT_AVAILABLE;
   // Re-assert the key namespace before signing — same defence-in-depth as
   // asset-bundle.ts's ingredient re-check: the consequence of this NOT holding
   // is presigning an arbitrary bucket key, which is the worst outcome
   // available in this file. Should always hold; the guard is the price of it
   // always holding.
-  if (!isOwnedEditDeliveryPath(request.deliveredAssetPath, id)) return NOT_AVAILABLE;
+  if (!isOwnedEditDeliveryPath(assetPath, id)) return NOT_AVAILABLE;
 
   try {
     const url = await createSignedDownloadUrl(
-      request.deliveredAssetPath,
+      assetPath,
       EDIT_REQUEST_ASSET_URL_TTL_SECONDS,
     );
     return NextResponse.json({

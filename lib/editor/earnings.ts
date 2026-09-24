@@ -453,7 +453,7 @@ export async function recordEditorEarningInTx(
 ): Promise<RecordEditorEarningResult> {
   const request = await tx.editRequest.findUnique({
     where: { id: input.editRequestId },
-    select: { brandId: true },
+    select: { brandId: true, videoCount: true },
   });
   if (
     await isOrgStaffRipplePaySkippedInTx(
@@ -466,7 +466,7 @@ export async function recordEditorEarningInTx(
   }
 
   const rateVersion = input.rateVersion ?? EDITOR_PAY_RATE_VERSION;
-  const amountCents = editorPayCents(rateVersion);
+  const amountCents = editorPayCents(rateVersion) * (request?.videoCount ?? 1);
 
   // ═══ ⛔ `createMany({ skipDuplicates })`, NEVER `create()` IN A try/catch ══
   // This used to be `try { tx.editorEarning.create(...) } catch (P2002) {

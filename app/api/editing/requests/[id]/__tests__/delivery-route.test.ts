@@ -60,10 +60,21 @@ beforeEach(() => {
 });
 
 describe("GET /api/editing/requests/[id]/delivery", () => {
+  it("signs only the selected slot of an owned multi-video delivery", async () => {
+    db.request = { status: "DELIVERED", videoCount: 2, deliveredAssetPath: `edit-deliveries/${REQUEST_ID}/first.mp4`,
+      deliveries: [{ index: 1, assetPath: `edit-deliveries/${REQUEST_ID}/second.mp4` }] };
+    const res = await GET(new Request("http://localhost?index=1"), ctx());
+    expect(res.status).toBe(200);
+    expect(signUrl).toHaveBeenCalledWith(`edit-deliveries/${REQUEST_ID}/second.mp4`, expect.any(Number));
+    expect(db.where).toMatchObject({ id: REQUEST_ID, creatorUserId: CREATOR });
+  });
+
   it("signs a URL for the request's own DELIVERED asset", async () => {
     db.request = {
       status: "DELIVERED",
+      videoCount: 1,
       deliveredAssetPath: `edit-deliveries/${REQUEST_ID}/cut.mp4`,
+      deliveries: [],
     };
 
     const res = await GET(new Request("http://localhost"), ctx());
@@ -76,6 +87,15 @@ describe("GET /api/editing/requests/[id]/delivery", () => {
     );
     // The IDOR guard: the query is scoped to the session creator.
     expect(db.where).toMatchObject({ id: REQUEST_ID, creatorUserId: CREATOR });
+  });
+
+  it("signs the latest root path when an old client redelivered over a stale slot", async () => {
+    db.request = { status: "DELIVERED", videoCount: 1,
+      deliveredAssetPath: `edit-deliveries/${REQUEST_ID}/latest.mp4`,
+      deliveries: [{ index: 0, assetPath: `edit-deliveries/${REQUEST_ID}/stale.mp4` }] };
+    const res = await GET(new Request("http://localhost"), ctx());
+    expect(res.status).toBe(200);
+    expect(signUrl).toHaveBeenCalledWith(`edit-deliveries/${REQUEST_ID}/latest.mp4`, expect.any(Number));
   });
 
   it("404s a request that belongs to a DIFFERENT creator — never a bare bucket path", async () => {
@@ -100,7 +120,8 @@ describe("GET /api/editing/requests/[id]/delivery", () => {
   it("404s rather than signs a path outside this request's delivery namespace", async () => {
     // Should never happen (the path is server-derived at delivery), but a
     // stray/foreign path must never be handed to the signer.
-    db.request = { status: "DELIVERED", deliveredAssetPath: "edit-deliveries/other-request/cut.mp4" };
+    db.request = { status: "DELIVERED", videoCount: 1,
+      deliveredAssetPath: "edit-deliveries/other-request/cut.mp4", deliveries: [] };
     const res = await GET(new Request("http://localhost"), ctx());
     expect(res.status).toBe(404);
     expect(signUrl).not.toHaveBeenCalled();
@@ -109,7 +130,9 @@ describe("GET /api/editing/requests/[id]/delivery", () => {
   it("502s (never a raw error, never a bare URL) when signing throws", async () => {
     db.request = {
       status: "DELIVERED",
+      videoCount: 1,
       deliveredAssetPath: `edit-deliveries/${REQUEST_ID}/cut.mp4`,
+      deliveries: [],
     };
     signUrl.mockRejectedValueOnce(new Error("bucket unset"));
     const res = await GET(new Request("http://localhost"), ctx());

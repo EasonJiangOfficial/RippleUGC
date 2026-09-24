@@ -1,11 +1,13 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-09-14 01:32 UTC read-only refresh:** the prescribed
-production migration inventory found 176 local directories, all 175 older local
-names applied, one pending and zero unresolved rows. Only
-`20260913180000_analytics_account_link` remains. The prior referral cash-only
-defaults migration is applied. No production write was performed for this inventory.
-This snapshot supersedes the historical pending counts below.
+**Latest verified snapshot — 2026-09-24 19:26:32.913 UTC read-only refresh:**
+the candidate has 181 migration directories. All 180 older local names are
+applied in production; only `20260924120000_multi_video_edit_requests` is
+pending, with zero unresolved rows. Production has 24 `EditRequest` rows, 21
+with a delivered path; the new columns and table are absent. The existing
+`EditRequest`, `EditRequestAsset`, and `EditRequestRevision` tables have RLS
+enabled. No production write was performed. This supersedes historical pending
+counts below. Repeat §6 before applying any migration.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
 prior Swello and planner properties migrations, including the approved
@@ -144,8 +146,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 180 migration
-   directories and 5 pending** against the 2026-09-14 01:32 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 181 migration
+   directories and 1 pending** against the 2026-09-24 19:26:32.913 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -154,7 +156,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (1 as of the 2026-09-14 01:32 UTC read-only refresh).
+2. **The current pending migration in §1** (1 as of the 2026-09-24 19:26:32.913 UTC read-only refresh).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -443,26 +445,33 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-14 01:32 UTC read-only refresh
+### Current production snapshot — 2026-09-24 19:26:32.913 UTC read-only refresh
 
-`prisma/migrations/` has **180** migration directories in this branch. A fresh
-read-only production query verified all 175 older local names applied and zero
+`prisma/migrations/` has **181** migration directories in this branch. A fresh
+read-only production query verified all 180 older local names applied and zero
 unresolved migrations.
-**5 are pending** in the local candidate, in lexical apply order:
+**1 is pending** in the local candidate:
 
 ```text
-20260913180000_analytics_account_link
-20260917000000_user_welcome_video_seen_at
-20260918120000_editor_org_charge_settings
-20260918121000_editor_org_charge_video_rate
-20260918180000_plan_balance_credits
+20260924120000_multi_video_edit_requests
 ```
 
-`20260917000000_user_welcome_video_seen_at` adds one nullable
+The pending migration adds immutable `EditRequest.videoCount` (default 1),
+`deliveredVideoCount` (default 0), indexed delivery slots, and nullable prior
+cut snapshots on revisions. It sets the finished count to 1 and backfills a
+first slot for the 21 requests with a delivered path. It does not reprice their
+credits or editor earnings. The new `EditRequestDelivery` table enables RLS and
+revokes `PUBLIC`, `anon`, and `authenticated` access, with no client policy;
+the Prisma table owner retains server access. Review the 21-row backfill and
+repeat §6 before any application. Application and live verification are pending.
+
+The following paragraphs are historical descriptions, not the current pending list.
+
+The now-applied `20260917000000_user_welcome_video_seen_at` adds one nullable
 `"User"."welcomeVideoSeenAt" TIMESTAMP(3)` for the first-visit welcome video
 popup. No default, no backfill, cannot fail on apply.
 
-This pending migration adds only the backend-owned `AnalyticsAccountLink` audit
+The now-applied `20260913180000_analytics_account_link` migration adds only the backend-owned `AnalyticsAccountLink` audit
 table, its indexes and restrictive foreign keys. It enables RLS in the same
 migration and adds no client policy, backfill, deletion, payment mutation or
 provider call. The prior referral cash-only defaults migration and earlier

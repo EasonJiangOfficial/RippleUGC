@@ -73,7 +73,7 @@ import {
   isNeverGrantedPagePermissionMessage,
 } from "@/lib/posts/session-invalidated";
 import { isPublishSummaryMessage } from "@/lib/posts/publish-summary";
-import { editorHoldReason, EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
+import { editorHoldReason, EDIT_HOLD_REQUEST_SELECT, NO_OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
 import {
   evaluateEditGates,
   EDIT_GATE_LABEL,
@@ -137,6 +137,7 @@ export async function retryPublishTarget(params: {
       plannedEditRequests: {
         select: { ...EDIT_GATE_REQUEST_SELECT, ...EDIT_HOLD_REQUEST_SELECT },
       },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
     },
   });
   if (!post) return { ok: false, status: 404, error: "Post not found" };
@@ -438,7 +439,7 @@ export async function retryPublishTarget(params: {
     // (2) Claim the target FAILED → PUBLISHING (child row lock, now taken AFTER
     // the parent). Predicate unchanged: a lost race → count 0 → claim-lost.
     const claim = await tx.postTarget.updateMany({
-      where: { id: targetId, status: "FAILED", scheduledPost: { publishTransport: null } },
+      where: { id: targetId, status: "FAILED", scheduledPost: { publishTransport: null, ...NO_OPEN_PAID_EDIT_REQUEST_WHERE } },
       data: { status: "PUBLISHING" },
     });
     if (claim.count === 0) return { kind: "claim-lost" };

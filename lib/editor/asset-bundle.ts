@@ -87,6 +87,8 @@ export interface DownloadableAsset {
   filename: string;
   contentType: string;
   sizeBytes: number;
+  /** 0-based finished-output slot for grouped paid batches; null when shared. */
+  outputIndex: number | null;
   /** A short-lived presigned GET, or `null` when this one object could not be
    *  signed. NEVER a reason to fail the other assets. */
   url: string | null;
@@ -128,6 +130,8 @@ export async function getEditRequestAssetBundle(args: {
       editorUserId: true,
       status: true,
       scheduledPostId: true,
+      plannedPostIds: true,
+      ingredientGroups: true,
       assets: {
         select: {
           id: true,
@@ -231,7 +235,7 @@ export async function getEditRequestAssetBundle(args: {
   // ⚠️ CONFIRMED UPLOADS ONLY (`uploadedAt` non-null), matching what the
   // creator's own tray and `GET /api/editor/posts/[id]/edit-assets` list. An
   // abandoned presign must never reach an editor as a download that 404s.
-  const postAssets = request!.scheduledPostId
+  const postAssets = request!.scheduledPostId && !request!.plannedPostIds
     ? await prisma.postEditAsset.findMany({
         where: {
           scheduledPostId: request!.scheduledPostId,
@@ -262,6 +266,13 @@ export async function getEditRequestAssetBundle(args: {
       owned: isOwnedPostEditAssetPath(a.storagePath, request!.creatorUserId),
     })),
   ];
+  const groups = Array.isArray(request!.ingredientGroups) ? request!.ingredientGroups : null;
+  const indexByPath = new Map<string, number>();
+  groups?.forEach((group, index) => {
+    if (Array.isArray(group)) group.forEach((path) => {
+      if (typeof path === "string") indexByPath.set(path, index);
+    });
+  });
 
   const assets = await Promise.all(
     signable.map(async ({ row: a, owned }): Promise<DownloadableAsset> => {
@@ -271,6 +282,7 @@ export async function getEditRequestAssetBundle(args: {
         filename: a.filename,
         contentType: a.contentType,
         sizeBytes: a.sizeBytes,
+        outputIndex: indexByPath.get(a.storagePath) ?? null,
       };
 
       // ── RE-ASSERT THE KEY NAMESPACE BEFORE SIGNING. ────────────────────

@@ -170,6 +170,7 @@ export function rawFootageOnly(post: ReviewLinkEligibilityInput): boolean {
       // Reason 3: a paid Ripple-pool edit is still out. Without this the call
       // fails open — see `ReviewLinkEligibilityInput.plannedEditRequests`.
       plannedEditRequests: post.plannedEditRequests,
+      batchEditRequest: post.batchEditRequest,
     }) != null
   );
 }

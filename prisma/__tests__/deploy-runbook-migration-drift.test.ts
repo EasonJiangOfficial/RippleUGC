@@ -436,15 +436,13 @@ const RUNBOOK_PATH = fileURLToPath(
 // (org-editor default rate and per-video override). RLS in the same files.
 // 179 -> 180 on 2026-09-18: planBalanceCredits + planAmountCredits so unused
 // plan credits expire at cycle end while purchased packs stay.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 180;
+// 2026-09-24 19:26:32.913 UTC read-only production preflight: 180 applied,
+// one pending, zero unresolved. Earlier chronological notes above are history.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 181;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20260913180000_analytics_account_link",
-  "20260917000000_user_welcome_video_seen_at",
-  "20260918120000_editor_org_charge_settings",
-  "20260918121000_editor_org_charge_video_rate",
-  "20260918180000_plan_balance_credits",
+  "20260924120000_multi_video_edit_requests",
 ];
 
 function migrationDirs(): string[] {

@@ -74,6 +74,7 @@ export interface ReviewLinkSurfaceInput {
   readonly plannedEditRequests: ReadonlyArray<{
     readonly status?: string | null;
   }>;
+  readonly batchEditRequest?: { readonly status?: string | null } | null;
   readonly reviewPublicId: string | null;
   readonly reviewLinkExpiresAt: Date | null;
   readonly reviewLinkRevokedAt: Date | null;
@@ -142,6 +143,7 @@ export function buildReviewLinkSurface(
     editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
     editedVideoId: post.editedVideoId,
     plannedEditRequests: post.plannedEditRequests,
+    batchEditRequest: post.batchEditRequest,
   });
   if (!eligible) return null;
 

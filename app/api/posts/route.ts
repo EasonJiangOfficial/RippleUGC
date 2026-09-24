@@ -1288,6 +1288,7 @@ export async function GET(req: NextRequest) {
       // `hasOpenPaidEditRequest` reads `undefined` and fails open.
       select: EDIT_HOLD_REQUEST_SELECT,
     },
+    batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
   } satisfies Prisma.ScheduledPostInclude;
 
   /**
@@ -1485,6 +1486,7 @@ export async function GET(req: NextRequest) {
             editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
             editedVideoId: post.editedVideoId,
             plannedEditRequests: post.plannedEditRequests,
+            batchEditRequest: post.batchEditRequest,
             reviewPublicId: post.reviewPublicId,
             reviewLinkExpiresAt: post.reviewLinkExpiresAt,
             reviewLinkRevokedAt: post.reviewLinkRevokedAt,

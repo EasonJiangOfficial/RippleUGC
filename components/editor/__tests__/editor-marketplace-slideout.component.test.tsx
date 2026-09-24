@@ -157,6 +157,21 @@ function renderClaimedPanel(
   );
 }
 
+it("groups downloaded ingredients by finished output while preserving the legacy flat list", async () => {
+  const assets = [
+    { id: "a1", kind: "VIDEO", filename: "first.mp4", contentType: "video/mp4", sizeBytes: 100, url: "https://example.com/first", unavailableReason: null, outputIndex: 0 },
+    { id: "a2", kind: "VIDEO", filename: "second.mp4", contentType: "video/mp4", sizeBytes: 200, url: "https://example.com/second", unavailableReason: null, outputIndex: 1 },
+  ];
+  const onLoadAssets = vi.fn(async () => ({ editRequestId: "j1", assets, expiresInSeconds: 300 }));
+  renderClaimedPanel({ rows: [job({ status: "CLAIMED", mine: true, assetCount: 2, videoCount: 2 })], onLoadAssets });
+  fireEvent.click(screen.getByText("Open job #1"));
+  await screen.findByText("first.mp4");
+  const downloadList = screen.getByTestId("editor-assets");
+  expect(downloadList.textContent).toContain("Finished video 1");
+  expect(downloadList.textContent).toContain("Finished video 2");
+  expect(screen.getAllByTestId("editor-asset-row")).toHaveLength(2);
+});
+
 // ═══════════════════════════════════════════════════════════════════════════
 describe("1 — a raw storage id is never shown to a human", () => {
   it("renders a thumbnail and the reference's TITLE on an open job", () => {
@@ -425,7 +440,7 @@ describe("3 — only the claiming editor is offered the upload", () => {
     const onDeliver = vi.fn(
       async (
         _id: string,
-        _file: File,
+        _files: Array<File | null>,
         _note: string | null,
         _options?: DeliverOptions,
       ) => ({ ok: true, status: 200 }),

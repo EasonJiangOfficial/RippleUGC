@@ -112,6 +112,7 @@ export async function resolveReviewLink(
     editClaimDueAt: row.editClaimDueAt, editDeliveryDueAt: row.editDeliveryDueAt,
     editedVideoId: row.editedVideoId,
     plannedEditRequests: row.plannedEditRequests,
+    batchEditRequest: row.batchEditRequest,
   };
 
   // NOT_READY is checked BEFORE the general gate purely so the reviewer gets

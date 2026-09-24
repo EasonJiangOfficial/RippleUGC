@@ -99,6 +99,7 @@ export async function GET(req: NextRequest) {
         // Reason 3 of the hold. Without it this endpoint reported
         // `heldReason: null` for a row the worker refuses to publish.
         plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+        batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
         editorState: true,
         editedByUserId: true,
         editRevisionCount: true,

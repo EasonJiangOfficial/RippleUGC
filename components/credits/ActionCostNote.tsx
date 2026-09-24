@@ -81,18 +81,20 @@ export function EditCostNote({
   className,
   testId = "edit-cost-note",
   withClaimWindow = true,
+  videoCount = 1,
 }: {
   readonly className?: string;
   readonly testId?: string;
   /** Drop the refund sentence where the surface already carries it. */
   readonly withClaimWindow?: boolean;
+  readonly videoCount?: number;
 }) {
   const { balance } = useCreditBalance();
   if (!balance?.metered) return null;
 
   return (
     <p className={cn(NOTE, className)} data-testid={testId}>
-      Costs {credits(balance.editCostCredits)}, taken when it is sent.
+      Costs {credits(balance.editCostCredits * videoCount)}, taken when it is sent.
       {withClaimWindow ? ` ${EDITOR_CLAIM_WINDOW_NOTE}` : ""}
     </p>
   );

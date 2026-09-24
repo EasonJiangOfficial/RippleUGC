@@ -20,6 +20,7 @@ function DetailBody({ requestId }: { requestId: string }) {
   const [busy, setBusy] = useState(false);
   const [campaignId, setCampaignId] = useState("");
   const [deliveryUrl, setDeliveryUrl] = useState<string | null>(null);
+  const [openIndex, setOpenIndex] = useState(0);
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const currentRead = useRef<AbortController | null>(null);
@@ -74,15 +75,15 @@ function DetailBody({ requestId }: { requestId: string }) {
       if (mounted.current) setBusy(false);
     }
   };
-  const openDelivery = async () => {
+  const openDelivery = async (index = 0) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     try {
-      const response = await fetch(`${endpoint}/delivery`, { cache: "no-store" });
+      const response = await fetch(`${endpoint}/delivery${index === 0 ? "" : `?index=${index}`}`, { cache: "no-store" });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? t("creatorRequest.deliveryError"));
-      if (mounted.current) { setDeliveryUrl(body.url); setError(null); }
+      if (mounted.current) { setOpenIndex(index); setDeliveryUrl(body.url); setError(null); }
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : t("creatorRequest.deliveryError"));
     } finally { inFlight.current = false; if (mounted.current) setBusy(false); }
@@ -105,8 +106,13 @@ function DetailBody({ requestId }: { requestId: string }) {
         {referenceHref ? <a href={referenceHref} target="_blank" rel="noopener noreferrer" className="text-body-sm text-[var(--link)] break-words">{referenceTitle || t("creatorRequest.referenceOpen")}</a> : <p className="text-body-sm text-themed-muted">{t("creatorRequest.referenceMissing")}</p>}
       </section>
       {request.state === "DELIVERED" && request.hasDelivery ? <section className="space-y-3">
-        {deliveryUrl ? <video controls playsInline src={deliveryUrl} className="w-full max-h-[60vh] bg-[var(--surface)] object-contain" aria-label={t("creatorRequest.finished")} /> : null}
-        <Button variant="secondary" disabled={busy} onClick={() => void openDelivery()}>{t("creatorRequest.openFinished")}</Button>
+        <p className="text-body-sm text-themed">{request.videoCount ?? 1} finished video{(request.videoCount ?? 1) === 1 ? "" : "s"} delivered</p>
+        {deliveryUrl ? <div className="space-y-2"><video controls playsInline src={deliveryUrl} className="w-full max-h-[60vh] bg-[var(--surface)] object-contain" aria-label={(request.videoCount ?? 1) === 1 ? t("creatorRequest.finished") : `Finished video ${openIndex + 1}`} /><a href={deliveryUrl} download className="text-body-sm text-[var(--link)]">Download video {openIndex + 1}</a></div> : null}
+        {(request.videoCount ?? 1) === 1 ? <Button variant="secondary" disabled={busy} onClick={() => void openDelivery()}>{t("creatorRequest.openFinished")}</Button> : (request.deliveries?.length ? request.deliveries : [{ index: 0, assetPath: "", addedScheduledPostId: request.addedScheduledPostId }]).map((delivery) => <div key={delivery.index} className="flex flex-wrap items-center gap-2 border border-themed p-3 text-body-sm">
+          <span className="me-auto text-themed">Finished video {delivery.index + 1}</span>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void openDelivery(delivery.index)}>Preview / download</Button>
+          {(request.videoCount ?? 1) > 1 && (delivery.addedScheduledPostId ? <Link href={`/posts/create?tab=planner&post=${encodeURIComponent(delivery.addedScheduledPostId)}`} className="text-[var(--link)]">View in planner</Link> : data.canMutate ? <Button size="sm" disabled={busy || !campaignId} onClick={() => void act("POST", "/add-to-planner", { campaignId, deliveryIndex: delivery.index })}>Add to planner</Button> : null)}
+        </div>)}
         {data.canMutate && !request.addedScheduledPostId ? <label className="block space-y-2 text-caption text-themed">{t("creatorRequest.deal")}
           <select value={campaignId} onChange={(event) => setCampaignId(event.target.value)} className="block w-full border border-themed bg-[var(--surface)] p-3 text-themed" disabled={busy}>
             <option value="">{t("creatorRequest.chooseDeal")}</option>{data.campaigns.map((campaign) => <option value={campaign.id} key={campaign.id}>{campaign.name}</option>)}
@@ -115,7 +121,7 @@ function DetailBody({ requestId }: { requestId: string }) {
       </section> : null}
       <CreatorRequestStatePanel standalone request={request} postId={request.scheduledPostId ?? ""} campaignId={campaignId || null} postHasVideo={false} busy={busy} canMutate={data.canMutate}
         onWithdraw={() => void act("DELETE")} onRequestRevision={(note) => void act("PATCH", "", { note })}
-        onAddDelivery={() => void act("POST", "/add-to-planner", { campaignId })} onLateChoiceDone={() => void load()} />
+        onAddDelivery={() => void act("POST", "/add-to-planner", { campaignId, deliveryIndex: 0 })} onLateChoiceDone={() => void load()} />
       {request.addedScheduledPostId ? <Link href={`/posts/create?tab=planner&post=${encodeURIComponent(request.addedScheduledPostId)}`} className="inline-block text-body-sm text-[var(--link)]">{t("creatorRequest.planner")}</Link> : null}
     </> : null}
   </main>;

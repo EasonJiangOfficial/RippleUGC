@@ -1854,6 +1854,7 @@ describe("a post whose PAID pool edit is out is not re-enqueued either", () => {
     expect(Object.keys(NOT_EDIT_GATED_WHERE)).toEqual(["plannedEditRequests"]);
     expect(Object.keys(NO_OPEN_PAID_EDIT_REQUEST_WHERE)).toEqual([
       "plannedEditRequests",
+      "batchEditRequest",
     ]);
     expect({
       ...NOT_EDIT_GATED_WHERE,

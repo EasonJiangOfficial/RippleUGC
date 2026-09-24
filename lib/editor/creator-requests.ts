@@ -13,6 +13,7 @@ import type { AssignedEditorContact } from "@/lib/editor/editor-contact-types";
 import { Prisma } from "@prisma/client";
 import type { Plan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { currentDeliveredVideoCount, currentDeliveryPaths } from "@/lib/editor/delivery-state";
 import {
   getCreditBalance,
   isCreditMeteredPlan,
@@ -200,6 +201,9 @@ export interface CreatorRequestRow {
   referenceVideoSnapshot: unknown;
   assets: Array<{ id: string; kind: string; filename: string; sizeBytes: number }>;
   creditsCharged: number;
+  videoCount: number;
+  deliveredVideoCount: number;
+  deliveries: Array<{ index: number; assetPath: string; addedScheduledPostId: string | null }>;
   /**
    * Was the 4 credits given back? Read from `refundedAt`, which
    * lib/editor/requests.ts stamps for exactly this purpose — DIAGNOSTIC, and
@@ -251,6 +255,7 @@ export interface CreatorRequestRow {
     id: string;
     revisionNumber: number;
     note: string;
+    supersededAssetPaths: Array<{ index: number; assetPath: string }>;
     createdAt: Date;
   }>;
   /**
@@ -305,6 +310,9 @@ const CREATOR_SELECT = {
   referenceVideoType: true,
   referenceVideoSnapshot: true,
   creditsCharged: true,
+  videoCount: true,
+  deliveredVideoCount: true,
+  deliveries: { select: { index: true, assetPath: true }, orderBy: { index: "asc" as const } },
   refundedAt: true,
   claimDeadlineAt: true,
   deliveryDeadlineAt: true,
@@ -323,7 +331,7 @@ const CREATOR_SELECT = {
   // The remake history, newest first and BOUNDED (revisions are unlimited, the
   // payload is not), plus the true total from `_count`.
   revisions: {
-    select: { id: true, revisionNumber: true, note: true, createdAt: true },
+    select: { id: true, revisionNumber: true, note: true, supersededAssetPath: true, supersededAssetPaths: true, createdAt: true },
     orderBy: { revisionNumber: "desc" },
     take: MAX_REVISIONS_ON_THE_WIRE,
   },
@@ -418,11 +426,11 @@ type CreatorSelectedRequest = Prisma.EditRequestGetPayload<{
  */
 async function plannerRowsForDeliveries(
   creatorUserId: string,
-  rows: ReadonlyArray<Pick<CreatorSelectedRequest, "deliveredAssetPath">>,
+  rows: ReadonlyArray<Pick<CreatorSelectedRequest, "status" | "videoCount" | "deliveredAssetPath" | "deliveries">>,
 ): Promise<Map<string, string>> {
   const plannerByPath = new Map<string, string>();
   const deliveredPaths = rows
-    .map((r) => r.deliveredAssetPath)
+    .flatMap((r) => currentDeliveryPaths(r).map((d) => d.assetPath))
     .filter((p): p is string => typeof p === "string" && p.length > 0);
   if (deliveredPaths.length === 0) return plannerByPath;
 
@@ -433,12 +441,17 @@ async function plannerRowsForDeliveries(
   if (videos.length === 0) return plannerByPath;
 
   const posts = await prisma.scheduledPost.findMany({
-    where: { userId: creatorUserId, videoId: { in: videos.map((v) => v.id) } },
-    select: { id: true, videoId: true },
+    where: { userId: creatorUserId, OR: [
+      { videoId: { in: videos.map((v) => v.id) } },
+      { editedVideoId: { in: videos.map((v) => v.id) } },
+    ] },
+    select: { id: true, videoId: true, editedVideoId: true },
   });
-  const postByVideo = new Map(
-    posts.map((p) => [p.videoId as string, p.id] as const),
-  );
+  const postByVideo = new Map<string, string>();
+  for (const post of posts) {
+    if (post.videoId) postByVideo.set(post.videoId, post.id);
+    if (post.editedVideoId) postByVideo.set(post.editedVideoId, post.id);
+  }
   for (const v of videos) {
     const postId = postByVideo.get(v.id);
     if (postId) plannerByPath.set(v.storagePath, postId);
@@ -475,6 +488,10 @@ async function toCreatorRequestRow(
     referenceVideoSnapshot: r.referenceVideoSnapshot,
     assets: r.assets,
     creditsCharged: r.creditsCharged,
+    videoCount: r.videoCount,
+    deliveredVideoCount: currentDeliveredVideoCount(r),
+    deliveries: currentDeliveryPaths(r)
+      .map((delivery) => ({ ...delivery, addedScheduledPostId: plannerByPath.get(delivery.assetPath) ?? null })),
     refundedAt: r.refundedAt,
     claimDeadlineAt: r.claimDeadlineAt,
     deliveryDeadlineAt: r.deliveryDeadlineAt,
@@ -489,7 +506,15 @@ async function toCreatorRequestRow(
     createdAt: r.createdAt,
     autoEdit: r.autoEdit,
     scheduledPostId: r.scheduledPostId,
-    revisions: r.revisions,
+    revisions: r.revisions.map((revision) => ({
+      id: revision.id,
+      revisionNumber: revision.revisionNumber,
+      note: revision.note,
+      supersededAssetPaths: Array.isArray(revision.supersededAssetPaths)
+        ? revision.supersededAssetPaths as Array<{ index: number; assetPath: string }>
+        : revision.supersededAssetPath ? [{ index: 0, assetPath: revision.supersededAssetPath }] : [],
+      createdAt: revision.createdAt,
+    })),
     revisionCount: r._count.revisions,
     batchGroupId: r.batchGroupId,
     editor: r.editor ? { id: r.editor.id, name: r.editor.name } : null,
@@ -637,6 +662,7 @@ export async function addDeliveredEditToPlanner(args: {
   creatorUserId: string;
   editRequestId: string;
   campaignId: string;
+  deliveryIndex?: number;
   now?: Date;
   /** The creator's IANA zone, when the caller knows it (the browser does).
    *  Omitted → resolved from `creatorTimeZone`, never from the server's. */
@@ -666,8 +692,11 @@ export async function addDeliveredEditToPlanner(args: {
       referenceVideoType: true,
       referenceVideoSnapshot: true,
       deliveredAssetPath: true,
+      videoCount: true,
+      deliveries: { select: { index: true, assetPath: true } },
       deliveryNote: true,
       scheduledPostId: true,
+      plannedPostIds: true,
     },
   });
   if (!request) {
@@ -686,7 +715,12 @@ export async function addDeliveredEditToPlanner(args: {
       message: "This request has not been delivered yet.",
     };
   }
-  if (!request.deliveredAssetPath) {
+  const deliveryIndex = args.deliveryIndex ?? 0;
+  if (!Number.isInteger(deliveryIndex) || deliveryIndex < 0 || deliveryIndex >= request.videoCount) {
+    return { ok: false, status: 400, reason: "NO_DELIVERED_ASSET", message: "Choose a valid finished video." };
+  }
+  const selectedPath = currentDeliveryPaths(request).find((delivery) => delivery.index === deliveryIndex)?.assetPath;
+  if (!selectedPath) {
     return {
       ok: false,
       status: 409,
@@ -709,7 +743,7 @@ export async function addDeliveredEditToPlanner(args: {
     };
   }
 
-  const assetPath = request.deliveredAssetPath;
+  const assetPath = selectedPath;
   const scheduledAt = defaultScheduledAt(
     args.now ?? new Date(),
     args.timeZone?.trim() || (await creatorTimeZone(args.creatorUserId)),
@@ -795,9 +829,13 @@ export async function addDeliveredEditToPlanner(args: {
     // Re-scoped on `userId` rather than trusted from the column: SetNull on
     // delete means this id can go stale, and a row that no longer exists or is
     // no longer theirs falls through to the normal create below.
-    if (request.scheduledPostId) {
+    const mapped = Array.isArray(request.plannedPostIds) ? request.plannedPostIds : null;
+    const targetPostId = mapped
+      ? (typeof mapped[deliveryIndex] === "string" ? mapped[deliveryIndex] : null)
+      : deliveryIndex === 0 ? request.scheduledPostId : null;
+    if (targetPostId) {
       const planned = await tx.scheduledPost.findFirst({
-        where: { id: request.scheduledPostId, userId: args.creatorUserId },
+        where: { id: targetPostId, userId: args.creatorUserId },
         select: { id: true, videoId: true },
       });
       if (planned) {
@@ -824,6 +862,10 @@ export async function addDeliveredEditToPlanner(args: {
         // `created: false` — no NEW planner row exists because of this call,
         // which is exactly what the flag means to every caller of it.
         return { ok: true, scheduledPostId: planned.id, created: false };
+      }
+      if (mapped) {
+        return { ok: false, status: 409, reason: "CAMPAIGN_NOT_FOUND",
+          message: "The original planner post for this finished video is unavailable." };
       }
     }
 

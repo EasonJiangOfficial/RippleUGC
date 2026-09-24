@@ -29,9 +29,10 @@ type Params = { params: Promise<{ id: string }> };
 
 const bodySchema = z.object({
   /** Storage path of the finished cut — never a signed URL (those expire). */
-  assetPath: z.string().min(1).max(1024),
+  assetPath: z.string().min(1).max(1024).optional(),
+  assetPaths: z.array(z.string().min(1).max(1024)).min(1).max(20).optional(),
   note: z.string().max(4000).nullish(),
-});
+}).refine((value) => Boolean(value.assetPath) !== Boolean(value.assetPaths));
 
 async function postHandler(req: Request, { params }: Params) {
   const { userId, brandId, error } = await requireEditor();
@@ -46,6 +47,10 @@ async function postHandler(req: Request, { params }: Params) {
   }
 
   const { id } = await params;
+  const assetPaths = parsed.data.assetPaths ?? [parsed.data.assetPath!];
+  if (new Set(assetPaths).size !== assetPaths.length) {
+    return NextResponse.json({ error: "Each finished video must be a different file." }, { status: 400 });
+  }
 
   // ── RE-VERIFY WHAT STORAGE ACTUALLY HOLDS, BEFORE THE ROW FLIPS. ────────
   // `assetPath` is a client claim even though this route minted it, and the PUT
@@ -54,7 +59,7 @@ async function postHandler(req: Request, { params }: Params) {
   // is ready, and the file does not exist. The path shape is checked FIRST so a
   // hostile key never reaches a storage call at all, and again inside
   // `deliverEditRequest` — this is the friendly half, that one is authoritative.
-  if (!isOwnedEditDeliveryPath(parsed.data.assetPath, id)) {
+  if (!assetPaths.every((path) => isOwnedEditDeliveryPath(path, id))) {
     return NextResponse.json(
       {
         error:
@@ -63,8 +68,8 @@ async function postHandler(req: Request, { params }: Params) {
       { status: 400 },
     );
   }
-  const head = await headObject(parsed.data.assetPath).catch(() => null);
-  if (!head) {
+  const heads = await Promise.all(assetPaths.map((path) => headObject(path).catch(() => null)));
+  if (heads.some((head) => !head)) {
     return NextResponse.json(
       {
         error:
@@ -73,17 +78,17 @@ async function postHandler(req: Request, { params }: Params) {
       { status: 400 },
     );
   }
-  const storedType = (head.contentType ?? "").toLowerCase().split(";")[0].trim();
-  if (storedType && !DELIVERY_CONTENT_TYPES.has(storedType)) {
+  if (heads.some((head) => {
+    const storedType = (head?.contentType ?? "").toLowerCase().split(";")[0].trim();
+    return storedType && !DELIVERY_CONTENT_TYPES.has(storedType);
+  })) {
     return NextResponse.json(
       { error: "The delivered file is not a video. Re-export and try again." },
       { status: 415 },
     );
   }
-  if (
-    typeof head.contentLength === "number" &&
-    (head.contentLength <= 0 || head.contentLength > MAX_DELIVERY_BYTES)
-  ) {
+  if (heads.some((head) => typeof head?.contentLength === "number" &&
+    (head.contentLength <= 0 || head.contentLength > MAX_DELIVERY_BYTES))) {
     return NextResponse.json(
       { error: "The delivered file is empty or too large." },
       { status: 413 },
@@ -91,7 +96,7 @@ async function postHandler(req: Request, { params }: Params) {
   }
 
   const result = await deliverEditRequest(id, userId, brandId, {
-    assetPath: parsed.data.assetPath,
+    assetPaths,
     note: parsed.data.note ?? null,
   });
   if (!result.ok) {

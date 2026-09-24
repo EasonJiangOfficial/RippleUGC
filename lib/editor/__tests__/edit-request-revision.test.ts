@@ -47,6 +47,7 @@ interface RevisionRow {
 
 const requests = new Map<string, RequestRow>();
 const revisions: RevisionRow[] = [];
+const deliverySlots = new Map<string, Array<{ index: number; assetPath: string }>>();
 let ids = 0;
 
 /**
@@ -79,6 +80,11 @@ let txChain: Promise<void> = Promise.resolve();
 
 vi.mock("@/lib/prisma", () => {
   const client = {
+    editRequestDelivery: {
+      async findMany({ where }: { where: { editRequestId: string } }) {
+        return deliverySlots.get(where.editRequestId) ?? [];
+      },
+    },
     editRequest: {
       async findMany({ where }: { where: { editorUserId: string; status: string } }) {
         return [...requests.values()].filter((r) => r.editorUserId === where.editorUserId && r.status === where.status);
@@ -211,6 +217,7 @@ function seedDelivered(over: Partial<RequestRow> = {}): RequestRow {
 beforeEach(() => {
   requests.clear();
   revisions.length = 0;
+  deliverySlots.clear();
   ids = 0;
   txChain = Promise.resolve();
   vi.clearAllMocks();

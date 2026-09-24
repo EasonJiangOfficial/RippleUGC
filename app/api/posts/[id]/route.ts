@@ -326,6 +326,7 @@ const patchSchema = z.object({
   handOffEditorUserId: z.string().trim().min(1).max(64).optional(),
   /** Optional original brief for the pool job; never published as a caption. */
   handOffNotes: z.string().trim().max(5000).optional(),
+  handOffVideoCount: z.number().int().min(1).max(20).optional(),
   /**
    * REQUEST_REVISION only — what the creator wants changed, in their words.
    *
@@ -607,6 +608,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       // the post did not go out. Empty for every row that never raised an
       // editing request, which is every row in production today.
       plannedEditRequests: { select: EDIT_GATE_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
       engagementSessions: {
         // Reassignment escape (codex F3-r4): `connectedAccount` here has the
         // same unchecked current-assignment relationship as targets — admit only
@@ -862,6 +864,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       editClaimDueAt: post.editClaimDueAt,
       editDeliveryDueAt: post.editDeliveryDueAt,
       plannedEditRequests: post.plannedEditRequests,
+      batchEditRequest: post.batchEditRequest,
       reviewPublicId: post.reviewPublicId,
       reviewLinkExpiresAt: post.reviewLinkExpiresAt,
       reviewLinkRevokedAt: post.reviewLinkRevokedAt,
@@ -1681,6 +1684,7 @@ async function patchHandler(
     // can, and did.
     include: {
       plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -2204,6 +2208,7 @@ async function patchHandler(
           campaignId: post.campaignId,
           caption: post.description,
           notes: parsed.data.handOffNotes || null,
+          videoCount: parsed.data.handOffVideoCount ?? 1,
           scheduledPostId: post.id,
           // Deterministic per post: pressing send twice on the same row is ONE
           // request and ONE 4-credit debit, forever.
@@ -6164,6 +6169,7 @@ async function patchHandler(
         editClaimDueAt: true,
         editDeliveryDueAt: true,
         plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+        batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
         autoFeedbackOverride: true,
         reviewPublicId: true,
         reviewLinkExpiresAt: true,
@@ -6189,6 +6195,7 @@ async function patchHandler(
             editClaimDueAt: linkRow.editClaimDueAt,
             editDeliveryDueAt: linkRow.editDeliveryDueAt,
             plannedEditRequests: linkRow.plannedEditRequests,
+            batchEditRequest: linkRow.batchEditRequest,
             reviewPublicId: linkRow.reviewPublicId,
             reviewLinkExpiresAt: linkRow.reviewLinkExpiresAt,
             reviewLinkRevokedAt: linkRow.reviewLinkRevokedAt,

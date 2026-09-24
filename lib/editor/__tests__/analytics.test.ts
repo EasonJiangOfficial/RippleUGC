@@ -34,6 +34,28 @@ function done(
 }
 
 describe("computeEditorProductivity · counts + averages", () => {
+  it("counts twelve pool cuts once when the origin post is already DONE", () => {
+    const origin = { ...done("ed-1", 0, 1000), id: "post-origin" };
+    const out = computeEditorProductivity([origin], [editors[0]], [
+      { editorUserId: "ed-1", scheduledPostId: "post-origin", deliveredVideoCount: 12 },
+    ]);
+    expect(out[0].videosEdited).toBe(12);
+    expect(out[0].avgEditMs).toBe(1000);
+  });
+
+  it("counts standalone pool cuts with no planner post", () => {
+    const out = computeEditorProductivity([], [editors[0]], [
+      { editorUserId: "ed-1", scheduledPostId: null, deliveredVideoCount: 3 },
+    ]);
+    expect(out[0].videosEdited).toBe(3);
+  });
+  it("counts an old-client delivered single cut even when its new counter is zero", () => {
+    const out = computeEditorProductivity([], [editors[0]], [
+      { editorUserId: "ed-1", scheduledPostId: null, videoCount: 1,
+        deliveredVideoCount: 0, deliveredAssetPath: "edit-deliveries/job/latest.mp4" },
+    ]);
+    expect(out[0].videosEdited).toBe(1);
+  });
   it("counts DONE rows per editor and averages ONLY both-stamped rows", () => {
     const rows: EditedPostRow[] = [
       // ed-1: two fully-stamped (10 min & 30 min) + one missing start stamp.

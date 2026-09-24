@@ -134,11 +134,20 @@ export function useEditorRequests() {
   const onDeliver = useCallback(
     async (
       id: string,
-      file: File,
+      files: Array<File | null>,
       note: string | null,
       options?: DeliverOptions,
     ): Promise<ActionResult> => {
       try {
+        const paths: string[] = [];
+        for (let index = 0; index < files.length; index += 1) {
+        const file = files[index];
+        if (!file) {
+          const previous = options?.priorPaths?.[index];
+          if (!previous) return { ok: false, error: "Choose every finished video before delivery." };
+          paths.push(previous);
+          continue;
+        }
         // ── 1. A server-derived, length-bound upload target. ────────────────
         const presign = await fetch(`/api/editor/requests/${id}/upload-url`, {
           method: "POST",
@@ -184,11 +193,7 @@ export function useEditorRequests() {
             body: file,
             contentType: target.contentType,
             onProgress: (loaded) =>
-              options?.onProgress?.(
-                file.size > 0
-                  ? Math.min(100, Math.round((loaded / file.size) * 100))
-                  : 0,
-              ),
+              options?.onProgress?.(Math.round(((index + (file.size > 0 ? loaded / file.size : 0)) / files.length) * 100)),
             signal: options?.signal,
           });
         } catch (err) {
@@ -203,11 +208,13 @@ export function useEditorRequests() {
           return { ok: false, error: t("view.uploadFailed") };
         }
 
-        // ── 3. Only now is the job marked delivered. ────────────────────────
+        paths.push(target.storagePath);
+        }
+        // ── 3. Only after all uploads is the job marked delivered. ─────────
         const deliver = await fetch(`/api/editor/requests/${id}/deliver`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ assetPath: target.storagePath, note }),
+          body: JSON.stringify({ assetPaths: paths, note }),
         });
         if (deliver.ok) return { ok: true, status: deliver.status };
         const data = (await deliver.json().catch(() => null)) as

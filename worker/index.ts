@@ -743,6 +743,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         // every post in production today — so this join costs an index lookup
         // on EditRequest.scheduledPostId and changes nothing for them.
         plannedEditRequests: { select: EDIT_GATE_REQUEST_SELECT },
+        batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
       },
     });
 
@@ -1047,6 +1048,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
           where: { id: scheduledPostId },
           select: {
             plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+            batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
           },
         })
         .catch(() => null);

@@ -92,13 +92,14 @@ export interface EditorHoldRow {
     id?: string | null;
     status?: string | null;
   }> | null;
+  batchEditRequest?: { id?: string | null; status?: string | null } | null;
 }
 
 /** Named jobs survive board moves. Pool history prevents a cancelled pool job
  * from being mistaken for a legacy named handoff merely because it is Editing. */
 export function isOutAtEditor(row: EditorHoldRow): boolean {
   return Boolean(row.editClaimDueAt || row.editDeliveryDueAt) ||
-    (row.creativePhase === EDITOR_HOLD_PHASE && !row.plannedEditRequests?.length);
+    (row.creativePhase === EDITOR_HOLD_PHASE && !row.plannedEditRequests?.length && !row.batchEditRequest);
 }
 
 /** Prisma mirror for named editor queues and publish recovery. */
@@ -106,7 +107,7 @@ export const OUT_AT_EDITOR_WHERE = Object.freeze({
   OR: [
     { editClaimDueAt: { not: null } },
     { editDeliveryDueAt: { not: null } },
-    { creativePhase: EDITOR_HOLD_PHASE as "EDITING", plannedEditRequests: { none: {} } },
+    { creativePhase: EDITOR_HOLD_PHASE as "EDITING", plannedEditRequests: { none: {} }, batchEditRequest: null },
   ],
 }) satisfies Prisma.ScheduledPostWhereInput;
 
@@ -199,11 +200,15 @@ const OPEN_PAID_EDIT_REQUEST = Object.freeze({
 }) satisfies Prisma.EditRequestWhereInput;
 
 export const OPEN_PAID_EDIT_REQUEST_WHERE = Object.freeze({
-  plannedEditRequests: { some: OPEN_PAID_EDIT_REQUEST },
+  OR: [
+    { plannedEditRequests: { some: OPEN_PAID_EDIT_REQUEST } },
+    { batchEditRequest: { is: OPEN_PAID_EDIT_REQUEST } },
+  ],
 }) satisfies Prisma.ScheduledPostWhereInput;
 
 export const NO_OPEN_PAID_EDIT_REQUEST_WHERE = Object.freeze({
   plannedEditRequests: { none: OPEN_PAID_EDIT_REQUEST },
+  batchEditRequest: { isNot: OPEN_PAID_EDIT_REQUEST },
 }) satisfies Prisma.ScheduledPostWhereInput;
 
 /**
@@ -230,7 +235,8 @@ function isOpenPaidRequest(r: { status?: string | null }): boolean {
 
 /** Reason 3 — a paid edit is out at the Ripple pool and nothing is back yet. */
 export function hasOpenPaidEditRequest(row: EditorHoldRow): boolean {
-  return (row.plannedEditRequests ?? []).some(isOpenPaidRequest);
+  return (row.plannedEditRequests ?? []).some(isOpenPaidRequest) ||
+    Boolean(row.batchEditRequest && isOpenPaidRequest(row.batchEditRequest));
 }
 
 /**
@@ -257,6 +263,9 @@ export function openPaidEditRequestId(row: EditorHoldRow): string | null {
     .filter(isOpenPaidRequest)
     .map((r) => r.id)
     .filter((id): id is string => typeof id === "string" && id.length > 0);
+  if (row.batchEditRequest && isOpenPaidRequest(row.batchEditRequest) && row.batchEditRequest.id) {
+    ids.push(row.batchEditRequest.id);
+  }
   return ids.length === 0 ? null : ids.slice().sort()[0];
 }
 

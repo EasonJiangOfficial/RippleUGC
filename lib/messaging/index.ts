@@ -522,6 +522,7 @@ export async function handleApprovalDecision(
       editClaimDueAt: true,
       editDeliveryDueAt: true,
       plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
       // The creator's per-post fulfilment rail (2026-08-08). Read here because
       // the approval re-resolves the publish destination from this row and has
       // no `ScheduleIntent` to carry the choice — see the
