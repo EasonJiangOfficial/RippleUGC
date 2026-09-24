@@ -272,7 +272,7 @@ export const EDIT_REQUEST_MAX_RECLAIMS = 1;
 
 /**
  * ═══ THE ACTIVE-JOB CAP (owner, 2026-09-23) ════════════════════════════════
- * "also only allow an editor to do 1 job at a time"
+ * Active editor jobs share the six-job capacity limit.
  *
  * Re-exported, NOT re-declared. The constant, the "what counts as active"
  * predicate, the count and the advisory lock all live in lib/editor/capacity.ts
@@ -1315,13 +1315,13 @@ export type ClaimEditRequestResult =
  * read-then-check window, and no cross-org existence leak (it 404s, exactly as
  * `acceptEditTask` does).
  *
- * ═══ THE ONE-JOB CAP, AND WHY THE CAS ALONE CANNOT ENFORCE IT ═══════════════
- * Owner, 2026-09-23: "also only allow an editor to do 1 job at a time".
+ * ═══ THE SIX-JOB CAP, AND WHY THE CAS ALONE CANNOT ENFORCE IT ═══════════════
+ * Owner, 2026-09-24: allow up to six active editor jobs.
  *
  * The existing CAS makes it impossible for TWO EDITORS to claim ONE REQUEST. It
  * says nothing about ONE EDITOR claiming TWO REQUESTS at the same instant, and
  * that is exactly the shape a cap has to survive: two tabs, two rows, both
- * count 0, both pass, the editor ends at 2. Row-level locking does not help —
+ * count 5, both pass, the editor ends at 7. Row-level locking does not help —
  * the two statements touch DIFFERENT rows and never conflict, and under
  * Postgres's default READ COMMITTED each `count` sees a snapshot taken before
  * the other transaction committed.
@@ -3053,7 +3053,7 @@ export async function requestEditRevision(
           return {
             ok: false,
             status: 409,
-            message: "Your editor is already working on another job. Ask for changes after they finish it.",
+            message: `Your editor has reached their ${EDITOR_MAX_ACTIVE_CLAIMS}-job limit. Ask for changes after they finish an active job.`,
           };
         }
       }
