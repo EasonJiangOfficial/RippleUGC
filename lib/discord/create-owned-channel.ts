@@ -17,9 +17,13 @@ export async function createOwnedChannel(config: DiscordProvisioningConfig, disc
       id: true, role: true, isCreatorEnabled: true, isCoachingAccount: true, stripePriceId: true,
       planExpiresAt: true, ...CREDIT_EFFECTIVE_PLAN_SELECT,
       teamMemberships: { where: { role: { in: [...EDITOR_STAFF_ROLES] } }, select: { id: true } },
+      editorProfile: { select: { active: true, status: true } },
     } });
     const editorNow = Boolean(user?.teamMemberships.length);
-    if (isEditor !== editorNow || (field === "editingChannelId" && !editorNow && !isCreatorEditingEntitled(user))) {
+    const awaitingEditorSeat = !editorNow && user?.editorProfile?.active &&
+      (user.editorProfile.status === "PENDING" || user.editorProfile.status === "APPROVED");
+    if (isEditor !== editorNow || (field === "supportChannelId" && awaitingEditorSeat) ||
+        (field === "editingChannelId" && !editorNow && !isCreatorEditingEntitled(user))) {
       return { ok: true, value: null };
     }
     const listing = await listGuildChannels(config.botToken, config.guildId);

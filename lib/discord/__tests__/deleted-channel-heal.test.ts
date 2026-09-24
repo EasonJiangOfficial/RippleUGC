@@ -88,6 +88,7 @@ const { prismaMock, restMock } = vi.hoisted(() => {
         updateMany: vi.fn(async () => ({ count: 0 })),
       },
       brandTeamMember: { findMany: vi.fn(async () => []) },
+      editorProfile: { findFirst: vi.fn(async () => null) },
       user: {
         findUnique: vi.fn(async () => null),
         findMany: vi.fn(async ({ where }: { where: { discordUserId: { in: string[] } } }) =>
@@ -175,6 +176,7 @@ const ENV_KEYS = [
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.brandTeamMember.findMany.mockResolvedValue([]);
+  prismaMock.editorProfile.findFirst.mockResolvedValue(null);
   restMock.fetchChannel.mockResolvedValue({ok:false,failure:{kind:"not_found",message:"deleted"}});
   restMock.updateChannelPurpose.mockResolvedValue({ok:true,value:null});
   store.rows = [];
@@ -283,6 +285,18 @@ describe("a recorded channel that no longer exists is re-created", () => {
     expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
     expect(parentOf(0)).toBe(EDITING_1);
     expect(row.supportChannelId).toBe("live-support");
+    expect(row.editingChannelId).toBe("chan-1");
+  });
+
+  it("repairs an applicant's entitled editing room without replacing their historical support room", async () => {
+    prismaMock.editorProfile.findFirst.mockResolvedValue({ id: "application" } as never);
+    const row = provisioned(ALICE, "old-support", "dead-editing");
+    const capacity = buildChannelCapacity(listing(...CATEGORIES));
+    const out = await provisionMemberChannels(configured(), member(ALICE), NOW, new Map(), 2, capacity);
+    expect(out.status).toBe("created");
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+    expect(parentOf(0)).toBe(EDITING_1);
+    expect(row.supportChannelId).toBe("old-support");
     expect(row.editingChannelId).toBe("chan-1");
   });
 
