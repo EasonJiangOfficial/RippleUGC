@@ -236,20 +236,10 @@ function resolveStoredEffectivePlan(user: EffectivePlanUser): Plan {
   // tier no longer exists and a residual ULTRA row now resolves to MAX above,
   // where the trial rules below apply to it exactly as they do to any MAX row.)
   if (plan === "ADMIN") return plan;
-  // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
-  // this a FINISHED trial would fall through to `user.plan` (= "MAX") and keep
-  // free MAX access everywhere (every gate keys off effectivePlan). A user who
-  // owes a trial decision is defaulted to FREE; paying restores MAX (Stripe
-  // `activatePro` writes the plan + sets trialDecisionMade).
-  //
-  // ⚠️ "OWES A DECISION" IS NOW A POST COUNT, NOT A DATE (owner ruling,
-  // 2026-08-15). This comment used to say "trial expired, not decided, no real
-  // paid sub", which was true when `needsTrialDecision` had a TIME trigger. It
-  // does not: it fires only on `trialPostsPublished >= TRIAL_FREE_POSTS`.
-  // Pass the count when you have it (getPlanStatus, canCreatePost). Absent
-  // reads as 0, so a date-only row stays on trial until someone counts.
-  // A row whose `trialEndsAt` merely passed is NOT downgraded here any more, and
-  // that is correct: an idle signup still has all five videos.
+  // Registration stores MAX. An expired unpaid trial resolves to FREE here
+  // immediately; the next plan-status read also persists FREE. Keeping this
+  // pure gate protects callers before that write occurs. Stripe activation
+  // restores a paid tier only after a subscription is verified.
   if (needsTrialDecision(user)) return "FREE";
   return isTrialActive(user) ? "MAX" : plan;
 }
