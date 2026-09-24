@@ -51,8 +51,8 @@ export const INACTIVE_SCOPE: EditorScopeDto = {
  */
 export const HEADROOM_CAPACITY: EditorCapacityDto = {
   activeClaims: 2,
-  maxActiveClaims: 1,
-  atCapacity: true,
+  maxActiveClaims: 6,
+  atCapacity: false,
 };
 
 /**
@@ -62,14 +62,14 @@ export const HEADROOM_CAPACITY: EditorCapacityDto = {
  * that a capped editor is TOLD rather than merely refused.
  */
 export const AT_CAPACITY: EditorCapacityDto = {
-  activeClaims: 1,
-  maxActiveClaims: 1,
+  activeClaims: 6,
+  maxActiveClaims: 6,
   atCapacity: true,
 };
 
 export const EMPTY_CAPACITY: EditorCapacityDto = {
   activeClaims: 0,
-  maxActiveClaims: 1,
+  maxActiveClaims: 6,
   atCapacity: false,
 };
 
@@ -298,7 +298,7 @@ export const CLAIMED_ONLY_QUEUE: EditorMarketplaceQueueDto = {
   // CLAIMED row with this editor's id on it, in scope or out of it. The fixture
   // states them independently precisely so a future refactor cannot quietly
   // replace the server count with `claimed.length` and stay green.
-  capacity: { activeClaims: 3, maxActiveClaims: 1, atCapacity: true },
+  capacity: { activeClaims: 3, maxActiveClaims: 6, atCapacity: false },
 };
 
 /** A finished job — the state right after a successful delivery. */

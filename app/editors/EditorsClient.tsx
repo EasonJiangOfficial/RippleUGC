@@ -22,7 +22,7 @@
  *     (lib/credits/cash-value.ts, same guard test).
  *   - 4 credits charged to the creator        -> priceCredits("EDIT") = 4
  *     (lib/credits/rates.ts, same guard test).
- *   - 1 active job                             -> EDITOR_MAX_ACTIVE_CLAIMS = 1
+ *   - 6 active jobs                            -> EDITOR_MAX_ACTIVE_CLAIMS = 6
  *     (lib/editor/capacity.ts, same guard test).
  *   - 24h claim window / 72h delivery window  -> imported LIVE from
  *     lib/editor/windows.ts (a pure leaf, browser-safe by design) so this page
@@ -56,7 +56,7 @@ const PAY_PER_EDIT_CREDITS = "3.50";
 const CREDIT_VALUE_USD = "$1.00";
 const CREATOR_PAYS_CREDITS = "4.00";
 const RIPPLE_KEEPS_CREDITS = "0.50";
-const MAX_ACTIVE_CLAIMS = 1;
+const MAX_ACTIVE_CLAIMS = 6;
 const WITHDRAWAL_MINIMUM_CREDITS = "10";
 
 /* ── Motif geometry — the ripple, cross-sectioned ─────────────────────

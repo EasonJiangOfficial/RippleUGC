@@ -116,7 +116,7 @@ export function BecomeEditorStates() {
             <BecomeEditorCard
               state="none"
               accountEmail={ACCOUNT_EMAIL}
-              maxActiveClaims={1}
+              maxActiveClaims={6}
               error="That didn't go through. Try again."
             />
           </AuthShell>
@@ -157,7 +157,7 @@ function ValidationErrorState() {
         <BecomeEditorCard
           state="none"
           accountEmail={ACCOUNT_EMAIL}
-          maxActiveClaims={1}
+          maxActiveClaims={6}
         />
       </AuthShell>
     </section>
