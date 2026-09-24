@@ -996,6 +996,7 @@ export default function AdminStatsTab({
                             written to prevent. */}
                         <AdminPlanControl
                           plan={u.plan}
+                          displayPlan={u.planDisplay}
                           userId={u.id}
                           userLabel={u.name || u.email}
                           busy={togglingPlanId === u.id}
