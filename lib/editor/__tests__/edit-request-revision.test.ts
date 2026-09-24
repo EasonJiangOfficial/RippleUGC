@@ -28,6 +28,7 @@ interface RequestRow {
   creatorUserId: string;
   status: string;
   editorUserId: string | null;
+  scheduledPostId?: string | null;
   deliveredAssetPath: string | null;
   deliveredAt: Date | null;
   deliveryNote: string | null;
@@ -79,6 +80,9 @@ let txChain: Promise<void> = Promise.resolve();
 vi.mock("@/lib/prisma", () => {
   const client = {
     editRequest: {
+      async findMany({ where }: { where: { editorUserId: string; status: string } }) {
+        return [...requests.values()].filter((r) => r.editorUserId === where.editorUserId && r.status === where.status);
+      },
       async findFirst({ where }: { where: Record<string, unknown> }) {
         const row = requests.get(where.id as string);
         if (!row) return null;
@@ -105,6 +109,12 @@ vi.mock("@/lib/prisma", () => {
         return { count: 1 };
       },
     },
+    scheduledPost: {
+      async findMany() { return []; },
+      async findUnique() { return { userId: "creator_me", publishTransport: null, status: "SCHEDULED" }; },
+    },
+    async $queryRaw() { return []; },
+    editTask: { async findMany() { return []; } },
     editRequestRevision: {
       async count({ where }: { where: { editRequestId: string } }) {
         return revisions.filter((r) => r.editRequestId === where.editRequestId)
@@ -209,6 +219,23 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("requestEditRevision", () => {
+  it("keeps a delivered cut intact while its editor is busy with another job", async () => {
+    seedDelivered();
+    requests.set("busy", { ...seedDelivered(), id: "busy", status: "CLAIMED" });
+    const result = await requestEditRevision("req_1", "creator_me", "Please revise.");
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    expect(requests.get("req_1")?.status).toBe("DELIVERED");
+    expect(revisions).toHaveLength(0);
+  });
+
+  it("allows revision when the editor's only active work is the same linked post", async () => {
+    seedDelivered({ scheduledPostId: "post_same", deliveredAssetPath: null });
+    const client = (await import("@/lib/prisma")).prisma;
+    vi.spyOn(client.scheduledPost, "findMany").mockResolvedValueOnce([{ id: "post_same" }] as never);
+    const result = await requestEditRevision("req_1", "creator_me", "Please revise.");
+    expect(result.ok).toBe(true);
+  });
+
   it("sends the cut back to the SAME editor, not to the pool", async () => {
     seedDelivered();
     const res = await requestEditRevision("req_1", "creator_me", "Tighten the intro.");

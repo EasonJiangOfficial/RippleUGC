@@ -33,7 +33,9 @@ vi.mock("@/lib/editor/auth", () => ({
 }));
 
 const mockPrisma = vi.hoisted(() => ({
-  scheduledPost: { findUnique: vi.fn(), updateMany: vi.fn() },
+  scheduledPost: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+  editRequest: { findMany: vi.fn() },
+  editTask: { findMany: vi.fn() },
   video: { findUnique: vi.fn() },
   editBreak: {
     findFirst: vi.fn(),
@@ -95,6 +97,9 @@ beforeEach(() => {
   // Default: every findUnique (initial load, tx re-read, respondReload) returns
   // the same row; tests that care override with mockResolvedValueOnce.
   mockPrisma.scheduledPost.findUnique.mockResolvedValue(post());
+  mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+  mockPrisma.editRequest.findMany.mockResolvedValue([]);
+  mockPrisma.editTask.findMany.mockResolvedValue([]);
   // Default: the compare-and-set matched exactly one row (we won the write).
   mockPrisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   // EditBreak defaults: no open break, no closed breaks this session.
@@ -195,6 +200,20 @@ describe("assignment-scope security (negative)", () => {
 });
 
 describe("START", () => {
+  it("refuses a second named job while the editor holds a marketplace claim", async () => {
+    mockPrisma.editRequest.findMany.mockResolvedValue([{ id: "active_request", scheduledPostId: null }]);
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(429);
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("starts a named handoff for the same post as its active marketplace claim", async () => {
+    mockPrisma.editRequest.findMany.mockResolvedValue([{ id: "active_request", scheduledPostId: "post-1" }]);
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.scheduledPost.updateMany).toHaveBeenCalledOnce();
+  });
+
   it("stamps IN_PROGRESS + editStartedAt + editedByUserId (= the editor), guarded on NOT_STARTED", async () => {
     const res = await PATCH(req({ action: "START" }), params);
     expect(res.status).toBe(200);

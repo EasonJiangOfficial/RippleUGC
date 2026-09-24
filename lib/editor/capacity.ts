@@ -2,8 +2,7 @@
  * lib/editor/capacity.ts — THE EDITOR ACTIVE-JOB CAP, AND THE LOCK THAT MAKES
  * IT SAFE.
  *
- * Owner, 2026-08-08, verbatim: *"editors cant have more than 6 jobs active in
- * their queue."*
+ * Owner, 2026-09-23: "also only allow an editor to do 1 job at a time".
  *
  * ═══ WHY THIS IS ITS OWN LEAF MODULE ═══════════════════════════════════════
  * FOUR unrelated places need the number: the claim gate (lib/editor/requests.ts),
@@ -25,16 +24,18 @@ import { prisma } from "@/lib/prisma";
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
 /**
- * ⚠️ THE NUMBER 6 LIVES HERE AND NOWHERE ELSE. Every gate, every read, every
+ * THE ONE-JOB LIMIT LIVES HERE. Every gate, every read, every
  * sentence of copy imports this. A cap enforced with one literal and displayed
  * with another is a cap that silently stops agreeing with itself, and this repo
  * has been bitten by a client control being more permissive than its server.
  */
-export const EDITOR_MAX_ACTIVE_CLAIMS = 6;
+export const EDITOR_MAX_ACTIVE_CLAIMS = 1;
 
 /**
  * ═══ WHAT "ACTIVE" MEANS, DERIVED FROM THE LIFECYCLE — NOT ASSUMED ═════════
- * ACTIVE ≡ `status = CLAIMED AND editorUserId = <the editor>`. Nothing else.
+ * ACTIVE means a CLAIMED EditRequest, a named IN_PROGRESS ScheduledPost, or a
+ * legacy CLAIMED EditTask owned by the editor. Linked rows for one post count
+ * once. Terminal rows do not occupy capacity.
  *
  *   AVAILABLE  — not theirs at all; the claim CAS keeps `editorUserId` NULL.
  *   CLAIMED    — ✅ theirs, unfinished, on the delivery clock
@@ -44,15 +45,9 @@ export const EDITOR_MAX_ACTIVE_CLAIMS = 6;
  *                the CREATOR to put the cut on a post. Counting it would let a
  *                creator's inaction consume an editor's capacity.
  *
- *                VERIFIED, not assumed: no path in the repo returns a DELIVERED
- *                row to CLAIMED. `sweepAbandonedClaims` selects ONLY
- *                `status: CLAIMED` (lib/editor/request-sweep.ts) and the deliver
- *                CAS clears `deliveryDeadlineAt`, so the abandoned-claim index
- *                scan cannot match a delivered row even by accident. DELIVERED
- *                is terminal from the editor's side. ⚠️ If a creator-rejection
- *                or redo path is ever added, THIS paragraph is what has to be
- *                revisited — a DELIVERED job that can bounce back to the same
- *                editor is occupied capacity and would have to count.
+ *                A creator revision may return it to CLAIMED under the same
+ *                editor lock, provided another distinct job does not occupy
+ *                the slot.
  *   CANCELLED  — ❌ terminal, and the trap. `editorUserId` is deliberately
  *                RETAINED on a DELIVERY_TIMEOUT row to record who dropped it, so
  *                "count every row with my id on it" would permanently consume a
@@ -63,7 +58,7 @@ export const EDITOR_MAX_ACTIVE_CLAIMS = 6;
  * The pool READ is scope-filtered (`editRequestScopeWhere`); this count is not.
  * An editor's capacity is their own time — a job claimed while brand-scoped
  * still occupies them after an admin flips them global, and vice versa. Scoping
- * the count would let a scope change silently hand someone a seventh job.
+ * the count would let a scope change silently hand someone another job.
  *
  * That asymmetry is also why the board must render the SERVER's number rather
  * than `claimed.length`: the two legitimately differ, and the client-side tally
@@ -82,8 +77,39 @@ export function activeClaimWhere(editorUserId: string): Prisma.EditRequestWhereI
 export async function countActiveClaims(
   editorUserId: string,
   client: PrismaOrTx = prisma,
+  excludeScheduledPostId?: string,
 ): Promise<number> {
-  return client.editRequest.count({ where: activeClaimWhere(editorUserId) });
+  const keys = await activeJobKeys(editorUserId, client);
+  if (excludeScheduledPostId) keys.delete(`post:${excludeScheduledPostId}`);
+  return keys.size;
+}
+
+/** Server-side job identities, shared by capacity and same-post admission UI. */
+export async function activeJobKeys(
+  editorUserId: string,
+  client: PrismaOrTx = prisma,
+): Promise<Set<string>> {
+  const [requests, posts, tasks] = await Promise.all([
+    client.editRequest.findMany({
+      where: activeClaimWhere(editorUserId),
+      select: { id: true, scheduledPostId: true },
+    }),
+    client.scheduledPost.findMany({
+      where: { editedByUserId: editorUserId, editorState: "IN_PROGRESS" },
+      select: { id: true },
+    }),
+    client.editTask.findMany({
+      where: { editorUserId, status: "CLAIMED" },
+      select: { id: true, scheduledPostId: true },
+    }),
+  ]);
+  // A named post can also have a marketplace request or a legacy EditTask.
+  // These are representations of one job, so they occupy one slot together.
+  const keys = new Set<string>();
+  for (const request of requests) keys.add(request.scheduledPostId ? `post:${request.scheduledPostId}` : `request:${request.id}`);
+  for (const post of posts) keys.add(`post:${post.id}`);
+  for (const task of tasks) keys.add(`post:${task.scheduledPostId}`);
+  return keys;
 }
 
 /**

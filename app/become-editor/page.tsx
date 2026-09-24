@@ -157,7 +157,7 @@ function BecomeEditorContent() {
         accountEmail: null,
         reviewNote: null,
         answers: null,
-        maxActiveClaims: 6,
+        maxActiveClaims: 1,
       });
     }
   }, []);

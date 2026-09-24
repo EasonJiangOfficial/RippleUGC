@@ -1427,6 +1427,7 @@ export function createFakeMarketplacePrisma() {
 
   const client: Record<string, unknown> = {
     editRequest,
+    editTask: { async findMany() { return []; } },
     editorProfile,
     scheduledPost,
     emailOutbox,

@@ -207,14 +207,8 @@ describe("the 6-job cap is REPORTED, never used to hide the board", () => {
 
   it("an editor below the cap is not flagged", async () => {
     fake.seedEditor(EDITOR, { globalScope: true });
-    seedRequest({
-      id: "er_mine",
-      status: EDIT_REQUEST_STATUS.CLAIMED,
-      editorUserId: EDITOR,
-    });
-
     const a = await getEditorJobAlert(EDITOR, null);
-    expect(a.capacity.activeClaims).toBe(1);
+    expect(a.capacity.activeClaims).toBe(0);
     expect(a.capacity.atCapacity).toBe(false);
   });
 

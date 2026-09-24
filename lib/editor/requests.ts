@@ -271,8 +271,8 @@ export {
 export const EDIT_REQUEST_MAX_RECLAIMS = 1;
 
 /**
- * ═══ THE ACTIVE-JOB CAP (owner, 2026-08-08) ════════════════════════════════
- * *"editors cant have more than 6 jobs active in their queue."*
+ * ═══ THE ACTIVE-JOB CAP (owner, 2026-09-23) ════════════════════════════════
+ * "also only allow an editor to do 1 job at a time"
  *
  * Re-exported, NOT re-declared. The constant, the "what counts as active"
  * predicate, the count and the advisory lock all live in lib/editor/capacity.ts
@@ -1315,14 +1315,13 @@ export type ClaimEditRequestResult =
  * read-then-check window, and no cross-org existence leak (it 404s, exactly as
  * `acceptEditTask` does).
  *
- * ═══ THE 6-JOB CAP, AND WHY THE CAS ALONE CANNOT ENFORCE IT ════════════════
- * Owner, 2026-08-08: *"editors cant have more than 6 jobs active in their
- * queue."*
+ * ═══ THE ONE-JOB CAP, AND WHY THE CAS ALONE CANNOT ENFORCE IT ═══════════════
+ * Owner, 2026-09-23: "also only allow an editor to do 1 job at a time".
  *
  * The existing CAS makes it impossible for TWO EDITORS to claim ONE REQUEST. It
  * says nothing about ONE EDITOR claiming TWO REQUESTS at the same instant, and
  * that is exactly the shape a cap has to survive: two tabs, two rows, both
- * count 5, both pass, the editor ends at 7. Row-level locking does not help —
+ * count 0, both pass, the editor ends at 2. Row-level locking does not help —
  * the two statements touch DIFFERENT rows and never conflict, and under
  * Postgres's default READ COMMITTED each `count` sees a snapshot taken before
  * the other transaction committed.
@@ -1394,7 +1393,7 @@ export async function claimEditRequest(
   // get ORG_RESTRICTS_OUTSIDE, not AT_CAPACITY.
   const target = await prisma.editRequest.findUnique({
     where: { id: editRequestId },
-    select: { brandId: true },
+    select: { brandId: true, scheduledPostId: true },
   });
   if (target) {
     const restricting = await findRestrictingEditorOrg(
@@ -1420,19 +1419,30 @@ export async function claimEditRequest(
     // automatically at COMMIT/ROLLBACK.
     await acquireEditorClaimLock(tx, editorUserId);
 
+    // A retry of this editor's existing claim is not a request for a second
+    // slot. Preserve the established ALREADY_YOURS result before the cap gate.
+    const alreadyMine = await tx.editRequest.findFirst({
+      where: { id: editRequestId, status: EDIT_REQUEST_STATUS.CLAIMED, editorUserId, ...scopeWhere },
+      select: { id: true },
+    });
+    if (alreadyMine) {
+      return { ok: false, status: 409, reason: CLAIM_REFUSAL.ALREADY_YOURS, message: "You are already working on this job." };
+    }
+
     // ── 2. THE CAP, READ INSIDE THE LOCK. ────────────────────────────────
     // Because the lock is held, this count already includes any claim a
     // concurrent request by this editor committed — which is the whole reason
     // the lock exists. Outside it, two tabs both read 5 and the editor ends
     // at 7.
-    const activeClaims = await countActiveClaims(editorUserId, tx);
+    const activeClaims = await countActiveClaims(editorUserId, tx, target?.scheduledPostId ?? undefined);
     if (activeClaims >= EDITOR_MAX_ACTIVE_CLAIMS) {
+      const totalActiveClaims = await countActiveClaims(editorUserId, tx);
       return {
         ok: false,
         status: 429,
         reason: CLAIM_REFUSAL.AT_CAPACITY,
-        message: `You're already working on ${activeClaims} jobs. Deliver one before claiming another: the limit is ${EDITOR_MAX_ACTIVE_CLAIMS}.`,
-        activeClaims,
+        message: `You're already working on ${totalActiveClaims} ${totalActiveClaims === 1 ? "job" : "jobs"}. Deliver one before claiming another: the limit is ${EDITOR_MAX_ACTIVE_CLAIMS}.`,
+        activeClaims: totalActiveClaims,
         maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
       };
     }
@@ -3011,10 +3021,6 @@ export async function requestEditRevision(
         };
       }
 
-      if (row.scheduledPostId && !await lockLegacyEditorPost(tx, row.scheduledPostId, creatorUserId)) {
-        return { ok: false, status: 409, message: EDIT_TRANSPORT_REFUSAL };
-      }
-
       // ── (a2) SERIALISE WITH THIS EDITOR'S CLAIM GATE ─────────────────────
       //
       // ⛳ THE CAP'S OWN MODULE PRE-REGISTERED THIS EXACT FUNCTION. Read
@@ -3024,21 +3030,14 @@ export async function requestEditRevision(
       // editor is occupied capacity and would have to count."* This is that
       // path, and it was taking no lock at all.
       //
-      // ⚠️ WHAT THIS DOES *NOT* DO: refuse the revision. A creator asking for
-      // changes must never be blocked by their editor's workload, and the
-      // docblock above already rules out the two alternatives — the job goes
-      // back to the SAME editor, never to the pool, because round two must not
-      // land on someone who never saw round one and was never paid for it. So
-      // the count going ABOVE the cap is the accepted outcome, and
-      // `toCapacity`'s `>=` (not `===`) already treats over-cap as a legitimate
-      // state for exactly this kind of reason.
+      // A revision returns to the same editor. Another distinct active job
+      // makes this return wait; the delivered cut stays intact for retry.
       //
       // ⛔ THE DEFECT IS THE RACE, AND IT IS REAL. `claimEditRequest` counts
       // active claims INSIDE its transaction under
       // `pg_advisory_xact_lock(editor)`. This function did neither, so a claim
-      // and a revision for the same editor could interleave: both read 5, both
-      // commit, and the editor lands on 7 having passed a gate that was
-      // supposed to stop at 6. Taking the SAME lock puts the revision in the
+      // and a revision for the same editor could interleave: both read zero,
+      // commit, and the editor lands on two. Taking the SAME lock puts the revision in the
       // same queue as the claim, so the claim gate always counts a state that
       // includes any revision that has already committed. It is the advisory
       // lock, so it costs one round trip and releases with the transaction.
@@ -3049,6 +3048,18 @@ export async function requestEditRevision(
       // no editor to serialise against and skips it.
       if (row.editorUserId) {
         await acquireEditorClaimLock(tx, row.editorUserId);
+        const activeClaims = await countActiveClaims(row.editorUserId, tx, row.scheduledPostId ?? undefined);
+        if (activeClaims >= EDITOR_MAX_ACTIVE_CLAIMS) {
+          return {
+            ok: false,
+            status: 409,
+            message: "Your editor is already working on another job. Ask for changes after they finish it.",
+          };
+        }
+      }
+
+      if (row.scheduledPostId && !await lockLegacyEditorPost(tx, row.scheduledPostId, creatorUserId)) {
+        return { ok: false, status: 409, message: EDIT_TRANSPORT_REFUSAL };
       }
 
       // (b) The round number. Counted inside the transaction; the unique index

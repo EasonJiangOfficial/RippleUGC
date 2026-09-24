@@ -25,6 +25,7 @@ import {
   MY_CLAIMED,
   DELIVERED_ONLY_QUEUE,
   EMPTY_QUEUE,
+  EMPTY_CAPACITY,
   INACTIVE_QUEUE,
   LAPSED_ONLY_QUEUE,
   NOW,
@@ -53,7 +54,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function renderBoard(props: Partial<Parameters<typeof EditorMarketplaceBoard>[0]> = {}) {
   return render(
-    <EditorMarketplaceBoard queue={POPULATED_QUEUE} now={NOW} {...props} />,
+    <EditorMarketplaceBoard queue={{ ...POPULATED_QUEUE, claimed: [], capacity: EMPTY_CAPACITY }} now={NOW} {...props} />,
   );
 }
 
@@ -433,12 +434,35 @@ describe("scope and empty states", () => {
  * repo has already shipped a client control more permissive than its server.
  */
 describe("the 6-job active cap", () => {
+  it("keeps a same-post claim available while blocking distinct jobs at capacity", () => {
+    const linked = { ...AT_CAPACITY_QUEUE.available[0], scheduledPostId: "post-active" };
+    const distinct = { ...AT_CAPACITY_QUEUE.available[1], scheduledPostId: "post-other" };
+    renderBoard({ queue: { ...AT_CAPACITY_QUEUE, available: [linked, distinct], activeScheduledPostIds: ["post-active"] }, onClaim: async () => ({ ok: true }) });
+    const buttons = screen.getAllByTestId("editor-claim-button");
+    expect(buttons[0]).not.toBeDisabled();
+    expect(buttons[1]).toBeDisabled();
+  });
+
+  it("keeps every new claim disabled when grandfathered work exceeds the cap", () => {
+    const linked = { ...AT_CAPACITY_QUEUE.available[0], scheduledPostId: "post-active" };
+    renderBoard({
+      queue: {
+        ...AT_CAPACITY_QUEUE,
+        available: [linked],
+        activeScheduledPostIds: ["post-active", "post-other"],
+        capacity: { activeClaims: 2, maxActiveClaims: 1, atCapacity: true },
+      },
+      onClaim: async () => ({ ok: true }),
+    });
+    expect(screen.getByTestId("editor-claim-button")).toBeDisabled();
+  });
+
   it("always shows the count, even with headroom — a limit discovered by refusal reads as a bug", () => {
     renderBoard();
     const strip = screen.getByTestId("editor-capacity-strip");
     expect(strip).toHaveAttribute("data-at-capacity", "false");
-    expect(strip.textContent).toMatch(/2 of 6 active jobs/i);
-    expect(strip.textContent).toMatch(/can claim 4 more/i);
+    expect(strip.textContent).toMatch(/active jobs: 0 \/ 1 limit/i);
+    expect(strip.textContent).toMatch(/can claim 1 more/i);
     // And says what does NOT count, because "delivered still blocks me" is the
     // wrong mental model to let an editor form.
     expect(strip.textContent).toMatch(/delivered jobs don't count/i);
@@ -449,7 +473,7 @@ describe("the 6-job active cap", () => {
 
     const strip = screen.getByTestId("editor-capacity-strip");
     expect(strip).toHaveAttribute("data-at-capacity", "true");
-    expect(strip.textContent).toMatch(/at the limit of 6 active jobs/i);
+    expect(strip.textContent).toMatch(/reached your 1-job limit/i);
 
     const buttons = screen.getAllByTestId("editor-claim-button");
     expect(buttons.length).toBeGreaterThan(0);
@@ -473,7 +497,7 @@ describe("the 6-job active cap", () => {
     renderBoard({ queue: AT_CAPACITY_QUEUE, onClaim: async () => ({ ok: true }) });
     const notes = screen.getAllByTestId("editor-claim-capped");
     expect(notes.length).toBe(AT_CAPACITY_QUEUE.available.length);
-    expect(notes[0].textContent).toMatch(/holding 6 of 6 active jobs/i);
+    expect(notes[0].textContent).toMatch(/current active work: 1; limit: 1/i);
   });
 
   it("a 429 from the server renders as the CAP, not as the 409 race and not as an error", async () => {
@@ -487,9 +511,9 @@ describe("the 6-job active cap", () => {
         ok: false,
         status: 429,
         reason: "AT_CAPACITY",
-        activeClaims: 6,
-        maxActiveClaims: 6,
-        error: "You're already working on 6 jobs.",
+        activeClaims: 1,
+        maxActiveClaims: 1,
+        error: "You're already working on 1 job.",
       }),
     });
 
