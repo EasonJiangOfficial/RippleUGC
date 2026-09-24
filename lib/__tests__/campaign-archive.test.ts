@@ -77,13 +77,13 @@ describe("getActiveCampaignCount", () => {
         userId: "u1",
         archivedAt: null,
         masterCampaignId: null,
-        NOT: {
-          OR: [
-            { brand: { orgType: "COMMUNITY" } },
-            { isMaster: true, isJoinable: true },
-            { brandId: "u1" },
-          ],
-        },
+        AND: [
+          { NOT: { isMaster: true, isJoinable: true } },
+          { OR: [
+            { brandId: null },
+            { brandId: { not: "u1" }, brand: { orgType: { not: "COMMUNITY" } } },
+          ] },
+        ],
       },
     });
   });
@@ -452,13 +452,13 @@ describe("joined brand/community program replicas are cap-exempt", () => {
         userId: "u1",
         archivedAt: null,
         masterCampaignId: null,
-        NOT: {
-          OR: [
-            { brand: { orgType: "COMMUNITY" } },
-            { isMaster: true, isJoinable: true },
-            { brandId: "u1" },
-          ],
-        },
+        AND: [
+          { NOT: { isMaster: true, isJoinable: true } },
+          { OR: [
+            { brandId: null },
+            { brandId: { not: "u1" }, brand: { orgType: { not: "COMMUNITY" } } },
+          ] },
+        ],
       },
       select: { id: true },
     });
@@ -785,17 +785,14 @@ describe("ownActiveCampaignWhere — org-root brand program excluded from count 
     brand?: { orgType: string } | null;
   }
 
-  type OrTerm = {
-    brand?: { orgType?: string };
-    isMaster?: boolean;
-    isJoinable?: boolean;
-    brandId?: string;
-  };
   interface OwnWhere {
     userId: string;
     archivedAt?: unknown;
     masterCampaignId?: unknown;
-    NOT?: { OR?: OrTerm[] };
+    AND?: [
+      { NOT: { isMaster: boolean; isJoinable: boolean } },
+      { OR: [{ brandId: null }, { brandId: { not: string }; brand: { orgType: { not: string } } }] },
+    ];
   }
 
   // Faithfully evaluate the ACTUAL where clause. Reads the NOT.OR terms
@@ -807,21 +804,11 @@ describe("ownActiveCampaignWhere — org-root brand program excluded from count 
     if (where.masterCampaignId === null && row.masterCampaignId !== null) {
       return false;
     }
-    for (const term of where.NOT?.OR ?? []) {
-      if (term.brand?.orgType && row.brand?.orgType === term.brand.orgType) {
-        return false;
-      }
-      if (
-        term.isMaster !== undefined &&
-        row.isMaster === term.isMaster &&
-        row.isJoinable === term.isJoinable
-      ) {
-        return false;
-      }
-      if (term.brandId !== undefined && row.brandId === term.brandId) {
-        return false;
-      }
-    }
+    if (!where.AND) return true;
+    if (row.isMaster === where.AND[0].NOT.isMaster && row.isJoinable === where.AND[0].NOT.isJoinable) return false;
+    const [nullBranch, foreignBranch] = where.AND[1].OR;
+    if (row.brandId === nullBranch.brandId) return true;
+    if (row.brandId === foreignBranch.brandId.not || row.brand?.orgType === foreignBranch.brand.orgType.not) return false;
     return true;
   }
 

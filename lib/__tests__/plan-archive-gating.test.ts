@@ -62,7 +62,7 @@ describe("canCreateCampaign — archive-aware", () => {
     const result = await canCreateCampaign("u1");
     expect(result.allowed).toBe(true);
     expect(prismaMock.campaign.count).toHaveBeenCalledWith({
-      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
+      where: expect.objectContaining({ userId: "u1", archivedAt: null, masterCampaignId: null }),
     });
   });
 
@@ -101,7 +101,7 @@ describe("getCampaignLimit — archive-aware", () => {
     // archive-aware, own-campaigns-only count below.
     expect(limit).toBe(5);
     expect(prismaMock.campaign.count).toHaveBeenCalledWith({
-      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
+      where: expect.objectContaining({ userId: "u1", archivedAt: null, masterCampaignId: null }),
     });
   });
 });
@@ -169,7 +169,20 @@ describe("getPlanStatus — needsReconcile flag", () => {
     prismaMock.campaign.count.mockResolvedValue(1);
     await getPlanStatus("u1");
     expect(prismaMock.campaign.count).toHaveBeenCalledWith({
-      where: { userId: "u1", archivedAt: null, masterCampaignId: null },
+      where: expect.objectContaining({ userId: "u1", archivedAt: null, masterCampaignId: null }),
     });
+  });
+
+  it("does not send a Lite creator to reconcile for exempt program rows", async () => {
+    mockUser("LITE");
+    // Three personal deals plus a community program, open master, and org root.
+    // Prisma applies the canonical exclusion in the count query.
+    prismaMock.campaign.count.mockImplementation(async ({ where }) =>
+      where.AND?.[1]?.OR?.[0]?.brandId === null ? 3 : 6,
+    );
+
+    const status = await getPlanStatus("u1");
+    expect(status?.campaigns.used).toBe(3);
+    expect(status?.needsReconcile).toBe(false);
   });
 });

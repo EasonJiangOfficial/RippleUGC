@@ -26,6 +26,7 @@ import { requireSession } from "@/lib/session";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
   getReconcileStatus,
+  ownActiveCampaignWhere,
   reconcileDowngrade,
 } from "@/lib/campaign-archive";
 
@@ -44,7 +45,7 @@ export async function GET(_req: NextRequest) {
   // brand/community program replicas (masterCampaignId set) don't count toward
   // the cap and must never appear here (owner bug 2026-07-02).
   const campaignRows = await prisma.campaign.findMany({
-    where: { userId: userId!, archivedAt: null, masterCampaignId: null },
+    where: ownActiveCampaignWhere(userId!),
     orderBy: { createdAt: "asc" },
     select: {
       id: true,
@@ -52,7 +53,6 @@ export async function GET(_req: NextRequest) {
       color: true,
       description: true,
       createdAt: true,
-      // brandId feeds the org-root filter below (dual-account F1). Not exposed.
       brandId: true,
       // LIVE accounts only. A cross-provider reconnect soft-retires the
       // superseded row but now KEEPS its `campaignId` (the pay cycle needs the
@@ -71,25 +71,21 @@ export async function GET(_req: NextRequest) {
     },
   });
 
-  // Dual-account F1 (task #75 D3): the org's ROOT program campaign
-  // (userId === brandId) is not a creator campaign and must never appear as a
-  // keep-candidate in the downgrade chooser. Filter it out with the shared
-  // predicate before enriching. No-op for pure creators.
-  const campaigns = campaignRows.filter(
-    (c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }),
-  );
-
-  const enriched = campaigns.map((c) => ({
-    id: c.id,
-    name: c.name,
-    color: c.color,
-    description: c.description,
-    createdAt: c.createdAt,
-    accountCount: c.connectedAccounts.length,
-    accounts: c.connectedAccounts,
-    postCount: c._count.scheduledPosts,
-    lastPostAt: c.scheduledPosts[0]?.scheduledAt ?? null,
-  }));
+  // Keep the response guard as defense if an older or mocked query returns an
+  // org root; the database scope above is authoritative for all exempt rows.
+  const enriched = campaignRows
+    .filter((c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }))
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      color: c.color,
+      description: c.description,
+      createdAt: c.createdAt,
+      accountCount: c.connectedAccounts.length,
+      accounts: c.connectedAccounts,
+      postCount: c._count.scheduledPosts,
+      lastPostAt: c.scheduledPosts[0]?.scheduledAt ?? null,
+    }));
 
   return NextResponse.json({ ...status, campaigns: enriched });
 }

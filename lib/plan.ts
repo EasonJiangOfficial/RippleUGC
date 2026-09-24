@@ -603,9 +603,8 @@ export async function canCreateCampaign(
   // constants (`INCLUDED_BOOSTED_CAMPAIGNS`, `BOOSTED_CAMPAIGN_CEILING`) slice
   // this total; they never extend it. PRO is 5 deals of which up to 3 may be
   // boosted, never 5 + 3. Do not add a second count here.
-  const campaignCount = await db.campaign.count({
-    where: { userId, archivedAt: null, masterCampaignId: null },
-  });
+  const { getActiveCampaignCount } = await import("@/lib/campaign-archive");
+  const campaignCount = await getActiveCampaignCount(userId, db);
   if (campaignCount >= limit) {
     return {
       allowed: false,
@@ -690,9 +689,8 @@ export async function getCampaignLimit(
   // Count only the creator's OWN active campaigns — archived ones and joined
   // brand/community program replicas (masterCampaignId set) don't consume a
   // slot toward the personal cap.
-  const used = await prisma.campaign.count({
-    where: { userId, archivedAt: null, masterCampaignId: null },
-  });
+  const { getActiveCampaignCount } = await import("@/lib/campaign-archive");
+  const used = await getActiveCampaignCount(userId);
   return { used, limit: rawLimit === Infinity ? null : rawLimit };
 }
 
@@ -1439,21 +1437,18 @@ export async function getPlanStatus(userId: string) {
   // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we
   // compute needsReconcile — otherwise they'd stay archived with no reactivate
   // path. Best-effort; dynamic import avoids the plan<->campaign-archive cycle.
+  const { healMisarchivedJoinedCampaigns, getActiveCampaignCount } = await import(
+    "@/lib/campaign-archive"
+  );
   try {
-    const { healMisarchivedJoinedCampaigns } = await import(
-      "@/lib/campaign-archive"
-    );
     await healMisarchivedJoinedCampaigns(userId);
   } catch (err) {
     console.error("[getPlanStatus] joined-campaign heal skipped:", err);
   }
 
-  // OWN active campaigns only — archived campaigns don't consume a slot, and
-  // joined brand/community program replicas (masterCampaignId set) never count
-  // toward the personal cap, so they must not drive needsReconcile.
-  const campaignCount = await prisma.campaign.count({
-    where: { userId, archivedAt: null, masterCampaignId: null },
-  });
+  // Use the same cap scope as reconcile status and its archive transaction.
+  // Community programs, open masters, and org roots cannot force this gate.
+  const campaignCount = await getActiveCampaignCount(userId);
 
   // Forced downgrade reconcile: if the user has MORE active campaigns than
   // their effective plan allows (a trial-end or Stripe downgrade left them
