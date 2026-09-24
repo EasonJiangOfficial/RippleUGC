@@ -50,6 +50,17 @@ afterEach(() => {
 });
 
 describe("AdminEditJobQueue", () => {
+  it("shows claimed public work and cancelled history with their real states", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ jobs: [
+      job({ id: "er-claimed", title: "Quadri edit", creativePhase: "PUBLIC_REQUEST", editorState: "CLAIMED", scheduledAt: null }),
+      job({ id: "er-cancelled", title: "Withdrawn edit", creativePhase: "PUBLIC_REQUEST", editorState: "CANCELLED", scheduledAt: null, editor: null }),
+    ], total: 2 }));
+    render(<AdminEditJobQueue />);
+    await waitFor(() => expect(screen.getByText("Quadri edit")).toBeInTheDocument());
+    expect(within(screen.getByTestId("admin-edit-job-row-er-claimed")).getByText("Claimed by editor")).toBeInTheDocument();
+    expect(within(screen.getByTestId("admin-edit-job-row-er-cancelled")).getByText("Cancelled")).toBeInTheDocument();
+    expect(screen.getAllByText(/Requested Aug/)).toHaveLength(2);
+  });
   it("lists a job with its people, revisions and net edit time", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ jobs: [job()], total: 1 }));
 
