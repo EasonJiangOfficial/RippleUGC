@@ -8,8 +8,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
-  countTrialPostsPublished,
-  isTrialOver,
   TRIAL_POSTS_SELECT,
 } from "@/lib/trial-gate";
 import { grantTrialCredits } from "@/lib/credits";
@@ -33,6 +31,8 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { EMPTY_TRIAL_CONVERSION } from "@/lib/admin/trial-conversion";
 import { loadTrialConversionStats } from "@/lib/admin/load-trial-conversion";
+import { adminPlanDisplay } from "@/app/admin/plan-display";
+import { creatorRolloutTrialEndsAt } from "@/lib/plan/creator-trial-rollout";
 
 // ─── User row → response shape ─────────────────────────────────────────────
 // Shared by the Stats-tab leaderboard (topUsers) and the Manage-tab full
@@ -48,8 +48,11 @@ interface UserRowInput {
   emailOnOpsAlerts: boolean;
   onboardingCompleted: boolean;
   trialEndsAt: Date | null;
+  trialDecisionMade: boolean;
   stripeSubscriptionId: string | null;
   creatorTrialGrantedAt: Date | null;
+  creatorTrialAcceptedAt: Date | null;
+  creatorTrialCompletedAt: Date | null;
   scheduledPosts: { createdAt: Date }[];
   _count: { scheduledPosts: number };
 }
@@ -81,18 +84,18 @@ function mapUserRow(
   // operator "trial user, 3 free posts left" for an account the app had already
   // walled on the clock — the admin view disagreeing with the gate about who is
   // on a trial is exactly the confusion this row exists to prevent.
-  const trialPostsUsed = countTrialPostsPublished(u);
-  const isTrialUser =
-    (u.plan === "PRO" || u.plan === "MAX") &&
-    !u.stripeSubscriptionId &&
-    !!u.trialEndsAt &&
-    !isTrialOver({ ...u, trialPostsPublished: trialPostsUsed });
+  const planDisplay = adminPlanDisplay(u);
+  const isTrialUser = planDisplay === "Trial";
+  const displayTrialEndsAt = u.creatorTrialAcceptedAt
+    ? creatorRolloutTrialEndsAt(u)
+    : u.trialEndsAt;
   const aff = affiliations?.get(u.id);
   return {
     id: u.id,
     email: u.email,
     name: u.name,
     plan: u.plan,
+    planDisplay,
     adminRole: u.adminRole,
     emailOnOpsAlerts: u.emailOnOpsAlerts,
     onboardingCompleted: u.onboardingCompleted,
@@ -121,7 +124,7 @@ function mapUserRow(
     trialCreditsRemaining: isTrialUser
       ? (creditBalances?.get(u.id) ?? null)
       : null,
-    trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
+    trialEndsAt: displayTrialEndsAt?.toISOString() ?? null,
     /**
      * Does this row hold a REAL Stripe `sub_` id? A BOOLEAN, never the id
      * itself — the panel only needs to know whether the paid-tier options are
@@ -307,8 +310,11 @@ export async function GET(_req: NextRequest) {
         emailOnOpsAlerts: true,
         onboardingCompleted: true,
         trialEndsAt: true,
+        trialDecisionMade: true,
         stripeSubscriptionId: true,
         creatorTrialGrantedAt: true,
+        creatorTrialAcceptedAt: true,
+        creatorTrialCompletedAt: true,
         scheduledPosts: TRIAL_POSTS_SELECT,
         _count: { select: { scheduledPosts: true } },
       },
@@ -330,8 +336,11 @@ export async function GET(_req: NextRequest) {
         emailOnOpsAlerts: true,
         onboardingCompleted: true,
         trialEndsAt: true,
+        trialDecisionMade: true,
         stripeSubscriptionId: true,
         creatorTrialGrantedAt: true,
+        creatorTrialAcceptedAt: true,
+        creatorTrialCompletedAt: true,
         scheduledPosts: TRIAL_POSTS_SELECT,
         _count: { select: { scheduledPosts: true } },
       },

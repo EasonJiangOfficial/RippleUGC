@@ -56,6 +56,7 @@ function row(over: Partial<AdminStats["posts"]["allUsers"][number]> = {}) {
     email: "creator@example.com",
     name: "Creator One",
     plan: "MAX",
+    planDisplay: "Trial",
     adminRole: "USER",
     emailOnOpsAlerts: false,
     onboardingCompleted: true,
@@ -166,6 +167,13 @@ function trialPill(container: HTMLElement): HTMLButtonElement {
 }
 
 describe("AdminManageTab — the plan control is the SHARED one", () => {
+  it("shows trial status while preserving MAX as the selected write value", () => {
+    renderManage([row()]);
+    const select = screen.getByTestId("admin-plan-select-u-1") as HTMLSelectElement;
+    expect(select.value).toBe("MAX");
+    expect(select.selectedOptions[0].textContent).toBe("Trial");
+    expect(screen.getByText(/Trial · User/)).toBeTruthy();
+  });
   it("renders the shared selector, not a per-tab badge ternary", () => {
     renderManage([row()]);
     expect(screen.getByTestId("admin-plan-select-u-1")).toBeTruthy();

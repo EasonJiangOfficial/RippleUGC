@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
     // worker is not running even though its own config is complete.
     discordMemberProvision: { findUnique: vi.fn(), findFirst: vi.fn() },
     user: { findUnique: vi.fn(), findMany: vi.fn() },
+    editorProfile: { findFirst: vi.fn() },
   },
   checkDiscordMembershipForUser: vi.fn(),
 }));
@@ -87,6 +88,7 @@ beforeEach(() => {
     stripeSubscriptionId: "sub_paid", stripePriceId: "price_1U4ZLzFDeEerKtlLd6oFkqIb", trialDecisionMade: true,
     creatorTrialGrantedAt: null, scheduledPosts: [], planExpiresAt: null, isCoachingAccount: false,
   }]);
+  mocks.prisma.editorProfile.findFirst.mockResolvedValue(null);
   // Default: the sweep ran a minute ago, so "no row yet" genuinely means
   // "not reached yet". The stalled case sets its own value.
   mocks.prisma.discordMemberProvision.findFirst.mockResolvedValue({
@@ -140,6 +142,25 @@ describe("isDiscordJoinConfigured — the MEMBERSHIP vars, not the OAuth ones", 
 
 // ───────────────────────────────────────────────────────────────────────────
 describe("resolveCreatorChannelState — never claims a channel that is not there", () => {
+  it("reads an entitled applicant's editing-only room as ready", async () => {
+    configureAll();
+    mocks.prisma.editorProfile.findFirst.mockResolvedValue({ id: "application" });
+    mocks.prisma.discordMemberProvision.findUnique.mockResolvedValue({
+      supportChannelId: null,
+      editingChannelId: "creator-editing-room",
+      provisionedAt: new Date(NOW),
+      failedAttempts: 0,
+      lastError: null,
+    });
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("ready");
+    expect(toCreatorJoinGate(check("member"), "ready").channelMessage).toBe("Your private Discord access is ready.");
+  });
+  it("makes no room claim for a nonentitled applicant", async () => {
+    configureAll();
+    mocks.prisma.editorProfile.findFirst.mockResolvedValue({ id: "application" });
+    mocks.prisma.user.findMany.mockResolvedValue([]);
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("unknown");
+  });
   it("is UNAVAILABLE when provisioning is unconfigured, even though membership is", () => {
     // THE HALF-CONFIGURED STATE, and the most likely one in practice: the bot
     // token and guild id are set (so membership answers "yes, you're in") while
@@ -341,6 +362,7 @@ describe("toCreatorJoinGate — one honest state per outcome", () => {
     const gate = toCreatorJoinGate(check("not_in_guild"), "ready");
     expect(gate.channels).toBe("unknown");
     expect(gate.channelMessage).toBeNull();
+    expect(gate.message).not.toMatch(/private channel|private chat|open your own/i);
   });
 
   it("says the channels are still opening rather than claiming they exist", () => {
