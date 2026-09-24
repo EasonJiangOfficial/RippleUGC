@@ -18,7 +18,7 @@ import { Users, Building2, Users2, Trash2, LogIn, RotateCcw, Coins, MailCheck } 
 import type { AdminStats } from "./AdminUI";
 import { AdminPlanControl } from "./AdminPlanControl";
 import CreateOrgCard from "./CreateOrgCard";
-import { AdminUserCreditsPanel } from "./AdminUserCreditsPanel";
+import { AdminPersonSheet } from "./AdminPersonSheet";
 import type { CreateOrgForm } from "./createOrgForm";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
@@ -66,6 +66,8 @@ interface AdminManageTabProps {
    * Defaults to `true`: a full admin and every existing caller are unchanged.
    */
   canCreateOrg?: boolean;
+  /** Same grant as the existing credit balance/ledger route. */
+  canReviewCredits?: boolean;
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────
@@ -91,10 +93,11 @@ export default function AdminManageTab({
   onCreateBrand,
   onLoadStats,
   canCreateOrg = true,
+  canReviewCredits = true,
 }: AdminManageTabProps) {
   /** Which creator's credit panel is open, if any. One at a time — an
    *  operator adjusting money should be looking at one account. */
-  const [creditsUserId, setCreditsUserId] = useState<string | null>(null);
+  const [profilePerson, setProfilePerson] = useState<{ id: string; name: string | null; email: string } | null>(null);
 
   /**
    * Mark an account's email verified by hand — THE support escape hatch.
@@ -250,7 +253,7 @@ export default function AdminManageTab({
       })()}
 
       {/* ── Creator List ──────────────────────────────────────── */}
-      {stats && stats.posts.topUsers.length > 0 && (
+      {stats && stats.posts.allUsers.length > 0 && (
         <Card className="p-5">
           <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
             <Users className="h-4 w-4 text-themed-dim" />
@@ -475,23 +478,20 @@ export default function AdminManageTab({
                   <RotateCcw className="w-3 h-3" />
                   Restore trial
                 </button>
-                {/* Credits — the operator's balance/ledger/adjust surface for
-                    this user. Opened in place, because THIS list is already
-                    the "find a user" screen; a second user search would have
-                    been a second thing to keep in sync. The panel does its own
-                    fetching, so a closed panel costs nothing. */}
+                {/* One person view contains usage, deals and the guarded adjustment form. */}
+                {canReviewCredits && (
                 <button
-                  onClick={() =>
-                    setCreditsUserId((cur) => (cur === u.id ? null : u.id))
-                  }
-                  aria-expanded={creditsUserId === u.id}
-                  title="Balance, ledger, and audited credit adjustments"
+                  onClick={() => setProfilePerson({ id: u.id, name: u.name, email: u.email })}
+                  aria-label={`View profile for ${u.name || u.email}`}
+                  aria-haspopup="dialog"
+                  title="Credit usage, balance and Boosted UGC deals"
                   data-testid={`admin-credits-toggle-${u.id}`}
                   className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-xs font-medium transition-colors"
                 >
                   <Coins className="w-3 h-3" />
-                  Credits
+                  View profile
                 </button>
+                )}
                 <button
                   onClick={() => onDeleteUser(u.id)}
                   disabled={deletingId === u.id}
@@ -501,13 +501,13 @@ export default function AdminManageTab({
                   Delete
                 </button>
               </div>
-              {creditsUserId === u.id && <AdminUserCreditsPanel userId={u.id} />}
               </div>
               );
             })}
           </div>
         </Card>
       )}
+      <AdminPersonSheet person={canReviewCredits ? profilePerson : null} view="creator" onClose={() => setProfilePerson(null)} />
     </motion.div>
   );
 }

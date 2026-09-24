@@ -66,6 +66,9 @@ const ROUTE_GRANTS: Record<string, string[]> = {
   "app/api/admin/users/route.ts": ["manage.destructive"],
   "app/api/admin/brands/route.ts": ["manage.destructive"],
   "app/api/admin/credits/[userId]/route.ts": ["manage.credits"],
+  // One read route, two views: creator money requires the credit grant;
+  // editor work/pay requires the editor page grant.
+  "app/api/admin/people/[userId]/route.ts": ["manage.credits", "page:editors"],
 
   // ── campaigns ────────────────────────────────────────────────────────────
   "app/api/admin/campaigns/route.ts": [
@@ -269,6 +272,11 @@ function grantsNamedIn(rel: string): string[] {
 const ADMIN_ROUTE_FILES = listRouteFiles("app/api/admin");
 
 describe("every admin route file is classified", () => {
+  it("person report binds creator money and editor views to their distinct read grants", () => {
+    const source = stripComments(fs.readFileSync(path.join(ROOT, "app/api/admin/people/[userId]/route.ts"), "utf8"));
+    expect(source).toMatch(/view === "creator"\s*\? await requireAdmin\("manage\.credits"\)\s*: await requireAdmin\("page:editors"\)/);
+    expect(grantsNamedIn("app/api/admin/people/[userId]/route.ts")).toEqual(["manage.credits", "page:editors"]);
+  });
   it("no unclassified file — a NEW route fails until the map is updated", () => {
     const unclassified = ADMIN_ROUTE_FILES.filter(
       (f) => !(f in ROUTE_GRANTS) && !(f in FULL_ADMIN_ONLY),

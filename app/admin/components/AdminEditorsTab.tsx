@@ -71,6 +71,7 @@ import { AdminSegmented, AdminToggle } from "./AdminPrimitives";
 import AdminEditJobQueue from "./AdminEditJobQueue";
 import AdminEditEscalationQueue from "./AdminEditEscalationQueue";
 import { EscalationInbox } from "@/components/editor/EscalationInbox";
+import { AdminPersonSheet } from "./AdminPersonSheet";
 
 interface EditorRow {
   id: string;
@@ -153,8 +154,12 @@ function applicationOf(row: {
 
 type EditorsView = "editors" | "jobs" | "escalations";
 
-export default function AdminEditorsTab() {
-  const [view, setView] = useState<EditorsView>("editors");
+export default function AdminEditorsTab({ initialView = "editors", canViewJobs = true }: {
+  initialView?: EditorsView;
+  canViewJobs?: boolean;
+} = {}) {
+  const [view, setView] = useState<EditorsView>(initialView);
+  const [profilePerson, setProfilePerson] = useState<{ id: string; name: string | null; email: string } | null>(null);
   const [editors, setEditors] = useState<EditorRow[] | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [email, setEmail] = useState("");
@@ -446,7 +451,7 @@ export default function AdminEditorsTab() {
       <AdminSegmented
         options={[
           { value: "editors", label: "Editors", icon: Film },
-          { value: "jobs", label: "Jobs", icon: ClipboardList },
+          ...(canViewJobs ? [{ value: "jobs" as const, label: "Jobs", icon: ClipboardList }] : []),
           { value: "escalations", label: "Escalations", icon: Flag },
         ]}
         value={view}
@@ -454,7 +459,7 @@ export default function AdminEditorsTab() {
         ariaLabel="Editor admin sections"
       />
 
-      {view === "jobs" ? (
+      {view === "jobs" && canViewJobs ? (
         <AdminEditJobQueue />
       ) : view === "escalations" ? (
         /**
@@ -673,6 +678,11 @@ export default function AdminEditorsTab() {
                           <div className="min-w-0">
                             <div className="font-medium text-themed">{row.user.name || row.user.email}</div>
                             <div className="text-xs text-themed-dim">{row.user.email}</div>
+                            <button type="button" onClick={() => setProfilePerson({ id: row.userId, ...row.user })}
+                              aria-label={`View profile for ${row.user.name || row.user.email}`} aria-haspopup="dialog"
+                              className="mt-1 min-h-9 text-xs font-medium text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
+                              View profile
+                            </button>
                             {/* The two PROMOTED columns, drawn straight from
                                 the row — the reason they are promoted at all is
                                 that this line must not cost a JSON parse per
@@ -865,6 +875,7 @@ export default function AdminEditorsTab() {
       <EditorEarningsSection />
       </>
       )}
+      <AdminPersonSheet person={profilePerson} view="editor" onClose={() => setProfilePerson(null)} />
     </motion.div>
   );
 }
