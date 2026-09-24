@@ -688,8 +688,8 @@ export function BatchSendToEditorPanel({
       {toPool && metered && sendableCount > 0 && !poorForBatch ? (
         <p className="mt-2 text-caption text-themed" data-testid="batch-send-cost">
           {sendableCount === 1
-            ? `1 video goes to ${RIPPLE_POOL_LABEL}`
-            : `${sendableCount} videos go to ${RIPPLE_POOL_LABEL}`}
+            ? `1 video goes to ${RIPPLE_POOL_LABEL} as one editing job`
+            : `${sendableCount} videos go to ${RIPPLE_POOL_LABEL} as one editing job`}
           , {credits(totalCredits)} in total ({credits(perEditCredits)} each),
           taken when they are sent. {EDITOR_CLAIM_WINDOW_NOTE}
         </p>

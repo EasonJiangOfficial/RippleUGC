@@ -2322,7 +2322,8 @@ async function patchHandler(
   const preserveLegacyEditorJob = footageAction === undefined &&
     creativePhase !== undefined && creativePhase !== "EDITING" &&
     post.creativePhase === "EDITING" && !post.editClaimDueAt &&
-    !post.editDeliveryDueAt && !post.plannedEditRequests?.length;
+    !post.editDeliveryDueAt && !post.plannedEditRequests?.length &&
+    !post.batchEditRequest;
   const legacyEditorJobPatch = preserveLegacyEditorJob
     ? (post.editorState === "IN_PROGRESS"
         ? startDeadlinePatch(new Date())
@@ -2331,7 +2332,7 @@ async function patchHandler(
   const legacyEditorJobWhere: Prisma.ScheduledPostWhereInput = preserveLegacyEditorJob
     ? { creativePhase: "EDITING", editorState: post.editorState,
         editClaimDueAt: null, editDeliveryDueAt: null,
-        plannedEditRequests: { none: {} } }
+        plannedEditRequests: { none: {} }, batchEditRequest: null }
     : {};
 
   // Durable "iterations per brand" ledger (owner directive 2026-07-10): only
@@ -6291,6 +6292,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
         select: { id: true },
         take: 1,
       },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -6440,7 +6442,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // `?.` because a hand-built fixture row need not carry the relation; the
   // `include` above is what guarantees it in production and it is typed, so
   // this cannot silently stop reading a real one.
-  if ((post.plannedEditRequests?.length ?? 0) > 0) {
+  if ((post.plannedEditRequests?.length ?? 0) > 0 || hasOpenPaidEditRequest(post)) {
     return NextResponse.json(
       {
         error:
@@ -6459,7 +6461,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       creativePhase: post.creativePhase,
       description: post.description,
       targetCount: post._count.targets,
-      hasEditRequest: (post._count.plannedEditRequests ?? 0) > 0,
+      hasEditRequest: (post._count.plannedEditRequests ?? 0) > 0 || Boolean(post.batchEditRequestId),
       hashtags: post.hashtags,
     })
   ) {
@@ -6471,7 +6473,8 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     // status/job change since the read → 0 rows → 409, never an unconditional
     // CANCELLED stamp over a live post.
     const dismissCas = await prisma.scheduledPost.updateMany({
-      where: { id, status: post.status, publishJobId: post.publishJobId, publishTransport: null },
+      where: { id, status: post.status, publishJobId: post.publishJobId, publishTransport: null,
+        ...NO_OPEN_PAID_EDIT_REQUEST_WHERE },
       data: { status: "CANCELLED" },
     });
     if (dismissCas.count !== 1) return await legacyPostMutationConflict(id);
@@ -6505,10 +6508,13 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
     const locked = await tx.scheduledPost.findUnique({
       where: { id },
-      select: { status: true, publishJobId: true, publishTransport: true },
+      select: { status: true, publishJobId: true, publishTransport: true,
+        plannedEditRequests: { where: { status: { in: ["AVAILABLE", "CLAIMED"] } }, select: { id: true }, take: 1 },
+        batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT } },
     });
     if (!locked) return { ok: false as const, reason: "gone" as const };
     if (locked.publishTransport !== null) throw new PostTransportOwnedError();
+    if (hasOpenPaidEditRequest(locked)) return { ok: false as const, reason: "editor-active" as const };
     // A worker claimed/published it since the read (or it was already published in
     // a race the top gate missed) — never delete a live/in-flight publication.
     if (
@@ -6551,6 +6557,11 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   if (!cancelGate.ok) {
     if (cancelGate.reason === "gone") {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    if (cancelGate.reason === "editor-active") {
+      return NextResponse.json({
+        error: "Your clips are with the editors, so this row cannot be deleted yet. Open the row and cancel the editing job first, then delete it.",
+      }, { status: 409 });
     }
     if (
       cancelGate.reason === "live-parent" ||

@@ -54,7 +54,7 @@ const MAX_JOBS = 200;
 /** SQL mirror of OUT_AT_EDITOR_WHERE plus the touched-editor arm. */
 const OUT_AT_EDITOR_SQL = Prisma.sql`(
   p."editClaimDueAt" IS NOT NULL OR p."editDeliveryDueAt" IS NOT NULL OR
-  (p."creativePhase" = 'EDITING' AND NOT EXISTS (
+  (p."creativePhase" = 'EDITING' AND p."batchEditRequestId" IS NULL AND NOT EXISTS (
     SELECT 1 FROM "EditRequest" linked WHERE linked."scheduledPostId" = p."id"
   ))
 )`;
@@ -67,7 +67,7 @@ const NOT_POOL_DELIVERY_MIRROR_SQL = Prisma.sql`NOT (
   p."editDoneAt" IS NOT NULL AND p."editorDeliveredAt" IS NOT NULL AND
   EXISTS (
     SELECT 1 FROM "EditRequest" delivered
-    WHERE delivered."scheduledPostId" = p."id"
+    WHERE (delivered."scheduledPostId" = p."id" OR delivered."id" = p."batchEditRequestId")
       AND delivered."status" = 'DELIVERED'
       AND delivered."editorUserId" = p."editedByUserId"
       AND delivered."deliveredAt" = p."editDoneAt"

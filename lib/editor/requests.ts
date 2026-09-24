@@ -842,6 +842,16 @@ async function attachIngredientsOnDuplicate(
   });
 }
 
+/** A previous paid link may be replaced only after its refund has finished. */
+export function canReuseCancelledBatchLink(request: {
+  status: string;
+  creditsCharged: number;
+  refundedAt: Date | null;
+}): boolean {
+  return request.status === EDIT_REQUEST_STATUS.CANCELLED &&
+    (request.creditsCharged === 0 || request.refundedAt !== null);
+}
+
 export async function createEditRequest(
   input: CreateEditRequestInput,
 ): Promise<CreateEditRequestResult> {
@@ -971,10 +981,15 @@ export async function createEditRequest(
   const outcome = await prisma.$transaction<CreateEditRequestResult>(
     async (tx) => {
       // Post precedes the creator advisory/credit locks and every child write.
-      if (input.scheduledPostId && !await lockLegacyEditorPost(tx, input.scheduledPostId, input.creatorUserId)) {
-        return { ok: false, status: 409, reason: "PUBLISHING_TRANSPORT_OWNED", message: EDIT_TRANSPORT_REFUSAL };
-      }
       if (input.plannedPostIds) {
+        // Lock all originals in one stable order before reading a prior paid
+        // link. Concurrent recreates see the winner, and overlapping batches
+        // cannot deadlock by choosing different first output cards.
+        for (const postId of [...input.plannedPostIds].sort()) {
+          if (!await lockLegacyEditorPost(tx, postId, input.creatorUserId)) {
+            return { ok: false, status: 409, reason: "PUBLISHING_TRANSPORT_OWNED", message: EDIT_TRANSPORT_REFUSAL };
+          }
+        }
         const ownedPosts = await tx.scheduledPost.findMany({
           where: { id: { in: [...input.plannedPostIds] }, userId: input.creatorUserId },
           select: { id: true, referenceVideoId: true, videoId: true, publishJobId: true, batchEditRequestId: true,
@@ -983,15 +998,25 @@ export async function createEditRequest(
         });
         if (ownedPosts.length !== input.plannedPostIds.length ||
             ownedPosts.some((post) => !post.referenceVideoId || post.editAssets.length === 0 ||
-              post.videoId !== null || post.publishJobId !== null || post.batchEditRequestId !== null || post._count.targets !== 0)) {
+              post.videoId !== null || post.publishJobId !== null || post._count.targets !== 0)) {
           return { ok: false, status: 409, reason: "INVALID_VIDEO_COUNT",
             message: "Each source post must have its reference and clips, with no scheduled video or publish job, before editing starts." };
         }
-        for (const postId of [...input.plannedPostIds].sort().filter(id => id !== input.scheduledPostId)) {
-          if (!await lockLegacyEditorPost(tx, postId, input.creatorUserId)) {
-            return { ok: false, status: 409, reason: "PUBLISHING_TRANSPORT_OWNED", message: EDIT_TRANSPORT_REFUSAL };
+        const priorIds = [...new Set(ownedPosts.map((post) => post.batchEditRequestId).filter((id): id is string => id !== null))];
+        if (priorIds.length) {
+          const prior = await tx.editRequest.findMany({
+            where: { id: { in: priorIds }, creatorUserId: input.creatorUserId },
+            select: { id: true, status: true, creditsCharged: true, refundedAt: true },
+          });
+          // A cancelled, fully refunded request is historical evidence, not an
+          // active hold. Never replace an active/delivered or unrefunded link.
+          if (prior.length !== priorIds.length || prior.some((request) => !canReuseCancelledBatchLink(request))) {
+            return { ok: false, status: 409, reason: "INVALID_VIDEO_COUNT",
+              message: "A source post is still linked to an editing job. Finish or refund that job before retrying." };
           }
         }
+      } else if (input.scheduledPostId && !await lockLegacyEditorPost(tx, input.scheduledPostId, input.creatorUserId)) {
+        return { ok: false, status: 409, reason: "PUBLISHING_TRANSPORT_OWNED", message: EDIT_TRANSPORT_REFUSAL };
       }
       // ── (3) THE FREE TRIAL'S SUBSIDISED-EDIT CAP. ───────────────────────
       //

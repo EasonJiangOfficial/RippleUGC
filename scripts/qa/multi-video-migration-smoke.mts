@@ -1,10 +1,9 @@
 /** Run only through qa.sh on an isolated multivideo_backfill QA lane. */
 import { PrismaClient } from "@prisma/client";
+import { assertMultiVideoQaLane } from "./assert-multi-video-lane";
 import { currentDeliveredVideoCount, currentDeliveryPaths } from "../../lib/editor/delivery-state";
 
-if (!process.env.QA_LANE?.startsWith("multivideo_backfill")) {
-  throw new Error("Use an isolated multivideo_backfill QA lane.");
-}
+assertMultiVideoQaLane();
 const db = new PrismaClient();
 const legacyId = "qa-multivideo-legacy-row";
 const legacyPath = `edit-deliveries/${legacyId}/old.mp4`;

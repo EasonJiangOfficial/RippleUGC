@@ -266,6 +266,18 @@ describe("/editing lists only real hand-offs", () => {
 
 
 describe("manual columns preserve existing editor work", () => {
+  it("does not mint a named editor deadline when a batch sibling leaves Editing", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue({
+      ...selfEditedPost(), creativePhase: "EDITING", editorState: "NOT_STARTED",
+      editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: [],
+      batchEditRequest: { id: "batch-1", status: "DELIVERED" },
+    });
+    const res = await PATCH(makeReq({ creativePhase: "FILMING" }), { params });
+    expect(res.status).toBe(200);
+    const writes = prismaMock.scheduledPost.updateMany.mock.calls.map(([call]) => call);
+    expect(writes.some((write) => write.data?.editClaimDueAt || write.data?.editDeliveryDueAt)).toBe(false);
+  });
+
   it.each(["NOT_STARTED", "IN_PROGRESS"])("keeps a legacy %s job when moved out of Editing", async (editorState) => {
     prismaMock.scheduledPost.findFirst.mockResolvedValue({
       ...selfEditedPost(), creativePhase: "EDITING", editorState,
@@ -275,7 +287,7 @@ describe("manual columns preserve existing editor work", () => {
     expect(res.status).toBe(200);
     expect(prismaMock.scheduledPost.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({creativePhase: "EDITING", editorState,
-        editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: { none: {} }}),
+        editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: { none: {} }, batchEditRequest: null}),
       data: expect.objectContaining(editorState === "IN_PROGRESS"
         ? {creativePhase: "FILMING", editDeliveryDueAt: expect.any(Date), editClaimDueAt: null}
         : {creativePhase: "FILMING", editClaimDueAt: expect.any(Date), editDeliveryDueAt: null}),

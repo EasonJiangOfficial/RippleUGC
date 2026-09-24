@@ -52,6 +52,7 @@ import {
   EDIT_REQUEST_REF_TYPE,
   EDIT_REQUEST_STATUS,
   claimEditRequest,
+  canReuseCancelledBatchLink,
   createEditRequest,
   deliverEditRequest,
   editDeliveryPrefix,
@@ -705,6 +706,19 @@ describe("Q14 — timeouts, return-to-pool, and IDEMPOTENT refunds", () => {
     expect(refunds).toHaveLength(1);
     expect(refunds[0].amountCredits).toBe(48);
     expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
+    const old = fake.editRequests.get(created.editRequestId);
+    expect(old).toBeDefined();
+    expect(canReuseCancelledBatchLink(old!)).toBe(true);
+  });
+
+  it("never replaces an active, delivered, or not-yet-refunded batch source link", () => {
+    const refundedAt = new Date();
+    for (const status of ["AVAILABLE", "CLAIMED", "DELIVERED"]) {
+      expect(canReuseCancelledBatchLink({ status, creditsCharged: 8, refundedAt })).toBe(false);
+    }
+    expect(canReuseCancelledBatchLink({ status: "CANCELLED", creditsCharged: 8, refundedAt: null })).toBe(false);
+    expect(canReuseCancelledBatchLink({ status: "CANCELLED", creditsCharged: 8, refundedAt })).toBe(true);
+    expect(canReuseCancelledBatchLink({ status: "CANCELLED", creditsCharged: 0, refundedAt: null })).toBe(true);
   });
 
   /**

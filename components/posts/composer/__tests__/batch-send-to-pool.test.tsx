@@ -266,6 +266,7 @@ describe("what the press costs, said before the press", () => {
     expect(screen.getByTestId("batch-send-submit")).toHaveTextContent("21 credits");
     expect(note.textContent).toContain("7 credits each");
     expect(note.textContent).toContain(RIPPLE_POOL_LABEL);
+    expect(note.textContent).toContain("as one editing job");
 
     // With a reference on EACH of the three, the control is live and the quote
     // it is standing next to is the one the creator is about to pay.

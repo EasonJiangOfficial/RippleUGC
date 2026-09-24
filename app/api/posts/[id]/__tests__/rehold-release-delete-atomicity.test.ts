@@ -166,6 +166,9 @@ type PostRow = {
   warmupScheduled: boolean;
   manualPostUrls: unknown;
   publishTransport?: null;
+  batchEditRequestId?: string | null;
+  batchEditRequest?: { id: string; status: string } | null;
+  plannedEditRequests?: Array<{ id: string; status: string }>;
 };
 type TargetRow = {
   id: string;
@@ -201,6 +204,9 @@ function makePost(over: Partial<PostRow> = {}): PostRow {
     warmupScheduled: false,
     manualPostUrls: null,
     publishTransport: null,
+    batchEditRequestId: null,
+    batchEditRequest: null,
+    plannedEditRequests: [],
     ...over,
   };
 }
@@ -553,6 +559,36 @@ describe("PATCH release — status + fresh job commit together (Codex F5)", () =
 // ─── Finding 7 — delete ───────────────────────────────────────────────────────
 
 describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
+  it.each(["AVAILABLE", "CLAIMED"])("refuses a batch sibling while its paid job is %s", async (status) => {
+    db.post = makePost({ batchEditRequestId: "batch-1", batchEditRequest: { id: "batch-1", status }, plannedEditRequests: [] });
+    const res = await DELETE(delReq(), { params });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("clips are with the editors");
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(spDeleteMock).not.toHaveBeenCalled();
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a batch job that becomes CLAIMED after the first read and before the locked delete", async () => {
+    db.post = makePost({ batchEditRequestId: "batch-1", batchEditRequest: { id: "batch-1", status: "CANCELLED" } });
+    txQueryRawMock.mockImplementation(async () => {
+      db.post = { ...db.post, batchEditRequest: { id: "batch-1", status: "CLAIMED" } };
+      return [];
+    });
+    const res = await DELETE(delReq(), { params });
+    expect(res.status).toBe(409);
+    expect(spDeleteMock).not.toHaveBeenCalled();
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+    expect(db.post.status).toBe("SCHEDULED");
+  });
+
+  it.each(["DELIVERED", "CANCELLED"])("allows deletion after the batch job is %s", async (status) => {
+    db.post = makePost({ batchEditRequestId: "batch-1", batchEditRequest: { id: "batch-1", status } });
+    const res = await DELETE(delReq(), { params });
+    expect(res.status).toBe(200);
+    expect(spDeleteMock).toHaveBeenCalledTimes(1);
+  });
+
   it("emptyOnly=1 refuses a row that now has footage — 403, no storage delete, row kept", async () => {
     db.post = makePost({ status: "SCHEDULED", videoId: "vid-1", publishJobId: OLD_JOB, publishTransport: null });
     const req = new NextRequest(

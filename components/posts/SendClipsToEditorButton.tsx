@@ -18,6 +18,7 @@ import {
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { EDITOR_DELIVERY_PROMISE } from "@/lib/editor/windows";
+import { OUTPUT_COUNT_WARNING } from "@/lib/editor/output-count-warning";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
 import { canSendClipsToEditor } from "@/lib/posts/editor-hold";
 import { useAwaitingEditorRefresh } from "@/components/posts/use-awaiting-editor";
@@ -514,12 +515,15 @@ export function SendClipsToEditorButton({
     return (
       <div className="mt-3 flex flex-col gap-1">
         {picker}
-        {toPool && <label className="mb-2 flex items-center gap-2 text-control text-themed-muted">
-          Finished videos requested
-          <select aria-label="Finished videos requested" value={videoCount} disabled={pending} onChange={(event) => setVideoCount(Number(event.target.value))} className="glass-input px-2 py-1">
-            {Array.from({ length: 20 }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
-          </select>
-        </label>}
+        {toPool && <div className="mb-2 space-y-1">
+          <label className="flex items-center gap-2 text-control text-themed-muted">
+            Finished videos requested
+            <select aria-label="Finished videos requested" value={videoCount} disabled={pending} onChange={(event) => setVideoCount(Number(event.target.value))} className="glass-input px-2 py-1">
+              {Array.from({ length: 20 }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
+            </select>
+          </label>
+          <p className="text-caption text-themed-muted" data-testid="send-clips-output-warning">{OUTPUT_COUNT_WARNING}</p>
+        </div>}
         {toPool && (
           <label className="mb-2 flex flex-col gap-1.5 text-control text-themed-muted">
             Notes for your editor
