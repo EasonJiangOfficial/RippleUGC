@@ -176,7 +176,7 @@ const TAG =
  * the component free of a live literal is what stops the client control drifting
  * more permissive than the server gate.
  */
-const DEFAULT_MAX_ACTIVE_CLAIMS = 6;
+const DEFAULT_MAX_ACTIVE_CLAIMS = 1;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // WIRE TYPES — the JSON shape GET /api/editor/requests returns
@@ -195,6 +195,8 @@ export interface EditorRequestDto {
    */
   creatorImage?: string | null;
   brandId: string | null;
+  /** Planner post link, present on current queue rows; absent on older cached rows. */
+  scheduledPostId?: string | null;
   title: string | null;
   caption: string | null;
   notes: string | null;
@@ -296,6 +298,8 @@ export interface EditorMarketplaceQueueDto {
   lapsed: EditorRequestDto[];
   scope: EditorScopeDto;
   capacity: EditorCapacityDto;
+  /** Post IDs already occupying this editor's slot, supplied by the server. */
+  activeScheduledPostIds?: string[];
 }
 
 /**
@@ -781,6 +785,10 @@ export function EditorMarketplaceBoard({
     atCapacity: true,
   };
   const available = queue?.available ?? [];
+  const activeScheduledPostIds = new Set(queue?.activeScheduledPostIds ?? []);
+  const samePostHasCapacity = (scheduledPostId: string | null | undefined) =>
+    Boolean(scheduledPostId && activeScheduledPostIds.has(scheduledPostId)) &&
+    capacity.activeClaims - 1 < capacity.maxActiveClaims;
   const claimed = queue?.claimed ?? [];
   const lapsed = queue?.lapsed ?? [];
 
@@ -865,14 +873,14 @@ export function EditorMarketplaceBoard({
                 // renders without it), `atCapacity` is "you personally may not
                 // right now". Collapsing them would lose the reason.
                 claimable={Boolean(onClaim)}
-                atCapacity={capacity.atCapacity}
+                atCapacity={capacity.atCapacity && !samePostHasCapacity(r.scheduledPostId)}
                 capacity={capacity}
               />
             ))}
           </Section>
 
           {/* ⚠️ "YOUR ACTIVE JOBS" IS NOT RENDERED HERE ANY MORE. Owner, after
-              seeing this page report "2 of 6 active jobs" while /editor/queue
+              seeing this page report a different active-job count from /editor/queue
               reported "MY ACTIVE EDITS (0)": *"que shows both of them"*. The
               editor's work in flight — assigned Drive edits AND claimed
               marketplace jobs — now lives in one place, /editor/queue, in two
@@ -917,7 +925,11 @@ export function EditorMarketplaceBoard({
           request={openJob}
           now={clock}
           state={rowState[openJob.id] ?? {}}
-          capacity={capacity}
+          capacity={
+            samePostHasCapacity(openJob.scheduledPostId)
+              ? { ...capacity, atCapacity: false }
+              : capacity
+          }
           onClose={() => setOpenJobId(null)}
           onClaim={() => claim(openJob.id)}
           onDeliver={(file, note, options) =>

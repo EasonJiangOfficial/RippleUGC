@@ -32,6 +32,7 @@ import { z } from "zod";
 import { requireEditor } from "@/lib/editor/auth";
 import { prisma } from "@/lib/prisma";
 import { planEditorTransition } from "@/lib/editor/workflow";
+import { acquireEditorClaimLock, countActiveClaims, EDITOR_MAX_ACTIVE_CLAIMS } from "@/lib/editor/capacity";
 // The editor's two clocks. START swaps the claim clock for a delivery clock;
 // FINISH stops both. They ride along in the SAME compare-and-set the workflow
 // patch already writes, so neither transition grew a query. A blown clock only
@@ -224,7 +225,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     return respondReload(id);
   }
 
-  // ─── START — no break math; keep the lean single compare-and-set path ──────
+  // ─── START — serialize capacity across named and marketplace work ─────────
   if (action === "START") {
     const plan = planEditorTransition(
       post,
@@ -236,11 +237,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
     if (plan.idempotent) return respondReload(id);
 
-    const started = await prisma.scheduledPost.updateMany({
-      where: { id, publishTransport: null, editorState: post.editorState, creativePhase: post.creativePhase, AND: [OUT_AT_EDITOR_WHERE] },
-      data: { ...plan.patch, ...startDeadlinePatch(now) },
+    const outcome = await prisma.$transaction(async (tx) => {
+      await acquireEditorClaimLock(tx, userId!);
+      if (await countActiveClaims(userId!, tx, id) >= EDITOR_MAX_ACTIVE_CLAIMS) {
+        return { status: 429 as const, message: `You can work on ${EDITOR_MAX_ACTIVE_CLAIMS} job at a time. Finish your active job before starting another.` };
+      }
+      const started = await tx.scheduledPost.updateMany({
+        where: { id, publishTransport: null, editorState: post.editorState, creativePhase: post.creativePhase, AND: [OUT_AT_EDITOR_WHERE] },
+        data: { ...plan.patch, ...startDeadlinePatch(now) },
+      });
+      return started.count === 0
+        ? { status: 409 as const, message: "The post changed. Refresh before trying again." }
+        : { status: 200 as const };
     });
-    if (started.count === 0) return NextResponse.json({ error: "The post changed. Refresh before trying again." }, { status: 409 });
+    if (outcome.status !== 200) return NextResponse.json({ error: outcome.message }, { status: outcome.status });
     return respondReload(id);
   }
 

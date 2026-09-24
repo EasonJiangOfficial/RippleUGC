@@ -50,6 +50,7 @@ import {
   resolveEditorScope,
 } from "@/lib/editor/scope";
 import {
+  activeJobKeys,
   countActiveClaims,
   toCapacity,
   type EditorCapacity,
@@ -181,6 +182,8 @@ export interface EditorRequestQueue {
    * control being more permissive than its server. The board reads THIS.
    */
   capacity: EditorCapacity;
+  /** Linked posts already occupying this editor's slot; same-post claims add no job. */
+  activeScheduledPostIds?: string[];
 }
 
 const SELECT = {
@@ -347,11 +350,11 @@ export async function getEditorRequestQueue(
 
   const lapsedSince = new Date(now.getTime() - LAPSED_WINDOW_MS);
 
-  const [activeClaims, available, claimed, delivered, lapsed] = await Promise.all([
+  const [activeKeys, available, claimed, delivered, lapsed] = await Promise.all([
     // The SERVER's count, on the same predicate the claim gate enforces
     // against. Deliberately NOT derived from the `claimed` bucket below — see
     // `EditorRequestQueue.capacity`.
-    countActiveClaims(editorUserId),
+    activeJobKeys(editorUserId),
     prisma.editRequest.findMany({
       where: { status: EDIT_REQUEST_STATUS.AVAILABLE, ...scopeWhere },
       select: SELECT,
@@ -400,7 +403,8 @@ export async function getEditorRequestQueue(
     delivered: (delivered as unknown as Row[]).map((r) => toRow(r, editorUserId)),
     lapsed: (lapsed as unknown as Row[]).map((r) => toRow(r, editorUserId)),
     scope: meta,
-    capacity: toCapacity(activeClaims),
+    capacity: toCapacity(activeKeys.size),
+    activeScheduledPostIds: [...activeKeys].filter((key) => key.startsWith("post:")).map((key) => key.slice(5)),
   };
 }
 

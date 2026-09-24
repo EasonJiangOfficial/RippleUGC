@@ -102,7 +102,7 @@ const BECOME_EDITOR_HEADING_KEYS: Record<
 export function BecomeEditorCard({
   state,
   accountEmail = null,
-  maxActiveClaims = 6,
+  maxActiveClaims = 1,
   answers = null,
   reviewNote = null,
   working = false,

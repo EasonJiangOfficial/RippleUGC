@@ -354,7 +354,7 @@ export function buildEditorClaimConfirmedEmail(
         ),
     typeof p.activeClaims === "number"
       ? para(
-          `This takes you to ${p.activeClaims} of ${p.maxActiveClaims} active jobs.` +
+          `Active jobs: ${p.activeClaims} of ${p.maxActiveClaims} allowed.` +
             (p.activeClaims >= p.maxActiveClaims
               ? " That's your limit: deliver one to free a slot."
               : ""),

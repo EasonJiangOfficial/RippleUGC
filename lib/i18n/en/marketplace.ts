@@ -86,9 +86,9 @@ export const marketplace = {
     "Marketplace access is granted by a Ripple admin, not requested from here. Your existing per-creator editing work is unaffected. Only the shared request pool is gated.",
 
   // ── The 6-job cap, always on screen ──────────────────────────────────────
-  "capacity.count": "{active} of {max} active jobs",
+  "capacity.count": "Active jobs: {active} / {max} limit",
   "capacity.atLimit":
-    "You're at the limit of {max} active jobs. Deliver one to free a slot: open jobs stay in the pool, but another editor can claim them first.",
+    "You've reached your {max}-job limit. Deliver one to free a slot: open jobs stay in the pool, but another editor can claim them first.",
   "capacity.headroom.one":
     "You can claim {remaining} more job. Delivered jobs don't count: once you hand a cut back, the slot is free.",
   "capacity.headroom.many":
@@ -120,11 +120,11 @@ export const marketplace = {
   // ── Claiming, and its three outcomes ─────────────────────────────────────
   "claim.cta": "Claim this job",
   "claim.busy": "Claiming…",
-  "claim.atLimitTitle": "You're at your limit of {max} active jobs.",
+  "claim.atLimitTitle": "You've reached your {max}-job limit.",
   "claim.holding":
-    "You're holding {active} of {max} active jobs. Deliver one to claim this.",
+    "Current active work: {active}; limit: {max}. Deliver one to claim this.",
   "claim.refusedCap":
-    "You're at your limit of {max} active jobs. This one is still in the pool for whenever you have a free slot.",
+    "You've reached your {max}-job limit. This one is still in the pool for whenever you have a free slot.",
   "claim.lost": "Another editor claimed this one first.",
   "claim.failed": "Could not claim this job.",
 

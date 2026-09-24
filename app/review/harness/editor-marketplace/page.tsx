@@ -31,7 +31,7 @@ const CASES = [
   "timeouts",
   "inactive",
   // The 6-job cap (owner, 2026-08-08). Byte-for-byte `populated` with the
-  // server's capacity at 6/6, so a diff of the two captures isolates the whole
+  // server's capacity at 1/1, so a diff of the two captures isolates the whole
   // feature.
   "capacity",
   "error",

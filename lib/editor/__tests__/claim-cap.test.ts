@@ -198,10 +198,50 @@ describe("what counts as ACTIVE — derived from the lifecycle, not assumed", ()
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the gate", () => {
-  it("admits the 6th claim and refuses the 7th", async () => {
+  it("reports a retry of the same claim as already yours, even at the limit", async () => {
     await seedFundedCreator();
     fake.seedEditor(EDITOR, { globalScope: true });
-    seedClaimed(EDITOR_MAX_ACTIVE_CLAIMS - 1);
+    const id = await submitRequest("Retry me");
+    expect((await claimEditRequest(id, EDITOR, null)).ok).toBe(true);
+    expect(await claimEditRequest(id, EDITOR, null)).toMatchObject({
+      ok: false, status: 409, reason: CLAIM_REFUSAL.ALREADY_YOURS,
+    });
+    expect(await countActiveClaims(EDITOR)).toBe(1);
+  });
+
+  it("counts a named in-progress job before allowing a marketplace claim", async () => {
+    await seedFundedCreator();
+    fake.seedEditor(EDITOR, { globalScope: true });
+    fake.seedScheduledPost("named_job", null, [], { editedByUserId: EDITOR, editorState: "IN_PROGRESS" });
+    expect((await getEditorRequestQueue(EDITOR, null)).activeScheduledPostIds).toContain("named_job");
+    const id = await submitRequest("New pool job");
+    const result = await claimEditRequest(id, EDITOR, null);
+    expect(result).toMatchObject({ ok: false, reason: CLAIM_REFUSAL.AT_CAPACITY, activeClaims: 1 });
+    expect(fake.editRequests.get(id)?.status).toBe(EDIT_REQUEST_STATUS.AVAILABLE);
+  });
+
+  it("allows a marketplace claim linked to the editor's current named post", async () => {
+    await seedFundedCreator();
+    fake.seedEditor(EDITOR, { globalScope: true });
+    fake.seedScheduledPost("same_named_job", null, [], { editedByUserId: EDITOR, editorState: "IN_PROGRESS" });
+    const id = await submitRequest("Same post");
+    fake.editRequests.get(id)!.scheduledPostId = "same_named_job";
+    expect((await claimEditRequest(id, EDITOR, null)).ok).toBe(true);
+    expect(await countActiveClaims(EDITOR)).toBe(1);
+  });
+
+  it("counts a request and its linked named post as one job", async () => {
+    const [id] = seedClaimed(1);
+    fake.editRequests.get(id)!.scheduledPostId = "same_job";
+    fake.seedScheduledPost("same_job", null, [], { editedByUserId: EDITOR, editorState: "IN_PROGRESS" });
+    expect(await countActiveClaims(EDITOR)).toBe(1);
+  });
+
+  it("admits one claim and refuses a second active job", async () => {
+    await seedFundedCreator();
+    fake.seedEditor(EDITOR, { globalScope: true });
+    expect(EDITOR_MAX_ACTIVE_CLAIMS).toBe(1);
+    seedClaimed(0);
 
     const sixth = await submitRequest("The sixth");
     const ok = await claimEditRequest(sixth, EDITOR, null);
@@ -307,9 +347,9 @@ describe("TOCTOU — the advisory lock is the guard, so the lock is what is asse
     // and it is invisible to any assertion that only checks the lock was taken
     // at all.
     const trace: string[] = [];
-    const realCount = fake.mutable.editRequest.count.bind(fake.mutable.editRequest);
+    const realCount = fake.mutable.editRequest.findMany.bind(fake.mutable.editRequest);
     const realRaw = fake.mutable.$executeRaw.bind(fake.mutable);
-    fake.mutable.editRequest.count = async (args: unknown) => {
+    fake.mutable.editRequest.findMany = async (args: unknown) => {
       trace.push("count");
       return realCount(args);
     };
@@ -321,7 +361,7 @@ describe("TOCTOU — the advisory lock is the guard, so the lock is what is asse
     try {
       await claimEditRequest(id, EDITOR, null);
     } finally {
-      fake.mutable.editRequest.count = realCount;
+      fake.mutable.editRequest.findMany = realCount;
       fake.mutable.$executeRaw = realRaw;
     }
 
@@ -348,7 +388,7 @@ describe("the client twin — the board reads the SERVER's count", () => {
     expect(queue.capacity).toEqual({
       activeClaims: 2,
       maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
-      atCapacity: false,
+      atCapacity: true,
     });
   });
 
@@ -387,7 +427,7 @@ describe("the client twin — the board reads the SERVER's count", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the number lives in ONE place", () => {
-  it("is 6, as the owner specified", () => {
-    expect(EDITOR_MAX_ACTIVE_CLAIMS).toBe(6);
+  it("is 1, as the owner specified", () => {
+    expect(EDITOR_MAX_ACTIVE_CLAIMS).toBe(1);
   });
 });
