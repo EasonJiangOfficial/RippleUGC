@@ -748,7 +748,9 @@ export default function AdminPage() {
             ? "warning"
             : "muted",
     },
-    { id: "edit-jobs", label: "Edit jobs", icon: Film },
+    // Jobs already lives under Editors. Keep the standalone entry only for
+    // scoped staff who can see jobs but cannot access the editor roster.
+    ...(!can("page:editors") ? [{ id: "edit-jobs" as const, label: "Edit jobs", icon: Film }] : []),
   ];
 
   const visibleNavItems = allowedTabs
@@ -785,7 +787,7 @@ export default function AdminPage() {
             1024px and produced jagged double-rows at 1280px. */}
         <AdminNav
           items={visibleNavItems}
-          activeTab={effectiveTab}
+          activeTab={effectiveTab === "edit-jobs" && can("page:editors") ? "editors" : effectiveTab}
           onSelect={handleSelectTab}
         />
 
@@ -839,6 +841,7 @@ export default function AdminPage() {
               onLoadStats={loadStats}
               // The Create cards POST to a `manage.destructive` route.
               canCreateOrg={can("manage.destructive")}
+              canReviewCredits={can("manage.credits")}
             />
           ) : effectiveTab === "stats" ? (
             <AdminStatsTab
@@ -860,7 +863,7 @@ export default function AdminPage() {
           ) : effectiveTab === "campaigns" ? (
             <AdminCampaignsTab />
           ) : effectiveTab === "editors" ? (
-            <AdminEditorsTab />
+            <AdminEditorsTab key="editors" canViewJobs={can("page:edit-jobs")} />
           ) : effectiveTab === "editor-course" ? (
             <AdminEditorCourseTab />
           ) : effectiveTab === "editor-roadmap" ? (
@@ -909,7 +912,9 @@ export default function AdminPage() {
           ) : effectiveTab === "system-health" ? (
             <AdminSystemHealthTab />
           ) : effectiveTab === "edit-jobs" ? (
-            <AdminEditJobQueue />
+            can("page:editors")
+              ? <AdminEditorsTab key="edit-jobs" initialView="jobs" canViewJobs={can("page:edit-jobs")} />
+              : <AdminEditJobQueue />
           ) : null}
         </AnimatePresence>
       </div>
