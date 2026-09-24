@@ -24,6 +24,7 @@ const mockResolveActingUserId = vi.hoisted(() => vi.fn());
 const mockSyncPlanFromStripe = vi.hoisted(() => vi.fn());
 const mockGetPlanStatus = vi.hoisted(() => vi.fn());
 const mockRecordAlert = vi.hoisted(() => vi.fn());
+const mockUserUpdateMany = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ count: 0 })));
 
 vi.mock("@/lib/session", () => ({
   requireSession: (...args: unknown[]) => mockRequireSession(...args),
@@ -40,7 +41,10 @@ const mockUserFindUnique = vi.hoisted(() =>
 );
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
+    user: {
+      findUnique: (...a: unknown[]) => mockUserFindUnique(...a),
+      updateMany: (...a: unknown[]) => mockUserUpdateMany(...a),
+    },
     driveWatchFolder: { count: async () => 0 },
   },
 }));
@@ -76,6 +80,7 @@ function req(): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockUserUpdateMany.mockResolvedValue({ count: 0 });
   // Default: a logged-in creator.
   mockRequireSession.mockResolvedValue({ userId: "leader-1", error: null });
   // Default: NOT impersonating.
@@ -94,6 +99,25 @@ beforeEach(() => {
 });
 
 describe("GET /api/user/plan · impersonation full-access grant (BUG 1)", () => {
+  it("uses completed Stripe nonpayment proof for the guarded trial downgrade", async () => {
+    mockSyncPlanFromStripe.mockResolvedValue({ success: true, verifiedUnpaidCustomerId: "cus_1" });
+    await GET(req());
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        stripeCustomerId: "cus_1", stripeSubscriptionId: null, plan: "MAX",
+      }),
+      data: { plan: "FREE" },
+    }));
+  });
+
+  it("does not treat a failed Stripe check as proof for a customer-linked row", async () => {
+    mockSyncPlanFromStripe.mockResolvedValue({ success: false, error: "timeout" });
+    await GET(req());
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ stripeCustomerId: null }),
+    }));
+  });
+
   it("returns FULL Max-level access while impersonating (every gated page unlocks)", async () => {
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: "creator-9",

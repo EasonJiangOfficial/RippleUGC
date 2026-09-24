@@ -103,7 +103,8 @@ model User {
   // Set true once the user resolves an expired trial via the pricing
   // decision page (chose Free, or subscribed to Pro). Until then, an
   // expired-trial user is force-redirected to /pricing/decide and cannot
-  // use the rest of the app. The trial never auto-downgrades a plan.
+  // use the rest of the app. Expired unpaid MAX is persisted as FREE on the
+  // next plan-status read; this flag remains false until the user chooses.
   trialDecisionMade        Boolean   @default(false)
   // Set ONCE, the first time this row enables the creator facet
   // (POST /api/user/enable-creator) and we grant a fresh 7-day MAX trial so a

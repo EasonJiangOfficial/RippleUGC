@@ -19,6 +19,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community";
 import { v2LoyaltyOffer } from "@/lib/billing/v2-loyalty";
+import { downgradeExpiredUnpaidMax } from "@/lib/plan/unpaid-trial-downgrade";
 import {
   getPlanStatus,
   impersonationViewPlanStatus,
@@ -93,6 +94,16 @@ export async function GET(req: NextRequest) {
       context: { userId },
     });
   }
+
+  // The entitlement gate already treats an expired unpaid MAX trial as FREE.
+  // Save that state at the same boundary, after Stripe had a chance to heal a
+  // missed paid webhook. The conditional write rechecks the subscription and
+  // trial clock, so a concurrent payment or retry cannot be overwritten.
+  await downgradeExpiredUnpaidMax(
+    userId!,
+    new Date(),
+    sync.success ? (sync.verifiedUnpaidCustomerId ?? null) : null,
+  );
 
   const status = await getPlanStatus(userId!);
   if (!status) return NextResponse.json({ error: "User not found" }, { status: 404 });

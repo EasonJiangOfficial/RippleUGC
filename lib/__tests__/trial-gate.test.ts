@@ -2,9 +2,9 @@
  * Tests for the trial-end forced pricing decision gate (lib/trial-gate.ts).
  *
  * The rule: a user whose SEVEN DAYS have run out and who has not yet made a
- * pricing decision must be gated to /pricing/decide. The trial is never
- * auto-downgraded — gating keys off `trialEndsAt` + the decision flag, not the
- * `plan` value (a lapsed trial keeps plan: "MAX").
+ * pricing decision must be gated to /pricing/decide. The gate works before
+ * the plan-status read persists FREE, so it keys off the trial clock and
+ * decision flag rather than waiting for the saved plan to change.
  *
  * === THE RULE MOVED TWICE ON 2026-08-31. BOTH ARE RECORDED. ===============
  * 1. SUPERSEDED (2026-08-15): *"for trial contradctions fix them it should be
@@ -36,6 +36,7 @@ import {
   TRIAL_FREE_POSTS,
   type TrialGateUser,
 } from "@/lib/trial-gate";
+import { effectivePlan } from "@/lib/plan-entitlement";
 
 const NOW = new Date("2026-05-21T12:00:00Z");
 const PAST = new Date("2026-05-14T12:00:00Z"); // the seven days are UP
@@ -143,6 +144,37 @@ describe("needsTrialDecision — gate does NOT fire", () => {
         NOW,
       ),
     ).toBe(false);
+  });
+
+  it.each(["admin-override", "dual-account-max"])(
+    "keeps a %s grant out of rollout decision, funding, and publish holds",
+    (marker) => {
+      const acceptedAt = new Date(NOW.getTime() - 8 * 86_400_000);
+      const granted = user({
+        plan: "MAX", stripeSubscriptionId: marker,
+        creatorTrialAcceptedAt: acceptedAt, creatorTrialCompletedAt: null,
+        trialEndsAt: new Date(NOW.getTime() - 86_400_000),
+        trialDecisionMade: true,
+      });
+      expect(needsTrialDecision(granted, NOW)).toBe(false);
+      expect(isTrialFunded(granted, NOW)).toBe(false);
+      expect(unpaidTrialOverAt(granted, NOW)).toBe(false);
+      expect(effectivePlan({ ...granted, plan: "MAX" })).toBe("MAX");
+
+      const stillInside = { ...granted, creatorTrialAcceptedAt: new Date(NOW.getTime() - 2 * 86_400_000) };
+      expect(isTrialFunded(stillInside, NOW)).toBe(false);
+      expect(unpaidTrialOverAt(stillInside, new Date(NOW.getTime() + 8 * 86_400_000))).toBe(false);
+    },
+  );
+
+  it("does not treat an unknown subscription marker as an explicit grant", () => {
+    const unknown = user({
+      plan: "MAX", stripeSubscriptionId: "unverified-marker",
+      creatorTrialAcceptedAt: new Date(NOW.getTime() - 8 * 86_400_000),
+      creatorTrialCompletedAt: null,
+    });
+    expect(needsTrialDecision(unknown, NOW)).toBe(true);
+    expect(unpaidTrialOverAt(unknown, NOW)).toBe(true);
   });
 
   it("does not gate an ADMIN-plan user", () => {
