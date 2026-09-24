@@ -191,6 +191,7 @@ import { sweepOrphanEditRequestIngredients } from "@/lib/editor/ingredient-stora
 // publish processor and lib/posts/edit-gates.ts for the full argument.
 import {
   evaluateEditGates,
+  editGateRequestsForPost,
   EDIT_GATE_EXPLANATION,
   EDIT_GATE_LABEL,
   EDIT_GATE_REQUEST_SELECT,
@@ -743,7 +744,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         // every post in production today — so this join costs an index lookup
         // on EditRequest.scheduledPostId and changes nothing for them.
         plannedEditRequests: { select: EDIT_GATE_REQUEST_SELECT },
-        batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
+        batchEditRequest: { select: { ...EDIT_HOLD_REQUEST_SELECT, ...EDIT_GATE_REQUEST_SELECT } },
       },
     });
 
@@ -838,7 +839,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       return;
     }
 
-   const editGate = evaluateEditGates(post, post.plannedEditRequests ?? []);
+   const editGate = evaluateEditGates(post, editGateRequestsForPost(post));
     if (editGate.applies && !editGate.mayPublish) {
       const why = editGate.blocking
         ? `${EDIT_GATE_LABEL[editGate.blocking]} (${editGate.blocking})`

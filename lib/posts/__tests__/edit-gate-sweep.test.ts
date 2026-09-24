@@ -82,6 +82,7 @@ function row(
       autoEdit?: boolean;
       status: string;
     }>;
+    batchEditRequest: { id: string; autoEdit: boolean; status: string } | null;
   }> = {},
 ) {
   return {
@@ -92,6 +93,7 @@ function row(
     scheduledAt: new Date(NOW - 60 * 60 * 1000),
     reviewDecidedVideoId: null,
     plannedEditRequests: [{ autoEdit: true, status: "DELIVERED" }],
+    batchEditRequest: null,
     ...over,
   };
 }
@@ -187,6 +189,7 @@ describe("the sweep reads exactly the set the publish path excludes", () => {
       id: true,
       status: true,
     });
+    expect(args.select.batchEditRequest.select).toEqual({ autoEdit: true, id: true, status: true });
   });
 });
 
@@ -195,6 +198,15 @@ describe("the sweep reads exactly the set the publish path excludes", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("a held creator is told WHICH step is blocking", () => {
+  it("notifies the non-first delivered batch sibling about its unattached cut", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ videoId: null, plannedEditRequests: [],
+        batchEditRequest: { id: "batch-1", autoEdit: true, status: "DELIVERED" } }),
+    ]);
+    const result = await sweepEditGateHeldPosts(NOW);
+    expect(result.heldByGate.EDIT_ATTACHED).toBe(1);
+    expect(mocks.notifyCreatorPostHeldByEditGate).toHaveBeenCalledWith("post_1", "user_1", EDIT_GATE.EDIT_ATTACHED);
+  });
   it("names EDIT_DELIVERED when the editor has not handed the cut back", async () => {
     mocks.prisma.scheduledPost.findMany.mockResolvedValue([
       row({

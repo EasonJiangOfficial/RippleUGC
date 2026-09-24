@@ -339,25 +339,25 @@ describe("THE LOCK — a count alone cannot enforce a cap", () => {
 
     const trace: string[] = [];
     const realExec = fake.mutable.$executeRaw;
-    const realCount = fake.mutable.editRequest.count;
+    const realRead = fake.mutable.editRequest.findMany;
     fake.mutable.$executeRaw = async (...args: unknown[]) => {
       trace.push(`lock:${JSON.stringify(args).includes("advisory") ? "advisory" : "other"}`);
       return realExec(...args);
     };
-    fake.mutable.editRequest.count = async (args?: unknown) => {
-      trace.push("count");
-      return realCount(args);
+    fake.mutable.editRequest.findMany = async (args?: unknown) => {
+      trace.push("weighted-count-read");
+      return realRead(args);
     };
     try {
       await submit(TRIALER, "Traced");
     } finally {
       fake.mutable.$executeRaw = realExec;
-      fake.mutable.editRequest.count = realCount;
+      fake.mutable.editRequest.findMany = realRead;
     }
 
     expect(trace[0]).toBe("lock:advisory");
-    expect(trace).toContain("count");
-    expect(trace.indexOf("lock:advisory")).toBeLessThan(trace.indexOf("count"));
+    expect(trace).toContain("weighted-count-read");
+    expect(trace.indexOf("lock:advisory")).toBeLessThan(trace.indexOf("weighted-count-read"));
   });
 
   it("the key is namespaced so it cannot collide with the other advisory locks", () => {

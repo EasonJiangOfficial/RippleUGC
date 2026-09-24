@@ -269,9 +269,10 @@ describe("GET /api/creator/editing-queue", () => {
     const or = mockPostFindMany.mock.calls[0][0].where.OR as Array<Record<string, unknown>>;
     // The SAME frozen predicate the publish hold uses, so "the job is still
     // out" cannot mean one thing to the gate and another to this board.
-    expect(or).toContainEqual({
-      plannedEditRequests: { some: { status: { in: ["AVAILABLE", "CLAIMED"] } } },
-    });
+    expect(or).toContainEqual({ OR: [
+      { plannedEditRequests: { some: { status: { in: ["AVAILABLE", "CLAIMED"] } } } },
+      { batchEditRequest: { is: { status: { in: ["AVAILABLE", "CLAIMED"] } } } },
+    ] });
   });
 
   it("selects request history so cancelled pool work is not a named handoff", async () => {

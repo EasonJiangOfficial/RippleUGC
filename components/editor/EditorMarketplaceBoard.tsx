@@ -229,6 +229,8 @@ export interface EditorRequestDto {
   referenceVideoSnapshot?: unknown;
   assetCount: number;
   videoCount?: number;
+  /** Recorded at claim for this editor; null on open, forfeited or other rows. */
+  recordedEditorPayCents?: number | null;
   deliveries?: Array<{ index: number; assetPath: string }>;
   status: string;
   /** Q14 — `CLAIM_TIMEOUT` | `DELIVERY_TIMEOUT` | `CREATOR` | null. */
@@ -1887,8 +1889,9 @@ function RequestHeading({
                 { count: request.assetCount },
               )
             : t("request.ingredients.none")}</span>
-            <span>{request.videoCount ?? 1} finished video{(request.videoCount ?? 1) === 1 ? "" : "s"}</span>
-            <span className="font-medium text-themed">{formatCredits(editorPayCents() * (request.videoCount ?? 1))} credits on delivery</span>
+            <span>{t((request.videoCount ?? 1) === 1 ? "request.finishedVideos.one" : "request.finishedVideos.many", { count: request.videoCount ?? 1 })}</span>
+            {request.status === "AVAILABLE" ? <span className="font-medium text-themed">{t("request.ripplePayEstimate", { credits: formatCredits(editorPayCents() * (request.videoCount ?? 1)) })}</span> : null}
+            {request.mine && (request.status === "CLAIMED" || request.status === "DELIVERED") && request.recordedEditorPayCents != null ? <span className="font-medium text-themed">{t("request.payEarned", { credits: formatCredits(request.recordedEditorPayCents) })}</span> : null}
           </p>
         </div>
       </div>
@@ -2808,10 +2811,10 @@ function AssetDownloads({
   const assetSections = !bundle ? [] : grouped
     ? [
         ...Array.from({ length: request.videoCount ?? 1 }, (_, index) => ({
-          label: `Finished video ${index + 1}`,
+          label: t("assets.outputTitle", { count: index + 1 }),
           assets: bundle.assets.filter((asset) => asset.outputIndex === index),
         })),
-        { label: "Shared material", assets: bundle.assets.filter((asset) => asset.outputIndex == null) },
+        { label: t("assets.sharedMaterial"), assets: bundle.assets.filter((asset) => asset.outputIndex == null) },
       ].filter((section) => section.assets.length > 0)
     : [{ label: null, assets: bundle.assets }];
   const hrefFor = (assetId: string) =>
@@ -3458,29 +3461,30 @@ function MultiDeliverPanel({ videoCount, priorPaths, busy, deliverable, onDelive
   deliverable: boolean;
   onDeliver: (files: Array<File | null>, note: string | null, options: DeliverOptions) => void;
 }) {
+  const t = useEditorT("marketplace");
   const [files, setFiles] = useState<Array<File | null>>(() => Array.from({ length: videoCount }, () => null));
   const [note, setNote] = useState("");
   const [progress, setProgress] = useState(0);
   const controller = useRef<AbortController | null>(null);
   const ready = files.every((file, index) => file !== null || Boolean(priorPaths[index]));
   return <div className="space-y-3 border border-[var(--hairline)] p-4" data-testid="editor-multi-deliver-form">
-    <p className="text-body-sm text-themed">Upload {videoCount} finished videos for this job. Raw clips are ingredients, not finished videos.</p>
+    <p className="text-body-sm text-themed">{t("deliver.multiIntro", { count: videoCount })}</p>
     {files.map((file, index) => <label key={index} className="block space-y-1 text-caption text-themed-dim">
-      <span>Finished video {index + 1}{priorPaths[index] && !file ? " · Keep previous cut" : ""}</span>
-      <input type="file" accept="video/*" disabled={busy} aria-label={`Finished video ${index + 1}`} className="glass-input block w-full text-body-sm" onChange={(event) => {
+      <span>{t("deliver.multiSlot", { count: index + 1 })}{priorPaths[index] && !file ? ` · ${t("deliver.keepPrevious")}` : ""}</span>
+      <input type="file" accept="video/*" disabled={busy} aria-label={t("deliver.multiSlot", { count: index + 1 })} className="glass-input block w-full text-body-sm" onChange={(event) => {
         const next = event.target.files?.[0] ?? null;
         if (next && !next.type.startsWith("video/")) return;
         setFiles((current) => current.map((item, slot) => slot === index ? next : item));
       }} />
     </label>)}
-    <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Note to creator (optional)" className="glass-input w-full resize-none px-3 py-2 text-body-sm" />
-    {busy && <p role="status" className="text-caption text-themed-muted">Uploading finished videos · {progress}%</p>}
+    <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("deliver.multiNotePlaceholder")} className="glass-input w-full resize-none px-3 py-2 text-body-sm" />
+    {busy && <p role="status" className="text-caption text-themed-muted">{t("deliver.multiUploading", { progress })}</p>}
     <div className="flex justify-end gap-2">
-      {busy && <Button type="button" size="sm" variant="secondary" onClick={() => controller.current?.abort()}>Cancel upload</Button>}
+      {busy && <Button type="button" size="sm" variant="secondary" onClick={() => controller.current?.abort()}>{t("deliver.cancelUpload")}</Button>}
       <Button type="button" size="sm" variant="secondary" disabled={!ready || !deliverable || busy} onClick={() => {
         const next = new AbortController(); controller.current = next; setProgress(0);
         onDeliver(files, note.trim() || null, { priorPaths, signal: next.signal, onProgress: setProgress });
-      }}>Deliver {videoCount} finished videos</Button>
+      }}>{t("deliver.multiCta", { count: videoCount })}</Button>
     </div>
   </div>;
 }

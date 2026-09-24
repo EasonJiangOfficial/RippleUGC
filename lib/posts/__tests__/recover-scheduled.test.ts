@@ -1849,9 +1849,9 @@ describe("auto-edit gated posts are never dragged onto the publish queue", () =>
  */
 describe("a post whose PAID pool edit is out is not re-enqueued either", () => {
   it("the two relation fragments compose with AND, never by spreading", () => {
-    // Both key `plannedEditRequests`. A spread would silently overwrite — the
+    // Both key `plannedEditRequests` and `batchEditRequest`. A spread would silently overwrite — the
     // single most likely way for this exclusion to be lost in a later edit.
-    expect(Object.keys(NOT_EDIT_GATED_WHERE)).toEqual(["plannedEditRequests"]);
+    expect(Object.keys(NOT_EDIT_GATED_WHERE)).toEqual(["plannedEditRequests", "batchEditRequest"]);
     expect(Object.keys(NO_OPEN_PAID_EDIT_REQUEST_WHERE)).toEqual([
       "plannedEditRequests",
       "batchEditRequest",

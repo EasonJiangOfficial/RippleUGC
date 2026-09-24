@@ -4,22 +4,29 @@ vi.mock("@/lib/credits/effective-plan", () => ({ CREDIT_EFFECTIVE_PLAN_SELECT: {
 vi.mock("@/lib/trial-gate", () => ({ unpaidTrialOverAt: trialGate.unpaidTrialOverAt }));
 vi.mock("@/lib/plan/publish-routing", () => ({ isExternalHandoffPlan: () => true }));
 vi.mock("@/lib/posts/approval-ready", () => ({ isApprovalVideoReady: () => true }));
-vi.mock("@/lib/posts/edit-gates", () => ({ EDIT_GATE_REQUEST_SELECT: {}, evaluateEditGates: () => ({ mayPublish: true }) }));
 vi.mock("@/lib/posts/editor-hold", () => ({ EDIT_HOLD_REQUEST_SELECT: {} }));
 vi.mock("../operation-journal", () => ({ lockSwelloOperationScopeInTx: vi.fn() }));
 import { lockSwelloOperationScopeInTx } from "../operation-journal";
 import { buildSwelloScheduleSnapshotInTx } from "../schedule-snapshot";
 
 const now = new Date("2026-09-10T12:00:00Z");
-function fixture(platform: string, settings = {}, user = {}) {
+function fixture(platform: string, settings = {}, user = {}, batch?: { status: string; autoEdit: boolean }, postOverrides = {}) {
   const target = { id: "target", connectedAccountId: "account", connectedAccount: { platform }, status: "SCHEDULED", providerPostId: null, platformPostId: null, publishedAt: null, igTrialReelType: null, tiktokPrivacyLevel: null, tiktokAllowComment: false, tiktokAllowDuet: false, tiktokAllowStitch: false, tiktokIsBrandOrganic: false, tiktokIsBrandedContent: false, youtubeTitle: null, youtubePrivacy: null, youtubeCategoryId: null, youtubeMadeForKids: null, ...settings };
-  const tx = { $queryRaw: vi.fn(), scheduledPost: { findUnique: async () => ({ id: "post", userId: "user", campaignId: "campaign", videoId: "video", premiumRail: true, status: "SCHEDULED", scheduledAt: new Date(+now + 86_400_000) }) }, user: { findUnique: async () => user }, editRequest: { findMany: async () => [] }, video: { findUnique: async () => ({ id: "video", userId: "user", storagePath: "synthetic.mp4", sizeBytes: BigInt(100), mimeType: "video/mp4", coverFrameMs: null, coverCrop: null }) }, postTarget: { findMany: async () => [target] }, swelloAccountMapping: { findUnique: async () => ({ id: "mapping" }) } };
+  const tx = { $queryRaw: vi.fn(), scheduledPost: { findUnique: async () => ({ id: "post", userId: "user", campaignId: "campaign", videoId: "video", premiumRail: true, status: "SCHEDULED", scheduledAt: new Date(+now + 86_400_000), batchEditRequestId: batch ? "batch-1" : null, ...postOverrides }) }, user: { findUnique: async () => user }, editRequest: { findMany: async () => [], findUnique: async () => batch }, video: { findUnique: async () => ({ id: "video", userId: "user", storagePath: "synthetic.mp4", sizeBytes: BigInt(100), mimeType: "video/mp4", coverFrameMs: null, coverCrop: null }) }, postTarget: { findMany: async () => [target] }, swelloAccountMapping: { findUnique: async () => ({ id: "mapping" }) } };
   vi.mocked(lockSwelloOperationScopeInTx).mockResolvedValue({ id: "mapping", remoteAccountId: 287, platform } as never);
   return { tx, target, read: () => buildSwelloScheduleSnapshotInTx(tx as never, { userId: "user", scheduledPostId: "post" }, now) };
 }
 beforeEach(() => {
   vi.clearAllMocks();
   trialGate.unpaidTrialOverAt.mockReturnValue(false);
+});
+
+it("keeps a delivered batch sibling behind attachment and approval gates before Swello scheduling", async () => {
+  const batch = { status: "DELIVERED", autoEdit: true };
+  await expect(fixture("INSTAGRAM", {}, {}, batch, { videoId: null }).read()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
+  await expect(fixture("INSTAGRAM", {}, {}, batch, { status: "PENDING_APPROVAL" }).read()).rejects.toMatchObject({ reason: "POST_NOT_READY" });
+  await expect(fixture("INSTAGRAM", {}, {}, batch, { reviewDecidedVideoId: "old-cut" }).read()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
+  await expect(fixture("INSTAGRAM", {}, {}, batch, { reviewDecidedVideoId: "video" }).read()).resolves.toMatchObject({ scheduledPostId: "post" });
 });
 
 it("does not apply a stale creator trial boundary to a real full admin schedule", async () => {

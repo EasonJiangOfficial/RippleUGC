@@ -65,6 +65,7 @@ interface FakeRow {
    * re-enqueued a post no editor had delivered and no human had approved.
    */
   plannedEditRequests: Array<{ autoEdit: boolean; status: string }>;
+  batchEditRequest: { autoEdit: boolean; status: string } | null;
   /**
    * The row OWNER's plan columns — the trial-boundary exclusion
    * (`notTrialLapsedWhere`, lib/posts/trial-hold.ts, 2026-09-06). Owner: *"the
@@ -180,6 +181,14 @@ const evaluate = vi.hoisted(() => {
         );
         return mode === "none" ? !hit : hit;
       }
+      if (key === "batchEditRequest") {
+        const rel = cond as Record<string, Record<string, unknown>>;
+        const mode = "isNot" in rel ? "isNot" : "is" in rel ? "is" : null;
+        if (!mode) throw new Error("fake prisma: unsupported batchEditRequest filter");
+        const hit = row.batchEditRequest !== null && Object.entries(rel[mode]).every(([f, c]) =>
+          matchScalar(c, (row.batchEditRequest as unknown as Record<string, unknown>)[f]));
+        return mode === "isNot" ? !hit : hit;
+      }
       if (key === "user") {
         // A to-ONE relation: recurse the same matcher into the owner object, so
         // the trial exclusion's four OR arms are evaluated for real (a
@@ -251,6 +260,7 @@ function row(over: Partial<FakeRow> & { id: string }): FakeRow {
     creativePhase: "NOT_STARTED",
     editClaimDueAt: null, editDeliveryDueAt: null,
     plannedEditRequests: [],
+    batchEditRequest: null,
     // A paying subscriber by default — the trial exclusion is inert for them,
     // so every fixture written before it existed behaves exactly as it did.
     user: { adminRole: null, stripeSubscriptionId: "sub_live", plan: "MAX", trialEndsAt: null },
@@ -458,6 +468,17 @@ describe("recovery sweep vs. the V2 staff-Sheet handoff", () => {
 describe("recovery sweep vs. the auto-edit publish gates", () => {
   const autoEdit = (status: string) => [{ autoEdit: true, status }];
 
+  it("holds every sibling of a paid batch until cancellation, including a delivered cut", async () => {
+    seed([
+      row({ id: "batch-claimed", batchEditRequest: { autoEdit: true, status: "CLAIMED" } }),
+      row({ id: "batch-delivered", batchEditRequest: { autoEdit: true, status: "DELIVERED" } }),
+      row({ id: "batch-cancelled", batchEditRequest: { autoEdit: true, status: "CANCELLED" } }),
+    ]);
+    const result = await recoverOverdueScheduledPosts(NOW);
+    expect(result.recoveredIds).toEqual(["batch-cancelled"]);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+
   it("re-enqueues an ordinary overdue post but NOT an identical auto-edit one", async () => {
     seed([
       row({ id: "plain-post" }),
@@ -605,6 +626,9 @@ describe("recovery sweep vs. the auto-edit publish gates", () => {
     expect(NOT_EDIT_GATED_WHERE).toEqual({
       plannedEditRequests: {
         none: { autoEdit: true, status: { not: "CANCELLED" } },
+      },
+      batchEditRequest: {
+        isNot: { autoEdit: true, status: { not: "CANCELLED" } },
       },
     });
     expect(Object.isFrozen(NOT_EDIT_GATED_WHERE)).toBe(true);

@@ -72,7 +72,7 @@ function mockPublishedAndInflight(published: number, inflight = 0) {
 function editClient(used: number) {
   return {
     editRequest: {
-      count: async () => used,
+      findMany: async () => Array.from({ length: used }, () => ({ videoCount: 1 })),
     },
   };
 }

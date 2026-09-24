@@ -36,8 +36,13 @@ vi.mock("@/lib/prisma", () => {
       findUnique: vi.fn(async () => ({
         creatorUserId: "u_creator",
         scheduledPostId: "p1",
+        plannedPostIds: null,
       })),
-      findFirst: vi.fn(async () => ({ creatorUserId: "u_creator", scheduledPostId: "p1" })),
+      findFirst: vi.fn(async () => ({ creatorUserId: "u_creator", scheduledPostId: "p1", plannedPostIds: null, videoCount: 1 })),
+    },
+    editRequestDelivery: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      createMany: vi.fn(async () => ({ count: 1 })),
     },
     video: {
       createMany: vi.fn(async () => ({ count: 1 })),
@@ -60,6 +65,7 @@ vi.mock("@/lib/prisma", () => {
         // withdraw route tests), while no linked pool request must fall
         // through to the named hand-off CAS below and clear its clocks.
         plannedEditRequests: [],
+        batchEditRequest: null,
       })),
     },
     editorEarning: {

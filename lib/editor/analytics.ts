@@ -56,6 +56,7 @@ export interface CompletedPoolRequestRow {
   deliveredVideoCount: number;
   videoCount?: number;
   deliveredAssetPath?: string | null;
+  plannedPostIds?: unknown;
 }
 
 /** Include every finished pool cut, subtracting its linked DONE post once. */
@@ -74,7 +75,15 @@ export function countCompletedVideos(
             deliveredAssetPath: request.deliveredAssetPath ?? null,
             deliveredVideoCount: request.deliveredVideoCount,
           });
-      return total + count - (count > 0 && request.scheduledPostId && postIds.has(request.scheduledPostId) ? 1 : 0);
+      const plannedPostIds = Array.isArray(request.plannedPostIds)
+        ? request.plannedPostIds.filter((id): id is string => typeof id === "string") : [];
+      const linkedPostIds = plannedPostIds.length
+        ? plannedPostIds
+        : request.scheduledPostId ? [request.scheduledPostId] : [];
+      const alreadyCounted = count > 0
+        ? linkedPostIds.slice(0, count).filter((id) => postIds.has(id)).length
+        : 0;
+      return total + count - alreadyCounted;
     }, 0);
 }
 
@@ -238,7 +247,7 @@ export async function getEditorProductivity(
       creator: { creatorMemberships: { some: { brandId: orgId } } },
       ...(opts.since ? { deliveredAt: { gte: opts.since } } : {}),
     },
-    select: { editorUserId: true, scheduledPostId: true, deliveredVideoCount: true, videoCount: true, deliveredAssetPath: true },
+    select: { editorUserId: true, scheduledPostId: true, plannedPostIds: true, deliveredVideoCount: true, videoCount: true, deliveredAssetPath: true },
   })]);
 
   return computeEditorProductivity(rows, editors, poolRequests);
@@ -313,7 +322,7 @@ export async function getEditorSelfPerformance(
         creatorUserId: { in: creatorUserIds },
         ...(opts.since ? { deliveredAt: { gte: opts.since } } : {}),
       },
-      select: { editorUserId: true, scheduledPostId: true, deliveredVideoCount: true, videoCount: true, deliveredAssetPath: true },
+      select: { editorUserId: true, scheduledPostId: true, plannedPostIds: true, deliveredVideoCount: true, videoCount: true, deliveredAssetPath: true },
     }),
   ]);
 

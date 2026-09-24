@@ -157,6 +157,27 @@ function renderClaimedPanel(
   );
 }
 
+it("uses today's quote only for open work and recorded pay for old claims", () => {
+  const open = renderBoard({ queue: queue({ available: [job({ videoCount: 3 })] }) });
+  expect(screen.getByTestId("editor-output-pay-summary").textContent).toContain("For Ripple-paid work: 10.50 credits");
+  open.unmount();
+
+  const claimed = renderClaimedPanel({ rows: [job({ status: "CLAIMED", mine: true, videoCount: 3, recordedEditorPayCents: 900, claimedAt: at(-HOUR) })] });
+  expect(screen.getByTestId("editor-output-pay-summary").textContent).toContain("3 finished videos");
+  expect(screen.getByTestId("editor-output-pay-summary").textContent).toContain("9.00 credits earned");
+  expect(screen.getByTestId("editor-output-pay-summary").textContent).not.toContain("10.50 credits");
+  claimed.unmount();
+
+  const history = renderBoard({ queue: queue({ lapsed: [job({ status: "CANCELLED", mine: true, videoCount: 3, recordedEditorPayCents: 900, cancelReason: "DELIVERY_TIMEOUT" })] }) });
+  expect(history.container.textContent).not.toContain("For Ripple-paid work");
+  expect(history.container.textContent).not.toContain("credits earned");
+  history.unmount();
+
+  const delivered = renderClaimedPanel({ rows: [job({ status: "DELIVERED", mine: true, videoCount: 3, recordedEditorPayCents: 900, hasDelivery: true })] });
+  expect(delivered.container.textContent).toContain("9.00 credits earned");
+  expect(delivered.container.textContent).not.toContain("10.50 credits");
+});
+
 it("groups downloaded ingredients by finished output while preserving the legacy flat list", async () => {
   const assets = [
     { id: "a1", kind: "VIDEO", filename: "first.mp4", contentType: "video/mp4", sizeBytes: 100, url: "https://example.com/first", unavailableReason: null, outputIndex: 0 },

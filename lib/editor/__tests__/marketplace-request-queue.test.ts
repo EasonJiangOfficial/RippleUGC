@@ -160,6 +160,27 @@ describe("Q14 — the two timeout outcomes never collapse into one row", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the four buckets", () => {
+  it("projects only this editor's live recorded pay for claimed and delivered work", async () => {
+    fake.seedEditor("ed_1", { globalScope: true });
+    const open = seedRequest({ videoCount: 3 });
+    const claimed = seedRequest({ status: EDIT_REQUEST_STATUS.CLAIMED, editorUserId: "ed_1", videoCount: 3 });
+    const delivered = seedRequest({ status: EDIT_REQUEST_STATUS.DELIVERED, editorUserId: "ed_1", videoCount: 3 });
+    const lapsed = seedRequest({ status: EDIT_REQUEST_STATUS.CANCELLED, editorUserId: "ed_1", cancelReason: "DELIVERY_TIMEOUT", cancelledAt: ago(1000) });
+    const other = seedRequest({ status: EDIT_REQUEST_STATUS.CANCELLED, editorUserId: "ed_other", cancelReason: "DELIVERY_TIMEOUT", cancelledAt: ago(1000) });
+    const earning = fake.client.editorEarning as { create(args: { data: Record<string, unknown> }): Promise<unknown> };
+    await earning.create({ data: { editRequestId: claimed, editorUserId: "ed_1", amountCents: 900 } });
+    await earning.create({ data: { editRequestId: delivered, editorUserId: "ed_1", amountCents: 900 } });
+    await earning.create({ data: { editRequestId: lapsed, editorUserId: "ed_1", amountCents: 900, status: "FORFEITED", forfeitedAt: NOW, forfeitReason: "LATE_REFUND" } });
+    await earning.create({ data: { editRequestId: other, editorUserId: "ed_other", amountCents: 900 } });
+
+    const queue = await getEditorRequestQueue("ed_1", null, NOW);
+    expect(queue.available.find((row) => row.id === open)?.recordedEditorPayCents).toBeNull();
+    expect(queue.claimed.find((row) => row.id === claimed)?.recordedEditorPayCents).toBe(900);
+    expect(queue.delivered.find((row) => row.id === delivered)?.recordedEditorPayCents).toBe(900);
+    expect(queue.lapsed.find((row) => row.id === lapsed)?.recordedEditorPayCents).toBeNull();
+    expect(queue.lapsed.find((row) => row.id === other)?.recordedEditorPayCents).toBeNull();
+  });
+
   it("splits available / mine-claimed / mine-delivered / lapsed", async () => {
     fake.seedEditor("ed_1", { globalScope: true });
 

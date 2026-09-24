@@ -46,6 +46,9 @@ interface Row {
   claimedAt: Date | null;
   deliveredAt: Date | null;
   deliveredAssetPath: string | null;
+  videoCount: number;
+  deliveries: Array<{ index: number; assetPath: string }>;
+  plannedPostIds: string[] | null;
   deliveryNote: string | null;
   reclaimCount: number;
   createdAt: Date;
@@ -82,6 +85,9 @@ function add(over: Partial<Row> = {}): Row {
     claimedAt: null,
     deliveredAt: null,
     deliveredAssetPath: null,
+    videoCount: 1,
+    deliveries: [],
+    plannedPostIds: null,
     deliveryNote: null,
     reclaimCount: 0,
     createdAt: new Date(2026, 7, Math.min(seq, 28)),

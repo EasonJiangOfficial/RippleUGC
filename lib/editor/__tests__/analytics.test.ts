@@ -49,6 +49,14 @@ describe("computeEditorProductivity · counts + averages", () => {
     ]);
     expect(out[0].videosEdited).toBe(3);
   });
+  it("counts every mapped paid-batch cut once after all original posts are DONE", () => {
+    const rows = ["post-0", "post-1", "post-2"].map(id => ({ ...done("ed-1", 0, 1000), id }));
+    const out = computeEditorProductivity(rows, [editors[0]], [
+      { editorUserId: "ed-1", scheduledPostId: "post-0", plannedPostIds: ["post-0", "post-1", "post-2"],
+        deliveredVideoCount: 3 },
+    ]);
+    expect(out[0].videosEdited).toBe(3);
+  });
   it("counts an old-client delivered single cut even when its new counter is zero", () => {
     const out = computeEditorProductivity([], [editors[0]], [
       { editorUserId: "ed-1", scheduledPostId: null, videoCount: 1,

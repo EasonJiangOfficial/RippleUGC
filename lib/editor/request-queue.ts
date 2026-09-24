@@ -99,6 +99,8 @@ export interface EditorRequestRow {
    */
   assetCount: number;
   videoCount: number;
+  /** This viewer's live, recorded editor earning; never a current-rate estimate. */
+  recordedEditorPayCents: number | null;
   deliveredVideoCount: number;
   /** Previous cuts for the assigned editor's revision work only. */
   deliveries: Array<{ index: number; assetPath: string }>;
@@ -310,6 +312,7 @@ function toRow(r: Row, viewerUserId: string): EditorRequestRow {
     assetCount:
       (r._count?.assets ?? 0) + (r.plannedPostIds ? 0 : (r.scheduledPost?._count?.editAssets ?? 0)),
     videoCount: r.videoCount ?? 1,
+    recordedEditorPayCents: null,
     deliveredVideoCount: currentDeliveredVideoCount(r),
     deliveries: r.editorUserId === viewerUserId
       ? currentDeliveryPaths(r)
@@ -415,10 +418,30 @@ export async function getEditorRequestQueue(
     }),
   ]);
 
+  // Claim records an earning at the then-current rate. Read only the viewer's
+  // live accruals for their own work; an old or forfeited accrual is not pay.
+  const ownWork = [...(claimed as unknown as Row[]), ...(delivered as unknown as Row[])];
+  const earnings = ownWork.length ? await prisma.editorEarning.findMany({
+    where: {
+      editRequestId: { in: ownWork.map((row) => row.id) },
+      editorUserId,
+      forfeitedAt: null,
+      status: { not: "FORFEITED" },
+    },
+    select: { editRequestId: true, amountCents: true },
+  }) : [];
+  const recordedPayByRequest = new Map(earnings.map((earning) => [earning.editRequestId, earning.amountCents]));
+  const ownRow = (row: Row): EditorRequestRow => ({
+    ...toRow(row, editorUserId),
+    recordedEditorPayCents: row.editorUserId === editorUserId
+      ? (recordedPayByRequest.get(row.id) ?? null)
+      : null,
+  });
+
   return {
     available: (available as unknown as Row[]).map((r) => toRow(r, editorUserId)),
-    claimed: (claimed as unknown as Row[]).map((r) => toRow(r, editorUserId)),
-    delivered: (delivered as unknown as Row[]).map((r) => toRow(r, editorUserId)),
+    claimed: (claimed as unknown as Row[]).map(ownRow),
+    delivered: (delivered as unknown as Row[]).map(ownRow),
     lapsed: (lapsed as unknown as Row[]).map((r) => toRow(r, editorUserId)),
     scope: meta,
     capacity: toCapacity(activeKeys.size),

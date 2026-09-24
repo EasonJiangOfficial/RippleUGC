@@ -266,6 +266,7 @@ const LIVE_AUTO_EDIT_REQUEST = Object.freeze({
  */
 export const NOT_EDIT_GATED_WHERE = Object.freeze({
   plannedEditRequests: { none: LIVE_AUTO_EDIT_REQUEST },
+  batchEditRequest: { isNot: LIVE_AUTO_EDIT_REQUEST },
 }) satisfies Prisma.ScheduledPostWhereInput;
 
 /**
@@ -275,7 +276,10 @@ export const NOT_EDIT_GATED_WHERE = Object.freeze({
  * about held rows can never disagree about which rows those are.
  */
 export const EDIT_GATED_WHERE = Object.freeze({
-  plannedEditRequests: { some: LIVE_AUTO_EDIT_REQUEST },
+  OR: [
+    { plannedEditRequests: { some: LIVE_AUTO_EDIT_REQUEST } },
+    { batchEditRequest: { is: LIVE_AUTO_EDIT_REQUEST } },
+  ],
 }) satisfies Prisma.ScheduledPostWhereInput;
 
 /** The `ScheduledPost` columns a caller must select to evaluate the gates. */
@@ -291,6 +295,17 @@ export const EDIT_GATE_REQUEST_SELECT = Object.freeze({
   autoEdit: true,
   status: true,
 }) satisfies Prisma.EditRequestSelect;
+
+/** The paid batch relation is a second source of edit gates for every sibling. */
+export function editGateRequestsForPost(row: {
+  plannedEditRequests?: ReadonlyArray<EditGateRequestInput> | null;
+  batchEditRequest?: EditGateRequestInput | null;
+}): EditGateRequestInput[] {
+  return [
+    ...(row.plannedEditRequests ?? []),
+    ...(row.batchEditRequest ? [row.batchEditRequest] : []),
+  ];
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // THE PREDICATE
@@ -315,9 +330,10 @@ function toMillis(value: Date | string | null | undefined): number | null {
  * that permits a publish is `mayPublish === true`.
  *
  * @param post     the row, projected through {@link EDIT_GATE_POST_SELECT}.
- * @param requests the post's `plannedEditRequests`, projected through
- *   {@link EDIT_GATE_REQUEST_SELECT}. An EMPTY array means "not an auto-edit
- *   post", which is the correct reading for every row that never asked for one.
+ * @param requests both the post's `plannedEditRequests` and its optional
+ *   `batchEditRequest`, projected through {@link EDIT_GATE_REQUEST_SELECT}.
+ *   Use {@link editGateRequestsForPost} to collect both. An EMPTY array means
+ *   "not an auto-edit post".
  */
 export function evaluateEditGates(
   post: EditGatePostInput,

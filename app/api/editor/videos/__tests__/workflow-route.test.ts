@@ -463,7 +463,7 @@ describe("editor work after a creator moves the board card", () => {
       OR: [
         { editClaimDueAt: { not: null } },
         { editDeliveryDueAt: { not: null } },
-        { creativePhase: "EDITING", plannedEditRequests: { none: {} } },
+        { creativePhase: "EDITING", plannedEditRequests: { none: {} }, batchEditRequest: null },
       ],
     }]);
   });

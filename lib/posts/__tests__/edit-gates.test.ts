@@ -378,9 +378,15 @@ const nonePred = (
 ).plannedEditRequests.none;
 const somePred = (
   EDIT_GATED_WHERE as unknown as {
-    plannedEditRequests: { some: RelationPredicate };
+    OR: [{ plannedEditRequests: { some: RelationPredicate } }, { batchEditRequest: { is: RelationPredicate } }];
   }
-).plannedEditRequests.some;
+).OR[0].plannedEditRequests.some;
+const batchNonePred = (NOT_EDIT_GATED_WHERE as unknown as {
+  batchEditRequest: { isNot: RelationPredicate };
+}).batchEditRequest.isNot;
+const batchSomePred = (EDIT_GATED_WHERE as unknown as {
+  OR: [{ plannedEditRequests: { some: RelationPredicate } }, { batchEditRequest: { is: RelationPredicate } }];
+}).OR[1].batchEditRequest.is;
 
 /** Every request shape the schema admits — DERIVED, not a hand-picked sample. */
 const ALL_REQUEST_SHAPES: EditGateRequestInput[] = [true, false].flatMap((autoEdit) =>
@@ -421,6 +427,8 @@ describe("NOT_EDIT_GATED_WHERE mirrors the predicate", () => {
     // The sweep that HOLDS rows and the sweep that TELLS creators about held
     // rows must describe the same set, or a held post goes unannounced.
     expect(somePred).toEqual(nonePred);
+    expect(batchSomePred).toEqual(batchNonePred);
+    expect(batchSomePred).toEqual(somePred);
     for (const requests of REQUEST_SETS) {
       const sqlSome = requests.some((r) => requestMatches(somePred, r));
       const sqlNone = !requests.some((r) => requestMatches(nonePred, r));
@@ -428,11 +436,21 @@ describe("NOT_EDIT_GATED_WHERE mirrors the predicate", () => {
     }
   });
 
+  it("the batch relation has the same live, delivered and cancelled verdicts", () => {
+    for (const request of ALL_REQUEST_SHAPES) {
+      const heldByJs = isLiveAutoEditRequest(request);
+      expect(requestMatches(batchSomePred, request)).toBe(heldByJs);
+      expect(!requestMatches(batchNonePred, request)).toBe(!heldByJs);
+    }
+    // A post with no batch relation satisfies isNot and not is, like SQL.
+    expect(batchSomePred).toEqual(batchNonePred);
+  });
+
   it("the fragments key on the relation the schema actually indexes", () => {
     // `EditRequest` carries `@@index([scheduledPostId])`, which is what makes
     // the NOT EXISTS cheap enough to sit in a hot sweep query with no migration.
-    expect(Object.keys(NOT_EDIT_GATED_WHERE)).toEqual(["plannedEditRequests"]);
-    expect(Object.keys(EDIT_GATED_WHERE)).toEqual(["plannedEditRequests"]);
+    expect(Object.keys(NOT_EDIT_GATED_WHERE)).toEqual(["plannedEditRequests", "batchEditRequest"]);
+    expect(Object.keys(EDIT_GATED_WHERE)).toEqual(["OR"]);
   });
 });
 

@@ -66,7 +66,7 @@ function fixture(reply: () => Promise<Response>) {
     ensureDraft: vi.fn(async () => "saved-post"), caption: "Original caption", hashtags: "", campaignId: "deal",
     path: "plan", videoId: null, composerCampaignBoosted: true, premiumRail: true,
     tiktokSelected: [], youtubeSelected: [], instagramSelected: [], assets: [{ storagePath: "owned/clip" }],
-    autoEdit: true, editingAvailable: true, reference: { referenceVideoId: "ref" }, editorNotes: "  Original notes  ",
+    autoEdit: true, editorVideoCount: 1, editingAvailable: true, reference: { referenceVideoId: "ref" }, editorNotes: "  Original notes  ",
     serializeBatchPostSettings, singleSettings,
     safeJson: (res: Response) => res.json(), planRefusalAction, editorSubmitRefusal,
     loadEditGate: vi.fn(), notifyCreditsChanged: vi.fn(), setSubmitting: vi.fn(), setPlanRefusal: vi.fn(), setStep: vi.fn(),

@@ -46,6 +46,10 @@ vi.mock("@/lib/prisma", () => {
         const statuses = (v as any).none.status.in;
         return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
       }
+      if (k === "batchEditRequest") {
+        const statuses = (v as any).isNot.status.in;
+        return !row.batchEditRequest || !statuses.includes(row.batchEditRequest.status);
+      }
       return row[k] === v;
     });
   const prisma = {
@@ -172,6 +176,8 @@ function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
     publishJobId: null,
     publishHandoff: null,
     publishHandoffAt: null,
+    plannedEditRequests: [],
+    batchEditRequest: null,
     // ⬅️ 2026-08-08: the rail is a per-post CHOICE persisted on the ROW, and
     // brand approval re-resolves the destination FROM the row (it holds no
     // ScheduleIntent). A held post that never opted in takes the free API rail,
@@ -287,6 +293,7 @@ describe("brand approve — new Boosted posts select Swello", () => {
       editClaimDueAt: undefined,
       editDeliveryDueAt: undefined,
       plannedEditRequests: { none: { status: { in: ["AVAILABLE", "CLAIMED"] } } },
+      batchEditRequest: { isNot: { status: { in: ["AVAILABLE", "CLAIMED"] } } },
     });
     expect(claim.data).toMatchObject({
       status: "SCHEDULED",
