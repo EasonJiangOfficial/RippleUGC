@@ -60,6 +60,7 @@ export interface AdminStats {
       email: string;
       name: string | null;
       plan: string;
+      planDisplay: string;
       adminRole: string; // "USER" | "ADMIN" — separate from plan
       emailOnOpsAlerts: boolean;
       onboardingCompleted: boolean;
@@ -90,6 +91,7 @@ export interface AdminStats {
       email: string;
       name: string | null;
       plan: string;
+      planDisplay: string;
       adminRole: string;
       emailOnOpsAlerts: boolean;
       onboardingCompleted: boolean;
