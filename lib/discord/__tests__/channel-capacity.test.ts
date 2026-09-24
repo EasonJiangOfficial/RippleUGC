@@ -91,6 +91,7 @@ const { prismaMock, restMock } = vi.hoisted(() => {
         updateMany: vi.fn(async () => ({ count: 0 })),
       },
       brandTeamMember: { findMany: vi.fn(async () => []) },
+      editorProfile: { findFirst: vi.fn(async () => null) },
       user: {
         findUnique: vi.fn(async () => null),
         findMany: vi.fn(async ({ where }: { where: { discordUserId: { in: string[] } } }) =>

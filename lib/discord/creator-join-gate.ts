@@ -148,9 +148,7 @@ function describe(reason: MembershipReason): {
       };
     case "not_in_guild":
       return {
-        message:
-          "Join the Ripple Discord with the account you connected. Once you're in, we " +
-          "open your own private channels there.",
+        message: "Join the Ripple Discord with the account you connected.",
         actionLabel: "Join the Discord",
         userActionable: true,
       };
@@ -193,7 +191,7 @@ function describe(reason: MembershipReason): {
 function describeChannels(state: CreatorChannelState): string | null {
   switch (state) {
     case "ready":
-      return "Your private support and editing channels are open in the server. Only you and the Ripple team can see them.";
+      return "Your private Discord access is ready.";
     case "pending":
       return "We're opening your private channels now. They usually appear within about ten minutes of joining.";
     case "failed":
@@ -275,6 +273,22 @@ export async function resolveCreatorChannelState(
   if (!provisioning.configured) return "unavailable";
   if (typeof discordUserId !== "string" || discordUserId.length === 0) return "unknown";
   const editingEligible = (await loadEditingEligibleDiscordIds([discordUserId], new Date(now))).has(discordUserId);
+  let suppressSupport = false;
+  try {
+    suppressSupport = Boolean(await prisma.editorProfile.findFirst({
+      where: {
+        active: true,
+        status: { in: ["PENDING", "APPROVED"] },
+        user: { discordUserId },
+      },
+      select: { id: true },
+    }));
+  } catch {
+    return "unknown";
+  }
+  // A pending applicant on Lite/Free is owed no room. Membership can still be
+  // confirmed, but no channel existence claim is possible or needed.
+  if (suppressSupport && !editingEligible) return "unknown";
 
   // ⚠️ NO CREATOR CATEGORY ⇒ UNAVAILABLE, NOT PENDING (owner, 2026-08-14:
   // *"for their prviate channel I dont thin you have any discord ids for
@@ -288,8 +302,9 @@ export async function resolveCreatorChannelState(
   // state exists for, and it is a DIFFERENT missing id from the one the
   // `configured` check above covers, which is why it needs its own line.
   //
-  // Pro/Max need both creator categories. Lite/Free only need support; an
-  // unused editing category must not make their support setup unavailable.
+  // Pro/Max creators need both categories, except active editor applicants:
+  // their creator editing room is allowed while support is suppressed. Lite/
+  // Free creators need support unless they are applicants.
   //
   // NOTE it deliberately reads neither DISCORD_EDITOR_CATEGORY_ID nor any
   // editor id. A Ripple editor whose own channels are filed under "Editors" is
@@ -297,7 +312,7 @@ export async function resolveCreatorChannelState(
   // "configured" would report a working staff setup as availability to a
   // creator for whom nothing will be created.
   if (
-    !provisioning.value.creatorSupportCategoryId ||
+    (!suppressSupport && !provisioning.value.creatorSupportCategoryId) ||
     (editingEligible && !provisioning.value.creatorEditorChatCategoryId)
   ) {
     return "unavailable";
@@ -330,7 +345,7 @@ export async function resolveCreatorChannelState(
 
   // Same entitlement-aware completion rule as the writer: support is enough
   // for Lite/Free, while Pro/Max must wait for their editing room as well.
-  if (isProvisionComplete(row, false, editingEligible)) return "ready";
+  if (isProvisionComplete(row, false, editingEligible, suppressSupport)) return "ready";
 
   // Parked. `provisionMemberChannels` skips a row it calls parked, so it will
   // NOT self-heal on the next tick and telling the creator to wait would be a lie.

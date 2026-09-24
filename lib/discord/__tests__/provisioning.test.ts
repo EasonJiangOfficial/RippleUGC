@@ -36,6 +36,7 @@ const store = vi.hoisted(() => ({
   users: [] as unknown[],
   /** Ripple EDITORS with a linked Discord account (owner 2026-08-14). */
   editors: [] as { userId: string; discordUserId: string }[],
+  applicants: [] as { discordUserId: string; status: string; active: boolean }[],
   seq: 0,
 }));
 
@@ -147,6 +148,11 @@ const { prismaMock, restMock } = vi.hoisted(() => {
             user: { id: e.userId, discordUserId: e.discordUserId },
           })),
         ),
+      },
+      editorProfile: {
+        findFirst: vi.fn(async ({ where }: { where: { user: { discordUserId: string }; status: { in: string[] }; active: boolean } }) =>
+          store.applicants.find((a) => a.discordUserId === where.user.discordUserId &&
+            where.status.in.includes(a.status) && a.active === where.active) ?? null),
       },
       user: {
         // Provisioning scenarios below model linked Pro clients by default;
@@ -282,6 +288,7 @@ beforeEach(() => {
   store.rows = [];
   store.users = [];
   store.editors = [];
+  store.applicants = [];
   store.seq = 0;
   channelSeq = 0;
   cronLock.deadline = 0;
@@ -1180,6 +1187,88 @@ describe("the editor role and the editor category", () => {
   // room is a room with themselves.
   // ═════════════════════════════════════════════════════════════════════════
   describe("a Ripple editor gets ONE channel, a creator still gets two", () => {
+    it.each(["PENDING", "APPROVED"])("opens only the entitled creator editing room for a %s applicant without a staff seat", async (status) => {
+      store.editors = [];
+      store.applicants = [{ discordUserId: ALICE, status, active: true }];
+      const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect(out.status).toBe("created");
+      expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+      expect(restMock.createGuildChannel.mock.calls[0][2].name).toMatch(/^editing-/);
+      expect((store.rows as Row[])[0].supportChannelId).toBeNull();
+      expect((store.rows as Row[])[0].editingChannelId).toBeTruthy();
+    });
+
+    it("opens no room for a pending applicant without creator editing entitlement", async () => {
+      store.editors = [];
+      store.applicants = [{ discordUserId: ALICE, status: "PENDING", active: true }];
+      prismaMock.user.findMany.mockResolvedValueOnce([]);
+      const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect(out.status).toBe("already");
+      expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+      expect((store.rows as Row[])[0].supportChannelId).toBeNull();
+      expect((store.rows as Row[])[0].editingChannelId).toBeNull();
+      expect((store.rows as Row[])[0].provisionedAt).toBeNull();
+      const later = await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect(later.status).toBe("created");
+      expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+      expect(restMock.createGuildChannel.mock.calls[0][2].name).toMatch(/^editing-/);
+    });
+
+    it("preserves an applicant's existing support room history", async () => {
+      store.editors = [];
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      const room = (store.rows as Row[])[0].supportChannelId;
+      const provisionedAt = (store.rows as Row[])[0].provisionedAt;
+      store.applicants = [{ discordUserId: ALICE, status: "PENDING", active: true }];
+      restMock.createGuildChannel.mockClear();
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect((store.rows as Row[])[0].supportChannelId).toBe(room);
+      expect((store.rows as Row[])[0].provisionedAt).toEqual(provisionedAt);
+      expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    });
+
+    it("clears the departed marker when an applicant rejoins", async () => {
+      store.editors = [];
+      store.applicants = [{ discordUserId: ALICE, status: "PENDING", active: true }];
+      prismaMock.user.findMany.mockResolvedValueOnce([]);
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      (store.rows as Row[])[0].leftAt = new Date(0);
+      prismaMock.user.findMany.mockResolvedValueOnce([]);
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect((store.rows as Row[])[0].leftAt).toBeNull();
+    });
+
+    it("provisions the staff room after a zero-room applicant is approved and seated", async () => {
+      store.editors = [];
+      store.applicants = [{ discordUserId: ALICE, status: "PENDING", active: true }];
+      prismaMock.user.findMany.mockResolvedValueOnce([]);
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect((store.rows as Row[])[0].provisionedAt).toBeNull();
+      store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+      const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect(out.status).toBe("created");
+      expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+      expect(restMock.createGuildChannel.mock.calls[0][2].name).toMatch(/^editor-/);
+    });
+
+    it("keeps creator support for rejected or inactive applicants", async () => {
+      store.editors = [];
+      store.applicants = [{ discordUserId: ALICE, status: "REJECTED", active: true }];
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect(restMock.createGuildChannel.mock.calls[0][2].name).toMatch(/^support-/);
+      store.applicants = [{ discordUserId: BOB, status: "APPROVED", active: false }];
+      await provisionMemberChannels(configured(), member(BOB), NOW);
+      expect(restMock.createGuildChannel.mock.calls[2][2].name).toMatch(/^support-/);
+    });
+
+    it("uses the staff seat for an approved dual creator/editor account", async () => {
+      store.applicants = [{ discordUserId: ALICE, status: "APPROVED", active: true }];
+      const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+      expect(out.status).toBe("created");
+      expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+      expect(restMock.createGuildChannel.mock.calls[0][2].name).toMatch(/^editor-/);
+    });
+
     it("creates the EDITING channel only — no support channel at all", async () => {
       const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
 

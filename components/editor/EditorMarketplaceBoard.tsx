@@ -177,7 +177,7 @@ const TAG =
  * the component free of a live literal is what stops the client control drifting
  * more permissive than the server gate.
  */
-const DEFAULT_MAX_ACTIVE_CLAIMS = 1;
+const DEFAULT_MAX_ACTIVE_CLAIMS = 6;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // WIRE TYPES — the JSON shape GET /api/editor/requests returns

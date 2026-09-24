@@ -13,6 +13,7 @@ const creator: AdminStats["posts"]["allUsers"][number] = {
   name: "Demo Alexandra Morgan Rivera with an unusually long creator name",
   email: "demo.alexandra.morgan.rivera.with.a.long.address@example.invalid",
   plan: "MAX",
+  planDisplay: "Trial",
   adminRole: "USER",
   emailOnOpsAlerts: false,
   onboardingCompleted: false,
@@ -28,7 +29,13 @@ const creator: AdminStats["posts"]["allUsers"][number] = {
 
 const manageStats = {
   brands: { brandList: [] },
-  posts: { allUsers: [creator], topUsers: [creator] },
+  posts: { allUsers: [
+    creator,
+    { ...creator, id: "demo-expired", name: "Demo Expired Trial", email: "expired@example.invalid", planDisplay: "Trial over", trialUser: false, trialCreditsRemaining: null, trialEndsAt: "2026-09-01T00:00:00.000Z", communities: [], brands: [] },
+    { ...creator, id: "demo-subscriber", name: "Demo Subscription", email: "subscriber@example.invalid", planDisplay: "MAX · subscription", trialUser: false, trialCreditsRemaining: null, trialEndsAt: null, hasRealSubscription: true, communities: [], brands: [] },
+    { ...creator, id: "demo-grant", name: "Demo Admin Grant", email: "grant@example.invalid", planDisplay: "MAX · grant", trialUser: false, trialCreditsRemaining: null, trialEndsAt: null, communities: [], brands: [] },
+    { ...creator, id: "demo-completed", name: "Demo Completed Trial", email: "completed@example.invalid", planDisplay: "FREE", plan: "FREE", trialUser: false, trialCreditsRemaining: null, trialEndsAt: null, communities: [], brands: [] },
+  ], topUsers: [creator] },
 } as unknown as AdminStats;
 
 const initialSettings: SiteSettingsData = {

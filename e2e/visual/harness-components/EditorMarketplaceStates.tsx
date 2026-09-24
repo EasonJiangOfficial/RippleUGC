@@ -59,7 +59,7 @@ export type EditorMarketplaceCase =
   | "inactive"
   /**
    * ⚠️ THE 6-JOB CAP. Byte-for-byte the `populated` pool, with the SERVER's
-   * capacity at 1/1: every Accept disabled, the strip warn-toned, each row
+   * capacity at 6/6: every Accept disabled, the strip warn-toned, each row
    * explaining itself. Diffing the two captures isolates the entire cap feature
    * — nothing else on the page moves between them.
    */
@@ -89,7 +89,7 @@ const QUEUES: Record<string, EditorMarketplaceQueueDto> = {
  * harness can capture BOTH branches of the race from the same surface.
  */
 function capacityAfterClaim(activeClaims: number) {
-  const maxActiveClaims = 1;
+  const maxActiveClaims = 6;
   return {
     activeClaims,
     maxActiveClaims,

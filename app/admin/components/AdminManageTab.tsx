@@ -289,7 +289,7 @@ export default function AdminManageTab({
                   (creditsLeft === null
                     ? ""
                     : `, ${creditsLeft} credits remaining`)
-                : u.trialEndsAt
+                : u.planDisplay === "Trial over"
                   ? "trial over"
                   : "no trial";
               return (
@@ -332,7 +332,7 @@ export default function AdminManageTab({
                 </div>
                 <p className="text-xs text-themed-dim break-all">{u.email}</p>
                 </div>
-                <span className="text-xs text-themed-muted">{u.plan} · {u.adminRole === "ADMIN" ? "Admin" : "User"} · {trialState} · {u.postCount} posts</span>
+                <span className="text-xs text-themed-muted">{u.planDisplay} · {u.adminRole === "ADMIN" ? "Admin" : "User"} · {trialState} · {u.postCount} posts</span>
                 {canReviewCredits && (
                   <button
                     onClick={() => setProfilePerson({ id: u.id, name: u.name, email: u.email })}
@@ -362,6 +362,7 @@ export default function AdminManageTab({
                     than overwriting the tier the operator is trying to read. */}
                 <AdminPlanControl
                   plan={u.plan}
+                  displayPlan={u.planDisplay}
                   userId={u.id}
                   userLabel={u.name || u.email}
                   busy={togglingPlanId === u.id}

@@ -226,13 +226,24 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("requestEditRevision", () => {
-  it("keeps a delivered cut intact while its editor is busy with another job", async () => {
+  it("keeps a delivered cut intact at the editor's six-job limit", async () => {
     seedDelivered();
-    requests.set("busy", { ...seedDelivered(), id: "busy", status: "CLAIMED" });
+    for (let i = 0; i < 6; i += 1) {
+      requests.set(`busy_${i}`, { ...requests.get("req_1")!, id: `busy_${i}`, status: "CLAIMED" });
+    }
     const result = await requestEditRevision("req_1", "creator_me", "Please revise.");
     expect(result).toMatchObject({ ok: false, status: 409 });
+    if (!result.ok) expect(result.message).toMatch(/6-job limit.*finish an active job/i);
     expect(requests.get("req_1")?.status).toBe("DELIVERED");
     expect(revisions).toHaveLength(0);
+  });
+
+  it("allows a revision while the editor holds five other jobs", async () => {
+    seedDelivered();
+    for (let i = 0; i < 5; i += 1) {
+      requests.set(`busy_${i}`, { ...requests.get("req_1")!, id: `busy_${i}`, status: "CLAIMED" });
+    }
+    expect((await requestEditRevision("req_1", "creator_me", "Please revise.")).ok).toBe(true);
   });
 
   it("allows revision when the editor's only active work is the same linked post", async () => {

@@ -94,6 +94,8 @@ export function AdminPlanBadge({
 export interface AdminPlanControlProps {
   /** The tier stored on the row today. */
   plan: string;
+  /** Read-only account state shown for the selected stored tier. */
+  displayPlan?: string;
   /** Row identity — only used to build stable test ids and labels. */
   userId: string;
   /** Who this is, for the accessible name. Email is fine. */
@@ -131,6 +133,7 @@ export function planOptionDisabledReason(
 
 export function AdminPlanControl({
   plan,
+  displayPlan,
   userId,
   userLabel,
   busy = false,
@@ -195,6 +198,8 @@ export function AdminPlanControl({
             >
               {busy && p === plan
                 ? `${p} …`
+                : p === plan && displayPlan
+                  ? displayPlan
                 : unknown
                   ? `${p} (legacy tier)`
                   : reason

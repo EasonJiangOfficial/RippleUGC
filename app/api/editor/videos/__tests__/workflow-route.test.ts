@@ -200,11 +200,19 @@ describe("assignment-scope security (negative)", () => {
 });
 
 describe("START", () => {
-  it("refuses a second named job while the editor holds a marketplace claim", async () => {
-    mockPrisma.editRequest.findMany.mockResolvedValue([{ id: "active_request", scheduledPostId: null }]);
+  it("refuses a seventh named job while the editor holds six marketplace claims", async () => {
+    mockPrisma.editRequest.findMany.mockResolvedValue(Array.from({ length: 6 }, (_, i) => ({ id: `active_request_${i}`, scheduledPostId: null })));
     const res = await PATCH(req({ action: "START" }), params);
     expect(res.status).toBe(429);
+    expect((await res.json()).error).toMatch(/6 jobs at a time.*Finish an active job/i);
     expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("starts a sixth named job while the editor holds five marketplace claims", async () => {
+    mockPrisma.editRequest.findMany.mockResolvedValue(Array.from({ length: 5 }, (_, i) => ({ id: `active_request_${i}`, scheduledPostId: null })));
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.scheduledPost.updateMany).toHaveBeenCalledOnce();
   });
 
   it("starts a named handoff for the same post as its active marketplace claim", async () => {
