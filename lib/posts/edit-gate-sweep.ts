@@ -54,6 +54,7 @@ import {
   EDIT_GATE_REQUEST_SELECT,
   EDIT_GATE_STALE_GRACE_MS,
   evaluateEditGates,
+  editGateRequestsForPost,
   type EditGateId,
 } from "@/lib/posts/edit-gates";
 
@@ -160,6 +161,7 @@ export async function sweepEditGateHeldPosts(
       plannedEditRequests: {
         select: { ...EDIT_GATE_REQUEST_SELECT, ...EDIT_HOLD_REQUEST_SELECT },
       },
+      batchEditRequest: { select: { ...EDIT_HOLD_REQUEST_SELECT, ...EDIT_GATE_REQUEST_SELECT } },
     },
   });
 
@@ -175,7 +177,7 @@ export async function sweepEditGateHeldPosts(
   let notified = 0;
 
   for (const row of rows) {
-    const verdict = evaluateEditGates(row, row.plannedEditRequests ?? [], {
+    const verdict = evaluateEditGates(row, editGateRequestsForPost(row), {
       now,
     });
 

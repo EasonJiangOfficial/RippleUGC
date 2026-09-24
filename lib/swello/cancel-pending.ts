@@ -32,7 +32,10 @@ export async function cancelPendingSwelloPost(input: { userId: string; scheduled
     if (targets.some(target => target.status !== "SCHEDULED" || target.providerPostId || target.platformPostId || target.publishedAt)) return { status: "BLOCKED", reason: "STATE_CHANGED" };
     await tx.$queryRaw`SELECT id FROM "EditRequest" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
     const requests = await tx.editRequest.findMany({ where: { scheduledPostId: post.id }, select: EDIT_HOLD_REQUEST_SELECT });
-    const editing = { ...post, plannedEditRequests: requests };
+    const batchEditRequest = post.batchEditRequestId
+      ? await tx.editRequest.findUnique({ where: { id: post.batchEditRequestId }, select: EDIT_HOLD_REQUEST_SELECT })
+      : null;
+    const editing = { ...post, plannedEditRequests: requests, batchEditRequest };
     if (isOutAtEditor(editing) || hasOpenPaidEditRequest(editing)) return { status: "BLOCKED", reason: "EDITOR_ACTIVE" };
     // The lock excludes authorization and the empty journal proves no remote
     // attempt. NULL is private to this transaction solely for the legacy refund

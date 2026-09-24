@@ -98,7 +98,7 @@ async function seedWorld() {
   fake.seedEditor(EDITOR_C, { globalScope: true });
 }
 
-async function submit(): Promise<string> {
+async function submit(videoCount = 1): Promise<string> {
   refCounter += 1;
   const created = await createEditRequest({
     creatorUserId: CREATOR,
@@ -106,6 +106,7 @@ async function submit(): Promise<string> {
     referenceVideoId: `https://www.tiktok.com/@ref/video/${refCounter}`,
     brandId: ORG,
     title: "A job",
+    videoCount,
   });
   if (!created.ok) throw new Error(`setup failed: ${created.reason}`);
   return created.editRequestId;
@@ -475,6 +476,28 @@ describe("a late job the creator never touches does not sit forever", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("revisions and escalation leave the money exactly where it is", () => {
+  it("keeps every prior cut when a three-video revision is redelivered", async () => {
+    const id = await submit(3);
+    expect((await claimEditRequest(id, EDITOR_A, null)).ok).toBe(true);
+    const paths = (letter: string) => [0, 1, 2].map((index) => `${editDeliveryPrefix(id)}${letter}-${index}.mp4`);
+    const first = paths("A");
+    const second = paths("D");
+    expect((await deliverEditRequest(id, EDITOR_A, null, { assetPaths: first })).ok).toBe(true);
+    const balanceBeforeRevision = balance();
+    const earningsBeforeRevision = earningsFor(id).map((earning) => earning.amountCents);
+    expect(earningsBeforeRevision).toEqual([1050]);
+
+    expect((await requestEditRevision(id, CREATOR, "Change the pacing.")).ok).toBe(true);
+    expect((await deliverEditRequest(id, EDITOR_A, null, { assetPaths: second })).ok).toBe(true);
+
+    const revision = [...fake.editRequestRevisions.values()][0];
+    expect(revision.supersededAssetPath).toBe(first[0]);
+    expect(revision.supersededAssetPaths).toEqual(first.map((assetPath, index) => ({ index, assetPath })));
+    expect([...fake.editRequestDeliveries.values()].filter((delivery) => delivery.editRequestId === id)
+      .map((delivery) => delivery.assetPath)).toEqual(second);
+    expect(balance()).toBe(balanceBeforeRevision);
+    expect(earningsFor(id).map((earning) => earning.amountCents)).toEqual(earningsBeforeRevision);
+  });
   it("a revision round pays nothing extra and forfeits nothing", async () => {
     const id = await submit();
     await claimEditRequest(id, EDITOR_A, null);

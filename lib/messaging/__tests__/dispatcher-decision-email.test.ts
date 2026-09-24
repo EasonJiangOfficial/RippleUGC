@@ -43,6 +43,10 @@ vi.mock("@/lib/prisma", () => {
         const statuses = (v as any).none.status.in;
         return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
       }
+      if (k === "batchEditRequest") {
+        const statuses = (v as any).isNot.status.in;
+        return !row.batchEditRequest || !statuses.includes(row.batchEditRequest.status);
+      }
       return row[k] === v;
     });
   const prisma = {

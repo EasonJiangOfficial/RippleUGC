@@ -24,11 +24,13 @@ import {
 const CASES: PostEditRequestCase[] = [
   "entry",
   "composing",
+  "multi-composing",
   "no-reference",
   "assembling",
   "insufficient-credits",
   "lite",
   "delivered",
+  "multi-delivered",
   "statuses",
 ];
 

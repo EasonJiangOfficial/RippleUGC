@@ -3,7 +3,7 @@ import { CREDIT_EFFECTIVE_PLAN_SELECT, loadEffectivePlan } from "@/lib/credits/e
 import { unpaidTrialOverAt } from "@/lib/trial-gate";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { isApprovalVideoReady } from "@/lib/posts/approval-ready";
-import { evaluateEditGates, EDIT_GATE_REQUEST_SELECT } from "@/lib/posts/edit-gates";
+import { evaluateEditGates, editGateRequestsForPost, EDIT_GATE_REQUEST_SELECT } from "@/lib/posts/edit-gates";
 import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { lockSwelloOperationScopeInTx } from "./operation-journal";
 import { tikTokSoundUrlSchema } from "./tiktok-sound-settings";
@@ -48,7 +48,11 @@ export async function buildSwelloScheduleSnapshotInTx(
   await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "EditRequest" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
   const requests = await tx.editRequest.findMany({ where: { scheduledPostId: post.id }, select: { ...EDIT_HOLD_REQUEST_SELECT, ...EDIT_GATE_REQUEST_SELECT }, orderBy: { id: "asc" } });
-  if (!isApprovalVideoReady({ ...post, plannedEditRequests: requests }) || !evaluateEditGates(post, requests, { now: now.getTime() }).mayPublish) return refuse("VIDEO_NOT_READY");
+  const batchEditRequest = post.batchEditRequestId
+    ? await tx.editRequest.findUnique({ where: { id: post.batchEditRequestId }, select: { ...EDIT_HOLD_REQUEST_SELECT, ...EDIT_GATE_REQUEST_SELECT } })
+    : null;
+  if (!isApprovalVideoReady({ ...post, plannedEditRequests: requests, batchEditRequest }) ||
+      !evaluateEditGates(post, editGateRequestsForPost({ plannedEditRequests: requests, batchEditRequest }), { now: now.getTime() }).mayPublish) return refuse("VIDEO_NOT_READY");
   await tx.$queryRaw`SELECT id FROM "Video" WHERE id=${post.videoId!} FOR UPDATE`;
   const video = await tx.video.findUnique({ where: { id: post.videoId! } });
   if (!video || video.userId !== input.userId || video.clipsDeletedAt || !video.storagePath || video.sizeBytes <= BigInt(0) || !video.mimeType.startsWith("video/")) return refuse("VIDEO_NOT_READY");

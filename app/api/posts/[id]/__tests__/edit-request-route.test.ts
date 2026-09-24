@@ -47,9 +47,9 @@ vi.mock("@/lib/prisma", () => ({
       // The free trial's subsidised-edit budget (lib/editor/trial-subsidy.ts).
       // The gate reports what is LEFT of it so the slideout can say so before
       // the creator uploads anything, rather than after a 403.
-      count: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+      findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
         db.countWhere = where;
-        return db.requestCount;
+        return Array.from({ length: db.requestCount }, () => ({ videoCount: 1 }));
       }),
     },
     user: {

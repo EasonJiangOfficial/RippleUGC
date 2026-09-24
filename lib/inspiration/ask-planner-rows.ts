@@ -143,6 +143,7 @@ export async function listRemovableRows(
       // offers a row whose paid Ripple-pool edit is still out as an "ask"
       // candidate. See lib/posts/editor-hold.ts.
       plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
       _count: { select: { editAssets: true } },
     },
   });

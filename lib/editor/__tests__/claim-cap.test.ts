@@ -123,6 +123,8 @@ function seedClaimed(n: number, editorUserId = EDITOR, brandId: string | null = 
       deliveryNote: null,
       reclaimCount: 0,
       creditsCharged: 4,
+      videoCount: 1,
+      deliveredVideoCount: 0,
       claimDeadlineAt: new Date(Date.now() + 86_400_000),
       deliveryDeadlineAt: new Date(Date.now() + 259_200_000),
       refundedAt: null,

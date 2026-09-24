@@ -139,6 +139,61 @@ describe("GET /api/admin/edit-jobs", () => {
     expect(body.total).toBe(2);
   });
 
+  it("excludes a delivered batch sibling mirror from both count and list, including the delivered tab", async () => {
+    const deliveredAt = new Date("2026-09-24T12:00:00Z");
+    const sibling = row({
+      id: "batch-output-2", creativePhase: "EDITING", editorState: "DONE",
+      editClaimDueAt: null, editDeliveryDueAt: null,
+      editedByUserId: "pool-editor", editDoneAt: deliveredAt,
+      editorDeliveredAt: deliveredAt, plannedEditRequests: [],
+      batchEditRequestId: "batch-request",
+    });
+    postFindManyMock.mockResolvedValue([sibling]);
+    requestFindManyMock.mockResolvedValue([{
+      id: "batch-request", title: "Three output edit", status: "DELIVERED",
+      createdAt: deliveredAt, deliveredAt, editorUserId: "pool-editor",
+      scheduledPost: null, creator: null, editor: null, _count: { revisions: 0 },
+    }]);
+    requestCountMock.mockResolvedValue(1);
+    // The SQL layer excludes this sibling; the post fetch must receive no ID.
+    namedIdsMock.mockResolvedValue([]);
+    postCountMock.mockResolvedValue(0);
+
+    for (const query of ["", "?status=DELIVERED"]) {
+      const body = await (await GET(makeReq(query))).json();
+      expect(body.total).toBe(1);
+      expect(body.jobs.map((job: { id: string }) => job.id)).toEqual(["batch-request"]);
+      const [countSql, listSql] = namedQueries().slice(-2);
+      expect(countSql).toContain('delivered."id" = p."batchEditRequestId"');
+      expect(listSql).toContain('delivered."id" = p."batchEditRequestId"');
+      expect(countSql.slice(countSql.indexOf("WHERE")).trim())
+        .toBe(listSql.slice(listSql.indexOf("WHERE"), listSql.indexOf("ORDER BY")).trim());
+    }
+  });
+
+  it("recognizes batch history in the legacy Editing arm but retains a later named job", async () => {
+    const deliveredAt = new Date("2026-09-24T12:00:00Z");
+    const laterNamed = row({
+      id: "later-named", creativePhase: "EDITING", editorState: "IN_PROGRESS",
+      editClaimDueAt: new Date("2026-09-25T12:00:00Z"),
+      plannedEditRequests: [], batchEditRequestId: "batch-request",
+      batchEditRequest: { id: "batch-request", status: "DELIVERED" },
+    });
+    namedIdsMock.mockResolvedValue([{ id: "later-named" }]);
+    postFindManyMock.mockResolvedValue([laterNamed]);
+    postCountMock.mockResolvedValue(1);
+    const body = await (await GET(makeReq())).json();
+    expect(body.jobs.map((job: { id: string }) => job.id)).toEqual(["later-named"]);
+    expect(body.total).toBe(1);
+    const [countSql, listSql] = namedQueries();
+    expect(countSql).toContain('p."batchEditRequestId" IS NULL');
+    expect(listSql).toContain('p."batchEditRequestId" IS NULL');
+    expect(countSql).toContain('p."editClaimDueAt" IS NOT NULL');
+    expect(countSql).toContain('p."editorState" <> \'NOT_STARTED\'');
+    await GET(makeReq("?status=UNCLAIMED"));
+    expect(namedQueries()[2]).toContain('p."batchEditRequestId" IS NULL');
+  });
+
   it("uses the shared post hold for linked active and unaccepted delivered pool work", async () => {
     const deliveredAt = new Date("2026-09-24T12:00:00Z");
     requestFindManyMock.mockResolvedValue([

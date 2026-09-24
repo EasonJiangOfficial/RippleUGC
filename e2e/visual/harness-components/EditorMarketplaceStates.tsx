@@ -50,6 +50,7 @@ export type EditorMarketplaceCase =
   | "populated"
   /** One claimed job and the deliver form. */
   | "claimed"
+  | "claimed-multi"
   /** A finished job. */
   | "delivered"
   /** Q14's TWO outcomes, side by side and nothing else in frame. */
@@ -72,6 +73,7 @@ const QUEUES: Record<string, EditorMarketplaceQueueDto> = {
   empty: EMPTY_QUEUE,
   populated: POPULATED_QUEUE,
   claimed: CLAIMED_ONLY_QUEUE,
+  "claimed-multi": CLAIMED_ONLY_QUEUE,
   delivered: DELIVERED_ONLY_QUEUE,
   timeouts: LAPSED_ONLY_QUEUE,
   inactive: INACTIVE_QUEUE,
@@ -210,7 +212,7 @@ export function EditorMarketplaceStates({ kase }: { kase: string }) {
       kase === "claimed-uploading"
         ? async (
             _id: string,
-            _file: File,
+            _files: Array<File | null>,
             _note: string | null,
             options?: DeliverOptions,
           ) => {
@@ -229,10 +231,24 @@ export function EditorMarketplaceStates({ kase }: { kase: string }) {
           : async () => ({ ok: true, status: 200 });
     return (
       <EditorClaimedJobsPanel
-        rows={CLAIMED_ONLY_QUEUE.claimed}
+        rows={kase === "claimed-multi" ? [{ ...CLAIMED_ONLY_QUEUE.claimed[0], videoCount: 3, deliveries: [{ index: 0, assetPath: "edit-deliveries/prior.mp4" }] }] : CLAIMED_ONLY_QUEUE.claimed}
         capacity={CLAIMED_ONLY_QUEUE.capacity}
         now={NOW}
         onDeliver={onDeliver}
+        onLoadAssets={kase === "claimed-multi" ? async (id) => ({
+          editRequestId: id,
+          expiresInSeconds: 300,
+          assets: [0, 0, 1, 1, 2].map((outputIndex, index) => ({
+            id: `ingredient-${index + 1}`,
+            outputIndex,
+            kind: "VIDEO",
+            filename: `source-${index + 1}.mp4`,
+            contentType: "video/mp4",
+            sizeBytes: 1024 * (index + 1),
+            url: "https://example.com/source.mp4",
+            unavailableReason: null,
+          })),
+        }) : undefined}
         onRefresh={() => {}}
       />
     );

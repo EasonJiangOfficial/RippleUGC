@@ -40,6 +40,10 @@ vi.mock("@/lib/prisma", () => {
         if (!relation.none?.status?.in) throw new Error("Unmodelled request filter");
         return !row.plannedEditRequests.some((request: { status: string }) => relation.none.status.in.includes(request.status));
       }
+      if (k === "batchEditRequest") {
+        const relation = v as { isNot: { status: { in: string[] } } };
+        return !row.batchEditRequest || !relation.isNot.status.in.includes(row.batchEditRequest.status);
+      }
       return row[k] === v;
     });
   const prisma = {

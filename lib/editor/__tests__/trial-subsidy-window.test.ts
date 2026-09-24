@@ -20,15 +20,16 @@ import { TRIAL_DURATION_MS, TRIAL_FREE_EDITS } from "@/lib/trial-gate";
 type Where = Record<string, unknown>;
 
 /** A client whose only job is to record the WHERE and answer a fixed count. */
-function client(count: number) {
+function client(count: number, videoCounts?: number[]) {
   const seen: Where[] = [];
   return {
     seen,
     client: {
       editRequest: {
-        count: vi.fn(async ({ where }: { where: Where }) => {
+        findMany: vi.fn(async ({ where }: { where: Where }) => {
           seen.push(where);
-          return count;
+          return (videoCounts ?? Array.from({ length: count }, () => 1))
+            .map((videoCount) => ({ videoCount }));
         }),
       },
     } as never,
@@ -44,6 +45,13 @@ const trialingUser = {
 };
 
 describe("editing-intake-03 — the trial cap counts only THIS trial's subsidised edits", () => {
+  it("counts purchased videos within jobs and refuses a bundle that exceeds the remaining subsidy", async () => {
+    const c = client(0, [3]);
+    const accepted = await assertTrialEditBudget(c.client, "u1", trialingUser, NOW, 2);
+    expect(accepted).toMatchObject({ allowed: true, used: 3, remaining: 2 });
+    const refused = await assertTrialEditBudget(c.client, "u1", trialingUser, NOW, 3);
+    expect(refused).toMatchObject({ allowed: false, used: 3, remaining: 0 });
+  });
   it("scopes the count to trialSubsidised rows inside the current trial window", async () => {
     const c = client(0);
     await assertTrialEditBudget(c.client, "u1", trialingUser, NOW);

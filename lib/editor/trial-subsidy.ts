@@ -255,6 +255,7 @@ export async function assertTrialEditBudget(
   creatorUserId: string,
   user: TrialFundedUser | null,
   now: Date = new Date(),
+  requestedVideos = 1,
 ): Promise<TrialEditBudgetVerdict> {
   // A user row that does not exist cannot be on a trial. This is not a
   // fail-open hole: with no row there is no `CreditAccount` either, so the
@@ -298,24 +299,29 @@ export async function assertTrialEditBudget(
   const thisTrialStartedAt = user.creatorTrialAcceptedAt ?? (user.trialEndsAt
     ? new Date(user.trialEndsAt.getTime() - TRIAL_DURATION_MS)
     : null);
-  const used = await client.editRequest.count({
+  const prior = await client.editRequest.findMany({
     where: {
       creatorUserId,
       status: { not: TRIAL_SUBSIDY_EXEMPT_STATUS },
       trialSubsidised: true,
       ...(thisTrialStartedAt ? { createdAt: { gte: thisTrialStartedAt } } : {}),
     },
+    select: { videoCount: true },
   });
+  const used = prior.reduce((sum, request) => sum + request.videoCount, 0);
 
-  if (used >= TRIAL_FREE_EDITS) {
+  if (used + requestedVideos > TRIAL_FREE_EDITS) {
     return {
       subsidised: true,
       allowed: false,
       used,
       remaining: 0,
       message:
-        `Your free trial includes ${TRIAL_FREE_EDITS} edited videos and you have used ` +
-        `all ${TRIAL_FREE_EDITS}. Choose a plan to keep sending videos to the editors.`,
+        `Your free trial includes ${TRIAL_FREE_EDITS} edited videos. ` +
+        (used >= TRIAL_FREE_EDITS
+          ? `You have used all ${TRIAL_FREE_EDITS}. `
+          : `You have ${TRIAL_FREE_EDITS - used} remaining and requested ${requestedVideos}. `) +
+        `Choose a plan to keep sending videos to the editors.`,
     };
   }
 

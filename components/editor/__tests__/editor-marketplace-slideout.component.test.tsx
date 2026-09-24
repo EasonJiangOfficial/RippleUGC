@@ -157,6 +157,42 @@ function renderClaimedPanel(
   );
 }
 
+it("uses today's quote only for open work and recorded pay for old claims", () => {
+  const open = renderBoard({ queue: queue({ available: [job({ videoCount: 3 })] }) });
+  expect(screen.getByTestId("editor-output-pay-summary").textContent).toContain("For Ripple-paid work: 10.50 credits");
+  open.unmount();
+
+  const claimed = renderClaimedPanel({ rows: [job({ status: "CLAIMED", mine: true, videoCount: 3, recordedEditorPayCents: 900, claimedAt: at(-HOUR) })] });
+  expect(screen.getByTestId("editor-output-pay-summary").textContent).toContain("3 finished videos");
+  expect(screen.getByTestId("editor-output-pay-summary").textContent).toContain("9.00 credits earned");
+  expect(screen.getByTestId("editor-output-pay-summary").textContent).not.toContain("10.50 credits");
+  claimed.unmount();
+
+  const history = renderBoard({ queue: queue({ lapsed: [job({ status: "CANCELLED", mine: true, videoCount: 3, recordedEditorPayCents: 900, cancelReason: "DELIVERY_TIMEOUT" })] }) });
+  expect(history.container.textContent).not.toContain("For Ripple-paid work");
+  expect(history.container.textContent).not.toContain("credits earned");
+  history.unmount();
+
+  const delivered = renderClaimedPanel({ rows: [job({ status: "DELIVERED", mine: true, videoCount: 3, recordedEditorPayCents: 900, hasDelivery: true })] });
+  expect(delivered.container.textContent).toContain("9.00 credits earned");
+  expect(delivered.container.textContent).not.toContain("10.50 credits");
+});
+
+it("groups downloaded ingredients by finished output while preserving the legacy flat list", async () => {
+  const assets = [
+    { id: "a1", kind: "VIDEO", filename: "first.mp4", contentType: "video/mp4", sizeBytes: 100, url: "https://example.com/first", unavailableReason: null, outputIndex: 0 },
+    { id: "a2", kind: "VIDEO", filename: "second.mp4", contentType: "video/mp4", sizeBytes: 200, url: "https://example.com/second", unavailableReason: null, outputIndex: 1 },
+  ];
+  const onLoadAssets = vi.fn(async () => ({ editRequestId: "j1", assets, expiresInSeconds: 300 }));
+  renderClaimedPanel({ rows: [job({ status: "CLAIMED", mine: true, assetCount: 2, videoCount: 2 })], onLoadAssets });
+  fireEvent.click(screen.getByText("Open job #1"));
+  await screen.findByText("first.mp4");
+  const downloadList = screen.getByTestId("editor-assets");
+  expect(downloadList.textContent).toContain("Finished video 1");
+  expect(downloadList.textContent).toContain("Finished video 2");
+  expect(screen.getAllByTestId("editor-asset-row")).toHaveLength(2);
+});
+
 // ═══════════════════════════════════════════════════════════════════════════
 describe("1 — a raw storage id is never shown to a human", () => {
   it("renders a thumbnail and the reference's TITLE on an open job", () => {
@@ -425,7 +461,7 @@ describe("3 — only the claiming editor is offered the upload", () => {
     const onDeliver = vi.fn(
       async (
         _id: string,
-        _file: File,
+        _files: Array<File | null>,
         _note: string | null,
         _options?: DeliverOptions,
       ) => ({ ok: true, status: 200 }),

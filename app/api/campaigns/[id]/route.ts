@@ -339,6 +339,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // neither `creativePhase` nor `editedVideoId`, so without this the share
     // box advertised a URL `resolveReviewLink` refuses as NOT_READY.
     plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+    batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
     video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
     targets: {
       // Reassignment escape (codex F3-r4): admit only targets whose
@@ -409,6 +410,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
         editedVideoId: post.editedVideoId,
         plannedEditRequests: post.plannedEditRequests,
+        batchEditRequest: post.batchEditRequest,
         reviewPublicId: post.reviewPublicId,
         reviewLinkExpiresAt: post.reviewLinkExpiresAt,
         reviewLinkRevokedAt: post.reviewLinkRevokedAt,

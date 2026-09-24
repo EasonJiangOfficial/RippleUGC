@@ -129,7 +129,8 @@ import {
   type EditorStatusIcon,
 } from "@/lib/editor/editor-request-state-meta";
 import { cn } from "@/lib/utils";
-import { editorPayCreditsLabel } from "@/lib/editor/earnings";
+import { editorPayCreditsLabel, editorPayCents } from "@/lib/editor/earnings";
+import { formatCredits } from "@/lib/credits/cash-value";
 // ⚠️ EVERY SENTENCE ON THIS SURFACE COMES OUT OF `lib/i18n/en/marketplace.ts`.
 // The editor picks their language once (`EditorLocaleProvider`) and this file
 // renders keys, never literals — a literal here is a string four locales
@@ -227,6 +228,10 @@ export interface EditorRequestDto {
    */
   referenceVideoSnapshot?: unknown;
   assetCount: number;
+  videoCount?: number;
+  /** Recorded at claim for this editor; null on open, forfeited or other rows. */
+  recordedEditorPayCents?: number | null;
+  deliveries?: Array<{ index: number; assetPath: string }>;
   status: string;
   /** Q14 — `CLAIM_TIMEOUT` | `DELIVERY_TIMEOUT` | `CREATOR` | null. */
   cancelReason: string | null;
@@ -333,6 +338,7 @@ export interface DeliverOptions {
   /** 0-100, real bytes transferred. Never a timed animation. */
   readonly onProgress?: (percent: number) => void;
   readonly signal?: AbortSignal;
+  readonly priorPaths?: string[];
 }
 
 export type ActionResult = {
@@ -361,6 +367,8 @@ export type ActionResult = {
  */
 export interface EditorAssetDto {
   id: string;
+  /** Zero-based finished-video slot; null/absent for shared or legacy material. */
+  outputIndex?: number | null;
   /** IMAGE | VIDEO | AUDIO. */
   kind: string;
   filename: string;
@@ -396,7 +404,7 @@ export interface EditorMarketplaceBoardProps {
    */
   onDeliver?: (
     id: string,
-    file: File,
+    files: Array<File | null>,
     note: string | null,
     options?: DeliverOptions,
   ) => Promise<ActionResult>;
@@ -594,7 +602,7 @@ export function useJobBoard({
   onClaim?: (id: string) => Promise<ActionResult>;
   onDeliver?: (
     id: string,
-    file: File,
+    files: Array<File | null>,
     note: string | null,
     options?: DeliverOptions,
   ) => Promise<ActionResult>;
@@ -716,14 +724,14 @@ export function useJobBoard({
   const deliver = useCallback(
     async (
       id: string,
-      file: File,
+      files: Array<File | null>,
       note: string | null,
       options: DeliverOptions,
     ) => {
       if (!onDeliver) return;
       setRow(id, { busy: true, error: undefined });
       try {
-        const res = await onDeliver(id, file, note, options);
+        const res = await onDeliver(id, files, note, options);
         if (res.ok) {
           setRow(id, { done: true });
           onRefresh?.();
@@ -932,8 +940,8 @@ export function EditorMarketplaceBoard({
           }
           onClose={() => setOpenJobId(null)}
           onClaim={() => claim(openJob.id)}
-          onDeliver={(file, note, options) =>
-            deliver(openJob.id, file, note, options)
+          onDeliver={(files, note, options) =>
+            deliver(openJob.id, files, note, options)
           }
           onLoadAssets={onLoadAssets}
           claimable={Boolean(onClaim)}
@@ -1144,8 +1152,8 @@ export function EditorClaimedJobsPanel({
           }
           onClose={() => setOpenJobId(null)}
           onClaim={() => {}}
-          onDeliver={(file, note, options) =>
-            deliver(openJob.id, file, note, options)
+          onDeliver={(files, note, options) =>
+            deliver(openJob.id, files, note, options)
           }
           onLoadAssets={onLoadAssets}
           claimable={false}
@@ -1861,27 +1869,31 @@ function RequestHeading({
 
           "no ingredients attached" stays an explicit phrase: a card that
           silently omits it reads as "unknown". */}
-      <div className="mt-1.5 flex min-w-0 items-center gap-2">
+      <div className="mt-1.5 flex min-w-0 items-start gap-2">
         <Avatar className="h-6 w-6 shrink-0">
           {request.creatorImage ? (
             <AvatarImage src={request.creatorImage} alt="" />
           ) : null}
           <AvatarFallback>{initialsOf(request.creatorName)}</AvatarFallback>
         </Avatar>
-        <p className="min-w-0 truncate text-body-sm text-themed-muted">
-          <span className="font-medium text-themed">
+        <div className="min-w-0 text-body-sm text-themed-muted">
+          <p className="truncate font-medium text-themed">
             {request.creatorName ?? t("request.anonymousCreator")}
-          </span>
-          {" · "}
-          {request.assetCount > 0
+          </p>
+          <p className="flex flex-wrap gap-x-2 gap-y-0.5" data-testid="editor-output-pay-summary">
+            <span>{request.assetCount > 0
             ? t(
                 request.assetCount === 1
                   ? "request.ingredients.one"
                   : "request.ingredients.many",
                 { count: request.assetCount },
               )
-            : t("request.ingredients.none")}
-        </p>
+            : t("request.ingredients.none")}</span>
+            <span>{t((request.videoCount ?? 1) === 1 ? "request.finishedVideos.one" : "request.finishedVideos.many", { count: request.videoCount ?? 1 })}</span>
+            {request.status === "AVAILABLE" ? <span className="font-medium text-themed">{t("request.ripplePayEstimate", { credits: formatCredits(editorPayCents() * (request.videoCount ?? 1)) })}</span> : null}
+            {request.mine && (request.status === "CLAIMED" || request.status === "DELIVERED") && request.recordedEditorPayCents != null ? <span className="font-medium text-themed">{t("request.payEarned", { credits: formatCredits(request.recordedEditorPayCents) })}</span> : null}
+          </p>
+        </div>
       </div>
     </div>
   );
@@ -2795,6 +2807,16 @@ function AssetDownloads({
   // not that signature (see the module doc) — the listing's success is simply
   // the honest signal that the object is there and ours to serve.
   const usable = (bundle?.assets ?? []).filter((a) => !a.unavailableReason);
+  const grouped = bundle?.assets.some((a) => a.outputIndex != null) ?? false;
+  const assetSections = !bundle ? [] : grouped
+    ? [
+        ...Array.from({ length: request.videoCount ?? 1 }, (_, index) => ({
+          label: t("assets.outputTitle", { count: index + 1 }),
+          assets: bundle.assets.filter((asset) => asset.outputIndex === index),
+        })),
+        { label: t("assets.sharedMaterial"), assets: bundle.assets.filter((asset) => asset.outputIndex == null) },
+      ].filter((section) => section.assets.length > 0)
+    : [{ label: null, assets: bundle.assets }];
   const hrefFor = (assetId: string) =>
     `/api/editor/requests/${encodeURIComponent(request.id)}/assets?download=${encodeURIComponent(assetId)}`;
 
@@ -2832,7 +2854,9 @@ function AssetDownloads({
       {bundle && (
         <>
           <ul className="flex flex-col gap-1.5">
-            {bundle.assets.map((a) => (
+            {assetSections.flatMap((section) => [
+              ...(section.label ? [<li key={`heading-${section.label}`} className="pt-2 text-caption font-medium text-themed">{section.label}</li>] : []),
+              ...section.assets.map((a) => (
               <li
                 key={a.id}
                 data-testid="editor-asset-row"
@@ -2866,7 +2890,8 @@ function AssetDownloads({
                   </span>
                 )}
               </li>
-            ))}
+              )),
+            ])}
           </ul>
 
           {/* No "links expire in N min" line any more: the hrefs are our own
@@ -3024,7 +3049,7 @@ function EditorJobSlideout({
   capacity: EditorCapacityDto;
   onClose: () => void;
   onClaim: () => void;
-  onDeliver: (file: File, note: string | null, options: DeliverOptions) => void;
+  onDeliver: (files: Array<File | null>, note: string | null, options: DeliverOptions) => void;
   onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
   /** Q17 — present only when opened from a DELIVERED row. See `DeliveredPerformance`. */
   onLoadPerformance?: (
@@ -3235,7 +3260,14 @@ function EditorJobSlideout({
                   {t("deliver.done")}
                 </p>
               ) : (
-                <DeliverPanel
+                (request.videoCount ?? 1) > 1 ? <MultiDeliverPanel
+                  key={request.id}
+                  videoCount={request.videoCount ?? 1}
+                  priorPaths={request.deliveries?.map((delivery) => delivery.assetPath) ?? []}
+                  busy={Boolean(state.busy)}
+                  deliverable={deliverable}
+                  onDeliver={onDeliver}
+                /> : <DeliverPanel
                   busy={Boolean(state.busy)}
                   deliverable={deliverable}
                   failed={Boolean(state.error)}
@@ -3422,6 +3454,41 @@ function DeliveredPerformance({
  * The hidden `<input>` is mounted in EVERY state, not just under the drop-zone,
  * which is what makes "Replace" one `htmlFor` instead of a second picker.
  */
+function MultiDeliverPanel({ videoCount, priorPaths, busy, deliverable, onDeliver }: {
+  videoCount: number;
+  priorPaths: string[];
+  busy: boolean;
+  deliverable: boolean;
+  onDeliver: (files: Array<File | null>, note: string | null, options: DeliverOptions) => void;
+}) {
+  const t = useEditorT("marketplace");
+  const [files, setFiles] = useState<Array<File | null>>(() => Array.from({ length: videoCount }, () => null));
+  const [note, setNote] = useState("");
+  const [progress, setProgress] = useState(0);
+  const controller = useRef<AbortController | null>(null);
+  const ready = files.every((file, index) => file !== null || Boolean(priorPaths[index]));
+  return <div className="space-y-3 border border-[var(--hairline)] p-4" data-testid="editor-multi-deliver-form">
+    <p className="text-body-sm text-themed">{t("deliver.multiIntro", { count: videoCount })}</p>
+    {files.map((file, index) => <label key={index} className="block space-y-1 text-caption text-themed-dim">
+      <span>{t("deliver.multiSlot", { count: index + 1 })}{priorPaths[index] && !file ? ` · ${t("deliver.keepPrevious")}` : ""}</span>
+      <input type="file" accept="video/*" disabled={busy} aria-label={t("deliver.multiSlot", { count: index + 1 })} className="glass-input block w-full text-body-sm" onChange={(event) => {
+        const next = event.target.files?.[0] ?? null;
+        if (next && !next.type.startsWith("video/")) return;
+        setFiles((current) => current.map((item, slot) => slot === index ? next : item));
+      }} />
+    </label>)}
+    <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("deliver.multiNotePlaceholder")} className="glass-input w-full resize-none px-3 py-2 text-body-sm" />
+    {busy && <p role="status" className="text-caption text-themed-muted">{t("deliver.multiUploading", { progress })}</p>}
+    <div className="flex justify-end gap-2">
+      {busy && <Button type="button" size="sm" variant="secondary" onClick={() => controller.current?.abort()}>{t("deliver.cancelUpload")}</Button>}
+      <Button type="button" size="sm" variant="secondary" disabled={!ready || !deliverable || busy} onClick={() => {
+        const next = new AbortController(); controller.current = next; setProgress(0);
+        onDeliver(files, note.trim() || null, { priorPaths, signal: next.signal, onProgress: setProgress });
+      }}>{t("deliver.multiCta", { count: videoCount })}</Button>
+    </div>
+  </div>;
+}
+
 function DeliverPanel({
   busy,
   deliverable,
@@ -3432,7 +3499,7 @@ function DeliverPanel({
   deliverable: boolean;
   /** The last attempt failed. The message itself is the `RowError` below. */
   failed?: boolean;
-  onDeliver: (file: File, note: string | null, options: DeliverOptions) => void;
+  onDeliver: (files: Array<File | null>, note: string | null, options: DeliverOptions) => void;
 }) {
   const t = useEditorT("marketplace");
   const [file, setFile] = useState<File | null>(null);
@@ -3455,7 +3522,7 @@ function DeliverPanel({
     const controller = new AbortController();
     controllerRef.current = controller;
     setPct(0);
-    onDeliver(file, note.trim() || null, {
+    onDeliver([file], note.trim() || null, {
       onProgress: setPct,
       signal: controller.signal,
     });

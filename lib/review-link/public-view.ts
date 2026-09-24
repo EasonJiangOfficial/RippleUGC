@@ -101,6 +101,7 @@ export const PUBLIC_REVIEW_SELECT = {
   // gate failed open and a brand could approve the creator's RAW clips while
   // the paid cut was being made. DECISION-ONLY, never serialized.
   plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+  batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
   rejectionReason: true,
   // The reviewer's OWN note, whichever way they decided. Echoed back (gated on
   // PUBLIC_LINK provenance, exactly as `rejectionReason` already is) so a

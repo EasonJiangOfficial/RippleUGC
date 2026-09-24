@@ -45,6 +45,7 @@
  * list view needs.
  */
 import { prisma } from "@/lib/prisma";
+import { currentDeliveredVideoCount, currentDeliveryPaths } from "@/lib/editor/delivery-state";
 import {
   editRequestScopeWhere,
   resolveEditorScope,
@@ -97,6 +98,12 @@ export interface EditorRequestRow {
    * number on the card and the list behind the download button cannot disagree.
    */
   assetCount: number;
+  videoCount: number;
+  /** This viewer's live, recorded editor earning; never a current-rate estimate. */
+  recordedEditorPayCents: number | null;
+  deliveredVideoCount: number;
+  /** Previous cuts for the assigned editor's revision work only. */
+  deliveries: Array<{ index: number; assetPath: string }>;
   /** The planner row this request was raised from, or `null` for a /editing
    *  request. Carried so a surface can reach the post's own material. */
   scheduledPostId: string | null;
@@ -206,6 +213,10 @@ const SELECT = {
   deliveryDeadlineAt: true,
   deliveredAt: true,
   deliveredAssetPath: true,
+  videoCount: true,
+  plannedPostIds: true,
+  deliveredVideoCount: true,
+  deliveries: { select: { index: true, assetPath: true }, orderBy: { index: "asc" } },
   deliveryNote: true,
   reclaimCount: true,
   // The NEWEST round only, plus the true total. One row per request, not the
@@ -267,6 +278,10 @@ type Row = {
   deliveryDeadlineAt: Date | null;
   deliveredAt: Date | null;
   deliveredAssetPath: string | null;
+  videoCount: number;
+  plannedPostIds?: unknown;
+  deliveredVideoCount: number;
+  deliveries: Array<{ index: number; assetPath: string }>;
   deliveryNote: string | null;
   reclaimCount: number;
   revisions?: Array<{ revisionNumber: number; note: string }> | null;
@@ -295,7 +310,13 @@ function toRow(r: Row, viewerUserId: string): EditorRequestRow {
     referenceVideoSnapshot: r.referenceVideoSnapshot ?? null,
     // The UNION of both tables — see `EditorRequestRow.assetCount`.
     assetCount:
-      (r._count?.assets ?? 0) + (r.scheduledPost?._count?.editAssets ?? 0),
+      (r._count?.assets ?? 0) + (r.plannedPostIds ? 0 : (r.scheduledPost?._count?.editAssets ?? 0)),
+    videoCount: r.videoCount ?? 1,
+    recordedEditorPayCents: null,
+    deliveredVideoCount: currentDeliveredVideoCount(r),
+    deliveries: r.editorUserId === viewerUserId
+      ? currentDeliveryPaths(r)
+      : [],
     scheduledPostId: r.scheduledPostId ?? null,
     status: r.status,
     cancelReason: r.cancelReason ?? null,
@@ -397,10 +418,30 @@ export async function getEditorRequestQueue(
     }),
   ]);
 
+  // Claim records an earning at the then-current rate. Read only the viewer's
+  // live accruals for their own work; an old or forfeited accrual is not pay.
+  const ownWork = [...(claimed as unknown as Row[]), ...(delivered as unknown as Row[])];
+  const earnings = ownWork.length ? await prisma.editorEarning.findMany({
+    where: {
+      editRequestId: { in: ownWork.map((row) => row.id) },
+      editorUserId,
+      forfeitedAt: null,
+      status: { not: "FORFEITED" },
+    },
+    select: { editRequestId: true, amountCents: true },
+  }) : [];
+  const recordedPayByRequest = new Map(earnings.map((earning) => [earning.editRequestId, earning.amountCents]));
+  const ownRow = (row: Row): EditorRequestRow => ({
+    ...toRow(row, editorUserId),
+    recordedEditorPayCents: row.editorUserId === editorUserId
+      ? (recordedPayByRequest.get(row.id) ?? null)
+      : null,
+  });
+
   return {
     available: (available as unknown as Row[]).map((r) => toRow(r, editorUserId)),
-    claimed: (claimed as unknown as Row[]).map((r) => toRow(r, editorUserId)),
-    delivered: (delivered as unknown as Row[]).map((r) => toRow(r, editorUserId)),
+    claimed: (claimed as unknown as Row[]).map(ownRow),
+    delivered: (delivered as unknown as Row[]).map(ownRow),
     lapsed: (lapsed as unknown as Row[]).map((r) => toRow(r, editorUserId)),
     scope: meta,
     capacity: toCapacity(activeKeys.size),

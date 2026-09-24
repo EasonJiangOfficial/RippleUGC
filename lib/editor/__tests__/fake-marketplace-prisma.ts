@@ -83,6 +83,8 @@ export interface FakeEditRequestRow {
   deliveryNote: string | null;
   reclaimCount: number;
   creditsCharged: number;
+  videoCount: number;
+  deliveredVideoCount: number;
   claimDeadlineAt: Date;
   deliveryDeadlineAt: Date | null;
   refundedAt: Date | null;
@@ -191,6 +193,7 @@ export interface FakeEditRequestRevisionRow {
   note: string;
   requestedByUserId: string;
   supersededAssetPath: string | null;
+  supersededAssetPaths: Array<{ index: number; assetPath: string }> | null;
   createdAt: Date;
 }
 
@@ -371,6 +374,7 @@ export function createFakeMarketplacePrisma() {
   };
 
   const editRequests = new Map<string, FakeEditRequestRow>();
+  const editRequestDeliveries = new Map<string, { editRequestId: string; index: number; assetPath: string; deliveredAt: Date }>();
   const editRequestAssets = new Map<string, Record<string, unknown>>();
   const scheduledPosts = new Map<string, FakeScheduledPostRow>();
   const outboxRows = new Map<string, Record<string, unknown>>();
@@ -409,6 +413,11 @@ export function createFakeMarketplacePrisma() {
     if (select.creator) {
       const u = row.creatorUserId ? users.get(row.creatorUserId) : undefined;
       out.creator = u ? { name: u.name } : null;
+    }
+    if (select.deliveries) {
+      out.deliveries = [...editRequestDeliveries.values()]
+        .filter((delivery) => delivery.editRequestId === row.id)
+        .sort((a, b) => a.index - b.index).map((delivery) => ({ ...delivery }));
     }
     if (select.editor) {
       const u = row.editorUserId ? users.get(row.editorUserId) : undefined;
@@ -470,6 +479,8 @@ export function createFakeMarketplacePrisma() {
         deliveryNote: null,
         reclaimCount: (data.reclaimCount as number) ?? 0,
         creditsCharged: (data.creditsCharged as number) ?? 0,
+        videoCount: (data.videoCount as number) ?? 1,
+        deliveredVideoCount: (data.deliveredVideoCount as number) ?? 0,
         claimDeadlineAt: (data.claimDeadlineAt as Date) ?? now,
         deliveryDeadlineAt: (data.deliveryDeadlineAt as Date | null) ?? null,
         refundedAt: null,
@@ -992,6 +1003,8 @@ export function createFakeMarketplacePrisma() {
         requestedByUserId: data.requestedByUserId as string,
         supersededAssetPath:
           (data.supersededAssetPath as string | null | undefined) ?? null,
+        supersededAssetPaths:
+          (data.supersededAssetPaths as Array<{ index: number; assetPath: string }> | null | undefined) ?? null,
         createdAt: new Date(),
       };
       editRequestRevisions.set(row.id, row);
@@ -1427,6 +1440,23 @@ export function createFakeMarketplacePrisma() {
 
   const client: Record<string, unknown> = {
     editRequest,
+    editRequestDelivery: {
+      async findMany({ where }: { where: { editRequestId: string } }) {
+        return [...editRequestDeliveries.values()].filter((delivery) => delivery.editRequestId === where.editRequestId)
+          .sort((a, b) => a.index - b.index).map((delivery) => ({ ...delivery }));
+      },
+      async deleteMany({ where }: { where: { editRequestId: string } }) {
+        let count = 0;
+        for (const [key, delivery] of editRequestDeliveries) if (delivery.editRequestId === where.editRequestId) {
+          editRequestDeliveries.delete(key); count++;
+        }
+        return { count };
+      },
+      async createMany({ data }: { data: Array<{ editRequestId: string; index: number; assetPath: string; deliveredAt: Date }> }) {
+        for (const delivery of data) editRequestDeliveries.set(`${delivery.editRequestId}:${delivery.index}`, { ...delivery });
+        return { count: data.length };
+      },
+    },
     editTask: { async findMany() { return []; } },
     editorProfile,
     scheduledPost,
@@ -1529,6 +1559,7 @@ export function createFakeMarketplacePrisma() {
     editRequestIssues,
     /** Every remake round asked for. */
     editRequestRevisions,
+    editRequestDeliveries,
     users,
     teamMembers,
     scheduledPosts,
@@ -1720,6 +1751,7 @@ export function createFakeMarketplacePrisma() {
       editorEarnings.clear();
       editRequestIssues.clear();
       editRequestRevisions.clear();
+      editRequestDeliveries.clear();
       earningsByRequest.clear();
       users.clear();
       for (const id of editorDiscordIds.values()) if (id) discordFixtures.members.delete(id);

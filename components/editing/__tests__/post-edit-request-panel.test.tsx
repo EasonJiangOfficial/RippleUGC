@@ -139,6 +139,19 @@ function renderPanel(props: Partial<React.ComponentProps<typeof PostEditRequestP
   return render(<PostEditRequestPanel {...defaults} {...props} />);
 }
 
+it("quotes the total for the explicit finished-video count before sending", () => {
+  const { container } = renderPanel({ videoCount: 3, onVideoCountChange: vi.fn(), initialComposerOpen: true });
+  expect(screen.getByLabelText("Finished videos requested")).toBeTruthy();
+  expect(screen.getByTestId("post-edit-request-submit").textContent).toContain("12 credits");
+  expect(container.textContent).toContain("Raw clips and photos are ingredients");
+  expect(container.textContent).toContain("do not request them as one output");
+});
+it("blocks a trial request whose finished-video count exceeds remaining subsidized edits", () => {
+  renderPanel({ gate: { ...FUNDED, creditMetered: false, trialEditsRemaining: 1 }, assets: [ASSET], videoCount: 2, onVideoCountChange: vi.fn(), initialComposerOpen: true });
+  expect((screen.getByTestId("post-edit-request-submit") as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByLabelText("Finished videos requested")).toBeTruthy();
+});
+
 describe("the PRO gate did not move when the feature moved", () => {
   it("an ineligible plan is told, and is never handed an uploader", () => {
     renderPanel({ gate: LITE });

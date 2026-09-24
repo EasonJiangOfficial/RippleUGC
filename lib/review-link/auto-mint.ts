@@ -145,6 +145,7 @@ export async function syncReviewLinkForPost(
       reviewLinkRevokedAt: true,
       user: { select: { reviewLinksDisabled: true } },
       plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
     },
   });
   if (!post) return NO_LINK("SKIPPED_GONE");
@@ -160,6 +161,7 @@ export async function syncReviewLinkForPost(
     editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
     editedVideoId: post.editedVideoId,
     plannedEditRequests: post.plannedEditRequests,
+    batchEditRequest: post.batchEditRequest,
   };
 
   if (!publicReviewLinkAllowed(eligibility)) {

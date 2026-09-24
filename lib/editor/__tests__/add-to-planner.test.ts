@@ -269,6 +269,8 @@ function seedDelivered(overrides: Row = {}) {
     referenceVideoType: "TREND_VIDEO",
     referenceVideoSnapshot: { title: "The original" },
     deliveredAssetPath: DELIVERED_PATH,
+    videoCount: 1,
+    deliveries: [],
     deliveryNote: "Two versions in the folder.",
     ...overrides,
   });
@@ -712,6 +714,28 @@ describe("Q12.6 — the accounts gate (owner, 2026-08-14)", () => {
     expect(res).toMatchObject({ ok: true, created: false, scheduledPostId: preExistingPostId });
     expect(createRowSpy).not.toHaveBeenCalled();
     expect(postRows.size).toBe(1);
+  });
+
+  it("returns output two to the second original planner row without minting another", async () => {
+    seedCampaign();
+    postRows.set("planned-0", { id: "planned-0", userId: CREATOR, campaignId: CAMPAIGN, videoId: null });
+    postRows.set("planned-1", { id: "planned-1", userId: CREATOR, campaignId: CAMPAIGN, videoId: null });
+    seedDelivered({
+      videoCount: 2,
+      plannedPostIds: ["planned-0", "planned-1"],
+      scheduledPostId: "planned-0",
+      deliveries: [
+        { index: 0, assetPath: DELIVERED_PATH },
+        { index: 1, assetPath: "edit-deliveries/req_1/second.mp4" },
+      ],
+    });
+    connectedAccountRows.clear();
+    const result = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR, editRequestId: REQUEST, campaignId: CAMPAIGN, deliveryIndex: 1,
+    });
+    expect(result).toMatchObject({ ok: true, created: false, scheduledPostId: "planned-1" });
+    expect(postRows.size).toBe(2);
+    expect(createRowSpy).not.toHaveBeenCalled();
   });
 });
 

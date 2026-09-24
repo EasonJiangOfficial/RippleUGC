@@ -73,9 +73,10 @@ import {
   isNeverGrantedPagePermissionMessage,
 } from "@/lib/posts/session-invalidated";
 import { isPublishSummaryMessage } from "@/lib/posts/publish-summary";
-import { editorHoldReason, EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
+import { editorHoldReason, EDIT_HOLD_REQUEST_SELECT, NO_OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
 import {
   evaluateEditGates,
+  editGateRequestsForPost,
   EDIT_GATE_LABEL,
   EDIT_GATE_EXPLANATION,
   EDIT_GATE_RESCHEDULE_EXPLANATION,
@@ -137,6 +138,7 @@ export async function retryPublishTarget(params: {
       plannedEditRequests: {
         select: { ...EDIT_GATE_REQUEST_SELECT, ...EDIT_HOLD_REQUEST_SELECT },
       },
+      batchEditRequest: { select: { ...EDIT_HOLD_REQUEST_SELECT, ...EDIT_GATE_REQUEST_SELECT } },
     },
   });
   if (!post) return { ok: false, status: 404, error: "Post not found" };
@@ -186,7 +188,7 @@ export async function retryPublishTarget(params: {
   //
   // 409, matching the handoff refusal above: a concurrency/ownership conflict
   // that worker/index.ts classifies as a BENIGN conflict (INFO PostLog).
-  const editGate = evaluateEditGates(post, post.plannedEditRequests ?? []);
+  const editGate = evaluateEditGates(post, editGateRequestsForPost(post));
   if (editGate.applies && !editGate.mayPublish) {
     return {
       ok: false,
@@ -438,7 +440,7 @@ export async function retryPublishTarget(params: {
     // (2) Claim the target FAILED → PUBLISHING (child row lock, now taken AFTER
     // the parent). Predicate unchanged: a lost race → count 0 → claim-lost.
     const claim = await tx.postTarget.updateMany({
-      where: { id: targetId, status: "FAILED", scheduledPost: { publishTransport: null } },
+      where: { id: targetId, status: "FAILED", scheduledPost: { publishTransport: null, ...NO_OPEN_PAID_EDIT_REQUEST_WHERE } },
       data: { status: "PUBLISHING" },
     });
     if (claim.count === 0) return { kind: "claim-lost" };

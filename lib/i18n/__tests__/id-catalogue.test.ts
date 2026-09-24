@@ -74,7 +74,7 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // 117 -> 119 (2026-08-28): "brief.round" and "brief.revisionNote", the two
   // keys that let an editor see a job came BACK and why.
   // +5 (2026-09-07): dynamic-note translation label, toggles, failure and retry.
-  marketplace: 153, // +27 creator request detail/list keys; +2 send-time credit prices
+  marketplace: 173, // +20 multi-video request, asset, delivery and recorded-pay keys
   // 129 -> 135: the three withdrawal status words and the three tax `who`
   // sentences, both re-keyed off values the SERVER still composes.
   // Payout method selection, translated across all locales.

@@ -36,6 +36,7 @@ export type PostEditRequestCase =
   | "entry"
   /** The uploader open on an empty tray. */
   | "composing"
+  | "multi-composing"
   /** Reference missing: the request cannot be sent and says so first. */
   | "no-reference"
   /** Material staged, ready to send. */
@@ -46,6 +47,7 @@ export type PostEditRequestCase =
   | "lite"
   /** A delivery waiting to be put on this post. */
   | "delivered"
+  | "multi-delivered"
   /** Every lifecycle state, including Q14's two timeout outcomes. */
   | "statuses";
 
@@ -68,6 +70,7 @@ export function PostEditRequestPanelHarness({
   // disabled dropzone on every case and call it the design.
   const [autoEdit, setAutoEdit] = useState(true);
   const [notes, setNotes] = useState("");
+  const [videoCount, setVideoCount] = useState(kase === "multi-composing" ? 3 : 1);
 
   const common = {
     postId: POST_ID,
@@ -75,6 +78,8 @@ export function PostEditRequestPanelHarness({
     postHasVideo: false,
     assets,
     autoEdit,
+    videoCount,
+    onVideoCountChange: setVideoCount,
     notes,
     uploading: false,
     submitting: false,
@@ -111,6 +116,7 @@ export function PostEditRequestPanelHarness({
       {(() => {
         switch (kase) {
           case "composing":
+          case "multi-composing":
             return (
               <PostEditRequestPanel
                 {...common}
@@ -168,6 +174,12 @@ export function PostEditRequestPanelHarness({
                 hasReferenceVideo
               />
             );
+          case "multi-delivered":
+            return <PostEditRequestPanel {...common} gate={FUNDED_GATE} request={{ ...ALL_STATE_REQUESTS[2]!, videoCount: 3, deliveries: [
+              { index: 0, assetPath: "edit-deliveries/first.mp4", addedScheduledPostId: POST_ID },
+              { index: 1, assetPath: "edit-deliveries/second.mp4", addedScheduledPostId: null },
+              { index: 2, assetPath: "edit-deliveries/third.mp4", addedScheduledPostId: null },
+            ] }} hasReferenceVideo />;
           case "entry":
           default:
             return (

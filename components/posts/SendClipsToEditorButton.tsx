@@ -18,6 +18,7 @@ import {
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { EDITOR_DELIVERY_PROMISE } from "@/lib/editor/windows";
+import { OUTPUT_COUNT_WARNING } from "@/lib/editor/output-count-warning";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
 import { canSendClipsToEditor } from "@/lib/posts/editor-hold";
 import { useAwaitingEditorRefresh } from "@/components/posts/use-awaiting-editor";
@@ -187,6 +188,7 @@ export function SendClipsToEditorButton({
   // state, so a late-arriving access payload does not need a sync effect and
   // cannot leave a stale id selected.
   const [picked, setPicked] = useState<string | null>(null);
+  const [videoCount, setVideoCount] = useState(1);
   /**
    * Every destination this creator has, in the order the picker shows them:
    * their assigned editors first (the org rail), Ripple's pool last (ours).
@@ -267,6 +269,7 @@ export function SendClipsToEditorButton({
         body: JSON.stringify({
           footageAction: "HAND_OFF",
           ...(toPool && notes.trim() ? { handOffNotes: notes.trim() } : {}),
+          ...(toPool ? { handOffVideoCount: videoCount } : {}),
           // The server re-checks a NAMED editor against the EditorAssignment
           // row and notifies only them. The `RIPPLE_POOL_TARGET` sentinel is
           // re-checked against the POOL PLAN GATE instead and takes the
@@ -364,6 +367,7 @@ export function SendClipsToEditorButton({
     selected,
     selectedId,
     toPool,
+    videoCount,
     notes,
     ensurePostId,
     onUpdated,
@@ -470,7 +474,7 @@ export function SendClipsToEditorButton({
    * own cost line on the same `toPool`; this is that rule, on this rail.
    */
   const cost =
-    toPool && balance?.metered ? credits(balance.editCostCredits) : null;
+    toPool && balance?.metered ? credits(balance.editCostCredits * videoCount) : null;
   const base = pending
     ? "Sending…"
     : toPool
@@ -511,6 +515,15 @@ export function SendClipsToEditorButton({
     return (
       <div className="mt-3 flex flex-col gap-1">
         {picker}
+        {toPool && <div className="mb-2 space-y-1">
+          <label className="flex items-center gap-2 text-control text-themed-muted">
+            Finished videos requested
+            <select aria-label="Finished videos requested" value={videoCount} disabled={pending} onChange={(event) => setVideoCount(Number(event.target.value))} className="glass-input px-2 py-1">
+              {Array.from({ length: 20 }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
+            </select>
+          </label>
+          <p className="text-caption text-themed-muted" data-testid="send-clips-output-warning">{OUTPUT_COUNT_WARNING}</p>
+        </div>}
         {toPool && (
           <label className="mb-2 flex flex-col gap-1.5 text-control text-themed-muted">
             Notes for your editor
@@ -548,7 +561,7 @@ export function SendClipsToEditorButton({
             ⛔ POOL RAIL ONLY, for the same reason the label's figure is —
             "Costs 4 credits, taken when it is sent" is false on a NAMED
             editor, who is free. See the `cost` docblock above. */}
-        {toPool && costNote ? <EditCostNote testId="send-clips-cost" /> : null}
+        {toPool && costNote ? <EditCostNote testId="send-clips-cost" videoCount={videoCount} /> : null}
         {/* ── THE REFUSAL: OFF SCREEN, STILL ANNOUNCED ──────────────────────
             Owner, 2026-08-31, from a screenshot: the grey sentence under this
             button ("Attach your clips to this post first…") is gone.

@@ -52,6 +52,7 @@ import {
   EDIT_REQUEST_REF_TYPE,
   EDIT_REQUEST_STATUS,
   claimEditRequest,
+  canReuseCancelledBatchLink,
   createEditRequest,
   deliverEditRequest,
   editDeliveryPrefix,
@@ -421,6 +422,57 @@ describe("Q15 — scope: global vs brand-scoped", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("Q13 — delivery records earnings, and money is OFF", () => {
+  it("prices twelve finished videos as one job and delivers only the complete unique set", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest({ videoCount: 12 });
+    expect(created).toMatchObject({ ok: true, creditsCharged: 48 });
+    if (!created.ok) return;
+    expect(fake.editRequests.get(created.editRequestId)?.videoCount).toBe(12);
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    expect((await claimEditRequest(created.editRequestId, "ed_1", ORG_A)).ok).toBe(true);
+    expect([...fake.editorEarnings.values()]).toHaveLength(1);
+    expect([...fake.editorEarnings.values()][0].amountCents).toBe(4200);
+
+    const paths = Array.from({ length: 12 }, (_, index) =>
+      `${editDeliveryPrefix(created.editRequestId)}cut-${index}.mp4`);
+    expect((await deliverEditRequest(created.editRequestId, "ed_1", ORG_A,
+      { assetPaths: paths.slice(0, 11) })).ok).toBe(false);
+    expect((await deliverEditRequest(created.editRequestId, "ed_1", ORG_A,
+      { assetPaths: [...paths.slice(0, 11), paths[0]] })).ok).toBe(false);
+    expect(fake.editRequests.get(created.editRequestId)?.status).toBe("CLAIMED");
+    expect(fake.editRequests.get(created.editRequestId)?.deliveredVideoCount).toBe(0);
+    expect((await deliverEditRequest(created.editRequestId, "ed_1", ORG_A,
+      { assetPaths: paths })).ok).toBe(true);
+    expect(fake.editRequests.get(created.editRequestId)?.status).toBe("DELIVERED");
+    expect(fake.editRequests.get(created.editRequestId)?.deliveredVideoCount).toBe(12);
+    expect([...fake.editorEarnings.values()]).toHaveLength(1);
+  });
+
+  it("rejects invalid counts and an unaffordable multi-video job before creating a row", async () => {
+    await seedFundedCreator();
+    for (const videoCount of [0, 21, 1.5]) {
+      expect(await submitRequest({ videoCount })).toMatchObject({ ok: false, reason: "INVALID_VIDEO_COUNT" });
+    }
+    expect(fake.editRequests.size).toBe(0);
+    const result = await submitRequest({ videoCount: 20 });
+    expect(result).toMatchObject({ ok: true, creditsCharged: 80 });
+    const second = await submitRequest({ videoCount: 20 });
+    expect(second).toMatchObject({ ok: false, reason: "INSUFFICIENT_CREDITS" });
+    expect(fake.editRequests.size).toBe(1);
+  });
+
+  it("retries a keyed multi-video submit without a second charge or changed count", async () => {
+    await seedFundedCreator();
+    const first = await submitRequest({ videoCount: 12, clientKey: "multi-video-retry" });
+    const second = await submitRequest({ videoCount: 12, clientKey: "multi-video-retry" });
+    expect(first).toMatchObject({ ok: true, creditsCharged: 48, duplicate: false });
+    expect(second).toMatchObject({ ok: true, creditsCharged: 48, duplicate: true });
+    expect(fake.editRequests.size).toBe(1);
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(52);
+    expect(await submitRequest({ videoCount: 1, clientKey: "multi-video-retry" }))
+      .toMatchObject({ ok: false, status: 409 });
+  });
+
   it("delivery is owner-scoped, leaves ONE earning, and never pays", async () => {
     await seedFundedCreator();
     const created = await submitRequest();
@@ -640,6 +692,33 @@ describe("Q14 — timeouts, return-to-pool, and IDEMPOTENT refunds", () => {
     expect(refunds).toHaveLength(1);
     expect(refunds[0].amountCredits).toBe(4);
     expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
+  });
+
+  it("refunds all 48 credits once when a twelve-video job times out before claim", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest({ videoCount: 12 });
+    if (!created.ok) throw new Error("setup failed");
+    const later = new Date(Date.now() + EDIT_REQUEST_CLAIM_WINDOW_MS + 1000);
+    await sweepEditRequestTimeouts(later);
+    await sweepEditRequestTimeouts(later);
+    const refunds = fake.ledgerFor(EDIT_REQUEST_REF_TYPE, created.editRequestId)
+      .filter((entry) => entry.type === "REFUND");
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0].amountCredits).toBe(48);
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
+    const old = fake.editRequests.get(created.editRequestId);
+    expect(old).toBeDefined();
+    expect(canReuseCancelledBatchLink(old!)).toBe(true);
+  });
+
+  it("never replaces an active, delivered, or not-yet-refunded batch source link", () => {
+    const refundedAt = new Date();
+    for (const status of ["AVAILABLE", "CLAIMED", "DELIVERED"]) {
+      expect(canReuseCancelledBatchLink({ status, creditsCharged: 8, refundedAt })).toBe(false);
+    }
+    expect(canReuseCancelledBatchLink({ status: "CANCELLED", creditsCharged: 8, refundedAt: null })).toBe(false);
+    expect(canReuseCancelledBatchLink({ status: "CANCELLED", creditsCharged: 8, refundedAt })).toBe(true);
+    expect(canReuseCancelledBatchLink({ status: "CANCELLED", creditsCharged: 0, refundedAt: null })).toBe(true);
   });
 
   /**

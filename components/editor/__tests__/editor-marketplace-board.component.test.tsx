@@ -255,6 +255,22 @@ function openDeliverPanel() {
 }
 
 describe("the deliver flow", () => {
+  it("requires every finished slot and keeps unchanged revision cuts", async () => {
+    const onDeliver = vi.fn(async () => ({ ok: true, status: 200 }));
+    renderClaimedPanel({ rows: [{ ...MY_CLAIMED[0], videoCount: 3, deliveries: [{ index: 0, assetPath: "edit-deliveries/old-cut.mp4" }] }], onDeliver });
+    fireEvent.click(screen.getByTestId("editor-open-deliver"));
+    const form = screen.getByTestId("editor-multi-deliver-form");
+    const button = within(form).getByRole("button", { name: "Deliver 3 finished videos" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    const second = new File(["second"], "second.mp4", { type: "video/mp4" });
+    const third = new File(["third"], "third.mp4", { type: "video/mp4" });
+    fireEvent.change(within(form).getByLabelText("Finished video 2"), { target: { files: [second] } });
+    expect(button.disabled).toBe(true);
+    fireEvent.change(within(form).getByLabelText("Finished video 3"), { target: { files: [third] } });
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    expect(onDeliver).toHaveBeenCalledWith(MY_CLAIMED[0].id, [null, second, third], null, expect.objectContaining({ priorPaths: ["edit-deliveries/old-cut.mp4"] }));
+  });
   it("Deliver stays inert until a file is attached", () => {
     renderClaimedPanel({ onDeliver: vi.fn() });
     openDeliverPanel();
@@ -283,7 +299,7 @@ describe("the deliver flow", () => {
     // reason the bare `fetch` PUT became `xhrPut`.
     expect(onDeliver).toHaveBeenCalledWith(
       "r4",
-      file,
+      [file],
       "Second version has the slower hook.",
       expect.objectContaining({ signal: expect.anything() }),
     );
@@ -291,7 +307,7 @@ describe("the deliver flow", () => {
 
   it("an empty note is sent as null, not as an empty string", async () => {
     const onDeliver = vi.fn(
-      async (_id: string, _file: File, _note: string | null) => ({
+      async (_id: string, _files: Array<File | null>, _note: string | null) => ({
         ok: true,
         status: 200,
       }),

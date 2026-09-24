@@ -40,6 +40,7 @@ import {
   OPEN_PAID_EDIT_REQUEST_WHERE,
   editorHoldReason,
   hasOpenPaidEditRequest,
+  isOutAtEditor,
   openPaidEditRequestId,
   type EditorHoldRow,
 } from "@/lib/posts/editor-hold";
@@ -92,6 +93,28 @@ describe("reason 3 holds exactly the open window, AVAILABLE..CLAIMED", () => {
     expect(
       hasOpenPaidEditRequest({ plannedEditRequests: [{ status: null }] }),
     ).toBe(false);
+  });
+
+  it("holds every output of one paid batch while its shared request is open", () => {
+    for (const status of ["AVAILABLE", "CLAIMED"]) {
+      const siblingOutput = {
+        creativePhase: "EDITING",
+        plannedEditRequests: [],
+        batchEditRequest: { id: "batch-1", status },
+      };
+      expect(hasOpenPaidEditRequest(siblingOutput)).toBe(true);
+      expect(openPaidEditRequestId(siblingOutput)).toBe("batch-1");
+      expect(editorHoldReason(siblingOutput)).toBeTruthy();
+    }
+    for (const status of ["DELIVERED", "CANCELLED"]) {
+      const siblingOutput = {
+        creativePhase: "EDITING",
+        plannedEditRequests: [],
+        batchEditRequest: { id: "batch-1", status },
+      };
+      expect(hasOpenPaidEditRequest(siblingOutput)).toBe(false);
+      expect(isOutAtEditor(siblingOutput)).toBe(false);
+    }
   });
 
   it("one open request among several terminal ones still holds", () => {
@@ -289,9 +312,9 @@ type RelationPredicate = { status: { in: readonly string[] } };
 
 const somePred = (
   OPEN_PAID_EDIT_REQUEST_WHERE as unknown as {
-    plannedEditRequests: { some: RelationPredicate };
+    OR: [{ plannedEditRequests: { some: RelationPredicate } }, { batchEditRequest: { is: RelationPredicate } }];
   }
-).plannedEditRequests.some;
+).OR[0].plannedEditRequests.some;
 const nonePred = (
   NO_OPEN_PAID_EDIT_REQUEST_WHERE as unknown as {
     plannedEditRequests: { none: RelationPredicate };
@@ -322,9 +345,12 @@ describe("OPEN_PAID_EDIT_REQUEST_WHERE mirrors the predicate", () => {
     // If either were narrower than the JS predicate, the worker would refuse a
     // row nobody was told about — a silent disappearance.
     for (const requests of REQUEST_SETS) {
-      const heldBySql = requests.some((r) => requestMatches(somePred, r));
-      const heldByJs = hasOpenPaidEditRequest({ plannedEditRequests: requests });
-      expect(heldBySql).toBe(heldByJs);
+      for (const batchEditRequest of [null, ...ALL_REQUEST_SHAPES]) {
+        const heldBySql = requests.some((r) => requestMatches(somePred, r)) ||
+          Boolean(batchEditRequest && requestMatches(somePred, batchEditRequest));
+        const heldByJs = hasOpenPaidEditRequest({ plannedEditRequests: requests, batchEditRequest });
+        expect(heldBySql).toBe(heldByJs);
+      }
     }
   });
 
@@ -351,11 +377,10 @@ describe("OPEN_PAID_EDIT_REQUEST_WHERE mirrors the predicate", () => {
   it("both fragments are frozen and key on the relation the schema indexes", () => {
     // `EditRequest` carries `@@index([scheduledPostId])`, which is what makes
     // the NOT EXISTS cheap enough to sit inside the publish claim's own WHERE.
-    expect(Object.keys(OPEN_PAID_EDIT_REQUEST_WHERE)).toEqual([
-      "plannedEditRequests",
-    ]);
+    expect(Object.keys(OPEN_PAID_EDIT_REQUEST_WHERE)).toEqual(["OR"]);
     expect(Object.keys(NO_OPEN_PAID_EDIT_REQUEST_WHERE)).toEqual([
       "plannedEditRequests",
+      "batchEditRequest",
     ]);
     expect(Object.isFrozen(OPEN_PAID_EDIT_REQUEST_WHERE)).toBe(true);
     expect(Object.isFrozen(NO_OPEN_PAID_EDIT_REQUEST_WHERE)).toBe(true);

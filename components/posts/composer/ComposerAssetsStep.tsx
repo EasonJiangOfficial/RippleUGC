@@ -99,6 +99,7 @@
  */
 
 import { useRef } from "react";
+import { OUTPUT_COUNT_WARNING } from "@/lib/editor/output-count-warning";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { Coins, Film, Image as ImageIcon, Lock, Music, Scissors, UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -154,6 +155,8 @@ export interface ComposerAssetsStepProps {
   readonly assets: ReadonlyArray<StagedIngredient>;
   /** "Have an editor edit this for me" — owned by the parent. */
   readonly autoEdit: boolean;
+  readonly videoCount?: number;
+  readonly onVideoCountChange?: (count: number) => void;
   /** The creator's directions for the editor. Optional even when the toggle is on. */
   readonly notes: string;
   readonly uploading: boolean;
@@ -216,6 +219,7 @@ export function assetsStepRefusal(input: {
   gate: EditRequestGateDto | null;
   hasReferenceVideo: boolean;
   assetCount: number;
+  videoCount?: number;
 }): { reason: EditRequestBlocker | "OTHER"; title: string; detail: string } | null {
   if (!input.gate) return null;
 
@@ -223,12 +227,12 @@ export function assetsStepRefusal(input: {
     planEligible: input.gate.planEligible,
     creditMetered: input.gate.creditMetered,
     balanceCredits: input.gate.balanceCredits,
-    requiredCredits: input.gate.requiredCredits,
+    requiredCredits: input.gate.requiredCredits * (input.videoCount ?? 1),
     // The free trial's subsidised-edit budget. `?? null` because an older
     // bundle can outlive a deploy and parse a gate without the field; null
     // means "do not block", so the refusal below can never be shown to a
     // creator the server would have let through.
-    trialEditsRemaining: input.gate.trialEditsRemaining ?? null,
+    trialEditsRemaining: input.gate.trialEditsRemaining == null ? null : input.gate.trialEditsRemaining - (input.videoCount ?? 1) + 1,
     hasReferenceVideo: input.hasReferenceVideo,
     ingredientCount: input.assetCount,
     ingredientBytes: 0,
@@ -262,9 +266,16 @@ export function assetsStepRefusal(input: {
       return {
         reason: "PLAN_NOT_ELIGIBLE",
         title: "Editing requests are on Pro and Max",
-        detail: `Having an editor cut this costs ${input.gate.requiredCredits} credits, and your plan doesn't include credits. You can still plan this post — leave editing off and carry on.`,
+        detail: `Having an editor cut this costs ${input.gate.requiredCredits * (input.videoCount ?? 1)} credits, and your plan doesn't include credits. You can still plan this post — leave editing off and carry on.`,
       };
     case "TRIAL_EDIT_LIMIT":
+      if ((input.gate.trialEditsRemaining ?? 0) > 0 && (input.videoCount ?? 1) > input.gate.trialEditsRemaining!) {
+        return {
+          reason: "TRIAL_EDIT_LIMIT",
+          title: "This request exceeds your trial's remaining edited videos",
+          detail: `You selected ${input.videoCount ?? 1} finished videos, with ${input.gate.trialEditsRemaining} remaining in your trial. Reduce the count to continue, or choose a plan for more edits.`,
+        };
+      }
       // ⚠️ NOT A CREDIT SENTENCE. The thing that unblocks a trialing creator
       // who has used their subsidised edits is choosing a plan, and the panel
       // now RENDERS that as a button (see the refusal block below) instead of
@@ -295,7 +306,7 @@ export function assetsStepRefusal(input: {
         title: `You need ${readiness.shortfallCredits} more credit${
           readiness.shortfallCredits === 1 ? "" : "s"
         }`,
-        detail: `Having an editor cut this costs ${input.gate.requiredCredits} credits. Planning the post itself is free.`,
+        detail: `Having an editor cut this costs ${input.gate.requiredCredits * (input.videoCount ?? 1)} credits. Planning the post itself is free.`,
       };
     case "NO_REFERENCE_VIDEO":
       // Q12.3, and it is NOT NULL in the database — a request without one
@@ -321,6 +332,8 @@ export function ComposerAssetsStep({
   hasReferenceVideo,
   assets,
   autoEdit,
+  videoCount = 1,
+  onVideoCountChange,
   notes,
   uploading,
   error,
@@ -337,7 +350,10 @@ export function ComposerAssetsStep({
     gate,
     hasReferenceVideo,
     assetCount: assets.length,
+    videoCount,
   });
+  const trialCountTooHigh = refusal?.reason === "TRIAL_EDIT_LIMIT" &&
+    gate?.trialEditsRemaining != null && gate.trialEditsRemaining > 0 && videoCount > gate.trialEditsRemaining;
   const full = assets.length >= MAX_INGREDIENTS_PER_REQUEST;
   /**
    * ⚠️ `autoEdit &&` IS THE INVERSION. Upload used to be unconditional and the
@@ -378,7 +394,7 @@ export function ComposerAssetsStep({
         <PlanRefusalNotice
           testId="composer-assets-refusal"
           label={
-            refusal.reason === "NO_REFERENCE_VIDEO" ? "One step back" : "Plan required"
+            refusal.reason === "NO_REFERENCE_VIDEO" ? "One step back" : trialCountTooHigh ? "Adjust video count" : "Plan required"
           }
           title={refusal.title}
           detail={
@@ -388,7 +404,7 @@ export function ComposerAssetsStep({
           }
           action={planRefusalAction(
             refusal.reason === "PLAN_NOT_ELIGIBLE" ||
-              refusal.reason === "TRIAL_EDIT_LIMIT"
+              (refusal.reason === "TRIAL_EDIT_LIMIT" && !trialCountTooHigh)
               ? { code: refusal.reason, upgradeRequired: true }
               : null,
           )}
@@ -514,20 +530,31 @@ export function ComposerAssetsStep({
               >
                 {refusal.reason === "NO_REFERENCE_VIDEO"
                   ? "Pick a reference video first, then you can turn this on. You can also carry on without an editor."
-                  : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}
+                  : trialCountTooHigh
+                    ? `Reduce the count to ${gate?.trialEditsRemaining} finished video${gate?.trialEditsRemaining === 1 ? "" : "s"} or fewer to use your remaining trial allowance.`
+                    : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}
               </span>
             )}
             <span className="mt-1 block text-control text-themed-muted">
               Turn this on to hand your raw clips, photos and sound to
-              Ripple&apos;s editors. They cut it and the finished video comes
-              back onto this post.
+              Ripple&apos;s editors. They return the number of finished videos
+              you request below.
             </span>
+            {onVideoCountChange && autoEdit && gate?.planEligible && <label className="mt-3 block text-control text-themed">
+              Finished videos requested
+              <select aria-label="Finished videos requested" value={videoCount} onChange={(event) => onVideoCountChange(Number(event.target.value))} className="glass-input ms-2 px-2 py-1">
+                {Array.from({ length: 20 }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
+              </select>
+              <span className="mt-1 block text-caption text-themed-muted">{OUTPUT_COUNT_WARNING}</span>
+            </label>}
             {/* Owner: "mention that the editor will get the video to you
                   within 24 hours after an editor has taken your job request".
                   DERIVED from the delivery window that is actually enforced —
                   see lib/editor/windows.ts. */}
             <span className="mt-1 block text-control text-themed-dim">
-              {EDITOR_DELIVERY_PROMISE}
+              {videoCount > 1
+                ? "Once an editor takes your job, your finished videos come back within 24 hours."
+                : EDITOR_DELIVERY_PROMISE}
             </span>
             {/* ⚠️ Q8 — THE CREDIT SENTENCES ARE METERED-PLANS-ONLY, INCLUDING
                   THE REFUND ONE. "Your credits come back" is a statement ABOUT
@@ -537,7 +564,7 @@ export function ComposerAssetsStep({
                   everyone and is stated for everyone. */}
             {gate?.creditMetered && (
               <span className="mt-1 block text-control text-themed-dim">
-                {t(gate.requiredCredits === 1 ? "sendCreditPriceOne" : "sendCreditPrice", { credits: gate.requiredCredits })} {EDITOR_CLAIM_WINDOW_NOTE}
+                {t(gate.requiredCredits * videoCount === 1 ? "sendCreditPriceOne" : "sendCreditPrice", { credits: gate.requiredCredits * videoCount })} {EDITOR_CLAIM_WINDOW_NOTE}
               </span>
             )}
             {/* A toggle whose OFF state is unexplained reads as broken. The

@@ -304,6 +304,33 @@ beforeEach(() => {
 });
 
 describe("retryPublishTarget — result mapping", () => {
+  it("holds a delivered batch sibling without an attached cut, then until approval and reschedule", async () => {
+    // This is a non-first original row: no plannedEditRequests points at it.
+    const future = new Date(Date.now() + 60 * 60_000);
+    store.post = { ...store.post, status: "SCHEDULED", videoId: null, scheduledAt: future,
+      reviewDecidedVideoId: null, plannedEditRequests: [],
+      batchEditRequest: { id: "batch-1", autoEdit: true, status: "DELIVERED" } };
+    const retry = () => retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(await retry()).toMatchObject({ ok: false, status: 409 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+
+    store.post.videoId = "cut-1";
+    store.post.status = "PENDING_APPROVAL";
+    expect(await retry()).toMatchObject({ ok: false, status: 409 });
+    store.post.status = "SCHEDULED";
+    store.post.reviewDecidedVideoId = "older-cut";
+    expect(await retry()).toMatchObject({ ok: false, status: 409 });
+    store.post.reviewDecidedVideoId = "cut-1";
+    store.post.scheduledAt = new Date(Date.now() - 48 * 60 * 60_000);
+    expect(await retry()).toMatchObject({ ok: false, status: 409 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+
+    store.post.scheduledAt = future;
+    mockPublishForAccount.mockResolvedValue({ platformPostId: "tt_batch" });
+    expect(await retry()).toEqual({ ok: true, platformPostId: "tt_batch" });
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+  });
+
   it("ok:true with platformPostId on a fresh publish", async () => {
     store.target = makeTarget({ providerPostId: null });
     mockPublishForAccount.mockResolvedValue({

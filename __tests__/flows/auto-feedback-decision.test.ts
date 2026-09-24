@@ -35,6 +35,10 @@ vi.mock("@/lib/prisma", () => {
         if (!v.none?.status?.in) throw new Error("Unmodelled edit request predicate");
         return !(row.plannedEditRequests ?? []).some((r: any) => v.none.status.in.includes(r.status));
       }
+      if (k === "batchEditRequest") {
+        if (!v.isNot?.status?.in) throw new Error("Unmodelled batch edit request predicate");
+        return !row.batchEditRequest || !v.isNot.status.in.includes(row.batchEditRequest.status);
+      }
       return row[k] === v;
     });
   const prisma = {
@@ -151,7 +155,7 @@ function seedHeldPost(id: string, scheduledAt: Date) {
     campaignId: "camp-1", videoId: "final-video",
     publishJobId: null,
     creativePhase: "FEEDBACK", editedVideoId: null,
-    editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: [],
+    editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: [], batchEditRequest: null,
   });
   store.targets.push(
     { id: `${id}-t1`, scheduledPostId: id, status: "PENDING_APPROVAL" },

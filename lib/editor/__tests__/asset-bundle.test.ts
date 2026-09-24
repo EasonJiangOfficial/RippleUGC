@@ -114,12 +114,26 @@ describe("the happy path", () => {
       filename: "b-roll.mp4",
       contentType: "video/mp4",
       sizeBytes: 5_000_000,
+      outputIndex: null,
       url: `https://signed/${key("b-roll.mp4")}`,
       unavailableReason: null,
     });
     // The sound effect is a first-class ingredient, not a special case.
     expect(res.assets[1]!.kind).toBe("AUDIO");
     expect(res.assets[1]!.url).toBeTruthy();
+  });
+
+  it("labels each ingredient with its finished-output slot without exposing storage keys", async () => {
+    seedRequest({
+      scheduledPostId: "planned-0",
+      plannedPostIds: ["planned-0", "planned-1"],
+      ingredientGroups: [[key("b-roll.mp4")], [key("whoosh.wav")]],
+    });
+    const res = await getEditRequestAssetBundle({ editRequestId: "er_1", viewerUserId: HOLDER, isStaff: false });
+    if (!res.ok) throw new Error("unreachable");
+    expect(res.assets.map((asset) => asset.outputIndex)).toEqual([0, 1]);
+    expect(postAssetFindMany).not.toHaveBeenCalled();
+    expect(res.assets[0]).not.toHaveProperty("storagePath");
   });
 
   it("NEVER returns a storagePath — the editor gets bytes, not keys", async () => {

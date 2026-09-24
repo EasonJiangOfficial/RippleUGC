@@ -41,6 +41,7 @@ import {
   createEditRequest,
 } from "@/lib/editor/requests";
 import { getEditorEarningsSummary } from "@/lib/editor/earnings";
+import { getEditorRequestQueue } from "@/lib/editor/request-queue";
 
 describe("shouldSkipRipplePayForOrgJob", () => {
   it("pays freelance marketplace jobs with no org brand", () => {
@@ -181,6 +182,8 @@ describe("claim does not mint EditorEarning for an assigned org editor", () => {
     expect(claimed.ok).toBe(true);
 
     expect([...fake.editorEarnings.values()]).toHaveLength(0);
+    const queue = await getEditorRequestQueue("ed_org", ORG_A);
+    expect(queue.claimed.find((row) => row.id === created.editRequestId)?.recordedEditorPayCents).toBeNull();
     const summary = await getEditorEarningsSummary("ed_org", fake.client as never);
     expect(summary.totalCents).toBe(0);
     expect(summary.jobCount).toBe(0);

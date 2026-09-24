@@ -61,3 +61,14 @@ it("requests the existing owner-signed delivery only when the creator opens it",
   fireEvent.click(button);
   await waitFor(() => expect(document.querySelector("video")?.getAttribute("src")).toBe("https://local.invalid/signed-finished-cut"));
 });
+it("opens and adds a selected finished video by delivery index", async () => {
+  const request = { ...row, state: "DELIVERED", hasDelivery: true, videoCount: 2, deliveries: [{ index: 0, assetPath: "a", addedScheduledPostId: null }, { index: 1, assetPath: "b", addedScheduledPostId: null }] };
+  fetchMock.mockImplementation((url, init) => Promise.resolve(response(init?.method === "POST" ? { ok: true } : String(url).includes("/delivery?index=1") ? { url: "https://local.invalid/second" } : { request, campaigns: [{ id: "deal", name: "Deal" }], canMutate: true })));
+  render(<CreatorEditRequestDetail requestId="request-a" />);
+  await screen.findByText("2 finished videos delivered");
+  fireEvent.click(screen.getAllByText("Preview / download")[1]);
+  await waitFor(() => expect(document.querySelector("video")?.getAttribute("src")).toBe("https://local.invalid/second"));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "deal" } });
+  fireEvent.click(screen.getAllByText("Add to planner")[1]);
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/add-to-planner") && JSON.parse(String(init?.body)).deliveryIndex === 1)).toBe(true));
+});

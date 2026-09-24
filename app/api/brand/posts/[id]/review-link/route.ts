@@ -69,6 +69,7 @@ async function resolvePost(brandId: string, postId: string) {
       videoId: true,
       creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
       plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
       editedVideoId: true,
       autoFeedbackOverride: true,
       user: { select: { reviewLinksDisabled: true } },
@@ -115,6 +116,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
     editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
     editedVideoId: post.editedVideoId,
     plannedEditRequests: post.plannedEditRequests,
+    batchEditRequest: post.batchEditRequest,
   };
   if (!publicReviewLinkAllowed(eligibility)) {
     return NextResponse.json(

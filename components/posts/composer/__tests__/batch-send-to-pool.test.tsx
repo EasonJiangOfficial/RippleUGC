@@ -51,6 +51,12 @@ import {
 vi.mock("@/lib/upload/edit-asset-upload", () => ({
   uploadEditAssetFile: vi.fn(async () => ({ ok: true })),
 }));
+vi.mock("@/lib/editor/ingredient-upload-client", () => ({
+  stageIngredientFiles: vi.fn(async (files: readonly File[]) => ({
+    staged: files.map((file) => ({ storagePath: `edit-requests/u1/${file.name}`, filename: file.name, kind: "VIDEO", sizeBytes: file.size })),
+    error: null,
+  })),
+}));
 
 /**
  * ⛳ A FUNCTIONAL STUB OF THE SLIDE-OUT, NOT `() => null` — the same idiom
@@ -260,6 +266,7 @@ describe("what the press costs, said before the press", () => {
     expect(screen.getByTestId("batch-send-submit")).toHaveTextContent("21 credits");
     expect(note.textContent).toContain("7 credits each");
     expect(note.textContent).toContain(RIPPLE_POOL_LABEL);
+    expect(note.textContent).toContain("as one editing job");
 
     // With a reference on EACH of the three, the control is live and the quote
     // it is standing next to is the one the creator is about to pay.
@@ -474,6 +481,7 @@ describe("the results screen names where the clips actually went", () => {
       />,
     );
     await buildBoard(2);
+    expect(screen.getByTestId("batch-send-output-warning").textContent).toContain("Each separate finished video counts as one output");
     await pickReferenceOnEveryCard();
     await act(async () => {
       fireEvent.click(screen.getByTestId("batch-send-submit"));
@@ -484,6 +492,47 @@ describe("the results screen names where the clips actually went", () => {
     // ⛔ The lie this replaces: a creator with NO assigned editor was told
     // their clips went to one.
     expect(line.textContent).not.toContain("your editor");
+  });
+});
+
+describe("paid public-pool batch", () => {
+  it("creates the original posts, then submits one N-output charged job", async () => {
+    const base = serve(METERED(100));
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let nextPost = 0;
+    let submissions = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/credits/balance") || url.startsWith("/api/creator/editors")) return base(input);
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      calls.push({ url, body });
+      if (url === "/api/posts/draft") return { ok: true, json: async () => ({ id: `post-${++nextPost}` }) };
+      if (url.includes("/reference-video")) return { ok: true, json: async () => ({ referenceVideoId: body.referenceVideoId, referenceVideoType: body.type }) };
+      if (url === "/api/editing/requests") {
+        submissions += 1;
+        return submissions === 1
+          ? { ok: false, status: 503, json: async () => ({ error: "Temporary outage" }) }
+          : { ok: true, status: 200, json: async () => ({ editRequestId: "one-job" }) };
+      }
+      throw new Error(`Unexpected ${url}`);
+    }));
+    render(<BatchSendToEditorPanel onSent={() => {}} onCancel={() => {}} />);
+    await buildBoard(2);
+    await pickReferenceOnEveryCard();
+    await act(async () => { fireEvent.click(screen.getByTestId("batch-send-submit")); });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Temporary outage"));
+    await act(async () => { fireEvent.click(screen.getByText("Retry")); });
+    await waitFor(() => expect(calls.filter((call) => call.url === "/api/editing/requests")).toHaveLength(2));
+    const request = calls.find((call) => call.url === "/api/editing/requests")!.body;
+    const replay = calls.filter((call) => call.url === "/api/editing/requests")[1]!.body;
+    expect(request.videoCount).toBe(2);
+    expect(request.plannedPostIds).toEqual(["post-1", "post-2"]);
+    expect(request.ingredientGroups).toEqual([["edit-requests/u1/clip-0.mp4"], ["edit-requests/u1/clip-1.mp4"]]);
+    expect(request.storagePaths).toEqual(["edit-requests/u1/clip-0.mp4", "edit-requests/u1/clip-1.mp4"]);
+    expect(replay).toEqual(request);
+    expect(calls.filter((call) => call.url === "/api/posts/draft")).toHaveLength(2);
+    expect(calls.filter((call) => call.url.startsWith("/api/posts/") && call.url.endsWith("/reference-video"))).toHaveLength(2);
+    expect(calls.some((call) => call.body.footageAction === "HAND_OFF")).toBe(false);
   });
 });
 

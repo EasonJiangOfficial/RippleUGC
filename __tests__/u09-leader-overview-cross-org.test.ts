@@ -39,6 +39,7 @@ const store = vi.hoisted(() => ({
   teamMembers: [] as Row[], // BrandTeamMember(brandId, userId, role, user)
   assignments: [] as Row[], // EditorAssignment(brandId, editorUserId, creatorUserId)
   posts: [] as Row[], // ScheduledPost
+  editRequests: [] as Row[], // Delivered pool jobs, scoped through current membership
 }));
 
 /** Relation key -> the column on the row holding that relation's user id. */
@@ -113,6 +114,10 @@ const mockPrisma = vi.hoisted(() => ({
         helpers.matches(r, where),
       ),
     ),
+  },
+  editRequest: {
+    findMany: vi.fn(async ({ where }: { where: Row }) =>
+      store.editRequests.filter((r: Row) => helpers.matches(r, where))),
   },
   scheduledPost: {
     findMany: vi.fn(async ({ where }: { where: Row }) =>
@@ -190,6 +195,8 @@ function editingPost(id: string, userId: string, opts: Row): Row {
     editNetMs: null,
     editBreakCount: null,
     editRevisionCount: 0,
+    plannedEditRequests: [],
+    batchEditRequest: null,
     scheduledAt: new Date("2026-08-01T10:00:00Z"),
     ...opts,
   };
@@ -245,6 +252,11 @@ beforeEach(() => {
         thumbnailPath: null,
       },
     }),
+  ];
+  store.editRequests = [
+    { id: "pool-c", creatorUserId: CREATOR_C, editorUserId: EDITOR_E,
+      status: "DELIVERED", deliveredVideoCount: 2, videoCount: 2,
+      scheduledPostId: null, plannedPostIds: null },
   ];
 });
 

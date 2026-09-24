@@ -2772,7 +2772,12 @@ model ScheduledPost {
   /// "Show me the folder this post was sent in." Sparse; null on every row today.
   @@index([userId, batchGroupId])
   plannedEditRequests EditRequest[]      @relation("EditRequestPlannedPost")
+  /// One paid aggregate edit may govern this post as one of several outputs.
+  batchEditRequestId String?
+  batchEditRequest EditRequest? @relation("EditRequestBatchPost", fields: [batchEditRequestId], references: [id], onDelete: SetNull)
   editTask           EditTask?
+
+  @@index([batchEditRequestId])
 }
 
 model PlannerConfiguration {
@@ -8338,6 +8343,10 @@ model EditRequest {
   /// The editor's finished cut. Storage path (not a signed URL — those expire).
   deliveredAssetPath String?
   deliveryNote       String? @db.Text
+  /// Number of finished cuts purchased with this one job. Immutable after submit.
+  videoCount Int @default(1)
+  /// Finished cuts on the current delivery; reset to zero when revision starts.
+  deliveredVideoCount Int @default(0)
 
   /// How many times the abandon sweep has returned this request to the pool.
   /// Q14's "returns to the pool first, and if it STILL goes stale, cancel" needs
@@ -8389,6 +8398,13 @@ model EditRequest {
   /// editing request (and must never cascade into an EditorEarning that
   /// EditorEarning_editRequestId_fkey deliberately RESTRICTs).
   scheduledPostId String?
+  /// Ordered planner rows for a paid batch. Slot i belongs to plannedPostIds[i].
+  /// Written with the charge and immutable after submission. Null for legacy jobs.
+  plannedPostIds Json?
+  /// Ingredient storage paths grouped in the same output order. Each path
+  /// appears once and belongs to this request's asset bundle.
+  ingredientGroups Json?
+  batchPosts ScheduledPost[] @relation("EditRequestBatchPost")
 
   /// ─── THE OPTIONAL AUTOMATED EDITING STAGE (owner, 2026-08-03) ───────────
   /// "that should be sent to the editor for an optional auto editing stage,
@@ -8469,6 +8485,7 @@ model EditRequest {
   scheduledPost ScheduledPost? @relation("EditRequestPlannedPost", fields: [scheduledPostId], references: [id], onDelete: SetNull)
 
   assets  EditRequestAsset[]
+  deliveries EditRequestDelivery[]
   /// Every remake the creator has asked for on this job, newest last.
   ///
   /// ⚠️ A RELATION FIELD, NOT A COLUMN — it adds nothing to this table's SQL,
@@ -8542,6 +8559,19 @@ model EditRequest {
 ///
 /// Cascade on the request: dropping a request drops its ingredient rows. The
 /// BYTES are a separate concern — a storage sweep, not an FK.
+model EditRequestDelivery {
+  id String @id @default(cuid())
+  editRequestId String
+  index Int
+  assetPath String
+  deliveredAt DateTime
+
+  request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([editRequestId, index])
+  @@unique([editRequestId, assetPath])
+}
+
 model EditRequestAsset {
   id            String @id @default(cuid())
   editRequestId String
@@ -8639,6 +8669,8 @@ model EditRequestRevision {
   /// round 2's video back, and an earnings dispute would have no artefact.
   /// Nullable only for the impossible case of a delivery with no stored asset.
   supersededAssetPath String?
+  /// Indexed snapshot of every cut superseded by this round. Null on historic revisions.
+  supersededAssetPaths Json?
 
   createdAt DateTime @default(now())
 

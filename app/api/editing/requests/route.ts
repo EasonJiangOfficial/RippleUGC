@@ -68,6 +68,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { headObject } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
@@ -118,6 +119,7 @@ const bodySchema = z.object({
     { message: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
   ),
   notes: z.string().max(5000).nullish(),
+  videoCount: z.number().int().min(1).max(20).default(1),
   /**
    * SERVER-MINTED KEYS ONLY — the client sends nothing else about a file.
    * Every one must have come from `POST /api/editing/requests/upload-url`,
@@ -133,6 +135,8 @@ const bodySchema = z.object({
    * user; it is never trusted as sent.
    */
   scheduledPostId: z.string().trim().min(1).max(255).nullish(),
+  plannedPostIds: z.array(z.string().trim().min(1).max(255)).min(1).max(20).optional(),
+  ingredientGroups: z.array(z.array(z.string().trim().min(1).max(1024)).min(1)).min(1).max(20).optional(),
   /**
    * ⚠️ THE EDITOR TOGGLE — "auto-editing" in the owner's words, which mean the
    * HUMAN editing service (2026-08-08: *"auto editing is human editing… the
@@ -207,10 +211,33 @@ async function postHandler(req: NextRequest) {
   }
 
   const storagePaths = parsed.data.storagePaths ?? [];
+  const plannedPostIds = parsed.data.plannedPostIds;
+  if (plannedPostIds && (plannedPostIds.length !== parsed.data.videoCount ||
+      new Set(plannedPostIds).size !== plannedPostIds.length ||
+      (parsed.data.scheduledPostId && parsed.data.scheduledPostId !== plannedPostIds[0]))) {
+    return NextResponse.json({ error: "Choose one distinct planner post for each finished video." }, { status: 400 });
+  }
+  if (Boolean(plannedPostIds) !== Boolean(parsed.data.ingredientGroups) ||
+      (plannedPostIds && (parsed.data.ingredientGroups!.length !== plannedPostIds.length ||
+        new Set(parsed.data.ingredientGroups!.flat()).size !== storagePaths.length ||
+        JSON.stringify(parsed.data.ingredientGroups!.flat().sort()) !== JSON.stringify([...storagePaths].sort())))) {
+    return NextResponse.json({ error: "Assign every source file to exactly one finished video." }, { status: 400 });
+  }
 
   // A receipt for an existing job is history, not a new paid submission.
   const replay = await findExactEditSubmissionReplay(userId!, parsed.data);
   if (replay) return NextResponse.json(replay.body, { status: replay.status });
+  if (plannedPostIds) {
+    const prior = await prisma.editRequest.findFirst({
+      where: { creatorUserId: userId!, scheduledPostId: plannedPostIds[0],
+        plannedPostIds: { not: Prisma.DbNull }, status: { not: "CANCELLED" } },
+      select: { id: true },
+    });
+    if (prior) return NextResponse.json({
+      error: "These planner videos already belong to a paid editing job. Open the existing job to retry or request changes.",
+      reason: "REQUEST_IDENTITY_CONFLICT", editRequestId: prior.id,
+    }, { status: 409 });
+  }
 
   // ── (1) THE SHARED READINESS PREDICATE — the SAME function the page uses to
   // decide whether Submit is live. Two implementations of one rule cannot be
@@ -228,12 +255,12 @@ async function postHandler(req: NextRequest) {
     planEligible: gate.planEligible,
     creditMetered: gate.creditMetered,
     balanceCredits: gate.balanceCredits,
-    requiredCredits: gate.requiredCredits,
+    requiredCredits: gate.requiredCredits * parsed.data.videoCount,
     hasReferenceVideo: parsed.data.referenceVideoId.trim().length > 0,
     // The free trial's subsidised-edit budget, so a creator who has spent it is
     // refused HERE — before the HEAD calls, before the transaction — with the
     // right sentence, rather than being told to buy credits they already have.
-    trialEditsRemaining: gate.trialEditsRemaining,
+    trialEditsRemaining: gate.trialEditsRemaining === null ? null : gate.trialEditsRemaining - parsed.data.videoCount + 1,
     ingredientCount: storagePaths.length,
     // The material/editor pairing (owner, 2026-08-08). This is the ONLY place
     // the browser-reachable half of it is enforced — see the ⚠️ in
@@ -291,7 +318,7 @@ async function postHandler(req: NextRequest) {
         ...(blocker === "PLAN_NOT_ELIGIBLE" ? { upgradeRequired: true } : {}),
         ...(blocker === "INSUFFICIENT_CREDITS"
           ? {
-              requiredCredits: gate.requiredCredits,
+              requiredCredits: gate.requiredCredits * parsed.data.videoCount,
               balanceCredits: gate.balanceCredits,
               shortfallCredits: readiness.shortfallCredits,
             }
@@ -334,8 +361,20 @@ async function postHandler(req: NextRequest) {
   // A request with a null link is exactly a /editing-flow request, which is a
   // fully supported shape.
   let linkedScheduledPostId: string | null = null;
+  let linkedPlannedPostIds: string[] | null = null;
+  if (plannedPostIds) {
+    const owned = await prisma.scheduledPost.findMany({
+      where: { id: { in: plannedPostIds }, userId: userId! },
+      select: { id: true },
+    });
+    if (owned.length !== plannedPostIds.length) {
+      return NextResponse.json({ error: "One or more planner posts are unavailable." }, { status: 400 });
+    }
+    linkedPlannedPostIds = plannedPostIds;
+    linkedScheduledPostId = plannedPostIds[0];
+  }
   const requestedPostId = parsed.data.scheduledPostId?.trim();
-  if (requestedPostId) {
+  if (requestedPostId && !linkedPlannedPostIds) {
     const owned = await prisma.scheduledPost.findFirst({
       where: { id: requestedPostId, userId: userId! },
       select: { id: true },
@@ -357,6 +396,7 @@ async function postHandler(req: NextRequest) {
     title: parsed.data.title ?? null,
     caption: parsed.data.caption ?? null,
     notes: parsed.data.notes ?? null,
+    videoCount: parsed.data.videoCount,
     assets: verified.assets,
     revalidateAssets: async () => {
       try {
@@ -368,6 +408,8 @@ async function postHandler(req: NextRequest) {
       } catch { throw new Error("Could not confirm uploaded files. Retry the same editing request."); }
     },
     scheduledPostId: linkedScheduledPostId,
+    plannedPostIds: linkedPlannedPostIds,
+    ingredientGroups: parsed.data.ingredientGroups ?? null,
     autoEdit: parsed.data.autoEdit,
     clientKey: parsed.data.clientKey ?? null,
   });

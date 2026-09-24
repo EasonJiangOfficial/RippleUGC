@@ -826,6 +826,7 @@ export function NewVideoComposer({
   // a session never inherits the first one's opt-in.
   const [assets, setAssets] = useState<StagedIngredient[]>([]);
   const [autoEdit, setAutoEdit] = useState(false);
+  const [editorVideoCount, setEditorVideoCount] = useState(1);
   /**
    * The creator's directions for the editor (owner, 2026-08-08: "allow a place
    * for notes/directions along with material upload"). Lands on
@@ -2387,6 +2388,7 @@ export function NewVideoComposer({
     // the first one's. The brief goes with it — one post's directions are
     // meaningless on the next.
     setAutoEdit(false);
+    setEditorVideoCount(1);
     setEditorNotes("");
     setTiktokByAccount({});
     setYoutubeByAccount({});
@@ -3516,6 +3518,7 @@ export function NewVideoComposer({
             scheduledPostId,
             // OFF unless the creator ticked the box on the assets step.
             autoEdit,
+            videoCount: editorVideoCount,
             clientKey: editSubmitKeyRef.current,
           });
         const res = await fetch("/api/editing/requests", {
@@ -3555,7 +3558,7 @@ export function NewVideoComposer({
         return false;
       }
     },
-    [assets, autoEdit, campaignId, caption, editorNotes, reference, loadEditGate],
+    [assets, autoEdit, editorVideoCount, campaignId, caption, editorNotes, reference, loadEditGate],
   );
 
   const handleFinish = useCallback(async () => {
@@ -4805,6 +4808,8 @@ export function NewVideoComposer({
               hasReferenceVideo={reference !== null}
               assets={assets}
               autoEdit={autoEdit}
+              videoCount={editorVideoCount}
+              onVideoCountChange={setEditorVideoCount}
               notes={editorNotes}
               uploading={assetsUploading}
               error={assetsError}

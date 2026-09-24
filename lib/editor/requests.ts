@@ -565,6 +565,9 @@ export interface CreateEditRequestInput {
    * planner row LATER from the delivered video.
    */
   scheduledPostId?: string | null;
+  /** Ordered, owned planner rows for a paid multi-output submission. */
+  plannedPostIds?: readonly string[] | null;
+  ingredientGroups?: ReadonlyArray<readonly string[]> | null;
   /**
    * ⚠️ TWO CONCEPTS WEAR THIS NAME. READ BOTH BEFORE CHANGING ANYTHING.
    *
@@ -600,6 +603,8 @@ export interface CreateEditRequestInput {
    * every request raised one at a time.
    */
   batchGroupId?: string | null;
+  /** Finished cuts purchased under this one claim and deadline. */
+  videoCount?: number;
   /**
    * Browser-minted submit key. Same key + same creator = the same request
    * and ONE 4-credit debit. Omitted means every call is a new charge.
@@ -627,6 +632,7 @@ export type CreateEditRequestResult =
         | "PUBLISHING_TRANSPORT_OWNED"
         | "NO_REFERENCE_VIDEO"
         | "INVALID_ASSET_PATH"
+        | "INVALID_VIDEO_COUNT"
         /** `autoEdit: true` with an empty ingredient bundle (owner, 2026-08-08). */
         | "AUTO_EDIT_WITHOUT_MATERIAL"
         /**
@@ -836,9 +842,38 @@ async function attachIngredientsOnDuplicate(
   });
 }
 
+/** A previous paid link may be replaced only after its refund has finished. */
+export function canReuseCancelledBatchLink(request: {
+  status: string;
+  creditsCharged: number;
+  refundedAt: Date | null;
+}): boolean {
+  return request.status === EDIT_REQUEST_STATUS.CANCELLED &&
+    (request.creditsCharged === 0 || request.refundedAt !== null);
+}
+
 export async function createEditRequest(
   input: CreateEditRequestInput,
 ): Promise<CreateEditRequestResult> {
+  const videoCount = input.videoCount ?? 1;
+  if (!Number.isInteger(videoCount) || videoCount < 1 || videoCount > 20) {
+    return { ok: false, status: 400, reason: "INVALID_VIDEO_COUNT",
+      message: "Choose between 1 and 20 finished videos." };
+  }
+  if (input.plannedPostIds && (input.plannedPostIds.length !== videoCount ||
+      new Set(input.plannedPostIds).size !== videoCount ||
+      input.plannedPostIds[0] !== input.scheduledPostId)) {
+    return { ok: false, status: 400, reason: "INVALID_VIDEO_COUNT",
+      message: "Choose one distinct planner post for each finished video." };
+  }
+  if (Boolean(input.plannedPostIds) !== Boolean(input.ingredientGroups) ||
+      (input.ingredientGroups && (input.ingredientGroups.length !== videoCount ||
+        new Set(input.ingredientGroups.flat()).size !== input.ingredientGroups.flat().length ||
+        JSON.stringify(input.ingredientGroups.flat().slice().sort()) !==
+          JSON.stringify((input.assets ?? []).map(asset => asset.storagePath).sort())))) {
+    return { ok: false, status: 400, reason: "INVALID_VIDEO_COUNT",
+      message: "Assign every source file to exactly one finished video." };
+  }
   // ── (1) PLAN GATE — BEFORE ANY CREDIT CODE IS ENTERED. ──────────────────
   if (!isEditRequestEligiblePlan(input.plan)) {
     return {
@@ -931,9 +966,14 @@ export async function createEditRequest(
         id: true,
         creatorUserId: true,
         creditsCharged: true,
+        videoCount: true,
         status: true,
       },
     });
+    if (existing?.creatorUserId === input.creatorUserId && existing.videoCount !== videoCount) {
+      return { ok: false, status: 409, reason: "REQUEST_ALREADY_FINISHED",
+        message: "This submission key already belongs to a request with a different video count." };
+    }
     const collision = resolveClientKeyCollision(existing, input.creatorUserId);
     if (collision) return attachIngredientsOnDuplicate(collision, input);
   }
@@ -941,7 +981,41 @@ export async function createEditRequest(
   const outcome = await prisma.$transaction<CreateEditRequestResult>(
     async (tx) => {
       // Post precedes the creator advisory/credit locks and every child write.
-      if (input.scheduledPostId && !await lockLegacyEditorPost(tx, input.scheduledPostId, input.creatorUserId)) {
+      if (input.plannedPostIds) {
+        // Lock all originals in one stable order before reading a prior paid
+        // link. Concurrent recreates see the winner, and overlapping batches
+        // cannot deadlock by choosing different first output cards.
+        for (const postId of [...input.plannedPostIds].sort()) {
+          if (!await lockLegacyEditorPost(tx, postId, input.creatorUserId)) {
+            return { ok: false, status: 409, reason: "PUBLISHING_TRANSPORT_OWNED", message: EDIT_TRANSPORT_REFUSAL };
+          }
+        }
+        const ownedPosts = await tx.scheduledPost.findMany({
+          where: { id: { in: [...input.plannedPostIds] }, userId: input.creatorUserId },
+          select: { id: true, referenceVideoId: true, videoId: true, publishJobId: true, batchEditRequestId: true,
+            _count: { select: { targets: true } },
+            editAssets: { where: { uploadedAt: { not: null } }, select: { id: true }, take: 1 } },
+        });
+        if (ownedPosts.length !== input.plannedPostIds.length ||
+            ownedPosts.some((post) => !post.referenceVideoId || post.editAssets.length === 0 ||
+              post.videoId !== null || post.publishJobId !== null || post._count.targets !== 0)) {
+          return { ok: false, status: 409, reason: "INVALID_VIDEO_COUNT",
+            message: "Each source post must have its reference and clips, with no scheduled video or publish job, before editing starts." };
+        }
+        const priorIds = [...new Set(ownedPosts.map((post) => post.batchEditRequestId).filter((id): id is string => id !== null))];
+        if (priorIds.length) {
+          const prior = await tx.editRequest.findMany({
+            where: { id: { in: priorIds }, creatorUserId: input.creatorUserId },
+            select: { id: true, status: true, creditsCharged: true, refundedAt: true },
+          });
+          // A cancelled, fully refunded request is historical evidence, not an
+          // active hold. Never replace an active/delivered or unrefunded link.
+          if (prior.length !== priorIds.length || prior.some((request) => !canReuseCancelledBatchLink(request))) {
+            return { ok: false, status: 409, reason: "INVALID_VIDEO_COUNT",
+              message: "A source post is still linked to an editing job. Finish or refund that job before retrying." };
+          }
+        }
+      } else if (input.scheduledPostId && !await lockLegacyEditorPost(tx, input.scheduledPostId, input.creatorUserId)) {
         return { ok: false, status: 409, reason: "PUBLISHING_TRANSPORT_OWNED", message: EDIT_TRANSPORT_REFUSAL };
       }
       // ── (3) THE FREE TRIAL'S SUBSIDISED-EDIT CAP. ───────────────────────
@@ -983,9 +1057,14 @@ export async function createEditRequest(
             id: true,
             creatorUserId: true,
             creditsCharged: true,
+            videoCount: true,
             status: true,
           },
         });
+        if (existing?.creatorUserId === input.creatorUserId && existing.videoCount !== videoCount) {
+          return { ok: false, status: 409, reason: "REQUEST_ALREADY_FINISHED",
+            message: "This submission key already belongs to a request with a different video count." };
+        }
         // Returning COMMITS (see the note above), and that is safe on both
         // arms: the only statement so far is the advisory lock, and neither a
         // duplicate nor a refusal has written anything to commit.
@@ -1051,6 +1130,7 @@ export async function createEditRequest(
         input.creatorUserId,
         creator,
         now,
+        videoCount,
       );
       if (!budget.allowed) {
         return {
@@ -1074,7 +1154,7 @@ export async function createEditRequest(
         userId: input.creatorUserId,
         plan: input.plan,
         action: "EDIT",
-        unitCount: 1,
+        unitCount: videoCount,
         refType: EDIT_REQUEST_REF_TYPE,
         refId: editRequestId,
         idempotencyKey: editRequestChargeKey(editRequestId),
@@ -1114,6 +1194,8 @@ export async function createEditRequest(
           // The planner row this was raised from (composer Plan path), or null
           // for the /editing flow where Q12.6 mints one later.
           scheduledPostId: input.scheduledPostId ?? null,
+          plannedPostIds: input.plannedPostIds ? [...input.plannedPostIds] : undefined,
+          ingredientGroups: input.ingredientGroups ? input.ingredientGroups.map(group => [...group]) : undefined,
           // ── THE AUTO-EDIT PAIR. Derived TOGETHER from one input, by the one
           // function that owns the mapping, so `autoEdit=false` with a stage
           // (an automated pass queued over footage nobody consented to) is not
@@ -1139,6 +1221,7 @@ export async function createEditRequest(
           trialSubsidised: budget.subsidised,
           status: EDIT_REQUEST_STATUS.AVAILABLE,
           creditsCharged,
+          videoCount,
           claimDeadlineAt,
           batchGroupId: input.batchGroupId ?? null,
           ...(input.assets && input.assets.length > 0
@@ -1179,7 +1262,15 @@ export async function createEditRequest(
 
       // Set the board default exactly once, in the same transaction as intake.
       // Duplicate submissions return above and preserve the creator's later move.
-      if (input.scheduledPostId) {
+      if (input.plannedPostIds) {
+        const linked = await tx.scheduledPost.updateMany({
+          where: { id: { in: [...input.plannedPostIds] }, userId: input.creatorUserId },
+          data: { creativePhase: "EDITING", batchEditRequestId: editRequestId },
+        });
+        if (linked.count !== input.plannedPostIds.length) {
+          throw new Error("A planner post disappeared while submitting the batch.");
+        }
+      } else if (input.scheduledPostId) {
         await tx.scheduledPost.updateMany({
           where: { id: input.scheduledPostId, userId: input.creatorUserId },
           data: { creativePhase: "EDITING" },
@@ -1680,6 +1771,7 @@ async function attachDeliveredCutInTx(
   args: {
     editRequestId: string;
     assetPath: string;
+    deliveryIndex: number;
     now: Date;
     /** Who cut it — stamped on the post as `editedByUserId`. */
     editorUserId: string;
@@ -1691,8 +1783,12 @@ async function attachDeliveredCutInTx(
 ): Promise<void> {
   const request = await tx.editRequest.findUnique({
     where: { id: args.editRequestId },
-    select: { creatorUserId: true, scheduledPostId: true },
+    select: { creatorUserId: true, scheduledPostId: true, plannedPostIds: true },
   });
+  const planned = Array.isArray(request?.plannedPostIds) ? request.plannedPostIds : null;
+  const targetPostId = planned
+    ? (typeof planned[args.deliveryIndex] === "string" ? planned[args.deliveryIndex] as string : null)
+    : args.deliveryIndex === 0 ? request?.scheduledPostId : null;
   // No planner row to link, or no creator to own the Video we would mint.
   //
   // ⚠️ THE CREATOR ARM IS THE SHARP ONE. `Video.userId` is NOT NULL, so a
@@ -1702,7 +1798,7 @@ async function attachDeliveredCutInTx(
   // status CLAIMED, which is OUTSTANDING and blocks the account delete), but
   // returning early is the difference between "nothing to link" and "the
   // delivery exploded".
-  if (!request?.scheduledPostId || !request.creatorUserId) return;
+  if (!targetPostId || !request?.creatorUserId) return;
 
   await tx.video.createMany({
     data: [
@@ -1731,7 +1827,7 @@ async function attachDeliveredCutInTx(
   // Scoped on `userId` as well as the id: `EditRequest.scheduledPostId` is
   // SetNull-on-delete, so it can name a row that has moved on or gone.
   await tx.scheduledPost.updateMany({
-    where: { id: request.scheduledPostId, userId: request.creatorUserId },
+    where: { id: targetPostId, userId: request.creatorUserId },
     data: {
       editedVideoId: video.id,
       editorDeliveredAt: args.now,
@@ -1771,14 +1867,15 @@ export async function deliverEditRequest(
   editRequestId: string,
   editorUserId: string,
   actingBrandId: string | null,
-  delivery: { assetPath: string; note?: string | null },
+  delivery: { assetPath?: string; assetPaths?: string[]; note?: string | null },
 ): Promise<DeliverEditRequestResult> {
-  const assetPath = (delivery.assetPath ?? "").trim();
-  if (!assetPath) {
+  const assetPaths = delivery.assetPaths?.map((path) => path.trim()) ?? [delivery.assetPath?.trim() ?? ""];
+  const assetPath = assetPaths[0];
+  if (!assetPath || assetPaths.length > 20 || new Set(assetPaths).size !== assetPaths.length) {
     return {
       ok: false,
       status: 400,
-      message: "Attach the finished video before marking this request delivered.",
+      message: "Attach each finished video once before marking this request delivered.",
     };
   }
 
@@ -1787,7 +1884,7 @@ export async function deliverEditRequest(
   // owned by the CREATOR. Anything outside this request's own namespace is
   // refused — see `isOwnedEditDeliveryPath`. The presign route mints keys inside
   // this prefix server-side, so a legitimate editor never sees this branch.
-  if (!isOwnedEditDeliveryPath(assetPath, editRequestId)) {
+  if (!assetPaths.every((path) => isOwnedEditDeliveryPath(path, editRequestId))) {
     return {
       ok: false,
       status: 400,
@@ -1815,17 +1912,27 @@ export async function deliverEditRequest(
   // at an object outside the request's own prefix. Deliberately OUTSIDE the
   // transaction: a network round-trip inside one holds row locks for its
   // duration.
-  const head = await headObject(assetPath).catch(() => null);
+  const heads = await Promise.all(assetPaths.map((path) => headObject(path).catch(() => null)));
 
   const now = new Date();
   const result = await prisma.$transaction<DeliverEditRequestResult>(
     async (tx) => {
       const linked = await tx.editRequest.findFirst({
         where: { id: editRequestId, editorUserId, ...scopeWhere },
-        select: { scheduledPostId: true, creatorUserId: true },
+        select: { scheduledPostId: true, creatorUserId: true, videoCount: true, plannedPostIds: true },
       });
+      if (linked && assetPaths.length !== linked.videoCount) {
+        return { ok: false, status: 400, message: `Attach exactly ${linked.videoCount} finished videos.` };
+      }
       if (linked?.scheduledPostId && !await lockLegacyEditorPost(tx, linked.scheduledPostId, linked.creatorUserId)) {
         return { ok: false, status: 409, message: EDIT_TRANSPORT_REFUSAL };
+      }
+      if (linked && Array.isArray(linked.plannedPostIds)) {
+        for (const postId of linked.plannedPostIds.filter((id): id is string => typeof id === "string").sort()) {
+          if (postId !== linked.scheduledPostId && !await lockLegacyEditorPost(tx, postId, linked.creatorUserId)) {
+            return { ok: false, status: 409, message: EDIT_TRANSPORT_REFUSAL };
+          }
+        }
       }
       const flip = await tx.editRequest.updateMany({
         where: {
@@ -1840,6 +1947,7 @@ export async function deliverEditRequest(
           status: EDIT_REQUEST_STATUS.DELIVERED,
           deliveredAt: now,
           deliveredAssetPath: assetPath,
+          deliveredVideoCount: assetPaths.length,
           deliveryNote: delivery.note ?? null,
           // The delivery timer is spent.
           deliveryDeadlineAt: null,
@@ -1866,17 +1974,25 @@ export async function deliverEditRequest(
         };
       }
 
+      await tx.editRequestDelivery.deleteMany({ where: { editRequestId } });
+      await tx.editRequestDelivery.createMany({
+        data: assetPaths.map((path, index) => ({ editRequestId, index, assetPath: path, deliveredAt: now })),
+      });
+
       // The cut is now the post's final video — see `attachDeliveredCutInTx`.
       // Inside THIS transaction, deliberately: a delivery that commits without
       // its attachment is precisely the bug being fixed.
-      await attachDeliveredCutInTx(tx, {
-        editRequestId,
-        assetPath,
-        now,
-        editorUserId,
-        contentType: head?.contentType ?? null,
-        contentLength: head?.contentLength ?? null,
-      });
+      for (const [deliveryIndex, path] of assetPaths.entries()) {
+        await attachDeliveredCutInTx(tx, {
+          editRequestId,
+          assetPath: path,
+          deliveryIndex,
+          now,
+          editorUserId,
+          contentType: heads[deliveryIndex]?.contentType ?? null,
+          contentLength: heads[deliveryIndex]?.contentLength ?? null,
+        });
+      }
 
       // ⚠️ NOT THE PAY POINT ANY MORE — A BACKSTOP, AND DELIBERATELY KEPT.
       //
@@ -3005,6 +3121,8 @@ export async function requestEditRevision(
           status: true,
           editorUserId: true,
           deliveredAssetPath: true,
+          videoCount: true,
+          plannedPostIds: true,
           // The planner row the rejected cut is currently attached to.
           scheduledPostId: true,
         },
@@ -3061,11 +3179,29 @@ export async function requestEditRevision(
       if (row.scheduledPostId && !await lockLegacyEditorPost(tx, row.scheduledPostId, creatorUserId)) {
         return { ok: false, status: 409, message: EDIT_TRANSPORT_REFUSAL };
       }
+      if (Array.isArray(row.plannedPostIds)) {
+        for (const postId of row.plannedPostIds.filter((id): id is string => typeof id === "string").sort()) {
+          if (postId !== row.scheduledPostId && !await lockLegacyEditorPost(tx, postId, creatorUserId)) {
+            return { ok: false, status: 409, message: EDIT_TRANSPORT_REFUSAL };
+          }
+        }
+      }
 
       // (b) The round number. Counted inside the transaction; the unique index
       // is what actually makes it safe (see the docblock).
       const revisionNumber =
         (await tx.editRequestRevision.count({ where: { editRequestId } })) + 1;
+
+      const priorDeliveries = await tx.editRequestDelivery.findMany({
+        where: { editRequestId },
+        select: { index: true, assetPath: true },
+        orderBy: { index: "asc" },
+      });
+      const supersededAssetPaths = row.videoCount === 1 && row.deliveredAssetPath
+          ? [{ index: 0, assetPath: row.deliveredAssetPath }]
+          : priorDeliveries.length > 0
+            ? priorDeliveries.map(({ index, assetPath }) => ({ index, assetPath }))
+            : row.deliveredAssetPath ? [{ index: 0, assetPath: row.deliveredAssetPath }] : [];
 
       // (c) Record the feedback FIRST, keeping the cut we are about to unhook.
       await tx.editRequestRevision.create({
@@ -3075,6 +3211,7 @@ export async function requestEditRevision(
           note: trimmed,
           requestedByUserId: creatorUserId,
           supersededAssetPath: row.deliveredAssetPath,
+          supersededAssetPaths,
         },
       });
 
@@ -3095,6 +3232,7 @@ export async function requestEditRevision(
           // not a loss — it is what stops the page from offering a download of
           // a video the creator has just rejected.
           deliveredAssetPath: null,
+          deliveredVideoCount: 0,
           deliveredAt: null,
           deliveryNote: null,
           deliveryDeadlineAt,
@@ -3122,20 +3260,19 @@ export async function requestEditRevision(
       // The post check comes FIRST: a request with no planner row (the /editing
       // flow) has nothing to unhook, so it must not pay for a video lookup
       // either.
-      const superseded =
-        row.scheduledPostId && row.deliveredAssetPath
-          ? await tx.video.findUnique({
-              where: { storagePath: row.deliveredAssetPath },
-              select: { id: true },
-            })
-          : null;
-      if (row.scheduledPostId && superseded) {
+      const planned = Array.isArray(row.plannedPostIds) ? row.plannedPostIds : null;
+      for (const { index, assetPath } of supersededAssetPaths) {
+        const postId = planned
+          ? (typeof planned[index] === "string" ? planned[index] : null)
+          : index === 0 ? row.scheduledPostId : null;
+        if (!postId) continue;
+        const superseded = await tx.video.findUnique({
+          where: { storagePath: assetPath },
+          select: { id: true },
+        });
+        if (!superseded) continue;
         await tx.scheduledPost.updateMany({
-          where: {
-            id: row.scheduledPostId,
-            userId: creatorUserId,
-            editedVideoId: superseded.id,
-          },
+          where: { id: postId, userId: creatorUserId, editedVideoId: superseded.id },
           data: {
             editedVideoId: null,
             editorDeliveredAt: null,

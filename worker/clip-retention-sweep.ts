@@ -88,6 +88,7 @@ export interface RetentionPostRow {
   editDeliveryDueAt?: Date | null;
   targets: { status: string; publishedAt: Date | null }[];
   plannedEditRequests: { status: string }[];
+  batchEditRequest?: { status: string } | null;
 }
 
 /**
@@ -127,7 +128,7 @@ export function postBlocksClipDeletion(
   if (
     post.plannedEditRequests.some((r) =>
       (EDIT_IN_FLIGHT as readonly string[]).includes(r.status),
-    )
+    ) || (post.batchEditRequest && (EDIT_IN_FLIGHT as readonly string[]).includes(post.batchEditRequest.status))
   ) {
     return "edit-in-flight";
   }
@@ -193,6 +194,7 @@ const POST_SELECT = {
   creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
   targets: { select: { status: true, publishedAt: true } },
   plannedEditRequests: { select: { status: true } },
+  batchEditRequest: { select: { status: true } },
 } as const;
 
 function toRow(p: {
@@ -203,6 +205,7 @@ function toRow(p: {
   editDeliveryDueAt?: Date | null;
   targets: { status: string; publishedAt: Date | null }[];
   plannedEditRequests: { status: string }[];
+  batchEditRequest?: { status: string } | null;
 }): RetentionPostRow {
   return p;
 }

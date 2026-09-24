@@ -50,6 +50,7 @@ import {
   NO_OPEN_PAID_EDIT_REQUEST_WHERE,
   NOT_OUT_AT_EDITOR_WHERE,
   isOutAtEditor,
+  hasOpenPaidEditRequest,
 } from "@/lib/posts/editor-hold";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -490,6 +491,7 @@ export async function recoverOverdueScheduledPosts(
       // CAS are not one transaction.
       creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
       plannedEditRequests: { select: { status: true } },
+      batchEditRequest: { select: { status: true } },
     },
   });
 
@@ -543,7 +545,7 @@ export async function recoverOverdueScheduledPosts(
     // transaction: a post handed to an editor in between would still be
     // re-enqueued, and the worker would refuse it. Defence in depth, one row's
     // worth of already-selected data, no extra query.
-    if (isOutAtEditor(post)) continue;
+    if (isOutAtEditor(post) || hasOpenPaidEditRequest(post)) continue;
 
     const won = await reEnqueueScheduledPublish({
       postId: post.id,

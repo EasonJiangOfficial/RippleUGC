@@ -58,6 +58,7 @@ export interface ReviewLinkEligibilityInput {
   readonly plannedEditRequests: ReadonlyArray<{
     readonly status?: string | null;
   }>;
+  readonly batchEditRequest?: { readonly status?: string | null } | null;
 }
 
 /**

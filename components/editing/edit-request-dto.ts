@@ -83,6 +83,8 @@ export interface CreatorRequestDto {
   referenceVideoType?: string | null;
   referenceVideoSnapshot?: unknown;
   assets: Array<{ id: string; kind: string; filename: string; sizeBytes: number }>;
+  videoCount?: number;
+  deliveries?: Array<{ index: number; assetPath: string; addedScheduledPostId: string | null }>;
   creditsCharged: number;
   refundedAt: string | null;
   claimDeadlineAt: string;
