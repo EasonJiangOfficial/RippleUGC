@@ -4,34 +4,13 @@ import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { AnimatePresence } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import {
-  Users,
-  Settings,
-  Shield,
-  BarChart3,
-  DollarSign,
-  Sparkles,
-  LayoutTemplate,
-  AlertOctagon,
-  Megaphone,
-  Link2,
-  GraduationCap,
-  Map as MapIcon,
-  Route as RouteIcon,
-  FolderOpen,
-  PhoneCall,
-  Gift,
-  FileText,
-  Film,
-  Calculator,
-  Landmark,
-} from "lucide-react";
 import type {
   AdminStats,
   SiteSettingsData,
   UsageData,
 } from "./components/AdminUI";
 import AdminStatsTab from "./components/AdminStatsTab";
+import AdminOverviewTab from "./components/AdminOverviewTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminCampaignsTab from "./components/AdminCampaignsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
@@ -57,7 +36,9 @@ import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
 import AdminCreatorRoadmapTab from "./components/AdminCreatorRoadmapTab";
 import AdminEditorResourcesTab from "./components/AdminEditorResourcesTab";
 import { PORTFOLIO_BUILDER_ENABLED } from "@/lib/portfolio/builder-enabled";
-import { AdminNav, type AdminNavItem } from "./components/AdminNav";
+import { AdminNav } from "./components/AdminNav";
+import { visibleAdminSections } from "@/lib/admin/admin-navigation";
+import { ADMIN_TABS } from "@/lib/admin/admin-tabs";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
   readAdminApiResponse,
@@ -99,6 +80,8 @@ export default function AdminPage() {
   const can = (g: AdminGrant): boolean => isFullAdmin || grants.includes(g);
 
   const [stats, setStats] = useState<AdminStats | null>(null);
+  const [statsError, setStatsError] = useState(false);
+  const [statsDetailsOpen, setStatsDetailsOpen] = useState(false);
   const [settings, setSettings] = useState<SiteSettingsData | null>(null);
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
@@ -151,6 +134,7 @@ export default function AdminPage() {
   } | null>(null);
 
   useEffect(() => {
+    if (!isFullAdmin && !grants.includes("page:system-health")) return;
     let cancelled = false;
     const tick = async (): Promise<void> => {
       // Skip while the tab is hidden (codex MEDIUM #12) — admin doesn't
@@ -165,7 +149,10 @@ export default function AdminPage() {
       }
       try {
         const res = await fetch("/api/admin/alerts/count");
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!cancelled) setSystemAlertCounts(null);
+          return;
+        }
         const json = (await res.json()) as {
           info: number;
           warn: number;
@@ -176,7 +163,7 @@ export default function AdminPage() {
         };
         if (!cancelled) setSystemAlertCounts(json);
       } catch {
-        // Best-effort polling — ignore transient errors.
+        if (!cancelled) setSystemAlertCounts(null);
       }
     };
     void tick();
@@ -190,7 +177,7 @@ export default function AdminPage() {
       window.clearInterval(iv);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [isFullAdmin, grants.includes("page:system-health")]);
 
   // ─── Load usage data ───────────────────────────────────────────────────────
 
@@ -213,16 +200,19 @@ export default function AdminPage() {
   // ─── Try loading stats on mount (checks if cookie is valid) ──────────────
 
   const loadStats = useCallback(async () => {
+    setStatsError(false);
     try {
       const res = await fetch("/api/admin");
       if (res.ok) {
         const data = await res.json();
         setStats(data);
+      } else {
+        setStatsError(true);
       }
       // A scoped admin without `page:stats` gets a 403 here and that is
       // correct — they simply have no stats. It is not an auth failure.
     } catch {
-      // ignore
+      setStatsError(true);
     }
   }, []);
 
@@ -260,19 +250,23 @@ export default function AdminPage() {
     if (canSettings) loadSettings();
   }, [canSettings, loadSettings]);
 
-  useEffect(() => {
-    if (canStats) loadUsageData();
-  }, [canStats, loadUsageData]);
-
   // Reload usage when range changes
   useEffect(() => {
-    if (canStats) loadUsageData(usageRange);
-  }, [usageRange, canStats, loadUsageData]);
+    if (canStats && statsDetailsOpen) loadUsageData(usageRange);
+  }, [usageRange, canStats, statsDetailsOpen, loadUsageData]);
 
   // ─── Settings save ─────────────────────────────────────────────────────────
 
   const handleSaveSettings = async () => {
     if (!settingsForm) return;
+    // These three controls PATCH independently from their cards. Excluding
+    // them also prevents a delayed site save from replaying stale values.
+    const {
+      brandSeatPriceUsd: _brandSeatPriceUsd,
+      brandCalendlyUrl: _brandCalendlyUrl,
+      partnerCallBookingUrl: _partnerCallBookingUrl,
+      ...sitePayload
+    } = settingsForm;
     setSaving(true);
     setSaveSuccess(false);
 
@@ -280,16 +274,30 @@ export default function AdminPage() {
       const res = await fetch("/api/admin/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settingsForm),
+        body: JSON.stringify(sitePayload),
       });
 
       if (res.ok) {
         const data = await res.json();
         setSettings(data);
-        setSettingsForm(data);
+        setSettingsForm((current) => {
+          if (!current) return current;
+          const next = { ...current } as Record<string, unknown>;
+          const currentFields = current as unknown as Record<string, unknown>;
+          const sentFields = sitePayload as Record<string, unknown>;
+          const returnedFields = data as Record<string, unknown>;
+          for (const key of Object.keys(sentFields)) {
+            // Keep a field changed while this request was in flight. The
+            // independent card fields are absent from sentFields entirely.
+            if (Object.is(currentFields[key], sentFields[key]) && key in returnedFields) {
+              next[key] = returnedFields[key];
+            }
+          }
+          return next as unknown as SiteSettingsData;
+        });
         /**
          * The server STRIPS the settings this admin may not write rather than
-         * refusing the whole form (the Save button PATCHes every field). Say so
+         * refusing the whole form (the Save button PATCHes every site field). Say so
          * out loud — a silent partial save is how an operator ends up believing
          * a payout rail is off when it is not.
          */
@@ -682,82 +690,8 @@ export default function AdminPage() {
 
   // ─── Admin dashboard ───────────────────────────────────────────────────────
 
-  // Single source of truth for the admin tab strip. Order is the visible
-  // order in the navbar; the slug must match `lib/admin/admin-tabs.ts`.
-  const navItems: AdminNavItem[] = [
-    { id: "stats", label: "Stats", icon: BarChart3 },
-    { id: "manage", label: "Manage", icon: Users },
-    { id: "campaigns", label: "UGC Deals", icon: Megaphone },
-    { id: "boosted-accounts", label: "Boosted Accounts", icon: Link2 },
-    // Beside Boosted Accounts on purpose: a row in the partner-call queue is
-    // resolved by attaching an account on that tab.
-    { id: "partner-calls", label: "Partner Calls", icon: PhoneCall },
-    { id: "admins", label: "Admins", icon: Shield },
-    { id: "settings", label: "Settings", icon: Settings },
-    { id: "referrals", label: "Referrals", icon: Gift },
-    { id: "costs", label: "Costs", icon: DollarSign },
-    { id: "invoices", label: "Invoices", icon: FileText },
-    { id: "credit-calculator", label: "Credit Calculator", icon: Calculator },
-    { id: "escrow", label: "Escrow", icon: Landmark },
-    { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
-    // GATED ON THE KILL SWITCH. The old generated-static-site portfolio
-    // builder is retired (lib/portfolio/builder-enabled.ts, owner 2026-08-27),
-    // and the middleware 404s every one of its routes — so the tab was a live
-    // button leading to a screen where every panel errors. Flip
-    // PORTFOLIO_BUILDER_ENABLED back to true and the tab returns with it.
-    ...(PORTFOLIO_BUILDER_ENABLED
-      ? [{ id: "portfolio-builder" as const, label: "Portfolio Builder", icon: LayoutTemplate }]
-      : []),
-    // TOMBSTONE (2026-08-14): the `ultra-managed` "Managed Creators" tab was
-    // deleted with the Ripple-operated managed-creator program (owner: "VA and
-    // editor service should be on brand and community side not ripple side").
-    // The VA/editor product itself lives on, org-side: /brand/team/va,
-    // /community/team/va and the VA's own /va workspace. Do not re-add a
-    // Ripple-run roster tab here.
-    { id: "editors", label: "Editors", icon: Film },
-    // Ripple's own editor-training course. The learner half is /editor/course.
-    { id: "editor-course", label: "Editor Course", icon: GraduationCap },
-    {
-      id: "editor-roadmap",
-      label: "Editor Roadmap",
-      icon: MapIcon,
-      hint: "Ripple editors",
-    },
-    {
-      id: "creator-roadmap",
-      label: "Creator Roadmap",
-      icon: RouteIcon,
-      hint: "Creator onboarding",
-    },
-    { id: "editor-resources", label: "Editor Resources", icon: FolderOpen },
-    {
-      id: "system-health",
-      label: "System Health",
-      icon: AlertOctagon,
-      badge: systemAlertCounts?.total ?? 0,
-      // Three rungs, deliberately: RED for an active failure (critical/error),
-      // AMBER for a WARN that has stopped being transient (open >= 72 h or
-      // >= 50 occurrences — lib/alerts/persistent-warn.ts), MUTED for routine
-      // open warnings that clear themselves. Making every WARN red would put
-      // the badge permanently in alarm and hide the real ones, which is exactly
-      // how SCRAPE_PROVIDER_PAYMENT_REQUIRED got ignored 422 times.
-      badgeTone:
-        (systemAlertCounts?.critical ?? 0) > 0 || (systemAlertCounts?.error ?? 0) > 0
-          ? "danger"
-          : (systemAlertCounts?.persistentWarn ?? 0) > 0
-            ? "warning"
-            : "muted",
-    },
-    // Jobs already lives under Editors. Keep the standalone entry only for
-    // scoped staff who can see jobs but cannot access the editor roster.
-    ...(!can("page:editors") ? [{ id: "edit-jobs" as const, label: "Edit jobs", icon: Film }] : []),
-  ];
-
-  const visibleNavItems = allowedTabs
-    ? navItems.filter((item) => allowedTabs.includes(item.id))
-    : navItems;
-
-  const stripIsEmpty = allowedTabs !== null && visibleNavItems.length === 0;
+  const sections = visibleAdminSections(allowedTabs ?? ADMIN_TABS, PORTFOLIO_BUILDER_ENABLED);
+  const stripIsEmpty = sections.length === 0;
 
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
     setActiveTab(next);
@@ -766,29 +700,14 @@ export default function AdminPage() {
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-6">
-        {/* Header — stacks on narrow viewports, splits on wide. */}
-        <div className="space-y-4 lg:flex lg:items-start lg:justify-between lg:gap-6 lg:space-y-0">
-          <div className="min-w-0">
-            <p className="text-micro flex items-center gap-1.5 uppercase text-themed-dim">
-              <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              Platform
-            </p>
-            <h1 className="text-heading-2 mt-1.5 text-themed [&_em]:font-medium [&_em]:not-italic">
-              <em>Admin</em> Panel
-            </h1>
-            <p className="text-caption mt-1.5 text-themed-muted">
-              Platform overview, site settings, and operations
-            </p>
-          </div>
-        </div>
-
-        {/* Brand-aligned tab strip — single row, edge-faded scroll on narrow
-            viewports. Replaces the old `flex-wrap` row that overflowed at
-            1024px and produced jagged double-rows at 1280px. */}
+        <h1 className="text-heading-2 text-themed">Admin</h1>
         <AdminNav
-          items={visibleNavItems}
-          activeTab={effectiveTab === "edit-jobs" && can("page:editors") ? "editors" : effectiveTab}
+          sections={sections}
+          activeTab={effectiveTab}
           onSelect={handleSelectTab}
+          systemAlertCount={can("page:system-health") ? systemAlertCounts?.total : undefined}
+          systemAlertTone={(systemAlertCounts?.critical ?? 0) > 0 || (systemAlertCounts?.error ?? 0) > 0
+            ? "danger" : (systemAlertCounts?.persistentWarn ?? 0) > 0 ? "warning" : "muted"}
         />
 
         {droppedSettings.length > 0 && (
@@ -844,21 +763,32 @@ export default function AdminPage() {
               canReviewCredits={can("manage.credits")}
             />
           ) : effectiveTab === "stats" ? (
-            <AdminStatsTab
+            <AdminOverviewTab
               stats={stats}
-              usageData={usageData}
-              usageRange={usageRange}
-              usageLoading={usageLoading}
-              deletingId={deletingId}
-              togglingPlanId={togglingPlanId}
-              togglingAdminRoleId={togglingAdminRoleId}
-              togglingOnboardingId={togglingOnboardingId}
-              currentUserId={currentUserId}
-              onSetUsageRange={setUsageRange}
-              onDeleteBrand={handleDeleteBrand}
-              onSetPlan={handleSetPlan}
-              onToggleAdminRole={handleToggleAdminRole}
-              onToggleOnboarding={handleToggleOnboarding}
+              statsError={statsError}
+              onRetryStats={loadStats}
+              systemAlertCounts={can("page:system-health") ? systemAlertCounts : null}
+              canViewSystemHealth={can("page:system-health")}
+              canViewEditors={can("page:editors")}
+              canViewPartnerCalls={can("page:partner-calls")}
+              onSelectTab={handleSelectTab}
+              onDetailsOpen={() => setStatsDetailsOpen(true)}
+              renderDetails={() => <AdminStatsTab
+                stats={stats}
+                usageData={usageData}
+                usageRange={usageRange}
+                usageLoading={usageLoading}
+                deletingId={deletingId}
+                togglingPlanId={togglingPlanId}
+                togglingAdminRoleId={togglingAdminRoleId}
+                togglingOnboardingId={togglingOnboardingId}
+                currentUserId={currentUserId}
+                onSetUsageRange={setUsageRange}
+                onDeleteBrand={handleDeleteBrand}
+                onSetPlan={handleSetPlan}
+                onToggleAdminRole={handleToggleAdminRole}
+                onToggleOnboarding={handleToggleOnboarding}
+              />}
             />
           ) : effectiveTab === "campaigns" ? (
             <AdminCampaignsTab />

@@ -120,7 +120,7 @@ function renderManage(
   ) => void = noop,
   onSetTrialDays: (userId: string, days: number) => void = noop,
 ) {
-  return render(
+  const result = render(
     <AdminManageTab
       stats={statsWith(rows)}
       deletingId={null}
@@ -143,6 +143,8 @@ function renderManage(
       onLoadStats={noop}
     />,
   );
+  fireEvent.click(screen.getByRole("button", { name: "Account actions for Creator One" }));
+  return result;
 }
 
 /**

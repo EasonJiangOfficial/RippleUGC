@@ -53,6 +53,7 @@ import {
   type AdminGrant,
 } from "@/lib/admin/surfaces";
 import { filterUnreadableSettings } from "@/lib/admin/settings-permissions";
+import { visibleAdminSections } from "@/lib/admin/admin-navigation";
 import { PORTFOLIO_BUILDER_ENABLED } from "@/lib/portfolio/builder-enabled";
 
 const ROOT = process.cwd();
@@ -395,11 +396,8 @@ describe("hole 10 — the retired Portfolio Builder tab is off the tab bar", () 
   it("the nav entry is behind the kill switch, which is currently off", () => {
     const src = fs.readFileSync(path.join(ROOT, "app/admin/page.tsx"), "utf8");
     expect(PORTFOLIO_BUILDER_ENABLED).toBe(false);
-    expect(src).toContain("...(PORTFOLIO_BUILDER_ENABLED");
-    // The label must not appear in the array unguarded.
-    const unguarded = /\{\s*id:\s*"portfolio-builder"/.exec(
-      src.replace(/\.\.\.\(PORTFOLIO_BUILDER_ENABLED[\s\S]*?: \[\]\),/, ""),
-    );
-    expect(unguarded).toBeNull();
+    expect(src).toContain("visibleAdminSections(allowedTabs ?? ADMIN_TABS, PORTFOLIO_BUILDER_ENABLED)");
+    expect(visibleAdminSections(["portfolio-builder"], PORTFOLIO_BUILDER_ENABLED)).toEqual([]);
+    expect(visibleAdminSections(["portfolio-builder"], true)[0]?.tabs[0]?.id).toBe("portfolio-builder");
   });
 });

@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/Badge";
 import { AffiliationTag } from "@/components/ui/AffiliationTag";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { useState } from "react";
-import { Users, Building2, Users2, Trash2, LogIn, RotateCcw, Coins, MailCheck } from "lucide-react";
+import { Users, Building2, Users2, Trash2, LogIn, RotateCcw, MailCheck } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
 import { AdminPlanControl } from "./AdminPlanControl";
 import CreateOrgCard from "./CreateOrgCard";
@@ -98,6 +98,7 @@ export default function AdminManageTab({
   /** Which creator's credit panel is open, if any. One at a time — an
    *  operator adjusting money should be looking at one account. */
   const [profilePerson, setProfilePerson] = useState<{ id: string; name: string | null; email: string } | null>(null);
+  const [openAccountId, setOpenAccountId] = useState<string | null>(null);
 
   /**
    * Mark an account's email verified by hand — THE support escape hatch.
@@ -254,12 +255,12 @@ export default function AdminManageTab({
 
       {/* ── Creator List ──────────────────────────────────────── */}
       {stats && stats.posts.allUsers.length > 0 && (
-        <Card className="p-5">
-          <h2 className="text-body-sm text-themed mb-4 flex items-center gap-2">
+        <Card className="px-4 py-3">
+          <h2 className="text-body-sm text-themed flex items-center gap-2 pb-2">
             <Users className="h-4 w-4 text-themed-dim" />
             Creators ({stats.posts.allUsers.length})
           </h2>
-          <div className="space-y-2">
+          <div className="divide-y divide-themed border-t border-themed">
             {stats.posts.allUsers.map((u) => {
               /**
                * ═══ WHAT THE TRIAL PILL SAYS ═══════════════════════════════
@@ -293,9 +294,10 @@ export default function AdminManageTab({
                   : "no trial";
               return (
               <div key={u.id}>
-              <div className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors">
-                <span className="flex-1 min-w-0 flex items-center gap-1.5">
-                  <span className="text-sm text-themed truncate">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5 hover:bg-[var(--surface-hover)] transition-colors">
+                <div className="min-w-0 flex-1 basis-48">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm text-themed break-words">
                     {u.name || u.email}
                   </span>
                   {/* Affiliation badges — derived from org memberships/team
@@ -327,8 +329,29 @@ export default function AdminManageTab({
                       Staff
                     </AffiliationTag>
                   )}
-                </span>
-                <span className="text-xs text-themed-dim">{u.email}</span>
+                </div>
+                <p className="text-xs text-themed-dim break-all">{u.email}</p>
+                </div>
+                <span className="text-xs text-themed-muted">{u.plan} · {u.adminRole === "ADMIN" ? "Admin" : "User"} · {trialState} · {u.postCount} posts</span>
+                {canReviewCredits && (
+                  <button
+                    onClick={() => setProfilePerson({ id: u.id, name: u.name, email: u.email })}
+                    aria-label={`View profile for ${u.name || u.email}`}
+                    aria-haspopup="dialog"
+                    data-testid={`admin-credits-toggle-${u.id}`}
+                    className="min-h-11 rounded-md px-3 text-xs font-medium text-[var(--color-primary)] hover:bg-[var(--surface-hover)]"
+                  >View profile</button>
+                )}
+                <button
+                  type="button"
+                  aria-label={`Account actions for ${u.name || u.email}`}
+                  aria-expanded={openAccountId === u.id}
+                  onClick={() => setOpenAccountId(openAccountId === u.id ? null : u.id)}
+                  className="min-h-11 rounded-md border border-themed px-3 text-xs text-themed hover:bg-[var(--surface-hover)]"
+                >Account actions</button>
+              </div>
+              {openAccountId === u.id && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-themed py-2.5">
                 {/* ⛳ The shared selector. This was a cycle BUTTON whose colour
                     ternary had no LITE case (so LITE rendered in the grey
                     "unknown" style) and whose tooltip promised the even older
@@ -436,7 +459,6 @@ export default function AdminManageTab({
                 >
                   {togglingOnboardingId === u.id ? "..." : u.onboardingCompleted ? "Onboarded" : "Not onboarded"}
                 </button>
-                <span className="text-xs text-themed-muted font-mono tabular-nums">{u.postCount} posts</span>
                 <button
                   onClick={() => onLoginAs(u.id)}
                   disabled={
@@ -478,20 +500,6 @@ export default function AdminManageTab({
                   <RotateCcw className="w-3 h-3" />
                   Restore trial
                 </button>
-                {/* One person view contains usage, deals and the guarded adjustment form. */}
-                {canReviewCredits && (
-                <button
-                  onClick={() => setProfilePerson({ id: u.id, name: u.name, email: u.email })}
-                  aria-label={`View profile for ${u.name || u.email}`}
-                  aria-haspopup="dialog"
-                  title="Credit usage, balance and Boosted UGC deals"
-                  data-testid={`admin-credits-toggle-${u.id}`}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-xs font-medium transition-colors"
-                >
-                  <Coins className="w-3 h-3" />
-                  View profile
-                </button>
-                )}
                 <button
                   onClick={() => onDeleteUser(u.id)}
                   disabled={deletingId === u.id}
@@ -501,6 +509,7 @@ export default function AdminManageTab({
                   Delete
                 </button>
               </div>
+              )}
               </div>
               );
             })}

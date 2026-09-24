@@ -1,192 +1,79 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
-import { tabClass } from "@/components/ui/Tabs";
 import type { AdminTab } from "@/lib/admin/admin-tabs";
-import { motion } from "framer-motion";
-
-/**
- * AdminNav — brand-aligned tab strip for the admin dashboard.
- *
- * Why this exists: the previous tab row used `flex flex-wrap` and squeezed
- * 9 pills + a title block onto one row, causing horizontal overflow at
- * common viewport widths (1024px, the sidebar-less laptop default) and a
- * jagged double-row wrap at 1280px. It also used a chaotic palette — each
- * tab activated to a different accent color (blue / red / purple / amber /
- * emerald), with no shared rhythm.
- *
- * Current design (RIPPLE x LINEAR, docs/design/RIPPLE-LINEAR-SPEC.md):
- * - Single horizontal row, sized to its content, in a hairline-framed track.
- * - Below md (≤768px) an edge-faded horizontal scroller: no clipping, no
- *   wrap. The two gradient masks are an affordance, not decoration - they
- *   appear only on a side that genuinely has more row. The active tab
- *   auto-scrolls into view on selection.
- * - The track sits on surface rung 1 and the active pill on rung 2, so the
- *   selection ELEVATES in both themes. The previous pairing was the other
- *   way round, which raised the pill in dark and sank it in light.
- * - No tab is ever chromatic: the accent is reserved for the one action on
- *   a view (§6). Only the System Health count badge carries a hue, and only
- *   because a count of open failures is genuine state.
- * - 13px control text, 8/12px padding, 44px hit area on a thumb.
- */
-
-export interface AdminNavItem {
-  id: AdminTab;
-  label: string;
-  icon: LucideIcon;
-  /** Short disambiguator after the label (Editor vs Creator Roadmap). */
-  hint?: string;
-  /** Optional small numeric badge (e.g. open debug requests). */
-  badge?: number;
-  /**
-   * Optional accent for the badge (defaults to danger when count > 0).
-   * `warning` (amber) is the middle rung: nothing is on fire, but something is
-   * quietly stuck and needs a person. Keeping it out of `danger` is the point —
-   * a badge that is always red stops being read.
-   */
-  badgeTone?: "danger" | "warning" | "muted";
-}
+import { sectionForTab, type AdminSection } from "@/lib/admin/admin-navigation";
 
 interface AdminNavProps {
-  items: AdminNavItem[];
+  sections: readonly AdminSection[];
   activeTab: AdminTab;
   onSelect: (tab: AdminTab) => void;
+  systemAlertCount?: number;
+  systemAlertTone?: "danger" | "warning" | "muted";
 }
 
-export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
-  const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const activeRef = useRef<HTMLButtonElement | null>(null);
+export function AdminNav({ sections, activeTab, onSelect, systemAlertCount, systemAlertTone = "muted" }: AdminNavProps) {
+  const activeSection = sectionForTab(activeTab)?.id;
+  const selectedSection = sections.find((section) => section.id === activeSection) ?? sections[0];
+  const [focusedSection, setFocusedSection] = useState(selectedSection?.id);
+  const primaryRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const localRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Edge-fade visibility — only show the gradient mask when there's content
-  // off-screen in that direction. We poll on resize + scroll so the masks
-  // appear/disappear honestly. (No content off-screen → no false promise of
-  // a scroll affordance.)
-  const [edges, setEdges] = useState<{ left: boolean; right: boolean }>({
-    left: false,
-    right: false,
-  });
+  useEffect(() => { setFocusedSection(selectedSection?.id); }, [selectedSection?.id]);
 
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
+  const keyNav = (event: KeyboardEvent<HTMLButtonElement>, index: number, length: number, refs: { current: (HTMLButtonElement | null)[] }, select: (index: number) => void) => {
+    let next = index;
+    if (event.key === "ArrowRight") next = (index + 1) % length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + length) % length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = length - 1;
+    else return;
+    event.preventDefault();
+    select(next);
+    refs.current[next]?.focus();
+  };
 
-    const update = () => {
-      const { scrollLeft, scrollWidth, clientWidth } = el;
-      setEdges({
-        left: scrollLeft > 4,
-        right: scrollLeft + clientWidth < scrollWidth - 4,
-      });
-    };
-
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => {
-      el.removeEventListener("scroll", update);
-      ro.disconnect();
-    };
-  }, [items.length]);
-
-  // Auto-scroll the active tab into view when it changes. Important so that
-  // when a user navigates via URL (back/forward) on mobile, the active tab
-  // doesn't end up off-screen.
-  useEffect(() => {
-    const btn = activeRef.current;
-    if (!btn) return;
-    btn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
-  }, [activeTab]);
+  if (!selectedSection) return null;
+  const localTabs = selectedSection.tabs;
+  const contentStart = localTabs.findIndex((tab) => tab.group);
 
   return (
-    <div className="relative w-full">
-      {/* Edge-fade masks. `pointer-events-none` so they never swallow clicks. */}
-      <div
-        className={cn(
-          "pointer-events-none absolute inset-y-0 left-0 z-10 w-8 bg-gradient-to-r from-[var(--background)] to-transparent transition-opacity duration-200",
-          edges.left ? "opacity-100" : "opacity-0",
-        )}
-        aria-hidden
-      />
-      <div
-        className={cn(
-          "pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-[var(--background)] to-transparent transition-opacity duration-200",
-          edges.right ? "opacity-100" : "opacity-0",
-        )}
-        aria-hidden
-      />
-
-      <div
-        ref={scrollerRef}
-        role="tablist"
-        aria-label="Admin sections"
-        /* The track sits on rung 1 and the active pill on rung 2, so the
-           selected tab elevates in BOTH themes. The old pairing (track on
-           rung 2, pill on rung 1) elevated in dark and sank in light. */
-        className="-mx-1 flex w-fit max-w-full snap-x snap-mandatory items-center gap-1 overflow-x-auto rounded-xl border border-themed bg-[var(--surface)] p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {items.map((item) => {
-          const isActive = item.id === activeTab;
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              ref={isActive ? activeRef : null}
-              role="tab"
-              aria-selected={isActive}
-              type="button"
-              onClick={() => onSelect(item.id)}
-              className={cn(
-                /* 44px tall on a thumb, 32px on a pointer — the hit area is
-                   padded, the visual box is not (spec §4). */
-                "text-control relative inline-flex min-h-[44px] shrink-0 snap-start items-center gap-1.5 rounded-md px-3 py-2 transition-colors duration-state ease-state sm:min-h-[32px]",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
-                isActive
-                  ? "text-themed"
-                  : "text-themed-muted hover:text-themed",
-              )}
-            >
-              {/* Layout-shared active pill — animates between tabs. Elevation
-                  is the rung plus a hairline; the 1px drop shadow it used to
-                  carry is the kind of decorative depth spec §5 removes. */}
-              {isActive && (
-                <motion.span
-                  layoutId="admin-nav-active-pill"
-                  className="absolute inset-0 -z-10 rounded-md bg-[var(--surface-secondary)] ring-1 ring-[var(--glass-border)]"
-                  transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                />
-              )}
-              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span className="whitespace-nowrap">{item.label}</span>
-              {item.hint && (
-                <span className="whitespace-nowrap font-mono text-micro uppercase text-themed-dim">
-                  {item.hint}
-                </span>
-              )}
-              {typeof item.badge === "number" && item.badge > 0 && (
-                <span
-                  className={cn(
-                    "text-micro nums ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-sm px-1",
-                    item.badgeTone === "muted"
-                      ? "bg-[var(--surface-hover)] text-themed-muted"
-                      : item.badgeTone === "warning"
-                        ? "bg-[var(--warning-fill)] text-[var(--warning-fill-label)]"
-                        : "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]",
-                  )}
-                  aria-label={
-                    item.badgeTone === "warning"
-                      ? `${item.badge} open, needs attention`
-                      : `${item.badge} open`
-                  }
-                >
-                  {item.badge > 99 ? "99+" : item.badge}
-                </span>
-              )}
-            </button>
-          );
+    <nav aria-label="Admin navigation" className="min-w-0 space-y-3">
+      <div role="tablist" aria-label="Admin sections" className="grid min-w-0 gap-1 rounded-lg border border-themed bg-[var(--surface)] p-1"
+        style={{ gridTemplateColumns: `repeat(${sections.length}, minmax(0, 1fr))` }}>
+        {sections.map((section, index) => {
+          const selected = section.id === selectedSection.id;
+          return <button key={section.id} ref={(node) => { primaryRefs.current[index] = node; }} type="button" role="tab"
+            aria-selected={selected} aria-controls={selected && localTabs.length > 1 ? "admin-section-destinations" : undefined} tabIndex={focusedSection === section.id ? 0 : -1}
+            onFocus={() => setFocusedSection(section.id)}
+            onKeyDown={(event) => keyNav(event, index, sections.length, primaryRefs, (next) => onSelect(sections[next].tabs[0].id))}
+            onClick={() => onSelect(section.tabs[0].id)}
+            className={cn("relative min-h-11 min-w-0 rounded-md px-1 py-2 text-[11px] font-medium text-themed-muted transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] sm:min-h-9 sm:px-3 sm:text-control", selected && "bg-[var(--surface-secondary)] text-themed ring-1 ring-[var(--glass-border)]")}
+          >{section.label}{section.id === "platform" && !!systemAlertCount && <span className={cn("absolute right-0 top-0 rounded-sm px-0.5 text-[9px] leading-3 sm:static sm:ml-1.5 sm:px-1 sm:text-micro", systemAlertTone === "danger" ? "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]" : systemAlertTone === "warning" ? "bg-[var(--warning-fill)] text-[var(--warning-fill-label)]" : "bg-[var(--surface-hover)] text-themed-muted")}>{systemAlertCount > 99 ? "99+" : systemAlertCount}</span>}</button>;
         })}
       </div>
-    </div>
+      {selectedSection.id === "platform" && localTabs.length > 1 && (
+        <div className="sm:hidden">
+          <label htmlFor="admin-platform-destination" className="mb-1 block text-caption text-themed-muted">Platform destination</label>
+          <select id="admin-platform-destination" value={activeTab} onChange={(event) => onSelect(event.target.value as AdminTab)}
+            className="min-h-11 w-full rounded-md border border-themed bg-[var(--surface)] px-3 text-control text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]">
+            {localTabs.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
+          </select>
+        </div>
+      )}
+      {localTabs.length > 1 && <div id="admin-section-destinations" role="tablist" aria-label={`${selectedSection.label} destinations`}
+        className={cn("flex min-w-0 flex-wrap gap-1 border-b border-themed pb-2", selectedSection.id === "platform" && "hidden sm:flex")}>
+        {localTabs.map((tab, index) => <div key={tab.id} className="flex items-center gap-1">
+          {index === contentStart && <span aria-hidden className="mx-1 h-5 w-px bg-[var(--glass-border)]" />}
+          <button ref={(node) => { localRefs.current[index] = node; }} type="button" role="tab" aria-selected={tab.id === activeTab}
+            tabIndex={tab.id === activeTab ? 0 : -1}
+            onKeyDown={(event) => keyNav(event, index, localTabs.length, localRefs, (next) => onSelect(localTabs[next].id))}
+            onClick={() => onSelect(tab.id)}
+            className={cn("text-control min-h-10 rounded-md px-3 py-1.5 whitespace-nowrap text-themed-muted transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] sm:min-h-8", tab.id === activeTab && "bg-[var(--surface-secondary)] text-themed")}
+          >{tab.label}</button>
+        </div>)}
+      </div>}
+    </nav>
   );
 }

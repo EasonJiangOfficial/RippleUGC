@@ -14,6 +14,8 @@ vi.mock("@/components/credits/CreditCalculator", () => ({ CreditCalculator: () =
 import AdminCalculator from "@/app/admin/credits/calculator/page";
 import LegacyCalculator from "@/app/credits/calculator/page";
 import { CreditCalculator } from "@/components/credits/CreditCalculator";
+import { ADMIN_SECTIONS, visibleAdminSections } from "@/lib/admin/admin-navigation";
+import { scopedAdminTabs } from "@/lib/admin/surfaces";
 
 describe("admin credit calculator access", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -45,7 +47,8 @@ describe("admin credit calculator access", () => {
     const credits = readFileSync("app/credits/page.tsx", "utf8");
     const admin = readFileSync("app/admin/page.tsx", "utf8");
     expect(credits).not.toContain("/credits/calculator");
-    expect(admin).toContain('{ id: "credit-calculator", label: "Credit Calculator"');
+    expect(ADMIN_SECTIONS.find((section) => section.id === "money")?.tabs).toContainEqual({ id: "credit-calculator", label: "Credit calculator" });
+    expect(visibleAdminSections(scopedAdminTabs(["page:costs"]), false).flatMap((section) => section.tabs.map((tab) => tab.id))).not.toContain("credit-calculator");
     expect(admin).toContain('<CreditCalculator embedded />');
     expect(admin).not.toContain('href="/admin/credits/calculator"');
   });

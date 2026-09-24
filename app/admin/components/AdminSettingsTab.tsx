@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
@@ -262,7 +262,7 @@ function BrandBillingSettingsGroup({
       iconBg="bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]"
       iconColor="text-[var(--color-success)]"
       title="Brand billing defaults"
-      hint="Per-seat price and Calendly link used by brand invoicing"
+      hint="Per-seat price and Calendly link. Save each field here; Save site settings does not save these fields."
       className="lg:col-span-2"
     >
       {/* Per-seat price */}
@@ -505,7 +505,7 @@ function CreatorOnboardingSettingsGroup({
       iconBg="bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
       iconColor="text-[var(--color-primary)]"
       title="Creator onboarding"
-      hint="Partner call booking link. Clearing it turns the forced step off."
+      hint="Partner call booking link. Save this field here; clearing it turns the forced step off."
     >
       <div className="flex items-center justify-between">
         <div>
@@ -602,6 +602,27 @@ export default function AdminSettingsTab({
   onSetSettingsForm,
   onSaveSettings,
 }: AdminSettingsTabProps) {
+  const savedSiteSnapshot = useRef<string | null>(null);
+  const pendingSiteSnapshot = useRef<string | null>(null);
+  const lastSaveSuccess = useRef(false);
+  const siteSnapshot = settingsForm ? JSON.stringify(Object.fromEntries(
+    Object.entries(settingsForm).filter(([key]) => ![
+      "brandSeatPriceUsd", "brandCalendlyUrl", "partnerCallBookingUrl",
+    ].includes(key)),
+  )) : null;
+  if (savedSiteSnapshot.current === null && siteSnapshot) savedSiteSnapshot.current = siteSnapshot;
+  const saveJustCompleted = saveSuccess && !lastSaveSuccess.current;
+  const comparisonSnapshot = saveJustCompleted
+    ? pendingSiteSnapshot.current ?? savedSiteSnapshot.current
+    : savedSiteSnapshot.current;
+  useEffect(() => {
+    if (saveJustCompleted && pendingSiteSnapshot.current) {
+      savedSiteSnapshot.current = pendingSiteSnapshot.current;
+      pendingSiteSnapshot.current = null;
+    }
+    lastSaveSuccess.current = saveSuccess;
+  }, [saveJustCompleted, saveSuccess]);
+  const siteDirty = comparisonSnapshot !== null && siteSnapshot !== comparisonSnapshot;
   return (
     <motion.div
       key="settings"
@@ -627,6 +648,19 @@ export default function AdminSettingsTab({
             icon={Settings}
             accent="blue"
           />
+
+          <Card className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 border-themed bg-[var(--surface-primary)] px-4 py-3">
+            <div>
+              <p className="text-sm text-themed">Site settings</p>
+              <p className="text-xs text-themed-muted">Save the site controls below here. Brand billing, creator onboarding, and Discord feed each save in their own card.</p>
+            </div>
+            <div className="flex items-center gap-3">
+              {siteDirty ? <span role="status" className="text-xs text-themed-muted">Unsaved site settings</span> : saveSuccess && <span role="status" className="inline-flex items-center gap-1 text-xs text-[var(--color-success)]"><CheckCircle2 className="h-4 w-4" />Site settings saved</span>}
+              <Button type="button" variant="primary" size="sm" onClick={() => { pendingSiteSnapshot.current = siteSnapshot; onSaveSettings(); }} isLoading={saving} disabled={saving}>
+                <Save className="mr-2 h-4 w-4" />Save site settings
+              </Button>
+            </div>
+          </Card>
 
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Engagement bot (pre/post scroll windows) card removed — the
@@ -1075,35 +1109,6 @@ export default function AdminSettingsTab({
             </div>
           </div>
 
-          {/* Save action */}
-          <Card className="flex items-center justify-between gap-3 px-5 py-4">
-            <div className="text-xs text-themed-muted">
-              Changes apply immediately after saving.
-            </div>
-            <div className="flex items-center gap-3">
-              {saveSuccess && (
-                <motion.span
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  className="inline-flex items-center gap-1 text-sm font-medium text-[var(--color-success)]"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  Saved
-                </motion.span>
-              )}
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={onSaveSettings}
-                isLoading={saving}
-                disabled={saving}
-              >
-                <Save className="mr-2 h-4 w-4" />
-                Save settings
-              </Button>
-            </div>
-          </Card>
         </>
       )}
     </motion.div>

@@ -47,6 +47,14 @@ describe('admin person profiles stay attached to existing directories', () => {
     expect(screen.getByRole('dialog', { name: 'Alex Creator' })).toBeInTheDocument();
     expect(screen.getByTestId('person-profile')).toHaveTextContent('creator:creator1');
   });
+  it('keeps account changes behind an expandable creator action area', () => {
+    render(<AdminManageTab {...props} />);
+    expect(screen.getByText('creator@example.test')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View profile for Alex Creator' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Account actions for Alex Creator' }));
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeVisible();
+  });
   it('does not offer credit reporting without its existing grant', () => {
     render(<AdminManageTab {...props} canReviewCredits={false} />);
     expect(screen.queryByRole('button', { name: /View profile/ })).not.toBeInTheDocument();
