@@ -1,22 +1,19 @@
-import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
+import { Prisma } from "@prisma/client";
 /**
  * GET /api/admin/edit-jobs — READ-ONLY admin view of the editing lane.
  *
- * Adapted from V2's marketplace job board. Main has no EditRequest table, no
- * credits and no marketplace: an "edit job" here is simply a `ScheduledPost`
- * that an in-house editor has, or has had, in hand. So this route reads the
- * columns that already exist on ScheduledPost (`creativePhase`, `editorState`,
- * `editedByUserId`, the edit timers) instead of a job table.
+ * The named-editor workflow lives on ScheduledPost; public-pool work lives on
+ * EditRequest, even when it links to a planner post. Read both sources.
  *
  * READ ONLY BY DESIGN. There is no POST/PATCH/DELETE here and there must never
  * be one: every decision that moves a job already has an owner elsewhere
  * (lib/footage/workflow.ts, lib/editor/workflow.ts). This is a window, not a
  * second inbox — and nothing it does can become a publish gate.
  *
- * THE LANE. A row is in the editing lane when the creator has handed it to an
- * editor (`creativePhase === "EDITING"`) OR an editor has touched it at all
- * (`editorState !== "NOT_STARTED"`). The second arm is what keeps a delivered
- * row visible after FINISH moves it EDITING -> FEEDBACK.
+ * THE LANE. A named post is in the lane while its editor clocks are set, for
+ * a legacy EDITING handoff with no pool request, or after its editorState has
+ * moved beyond NOT_STARTED. A pool delivery can stamp those same state fields;
+ * the SQL below excludes only that exact delivery mirror.
  *
  * HOLD. Whether a row is still waiting on the editing round trip is NOT
  * restated here — `lib/posts/editor-hold.ts` is the single authority and this
@@ -38,14 +35,10 @@ import {
 // route.ts may export NOTHING but its handlers — Next type-checks that.
 import type { AdminEditJobDto } from "@/app/admin/components/AdminEditJobQueue";
 
-/** Query-string status buckets -> the ScheduledPost columns that define them. */
 const EDIT_JOB_STATUS_FILTERS = {
-  /** Handed off, no editor has started it. */
-  UNCLAIMED: { ...OUT_AT_EDITOR_WHERE, editorState: "NOT_STARTED" },
-  /** An editor pressed "Start editing" and has not finished. */
-  IN_PROGRESS: { editorState: "IN_PROGRESS" },
-  /** The editor pressed "Finish". Acceptance is a separate question — see `held`. */
-  DELIVERED: { editorState: "DONE" },
+  UNCLAIMED: "AVAILABLE",
+  IN_PROGRESS: "CLAIMED",
+  DELIVERED: "DELIVERED",
 } as const;
 
 type EditJobStatusFilter = keyof typeof EDIT_JOB_STATUS_FILTERS;
@@ -58,13 +51,29 @@ type EditJobStatusFilter = keyof typeof EDIT_JOB_STATUS_FILTERS;
  */
 const MAX_JOBS = 200;
 
-/** Every row an editor has, or has had, in hand. */
-const LANE_WHERE = {
-  OR: [
-    OUT_AT_EDITOR_WHERE,
-    { editorState: { not: "NOT_STARTED" } },
-  ],
-};
+/** SQL mirror of OUT_AT_EDITOR_WHERE plus the touched-editor arm. */
+const OUT_AT_EDITOR_SQL = Prisma.sql`(
+  p."editClaimDueAt" IS NOT NULL OR p."editDeliveryDueAt" IS NOT NULL OR
+  (p."creativePhase" = 'EDITING' AND NOT EXISTS (
+    SELECT 1 FROM "EditRequest" linked WHERE linked."scheduledPostId" = p."id"
+  ))
+)`;
+const LANE_SQL = Prisma.sql`(${OUT_AT_EDITOR_SQL} OR p."editorState" <> 'NOT_STARTED')`;
+
+/** The pool delivery transaction stamps all three values onto its planner row. */
+const NOT_POOL_DELIVERY_MIRROR_SQL = Prisma.sql`NOT (
+  p."editorState" = 'DONE' AND p."editClaimDueAt" IS NULL AND
+  p."editDeliveryDueAt" IS NULL AND p."editedByUserId" IS NOT NULL AND
+  p."editDoneAt" IS NOT NULL AND p."editorDeliveredAt" IS NOT NULL AND
+  EXISTS (
+    SELECT 1 FROM "EditRequest" delivered
+    WHERE delivered."scheduledPostId" = p."id"
+      AND delivered."status" = 'DELIVERED'
+      AND delivered."editorUserId" = p."editedByUserId"
+      AND delivered."deliveredAt" = p."editDoneAt"
+      AND delivered."deliveredAt" = p."editorDeliveredAt"
+  )
+)`;
 
 /**
  * `Object.hasOwn`, not `in`: the value comes from the query string, and `in`
@@ -80,16 +89,48 @@ export async function GET(req: NextRequest) {
   if (error) return error;
 
   const raw = new URL(req.url).searchParams.get("status");
-  const where = isStatusFilter(raw)
-    ? { ...LANE_WHERE, ...EDIT_JOB_STATUS_FILTERS[raw] }
-    : LANE_WHERE;
+  const namedStatusSql = raw === "UNCLAIMED"
+    ? Prisma.sql`(${OUT_AT_EDITOR_SQL} AND p."editorState" = 'NOT_STARTED')`
+    : raw === "IN_PROGRESS"
+      ? Prisma.sql`p."editorState" = 'IN_PROGRESS'`
+      : raw === "DELIVERED"
+        ? Prisma.sql`p."editorState" = 'DONE'`
+        : LANE_SQL;
+  const namedWhereSql = Prisma.sql`${namedStatusSql} AND ${NOT_POOL_DELIVERY_MIRROR_SQL}`;
+  const requestWhere = isStatusFilter(raw)
+    ? { status: ({ UNCLAIMED: "AVAILABLE", IN_PROGRESS: "CLAIMED", DELIVERED: "DELIVERED" } as const)[raw] }
+    : {};
 
-  const [total, posts] = await Promise.all([
-    prisma.scheduledPost.count({ where }),
-    prisma.scheduledPost.findMany({
-      where,
+  const [namedCountRows, namedIdRows, requestTotal, requests] = await Promise.all([
+    prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`
+      SELECT COUNT(*) AS total FROM "ScheduledPost" p WHERE ${namedWhereSql}
+    `),
+    prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT p."id" FROM "ScheduledPost" p WHERE ${namedWhereSql}
+      ORDER BY p."createdAt" DESC, p."id" DESC LIMIT ${MAX_JOBS}
+    `),
+    prisma.editRequest.count({ where: requestWhere }),
+    prisma.editRequest.findMany({
+      where: requestWhere,
       orderBy: { createdAt: "desc" },
       take: MAX_JOBS,
+      select: {
+        id: true, title: true, status: true, createdAt: true, editorUserId: true,
+        deliveredAt: true,
+        scheduledPost: { select: {
+          description: true, scheduledAt: true, videoId: true, editedVideoId: true,
+          editorDeliveredAt: true, editedByUserId: true,
+        } },
+        creator: { select: { name: true, email: true } },
+        editor: { select: { name: true, email: true } },
+        _count: { select: { revisions: true } },
+      },
+    }),
+  ]);
+
+  const postIds = namedIdRows.map((r) => r.id);
+  const posts = postIds.length ? await prisma.scheduledPost.findMany({
+      where: { id: { in: postIds } },
       select: {
         id: true,
         description: true,
@@ -112,13 +153,17 @@ export async function GET(req: NextRequest) {
         editedVideoId: true,
         user: { select: { name: true, email: true } },
       },
-    }),
-  ]);
+    }) : [];
+  const postsById = new Map(posts.map((p) => [p.id, p]));
+  const namedPosts = postIds.flatMap((id) => {
+    const post = postsById.get(id);
+    return post ? [post] : [];
+  });
 
   // `editedByUserId` is a bare column, not a relation (see the schema comment
   // on the editor workflow block), so editor names need one extra lookup.
   const editorIds = [
-    ...new Set(posts.map((p) => p.editedByUserId).filter((id): id is string => Boolean(id))),
+    ...new Set(namedPosts.map((p) => p.editedByUserId).filter((id): id is string => Boolean(id))),
   ];
   const editors = editorIds.length
     ? await prisma.user.findMany({
@@ -128,7 +173,7 @@ export async function GET(req: NextRequest) {
     : [];
   const editorById = new Map(editors.map((e) => [e.id, e]));
 
-  const jobs: AdminEditJobDto[] = posts.map((p) => {
+  const postJobs: AdminEditJobDto[] = namedPosts.map((p) => {
     const editor = p.editedByUserId ? editorById.get(p.editedByUserId) : undefined;
     return {
       id: p.id,
@@ -149,5 +194,35 @@ export async function GET(req: NextRequest) {
     };
   });
 
+  const requestJobs: AdminEditJobDto[] = requests.map((r) => ({
+    id: r.id,
+    title: r.title || r.scheduledPost?.description?.slice(0, 120) || "Untitled edit request",
+    scheduledAt: r.scheduledPost?.scheduledAt.toISOString() ?? null,
+    createdAt: r.createdAt.toISOString(),
+    creativePhase: "PUBLIC_REQUEST",
+    editorState: r.status,
+    creator: r.creator ? { name: r.creator.name, email: r.creator.email } : null,
+    editor: r.editor ? { name: r.editor.name, email: r.editor.email } : null,
+    revisionCount: r._count.revisions,
+    editNetMs: 0,
+    breakCount: 0,
+    editStartedAt: null,
+    editDoneAt: null,
+    deliveredAt: r.deliveredAt?.toISOString() ?? null,
+    heldReason: !r.scheduledPost || r.status === "CANCELLED" ? null
+      : r.status === "DELIVERED" && (
+        r.scheduledPost.editorDeliveredAt?.getTime() !== r.deliveredAt?.getTime() ||
+        r.scheduledPost.editedByUserId !== r.editorUserId
+      ) ? null
+      : editorHoldReason({
+        videoId: r.scheduledPost.videoId,
+        editedVideoId: r.scheduledPost.editedVideoId,
+        plannedEditRequests: [{ id: r.id, status: r.status }],
+      }),
+  }));
+  const jobs = [...postJobs, ...requestJobs]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, MAX_JOBS);
+  const total = Number(namedCountRows[0]?.total ?? BigInt(0)) + requestTotal;
   return NextResponse.json({ jobs, total, truncated: total > jobs.length });
 }

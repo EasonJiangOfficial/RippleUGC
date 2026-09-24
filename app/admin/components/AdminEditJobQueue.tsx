@@ -3,10 +3,7 @@
 /**
  * AdminEditJobQueue — every post an in-house editor has, or has had, in hand.
  *
- * Adapted from V2's marketplace job board. Main has no marketplace and no
- * credits, so a "job" is a ScheduledPost in the editing lane and the columns
- * are the ones main actually keeps: phase, editor state, revisions, net edit
- * time, breaks. Money is never shown because none is tracked here.
+ * Combines named-editor posts and public-pool EditRequest jobs.
  *
  * READ ONLY. Every decision that moves a job (hand off, start, finish, request
  * a revision, accept the cut) already has a surface that owns it. This is a
@@ -32,7 +29,7 @@ import {
 export interface AdminEditJobDto {
   id: string;
   title: string;
-  scheduledAt: string;
+  scheduledAt: string | null;
   createdAt: string;
   creativePhase: string;
   editorState: string;
@@ -64,6 +61,10 @@ function personLabel(person: { name: string | null; email: string } | null): str
 
 /** What the editor is doing with this row right now. */
 function stateLabel(job: AdminEditJobDto): string {
+  if (job.editorState === "CANCELLED") return "Cancelled";
+  if (job.editorState === "AVAILABLE") return "Waiting for an editor";
+  if (job.editorState === "CLAIMED") return "Claimed by editor";
+  if (job.editorState === "DELIVERED") return "Delivered";
   if (job.editorState === "IN_PROGRESS") return "Editing";
   if (job.editorState === "DONE") return "Delivered";
   if (job.creativePhase === "EDITING") return "Waiting for an editor";
@@ -142,7 +143,7 @@ export default function AdminEditJobQueue() {
       <AdminSectionHeader
         eyebrow="Editors"
         title={<>Edit <em>jobs</em></>}
-        description="Every post an editor has, or has had, in hand. Read only: hand-offs, revisions and acceptance are decided on the post itself."
+        description="Named editor posts and public editing requests, including job history. Read only."
         icon={Film}
         accent="blue"
         meta={
@@ -206,7 +207,7 @@ export default function AdminEditJobQueue() {
                       {job.title || "Untitled post"}
                     </div>
                     <div className="text-xs text-themed-dim">
-                      Scheduled {formatWhen(job.scheduledAt)}
+                      {job.scheduledAt ? `Scheduled ${formatWhen(job.scheduledAt)}` : `Requested ${formatWhen(job.createdAt)}`}
                     </div>
                     {job.heldReason && <HeldNote reason={job.heldReason} />}
                   </td>
