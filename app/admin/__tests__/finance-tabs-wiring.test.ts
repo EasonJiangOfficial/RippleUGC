@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { ADMIN_SECTIONS } from "@/lib/admin/admin-navigation";
 
 const read = (path: string) => readFileSync(path, "utf8");
 
@@ -7,8 +8,9 @@ describe("admin finance tab wiring", () => {
   const admin = read("app/admin/page.tsx");
 
   it("renders the calculator and escrow overview inside /admin", () => {
-    expect(admin).toMatch(/id:\s*"credit-calculator"[\s\S]*label:\s*"Credit Calculator"/);
-    expect(admin).toMatch(/id:\s*"escrow"[\s\S]*label:\s*"Escrow"/);
+    const moneyTabs = ADMIN_SECTIONS.find((section) => section.id === "money")?.tabs;
+    expect(moneyTabs).toContainEqual({ id: "credit-calculator", label: "Credit calculator" });
+    expect(moneyTabs).toContainEqual({ id: "escrow", label: "Escrow" });
     expect(admin).toContain('<CreditCalculator embedded />');
     expect(admin).toContain('<AdminEscrowOverview embedded />');
   });

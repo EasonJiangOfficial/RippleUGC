@@ -112,6 +112,28 @@ beforeEach(() => {
 });
 
 describe("AdminSettingsTab — Brand billing defaults group", () => {
+  it("labels the site save scope and ignores independently saved billing fields in dirty status", () => {
+    const form = baseForm();
+    const { rerender } = renderTab(form);
+    expect(screen.getByRole("button", { name: "Save site settings" })).toBeInTheDocument();
+    expect(screen.getByText(/Save each field here; Save site settings does not save these fields/)).toBeInTheDocument();
+    rerender(<AdminSettingsTab settingsForm={{ ...form, brandSeatPriceUsd: 59 }} saving={false} saveSuccess={false} onSetSettingsForm={() => {}} onSaveSettings={() => {}} />);
+    expect(screen.queryByText("Unsaved site settings")).not.toBeInTheDocument();
+    rerender(<AdminSettingsTab settingsForm={{ ...form, maxFreeRefreshes: 8 }} saving={false} saveSuccess={false} onSetSettingsForm={() => {}} onSaveSettings={() => {}} />);
+    expect(screen.getByText("Unsaved site settings")).toBeInTheDocument();
+  });
+  it("shows later site edits as unsaved while the last save success is still visible", () => {
+    const form = baseForm();
+    const onSaveSettings = vi.fn();
+    const props = { saving: false, onSetSettingsForm: () => {}, onSaveSettings };
+    const { rerender } = render(<AdminSettingsTab {...props} settingsForm={form} saveSuccess={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save site settings" }));
+    rerender(<AdminSettingsTab {...props} settingsForm={form} saveSuccess />);
+    expect(screen.getByText("Site settings saved")).toBeInTheDocument();
+    rerender(<AdminSettingsTab {...props} settingsForm={{ ...form, maxFreeRefreshes: 9 }} saveSuccess />);
+    expect(screen.getByText("Unsaved site settings")).toBeInTheDocument();
+    expect(screen.queryByText("Site settings saved")).not.toBeInTheDocument();
+  });
   it("renders the relocated group with current seat price + Calendly URL", () => {
     renderTab(baseForm());
     expect(screen.getByText("Brand billing defaults")).toBeInTheDocument();

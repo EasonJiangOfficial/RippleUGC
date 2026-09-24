@@ -24,14 +24,15 @@
  * rows in four different shapes against a local database.
  */
 import { useState } from "react";
-import { AlertOctagon, BarChart3, Settings } from "lucide-react";
-import { AdminNav, type AdminNavItem } from "@/app/admin/components/AdminNav";
+import { AdminNav } from "@/app/admin/components/AdminNav";
+import { visibleAdminSections } from "@/lib/admin/admin-navigation";
+import type { AdminTab } from "@/lib/admin/admin-tabs";
 
 interface State {
   readonly label: string;
   readonly note: string;
   readonly badge: number;
-  readonly tone: AdminNavItem["badgeTone"];
+  readonly tone: "danger" | "warning" | "muted";
 }
 
 /** The four states, in escalation order. */
@@ -62,22 +63,8 @@ const STATES: ReadonlyArray<State> = [
   },
 ];
 
-function navItems(state: State): AdminNavItem[] {
-  return [
-    { id: "stats", label: "Stats", icon: BarChart3 },
-    { id: "settings", label: "Settings", icon: Settings },
-    {
-      id: "system-health",
-      label: "System Health",
-      icon: AlertOctagon,
-      badge: state.badge,
-      badgeTone: state.tone,
-    },
-  ];
-}
-
 function Row({ state }: { readonly state: State }) {
-  const [activeTab, setActiveTab] = useState<"stats">("stats");
+  const [activeTab, setActiveTab] = useState<AdminTab>("stats");
   return (
     <div
       className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface)] p-4"
@@ -86,9 +73,11 @@ function Row({ state }: { readonly state: State }) {
       <p className="mb-1 text-xs font-semibold text-themed">{state.label}</p>
       <p className="mb-3 text-xs text-themed-muted">{state.note}</p>
       <AdminNav
-        items={navItems(state)}
+        sections={visibleAdminSections(["stats", "settings", "system-health"], false)}
         activeTab={activeTab}
-        onSelect={() => setActiveTab("stats")}
+        onSelect={setActiveTab}
+        systemAlertCount={state.badge}
+        systemAlertTone={state.tone}
       />
     </div>
   );
