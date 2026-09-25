@@ -88,6 +88,7 @@
  *
  * WORKER BOUNDARY: Prisma + sibling credit modules only (see boundary.test.ts).
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateCreditAccountInTx } from "./account";
 import { billingPeriodStart, formatCycleKey, type BillingAnchorUser } from "./billing-cycle";
@@ -216,21 +217,24 @@ export async function grantCreditsOnPlanActivation(
   userId: string,
   now: Date = new Date(),
 ): Promise<PlanActivationGrantResult> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, adminRole: true, createdAt: true },
-  });
-  // A missing user is a bug or a race, never a free grant.
-  if (!user) return NOTHING("USER_NOT_FOUND");
-
   // ⚠️ THE ALLOTMENT FOLLOWS THE MONEY, NOT THE ENTITLEMENT. NOT
   // `resolveEffectivePlan`: that returns MAX for any future `trialEndsAt`, which
   // `activatePro` does NOT clear on conversion — so it sized a $149 PRO
   // subscriber's grant at MAX's 190. See `allotmentPlan` (./effective-plan.ts)
   // for the full argument; the cron uses the same function, on purpose.
-  const plan = allotmentPlan(user, now);
-
   return prisma.$transaction(async (tx) => {
+    // Plan writers take the User row lock first, then the CreditAccount lock.
+    // Read the plan after that lock so a queued grant cannot mint the old tier
+    // after a Lite reset committed.
+    // NO KEY UPDATE still serializes plan writers, while allowing the FK KEY
+    // SHARE lock needed by a concurrent first CreditAccount insert.
+    await tx.$executeRaw(Prisma.sql`SELECT id FROM "User" WHERE id = ${userId} FOR NO KEY UPDATE`);
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, adminRole: true, createdAt: true },
+    });
+    if (!user) return NOTHING("USER_NOT_FOUND");
+    const plan = allotmentPlan(user, now);
     // ⚠️ Derived INSIDE the transaction: it reads what has already been granted.
     const cycleKey = await activationCycleKey(tx, userId, user, now);
     const grant = await grantCycleCreditsInTx(tx, { userId, plan, cycleKey });

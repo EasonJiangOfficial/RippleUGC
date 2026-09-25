@@ -835,7 +835,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
         ? new Date(activeSub.cancel_at * 1000)
         : null;
 
-      const { count } = await prisma.user.updateMany({
+      const syncWrite = {
         where: {
           id: userId,
           stripeSubscriptionId: expectedSubId,
@@ -866,7 +866,10 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
           })(),
           planExpiresAt,
         },
-      });
+      };
+      const { count } = plan === "LITE"
+        ? await (await import("@/lib/credits/lite-reset")).syncLitePlanChange(userId, syncWrite)
+        : await prisma.user.updateMany(syncWrite);
       if (count === 0) {
         console.warn(
           "[syncPlanFromStripe] Skipped active-sub write — concurrent update won",
@@ -937,7 +940,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
         const planExpiresAt = trialingSub.cancel_at
           ? new Date(trialingSub.cancel_at * 1000)
           : null;
-        const { count } = await prisma.user.updateMany({
+        const syncWrite = {
           where: {
             id: userId,
             stripeSubscriptionId: expectedSubId,
@@ -960,7 +963,10 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
             })(),
             planExpiresAt,
           },
-        });
+        };
+        const { count } = plan === "LITE"
+          ? await (await import("@/lib/credits/lite-reset")).syncLitePlanChange(userId, syncWrite)
+          : await prisma.user.updateMany(syncWrite);
         if (count === 0) {
           console.warn(
             "[syncPlanFromStripe] Skipped trialing-sub write — concurrent update won",

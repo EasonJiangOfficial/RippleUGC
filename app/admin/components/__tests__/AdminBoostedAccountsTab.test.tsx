@@ -9,7 +9,7 @@
  *   2. The not-yet-migrated state renders legibly rather than crashing.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 
 import AdminBoostedAccountsTab from "@/app/admin/components/AdminBoostedAccountsTab";
 
@@ -22,7 +22,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-const CAMPAIGNS = [{ id: "camp_1", name: "Summer push", ownerLabel: "Jamie" }];
+const CAMPAIGNS = [{ id: "camp_1", name: "Summer push", ownerLabel: "Jamie", boosted: true }];
 
 const DETAIL_ADMIN_CONTROLLED = {
   campaignId: "camp_1",
@@ -72,6 +72,72 @@ afterEach(() => {
 });
 
 describe("the campaign picker", () => {
+  it("shows existing links on NORMAL deals as needing review and blocks Boosted actions", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: [{ id: "normal_1", name: "Legacy link", ownerLabel: "Taylor", ownerEmail: "taylor@x.com", boosted: false, archived: false, needsAttach: false }] });
+      if (url === "/api/admin/campaigns/normal_1/connected-accounts" && !init?.method) return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, campaignId: "normal_1", campaignName: "Legacy link", connectMode: "CREATOR_CONNECTED", hasStaleAdminConnections: true, creatorAccounts: [{ id: "acct_2", platform: "TIKTOK", username: "handle2", provider: "PARTNER", disconnectedAt: null, campaignId: "normal_1" }] });
+      throw new Error(`unexpected fetch: ${url} ${init?.method ?? "GET"}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Legacy link/ }));
+    expect(screen.getByText("Not boosted / needs review")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/no longer boosted/)).toBeTruthy());
+    expect(screen.getByText("TIKTOK · @handle2")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Attach$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Detach$/ })).toBeNull();
+    expect(screen.queryByText("Boosted account link")).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST" || init?.method === "PATCH")).toBe(false);
+  });
+
+  it("shows unknown instead of empty when partner and audit reads fail", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: [{ id: "normal_1", name: "Legacy link", ownerLabel: "Taylor", boosted: false, archived: false, needsAttach: false }] });
+      if (url === "/api/admin/campaigns/normal_1/connected-accounts") return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, campaignId: "normal_1", campaignName: "Legacy link", connectMode: "CREATOR_CONNECTED", connections: [], creatorAccounts: [], connectionsUnavailable: true, creatorAccountsUnavailable: true });
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Legacy link/ }));
+    expect(await screen.findByText(/Partner account links could not be checked/)).toBeTruthy();
+    expect(screen.getByText(/Admin connection records could not be checked/)).toBeTruthy();
+    expect(screen.queryByText(/No current partner account link found/)).toBeNull();
+    expect(screen.queryByText(/No admin connections yet/)).toBeNull();
+    expect(screen.getByText("Audit trail (unknown)")).toBeTruthy();
+    expect(screen.queryByText("Audit trail (0)")).toBeNull();
+  });
+
+  it("does not claim the picker is empty when link discovery is unavailable", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, linksUnavailable: true, campaigns: [] });
+      throw new Error(`unexpected fetch: ${String(input)}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    expect(await screen.findByText(/Existing admin links could not be checked/)).toBeTruthy();
+    expect(screen.queryByText(/No Boosted UGC Deals or existing admin links/)).toBeNull();
+  });
+
+  it("ignores an older detail response after a different deal is selected", async () => {
+    let resolveOld: ((response: Response) => void) | undefined;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: [
+        { id: "old", name: "Old deal", ownerLabel: "A", boosted: false, archived: false, needsAttach: false },
+        { id: "new", name: "New deal", ownerLabel: "B", boosted: false, archived: false, needsAttach: false },
+      ] });
+      if (url === "/api/admin/campaigns/old/connected-accounts") return new Promise<Response>(resolve => { resolveOld = resolve; });
+      if (url === "/api/admin/campaigns/new/connected-accounts") return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, campaignId: "new", campaignName: "New detail", connectMode: "CREATOR_CONNECTED", connections: [], creatorAccounts: [] });
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Old deal/ }));
+    await waitFor(() => expect(resolveOld).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: /New deal/ }));
+    expect(await screen.findByText("New detail")).toBeTruthy();
+    await act(async () => resolveOld?.(jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, campaignId: "old", campaignName: "Old detail", connectMode: "CREATOR_CONNECTED", connections: [], creatorAccounts: [] })));
+    expect(screen.queryByText("Old detail")).toBeNull();
+    expect(screen.getByText("New detail")).toBeTruthy();
+  });
   it("lists boosted campaigns and lets an admin select one", async () => {
     render(<AdminBoostedAccountsTab />);
     const btn = await screen.findByRole("button", { name: /Summer push/ });
@@ -103,6 +169,7 @@ describe("the campaign picker", () => {
     await waitFor(() =>
       expect(screen.getByText(/Failed to load boosted campaigns/)).toBeTruthy(),
     );
+    expect(screen.queryByText(/No Boosted UGC Deals or existing admin links/)).toBeNull();
   });
 });
 
@@ -704,7 +771,7 @@ describe("detach", () => {
     render(<AdminBoostedAccountsTab />);
     fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
     await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: /Detach/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Detach/ })[0]);
     await waitFor(() =>
       expect(screen.getByRole("status", { name: undefined }).textContent).toMatch(/^Detached/),
     );
@@ -719,7 +786,7 @@ describe("detach", () => {
     render(<AdminBoostedAccountsTab />);
     fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
     await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: /Detach/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Detach/ })[0]);
     await new Promise((r) => setTimeout(r, 0));
     expect(
       fetchMock.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === "DELETE"),
@@ -747,7 +814,7 @@ describe("detach", () => {
     render(<AdminBoostedAccountsTab />);
     fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
     await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: /Detach/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Detach/ })[0]);
     await waitFor(() =>
       expect(screen.getByText(/not available in this environment yet/)).toBeTruthy(),
     );
@@ -790,7 +857,7 @@ describe("detach", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
     await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
     const getsBeforeDetach = getCount;
-    fireEvent.click(screen.getByRole("button", { name: /Detach/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Detach/ })[0]);
     await waitFor(() =>
       expect(screen.getByText(/may already have been detached/)).toBeTruthy(),
     );

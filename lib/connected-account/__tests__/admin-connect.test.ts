@@ -546,19 +546,19 @@ describe("§4b adminDetachAccountFromCampaign — the mirror of the attach, ATOM
   });
 });
 
-describe("§5 listing degrades to empty when the table is not deployed", () => {
-  it("a missing table reads as 'nothing admin-connected', not a 500", async () => {
+describe("§5 listing reports unreadable state when the table is not deployed", () => {
+  it("a missing table is unknown, not a proven empty result", async () => {
     db.adminFindMany.mockRejectedValue(
       Object.assign(new Error('relation "AdminAccountConnection" does not exist'), {
         code: "P2021",
       }),
     );
-    expect(await listAdminConnections("camp_b")).toEqual([]);
+    expect(await listAdminConnections("camp_b")).toEqual({ rows: [], unavailable: true });
   });
 
   it("returns the rows when the table IS there", async () => {
     db.adminFindMany.mockResolvedValue([{ id: "aac_1" }]);
-    expect(await listAdminConnections("camp_b")).toEqual([{ id: "aac_1" }]);
+    expect(await listAdminConnections("camp_b")).toEqual({ rows: [{ id: "aac_1" }], unavailable: false });
   });
 });
 

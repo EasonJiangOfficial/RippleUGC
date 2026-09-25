@@ -1,5 +1,5 @@
 /**
- * Tell a creator their paid-for credits are still there but cannot be spent.
+ * Tell a creator their remaining credits are held while on an unmetered plan.
  *
  * LITE / FREE hide the ledger on purpose (Q8). That is correct for an account
  * that never held money, and blinding for one that just downgraded with a
@@ -27,8 +27,8 @@ export async function notifyHeldCreditsOnUnmeteredPlan(
     type: "CREDITS_HELD",
     title: "Your credits are held",
     body:
-      `${balance} credit${balance === 1 ? "" : "s"} stay on this account but ` +
-      `cannot be spent on ${plan}. Upgrade to Pro or Max to use them again.`,
+      `${balance} credit${balance === 1 ? "" : "s"} remain on this account but ` +
+      `cannot be spent on ${plan}. See Billing for details or contact support about older credits.`,
     linkUrl: "/credits",
     dedupeKey: `credits-held-unmetered:${userId}:${plan}:${cycleKey}`,
   });

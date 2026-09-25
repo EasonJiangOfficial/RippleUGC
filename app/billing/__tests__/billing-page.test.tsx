@@ -264,15 +264,13 @@ describe("the page tells a customer where they stand", () => {
 
 describe("credits at a downgrade — the disclosure", () => {
   it("warns a credit-holding subscriber BEFORE they step down to Lite", async () => {
-    mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300 });
+    mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300, planBalanceCredits: 90 });
     await renderPage();
 
     const warning = screen.getByTestId("billing-downgrade-credit-warning");
-    expect(warning).toHaveTextContent("300");
-    // The two facts that decide whether the downgrade is a surprise: the
-    // credits survive, and nothing gives the money back on its own.
-    expect(warning).toHaveTextContent(/could not be spent/i);
-    expect(warning).toHaveTextContent(/nothing refunds them automatically/i);
+    expect(warning).toHaveTextContent("90");
+    expect(warning).toHaveTextContent(/will reset/i);
+    expect(warning).toHaveTextContent(/credits you bought remain/i);
   });
 
   it("does not warn a subscriber with nothing to lose", async () => {
@@ -295,7 +293,7 @@ describe("credits at a downgrade — the disclosure", () => {
 
     const stranded = screen.getByTestId("billing-stranded-credits");
     expect(stranded).toHaveTextContent("300");
-    expect(stranded).toHaveTextContent(/not lost/i);
+    expect(stranded).toHaveTextContent(/source needs review/i);
     // It must NOT claim they are spendable here, and must not offer a top-up.
     expect(stranded).toHaveTextContent(/cannot be spent here/i);
   });

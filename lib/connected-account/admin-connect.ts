@@ -1039,12 +1039,11 @@ export async function adminDetachAccountFromCampaign(
  * The attribution rows for a campaign, newest first — what the admin surface
  * renders as "connected by X on Y".
  *
- * Returns `[]` rather than throwing when the table does not exist yet (the
- * migration is written and unapplied like every other one here), so an admin
- * page reads as "nothing admin-connected" instead of 500ing.
+ * An unreadable table returns `unavailable: true`; an empty `rows` array alone
+ * must never be presented as proof that no admin connection exists.
  */
 export async function listAdminConnections(campaignId: string): Promise<
-  Array<{
+  { rows: Array<{
     id: string;
     connectedAccountId: string;
     creatorUserId: string;
@@ -1052,10 +1051,10 @@ export async function listAdminConnections(campaignId: string): Promise<
     connectedAt: Date;
     detachedAt: Date | null;
     note: string | null;
-  }>
+  }>; unavailable: boolean }
 > {
   try {
-    return await prisma.adminAccountConnection.findMany({
+    const rows = await prisma.adminAccountConnection.findMany({
       where: { campaignId },
       orderBy: { connectedAt: "desc" },
       select: {
@@ -1068,7 +1067,8 @@ export async function listAdminConnections(campaignId: string): Promise<
         note: true,
       },
     });
+    return { rows, unavailable: false };
   } catch {
-    return [];
+    return { rows: [], unavailable: true };
   }
 }

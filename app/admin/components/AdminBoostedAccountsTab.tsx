@@ -37,7 +37,7 @@
  * An operator applying BOTH migrations is what turns this screen live; it is
  * NOT something this component, or any code, can do for them.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Link2, RefreshCw, Unlink } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Switch } from "@/components/shadcn/switch";
@@ -61,6 +61,9 @@ interface BoostedCampaignListItem {
   ownerLabel: string;
   /** Always present. Rendered beside the name so a row names WHO owns it. */
   ownerEmail: string;
+  boosted: boolean;
+  hasLivePartnerAccount: boolean;
+  hasAdminBinding: boolean;
   /** true = needs an account attached; false = has one; null = can't tell
    *  (AdminAccountConnection unreadable — see the API route's doc comment). */
   needsAttach: boolean | null;
@@ -100,6 +103,9 @@ interface CampaignDetail {
   determined: boolean;
   unavailable: boolean;
   connections: AdminConnectionRow[];
+  connectionsUnavailable?: boolean;
+  campaignUnavailable?: boolean;
+  creatorAccountsUnavailable?: boolean;
   hasStaleAdminConnections: boolean;
   creatorAccounts: CreatorAccountRow[];
   analyticsAccountLinks: Array<{ id: string; targetAccountId: string; sourceAccountId: string; metricPlatform: string; verifiedAt: string; revokedAt: string | null; valid: boolean; invalidReason: string | null; sourceAccount: { username: string } }>;
@@ -122,9 +128,13 @@ export default function AdminBoostedAccountsTab() {
   // ── Campaign picker ────────────────────────────────────────────────────
   const [campaigns, setCampaigns] = useState<BoostedCampaignListItem[]>([]);
   const [campaignsUnavailable, setCampaignsUnavailable] = useState(false);
+  const [linksUnavailable, setLinksUnavailable] = useState(false);
+  const [campaignsTruncated, setCampaignsTruncated] = useState(false);
   const [loadingCampaigns, setLoadingCampaigns] = useState(true);
   const [campaignsError, setCampaignsError] = useState<string | null>(null);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
+  const selectedCampaignIdRef = useRef<string | null>(null);
+  selectedCampaignIdRef.current = selectedCampaignId;
 
   const loadCampaigns = useCallback(async () => {
     setLoadingCampaigns(true);
@@ -134,11 +144,16 @@ export default function AdminBoostedAccountsTab() {
       if (!res.ok) throw new Error("Failed to load boosted campaigns");
       const data = (await res.json()) as {
         unavailable: boolean;
+        linksUnavailable?: boolean;
+        truncated?: boolean;
         campaigns: BoostedCampaignListItem[];
       };
       setCampaignsUnavailable(data.unavailable);
+      setLinksUnavailable(data.linksUnavailable === true);
+      setCampaignsTruncated(data.truncated === true);
       setCampaigns(data.campaigns);
     } catch (err) {
+      setCampaigns([]);
       setCampaignsError(err instanceof Error ? err.message : "Failed to load");
     } finally {
       setLoadingCampaigns(false);
@@ -154,29 +169,35 @@ export default function AdminBoostedAccountsTab() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [scrapeDrafts, setScrapeDrafts] = useState<Record<string, { url: string; kind: "PAGE" | "PROFILE" }>>({});
+  const detailRequestRef = useRef(0);
 
   const loadDetail = useCallback(async (campaignId: string) => {
+    const requestId = ++detailRequestRef.current;
     setLoadingDetail(true);
     setDetailError(null);
+    setDetail(null);
     try {
       const res = await fetch(`/api/admin/campaigns/${campaignId}/connected-accounts`);
       if (!res.ok) throw new Error("Failed to load this campaign's accounts");
       const next = (await res.json()) as CampaignDetail;
+      if (requestId !== detailRequestRef.current || selectedCampaignIdRef.current !== campaignId) return;
+      if (next.campaignId !== campaignId) throw new Error("Campaign details did not match the selected deal");
       setDetail(next);
       setScrapeDrafts(Object.fromEntries(next.creatorAccounts
         .filter(account => account.platform === "INSTAGRAM")
         .map(account => [account.id, { url: account.facebookScrapeUrl ?? "", kind: account.facebookResourceKind ?? "PAGE" }])));
     } catch (err) {
+      if (requestId !== detailRequestRef.current || selectedCampaignIdRef.current !== campaignId) return;
       setDetailError(err instanceof Error ? err.message : "Failed to load");
       setDetail(null);
     } finally {
-      setLoadingDetail(false);
+      if (requestId === detailRequestRef.current && selectedCampaignIdRef.current === campaignId) setLoadingDetail(false);
     }
   }, []);
 
   useEffect(() => {
     if (selectedCampaignId) void loadDetail(selectedCampaignId);
-    else setDetail(null);
+    else { ++detailRequestRef.current; setDetail(null); setLoadingDetail(false); }
   }, [selectedCampaignId, loadDetail]);
 
   // ── Attach ──────────────────────────────────────────────────────────────
@@ -203,6 +224,7 @@ export default function AdminBoostedAccountsTab() {
     () => campaigns.find((c) => c.id === selectedCampaignId)?.ownerLabel ?? null,
     [campaigns, selectedCampaignId],
   );
+  const selectedCampaign = campaigns.find(c => c.id === selectedCampaignId);
 
   // ⚠️ 2026-08-29, owner ruling (*"I shouldnt have to enter the handle 2x"*):
   // the confirm field is GONE. The typo it guarded against (a partner posting
@@ -376,7 +398,8 @@ export default function AdminBoostedAccountsTab() {
   );
 
   const canAttach =
-    !!detail && detail.connectMode === "ADMIN_CONTROLLED" && !detail.unavailable;
+    !!detail && detail.campaignId === selectedCampaignId && selectedCampaign?.boosted === true &&
+    detail.connectMode === "ADMIN_CONTROLLED" && !detail.unavailable;
   const crosspostAccounts = (detail?.creatorAccounts ?? []).filter(account =>
     account.platform === "INSTAGRAM" && account.provider === PARTNER_PROVIDER &&
     account.campaignId === detail?.campaignId && !account.disconnectedAt);
@@ -506,12 +529,23 @@ export default function AdminBoostedAccountsTab() {
           <p className="mb-3 text-xs text-[var(--color-danger)]">{campaignsError}</p>
         )}
 
+        {linksUnavailable && !campaignsUnavailable && (
+          <p role="alert" className="mb-3 text-xs text-[var(--color-warning)]">
+            Existing admin links could not be checked. Deals needing review may be missing from this list.
+          </p>
+        )}
+        {campaignsTruncated && (
+          <p role="alert" className="mb-3 text-xs text-[var(--color-warning)]">
+            This list is capped at 500 Boosted deals and 500 deals with existing links. Some deals may be missing.
+          </p>
+        )}
+
         {loadingCampaigns ? (
           <p className="text-sm text-themed-dim">Loading…</p>
         ) : campaigns.length === 0 ? (
-          !campaignsUnavailable && (
+          !campaignsUnavailable && !campaignsError && !linksUnavailable && (
             <p className="text-sm text-themed-dim">
-              No boosted UGC Deals, live or archived. A UGC Deal becomes boosted from the creator&apos;s
+              No Boosted UGC Deals or existing admin links, live or archived. A UGC Deal becomes boosted from the creator&apos;s
               own boost flow, or from Costs → boosted UGC Deal usage.
             </p>
           )
@@ -522,13 +556,20 @@ export default function AdminBoostedAccountsTab() {
                 key={c.id}
                 type="button"
                 onClick={() => setSelectedCampaignId(c.id)}
-                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors ${
+                className={`inline-flex w-full sm:w-auto max-w-full min-w-0 flex-wrap sm:flex-nowrap items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-sm transition-colors ${
                   selectedCampaignId === c.id
-                    ? "glass-button-primary border-transparent"
+                    ? c.boosted
+                      ? "glass-button-primary border-transparent"
+                      : "border-[color-mix(in_srgb,var(--color-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,var(--surface))] text-themed"
                     : "border-themed bg-[var(--surface)] text-themed hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
                 }`}
               >
-                <span className="truncate max-w-[160px]">{c.name}</span>
+                <span className="min-w-0 truncate max-w-[160px]">{c.name}</span>
+                {!c.boosted && (
+                  <span className="rounded border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-1.5 py-0.5 text-micro text-[var(--color-warning)] whitespace-normal text-left">
+                    Not boosted / needs review{!c.hasLivePartnerAccount && c.hasAdminBinding ? " · audit record" : ""}
+                  </span>
+                )}
                 {/* ⛳ ARCHIVED, SAID OUT LOUD (owner ruling 2026-09-06). An
                     archived boosted UGC deal is no longer charged and no longer
                     eats a plan-included slot, but its partner-run accounts are
@@ -561,13 +602,13 @@ export default function AdminBoostedAccountsTab() {
                     instruction to go and attach one; on a torn-down deal that is
                     the opposite of what staff should do. Absence of accounts on
                     an archived deal is the finished state, not a backlog item. */}
-                {c.needsAttach === true && !c.archived && (
+                {c.boosted && c.needsAttach === true && !c.archived && (
                   <span
                     title="Boosted with no account attached yet"
                     className="w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] shrink-0"
                   />
                 )}
-                {c.needsAttach === null && (
+                {c.boosted && c.needsAttach === null && (
                   <span
                     title="Can't tell if an account is attached (attach state unreadable)"
                     className="text-micro text-themed-dim shrink-0"
@@ -590,7 +631,7 @@ export default function AdminBoostedAccountsTab() {
             <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-4 text-sm text-[var(--color-danger)]">
               {detailError}
             </div>
-          ) : detail ? (
+          ) : detail && detail.campaignId === selectedCampaignId ? (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-base font-semibold text-themed">
@@ -630,15 +671,39 @@ export default function AdminBoostedAccountsTab() {
                 <div className="flex gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3 text-sm text-themed">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />
                   <p className="text-xs text-themed-muted">
-                    This campaign holds a live admin-connected account but is no longer
-                    boosted. The account keeps posting; the creator can now re-point it
-                    themselves. Detach below if that is not what you want.
+                    This UGC deal has an admin connection record but is no longer
+                    boosted. Check the account list and audit trail to confirm whether
+                    the account is still linked. This view is read-only until the deal is boosted.
                   </p>
                 </div>
               )}
 
+              {(detail.creatorAccountsUnavailable || detail.connectionsUnavailable || detail.campaignUnavailable) && (
+                <div role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] p-3 text-xs text-themed">
+                  Account details could not be fully checked. A blank list here does not mean there are no links. Refresh and review again.
+                </div>
+              )}
+
+              {selectedCampaign?.boosted === false && (
+                <div className="rounded-lg border border-themed p-3 text-sm text-themed">
+                  <p className="font-medium">Not boosted / needs review</p>
+                  <p className="mt-1 text-xs text-themed-muted">Current partner account links on this deal:</p>
+                  {detail.creatorAccounts.some(a => a.provider === PARTNER_PROVIDER && a.campaignId === detail.campaignId && !a.disconnectedAt) ? (
+                    <ul className="mt-2 flex flex-wrap gap-2">
+                      {detail.creatorAccounts.filter(a => a.provider === PARTNER_PROVIDER && a.campaignId === detail.campaignId && !a.disconnectedAt).map(a => (
+                        <li key={a.id} className="rounded border border-themed px-2 py-1 text-xs break-all">{a.platform} · @{a.username}</li>
+                      ))}
+                    </ul>
+                  ) : detail.creatorAccountsUnavailable || detail.campaignUnavailable ? (
+                    <p className="mt-2 text-xs text-[var(--color-warning)]">Partner account links could not be checked.</p>
+                  ) : (
+                    <p className="mt-2 text-xs text-themed-dim">No current partner account link found. Review the audit record below.</p>
+                  )}
+                </div>
+              )}
+
               {/* Attach */}
-              <div className="border-t border-themed pt-4">
+              {selectedCampaign?.boosted !== false && <div className="border-t border-themed pt-4">
                 <p className={labelCls}>Attach an account</p>
                 {!canAttach && (
                   <p className="mb-2 text-label text-themed-dim">
@@ -815,7 +880,7 @@ export default function AdminBoostedAccountsTab() {
                     {attachMsg.text}
                   </p>
                 )}
-              </div>
+              </div>}
 
               {canAttach && (
                 <div className="border-t border-themed pt-4 space-y-3">
@@ -923,7 +988,7 @@ export default function AdminBoostedAccountsTab() {
               {/* Audit trail */}
               <div className="border-t border-themed pt-4">
                 <p className={labelCls}>
-                  Audit trail ({detail.connections.length})
+                  Audit trail ({detail.connectionsUnavailable ? "unknown" : detail.connections.length})
                 </p>
                 {detachMsg && (
                   <p
@@ -937,11 +1002,27 @@ export default function AdminBoostedAccountsTab() {
                   <p className="text-sm text-themed-dim">
                     {detail.unavailable
                       ? "Can't be shown: the audit table isn't available in this environment yet."
+                      : detail.connectionsUnavailable
+                      ? "Admin connection records could not be checked. Refresh and review again."
                       : "No admin connections yet."}
                   </p>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                  <div>
+                    <div className="space-y-2 sm:hidden">
+                      {detail.connections.map(c => {
+                        const account = detail.creatorAccounts.find(a => a.id === c.connectedAccountId);
+                        const label = account ? `${account.platform} · @${account.username}` : c.connectedAccountId;
+                        const live = c.detachedAt === null;
+                        return <div key={c.id} className="rounded-lg border border-themed p-3 text-xs space-y-1 text-themed-muted">
+                          <p className="break-all text-sm text-themed">{label}</p>
+                          <p>{live && detail.creatorAccountsUnavailable ? "Account link could not be checked" : live && account?.campaignId !== detail.campaignId ? "Record only · account not linked" : live ? "Live" : `Detached ${formatWhen(c.detachedAt!)}`}</p>
+                          <p>Connected by {c.connectedByAdminId} · {formatWhen(c.connectedAt)}</p>
+                          {c.note && <p className="break-words">{c.note}</p>}
+                          {live && selectedCampaign?.boosted === true && <button type="button" onClick={() => void handleDetach(c.connectedAccountId, label)} disabled={detachingAccountId === c.connectedAccountId} className="inline-flex items-center gap-1 text-[var(--color-danger)] disabled:opacity-40"><Unlink className="w-3 h-3" />{detachingAccountId === c.connectedAccountId ? "Detaching…" : "Detach"}</button>}
+                        </div>;
+                      })}
+                    </div>
+                    <div className="hidden sm:block overflow-x-auto"><table className="w-full text-sm">
                       <thead>
                         <tr className="text-left text-micro uppercase text-themed-dim">
                           <th className="pb-1.5 pr-3">Account</th>
@@ -979,11 +1060,15 @@ export default function AdminBoostedAccountsTab() {
                                       : "bg-black/5 dark:bg-white/5 text-themed-dim"
                                   }`}
                                 >
-                                  {live ? "Live" : `Detached ${formatWhen(c.detachedAt!)}`}
+                                  {live && detail.creatorAccountsUnavailable
+                                    ? "Account link could not be checked"
+                                    : live && account?.campaignId !== detail.campaignId
+                                    ? "Record only · account not linked"
+                                    : live ? "Live" : `Detached ${formatWhen(c.detachedAt!)}`}
                                 </span>
                               </td>
                               <td className="py-1.5">
-                                {live && (
+                                {live && selectedCampaign?.boosted === true && (
                                   <button
                                     type="button"
                                     onClick={() => void handleDetach(c.connectedAccountId, label)}
@@ -1001,7 +1086,7 @@ export default function AdminBoostedAccountsTab() {
                           );
                         })}
                       </tbody>
-                    </table>
+                    </table></div>
                   </div>
                 )}
               </div>
@@ -1009,7 +1094,7 @@ export default function AdminBoostedAccountsTab() {
           ) : null}
         </Card>
       )}
-      {selectedCampaignId ? <AdminSwelloMapping key={selectedCampaignId} campaignId={selectedCampaignId} /> : null}
+      {selectedCampaignId && selectedCampaign?.boosted === true && detail?.campaignId === selectedCampaignId && detail.connectMode === "ADMIN_CONTROLLED" && !detail.unavailable ? <AdminSwelloMapping key={selectedCampaignId} campaignId={selectedCampaignId} /> : null}
     </div>
   );
 }

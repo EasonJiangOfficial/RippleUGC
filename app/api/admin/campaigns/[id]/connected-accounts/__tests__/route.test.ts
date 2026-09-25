@@ -159,7 +159,7 @@ beforeEach(() => {
     unavailable: false,
     campaign: { id: "c1", userId: "creator_1" },
   });
-  driver.list.mockResolvedValue([]);
+  driver.list.mockResolvedValue({ rows: [], unavailable: false });
   driver.connect.mockResolvedValue({
     ok: true,
     account: { id: "a1", platform: "INSTAGRAM", username: "x", campaignId: "c1" },
@@ -335,10 +335,24 @@ describe("POST partner handle", () => {
 });
 
 describe("GET surfaces a STALE admin connection instead of hiding it", () => {
+  it("reports an unreadable audit table as unknown rather than no connections", async () => {
+    driver.list.mockResolvedValue({ rows: [], unavailable: true });
+    const body = await (await GET(undefined as never, params("c1"))).json();
+    expect(body.connections).toEqual([]);
+    expect(body.connectionsUnavailable).toBe(true);
+  });
+
+  it("reports a failed partner-account read as unknown rather than no links", async () => {
+    prismaMock.accountFindMany.mockRejectedValue(new Error("connection dropped"));
+    const body = await (await GET(undefined as never, params("c1"))).json();
+    expect(body.creatorAccounts).toEqual([]);
+    expect(body.creatorAccountsUnavailable).toBe(true);
+  });
+
   it("campaign still boosted + live rows → not stale", async () => {
-    driver.list.mockResolvedValue([
+    driver.list.mockResolvedValue({ rows: [
       { id: "x", connectedAccountId: "a1", detachedAt: null },
-    ]);
+    ], unavailable: false });
     const body = await (await GET(undefined as never, params("c1"))).json();
     expect(body.hasStaleAdminConnections).toBe(false);
     expect(body.connectMode).toBe("ADMIN_CONTROLLED");
@@ -354,9 +368,9 @@ describe("GET surfaces a STALE admin connection instead of hiding it", () => {
       unavailable: false,
       campaign: { id: "c1", userId: "creator_1" },
     });
-    driver.list.mockResolvedValue([
+    driver.list.mockResolvedValue({ rows: [
       { id: "x", connectedAccountId: "a1", detachedAt: null },
-    ]);
+    ], unavailable: false });
     const body = await (await GET(undefined as never, params("c1"))).json();
     expect(body.hasStaleAdminConnections).toBe(true);
   });
@@ -368,9 +382,9 @@ describe("GET surfaces a STALE admin connection instead of hiding it", () => {
       unavailable: false,
       campaign: null,
     });
-    driver.list.mockResolvedValue([
+    driver.list.mockResolvedValue({ rows: [
       { id: "x", connectedAccountId: "a1", detachedAt: new Date() },
-    ]);
+    ], unavailable: false });
     const body = await (await GET(undefined as never, params("c1"))).json();
     expect(body.hasStaleAdminConnections).toBe(false);
   });

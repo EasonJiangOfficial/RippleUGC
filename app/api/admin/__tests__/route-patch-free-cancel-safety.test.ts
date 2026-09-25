@@ -23,6 +23,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
+const persistLitePlanChangeMock = vi.hoisted(() => vi.fn(async (userId: string, data: unknown) => updateMock({ where: { id: userId }, data })));
+vi.mock("@/lib/credits/lite-reset", () => ({ persistLitePlanChange: persistLitePlanChangeMock }));
+
 const requireAdminMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...args: unknown[]) => requireAdminMock(...args),
@@ -282,6 +285,7 @@ describe("the 409 on a real payer still stands for PAID tiers", () => {
     const res = await PATCH(patchReq({ userId: "u-1", plan: "LITE" }));
     expect(res.status).toBe(200);
     expect(writtenData().plan).toBe("LITE");
+    expect(persistLitePlanChangeMock).toHaveBeenCalledWith("u-1", expect.objectContaining({ plan: "LITE" }));
     expect(writtenData().stripeSubscriptionId).toBe("admin-override");
   });
 });

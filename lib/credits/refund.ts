@@ -315,11 +315,20 @@ export async function refundCreditsInTx(
     planAmountCredits,
   });
 
+  // A failed job may report back after its owner stepped down to Lite. Refund
+  // the original charge for audit, then expire its restored plan slice in the
+  // same transaction. Purchased slices remain in the balance.
+  let balanceAfter = posted.account.balanceCredits.toNumber();
+  if (planAmountCredits > 0) {
+    const { resetPlanCreditsForLiteInTx } = await import("./lite-reset");
+    balanceAfter = (await resetPlanCreditsForLiteInTx(tx, input.userId)).balanceCredits;
+  }
+
   return {
     ok: true,
     duplicate: posted.duplicate,
     refundedCredits: requested,
-    balanceCredits: posted.account.balanceCredits.toNumber(),
+    balanceCredits: balanceAfter,
     entryId: posted.entry.id,
   };
 }

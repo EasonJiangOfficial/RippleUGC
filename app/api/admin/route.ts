@@ -1066,6 +1066,15 @@ async function patchHandler(req: NextRequest) {
     ) {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade.
       updateData.stripeSubscriptionId = ADMIN_OVERRIDE_SUBSCRIPTION_ID;
+      if (plan === "LITE") {
+        // A still-open creator rollout trial otherwise resolves to MAX even
+        // after the stored tier becomes Lite.
+        updateData.trialEndsAt = null;
+        updateData.trialDecisionMade = true;
+        if (user.creatorTrialAcceptedAt && !user.creatorTrialCompletedAt) {
+          updateData.creatorTrialCompletedAt = new Date();
+        }
+      }
     }
   }
 
@@ -1099,10 +1108,12 @@ async function patchHandler(req: NextRequest) {
     }
   }
 
-  await prisma.user.update({
-    where: { id: userId },
-    data: updateData,
-  });
+  if (plan === "LITE") {
+    const { persistLitePlanChange } = await import("@/lib/credits/lite-reset");
+    await persistLitePlanChange(userId, updateData);
+  } else {
+    await prisma.user.update({ where: { id: userId }, data: updateData });
+  }
 
   // FUND A TRIAL THE OPERATOR JUST GRANTED (owner, 2026-08-31: *"but still
   // issue credits"*). `trialDays > 0` above stamps a fresh `trialEndsAt`, so

@@ -551,6 +551,7 @@ export interface AdminCreditView {
   hasAccount: boolean;
   creditAccountId: string | null;
   balanceCredits: number;
+  planBalanceCredits: number;
   /** Replayed from the ledger. Equals `balanceCredits` on a healthy account. */
   derivedBalanceCredits: number;
   inSync: boolean;
@@ -571,6 +572,7 @@ export async function readAdminCreditView(
       hasAccount: false,
       creditAccountId: null,
       balanceCredits: 0,
+      planBalanceCredits: 0,
       derivedBalanceCredits: 0,
       inSync: true,
       lifetimeGrantedCredits: 0,
@@ -592,6 +594,7 @@ export async function readAdminCreditView(
         hasAccount: false,
         creditAccountId: null,
         balanceCredits: 0,
+        planBalanceCredits: 0,
         derivedBalanceCredits: 0,
         inSync: true,
         lifetimeGrantedCredits: 0,
@@ -609,6 +612,7 @@ export async function readAdminCreditView(
     hasAccount: true,
     creditAccountId: account.id,
     balanceCredits: cached,
+    planBalanceCredits: account.planBalanceCredits.toNumber(),
     derivedBalanceCredits: derived.balanceCredits,
     inSync: cached === derived.balanceCredits,
     lifetimeGrantedCredits: account.lifetimeGrantedCredits.toNumber(),
