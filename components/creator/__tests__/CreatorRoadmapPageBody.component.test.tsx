@@ -20,6 +20,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreatorRoadmapPageBody } from "../CreatorRoadmapPageBody";
 import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
+const useSession = vi.hoisted(() => vi.fn());
+const adminActAs = vi.hoisted(() => vi.fn());
+const viewAs = vi.hoisted(() => vi.fn());
+vi.mock("next-auth/react", () => ({ useSession: () => useSession() }));
+vi.mock("@/lib/admin/use-admin-impersonation", () => ({ useAdminImpersonationStatus: () => adminActAs() }));
+vi.mock("@/lib/community/use-impersonation", () => ({ useImpersonationStatus: () => viewAs() }));
 
 // The checklist itself has its own suite; stub it so these cases are about the
 // celebration and the dismissal and nothing else.
@@ -70,8 +76,37 @@ function roadmapFixture(
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  useSession.mockReturnValue({ data: { user: { role: "CREATOR", teamMemberships: [] } } });
+  adminActAs.mockReturnValue({ impersonating: false, loading: false, status: "not-impersonating" });
+  viewAs.mockReturnValue({ impersonating: false, loading: false });
   fetchMock = vi.fn().mockResolvedValue({ ok: true });
   vi.stubGlobal("fetch", fetchMock);
+});
+
+it.each(["EDITOR", "HEAD_EDITOR"])("removes a mounted creator roadmap when session gains %s", role => {
+  const view = render(<CreatorRoadmapPageBody roadmap={roadmapFixture()} />);
+  expect(screen.getByTestId("roadmap-card")).toBeTruthy();
+  useSession.mockReturnValue({ data: { user: { role: "CREATOR", teamMemberships: [{ role }] } } });
+  view.rerender(<CreatorRoadmapPageBody roadmap={roadmapFixture()} />);
+  expect(screen.queryByTestId("roadmap-card")).toBeNull();
+  expect(routerReplace).toHaveBeenCalledWith("/editor");
+});
+
+it("keeps the effective creator roadmap during a validated admin act-as session", () => {
+  useSession.mockReturnValue({ data: { user: { role: "CREATOR", teamMemberships: [{ role: "EDITOR" }] } } });
+  adminActAs.mockReturnValue({ impersonating: true, loading: false, status: "impersonating" });
+  render(<CreatorRoadmapPageBody roadmap={roadmapFixture()} />);
+  expect(screen.getByTestId("roadmap-card")).toBeTruthy();
+  expect(routerReplace).not.toHaveBeenCalledWith("/editor");
+});
+
+it("hides a server-rendered creator roadmap without redirecting while admin act-as status is unknown", () => {
+  useSession.mockReturnValue({ data: { user: { role: "CREATOR", teamMemberships: [{ role: "EDITOR" }] } } });
+  adminActAs.mockReturnValue({ impersonating: false, loading: false, status: "error" });
+  render(<CreatorRoadmapPageBody roadmap={roadmapFixture()} />);
+  expect(screen.queryByTestId("roadmap-card")).toBeNull();
+  expect(screen.getByText(/could not verify your workspace/i)).toBeTruthy();
+  expect(routerReplace).not.toHaveBeenCalledWith("/editor");
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -294,4 +329,3 @@ describe("CreatorRoadmapPageBody — the welcome video sits above the roadmap", 
     expect(screen.queryByTestId("welcome-video-player")).toBeNull();
   });
 });
-

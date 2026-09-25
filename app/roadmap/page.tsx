@@ -7,6 +7,8 @@ import { authOptions } from "@/lib/auth";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
 import { creatorBounceNotice } from "@/lib/creator/onboarding-roadmap-shared";
+import { editorOnlyOnboardingHome } from "@/lib/creator/onboarding-access";
+import { resolveEffectiveSession } from "@/lib/admin/effective-user";
 
 
 // Reaches Postgres per request (`@/lib/auth` session, then the creator
@@ -90,11 +92,15 @@ export default async function CreatorRoadmapPage({
   const params = (await searchParams) ?? {};
   const from = Array.isArray(params.from) ? params.from[0] : params.from;
   const session = await getServerSession(authOptions);
-  const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
+  const effective = session ? await resolveEffectiveSession(session) : null;
+  const sessionUserId = effective?.userId;
   if (!sessionUserId) redirect("/login");
 
   const acting = await resolveActingUserId(sessionUserId);
   if (("error" in acting && acting.error) || !acting.actingUserId) redirect("/login");
+
+  const editorHome = await editorOnlyOnboardingHome(acting.actingUserId);
+  if (editorHome) redirect(acting.impersonating || effective?.actingAsTarget ? editorHome : "/auth/editor-refresh");
 
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
   const suppressRolloutNotice = acting.impersonating || !!(await guardAdminImpersonation());
