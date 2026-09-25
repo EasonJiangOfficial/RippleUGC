@@ -108,6 +108,15 @@ function orphan(overrides: Record<string, unknown> = {}) {
     script: null,
     referenceVideoId: null,
     creativePhase: "NOT_STARTED",
+    editorState: "NOT_STARTED",
+    editedVideoId: null,
+    editedByUserId: null,
+    editStartedAt: null,
+    editClaimDueAt: null,
+    editDeliveryDueAt: null,
+    batchEditRequestId: null,
+    editTask: null,
+    _count: { editAssets: 0, editDeliveries: 0, revisionEvents: 0, editBreaks: 0, plannedEditRequests: 0 },
     video: {
       id: "vid-1",
       storagePath: "videos/user-1/clip.mp4",
@@ -157,7 +166,15 @@ function freshRow(overrides: Record<string, unknown> = {}) {
     script: null,
     referenceVideoId: null,
     creativePhase: "NOT_STARTED",
-    _count: { targets: 0 },
+    editorState: "NOT_STARTED",
+    editedVideoId: null,
+    editedByUserId: null,
+    editStartedAt: null,
+    editClaimDueAt: null,
+    editDeliveryDueAt: null,
+    batchEditRequestId: null,
+    editTask: null,
+    _count: { targets: 0, editAssets: 0, editDeliveries: 0, revisionEvents: 0, editBreaks: 0, plannedEditRequests: 0 },
     ...overrides,
   };
 }
@@ -373,6 +390,12 @@ describe("recoverDriveTargetlessShells", () => {
 
   // ── F2 / F2b: never delete silently, never delete a protected/shared row ─
   describe("F2 — protected rows are surfaced, never deleted", () => {
+    it("protects creator footage even when the planner phase was never moved", async () => {
+      h.findManyPosts.mockResolvedValue([unprotectedOrphan({ _count: { editAssets: 1, editDeliveries: 0, revisionEvents: 0, editBreaks: 0, plannedEditRequests: 0 } })]);
+      const result = await recoverDriveTargetlessShells(NOW);
+      expect(result.skippedProtected).toBe(1);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+    });
     it("does NOT delete a shell with no campaignId but another active-production marker (the old zero-logging branch)", async () => {
       h.findManyPosts.mockResolvedValue([
         orphan({ campaignId: null, script: "personal notes" }),
@@ -637,6 +660,15 @@ describe("recoverDriveTargetlessShells", () => {
           context: expect.objectContaining({ why: "production-marker-appeared" }),
         }),
       );
+    });
+
+    it("does NOT delete when an editing request was linked after the snapshot", async () => {
+      abandonedSnapshot();
+      h.txFindUnique.mockResolvedValue(freshRow({ batchEditRequestId: "edit-request-1" }));
+      const result = await recoverDriveTargetlessShells(NOW);
+      expect(result.skippedStale).toBe(1);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+      expect(h.deleteStorageObject).not.toHaveBeenCalled();
     });
 
     it("does NOT delete when a script was dropped on the row after the snapshot", async () => {

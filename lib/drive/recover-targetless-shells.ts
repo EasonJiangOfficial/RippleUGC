@@ -89,6 +89,7 @@ import {
   MAX_OVERDUE_MS,
   hasActiveProductionMarker,
 } from "@/lib/posts/recover-scheduled";
+import { hasEditingWorkMarker } from "@/lib/posts/active-production-marker";
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
 import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { lockDriveImportSettingsInTx } from "@/lib/swello/drive-settings";
@@ -124,7 +125,15 @@ const REVALIDATE_SELECT = {
   script: true,
   referenceVideoId: true,
   creativePhase: true,
-  _count: { select: { targets: true } },
+  editorState: true,
+  editedVideoId: true,
+  editedByUserId: true,
+  editStartedAt: true,
+  editClaimDueAt: true,
+  editDeliveryDueAt: true,
+  batchEditRequestId: true,
+  editTask: { select: { id: true } },
+  _count: { select: { targets: true, editAssets: true, editDeliveries: true, revisionEvents: true, editBreaks: true, plannedEditRequests: true } },
 } satisfies Prisma.ScheduledPostSelect;
 
 export interface RecoverTargetlessResult {
@@ -201,6 +210,15 @@ const ORPHAN_SELECT = {
   script: true,
   referenceVideoId: true,
   creativePhase: true,
+  editorState: true,
+  editedVideoId: true,
+  editedByUserId: true,
+  editStartedAt: true,
+  editClaimDueAt: true,
+  editDeliveryDueAt: true,
+  batchEditRequestId: true,
+  editTask: { select: { id: true } },
+  _count: { select: { editAssets: true, editDeliveries: true, revisionEvents: true, editBreaks: true, plannedEditRequests: true } },
   video: {
     select: { id: true, storagePath: true, filename: true, driveFileId: true },
   },
@@ -599,7 +617,7 @@ async function claimAbandonedVideoForDelete(
       // a peer sweep, or the slot-fill path) after our snapshot.
       return { kind: "stale", why: "targets-recovered" };
     }
-    if (hasActiveProductionMarker(fresh)) {
+    if (hasActiveProductionMarker(fresh) || hasEditingWorkMarker(fresh)) {
       return { kind: "stale", why: "production-marker-appeared" };
     }
     if (fresh.publishJobId !== null) {
@@ -668,7 +686,7 @@ async function handleUnrecoverable(
   const siblingCount = await prisma.scheduledPost.count({
     where: { videoId, id: { not: post.id } },
   });
-  const protectedByMarker = hasActiveProductionMarker(post);
+  const protectedByMarker = hasActiveProductionMarker(post) || hasEditingWorkMarker(post);
   const protectedBySharedVideo = siblingCount > 0;
 
   if (protectedByMarker || protectedBySharedVideo) {

@@ -2,16 +2,15 @@
  * Pure "is this row actively being worked on" predicate.
  *
  * Extracted out of `lib/posts/recover-scheduled.ts` (task #129) so a CLIENT
- * component can reuse the EXACT same rule the recovery sweep uses to tell a
- * genuinely mid-pipeline row from an abandoned/broken one, without pulling
+ * component can reuse the core production markers used by recovery, without pulling
  * `recover-scheduled.ts`'s server-only dependencies (Prisma, BullMQ/ioredis,
  * the alerts registry) into a browser bundle. This file has zero server
  * imports on purpose — it is safe to import from a `"use client"` component.
  *
  * `recover-scheduled.ts` re-exports `hasActiveProductionMarker` from here so
- * every existing importer (lib/drive/recover-targetless-shells.ts,
- * scripts/cleanup-abandoned-shells.ts) keeps working unchanged. There is
- * exactly ONE implementation of this rule; see that file's
+ * existing importers keep working unchanged. Recovery and destructive cleanup
+ * also check editing work on this post, which the planner does not project;
+ * see that file's
  * `ACTIVE_PRODUCTION_MARKERS` docblock for the full "why" (in particular why
  * `creativePhase` is in this list and why `NOT_STARTED` is deliberately NOT a
  * marker).
@@ -32,11 +31,8 @@ export interface ActiveProductionMarkerFields {
  * Ultra script-drop, a written script, a linked reference video, or a
  * creativePhase the creator has moved off the default `NOT_STARTED`.
  *
- * This is the single source of truth for "is this videoless/targetless
- * SCHEDULED row legitimately mid-pipeline, or is it abandoned/broken" —
- * consumed by the recovery sweep's alert buckets AND (task #129) the
- * planner's own "can this row ever publish" display logic. Do not
- * re-implement this check anywhere else.
+ * The planner uses these core fields for its targetless status. The recovery
+ * sweep adds server-side editing evidence before classifying an empty shell.
  */
 export function hasActiveProductionMarker(
   post: ActiveProductionMarkerFields,
@@ -48,4 +44,25 @@ export function hasActiveProductionMarker(
     post.referenceVideoId !== null ||
     post.creativePhase !== "NOT_STARTED"
   );
+}
+
+/** Editor-specific evidence that a post must not be treated as disposable. */
+export function hasEditingWorkMarker(post: {
+  editorState: string;
+  editedVideoId: string | null;
+  editedByUserId: string | null;
+  editStartedAt: Date | string | null;
+  editClaimDueAt: Date | string | null;
+  editDeliveryDueAt: Date | string | null;
+  batchEditRequestId: string | null;
+  editTask: { id: string } | null;
+  _count: { editAssets: number; editDeliveries: number; revisionEvents: number; editBreaks: number; plannedEditRequests: number };
+}): boolean {
+  return post.editorState !== "NOT_STARTED" || post.editedVideoId !== null ||
+    post.editedByUserId !== null || post.editStartedAt !== null ||
+    post.editClaimDueAt !== null || post.editDeliveryDueAt !== null ||
+    post.batchEditRequestId !== null ||
+    post._count.editAssets > 0 || post._count.editDeliveries > 0 ||
+    post._count.revisionEvents > 0 || post._count.editBreaks > 0 ||
+    post._count.plannedEditRequests > 0 || post.editTask !== null;
 }

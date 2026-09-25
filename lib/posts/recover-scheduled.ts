@@ -116,7 +116,7 @@ const SWEEP_BATCH = 100;
 const ALERT_SAMPLE_IDS = 20;
 
 /**
- * The signals that mean a videoless/targetless SCHEDULED shell is MID-PIPELINE
+ * The signals that mean a videoless SCHEDULED shell is MID-PIPELINE
  * rather than abandoned. Declared once because four predicates consume it (the
  * two awaiting-production buckets here, the abandoned bucket's negation, and
  * `buildAbandonedShellWhere` in scripts/cleanup-abandoned-shells.ts, which
@@ -138,6 +138,8 @@ const ALERT_SAMPLE_IDS = 20;
  * "nobody has touched this", which is exactly the abandoned case. The two
  * remaining production rows (both `NOT_STARTED`, both empty) stay alerted,
  * which is the correct, much quieter signal.
+ * Editing assets and work records also protect a row even if the planner phase
+ * was never moved. An uploaded clip is creator content, not an empty shell.
  */
 const ACTIVE_PRODUCTION_MARKERS: Prisma.ScheduledPostWhereInput[] = [
   { campaignId: { not: null } },
@@ -145,6 +147,19 @@ const ACTIVE_PRODUCTION_MARKERS: Prisma.ScheduledPostWhereInput[] = [
   { script: { not: null } },
   { referenceVideoId: { not: null } },
   { creativePhase: { not: "NOT_STARTED" } },
+  { editorState: { not: "NOT_STARTED" } },
+  { editedVideoId: { not: null } },
+  { editedByUserId: { not: null } },
+  { editStartedAt: { not: null } },
+  { editAssets: { some: {} } },
+  { editDeliveries: { some: {} } },
+  { revisionEvents: { some: {} } },
+  { editBreaks: { some: {} } },
+  { plannedEditRequests: { some: {} } },
+  { batchEditRequestId: { not: null } },
+  { editTask: { isNot: null } },
+  { editClaimDueAt: { not: null } },
+  { editDeliveryDueAt: { not: null } },
 ];
 
 // `hasActiveProductionMarker` — the in-memory twin of
@@ -796,6 +811,19 @@ export async function recoverOverdueScheduledPosts(
     script: null,
     referenceVideoId: null,
     creativePhase: "NOT_STARTED" as const,
+    editorState: "NOT_STARTED" as const,
+    editedVideoId: null,
+    editedByUserId: null,
+    editStartedAt: null,
+    editAssets: { none: {} },
+    editDeliveries: { none: {} },
+    revisionEvents: { none: {} },
+    editBreaks: { none: {} },
+    plannedEditRequests: { none: {} },
+    batchEditRequestId: null,
+    editTask: { is: null },
+    editClaimDueAt: null,
+    editDeliveryDueAt: null,
   };
   const skippedAbandoned = await prisma.scheduledPost.count({
     where: abandonedSampleWhere,

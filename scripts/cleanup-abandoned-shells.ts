@@ -3,8 +3,8 @@
  * lib/posts/recover-scheduled.ts's cron sweep fires the WARN
  * SCHEDULED_SHELLS_ABANDONED alert for (status SCHEDULED, no video and/or no
  * targets, and NO sign of active production — no campaign, script,
- * reference video, Ultra provenance, and creativePhase still at its
- * NOT_STARTED default). That cron's alert bucket has NO
+ * reference video, Ultra provenance, editor work, and creativePhase still at
+ * its NOT_STARTED default). That cron's alert bucket has NO
  * age floor by design (an abandoned shell is abandoned regardless of age —
  * see recover-scheduled.ts's `skippedAbandoned` docblock), but a script that
  * actually MUTATES rows should only ever touch ones old enough to be
@@ -25,7 +25,7 @@
  * re-running this script (with or without --execute) after a successful
  * --execute run finds nothing left to do for those rows. Each cancel is also
  * individually CAS-guarded on the FULL abandoned predicate re-evaluated at
- * write time (id + status SCHEDULED + still videoless/targetless + still no
+ * write time (id + status SCHEDULED + still videoless + still no
  * production marker + still past the age floor) — not just `status`, so a
  * row that gained a video/targets or a production marker between the scan
  * and the write (e.g. a human filled it in, or Ultra dropped a script into
@@ -64,8 +64,8 @@ export interface AbandonedShellCandidate {
 
 /**
  * Exact mirror of lib/posts/recover-scheduled.ts's `skippedAbandoned` where
- * clause (status SCHEDULED, videoless OR targetless, no
- * campaign/script/reference/Ultra marker, creativePhase still NOT_STARTED),
+ * clause (status SCHEDULED, videoless, no
+ * campaign/script/reference/Ultra or editor-work marker, creativePhase still NOT_STARTED),
  * narrowed to rows at least `minAgeMs` past their scheduledAt. Exported so a
  * test can assert this stays byte-for-byte aligned with the cron's own
  * predicate (minus the age floor, which the cron intentionally omits for its
@@ -86,12 +86,25 @@ export function buildAbandonedShellWhere(
   return {
     status: "SCHEDULED",
     scheduledAt: { lte: floor },
-    OR: [{ videoId: null }, { targets: { none: {} } }],
+    videoId: null,
     campaignId: null,
     ultraScriptDroppedAt: null,
     script: null,
     referenceVideoId: null,
     creativePhase: "NOT_STARTED",
+    editorState: "NOT_STARTED",
+    editedVideoId: null,
+    editedByUserId: null,
+    editStartedAt: null,
+    editAssets: { none: {} },
+    editDeliveries: { none: {} },
+    revisionEvents: { none: {} },
+    editBreaks: { none: {} },
+    plannedEditRequests: { none: {} },
+    batchEditRequestId: null,
+    editTask: { is: null },
+    editClaimDueAt: null,
+    editDeliveryDueAt: null,
   };
 }
 
@@ -108,7 +121,7 @@ export async function findAbandonedShells(
 
 /**
  * Cancel one abandoned shell. CAS-guarded on the FULL abandoned predicate
- * (id + status SCHEDULED + still videoless/targetless + still no production
+ * (id + status SCHEDULED + still videoless + still no production
  * marker + still past the age floor) re-evaluated AT WRITE TIME, not merely
  * `status` — a row that gained a video/targets or a production marker
  * between the scan and this call while remaining SCHEDULED (e.g. a human
@@ -120,11 +133,10 @@ export async function cancelAbandonedShell(
   now: number = Date.now(),
   minAgeMs: number = CLEANUP_MIN_AGE_MS,
 ): Promise<boolean> {
-  const claim = await prisma.scheduledPost.updateMany({
-    where: { id: row.id, ...buildAbandonedShellWhere(now, minAgeMs) },
-    data: { status: "CANCELLED" },
-  });
-  if (claim.count === 0) return false;
+  const claim = await prisma.$transaction((tx) =>
+    claimAbandonedShellInTransaction(tx, row.id, now, minAgeMs),
+  );
+  if (claim === 0) return false;
 
   await prisma.postLog
     .create({
@@ -133,7 +145,7 @@ export async function cancelAbandonedShell(
         level: "WARN",
         message:
           "Cancelled by scripts/cleanup-abandoned-shells.ts — abandoned shell " +
-          "(no video/targets, no campaign/script/reference/Ultra marker), " +
+          "(no video, production marker, or editing work), " +
           `overdue since ${row.scheduledAt.toISOString()}.`,
       },
     })
@@ -142,6 +154,26 @@ export async function cancelAbandonedShell(
     .catch(() => {});
 
   return true;
+}
+
+/** Same claim used by cleanup; exported so a real-DB race test can hold commit. */
+export async function claimAbandonedShellInTransaction(
+  tx: Prisma.TransactionClient,
+  postId: string,
+  now: number,
+  minAgeMs: number,
+): Promise<number> {
+  // Presign takes this same row lock before inserting a child asset. Once we
+  // hold it, a fresh READ COMMITTED update can see every prior child commit.
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM "ScheduledPost" WHERE id = ${postId} FOR UPDATE
+  `;
+  if (locked.length === 0) return 0;
+  const result = await tx.scheduledPost.updateMany({
+    where: { id: postId, ...buildAbandonedShellWhere(now, minAgeMs) },
+    data: { status: "CANCELLED" },
+  });
+  return result.count;
 }
 
 async function main(): Promise<void> {
@@ -158,7 +190,7 @@ async function main(): Promise<void> {
 
   console.log(
     `[cleanup-abandoned-shells] ${candidates.length} abandoned shell(s) ` +
-      `(overdue >= ${minAgeDays}d, no video/targets, no production marker)` +
+      `(overdue >= ${minAgeDays}d, no video or production/editing marker)` +
       `${execute ? "" : " — DRY RUN, nothing will change"}:`,
   );
   for (const row of candidates) {

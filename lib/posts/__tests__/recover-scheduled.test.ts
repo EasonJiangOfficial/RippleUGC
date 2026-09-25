@@ -276,6 +276,7 @@ import {
   hasActiveProductionMarker,
 } from "@/lib/posts/recover-scheduled";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { hasEditingWorkMarker } from "@/lib/posts/active-production-marker";
 import { hashIdSet } from "@/lib/alerts/unchanged-set-suppression";
 import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
 import {
@@ -491,6 +492,19 @@ describe("recoverOverdueScheduledPosts", () => {
         // the clearest possible sign of active production. Only the worker
         // writes POSTED/ERROR; every other phase value is human-set.
         { creativePhase: { not: "NOT_STARTED" } },
+        { editorState: { not: "NOT_STARTED" } },
+        { editedVideoId: { not: null } },
+        { editedByUserId: { not: null } },
+        { editStartedAt: { not: null } },
+        { editAssets: { some: {} } },
+        { editDeliveries: { some: {} } },
+        { revisionEvents: { some: {} } },
+        { editBreaks: { some: {} } },
+        { plannedEditRequests: { some: {} } },
+        { batchEditRequestId: { not: null } },
+        { editTask: { isNot: null } },
+        { editClaimDueAt: { not: null } },
+        { editDeliveryDueAt: { not: null } },
       ],
     });
 
@@ -947,6 +961,19 @@ describe("recoverOverdueScheduledPosts", () => {
           { script: { not: null } },
           { referenceVideoId: { not: null } },
           { creativePhase: { not: "NOT_STARTED" } },
+          { editorState: { not: "NOT_STARTED" } },
+          { editedVideoId: { not: null } },
+          { editedByUserId: { not: null } },
+          { editStartedAt: { not: null } },
+          { editAssets: { some: {} } },
+          { editDeliveries: { some: {} } },
+          { revisionEvents: { some: {} } },
+          { editBreaks: { some: {} } },
+          { plannedEditRequests: { some: {} } },
+          { batchEditRequestId: { not: null } },
+          { editTask: { isNot: null } },
+          { editClaimDueAt: { not: null } },
+          { editDeliveryDueAt: { not: null } },
         ],
       },
     ]);
@@ -1561,6 +1588,20 @@ describe("hasActiveProductionMarker", () => {
     expect(hasActiveProductionMarker({ ...clean, creativePhase: "FILMING" })).toBe(
       true,
     );
+  });
+
+  it("keeps editor evidence separate from the planner's production marker", () => {
+    const editor = { editorState: "NOT_STARTED", editedVideoId: null, editedByUserId: null, editStartedAt: null, editClaimDueAt: null, editDeliveryDueAt: null, batchEditRequestId: null, editTask: null,
+      _count: { editAssets: 0, editDeliveries: 0, revisionEvents: 0, editBreaks: 0, plannedEditRequests: 0 } };
+    expect(hasActiveProductionMarker(clean)).toBe(false);
+    expect(hasEditingWorkMarker(editor)).toBe(false);
+    expect(hasEditingWorkMarker({ ...editor, editorState: "IN_PROGRESS" })).toBe(true);
+    expect(hasEditingWorkMarker({ ...editor, batchEditRequestId: "request-1" })).toBe(true);
+    expect(hasEditingWorkMarker({ ...editor, editClaimDueAt: new Date(NOW) })).toBe(true);
+    expect(hasEditingWorkMarker({ ...editor, editDeliveryDueAt: new Date(NOW) })).toBe(true);
+    expect(hasEditingWorkMarker({ ...editor, editTask: { id: "task-1" } })).toBe(true);
+    expect(hasEditingWorkMarker({ ...editor, _count: { ...editor._count, editAssets: 1 } })).toBe(true);
+    expect(hasEditingWorkMarker({ ...editor, _count: { ...editor._count, plannedEditRequests: 1 } })).toBe(true);
   });
 });
 
