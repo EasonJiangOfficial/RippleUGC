@@ -64,6 +64,7 @@ import {
   type CompletedPart,
 } from "@/lib/storage";
 import { choosePartSize, planParts, shouldUseMultipart } from "@/lib/upload/part-plan";
+import { lockAssetPresignPost } from "@/lib/editing/lock-asset-presign-post";
 import {
   admitEditAssetUpload,
   editAssetExtension,
@@ -244,7 +245,12 @@ async function presign(
   const assetId = createId();
 
   const decision = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id = ${postId} FOR UPDATE`;
+    const postState = await lockAssetPresignPost(tx, postId, userId);
+    if (postState !== "READY") {
+      return { ok: false as const, refusal: postState === "NOT_FOUND"
+        ? { message: "Not found", reason: "POST_NOT_FOUND", status: 404 }
+        : { message: "This post was cancelled. Refresh before adding clips.", reason: "POST_CANCELLED", status: 409 } };
+    }
 
     const existing = await tx.postEditAsset.aggregate({
       where: { scheduledPostId: postId },
