@@ -97,7 +97,7 @@
  * (the same single exception `effective-plan.ts` and `trial-grant.ts` take).
  * Runs in the Railway worker process; enforced by `__tests__/boundary.test.ts`.
  */
-import type { Plan } from "@prisma/client";
+import { Prisma, type Plan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { billingCycleKey, formatCycleKey, nextBillingCycleKey } from "./billing-cycle";
 // ⚠️ `expireCycleCreditsInTx` is NOT imported, and must not be. That function
@@ -261,7 +261,7 @@ function candidateWhere(_now: Date) {
  * grants the new period. Packs are not in `planBalanceCredits` and must
  * survive. Do not swap this for `expireCycleCreditsInTx`.
  */
-async function rollUserCycle(user: CycleDriverUser, now: Date) {
+async function rollUserCycle(candidate: CycleDriverUser, now: Date) {
   // ⚠️ THE ALLOTMENT FOLLOWS THE MONEY, NOT THE ENTITLEMENT — and this driver
   // reproduces the bug ON ITS OWN, which is why the call is here and not only
   // in `grantCreditsOnPlanActivation`. The trial exemption below is
@@ -270,7 +270,26 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
   // resolved as MAX (an active `trialEndsAt` that `activatePro` never clears) —
   // 190 credits a month to a $149 subscriber, every month, permanently, because
   // credits roll over. See `allotmentPlan` (./effective-plan.ts).
-  const plan = allotmentPlan(user, now);
+  const candidatePlan = allotmentPlan(candidate, now);
+
+  // Repair a Lite reset if the plan write committed but its immediate credit
+  // reset failed. Credit-account holders are already included in this driver.
+  if (candidate.plan === "LITE" && candidatePlan === "LITE") {
+    const { resetPlanCreditsForLite } = await import("./lite-reset");
+    const reset = await resetPlanCreditsForLite(candidate.id);
+    return {
+      grant: {
+        skipped: true,
+        reason: "NOT_CREDIT_METERED",
+        plan: candidatePlan,
+        duplicate: false,
+        grantedCredits: 0,
+        balanceCredits: 0,
+        creditAccountId: null,
+      },
+      expiredCredits: reset.expiredCredits,
+    } as const;
+  }
 
   // ══════════════════════════════════════════════════════════════════════════
   // ⚠️ A FREE TRIAL IS NOT CREDIT-METERED AT ALL. GRANT IT NOTHING.
@@ -328,12 +347,12 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
   // variant, because that is precisely what is true of the account — the same
   // answer `grantCycleCreditsInTx` gives for LITE, for the same reason.
   // ══════════════════════════════════════════════════════════════════════════
-  if (isTrialFunded(user, now)) {
+  if (isTrialFunded(candidate, now)) {
     return {
       grant: {
         skipped: true,
         reason: "NOT_CREDIT_METERED",
-        plan,
+        plan: candidatePlan,
         duplicate: false,
         grantedCredits: 0,
         balanceCredits: 0,
@@ -344,6 +363,28 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
   }
 
   return prisma.$transaction(async (tx) => {
+    // Serialize plan writers without blocking a first CreditAccount insert's
+    // FK KEY SHARE lock (its creator may already hold the advisory lock).
+    await tx.$executeRaw(Prisma.sql`SELECT id FROM "User" WHERE id = ${candidate.id} FOR NO KEY UPDATE`);
+    const user = await tx.user.findUnique({ where: { id: candidate.id }, select: CYCLE_DRIVER_SELECT });
+    if (!user) throw new Error(`Credit-cycle user ${candidate.id} disappeared`);
+    const plan = allotmentPlan(user, now);
+    if (user.plan === "LITE" && plan === "LITE") {
+      const { resetPlanCreditsForLiteInTx } = await import("./lite-reset");
+      const reset = await resetPlanCreditsForLiteInTx(tx, user.id);
+      return {
+        grant: { skipped: true, reason: "NOT_CREDIT_METERED", plan, duplicate: false,
+          grantedCredits: 0, balanceCredits: 0, creditAccountId: null },
+        expiredCredits: reset.expiredCredits,
+      } as const;
+    }
+    if (isTrialFunded(user, now)) {
+      return {
+        grant: { skipped: true, reason: "NOT_CREDIT_METERED", plan, duplicate: false,
+          grantedCredits: 0, balanceCredits: 0, creditAccountId: null },
+        expiredCredits: 0,
+      } as const;
+    }
     const cycleKey = billingCycleKey(user, now);
 
     // ══════════════════════════════════════════════════════════════════════════

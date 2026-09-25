@@ -22,9 +22,10 @@ import { NextRequest } from "next/server";
 
 const mockConstructEvent = vi.fn();
 const mockSubRetrieve = vi.fn();
+const mockPlanForPriceId = vi.fn();
 vi.mock("@/lib/stripe", () => ({
   isWarmupPriceId: () => false,
-  planForPriceId: () => "PRO",
+  planForPriceId: (...a: unknown[]) => mockPlanForPriceId(...a),
   stripe: {
     webhooks: { constructEvent: (...a: unknown[]) => mockConstructEvent(...a) },
     subscriptions: { retrieve: (...a: unknown[]) => mockSubRetrieve(...a) },
@@ -50,6 +51,8 @@ const mockGrant = vi.fn(async (..._a: unknown[]) => ({}));
 vi.mock("@/lib/credits/activation", () => ({
   grantCreditsOnPlanActivation: (...a: unknown[]) => mockGrant(...a),
 }));
+const mockPersistLite = vi.fn(async (..._a: unknown[]) => {});
+vi.mock("@/lib/credits/lite-reset", () => ({ persistLitePlanChange: (...a: unknown[]) => mockPersistLite(...a) }));
 
 const mockTopup = vi.fn(async (..._a: unknown[]) => ({ credited: true }));
 vi.mock("@/lib/stripe/credit-topup", async (importOriginal) => {
@@ -98,9 +101,33 @@ beforeEach(() => {
   mockUserFindMany.mockResolvedValue([{ id: "user_1", plan: "FREE" }]);
   mockUserUpdate.mockResolvedValue({});
   mockSubRetrieve.mockResolvedValue(SUBSCRIPTION);
+  mockPlanForPriceId.mockReturnValue("PRO");
 });
 
 describe("at-activation credit grant", () => {
+  it("keeps plan credits until a scheduled Lite change actually becomes the subscription item", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_pending_lite",
+      type: "customer.subscription.updated",
+      data: { object: { ...SUBSCRIPTION, cancel_at_period_end: true } },
+    });
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    expect(mockPersistLite).not.toHaveBeenCalled();
+  });
+
+  it("atomically persists Lite and resets known plan credits when the item changes", async () => {
+    mockPlanForPriceId.mockReturnValue("LITE");
+    mockConstructEvent.mockReturnValue({
+      id: "evt_effective_lite",
+      type: "customer.subscription.updated",
+      data: { object: { ...SUBSCRIPTION, items: { data: [{ id: "si_1", price: { id: "price_lite" } }] } } },
+    });
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    expect(mockPersistLite).toHaveBeenCalledWith("user_1", expect.objectContaining({ plan: "LITE" }), false);
+  });
+
   it("grants for the activated user on checkout.session.completed", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_1",

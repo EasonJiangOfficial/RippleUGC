@@ -294,7 +294,10 @@ export async function applyLivePlanChange(opts: {
         ? { v2LoyaltyClaimedAt: new Date() }
         : {}),
     };
-  if (isCreatorTrialPlanChoice(user)) {
+  if (updatedPlan === "LITE") {
+    const { persistLitePlanChange } = await import("@/lib/credits/lite-reset");
+    await persistLitePlanChange(user.id, planData, isCreatorTrialPlanChoice(user));
+  } else if (isCreatorTrialPlanChoice(user)) {
     await persistCreatorTrialPlanChoice(user.id, planData);
   } else {
     await prisma.user.update({ where: { id: user.id }, data: planData });

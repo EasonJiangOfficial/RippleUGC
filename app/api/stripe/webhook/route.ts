@@ -275,7 +275,14 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
     };
   // Only explicit rollout checkout metadata can complete the trial. The paid
   // entitlement and completion marker commit together; old renewals do neither.
-  if (subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1") {
+  if (plan === "LITE") {
+    const { persistLitePlanChange } = await import("@/lib/credits/lite-reset");
+    await persistLitePlanChange(
+      user.id,
+      planData,
+      subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1",
+    );
+  } else if (subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1") {
     await persistCreatorTrialPlanChoice(user.id, planData);
   } else {
     await prisma.user.update({ where: { id: user.id }, data: planData });

@@ -2,8 +2,9 @@
  * GET /api/admin/campaigns/boosted — the picker list for the admin
  * account-connect screen (app/admin/components/AdminBoostedAccountsTab.tsx).
  *
- * Every BOOSTED campaign — LIVE *AND* ARCHIVED — with just enough to pick one:
- * id, name, the owning creator's label, and whether it is archived. Admin-only.
+ * Every BOOSTED campaign, live or archived, plus NORMAL campaigns with a
+ * current partner account or a live admin binding. Admin-only. NORMAL rows
+ * are for review and never change billing, fulfilment, or publishing.
  *
  * ⛳ IT DELIBERATELY DOES NOT USE THE MONEY PREDICATE (owner ruling 2026-09-06).
  * This list used `BOOSTED_CAMPAIGN_WHERE`, which carries `archivedAt: null`, so
@@ -15,13 +16,9 @@
  * rows sort LAST and never merge into a live count. Billing and entitlement keep
  * `BOOSTED_CAMPAIGN_WHERE`, unchanged.
  *
- * ⚠️ FAILS CLOSED TO EMPTY, NOT A 500. Either predicate selects
- * `fulfilment`, which is a WRITTEN-BUT-UNAPPLIED migration
- * (prisma/migrations/20260809120000_v2_pricing_ladder) in every environment
- * today — selecting it throws P2022 at the database. `unavailable: true` is
- * how the screen tells an admin "we can't prove any campaign is boosted yet"
- * rather than rendering an empty list that looks identical to "nobody has
- * boosted anything".
+ * If the primary Boosted query fails, unavailable=true distinguishes it from
+ * an empty list. If a review source fails, Boosted rows remain visible and
+ * linksUnavailable=true warns that review rows may be incomplete.
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -44,6 +41,10 @@ export interface BoostedCampaignListItem {
    * that makes a boosted row actionable.
    */
   readonly ownerEmail: string;
+  /** Current fulfilment, not a claim about the attached account's history. */
+  readonly boosted: boolean;
+  readonly hasLivePartnerAccount: boolean;
+  readonly hasAdminBinding: boolean;
   /**
    * `true` = boosted AND zero LIVE `AdminAccountConnection` rows — the "needs
    * attach" signal audit 2.4 asks for. `false` = at least one live
@@ -79,18 +80,15 @@ export async function GET() {
         user: { select: { name: true, email: true } },
       },
       orderBy: { name: "asc" },
-      take: 500,
+      take: 501,
     });
 
-    // A SEPARATE try/catch from the campaigns query above: AdminAccountConnection
-    // being unreadable must not turn a working boosted-campaign list into a
-    // 500, and a working campaign list must not turn AdminAccountConnection's
-    // absence into a silent "nobody needs attaching" — see needsAttach's
-    // doc comment. `null` here is load-bearing.
+    // Each link source is independent: legacy PARTNER accounts can exist with
+    // no audit row, and an audit row can outlast its linked account.
     let liveAttachedCampaignIds: Set<string> | null;
     try {
       const rows = await prisma.adminAccountConnection.findMany({
-        where: { campaignId: { in: campaigns.map((c) => c.id) }, detachedAt: null },
+        where: { detachedAt: null },
         select: { campaignId: true },
         distinct: ["campaignId"],
       });
@@ -99,14 +97,50 @@ export async function GET() {
       liveAttachedCampaignIds = null;
     }
 
-    const items: BoostedCampaignListItem[] = campaigns
+    let livePartnerCampaignIds: Set<string> | null;
+    try {
+      const rows = await prisma.connectedAccount.findMany({
+        where: { provider: "PARTNER", disconnectedAt: null, campaignId: { not: null } },
+        select: { campaignId: true },
+        distinct: ["campaignId"],
+      });
+      livePartnerCampaignIds = new Set(rows.flatMap(row => row.campaignId ? [row.campaignId] : []));
+    } catch {
+      livePartnerCampaignIds = null;
+    }
+
+    // A live admin binding can outlast Boosted fulfilment. Keep those NORMAL
+    // deals visible for staff review without changing their fulfilment or
+    // opening any Boosted-only controls.
+    const boostedIds = new Set(campaigns.map(c => c.id));
+    const reviewIds = [...new Set([...(liveAttachedCampaignIds ?? []), ...(livePartnerCampaignIds ?? [])])]
+      .filter(id => !boostedIds.has(id));
+    let reviewQueryUnavailable = false;
+    let normalCampaigns: typeof campaigns = [];
+    if (reviewIds.length) {
+      try {
+        normalCampaigns = await prisma.campaign.findMany({
+          where: { id: { in: reviewIds }, fulfilment: "NORMAL" },
+          select: { id: true, name: true, archivedAt: true, user: { select: { name: true, email: true } } },
+          orderBy: { name: "asc" },
+          take: 501,
+        });
+      } catch {
+        reviewQueryUnavailable = true;
+      }
+    }
+    const truncated = campaigns.length > 500 || normalCampaigns.length > 500;
+    const items: BoostedCampaignListItem[] = [...campaigns.slice(0, 500).map(c => ({ ...c, boosted: true })),
+      ...normalCampaigns.slice(0, 500).map(c => ({ ...c, boosted: false }))]
       .map((c) => ({
         id: c.id,
         name: c.name,
         ownerLabel: c.user.name || c.user.email,
         ownerEmail: c.user.email,
-        needsAttach:
-          liveAttachedCampaignIds === null ? null : !liveAttachedCampaignIds.has(c.id),
+        boosted: c.boosted,
+        hasLivePartnerAccount: livePartnerCampaignIds?.has(c.id) ?? false,
+        hasAdminBinding: liveAttachedCampaignIds?.has(c.id) ?? false,
+        needsAttach: !c.boosted ? false : liveAttachedCampaignIds === null ? null : !liveAttachedCampaignIds.has(c.id),
         archived: c.archivedAt != null,
       }))
       // LIVE FIRST, archived last, name order preserved inside each group
@@ -115,8 +149,8 @@ export async function GET() {
       // implement null ordering. ponytail: the `take: 500` above is still a flat
       // cap over both groups — if archived deals ever crowd out live ones, split
       // this into two capped queries rather than raising the take.
-      .sort((a, b) => Number(a.archived) - Number(b.archived));
-    return NextResponse.json({ unavailable: false, campaigns: items });
+      .sort((a, b) => Number(a.archived) - Number(b.archived) || Number(b.boosted) - Number(a.boosted));
+    return NextResponse.json({ unavailable: false, campaigns: items, truncated, linksUnavailable: liveAttachedCampaignIds === null || livePartnerCampaignIds === null || reviewQueryUnavailable });
   } catch {
     return NextResponse.json({ unavailable: true, campaigns: [] });
   }

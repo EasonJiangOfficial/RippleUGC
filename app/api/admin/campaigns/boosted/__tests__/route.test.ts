@@ -21,23 +21,26 @@ vi.mock("@/lib/admin-auth", () => ({
 
 const campaignFindMany = vi.hoisted(() => vi.fn());
 const adminAccountConnectionFindMany = vi.hoisted(() => vi.fn());
+const connectedAccountFindMany = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaign: { findMany: (...a: unknown[]) => campaignFindMany(...a) },
     adminAccountConnection: {
       findMany: (...a: unknown[]) => adminAccountConnectionFindMany(...a),
     },
+    connectedAccount: { findMany: (...a: unknown[]) => connectedAccountFindMany(...a) },
   },
 }));
 
 import { GET } from "@/app/api/admin/campaigns/boosted/route";
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   requireAdminMock.mockResolvedValue({ userId: "admin_1", error: null });
   // Default: the table IS deployed and no campaign has a live attach —
   // matches the happy-path fixtures' expectations unless a test overrides it.
   adminAccountConnectionFindMany.mockResolvedValue([]);
+  connectedAccountFindMany.mockResolvedValue([]);
 });
 
 describe("authorisation", () => {
@@ -70,6 +73,9 @@ describe("the happy path", () => {
         name: "Summer push",
         ownerLabel: "Jamie",
         ownerEmail: "jamie@x.com",
+        boosted: true,
+        hasLivePartnerAccount: false,
+        hasAdminBinding: false,
         needsAttach: true,
         // `archived` added 2026-09-06 (owner ruling): the list now includes
         // archived boosted deals, so every row has to say which it is.
@@ -80,10 +86,83 @@ describe("the happy path", () => {
         name: "No-name owner",
         ownerLabel: "anon@x.com",
         ownerEmail: "anon@x.com",
+        boosted: true,
+        hasLivePartnerAccount: false,
+        hasAdminBinding: false,
         needsAttach: true,
         archived: false,
       },
     ]);
+  });
+});
+
+describe("existing links on deals that are no longer boosted", () => {
+  it("lists live admin bindings on NORMAL deals for review, without marking them as needing an attach", async () => {
+    campaignFindMany
+      .mockResolvedValueOnce([{ id: "boosted", name: "Boosted", archivedAt: null, user: { name: "A", email: "a@x.com" } }])
+      .mockResolvedValueOnce([{ id: "normal", name: "Normal", archivedAt: null, user: { name: "B", email: "b@x.com" } }]);
+    adminAccountConnectionFindMany.mockResolvedValue([{ campaignId: "normal" }]);
+    const body = await (await GET()).json();
+    expect(body.campaigns.map((c: { id: string }) => c.id)).toEqual(["boosted", "normal"]);
+    expect(body.campaigns[1]).toMatchObject({ boosted: false, needsAttach: false, archived: false });
+    expect(campaignFindMany.mock.calls[1][0].where).toMatchObject({ id: { in: ["normal"] }, fulfilment: "NORMAL" });
+    expect(adminAccountConnectionFindMany.mock.calls[0][0].where).toEqual({ detachedAt: null });
+  });
+
+  it("includes a live PARTNER account without an audit row and deduplicates both sources", async () => {
+    campaignFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: "normal", name: "Normal", archivedAt: null, user: { name: "B", email: "b@x.com" } },
+    ]);
+    connectedAccountFindMany.mockResolvedValue([{ campaignId: "normal" }]);
+    adminAccountConnectionFindMany.mockResolvedValue([{ campaignId: "normal" }]);
+    const body = await (await GET()).json();
+    expect(body.campaigns).toHaveLength(1);
+    expect(body.campaigns[0]).toMatchObject({ id: "normal", boosted: false, hasLivePartnerAccount: true, hasAdminBinding: true });
+    expect(connectedAccountFindMany.mock.calls[0][0].where).toMatchObject({ provider: "PARTNER", disconnectedAt: null, campaignId: { not: null } });
+  });
+
+  it("includes a partner-only link when the audit table has no row", async () => {
+    campaignFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: "normal", name: "Normal", archivedAt: null, user: { name: "B", email: "b@x.com" } },
+    ]);
+    connectedAccountFindMany.mockResolvedValue([{ campaignId: "normal" }]);
+    const body = await (await GET()).json();
+    expect(body.campaigns).toHaveLength(1);
+    expect(body.campaigns[0]).toMatchObject({ id: "normal", boosted: false, hasLivePartnerAccount: true, hasAdminBinding: false });
+  });
+
+  it("keeps Boosted rows visible and reports an error if the review query fails", async () => {
+    campaignFindMany.mockResolvedValueOnce([
+      { id: "boosted", name: "Boosted", archivedAt: null, user: { name: "A", email: "a@x.com" } },
+    ]).mockRejectedValueOnce(new Error("read failed"));
+    connectedAccountFindMany.mockResolvedValue([{ campaignId: "normal" }]);
+    const body = await (await GET()).json();
+    expect(body.unavailable).toBe(false);
+    expect(body.linksUnavailable).toBe(true);
+    expect(body.campaigns.map((c: { id: string }) => c.id)).toEqual(["boosted"]);
+  });
+
+  it("keeps the Boosted cap separate from old NORMAL links and reports truncation", async () => {
+    const boosted = Array.from({ length: 501 }, (_, index) => ({
+      id: `boosted-${index}`, name: `Boosted ${index}`, archivedAt: null,
+      user: { name: "A", email: "a@x.com" },
+    }));
+    campaignFindMany.mockResolvedValueOnce(boosted).mockResolvedValueOnce([
+      { id: "normal", name: "Normal", archivedAt: null, user: { name: "B", email: "b@x.com" } },
+    ]);
+    connectedAccountFindMany.mockResolvedValue([{ campaignId: "normal" }]);
+    const body = await (await GET()).json();
+    expect(body.truncated).toBe(true);
+    expect(body.campaigns.filter((c: { boosted: boolean }) => c.boosted)).toHaveLength(500);
+    expect(body.campaigns.find((c: { id: string }) => c.id === "normal")).toMatchObject({ boosted: false });
+  });
+
+  it("does not list a NORMAL deal if its binding was detached", async () => {
+    campaignFindMany.mockResolvedValue([]);
+    adminAccountConnectionFindMany.mockResolvedValue([]);
+    const body = await (await GET()).json();
+    expect(body.campaigns).toEqual([]);
+    expect(campaignFindMany).toHaveBeenCalledTimes(1);
   });
 });
 

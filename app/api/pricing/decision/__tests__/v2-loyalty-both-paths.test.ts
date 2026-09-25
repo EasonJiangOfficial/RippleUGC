@@ -28,12 +28,17 @@ vi.mock("@/lib/session", () => ({
 const mockCompleteTrial = vi.fn(async (..._args: unknown[]) => {});
 vi.mock("@/lib/billing/creator-trial-plan-choice", () => ({
   persistCreatorTrialPlanChoice: (...args: unknown[]) => mockCompleteTrial(...args),
+  persistCreatorTrialPlanChoiceInTx: (_tx: unknown, ...args: unknown[]) => mockCompleteTrial(...args),
 }));
 
 const mockUserFindUnique = vi.fn();
 const mockUserUpdate = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn({
+      user: { update: (...a: unknown[]) => mockUserUpdate(...a) },
+      creditAccount: { findUnique: async () => null },
+    }),
     user: {
       findUnique: (...a: unknown[]) => mockUserFindUnique(...a),
       update: (...a: unknown[]) => mockUserUpdate(...a),

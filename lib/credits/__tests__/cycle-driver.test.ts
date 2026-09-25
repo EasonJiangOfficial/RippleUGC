@@ -113,6 +113,19 @@ afterEach(() => {
 });
 
 describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
+  it("repairs a missed Lite reset without removing purchased credits", async () => {
+    fp.seedUser({ id: "u_lite_reset", plan: "PRO", createdAt: ANCHOR_15 });
+    await grantCycleCredits({ userId: "u_lite_reset", plan: "PRO", cycleKey: "2026-07-15", credits: 90 });
+    await purchaseTopUp("u_lite_reset", 20, "lite-pack");
+    fp.seedUser({ id: "u_lite_reset", plan: "LITE", createdAt: ANCHOR_15 });
+
+    await runCreditCycle({ now: MID_CYCLE });
+    expect(await balanceOf("u_lite_reset")).toBe(20);
+    expect(await planBalanceOf("u_lite_reset")).toBe(0);
+    await runCreditCycle({ now: MID_CYCLE });
+    expect(await balanceOf("u_lite_reset")).toBe(20);
+  });
+
   it("a PRO creator with no account gets an account and PRO's allotment", async () => {
     // ⚠️ MUTATION SENTINEL. Make `runCreditCycle` a no-op and this is the first
     // thing that fails. Before this module existed, THIS was production.

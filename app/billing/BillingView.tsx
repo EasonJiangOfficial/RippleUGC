@@ -43,6 +43,7 @@ export interface BillingViewProps {
   readonly expiry: string | null;
   /** Spendable balance on a credit-metered plan; null when not metered. */
   readonly spendableCredits: number | null;
+  readonly knownPlanCredits?: number;
   /** Balance stranded on a plan that cannot spend it. 0 when there is none. */
   readonly strandedCredits: number;
   readonly upgrades: BillingActionsProps["upgrades"];
@@ -67,6 +68,7 @@ export function BillingView({
   billed,
   expiry,
   spendableCredits,
+  knownPlanCredits = 0,
   strandedCredits,
   upgrades,
   yearlySwitch,
@@ -146,11 +148,11 @@ export function BillingView({
           className="mt-4 border border-themed bg-black/[0.03] px-4 py-3 text-body-sm text-themed-muted dark:bg-white/[0.04]"
         >
           <span className="font-medium text-themed">Before you move to Lite:</span>{" "}
-          Lite does not use credits, so the{" "}
-          <span className="font-mono tabular-nums">{spendableCredits}</span>{" "}
-          credits on your account would stay yours but could not be spent, and
-          nothing refunds them automatically. Your credits never expire on Pro or
-          Max, so spending them first costs you nothing.
+          Lite does not use credits. The{" "}
+          <span className="font-mono tabular-nums">{knownPlanCredits}</span>{" "}
+          unused credits identified as part of your plan will reset when the
+          change takes effect. Credits you bought remain on your account but
+          cannot be spent on Lite. Older and trial credits may need support review.
         </p>
       )}
 
@@ -159,11 +161,11 @@ export function BillingView({
           data-testid="billing-stranded-credits"
           className="mt-4 border border-[var(--color-warning)] px-4 py-3 text-body-sm text-themed"
         >
-          You still hold{" "}
+          Your account still holds{" "}
           <span className="font-mono tabular-nums">{strandedCredits}</span>{" "}
-          credits from a previous plan. Your current plan does not use credits,
-          so they cannot be spent here. They are not lost, and they become
-          spendable again the moment you move back to Pro or Max.{" "}
+          credits. Your current plan does not use credits, so they cannot be
+          spent here. This balance may include bought credits, trial credits, or
+          older credits whose source needs review.{" "}
           <Link
             href="/support"
             className="text-[var(--link)] hover:text-[var(--color-primary-hover)]"

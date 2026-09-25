@@ -30,23 +30,18 @@
  * they actually pay, not today's list price. When those columns are null the
  * page says the amount is unavailable rather than inventing one.
  *
- * ═══ CREDITS AT A DOWNGRADE — THE DISCLOSURE, NOT A NEW RULE ═══════════════
- * The rule is already settled in code and is NOT changed here: credits roll
- * over forever, LITE is outside the credit system entirely
- * (`lib/credits/plans.ts`), and a balance that survives a PRO→LITE downgrade
- * becomes unspendable but is never auto-zeroed — only an admin may post a
- * corrective deduction, with an audit trail
- * (`lib/credits/__tests__/downgraded-lite-stranded-credits.test.ts`).
+ * ═══ CREDITS AT A DOWNGRADE ═══════════════════════════════════════════════
+ * Lite is outside the credit system (`lib/credits/plans.ts`). The identified
+ * unused plan pile resets on a Lite downgrade. Other balances may remain;
+ * their provenance cannot be inferred from the total alone.
  *
  * What was missing was that the customer was never TOLD. `GET
  * /api/credits/balance` returns `{ metered: false }` for a non-metered plan and
  * never reads the balance, so the moment they land on LITE their money becomes
  * invisible to them while remaining visible to an operator. This page reads the
  * account directly (`readAdminCreditView` — a pure read that creates nothing)
- * and states the number in both directions: as a WARNING before they step down,
- * and as a standing fact afterwards, with the honest instruction that support
- * has to move it. Telling someone what they are about to lose is the difference
- * between a downgrade and a surprise.
+ * and shows the identified plan pile before downgrade plus any balance still
+ * held after it.
  */
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
@@ -147,6 +142,7 @@ export default async function BillingPage() {
     isCreditMeteredPlan(plan) && creditView.hasAccount
       ? creditView.balanceCredits
       : null;
+  const knownPlanCredits = creditView.planBalanceCredits ?? 0;
 
   const currentRank = isSellable(plan) ? TIER_ORDER.indexOf(plan) : -1;
   // Only tiers ABOVE the current one are offered in-app. A step down is the
@@ -175,6 +171,7 @@ export default async function BillingPage() {
       billed={billed}
       expiry={expiry}
       spendableCredits={spendableCredits}
+      knownPlanCredits={knownPlanCredits}
       strandedCredits={strandedCredits}
       upgrades={upgrades}
       yearlySwitch={yearlySwitch}

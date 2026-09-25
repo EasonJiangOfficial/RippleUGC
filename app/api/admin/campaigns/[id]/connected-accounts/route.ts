@@ -146,6 +146,8 @@ const detachSchema = z
  */
 async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
   campaignName: string | null;
+  campaignUnavailable: boolean;
+  creatorAccountsUnavailable: boolean;
   creatorAccounts: Array<{
     id: string;
     platform: string;
@@ -159,11 +161,15 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
     facebookResourceKind?: "PAGE" | "PROFILE";
   }>;
 }> {
-  const campaign = await prisma.campaign
-    .findUnique({ where: { id: campaignId }, select: { id: true, name: true, userId: true } })
-    .catch(() => null);
-  if (!campaign) return { campaignName: null, creatorAccounts: [] };
+  let campaign;
+  try {
+    campaign = await prisma.campaign.findUnique({ where: { id: campaignId }, select: { id: true, name: true, userId: true } });
+  } catch {
+    return { campaignName: null, creatorAccounts: [], campaignUnavailable: true, creatorAccountsUnavailable: true };
+  }
+  if (!campaign) return { campaignName: null, creatorAccounts: [], campaignUnavailable: false, creatorAccountsUnavailable: false };
 
+  let creatorAccountsUnavailable = false;
   const accounts = await prisma.connectedAccount
     .findMany({
       where: { userId: campaign.userId, disconnectedAt: null },
@@ -185,11 +191,14 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
       // Missing newly-required metadata must be visible to operators instead
       // of rendering a blank URL that looks like a successful empty value.
       if ((error as { code?: unknown })?.code === "P2022") throw error;
+      creatorAccountsUnavailable = true;
       return [];
     });
 
   return {
     campaignName: campaign.name,
+    campaignUnavailable: false,
+    creatorAccountsUnavailable,
     creatorAccounts: accounts.map((a) => ({
       id: a.id,
       platform: String(a.platform),
@@ -213,8 +222,8 @@ async function getHandler(_req: Request, { params }: Params) {
 
   const { id: campaignId } = await params;
   const resolved = await resolveCampaignConnectMode(campaignId);
-  const connections = await listAdminConnections(campaignId);
-  const { campaignName, creatorAccounts } = await loadCampaignAndCreatorAccounts(campaignId);
+  const { rows: connections, unavailable: connectionsUnavailable } = await listAdminConnections(campaignId);
+  const { campaignName, creatorAccounts, campaignUnavailable, creatorAccountsUnavailable } = await loadCampaignAndCreatorAccounts(campaignId);
   const targetAccountIds = creatorAccounts.filter(a => a.provider === "PARTNER" && a.campaignId === campaignId).map(a => a.id);
   const analyticsAccountLinks = await listAnalyticsAccountLinks(targetAccountIds);
 
@@ -239,6 +248,9 @@ async function getHandler(_req: Request, { params }: Params) {
     /** True when the boosted migrations are not deployed in this environment. */
     unavailable: resolved.unavailable,
     connections,
+    connectionsUnavailable,
+    campaignUnavailable,
+    creatorAccountsUnavailable,
     /**
      * True when this campaign holds LIVE admin-connected accounts but is no
      * longer boosted — the account still posts, the creator can now re-point

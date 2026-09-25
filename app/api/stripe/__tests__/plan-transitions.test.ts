@@ -48,6 +48,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
+const persistLitePlanChangeMock = vi.hoisted(() => vi.fn(async (userId: string, data: unknown) => mockUserUpdate({ where: { id: userId }, data })));
+vi.mock("@/lib/credits/lite-reset", () => ({ persistLitePlanChange: persistLitePlanChangeMock }));
+
 const mockRequireSession = vi.fn();
 vi.mock("@/lib/session", () => ({
   requireSession: () => mockRequireSession(),

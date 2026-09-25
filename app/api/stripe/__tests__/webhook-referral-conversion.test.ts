@@ -57,6 +57,10 @@ vi.mock("@/lib/stripe", () => ({
 const mockUserFindMany = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn({
+      user: { update: vi.fn(async () => ({})) },
+      creditAccount: { findUnique: async () => null },
+    }),
     user: {
       findMany: (...args: unknown[]) => mockUserFindMany(...args),
       findFirst: vi.fn(),
