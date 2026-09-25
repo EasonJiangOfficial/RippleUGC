@@ -22,6 +22,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { sessionIsEditor } from "@/lib/editor/session";
 import { notifyOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -97,6 +98,7 @@ interface UserProfile {
   /** Is there a Stripe customer for `POST /api/stripe/portal` to open? */
   hasBillingAccount?: boolean;
   role: string;
+  isEditorStaff?: boolean;
   createdAt: string;
   /** Set when the creator put the onboarding page away. Presentation only. */
   roadmapDismissedAt?: string | null;
@@ -134,7 +136,7 @@ interface ConnectedAccount {
 
 export function CreatorSettingsSections() {
   const router = useRouter();
-  const { update: updateSession } = useSession();
+  const { data: session, update: updateSession } = useSession();
   const toast = useToast();
   const { theme, toggle } = useTheme();
 
@@ -733,7 +735,7 @@ export function CreatorSettingsSections() {
       </Card>
 
       {/* ── Setup guide ─────────────────────────────────────── */}
-      <Card className="p-4" data-tutorial="replay-tutorial">
+      {profile && !profile.isEditorStaff && !sessionIsEditor(session?.user as { role?: string; teamMemberships?: { role?: string }[] } | undefined) && <Card className="p-4" data-tutorial="replay-tutorial">
         <SettingsCardHeader icon={RotateCcw} title="Setup Guide" />
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -845,7 +847,7 @@ export function CreatorSettingsSections() {
             </Button>
           </div>
         )}
-      </Card>
+      </Card>}
 
       {/* ── Auto editing (owner 2026-08-18) — default ON; off removes the
           clips hand-off from every composer and planner surface. ── */}

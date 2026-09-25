@@ -67,7 +67,7 @@ function ok(body: unknown): Response {
 
 const patches: unknown[] = [];
 
-async function renderWith(profile: Record<string, unknown>) {
+async function renderWith(profile: Record<string, unknown>, expectVideo = true) {
   patches.length = 0;
   vi.stubGlobal(
     "fetch",
@@ -106,7 +106,8 @@ async function renderWith(profile: Record<string, unknown>) {
     }),
   );
   render(<CreatorSettingsSections />);
-  await screen.findByTestId("settings-onboarding-videos");
+  if (expectVideo) await screen.findByTestId("settings-onboarding-videos");
+  else await waitFor(() => expect(screen.queryByText(/Loading/)).toBeNull());
 }
 
 afterEach(() => {
@@ -116,6 +117,18 @@ afterEach(() => {
 });
 
 describe("Settings -> Setup Guide -> the onboarding videos", () => {
+  it("does not reveal creator setup when the current profile cannot be verified", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, text: async () => "unavailable" })));
+    render(<CreatorSettingsSections />);
+    await waitFor(() => expect(screen.queryByText(/Loading/)).toBeNull());
+    expect(screen.queryByText("Setup Guide")).toBeNull();
+  });
+  it.each(["EDITOR", "HEAD_EDITOR"])("hides creator setup for a current %s seat while keeping account settings", async role => {
+    await renderWith({ isEditorStaff: true }, false);
+    expect(screen.queryByTestId("settings-onboarding-videos")).toBeNull();
+    expect(screen.queryByText("Setup Guide")).toBeNull();
+    expect(screen.getByText("Profile")).toBeTruthy();
+  });
   it("is offered to a creator who has NOT put onboarding away", async () => {
     await renderWith({ roadmapDismissedAt: null });
     // The promise the /roadmap completion card makes is readable here before

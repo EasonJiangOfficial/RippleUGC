@@ -11,6 +11,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const mockRequireSession = vi.hoisted(() => vi.fn());
+const mockEditorHome = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/creator/onboarding-access", () => ({ editorOnlyOnboardingHome: () => mockEditorHome() }));
 vi.mock("@/lib/session", () => ({ requireSession: () => mockRequireSession() }));
 
 const row = vi.hoisted(() => ({ welcomeVideoSeenAt: null as Date | null }));
@@ -44,10 +46,25 @@ const patch = (body: unknown) =>
 beforeEach(() => {
   vi.clearAllMocks();
   row.welcomeVideoSeenAt = null;
+  mockEditorHome.mockResolvedValue(null);
   mockRequireSession.mockResolvedValue({ userId: "creator-1", actingAsTarget: false, error: null });
 });
 
 describe("PATCH /api/user/profile · welcomeVideoSeen", () => {
+  it.each(["EDITOR", "HEAD_EDITOR"])("does not stamp a fresh %s seat from a stale popup", async role => {
+    mockEditorHome.mockResolvedValue("/editor");
+    const res = await patch({ welcomeVideoSeen: true });
+    expect(res.status).toBe(403);
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+  });
+  it.each([{ roadmapCelebrated: true }, { roadmapDismissed: true }, { roadmapDismissed: false }])("refuses a stale creator roadmap display update for a current editor", async body => {
+    mockEditorHome.mockResolvedValue("/editor");
+    const res = await patch(body);
+    expect(res.status).toBe(403);
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+  });
   it("stamps welcomeVideoSeenAt once, for the session user, only while it is null", async () => {
     const res = await patch({ welcomeVideoSeen: true });
     expect(res.status).toBe(200);

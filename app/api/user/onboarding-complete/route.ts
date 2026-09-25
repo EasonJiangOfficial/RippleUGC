@@ -16,10 +16,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
+import { editorOnlyOnboardingHome } from "@/lib/creator/onboarding-access";
 
 export async function PATCH(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+  // A newly granted seat can outrun JWT refresh. This creator-only flag must
+  // never be changed for either editor role, even by a stale client callback.
+  if (await editorOnlyOnboardingHome(userId as string)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
   // Support setting completed to false (for replaying the tutorial)
   let completed = true;

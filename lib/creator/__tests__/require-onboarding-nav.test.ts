@@ -7,6 +7,8 @@ const mockRedirect = vi.fn((url: string) => {
 const mockGetServerSession = vi.fn();
 const mockResolveActingUserId = vi.fn();
 const mockGetCreatorOnboardingRoadmap = vi.fn();
+const mockEditorHome = vi.fn();
+vi.mock("@/lib/creator/onboarding-access", () => ({ editorOnlyOnboardingHome: () => mockEditorHome() }));
 
 vi.mock("next/navigation", () => ({ redirect: (url: string) => mockRedirect(url) }));
 vi.mock("next-auth", () => ({ getServerSession: () => mockGetServerSession() }));
@@ -28,6 +30,7 @@ import {
 describe("redirectIfCreatorNavLocked", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockEditorHome.mockResolvedValue(null);
     mockGetServerSession.mockResolvedValue({
       user: { id: "u1", role: "CREATOR", isCoachingAccount: false },
     });
@@ -64,6 +67,13 @@ describe("redirectIfCreatorNavLocked", () => {
       impersonating: true,
       error: null,
     });
+    await expect(redirectIfCreatorNavLocked("/finances")).resolves.toBeUndefined();
+    expect(mockGetCreatorOnboardingRoadmap).not.toHaveBeenCalled();
+  });
+
+  it.each(["EDITOR", "HEAD_EDITOR"])("skips creator navigation locks for a current %s seat", async role => {
+    mockEditorHome.mockResolvedValue("/editor");
+    mockGetServerSession.mockResolvedValue({ user: { id: "u1", role: "CREATOR", teamMemberships: [{ role }] } });
     await expect(redirectIfCreatorNavLocked("/finances")).resolves.toBeUndefined();
     expect(mockGetCreatorOnboardingRoadmap).not.toHaveBeenCalled();
   });

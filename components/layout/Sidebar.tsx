@@ -53,6 +53,7 @@ import {
   Scissors,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
+import { sessionIsEditor } from "@/lib/editor/session";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { fullLogout } from "@/lib/auth/logout";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -588,7 +589,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     href: string;
     onboardingReason?: string;
   } | null>(null);
-  const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
+  const { roadmap: creatorRoadmap, denied: creatorRoadmapDenied } = useCreatorOnboardingRoadmap();
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
   // Org-settings feature flags (Roadmap/Alerts master toggles) — gate the
@@ -934,7 +935,8 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
        naming it. */
     .filter(
       (item) =>
-        item.href !== CREATOR_ROADMAP_PATH || !creatorRoadmapHidden(creatorRoadmap),
+        item.href !== CREATOR_ROADMAP_PATH ||
+        (!creatorRoadmapDenied && !sessionIsEditor(session?.user as { role?: string; teamMemberships?: { role?: string }[] } | undefined) && !creatorRoadmapHidden(creatorRoadmap)),
     )
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
     /* THE PLAN LOCK - greyed, badged, and it OVERWRITES an onboarding reason.

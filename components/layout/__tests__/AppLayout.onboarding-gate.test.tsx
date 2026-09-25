@@ -156,6 +156,8 @@ vi.mock("@/components/help/HelpWidget", () => ({ HelpWidget: () => null }));
 vi.mock("@/components/layout/GlobalNotificationBell", () => ({
   GlobalNotificationBell: () => null,
 }));
+const welcomeModal = vi.hoisted(() => vi.fn(() => null));
+vi.mock("@/components/creator/WelcomeVideoModal", () => ({ WelcomeVideoModal: welcomeModal }));
 vi.mock("@/components/shadcn/ripple-loader", () => ({
   RippleLoader: () => <div>loading</div>,
 }));
@@ -548,6 +550,73 @@ describe("AppLayout — onboarding-completion bounce", () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
     expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("a dual editor on a creator page is not automatically sent through creator onboarding", async () => {
+    currentPathname.value = "/posts/create";
+    useSession.mockReturnValue({
+      data: { user: { id: "u1", role: "CREATOR", isCreatorEnabled: true, teamMemberships: [{ role: "EDITOR" }] } },
+      status: "authenticated",
+    });
+    mockProfileAndRoadmap({ onboardingCompleted: true, role: "CREATOR" }, blankRoadmap);
+    render(<AppLayout>content</AppLayout>);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/creator/onboarding-roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("ignores a late creator profile response after the session becomes an editor", async () => {
+    currentPathname.value = "/posts/create";
+    mockCreatorSession();
+    let resolveProfile!: (response: ReturnType<typeof jsonRes>) => void;
+    (global.fetch as ReturnType<typeof vi.fn>).mockImplementation((input: RequestInfo | URL) => {
+      if (String(input).includes("/api/user/profile")) {
+        return new Promise((resolve) => { resolveProfile = resolve; });
+      }
+      return Promise.resolve(jsonRes(blankRoadmap));
+    });
+    const view = render(<AppLayout>content</AppLayout>);
+    await waitFor(() => expect(resolveProfile).toBeTypeOf("function"));
+    useSession.mockReturnValue({
+      data: { user: { id: "u1", role: "CREATOR", teamMemberships: [{ role: "EDITOR" }] } },
+      status: "authenticated",
+    });
+    view.rerender(<AppLayout>content</AppLayout>);
+    resolveProfile(jsonRes({ onboardingCompleted: false, role: "CREATOR" }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/creator/onboarding-roadmap");
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/user/onboarding-complete", expect.anything());
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("never patches creator onboarding when fresh roadmap access rejects a stale editor session", async () => {
+    currentPathname.value = "/posts/create";
+    mockCreatorSession();
+    (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/user/profile")) return jsonRes({ onboardingCompleted: false, role: "CREATOR" });
+      if (url.includes("/api/creator/onboarding-roadmap")) return { ok: false, status: 403 };
+      return jsonRes({ success: true });
+    });
+    render(<AppLayout>content</AppLayout>);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/creator/onboarding-roadmap"));
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/user/onboarding-complete", expect.anything());
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("hides an already loaded creator welcome video when the session gains a head-editor seat", async () => {
+    currentPathname.value = "/posts/create";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: true, role: "CREATOR" }, finishedRoadmap);
+    const view = render(<AppLayout>content</AppLayout>);
+    await waitFor(() => expect(welcomeModal).toHaveBeenCalled());
+    welcomeModal.mockClear();
+    useSession.mockReturnValue({
+      data: { user: { id: "u1", role: "CREATOR", teamMemberships: [{ role: "HEAD_EDITOR" }] } },
+      status: "authenticated",
+    });
+    view.rerender(<AppLayout>content</AppLayout>);
+    expect(welcomeModal).not.toHaveBeenCalled();
   });
 
   it("a VA seat on /va is untouched", async () => {

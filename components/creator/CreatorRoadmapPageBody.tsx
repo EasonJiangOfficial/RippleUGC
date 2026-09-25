@@ -3,6 +3,10 @@
 import { RoadmapRolloutNotice } from "./RoadmapRolloutNotice";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { sessionIsEditor } from "@/lib/editor/session";
+import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
+import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import { useReducedMotion } from "framer-motion";
 import { Map as MapIcon, PartyPopper } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -108,6 +112,11 @@ export function CreatorRoadmapPageBody({
   const complete = roadmap.done >= roadmap.total;
   const reduceMotion = useReducedMotion();
   const router = useRouter();
+  const { data: session } = useSession();
+  const adminActAs = useAdminImpersonationStatus();
+  const viewAs = useImpersonationStatus();
+  const editorSession = sessionIsEditor(session?.user as { role?: string; teamMemberships?: { role?: string }[] } | undefined);
+  const editorSelf = editorSession && adminActAs.status !== "impersonating" && !viewAs.impersonating;
 
   // Seeded from the SERVER stamp, so the burst survives neither a refresh nor a
   // second device. Absent `display` (a fixture, a client rebuild) reads as
@@ -117,6 +126,11 @@ export function CreatorRoadmapPageBody({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (editorSelf && adminActAs.status === "not-impersonating" && !viewAs.loading) router.replace("/editor");
+  }, [editorSelf, adminActAs.status, viewAs.loading, router]);
+
+  useEffect(() => {
+    if (editorSelf) return;
     if (!complete) return;
     if (roadmap.display === undefined || roadmap.display.celebrated) return;
     // Stamped even under reduced motion. The celebration is the MOMENT, not the
@@ -124,7 +138,7 @@ export function CreatorRoadmapPageBody({
     // must not have a burst waiting for them the day they change that setting.
     if (!reduceMotion) setCelebrating(true);
     void patchRoadmapDisplay({ roadmapCelebrated: true });
-  }, [complete, roadmap.display, reduceMotion]);
+  }, [editorSelf, complete, roadmap.display, reduceMotion]);
 
   /**
    * Put it away, then LEAVE — exactly as the editor's `putAway` does. The page
@@ -145,6 +159,8 @@ export function CreatorRoadmapPageBody({
     }
     setBusy(false);
   }, [router]);
+
+  if (editorSelf) return adminActAs.status === "error" ? <p className="p-6 text-themed-muted">We could not verify your workspace. Please refresh this page.</p> : null;
 
   return (
     <div className="mx-auto max-w-2xl px-6 py-8">

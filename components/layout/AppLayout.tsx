@@ -52,6 +52,7 @@ import {
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { V1MigrationNotice } from "@/components/plan/V1MigrationNotice";
 import { WelcomeVideoModal } from "@/components/creator/WelcomeVideoModal";
+import { sessionIsEditor } from "@/lib/editor/session";
 
 export const AppLayout = ({
   children,
@@ -67,7 +68,7 @@ export const AppLayout = ({
    * `postingPaused`; see lib/posting/platform-degraded.ts. */
   platformDegraded?: boolean;
 }) => {
-  const { data: session, status } = useSession();
+  const { data: session, status, update: updateSession } = useSession();
   const adminCapabilities = (
     session?.user as { adminCapabilities?: string[] } | undefined
   )?.adminCapabilities;
@@ -202,7 +203,8 @@ export const AppLayout = ({
       !isOnboarding &&
       !isCommunityMemberView &&
       !isEditor &&
-      !isVaWorkspace
+      !isVaWorkspace &&
+      !sessionIsEditor(session?.user as { role?: string; teamMemberships?: { role?: string }[] } | undefined)
     ) {
       // isCommunityMemberView (/community-view/[communityId]) is exempt: a
       // creator who joined a community via its invite link/code must be able
@@ -233,9 +235,11 @@ export const AppLayout = ({
       // Nothing left to decide: this session already saw a FINISHED roadmap.
       // See `settleOnboarding` below for why one answer is enough.
       if (onboardingSettledRef.current) return;
+      let cancelled = false;
       fetch("/api/user/profile")
         .then((r) => (r.ok ? r.json() : null))
         .then((profile) => {
+          if (cancelled) return;
           if (!profile) return;
           // Re-check: the invite may have started resolving after the fetch began.
           if (isResolvingPendingInvite()) return;
@@ -331,18 +335,29 @@ export const AppLayout = ({
           // redirect off the flag would re-create the bug the owner hit: an
           // account flagged complete with no campaign and no account, waved
           // straight past the checklist it had not started.
-          if (!profile.onboardingCompleted) {
-            void fetch("/api/user/onboarding-complete", {
-              method: "PATCH",
-            }).catch(() => {});
-          }
           void fetch("/api/creator/onboarding-roadmap")
-            .then((r) => (r.ok ? r.json() : null))
+            .then((r) => {
+              if (r.status === 403) {
+                setWelcome(null);
+                void updateSession?.().then((fresh) => {
+                  if (!cancelled && sessionIsEditor(fresh?.user as { role?: string; teamMemberships?: { role?: string }[] } | undefined)) router.replace("/editor");
+                }).catch(() => {});
+              }
+              return r.ok ? r.json() : null;
+            })
             .then((roadmap: CreatorOnboardingRoadmap | null) => {
+              if (cancelled) return;
               // FAIL OPEN. A failed/403 roadmap fetch must never bounce
               // somebody — the same direction `navLockStep` fails, and the
               // reason a slow request cannot flash a wall.
               if (!roadmap) return;
+              // The API checks current editor seats, including ones missing
+              // from a stale JWT. Only an admitted creator may flip this flag.
+              if (!profile.onboardingCompleted) {
+                void fetch("/api/user/onboarding-complete", {
+                  method: "PATCH",
+                }).catch(() => {});
+              }
               // ⛳ SET BEFORE EVERY EARLY RETURN BELOW. Owner, 2026-09-16:
               // *"have that be the first thing they see"* — a creator the
               // rollout push or the onboarding bounce is about to move must
@@ -397,6 +412,7 @@ export const AppLayout = ({
             .catch(() => {});
         })
         .catch(() => {});
+      return () => { cancelled = true; };
     }
   }, [
     status,
@@ -648,7 +664,7 @@ export const AppLayout = ({
             rollout push. Gated on `showAnnouncements` like the launch banner —
             an admin acting as a creator must not spend that creator's one
             first-visit, and a student-view session is not the creator at all. */}
-        {showAnnouncements && welcome !== null && (
+        {showAnnouncements && !sessionIsEditor(session?.user as { role?: string; teamMemberships?: { role?: string }[] } | undefined) && welcome !== null && (
           <WelcomeVideoModal video={welcome.video} seen={welcome.seen} />
         )}
         {/* Global notification bell — see GlobalNotificationBell.tsx for the

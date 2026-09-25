@@ -18,6 +18,8 @@ vi.mock("@/lib/community/acting-user", () => ({
 }));
 
 const mockGetCreatorOnboardingRoadmap = vi.hoisted(() => vi.fn());
+const mockEditorHome = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/creator/onboarding-access", () => ({ editorOnlyOnboardingHome: mockEditorHome }));
 vi.mock("@/lib/creator/onboarding-roadmap", () => ({
   getCreatorOnboardingRoadmap: (userId: string) =>
     mockGetCreatorOnboardingRoadmap(userId),
@@ -45,9 +47,17 @@ const ROADMAP = {
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetCreatorOnboardingRoadmap.mockResolvedValue(ROADMAP);
+  mockEditorHome.mockResolvedValue(null);
 });
 
 describe("GET /api/creator/onboarding-roadmap — acting-user lane", () => {
+  it("denies a fresh editor seat even when creator access and stale claims admit the request", async () => {
+    mockResolveActingUserId.mockResolvedValue({ actingUserId: SESSION_USER, sessionUserId: SESSION_USER, impersonating: false, error: null });
+    mockEditorHome.mockResolvedValue("/editor");
+    const res = await GET();
+    expect(res.status).toBe(403);
+    expect(mockGetCreatorOnboardingRoadmap).not.toHaveBeenCalled();
+  });
   it("off-impersonation: serves the SESSION user's roadmap (actingUserId === session id)", async () => {
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: SESSION_USER,

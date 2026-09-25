@@ -4,6 +4,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { sessionIsEditor } from "@/lib/editor/session";
+import { editorOnlyOnboardingHome } from "@/lib/creator/onboarding-access";
 import { prisma } from "@/lib/prisma";
 import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
 import {
@@ -243,6 +245,9 @@ export async function PATCH(req: NextRequest) {
   // guard this (their banners are hidden client-side under act-as instead);
   // this one is guarded server-side too, so a stray PATCH cannot spend it.
   // View-as (rc_impersonate) never reaches here: middleware 403s non-GET.
+  if ((parsed.data.welcomeVideoSeen || parsed.data.roadmapCelebrated !== undefined || parsed.data.roadmapDismissed !== undefined) && await editorOnlyOnboardingHome(userId!)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
   if (parsed.data.welcomeVideoSeen && !actingAsTarget) {
     await prisma.user.updateMany({
       where: { id: userId!, welcomeVideoSeenAt: null },
@@ -303,6 +308,7 @@ export async function GET() {
       email: true,
       image: true,
       role: true,
+      teamMemberships: { select: { role: true } },
       // Needed by AppLayout's onboarding gate: staff must never be bounced into
       // a setup wizard. That gate keys on `adminRole` ALONE — `plan: "ADMIN"`
       // is the comp/override sentinel (a free unlimited account for a partner
@@ -420,6 +426,7 @@ export async function GET() {
     stripeSubscriptionId: _sub,
     trialEndsAt: _end,
     trialDecisionMade: _decided,
+    teamMemberships: _teamMemberships,
     ...publicUser
   } = user;
 
@@ -427,6 +434,7 @@ export async function GET() {
   // For S3 paths, use the avatar API endpoint which generates signed URLs
   const result = {
     ...publicUser,
+    isEditorStaff: sessionIsEditor(user),
     /**
      * The plan every gate in the product actually enforces — a lapsed,
      * undecided trial collapses to FREE here even though `plan` still reads

@@ -65,6 +65,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
   useSearchParams: () => new URLSearchParams(""),
 }));
+vi.mock("next-auth/react", () => ({
+  useSession: () => ({ data: { user: { id: "creator-fixture", role: "CREATOR", teamMemberships: [] } }, status: "authenticated", update: vi.fn() }),
+}));
 vi.mock("@/lib/oauth-popup", () => ({
   openOAuthPopup: vi.fn(),
   launchOAuthWithPopupFallback: vi.fn(() => ({ mode: "popup", window: null })),

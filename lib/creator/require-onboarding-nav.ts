@@ -12,6 +12,7 @@ import {
   isNavUnlocked,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { prisma } from "@/lib/prisma";
+import { editorOnlyOnboardingHome } from "@/lib/creator/onboarding-access";
 
 export async function redirectIfCreatorNavLocked(href: string): Promise<void> {
   const session = await getServerSession(authOptions);
@@ -41,6 +42,7 @@ export async function redirectIfCreatorNavLocked(href: string): Promise<void> {
     return;
   }
   if (acting.impersonating) return;
+  if (await editorOnlyOnboardingHome(acting.actingUserId)) return;
 
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
   // The EFFECTIVE table, not the code constant: this server guard and the
@@ -91,6 +93,7 @@ export async function redirectOwnerFromPortfolioIfOnboardingLocked(
   const acting = await resolveActingUserId(sessionUser.id);
   if ("error" in acting && acting.error) return;
   if (acting.impersonating) return;
+  if (await editorOnlyOnboardingHome(acting.actingUserId)) return;
 
   const owns = await prisma.user.findFirst({
     where: {
