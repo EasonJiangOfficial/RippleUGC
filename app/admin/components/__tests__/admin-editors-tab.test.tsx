@@ -89,6 +89,7 @@ interface EarningRow {
   status: string;
   createdAt: string;
   editor: { name: string | null; email: string };
+  creatorName: string | null;
 }
 
 function makeEarning(overrides: Partial<EarningRow> = {}): EarningRow {
@@ -100,6 +101,7 @@ function makeEarning(overrides: Partial<EarningRow> = {}): EarningRow {
     status: "RECORDED",
     createdAt: "2026-08-01T00:00:00.000Z",
     editor: { name: "Jamie Editor", email: "jamie@example.com" },
+    creatorName: "Maya Creator",
     ...overrides,
   };
 }
@@ -449,6 +451,13 @@ describe("AdminEditorsTab — editor earnings payout wiring", () => {
     expect(await screen.findByText("No unpaid earnings.")).toBeTruthy();
   });
 
+  it("labels a detached creator without confusing them with the editor", async () => {
+    stubFetch({ listEditors: () => [], listEarnings: () => [makeEarning({ creatorName: null })] });
+    render(<AdminEditorsTab />);
+    expect(await screen.findByText("Unavailable")).toBeTruthy();
+    expect(screen.getByText("Jamie Editor")).toBeTruthy();
+  });
+
   it("Pay opens a form pre-filled from the row, and submitting POSTs earningId/rail/email/name", async () => {
     const { calls } = stubFetch({
       listEditors: () => [],
@@ -458,6 +467,8 @@ describe("AdminEditorsTab — editor earnings payout wiring", () => {
     render(<AdminEditorsTab />);
 
     const payBtn = await screen.findByRole("button", { name: /^pay$/i });
+    expect(screen.getByRole("columnheader", { name: "Creator" })).toBeTruthy();
+    expect(screen.getByText("Maya Creator")).toBeTruthy();
     fireEvent.click(payBtn);
 
     const emailInput = (await screen.findByLabelText("Payout email")) as HTMLInputElement;

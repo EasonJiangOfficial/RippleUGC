@@ -17,9 +17,14 @@ describe("editor person report", () => {
         orgId: "org-1", at: date(17), earningCents: null, earningStatus: null },
       { id: "org-progress", source: "org", status: "IN_PROGRESS", title: "Working", creatorUserId: "creator-4",
         orgId: null, at: date(15), earningCents: null, earningStatus: null },
+      { id: "released", source: "marketplace", status: "RELEASED", title: "Released cut", creatorUserId: "creator-1",
+        orgId: null, at: date(14), earningCents: 350, earningStatus: "FORFEITED" },
+      { id: "unknown", source: "legacy", status: "DONE", title: null, creatorUserId: null,
+        orgId: null, at: date(13), earningCents: null, earningStatus: null },
     ];
     mock.tx = {
-      user: { findUnique: vi.fn().mockResolvedValue({ id: "editor-1", name: "Editor", email: "editor@test.local" }) },
+      user: { findUnique: vi.fn().mockResolvedValue({ id: "editor-1", name: "Editor", email: "editor@test.local" }),
+        findMany: vi.fn().mockResolvedValue([{ id: "creator-1", name: "Ada Creator" }, { id: "creator-2", name: "   " }, { id: "creator-3", name: "Lin Maker" }]) },
       editorEarning: {
         groupBy: vi.fn().mockResolvedValue([
           { status: "RECORDED", _sum: { amountCents: 350 } },
@@ -50,7 +55,10 @@ describe("editor person report", () => {
       outstandingCents: 250, reservedCents: 200, availableCents: 50 });
     expect(report?.jobs.rows.map(r => [r.source, r.status])).toEqual([
       ["marketplace", "DELIVERED"], ["org", "DONE"], ["legacy", "DONE"], ["org", "IN_PROGRESS"],
+      ["marketplace", "RELEASED"], ["legacy", "DONE"],
     ]);
+    expect(report?.jobs.rows.map(r => r.creatorName)).toEqual(["Ada Creator", null, "Lin Maker", null, "Ada Creator", null]);
+    expect((mock.tx as any).user.findMany).toHaveBeenCalledWith({ where: { id: { in: ["creator-1", "creator-2", "creator-3", "creator-4"] } }, select: { id: true, name: true } });
     expect(report?.withdrawals.rows[0]).not.toHaveProperty("paypalEmailEncrypted");
     expect((mock.tx as any).scheduledPost.count).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ plannedEditRequests: { none: {} }, editTask: { is: null },

@@ -14,6 +14,7 @@ export type EditorJobRow = {
   status: string;
   title: string | null;
   creatorUserId: string | null;
+  creatorName: string | null;
   orgId: string | null;
   at: string;
   earningCents: number | null;

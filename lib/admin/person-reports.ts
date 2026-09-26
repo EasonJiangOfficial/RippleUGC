@@ -156,8 +156,14 @@ export async function readEditorPersonReport(userId: string, jobsPage: number, r
         plannedEditRequests: { none: {} }, editTask: { is: null } } }),
       tx.editTask.count({ where: { editorUserId: userId } }),
     ]);
+    const creatorIds = [...new Set(jobsPageRows.map(row => row.creatorUserId).filter((id): id is string => Boolean(id)))];
+    const creators = creatorIds.length ? await tx.user.findMany({
+      where: { id: { in: creatorIds } }, select: { id: true, name: true },
+    }) : [];
+    const creatorNames = new Map(creators.map(creator => [creator.id, creator.name?.trim() || null]));
     const jobs: EditorJobRow[] = jobsPageRows.map(row => ({
       ...row, source: row.source as EditorJobRow["source"], at: row.at.toISOString(),
+      creatorName: row.creatorUserId ? creatorNames.get(row.creatorUserId) ?? null : null,
     }));
     const bucket = (status: string) => earningBuckets.find(e => e.status === status)?._sum.amountCents ?? 0;
     const withdrawalRows = await tx.editorWithdrawalRequest.groupBy({ by: ["status"], where: { editorUserId: userId }, _sum: { amountCents: true } });

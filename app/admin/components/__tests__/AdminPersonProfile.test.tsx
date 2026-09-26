@@ -12,7 +12,7 @@ const page = <T,>(rows: T[], total = rows.length, pageNumber = 1) => ({ rows, to
 const editor = (name: string) => ({
   view: "editor", user: { id: name === "Alex" ? "a" : "b", name, email: `${name}@example.com` },
   totals: { jobsAll: 1, marketplaceJobs: 1, orgVideos: 0, legacyJobs: 0, earnedCents: 10000, recordedCents: 10000, providerPaidCents: 2000, failedSendCents: 300, forfeitedCents: 0, withdrawalRequestedCents: 5000, withdrawalSettledCents: 2000, withdrawalCancelledCents: 0, outstandingCents: 8000, reservedCents: 3000, availableCents: 5000 },
-  jobs: page([{ id: "job", source: "marketplace", status: "DONE", title: "Cut video", creatorUserId: null, orgId: null, at: "2026-09-01T00:00:00Z", earningCents: 10000, earningStatus: "RECORDED" }], 26),
+  jobs: page([{ id: "job", source: "marketplace", status: "DONE", title: "Cut video", creatorUserId: "creator-a", creatorName: "Maya Chen", orgId: null, at: "2026-09-01T00:00:00Z", earningCents: 10000, earningStatus: "RECORDED" }, { id: "old", source: "legacy", status: "DONE", title: null, creatorUserId: null, creatorName: null, orgId: null, at: "2026-09-01T00:00:00Z", earningCents: null, earningStatus: null }], 26),
   withdrawals: page([]), orgPayNote: "Org rates are current rates, not recorded earnings.",
 });
 const creator = () => ({
@@ -28,6 +28,8 @@ it("loads editor totals and moves through full job history", async () => {
   render(<AdminPersonProfile userId="a" view="editor" />);
   expect(await screen.findByText("Alex@example.com")).toBeInTheDocument();
   expect(screen.getByText("Cut video")).toBeInTheDocument();
+  expect(screen.getByText("Creator: Maya Chen")).toBeInTheDocument();
+  expect(screen.getByText("Creator: Unavailable")).toBeInTheDocument();
   expect(screen.getByText("100", { selector: "dd" })).toBeInTheDocument();
   expect(screen.getByText("$100.00")).toBeInTheDocument();
   expect(screen.getAllByText("$50.00")).toHaveLength(2);

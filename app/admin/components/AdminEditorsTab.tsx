@@ -1432,6 +1432,7 @@ interface EarningRow {
   status: string;
   createdAt: string;
   editor: { name: string | null; email: string };
+  creatorName: string | null;
 }
 
 /**
@@ -1589,6 +1590,7 @@ function EditorEarningsSection() {
             <thead>
               <tr className="border-b border-themed text-left text-micro font-medium uppercase text-themed-dim">
                 <th className="py-2 pr-4">Editor</th>
+                <th className="py-2 pr-4">Creator</th>
                 <th className="py-2 pr-4">Amount</th>
                 <th className="py-2 pr-4">Recorded</th>
                 <th className="py-2 pr-4 text-right">Actions</th>
@@ -1603,6 +1605,9 @@ function EditorEarningsSection() {
                         {row.editor.name || row.editor.email}
                       </div>
                       <div className="text-xs text-themed-dim">{row.editor.email}</div>
+                    </td>
+                    <td className="py-2.5 pr-4 text-themed-muted">
+                      {row.creatorName || "Unavailable"}
                     </td>
                     <td className="py-2.5 pr-4 text-themed-muted">
                       <div>
@@ -1634,7 +1639,7 @@ function EditorEarningsSection() {
                   </tr>
                   {openRowId === row.id && (
                     <tr className="border-b border-themed last:border-0">
-                      <td colSpan={4} className="bg-black/5 dark:bg-white/5 px-4 py-3">
+                      <td colSpan={5} className="bg-black/5 dark:bg-white/5 px-4 py-3">
                         <form
                           onSubmit={(e) => handlePay(e, row)}
                           className="flex flex-wrap items-end gap-3"
