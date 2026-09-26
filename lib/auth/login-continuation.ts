@@ -10,7 +10,7 @@ import { safeLoginDestination } from "./login-continuation-href";
 export async function resolveServerLoginDestination(userId: string, callback: string | null | undefined, now = new Date()): Promise<string> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: {
     role: true, orgType: true, isCreatorEnabled: true, isCoachingAccount: true,
-    adminRole: true, adminCapabilities: true, plan: true,
+    adminRole: true, adminCapabilities: true, plan: true, stripeSubscriptionId: true,
     creatorTrialOfferAt: true, creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true, roadmapRolloutSeenOfferAt: true,
     teamMemberships: { select: { role: true, brand: { select: { orgType: true } } } },
   } });
