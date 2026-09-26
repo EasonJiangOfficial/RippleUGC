@@ -138,8 +138,19 @@ export function AdminEditorsApprovalQueue() {
 
   useEffect(() => {
     const real = window.fetch.bind(window);
+    const showEarnings = new URLSearchParams(window.location.search).get("earnings") === "1";
+    const earningsFixture = showEarnings ? {
+      earnings: [
+        { id: "earning-named", editorUserId: "u_active_1", amountCents: 350, currency: "USD", status: "RECORDED", createdAt: "2026-09-22T14:00:00.000Z", editor: { name: "Jamie Editor", email: "jamie@example.com" }, creatorName: "Maya Chen" },
+        { id: "earning-unknown", editorUserId: "u_active_1", amountCents: 350, currency: "USD", status: "RECORDED", createdAt: "2026-09-21T14:00:00.000Z", editor: { name: "Jamie Editor", email: "jamie@example.com" }, creatorName: null },
+      ], payoutsEnabled: false, trialSubsidy: null,
+    } : null;
     window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (init?.method && init.method !== "GET") throw new Error("Fixture blocks mutations.");
+      if (url.startsWith("/api/admin/editor-earnings") && earningsFixture) {
+        return new Response(JSON.stringify(earningsFixture), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
       for (const [prefix, body] of Object.entries(STUBS)) {
         if (url.startsWith(prefix)) {
           return new Response(JSON.stringify(body), {

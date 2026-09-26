@@ -53,6 +53,7 @@ export interface AdminEditorEarningRow {
   status: string;
   createdAt: string;
   editor: { name: string | null; email: string };
+  creatorName: string | null;
 }
 
 async function getHandler() {
@@ -87,6 +88,7 @@ async function getHandler() {
         status: true,
         createdAt: true,
         editor: { select: { name: true, email: true } },
+        request: { select: { creator: { select: { name: true } } } },
       },
     }),
     // ═══ WHAT THE FREE TRIAL COST. ═════════════════════════════════════════
@@ -118,6 +120,7 @@ async function getHandler() {
     status: r.status,
     createdAt: r.createdAt.toISOString(),
     editor: r.editor,
+    creatorName: r.request.creator?.name?.trim() || null,
   }));
 
   return NextResponse.json({

@@ -92,6 +92,7 @@ describe("GET /api/admin/editor-earnings — listing", () => {
         status: "RECORDED",
         createdAt: new Date("2026-08-01T00:00:00.000Z"),
         editor: { name: "Jamie Editor", email: "jamie@example.com" },
+        request: { creator: { name: "Maya Creator" } },
       },
     ]);
 
@@ -108,6 +109,7 @@ describe("GET /api/admin/editor-earnings — listing", () => {
         status: "RECORDED",
         createdAt: "2026-08-01T00:00:00.000Z",
         editor: { name: "Jamie Editor", email: "jamie@example.com" },
+        creatorName: "Maya Creator",
       },
     ]);
     // ⛔ D-3 — THIS ASSERTION IS INVERTED, NOT DELETED. It used to pin
@@ -122,6 +124,7 @@ describe("GET /api/admin/editor-earnings — listing", () => {
     expect(prismaMock.editorEarning.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { status: { in: ["RECORDED", "FAILED"] } },
+        select: expect.objectContaining({ request: { select: { creator: { select: { name: true } } } } }),
       }),
     );
   });
@@ -137,6 +140,16 @@ describe("GET /api/admin/editor-earnings — listing", () => {
     ).where;
     expect(where.status.in).not.toContain("PAID");
     expect(where.status.in).not.toContain("FORFEITED");
+  });
+
+  it("uses an unavailable creator label when the request is detached or its name is blank", async () => {
+    asAdmin();
+    prismaMock.editorEarning.findMany.mockResolvedValue([
+      { id: "detached", editorUserId: "ed_1", amountCents: 350, currency: "USD", status: "RECORDED", createdAt: new Date("2026-08-01T00:00:00Z"), editor: { name: "Jamie Editor", email: "jamie@example.com" }, request: { creator: null } },
+      { id: "blank", editorUserId: "ed_1", amountCents: 350, currency: "USD", status: "RECORDED", createdAt: new Date("2026-08-02T00:00:00Z"), editor: { name: "Jamie Editor", email: "jamie@example.com" }, request: { creator: { name: "   " } } },
+    ]);
+    const res = await GET(new NextRequest("http://localhost/api/admin/editor-earnings"));
+    expect((await res.json()).earnings.map((row: { creatorName: string | null }) => row.creatorName)).toEqual([null, null]);
   });
 });
 
