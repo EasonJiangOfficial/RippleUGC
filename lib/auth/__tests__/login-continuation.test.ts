@@ -11,6 +11,13 @@ describe("post-login creator offer",()=>{
  it("preserves the callback for paid legacy creators",async()=>{
    f.find.mockResolvedValue({...user(),stripeSubscriptionId:"sub_legacy",creatorMemberships:[{brandId:"catalyst"}]});
    expect(await resolveServerLoginDestination("u1","/community-view/catalyst",now)).toBe("/community-view/catalyst");
+   expect(f.find.mock.calls[0][0].select.stripeSubscriptionId).toBe(true);
+ });
+ it("lets a paid Lite creator with an old unaccepted offer reach home",async()=>{
+   const stored = {...user(),plan:"LITE",stripeSubscriptionId:"sub_paid_lite",trialDecisionMade:true};
+   f.find.mockImplementation(async ({select}:{select:Record<string,unknown>})=>
+     Object.fromEntries(Object.keys(select).map(key=>[key,(stored as Record<string,unknown>)[key]])));
+   expect(await resolveServerLoginDestination("quadri-like",null,new Date("2026-09-26T12:00:00Z"))).toBe("/posts/create");
  });
  it("never sends a real ADMIN role to the decide screen, even on a creator FREE plan",async()=>{
    f.find.mockResolvedValue({...user(),plan:"FREE",adminRole:"ADMIN",stripeSubscriptionId:null});
