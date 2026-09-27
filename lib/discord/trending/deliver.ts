@@ -717,7 +717,11 @@ export interface ClaimInput {
   sourceType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
   sourceId: string;
   postUrl: string;
-  trigger: "SCHEDULED" | "MANUAL";
+  /** BACKFILL / BACKFILL_NO_TRANSCRIPT come from the one-off
+   *  scripts/discord-backfill-inspiration.ts. BACKFILL_NO_TRANSCRIPT is the
+   *  one trigger that changes delivery: the transcript phase completes the
+   *  row instead of running ASR (worker/trending-drops.ts). */
+  trigger: "SCHEDULED" | "MANUAL" | "BACKFILL" | "BACKFILL_NO_TRANSCRIPT";
 }
 
 const NONCE_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";

@@ -209,6 +209,44 @@ describe("processTrendDropJob — deliver, kill switch", () => {
       }),
     );
   });
+
+  it("BACKFILL_NO_TRANSCRIPT row past its embed: completes with no transcript lookup and no ASR", async () => {
+    const { enqueueTranscription } = await import("@/lib/queue");
+    const row = {
+      id: "d2",
+      feedConfigId: "cfg1",
+      status: "EMBED_SENT",
+      failedPhase: null,
+      discordMessageId: "msg1",
+      threadId: null,
+      chunkCount: null,
+      chunksSent: 0,
+      attempts: 0,
+      nextAttemptAt: null,
+      lastErrorKind: null,
+      lastErrorCode: null,
+      lastErrorAt: null,
+      claimedAt: NOW,
+      completedAt: null,
+      nonce: "abc123",
+      postUrl: "https://instagram.com/p/xyz",
+      sourceType: "TREND_VIDEO",
+      sourceId: "tv1",
+      trigger: "BACKFILL_NO_TRANSCRIPT",
+      config: { id: "cfg1", brandId: null, channelId: "chan1" },
+    };
+    prismaMock.discordTrendDelivery.findUnique.mockResolvedValue(row);
+
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d2" }, NOW);
+
+    expect(findCachedTranscriptMock).not.toHaveBeenCalled();
+    expect(enqueueTranscription).not.toHaveBeenCalled();
+    expect(restMocks.createMessageThread).not.toHaveBeenCalled();
+    expect(prismaMock.discordTrendDelivery.update).toHaveBeenCalledWith({
+      where: { id: "d2" },
+      data: expect.objectContaining({ status: "COMPLETE", chunkCount: 0, completedAt: NOW }),
+    });
+  });
 });
 
 // ─── runTrendingDropSweep — the ONLY lastDropDay writer ──────────────────

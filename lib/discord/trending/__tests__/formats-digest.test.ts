@@ -59,7 +59,10 @@ function fakeDb() {
       },
       async findMany({ where }) {
         return rows.filter(
-          (r) => r.feedConfigId === where.feedConfigId && r.status === where.status && r.day > where.day.gt,
+          (r) =>
+            r.feedConfigId === where.feedConfigId &&
+            r.status === where.status &&
+            (r.day > where.OR[0].day.gt || r.day < where.OR[1].day.lt),
         );
       },
     },
@@ -122,6 +125,13 @@ describe("postFormatsDigest", () => {
     expect(await postFormatsDigest({ ...one, day: 113 }, d)).toMatchObject({ formatIds: ["b"] });
     // day 114: "a" (day 100) is 14 days old and eligible again; "b" (day 113) is not.
     expect(await postFormatsDigest({ ...one, day: 114 }, d)).toMatchObject({ formatIds: ["a"] });
+  });
+
+  it("never re-posts a format a backfill batch (day < 0) already sent", async () => {
+    const { db, rows } = fakeDb();
+    rows.push({ id: "bf", feedConfigId: "cfg1", day: -1, status: "SENT", formatIds: ["a"] });
+    const d = deps(db, [fmt("a", "2026-09-01"), fmt("b", "2026-08-01")]);
+    expect(await postFormatsDigest({ ...INPUT, day: 500 }, d)).toMatchObject({ formatIds: ["b"] });
   });
 
   it("empty library: posts nothing and records the day", async () => {
