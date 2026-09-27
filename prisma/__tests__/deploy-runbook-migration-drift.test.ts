@@ -438,11 +438,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // plan credits expire at cycle end while purchased packs stay.
 // 2026-09-24 19:26:32.913 UTC read-only production preflight: 180 applied,
 // one pending, zero unresolved. Earlier chronological notes above are history.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 181;
+// 181 -> 182 on 2026-09-27: 20260927150000_discord_format_digest (one table,
+// RLS, no backfill). Read-only preflight at 21:32:17 UTC: 181 applied, this
+// one pending, zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 182;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20260924120000_multi_video_edit_requests",
+  "20260927150000_discord_format_digest",
 ];
 
 function migrationDirs(): string[] {

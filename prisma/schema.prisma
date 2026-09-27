@@ -4598,6 +4598,7 @@ model DiscordTrendingFeedConfig {
   updatedAt       DateTime @updatedAt
 
   deliveries DiscordTrendDelivery[]
+  formatDigests DiscordFormatDigest[]
 
   /// The sweep's selector: enabled feeds, least-recently-served first
   /// (mirrors daily-discord-digest.ts's [enabled, sentDay] ordering).
@@ -4701,6 +4702,27 @@ model DiscordTrendDelivery {
   @@unique([feedConfigId, mediaIdentity])
   /// The resume sweep's selector.
   @@index([status, nextAttemptAt])
+}
+
+/// The daily "viral formats" digest ledger (worker/trending-drops.ts →
+/// lib/discord/trending/formats-digest.ts). One row per (feed, UTC day):
+/// the @@unique claim is the same-day idempotency key, and the formatIds of
+/// SENT rows from the last 14 days are the no-repeat filter.
+/// status: CLAIMED | SENT | EMPTY | FAILED.
+model DiscordFormatDigest {
+  id               String    @id @default(cuid())
+  feedConfigId     String
+  day              Int
+  status           String    @default("CLAIMED")
+  formatIds        String[]  @default([])
+  discordMessageId String?
+  lastErrorKind    String?
+  createdAt        DateTime  @default(now())
+  sentAt           DateTime?
+
+  config DiscordTrendingFeedConfig @relation(fields: [feedConfigId], references: [id], onDelete: Cascade)
+
+  @@unique([feedConfigId, day])
 }
 
 // ─── Drive Watch Folders (Google Drive auto-schedule) ───────────────────────

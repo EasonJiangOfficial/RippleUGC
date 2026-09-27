@@ -77,6 +77,7 @@ import {
 } from "@/lib/discord/trending/deliver";
 import { chunkTranscript } from "@/lib/discord/trending/chunk";
 import { selectTrendingDropCandidatesForConfig } from "@/lib/discord/trending/select";
+import { postFormatsDigest } from "@/lib/discord/trending/formats-digest";
 import { findCachedTranscript } from "@/lib/inspiration/transcript-lookup";
 import { enqueueTranscription } from "@/lib/queue";
 import {
@@ -248,6 +249,32 @@ export async function runTrendingDropSweep(
       errors++;
       console.error(
         `[discord-trend-drop] sweep failed for config ${config.id}:`,
+        err instanceof Error ? err.message : err,
+      );
+      continue;
+    }
+
+    // Formats half of the owner's "viral videos and formats" ask — after a
+    // successful scheduled drop, platform feed only. ponytail: org feeds
+    // (brandId set) never opted into formats; widen here if one asks.
+    if (config.brandId !== null) continue;
+    try {
+      if (!(await getTrendingDropsEnabled({ fresh: true }))) continue;
+      const conn = await resolveDeliveryConnection(config);
+      if (!conn) continue;
+      const outcome = await postFormatsDigest({
+        feedConfigId: config.id,
+        channelId: config.channelId,
+        botToken: conn.botToken,
+        maxPerDrop: config.maxPerDrop,
+        day: todayDay,
+        now,
+      });
+      console.log(`[discord-format-digest] config ${config.id}: ${outcome.status}`);
+    } catch (err) {
+      errors++;
+      console.error(
+        `[discord-format-digest] failed for config ${config.id}:`,
         err instanceof Error ? err.message : err,
       );
     }
