@@ -71,6 +71,8 @@ vi.mock("@/lib/inspiration/asr-budget", () => ({
   resolvedDailyLimitMinutes: resolvedDailyLimitMinutesMock,
 }));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
+const postFormatsDigestMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/discord/trending/formats-digest", () => ({ postFormatsDigest: postFormatsDigestMock }));
 vi.mock("@/lib/discord/community-config", () => ({
   getDiscordMembershipConfig: getDiscordMembershipConfigMock,
 }));
@@ -96,6 +98,7 @@ const TODAY = dayIndex(NOW);
 beforeEach(() => {
   vi.clearAllMocks();
   getTrendingDropsEnabledMock.mockResolvedValue(true);
+  postFormatsDigestMock.mockResolvedValue({ status: "empty" });
   currentAsrMinutesSpentMock.mockResolvedValue(0);
   resolvedDailyLimitMinutesMock.mockReturnValue(500);
   getDiscordMembershipConfigMock.mockReturnValue({
@@ -274,6 +277,57 @@ describe("runTrendingDropSweep", () => {
     const summary = await runTrendingDropSweep(NOW);
     expect(summary.claimed).toBe(TREND_DROP_ENQUEUES_PER_RUN_CAP);
     expect(enqueueTrendDeliveryMock).toHaveBeenCalledTimes(TREND_DROP_ENQUEUES_PER_RUN_CAP);
+  });
+
+  it("posts the formats digest after the platform drop, with the feed's channel and the platform token", async () => {
+    prismaMock.discordTrendingFeedConfig.findMany.mockResolvedValue([
+      { id: "cfg1", brandId: null, channelId: "chan1", cadence: "DAILY", lastDropDay: null, recencyDays: 14, maxPerDrop: 3 },
+    ]);
+    selectMock.mockResolvedValue([]);
+    postFormatsDigestMock.mockResolvedValue({ status: "sent", formatIds: ["f1"], messageId: "m1" });
+
+    const summary = await runTrendingDropSweep(NOW);
+
+    expect(postFormatsDigestMock).toHaveBeenCalledWith({
+      feedConfigId: "cfg1",
+      channelId: "chan1",
+      botToken: "bot-tok",
+      maxPerDrop: 3,
+      day: TODAY,
+      now: NOW,
+    });
+    expect(summary.errors).toBe(0);
+  });
+
+  it("formats digest: skipped for org feeds and while the kill switch is off", async () => {
+    prismaMock.discordTrendingFeedConfig.findMany.mockResolvedValue([
+      { id: "org", brandId: "b1", channelId: "c", cadence: "DAILY", lastDropDay: null, recencyDays: 14, maxPerDrop: 3 },
+    ]);
+    selectMock.mockResolvedValue([]);
+    await runTrendingDropSweep(NOW);
+    expect(postFormatsDigestMock).not.toHaveBeenCalled();
+
+    prismaMock.discordTrendingFeedConfig.findMany.mockResolvedValue([
+      { id: "cfg1", brandId: null, channelId: "c", cadence: "DAILY", lastDropDay: null, recencyDays: 14, maxPerDrop: 3 },
+    ]);
+    getTrendingDropsEnabledMock.mockResolvedValue(false);
+    await runTrendingDropSweep(NOW);
+    expect(postFormatsDigestMock).not.toHaveBeenCalled();
+  });
+
+  it("formats digest: skipped when the video drop failed, and its own throw is counted, not propagated", async () => {
+    prismaMock.discordTrendingFeedConfig.findMany.mockResolvedValue([
+      { id: "cfg1", brandId: null, channelId: "c", cadence: "DAILY", lastDropDay: null, recencyDays: 14, maxPerDrop: 3 },
+    ]);
+    selectMock.mockRejectedValueOnce(new Error("feed down"));
+    expect((await runTrendingDropSweep(NOW)).errors).toBe(1);
+    expect(postFormatsDigestMock).not.toHaveBeenCalled();
+
+    selectMock.mockResolvedValue([]);
+    postFormatsDigestMock.mockRejectedValueOnce(new Error("db down"));
+    const summary = await runTrendingDropSweep(NOW);
+    expect(summary.errors).toBe(1);
+    expect(prismaMock.discordTrendingFeedConfig.update).toHaveBeenCalled();
   });
 
   it("skips configs that are not due today", async () => {

@@ -1,12 +1,10 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-09-24 19:26:32.913 UTC read-only refresh:**
-the candidate has 181 migration directories. All 180 older local names are
-applied in production; only `20260924120000_multi_video_edit_requests` is
-pending, with zero unresolved rows. Production has 24 `EditRequest` rows, 21
-with a delivered path; the new columns and table are absent. The existing
-`EditRequest`, `EditRequestAsset`, and `EditRequestRevision` tables have RLS
-enabled. No production write was performed. This supersedes historical pending
+**Latest verified snapshot — 2026-09-27 21:32:17 UTC read-only refresh:**
+the candidate has 182 migration directories. All 181 older local names are
+applied in production (including `20260924120000_multi_video_edit_requests`);
+only `20260927150000_discord_format_digest` is pending, with zero unresolved
+rows. No production write was performed. This supersedes historical pending
 counts below. Repeat §6 before applying any migration.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -146,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 181 migration
-   directories and 1 pending** against the 2026-09-24 19:26:32.913 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 182 migration
+   directories and 1 pending** against the 2026-09-27 21:32:17 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -156,7 +154,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** (1 as of the 2026-09-24 19:26:32.913 UTC read-only refresh).
+2. **The current pending migration in §1** (1 as of the 2026-09-27 21:32:17 UTC read-only refresh).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -445,18 +443,24 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-24 19:26:32.913 UTC read-only refresh
+### Current production snapshot — 2026-09-27 21:32:17 UTC read-only refresh
 
-`prisma/migrations/` has **181** migration directories in this branch. A fresh
-read-only production query verified all 180 older local names applied and zero
+`prisma/migrations/` has **182** migration directories in this branch. A fresh
+read-only production query verified all 181 older local names applied and zero
 unresolved migrations.
 **1 is pending** in the local candidate:
 
 ```text
-20260924120000_multi_video_edit_requests
+20260927150000_discord_format_digest
 ```
 
-The pending migration adds immutable `EditRequest.videoCount` (default 1),
+The pending migration adds one table, `DiscordFormatDigest` (the daily
+viral-formats Discord digest ledger), its `(feedConfigId, day)` unique index
+and a cascading FK to `DiscordTrendingFeedConfig`. RLS enabled, `anon` and
+`authenticated` revoked, no policy. No backfill, no existing row touched, so
+it cannot fail on apply.
+
+The now-applied `20260924120000_multi_video_edit_requests` adds immutable `EditRequest.videoCount` (default 1),
 `deliveredVideoCount` (default 0), indexed delivery slots, and nullable prior
 cut snapshots on revisions. It sets the finished count to 1 and backfills a
 first slot for the 21 requests with a delivered path. It does not reprice their
