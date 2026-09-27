@@ -71,13 +71,14 @@ describe("SendClipsToEditorButton", () => {
     expect(await screen.findByRole("button", { name: "Send clips to Sam" })).toBeTruthy();
   });
 
-  it("warns beside the pool output count that separate finished videos need separate outputs", async () => {
+  it("asks for no output count on the single rail — several videos is the Several tab", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => String(url).includes("/api/creator/editors")
       ? { ok: true, json: async () => ({ orgs: [], sendClips: { allowed: true, hasAssignedEditor: false, editorName: null, label: "Send to Ripple editors", poolEligible: true } }) }
       : { ok: true, json: async () => ({ metered: true, editCostCredits: 4, balanceCredits: 48 }) }));
     render(wrap(<SendClipsToEditorButton postId="p1" creativePhase="FILMING" hasVideo size="panel" />));
-    expect(await screen.findByLabelText("Finished videos requested")).toBeTruthy();
-    expect(screen.getByTestId("send-clips-output-warning").textContent).toContain("do not request them as one output");
+    expect(await screen.findByTestId("send-clips-to-editor")).toBeTruthy();
+    expect(screen.queryByLabelText("Finished videos requested")).toBeNull();
+    expect(screen.queryByTestId("send-clips-output-warning")).toBeNull();
   });
 
   it("POSTs HAND_OFF on the existing footage path", async () => {
