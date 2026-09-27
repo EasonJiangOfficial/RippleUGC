@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import type { CreatorWelcomeVideo } from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
@@ -35,7 +36,7 @@ export function WelcomeVideoPlayer({
       controls
       playsInline
       preload="metadata"
-      className={`w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] ${className ?? ""}`}
+      className={cn("w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)]", className)}
     />
   );
 }

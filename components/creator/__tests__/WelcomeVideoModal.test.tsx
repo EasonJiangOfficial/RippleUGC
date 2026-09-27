@@ -62,6 +62,48 @@ describe("WelcomeVideoModal", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it('"Got it" dismisses: hides and stamps welcomeVideoSeen', async () => {
+    const user = userEvent.setup();
+    render(<WelcomeVideoModal video={VIDEO} seen={false} />);
+    await screen.findByTestId("welcome-video-modal");
+
+    await user.click(screen.getByRole("button", { name: "Got it" }));
+
+    expect(screen.queryByTestId("welcome-video-modal")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/user/profile",
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ welcomeVideoSeen: true }) }),
+    );
+  });
+
+  it('"Watch later" hides for now WITHOUT stamping, so it returns next visit', async () => {
+    const user = userEvent.setup();
+    render(<WelcomeVideoModal video={VIDEO} seen={false} />);
+    await screen.findByTestId("welcome-video-modal");
+
+    await user.click(screen.getByRole("button", { name: "Watch later" }));
+
+    expect(screen.queryByTestId("welcome-video-modal")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("Escape dismisses and stamps, like the X", async () => {
+    const user = userEvent.setup();
+    render(<WelcomeVideoModal video={VIDEO} seen={false} />);
+    await screen.findByTestId("welcome-video-modal");
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByTestId("welcome-video-modal")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("the dialog is named by its visible title", async () => {
+    render(<WelcomeVideoModal video={VIDEO} seen={false} />);
+    expect(await screen.findByRole("dialog", { name: "Welcome to Ripple" })).toBeTruthy();
+  });
+
   it("seen === true → no modal", () => {
     render(<WelcomeVideoModal video={VIDEO} seen={true} />);
     expect(screen.queryByTestId("welcome-video-modal")).toBeNull();
