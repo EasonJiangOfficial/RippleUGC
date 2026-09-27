@@ -29,6 +29,15 @@ interface ModalProps {
    * a creator, which has not been established for this one.
    */
   closeLabel?: string;
+  /**
+   * Chromeless body: no padding, no title row, no built-in close button. The
+   * caller draws its own header and close control (e.g. a full-bleed video
+   * with an overlaid X). Backdrop, Escape, focus trap and scroll lock are
+   * unchanged. Pair with `labelledBy` so the dialog still has a name.
+   */
+  bare?: boolean;
+  /** id of the element that names the dialog (`aria-labelledby`). */
+  labelledBy?: string;
 }
 
 /** Root z-index class for one modal stacking layer. */
@@ -66,6 +75,8 @@ export const Modal = ({
   size = "lg",
   layer = MODAL_LAYER_BASE,
   closeLabel = "Close",
+  bare = false,
+  labelledBy,
 }: ModalProps) => {
   // Portal to <body>: layout wrappers (e.g. AppLayout's `main` with
   // `relative z-10`) create stacking contexts that trap the modal's z-50
@@ -121,6 +132,7 @@ export const Modal = ({
             ref={panelRef}
             role="dialog"
             aria-modal="true"
+            aria-labelledby={labelledBy}
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -148,6 +160,9 @@ export const Modal = ({
                 `min-height: auto`, i.e. their content size). A short modal's
                 content never reaches this cap, so this box never grows a
                 scrollbar or changes size for any currently-working modal. */}
+            {bare ? (
+              <div className="relative z-10 min-h-0 flex-1 overflow-y-auto">{children}</div>
+            ) : (
             <div className="relative z-10 min-h-0 flex-1 overflow-y-auto p-6">
               <div className="flex items-center justify-between mb-6">
                 {title && (
@@ -165,6 +180,7 @@ export const Modal = ({
               </div>
               <div>{children}</div>
             </div>
+            )}
           </motion.div>
         </div>
       )}
