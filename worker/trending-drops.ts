@@ -602,6 +602,16 @@ async function sendEmbedPhase(
 }
 
 async function resolveTranscriptPhase(row: DiscordTrendDelivery, now: Date): Promise<boolean> {
+  // Backfill run with --no-transcripts: the embed is the whole delivery. Done
+  // here (not in the script) so the resume cron finishing this row later
+  // makes the same choice and never spends ASR on it.
+  if (row.trigger === "BACKFILL_NO_TRANSCRIPT") {
+    await prisma.discordTrendDelivery.update({
+      where: { id: row.id },
+      data: { status: "COMPLETE", chunkCount: 0, failedPhase: null, nextAttemptAt: null, completedAt: now },
+    });
+    return false;
+  }
   const cached = await findCachedTranscript(row.postUrl);
   if (cached && cached.transcript.trim().length > 0) {
     const chunks = chunkTranscript(cached.transcript);
@@ -752,7 +762,7 @@ async function reconcilePhase(
   }
 }
 
-async function runDeliveryLoop(deliveryId: string, now: Date): Promise<void> {
+export async function runDeliveryLoop(deliveryId: string, now: Date): Promise<void> {
   const enabled = await getTrendingDropsEnabled({ fresh: true });
   if (!enabled) {
     // The kill switch is off. Do NOT throw (this is a policy pause, not a
