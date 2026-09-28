@@ -23,6 +23,7 @@ import HallOfFame from "@/components/landing/HallOfFame";
 import { useNearViewport, whenIdle } from "@/components/landing/warm-ahead";
 import UnderwaterGrid from "@/components/landing/UnderwaterGrid";
 import Testimonials from "@/components/landing/Testimonials";
+import LandingFaq from "@/components/landing/LandingFaq";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp, Star } from "lucide-react";
@@ -1333,6 +1334,10 @@ function LandingPageBody() {
       {/* (removed: "How we stack up" competitor comparison — landing-page-only
           removal, owner request 2026-07-24. See the import-site note above;
           app/pricing/page.tsx still renders CompetitorComparisonTable.) */}
+
+      {/* ── FAQ: the top of the seabed, directly above the footer (owner,
+          2026-09-28). Same ground as the footer; see LandingFaq.tsx. */}
+      <LandingFaq />
 
       {/* ── Footer ─────────────────────────────────────────────────── */}
       {/* ═══ THE FLOOR (E3, re-grounded 2026-09-04) ═══════════════════════
