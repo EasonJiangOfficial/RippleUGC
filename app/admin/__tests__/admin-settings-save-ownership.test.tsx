@@ -38,6 +38,36 @@ describe("admin site settings save ownership", () => {
     const body = JSON.parse(String(request?.[1]?.body));
     expect(body).toEqual({ maxFreeRefreshes: 4 });
   });
+  it("never sends the creator roadmap blob, so the server's baseline guard cannot 400 the whole save", async () => {
+    // Production 2026-09-28: every "Save settings" 400'd. The GET returns the
+    // whole row, roadmap included; the page PATCHed it back without the
+    // baseline the route demands, and the route refused the ENTIRE body, so
+    // flipping "Allow Discord trending drops" never reached the database.
+    const form = { maxFreeRefreshes: 4, trendingDropsEnabled: true, creatorRoadmapOverrides: { steps: {} }, brandSeatPriceUsd: 49, brandCalendlyUrl: null, partnerCallBookingUrl: null };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => ({
+      ok: true,
+      json: async () => init?.method === "PATCH" ? form : url === "/api/admin/settings" ? form : {},
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(AdminPage));
+    fireEvent.click(await screen.findByRole("button", { name: "Save site settings" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/admin/settings" && init?.method === "PATCH")).toBe(true));
+    const request = fetchMock.mock.calls.find(([url, init]) => url === "/api/admin/settings" && init?.method === "PATCH");
+    const body = JSON.parse(String(request?.[1]?.body));
+    expect(body).toEqual({ maxFreeRefreshes: 4, trendingDropsEnabled: true });
+  });
+  it("says so out loud when the save is refused, instead of looking saved", async () => {
+    const form = { maxFreeRefreshes: 4, brandSeatPriceUsd: 49, brandCalendlyUrl: null, partnerCallBookingUrl: null };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => init?.method === "PATCH"
+      ? { ok: false, status: 400, json: async () => ({ error: { maxFreeRefreshes: ["Number must be less than or equal to 100"] } }) }
+      : { ok: true, json: async () => url === "/api/admin/settings" ? form : {} });
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(AdminPage));
+    fireEvent.click(await screen.findByRole("button", { name: "Save site settings" }));
+    const alert = await screen.findByTestId("admin-settings-save-error");
+    expect(alert).toHaveTextContent("Settings were not saved");
+    expect(alert).toHaveTextContent("maxFreeRefreshes");
+  });
   it("keeps newer site edits and independently saved values when a site PATCH resolves", async () => {
     const form = { maxFreeRefreshes: 4, brandSeatPriceUsd: 49, brandCalendlyUrl: null, partnerCallBookingUrl: null };
     let finishPatch!: (value: { ok: boolean; json: () => Promise<typeof form> }) => void;

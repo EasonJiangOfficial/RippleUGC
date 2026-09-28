@@ -88,6 +88,7 @@ export default function AdminPage() {
   const [saveSuccess, setSaveSuccess] = useState(false);
   // Settings the server refused to write for this admin (see handleSaveSettings).
   const [droppedSettings, setDroppedSettings] = useState<string[]>([]);
+  const [settingsSaveError, setSettingsSaveError] = useState<string | null>(null);
   // Active tab is sourced from the URL (`?tab=<slug>`) so refreshes don't
   // bounce the user back to Stats. The hook owns the allowlist + history
   // strategy (router.replace, not push) — see lib/hooks/useAdminTab.ts.
@@ -261,14 +262,23 @@ export default function AdminPage() {
     if (!settingsForm) return;
     // These three controls PATCH independently from their cards. Excluding
     // them also prevents a delayed site save from replaying stale values.
+    //
+    // ⛔ THE CREATOR ROADMAP BLOB NEVER RIDES THIS SAVE. The GET hands back the
+    // whole row, roadmap included, and the route refuses (400) ANY body that
+    // carries `creatorRoadmapOverrides` without the baseline it replaces, which
+    // took the whole form down with it: on production (2026-09-28) no toggle on
+    // this tab had saved since the roadmap moved onto this route. The roadmap
+    // tab owns that column and sends its own baseline.
     const {
       brandSeatPriceUsd: _brandSeatPriceUsd,
       brandCalendlyUrl: _brandCalendlyUrl,
       partnerCallBookingUrl: _partnerCallBookingUrl,
+      creatorRoadmapOverrides: _creatorRoadmapOverrides,
       ...sitePayload
-    } = settingsForm;
+    } = settingsForm as SiteSettingsData & { creatorRoadmapOverrides?: unknown };
     setSaving(true);
     setSaveSuccess(false);
+    setSettingsSaveError(null);
 
     try {
       const res = await fetch("/api/admin/settings", {
@@ -307,9 +317,21 @@ export default function AdminPage() {
         setDroppedSettings(dropped);
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 3000);
+      } else {
+        // A refused save must never look like a save: that silence is how the
+        // trending-drops switch "saved" four times and stayed off.
+        const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        const detail = typeof data?.error === "string"
+          ? data.error
+          : data?.error && typeof data.error === "object"
+            ? Object.entries(data.error as Record<string, unknown>)
+                .map(([field, msgs]) => `${field}: ${Array.isArray(msgs) ? msgs.join(", ") : String(msgs)}`)
+                .join("; ")
+            : `HTTP ${res.status}`;
+        setSettingsSaveError(detail);
       }
     } catch {
-      // ignore
+      setSettingsSaveError("Network error. Check your connection and try again.");
     } finally {
       setSaving(false);
     }
@@ -709,6 +731,16 @@ export default function AdminPage() {
           systemAlertTone={(systemAlertCounts?.critical ?? 0) > 0 || (systemAlertCounts?.error ?? 0) > 0
             ? "danger" : (systemAlertCounts?.persistentWarn ?? 0) > 0 ? "warning" : "muted"}
         />
+
+        {settingsSaveError && (
+          <p
+            role="alert"
+            data-testid="admin-settings-save-error"
+            className="text-caption rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-[var(--color-danger)]"
+          >
+            Settings were not saved. {settingsSaveError}
+          </p>
+        )}
 
         {droppedSettings.length > 0 && (
           <p
