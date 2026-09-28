@@ -12,11 +12,13 @@
  */
 import LandingClient from "./LandingClient";
 import { ProductJsonLd } from "@/components/seo/ProductJsonLd";
+import { FaqJsonLd } from "@/components/seo/FaqJsonLd";
 
 export default function LandingPage() {
   return (
     <>
       <ProductJsonLd />
+      <FaqJsonLd />
       <LandingClient />
     </>
   );

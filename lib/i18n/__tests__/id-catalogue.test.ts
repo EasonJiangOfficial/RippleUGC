@@ -588,7 +588,7 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //   +1 (`flow.jump.asked`) landed on the same base of 479.
   // 477 -> 478 (2026-09-07): the particle portraits' visible, unaffiliated
   // Hall of Fame label (`hallOfFame.fieldTag`), translated in all five locales.
-  landing: 506, // +10 VA compare +15 Buffer/Repurpose landing compare (2026-09-19).
+  landing: 538, // +10 VA compare +15 Buffer/Repurpose landing compare (2026-09-19). +32 `faq.*`, the landing FAQ above the footer, translated in hi, tl, ur and id in the same commit (2026-09-28).
 };
 
 describe("the Indonesian catalogue", () => {

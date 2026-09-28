@@ -30,6 +30,7 @@ import { landingDemo } from "./demo";
 import { landingPricing } from "./pricing";
 import { landingEditors } from "./editors";
 import { landingTestimonials } from "./testimonials";
+import { landingFaq } from "./faq";
 
 export const landing = {
   ...landingPage,
@@ -37,4 +38,5 @@ export const landing = {
   ...landingPricing,
   ...landingEditors,
   ...landingTestimonials,
+  ...landingFaq,
 } as const;
