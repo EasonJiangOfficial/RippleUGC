@@ -8,7 +8,8 @@
  *
  * Selection rule: published formats as the Inspiration page lists them
  * (listPublishedTrendingFormats — same 2+ post and live-thumbnail filters),
- * minus any format this feed posted in the last 14 days, newest
+ * minus any format this feed posted in the last 14 days (or ever, via the
+ * backfill script's day < 0 rows), newest
  * `trendingSince` first, capped at the feed's maxPerDrop.
  *
  * Idempotency: one DiscordFormatDigest row per (feed, UTC day). The row is
@@ -77,7 +78,7 @@ export interface FormatDigestDb {
     create(args: { data: { feedConfigId: string; day: number } }): Promise<{ id: string }>;
     update(args: { where: { id: string }; data: Record<string, unknown> }): Promise<unknown>;
     findMany(args: {
-      where: { feedConfigId: string; status: string; day: { gt: number } };
+      where: { feedConfigId: string; status: string; OR: [{ day: { gt: number } }, { day: { lt: 0 } }] };
       select: { formatIds: true };
     }): Promise<{ formatIds: string[] }[]>;
   };
@@ -125,7 +126,13 @@ export async function postFormatsDigest(
   }
 
   const recent = await db.discordFormatDigest.findMany({
-    where: { feedConfigId: input.feedConfigId, status: "SENT", day: { gt: input.day - FORMAT_NO_REPEAT_DAYS } },
+    // day < 0 = a backfill batch (scripts/discord-backfill-inspiration.ts):
+    // those formats are posted for good, never re-posted by the daily digest.
+    where: {
+      feedConfigId: input.feedConfigId,
+      status: "SENT",
+      OR: [{ day: { gt: input.day - FORMAT_NO_REPEAT_DAYS } }, { day: { lt: 0 } }],
+    },
     select: { formatIds: true },
   });
   const recentIds = new Set(recent.flatMap((r) => r.formatIds));
