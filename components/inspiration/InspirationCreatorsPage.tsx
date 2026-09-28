@@ -86,7 +86,12 @@ interface NicheApiItem {
  * hidden, never redirected) — see `ProUpgradeGate` at the foot of this file for
  * why LITE joined that cohort on 2026-09-03.
  */
-export function InspirationCreatorsPage() {
+export function InspirationCreatorsPage({
+  deepLinkVideoId = null,
+}: {
+  /** `?video=<id>` deep link — see lib/inspiration/deep-link.ts. */
+  deepLinkVideoId?: string | null;
+} = {}) {
   const [plan, setPlan] = useState<PlanState>({
     isPro: false,
     loaded: false,
@@ -215,6 +220,7 @@ export function InspirationCreatorsPage() {
       {plan.isPro ? (
         <ProContent
           access={plan.access}
+          deepLinkVideoId={deepLinkVideoId}
           nicheChips={nicheChips}
           nicheNames={nicheNames}
           selectedNiche={selectedNiche}
@@ -230,6 +236,7 @@ export function InspirationCreatorsPage() {
 
 interface ProContentProps {
   access: RippleAgentAccess;
+  deepLinkVideoId: string | null;
   nicheChips: NicheOption[];
   nicheNames: Record<string, string>;
   selectedNiche: string | null;
@@ -240,6 +247,7 @@ interface ProContentProps {
 /** The full Pro experience — hero console, shared niche bar, discovery feed. */
 function ProContent({
   access,
+  deepLinkVideoId,
   nicheChips,
   nicheNames,
   selectedNiche,
@@ -284,6 +292,7 @@ function ProContent({
         <TrendingNowSection
           selectedNiche={selectedNiche}
           selectedNicheName={selectedNicheName}
+          deepLinkVideoId={deepLinkVideoId}
         />
         <CampaignInspirationPanel />
         <PopularCreatorsSection

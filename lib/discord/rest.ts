@@ -782,11 +782,17 @@ export interface DiscordEmbed {
  * `allowed_mentions: { parse: [] }` (plan §10 — a creator's display name or
  * caption containing `@everyone` must not ping the server).
  */
+/** Discord's SUPPRESS_NOTIFICATIONS message flag (1 << 12): the "@silent"
+ *  send. The message still lands and still marks the channel unread; it just
+ *  pushes no notification to anyone. */
+export const DISCORD_FLAG_SUPPRESS_NOTIFICATIONS = 1 << 12;
+
 export async function postChannelEmbed(
   botToken: string,
   channelId: string,
   embed: DiscordEmbed,
   nonce: string,
+  opts: { silent?: boolean } = {},
 ): Promise<DiscordResult<{ id: string }>> {
   try {
     const message = await httpRequest<{ id: string }>(
@@ -799,6 +805,7 @@ export async function postChannelEmbed(
           nonce,
           enforce_nonce: true,
           allowed_mentions: { parse: [] },
+          ...(opts.silent ? { flags: DISCORD_FLAG_SUPPRESS_NOTIFICATIONS } : {}),
         }),
       },
     );

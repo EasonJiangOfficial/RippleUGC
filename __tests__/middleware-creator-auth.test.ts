@@ -192,3 +192,23 @@ describe("middleware — editor + VA route auth under admin act-as", () => {
     expect(res.headers.get("location") ?? "").toContain("/editor");
   });
 });
+
+describe("middleware — /inspiration deep link survives sign-in", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("an anonymous /inspiration?video=<id> bounces to /login carrying the full relative deep link", async () => {
+    mockGetToken.mockResolvedValue(null);
+    const res = await middleware(reqFor("/inspiration?video=tv1"));
+    expect(res.status).toBe(307);
+    const location = new URL(res.headers.get("location") ?? "");
+    expect(location.pathname).toBe("/login");
+    expect(location.searchParams.get("callbackUrl")).toBe("/inspiration?video=tv1");
+  });
+
+  it("a signed-in BRAND user is NOT ejected from /inspiration (only the no-token case is new)", async () => {
+    mockGetToken.mockResolvedValue({ role: "BRAND" });
+    const res = await middleware(reqFor("/inspiration?video=tv1"));
+    expect(res.headers.get("location") ?? "").not.toContain("/login");
+    expect(res.headers.get("location") ?? "").not.toContain("/brand/dashboard");
+  });
+});

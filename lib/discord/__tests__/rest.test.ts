@@ -17,6 +17,8 @@ import {
   createGuildChannel,
   deleteChannel,
   postChannelMessage,
+  postChannelEmbed,
+  DISCORD_FLAG_SUPPRESS_NOTIFICATIONS,
   addGuildMember,
   addGuildMemberRole,
   removeGuildMemberRole,
@@ -445,5 +447,21 @@ describe("deleteChannel", () => {
     fetchMock.mockResolvedValue(res({retry_after:2,global:true},429));
     expect(await deleteChannel("test-token", "room")).toMatchObject({ok:false,failure:{kind:"rate_limited",retryAfterMs:2000,global:true}});
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe("postChannelEmbed — the @silent send", () => {
+  const body = () => JSON.parse(String(fetchMock.mock.calls[0][1].body));
+  it("sends SUPPRESS_NOTIFICATIONS (1<<12) when silent, so a backfill pings no phone", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "m1" }));
+    await postChannelEmbed("tok", "chan", { title: "t" }, "n1", { silent: true });
+    expect(DISCORD_FLAG_SUPPRESS_NOTIFICATIONS).toBe(4096);
+    expect(body().flags).toBe(4096);
+    expect(body().allowed_mentions).toEqual({ parse: [] });
+  });
+  it("sends no flags by default, so the daily drop still notifies", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "m1" }));
+    await postChannelEmbed("tok", "chan", { title: "t" }, "n1");
+    expect(body().flags).toBeUndefined();
   });
 });
