@@ -53,6 +53,7 @@ import {
   Check,
   FileText,
   Eye,
+  EyeOff,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -72,6 +73,7 @@ import AdminEditJobQueue from "./AdminEditJobQueue";
 import AdminEditEscalationQueue from "./AdminEditEscalationQueue";
 import { EscalationInbox } from "@/components/editor/EscalationInbox";
 import { AdminPersonSheet } from "./AdminPersonSheet";
+import { ShownOnceCredentials } from "./AdminEditorAccountPanel";
 
 interface EditorRow {
   id: string;
@@ -171,6 +173,11 @@ export default function AdminEditorsTab({ initialView = "editors", canViewJobs =
   // on an existing account into a CREATE — see handleAdd.
   const [newName, setNewName] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  // A masked field with no reveal let an admin hand over a typo (2026-09-28).
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  // The login a CREATE just minted, shown ONCE so the admin hands over exactly
+  // what was saved. Component state only: gone on reload or Hide.
+  const [createdLogin, setCreatedLogin] = useState<{ email: string; password: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   /**
@@ -242,7 +249,8 @@ export default function AdminEditorsTab({ initialView = "editors", canViewJobs =
      * /become-editor and wait for their own approval.
      *
      * ⛔ The password is sent once and never held anywhere else: not in a
-     * banner, not in the URL, and it is cleared the moment the call returns.
+     * banner, not in the URL. The form field is cleared the moment the call
+     * returns; the only copy left is the shown-once handover panel.
      */
     const creating = newPassword.length > 0;
     if (creating && newPassword.length < 8) {
@@ -278,9 +286,11 @@ export default function AdminEditorsTab({ initialView = "editors", canViewJobs =
           ? `Created ${trimmed} and made them an editor${globalScope ? " (global)" : ""}. They can sign in now.`
           : `${trimmed} is now an editor${globalScope ? " (global)" : ""}`,
       );
+      setCreatedLogin(creating ? { email: trimmed.toLowerCase(), password: newPassword } : null);
       setEmail("");
       setNewName("");
       setNewPassword("");
+      setShowNewPassword(false);
       setGlobalScope(true);
       await load();
     } catch {
@@ -536,16 +546,29 @@ export default function AdminEditorsTab({ initialView = "editors", canViewJobs =
             <label htmlFor="editor-password" className="mb-1 block text-xs font-medium text-themed-muted">
               Password <span className="font-normal">(creates the account)</span>
             </label>
-            <input
-              id="editor-password"
-              type="password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Blank = existing account"
-              minLength={8}
-              autoComplete="new-password"
-              className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
-            />
+            <div className="relative">
+              <input
+                id="editor-password"
+                type={showNewPassword ? "text" : "password"}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Blank = existing account"
+                minLength={8}
+                autoComplete="new-password"
+                spellCheck={false}
+                className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] pl-3 pr-10 text-sm text-themed"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword((shown) => !shown)}
+                aria-label={showNewPassword ? "Hide password" : "Show password"}
+                aria-pressed={showNewPassword}
+                aria-controls="editor-password"
+                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-themed-muted hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+              >
+                {showNewPassword ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+              </button>
+            </div>
           </div>
           <AdminToggle
             checked={globalScope}
@@ -566,6 +589,15 @@ export default function AdminEditorsTab({ initialView = "editors", canViewJobs =
             {newPassword ? "Create editor" : "Add editor"}
           </button>
         </form>
+        {createdLogin && (
+          <ShownOnceCredentials
+            title={`Login details for ${createdLogin.email}`}
+            email={createdLogin.email}
+            password={createdLogin.password}
+            passwordLabel="Password"
+            onHide={() => setCreatedLogin(null)}
+          />
+        )}
       </Card>
 
       <Card className="p-5">

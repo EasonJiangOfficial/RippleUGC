@@ -6,6 +6,7 @@ import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import type { CreatorPersonReport, EditorPersonReport, PersonReportPage } from "@/lib/admin/person-report-types";
 import { AdminUserCreditsPanel } from "./AdminUserCreditsPanel";
+import { AdminEditorAccountPanel } from "./AdminEditorAccountPanel";
 
 type Report = CreatorPersonReport | EditorPersonReport;
 type Pages = { jobs: number; requests: number; ledger: number; deals: number };
@@ -80,7 +81,7 @@ export function AdminPersonProfile({ userId, view }: { userId: string; view: "cr
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [adjustOpen, setAdjustOpen] = useState(false);
-  const [editorTab, setEditorTab] = useState<"jobs" | "requests">("jobs");
+  const [editorTab, setEditorTab] = useState<"jobs" | "requests" | "account">("jobs");
   const [creatorTab, setCreatorTab] = useState<"usage" | "ledger" | "deals">("usage");
   const [identity, setIdentity] = useState(`${view}:${userId}`);
   const currentIdentity = `${view}:${userId}`;
@@ -138,8 +139,9 @@ export function AdminPersonProfile({ userId, view }: { userId: string; view: "cr
         <p className="text-xs text-themed-muted">Community and other org work is in job history, outside Ripple credit totals.</p>
         {visible.totals.failedSendCents > 0 && <p role="status" className="text-xs text-[var(--color-warning)]">{creditMoney(visible.totals.failedSendCents)} in failed sends needs recovery.</p>}
         <details className="text-xs text-themed-muted"><summary className="cursor-pointer font-medium text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]">Accounting notes</summary><div className="space-y-1 pt-2"><p>{visible.orgPayNote}</p><p>Recorded owed includes {creditMoney(visible.totals.reservedCents)} reserved for the open request. Failed sends are outside available credits.</p><p>Provider marked paid: {creditMoney(visible.totals.providerPaidCents)}. Settled requests: {creditMoney(visible.totals.withdrawalSettledCents)}. These rails may overlap.</p><p>Forfeited: {creditMoney(visible.totals.forfeitedCents)}. Cancelled requests: {creditMoney(visible.totals.withdrawalCancelledCents)}.</p></div></details>
-        <LocalTabs label="Editor profile sections" options={[{ id: "jobs", text: "Jobs" }, { id: "requests", text: "Payout requests" }]} active={editorTab} onChange={setEditorTab} />
-        {editorTab === "jobs" ? <div id="profile-panel-jobs" role="tabpanel" aria-labelledby="profile-tab-jobs"><Section title="Job history" meta={`${number(visible.totals.jobsAll)} jobs · ${number(visible.totals.marketplaceJobs)} marketplace · ${number(visible.totals.orgVideos)} org · ${number(visible.totals.legacyJobs)} legacy`} page={visible.jobs} pageKey="jobs" setPage={setPage}>{visible.jobs.rows.map((job) => <Row key={job.id} title={job.title || "Untitled job"} subdetail={`Creator: ${job.creatorName || "Unavailable"}`} detail={`${job.source} · ${job.status} · ${date(job.at)}`} amount={job.earningCents === null ? "—" : creditMoney(job.earningCents)} aside={job.earningStatus || undefined} />)}</Section></div>
+        <LocalTabs label="Editor profile sections" options={[{ id: "jobs", text: "Jobs" }, { id: "requests", text: "Payout requests" }, { id: "account", text: "Account" }]} active={editorTab} onChange={setEditorTab} />
+        {editorTab === "account" ? <div id="profile-panel-account" role="tabpanel" aria-labelledby="profile-tab-account"><AdminEditorAccountPanel userId={userId} /></div>
+          : editorTab === "jobs" ? <div id="profile-panel-jobs" role="tabpanel" aria-labelledby="profile-tab-jobs"><Section title="Job history" meta={`${number(visible.totals.jobsAll)} jobs · ${number(visible.totals.marketplaceJobs)} marketplace · ${number(visible.totals.orgVideos)} org · ${number(visible.totals.legacyJobs)} legacy`} page={visible.jobs} pageKey="jobs" setPage={setPage}>{visible.jobs.rows.map((job) => <Row key={job.id} title={job.title || "Untitled job"} subdetail={`Creator: ${job.creatorName || "Unavailable"}`} detail={`${job.source} · ${job.status} · ${date(job.at)}`} amount={job.earningCents === null ? "—" : creditMoney(job.earningCents)} aside={job.earningStatus || undefined} />)}</Section></div>
           : <div id="profile-panel-requests" role="tabpanel" aria-labelledby="profile-tab-requests"><Section title="Payout requests" page={visible.withdrawals} pageKey="requests" setPage={setPage}>{visible.withdrawals.rows.map((request) => <Row key={request.id} title={request.status} detail={`${request.payoutMethod} · ${date(request.requestedAt)}`} amount={creditMoney(request.amountCents)} aside={request.paypalEmailMasked} />)}</Section></div>}
       </> : <>
         <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">

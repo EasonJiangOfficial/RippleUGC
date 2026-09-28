@@ -70,3 +70,39 @@ export type CreatorPersonReport = {
     boostedAt: string | null; activeAccountCount: number;
   }>;
 };
+
+/** GET /api/admin/people/[userId]/account. Never carries a password or its hash. */
+export type EditorAccountDetails = {
+  id: string;
+  name: string | null;
+  email: string;
+  emailVerified: boolean;
+  accountRole: string;
+  adminRole: string;
+  adminGrantCount: number;
+  createdAt: string;
+  passwordSet: boolean;
+  signInProviders: string[];
+  /** Newest TrustedDevice.lastSeenAt: refreshed on each device sign-in. */
+  lastSignInAt: string | null;
+  trustedDeviceCount: number;
+  sessionsRevokedAt: string | null;
+  resetCodePending: boolean;
+  resetLockedUntil: string | null;
+  discord: { userId: string; linkedAt: string | null } | null;
+  country: string | null;
+  locale: string | null;
+  editor: {
+    status: string;
+    state: "active" | "pending" | "revoked";
+    globalScope: boolean;
+    approvedAt: string | null;
+    appliedAt: string | null;
+    grantedAt: string | null;
+    onboardingCompletedAt: string | null;
+  } | null;
+  payout: { method: string; emailMasked: string; usPerson: boolean | null } | null;
+  taxForm: { formType: string; status: string } | null;
+};
+
+export type EditorAccountResponse = { account: EditorAccountDetails; canResetPassword: boolean };

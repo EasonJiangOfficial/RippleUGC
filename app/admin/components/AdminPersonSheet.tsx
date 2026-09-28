@@ -12,7 +12,7 @@ export function AdminPersonSheet({ person, view, onClose }: {
     <SheetContent className="w-full gap-5 p-4 sm:max-w-3xl sm:p-6">
       <SheetHeader>
         <SheetTitle>{person?.name || person?.email || "Profile"}</SheetTitle>
-        <SheetDescription>{view === "editor" ? "Job history, earnings and payout requests" : "Credit usage and UGC deals"}</SheetDescription>
+        <SheetDescription>{view === "editor" ? "Job history, earnings, payout requests and account" : "Credit usage and UGC deals"}</SheetDescription>
       </SheetHeader>
       {person && <AdminPersonProfile key={`${view}:${person.id}`} userId={person.id} view={view} />}
     </SheetContent>
