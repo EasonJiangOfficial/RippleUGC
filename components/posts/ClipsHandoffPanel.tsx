@@ -140,6 +140,15 @@ export interface ClipsHandoffPanelProps {
   readonly hidden?: boolean;
   /** The send control. Rendered ONLY while the toggle is on. */
   readonly children?: ReactNode;
+  /**
+   * Show the per-post "Send these to my editor" switch. Default true: on a
+   * post or in the planner, handing off is one choice among several.
+   * ⛔ FALSE ON THE EDITING PAGE. Owner, 2026-09-28: *"This page is literally
+   * meant for editing. Why is there a toggle to send to the editor? ... Remove
+   * the toggle and just have it on by default."* Without the switch the
+   * hand-off is simply on.
+   */
+  readonly showSendToggle?: boolean;
 }
 
 export function ClipsHandoffPanel({
@@ -147,6 +156,7 @@ export function ClipsHandoffPanel({
   ensurePostId,
   hidden = false,
   children,
+  showSendToggle = true,
 }: ClipsHandoffPanelProps) {
   const access = useSendClipsAccess();
   const inputId = useId();
@@ -394,6 +404,7 @@ export function ClipsHandoffPanel({
           subtitle under this toggle is gone. The label plus the switch's own
           on/off state carry it; the sentence restated them at twice the
           height of the control it explained. Do not put one back. */}
+      {showSendToggle ? (
       <Toggle
         checked={sendToEditor}
         onChange={setSendToEditor}
@@ -403,6 +414,7 @@ export function ClipsHandoffPanel({
         testId="send-to-editor-toggle"
         label={editorName ? `Send these to ${editorName}` : "Send these to my editor"}
       />
+      ) : null}
 
       {/* ── The drop zone ─────────────────────────────────────────────────
           Owner, 2026-08-20: *"if this is off you shouldnt be allowed to upload
