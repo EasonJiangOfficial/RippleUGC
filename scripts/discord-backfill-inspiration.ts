@@ -92,7 +92,7 @@ async function main() {
           await prisma.discordFormatDigest.update({ where: { id }, data });
         },
       },
-      postEmbed: (token, channelId, embed) => postChannelEmbed(token, channelId, embed, mintNonce()),
+      postEmbed: (token, channelId, embed) => postChannelEmbed(token, channelId, embed, mintNonce(), { silent: true }),
       listVideoCandidates,
       findDeliveredMediaIdentities: async (feedConfigId, keys) => {
         const rows = await prisma.discordTrendDelivery.findMany({

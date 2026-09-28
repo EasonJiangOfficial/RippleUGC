@@ -606,7 +606,12 @@ async function sendEmbedPhase(
 ): Promise<boolean> {
   const item = await loadDisplayItem(row.sourceType, row.sourceId);
   const embed = buildTrendDropEmbed(item, row.postUrl, inspirationVideoUrl(row.sourceId));
-  const result = await postChannelEmbed(conn.botToken, channelId, embed, row.nonce);
+  // ⛔ A BACKFILL IS SILENT. Ripple's server notifies every member on every
+  // message (guild default_message_notifications = ALL, measured 2026-09-28),
+  // so 500 backfilled videos would be 500 pushes to every phone. The daily
+  // drop (3 a day) still notifies; that is the point of it.
+  const silent = row.trigger === "BACKFILL" || row.trigger === "BACKFILL_NO_TRANSCRIPT";
+  const result = await postChannelEmbed(conn.botToken, channelId, embed, row.nonce, { silent });
   if (result.ok) {
     const patch = applyEmbedSuccess(toDeliveryState(row), result.value.id, now);
     await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });

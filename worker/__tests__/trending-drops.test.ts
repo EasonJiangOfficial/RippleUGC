@@ -203,7 +203,57 @@ describe("processTrendDropJob — deliver, kill switch", () => {
 
     await processTrendDropJob({ kind: "deliver", deliveryId: "d1" }, NOW);
 
-    expect(restMocks.postChannelEmbed).toHaveBeenCalledWith("bot-tok", "chan1", expect.any(Object), "abc123");
+    // A daily drop notifies as normal: only a backfill is sent silent.
+    expect(restMocks.postChannelEmbed).toHaveBeenCalledWith("bot-tok", "chan1", expect.any(Object), "abc123", { silent: false });
+    // The embed title and its "Open in Ripple" link land on the slide-out deep link.
+    const sent = restMocks.postChannelEmbed.mock.calls[0][2];
+    expect(sent.url).toBe(inspirationVideoUrl("tv1"));
+    expect(sent.description).toContain(`[Open in Ripple →](${inspirationVideoUrl("tv1")})`);
+    expect(prismaMock.discordTrendDelivery.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "d1" },
+        data: expect.objectContaining({ status: "EMBED_SENT", discordMessageId: "msg1" }),
+      }),
+    );
+  });
+
+  it("a BACKFILL row sends its embed SILENT, so 500 backfilled videos push nothing to members' phones", async () => {
+    const row = {
+      id: "d1",
+      feedConfigId: "cfg1",
+      status: "CLAIMED",
+      failedPhase: null,
+      discordMessageId: null,
+      threadId: null,
+      chunkCount: null,
+      chunksSent: 0,
+      attempts: 0,
+      nextAttemptAt: null,
+      lastErrorKind: null,
+      lastErrorCode: null,
+      lastErrorAt: null,
+      claimedAt: NOW,
+      completedAt: null,
+      nonce: "abc123",
+      trigger: "BACKFILL",
+      postUrl: "https://instagram.com/p/xyz",
+      sourceType: "TREND_VIDEO",
+      sourceId: "tv1",
+      config: { id: "cfg1", brandId: null, channelId: "chan1" },
+    };
+    prismaMock.discordTrendDelivery.findUnique.mockResolvedValue(row);
+    restMocks.postChannelEmbed.mockResolvedValue({ ok: true, value: { id: "msg1" } });
+    prismaMock.discordTrendingFeedConfig.findUnique.mockResolvedValue(null);
+
+    // After the embed send, nextAction() will want to resolve the
+    // transcript next; make that a miss so the loop stops cleanly there
+    // (transcript-cache stays independently tested by select.test.ts /
+    // deliver.test.ts — this test only proves the EMBED phase fired).
+    findCachedTranscriptMock.mockResolvedValue(null);
+
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d1" }, NOW);
+
+    expect(restMocks.postChannelEmbed).toHaveBeenCalledWith("bot-tok", "chan1", expect.any(Object), "abc123", { silent: true });
     // The embed title and its "Open in Ripple" link land on the slide-out deep link.
     const sent = restMocks.postChannelEmbed.mock.calls[0][2];
     expect(sent.url).toBe(inspirationVideoUrl("tv1"));
