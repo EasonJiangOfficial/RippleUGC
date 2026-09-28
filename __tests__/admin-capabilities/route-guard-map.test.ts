@@ -69,6 +69,9 @@ const ROUTE_GRANTS: Record<string, string[]> = {
   // One read route, two views: creator money requires the credit grant;
   // editor work/pay requires the editor page grant.
   "app/api/admin/people/[userId]/route.ts": ["manage.credits", "page:editors"],
+  // GET reads the editor account on the editor page grant; POST (password
+  // reset) is a bare requireAdmin() — it hands out a working credential.
+  "app/api/admin/people/[userId]/account/route.ts": ["page:editors"],
 
   // ── campaigns ────────────────────────────────────────────────────────────
   "app/api/admin/campaigns/route.ts": [

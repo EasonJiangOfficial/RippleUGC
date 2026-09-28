@@ -147,6 +147,11 @@ export function AdminEditorsApprovalQueue() {
     } : null;
     window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
+      // The Add editor CREATE is answered (nothing is written) so the shown-once
+      // login hand-over panel can be captured.
+      if (url === "/api/admin/editors" && init?.method === "POST" && JSON.parse(String(init.body)).decision === "CREATE") {
+        return new Response(JSON.stringify({ ok: true, userId: "u_fixture_new", editorProfileId: "ep_fixture_new", globalScope: true, platformSeatId: null }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
       if (init?.method && init.method !== "GET") throw new Error("Fixture blocks mutations.");
       if (url.startsWith("/api/admin/editor-earnings") && earningsFixture) {
         return new Response(JSON.stringify(earningsFixture), { status: 200, headers: { "Content-Type": "application/json" } });

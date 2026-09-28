@@ -42,7 +42,7 @@ export function AdminPersonProfilesHarness({ view, state, dark, tab }: { view: "
     return () => { document.documentElement.classList.toggle("dark", wasDark); };
   }, [dark]);
   useEffect(() => {
-    const allowed = view === "editor" ? ["jobs", "requests"] : ["usage", "ledger", "deals"];
+    const allowed = view === "editor" ? ["jobs", "requests", "account"] : ["usage", "ledger", "deals"];
     if (!tab || !allowed.includes(tab)) return;
     const select = () => {
       const target = document.getElementById(`profile-tab-${tab}`);
@@ -59,6 +59,17 @@ export function AdminPersonProfilesHarness({ view, state, dark, tab }: { view: "
     const originalFetch = window.fetch;
     window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url === "/api/admin/people/visual-person/account") {
+        if (init?.method === "POST") return json(JSON.parse(String(init.body)).action === "email" ? { ok: true, emailedTo: person.email } : { ok: true, temporaryPassword: "fixture-Temp-9xQ2mK7vLp4R" });
+        return json({ canResetPassword: true, account: {
+          id: "cm1visualperson0000editor01", name: person.name, email: person.email, emailVerified: true, accountRole: "CREATOR", adminRole: "USER", adminGrantCount: 0,
+          createdAt: date, passwordSet: state !== "empty", signInProviders: state === "empty" ? [] : ["google"], lastSignInAt: state === "empty" ? null : date, trustedDeviceCount: state === "empty" ? 0 : 2,
+          sessionsRevokedAt: null, resetCodePending: false, resetLockedUntil: null, discord: state === "empty" ? null : { userId: "123", linkedAt: date },
+          country: state === "empty" ? null : "US", locale: state === "empty" ? null : "en",
+          editor: { status: "APPROVED", state: "active", globalScope: true, approvedAt: date, appliedAt: date, grantedAt: date, onboardingCompletedAt: date },
+          payout: state === "empty" ? null : { method: "PAYPAL", emailMasked: "a***@example.com", usPerson: true }, taxForm: state === "empty" ? null : { formType: "W-9", status: "APPROVED" },
+        } });
+      }
       if (init?.method && init.method !== "GET") throw new Error("Fixture blocks mutations.");
       if (url.startsWith("/api/admin/people/visual-person?")) {
         if (state === "error") return json({ error: "Fixture: report temporarily unavailable." }, 503);
