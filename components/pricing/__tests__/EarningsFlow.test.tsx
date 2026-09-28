@@ -1473,16 +1473,9 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
     expect(text).toContain(String(rec.needs.deals));
     const pick = rec.tiers.find((row) => row.tier === rec.recommended)!;
     expect(text).toContain(String(pick.creditsNeeded));
-    // One column per sold tier, not just the winner.
-    expect(container.querySelectorAll("[data-tier-fit]")).toHaveLength(
-      rec.tiers.length,
-    );
-    // ⛔ AND THE MARK AND THE VERDICT CANNOT DISAGREE.
-    expect(
-      container
-        .querySelector(`[data-tier-fit="${rec.recommended}"]`)
-        ?.getAttribute("data-recommended"),
-    ).toBe("true");
+    // ⛔ NO PER-TIER COMPARISON GRID (owner, 2026-09-28: it repeated the plan
+    // cards below — "get rid of the blue cards and just keep the main ones").
+    expect(container.querySelectorAll("[data-tier-fit]")).toHaveLength(0);
     /*
      * ⛳ FIVE FIGURES, NEVER SIX — AND THEY ARE FIGURES NOW, NOT SENTENCES.
      *
@@ -1647,58 +1640,6 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
     expect(container.textContent).toMatch(/Normal posting is free/i);
     expect(container.textContent).toContain(String(credits.freePostsPerDay));
   });
-  it("⛔ THE RECOMMENDED COLUMN NEVER CARRIES A CROSS", () => {
-    /*
-     * ⬅️ THE DEFECT, READ OFF THE BUILT SCREEN 2026-09-04. The PRO card,
-     * badged RECOMMENDED, printed "Credits a month 90 ✗" one line under a
-     * strip saying the visitor's month wants 300 credits. A visitor reads
-     * that as: the plan you picked for me does not cover my month. The screen
-     * was arguing against its own answer.
-     *
-     * Owner, on the chapter: *"for the typeform it should tell a story about
-     * the creator's workflow and the potential"*. A story does not contradict
-     * itself two paragraphs apart.
-     *
-     * ⛳ THE RULE THAT FIXES IT IS STRUCTURAL, NOT COSMETIC. The cross means
-     * exactly one thing now — "this tier does not offer it, and you asked for
-     * it" — and only LITE can print those words, because `RECOMMENDABLE_TIERS`
-     * is PRO and MAX and both route to the editors, hold credits and may
-     * boost. A row the tier DOES offer but that their month outgrows shows the
-     * number and no glyph: it is a size, not a failure.
-     */
-    const sets: PlanNeeds[] = [
-      { posted: 150, edited: 75, boosted: 0, deals: 2 },
-      { posted: 900, edited: 900, boosted: 0, deals: 2 },
-      { posted: 1500, edited: 750, boosted: 60, deals: 1 },
-      { posted: 150, edited: 0, boosted: 0, deals: 1 },
-      { posted: 300, edited: 300, boosted: 120, deals: 3 },
-    ];
-    for (const needs of sets) {
-      const { container, unmount } = runToCards(needs);
-      const rec = recommendPlan(needs, FLOW_DEFAULTS);
-      const column = container.querySelector(
-        `[data-tier-fit="${rec.recommended}"]`,
-      )!;
-      expect(column.getAttribute("data-recommended")).toBe("true");
-      const crosses = [...column.querySelectorAll("svg")].filter(
-        (g) => g.getAttribute("aria-label") === "Does not cover your month",
-      );
-      expect(
-        crosses.map((g) => g.parentElement?.textContent),
-        `${rec.recommended} on ${JSON.stringify(needs)}`,
-      ).toEqual([]);
-      // ⛔ AND THE GLYPH IS NOT MERELY HIDDEN ON THE PICK: wherever a cross
-      // does appear, the words beside it say the tier does not offer the thing.
-      for (const other of container.querySelectorAll("[data-tier-fit]")) {
-        for (const g of other.querySelectorAll("svg")) {
-          if (g.getAttribute("aria-label") !== "Does not cover your month") continue;
-          expect(g.parentElement?.textContent).toContain("Not on this plan");
-        }
-      }
-      unmount();
-    }
-  });
-
   it("⛳ ONE NUMBER FOR WHAT THEIR MONTH USES, THE SAME ON BOTH BEATS", () => {
     /*
      * The plan beat draws their month as a credit bar; the cards beat prints
@@ -1729,43 +1670,6 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
     expect(
       pick.creditsForEdits + pick.creditsForBoosted + pick.creditsForDeals,
     ).toBe(pick.creditsNeeded);
-  });
-
-  it("⛳ says what the tier's credits DO to their month, instead of crossing it out", () => {
-    /*
-     * The story upstream is true and the row now tells it: PRO's 90 credits
-     * edit 22 of the 75 videos they asked for, and a pack covers the rest.
-     * ⛔ `{edits}` is `computePlanVideoDay(...).editedPerMonth` — beat one's
-     * own coverage figure — so the two beats cannot quote different counts.
-     */
-    const needs: PlanNeeds = { posted: 150, edited: 75, boosted: 0, deals: 2 };
-    const { container } = runToCards(needs);
-    const rec = recommendPlan(needs, FLOW_DEFAULTS);
-    for (const tier of ["pro", "max"] as const) {
-      const row = rec.tiers.find((r) => r.tier === tier)!;
-      const edited = computePlanVideoDay(
-        FLOW_DEFAULTS,
-        tier,
-        planEditingBudget(needs, tier),
-      ).editedPerMonth;
-      expect(row.editedPerMonth).toBe(edited);
-      const note = container.querySelector(
-        `[data-tier-fit="${tier}"] [data-credits-note]`,
-      )!.textContent!;
-      expect(note).toContain(`Edits ${edited} of your ${needs.edited}`);
-      // A shortfall is a pack, never a failure glyph.
-      expect(row.shortfall).toBeGreaterThan(0);
-      expect(note).toContain(`+${row.topUp!.credits} from a pack`);
-      expect(note).not.toMatch(/\$/);
-    }
-    // ⛔ AND LITE, WHICH HAS NO CREDITS AT ALL, SAYS SO IN WORDS RATHER THAN
-    // PRINTING "0". A bare zero in a column of real numbers reads as an
-    // allowance that ran out, not as a tier that never had one.
-    const lite = container.querySelector('[data-tier-fit="lite"]')!.textContent!;
-    expect(lite).toContain("Not on this plan");
-    expect(
-      container.querySelector('[data-tier-fit="lite"] [data-credits-note]'),
-    ).toBeNull();
   });
 
   it("⛳ explains a boosted deal only when it is IN their month", () => {
