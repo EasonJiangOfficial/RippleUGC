@@ -675,7 +675,7 @@ function SubmitPanel({
             {/* ⛳ ONE AREA FOR EVERYTHING THEY SHOT. The clips ARE the video;
                 see the module note above for why the second box is gone. */}
             <div className="min-w-0 lg:order-1 lg:flex-1">
-              <RawClipsArea postId={postId} ensurePostId={ensureDraft}>
+              <RawClipsArea postId={postId} ensurePostId={ensureDraft} showSendToggle={false}>
                 <SendClipsToEditorButton
                   postId={postId}
                   ensurePostId={ensureDraft}

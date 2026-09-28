@@ -108,6 +108,7 @@ export function RawClipsArea({
   children,
   postId,
   ensurePostId,
+  showSendToggle = true,
 }: {
   readonly children: ReactNode;
   /**
@@ -123,6 +124,9 @@ export function RawClipsArea({
   readonly postId?: string | null;
   /** Creates the post on demand for a draft that does not exist yet. */
   readonly ensurePostId?: () => Promise<string | null>;
+  /** Passed to the hand-off panel: false on the Editing page, where the
+   *  hand-off is the whole point and a switch for it is noise. */
+  readonly showSendToggle?: boolean;
 }) {
   const access = useSendClipsAccess();
   const [createdDraftId, setCreatedDraftId] = useState<string | null>(null);
@@ -263,6 +267,7 @@ export function RawClipsArea({
           postId={postId}
           ensurePostId={ensurePostId ? ensurePanelPostId : undefined}
           hidden={hidePreservedShell}
+          showSendToggle={showSendToggle}
         >
           {children}
         </ClipsHandoffPanel>

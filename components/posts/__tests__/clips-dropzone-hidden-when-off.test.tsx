@@ -165,3 +165,25 @@ describe("#1392 final-video hide is untouched", () => {
     );
   });
 });
+
+describe("showSendToggle={false}: the Editing page, where the hand-off is the whole page", () => {
+  // Owner, 2026-09-28: "This page is literally meant for editing. Why is there
+  // a toggle to send to the editor? ... Remove the toggle and just have it on."
+  it("renders no switch, and the uploader and send control are simply on", async () => {
+    stubServer([]);
+    render(
+      <ClipsHandoffPanel postId="p1" showSendToggle={false}>
+        <button data-testid="send-control">Send clips to Sam</button>
+      </ClipsHandoffPanel>,
+    );
+    expect(await screen.findByTestId("clips-dropzone")).toBeTruthy();
+    expect(screen.getByTestId("send-control")).toBeTruthy();
+    expect(screen.queryByTestId("send-to-editor-toggle")).toBeNull();
+  });
+
+  it("the default still shows the switch, for the post page and the planner", async () => {
+    stubServer([]);
+    mount();
+    expect(await screen.findByTestId("send-to-editor-toggle")).toBeTruthy();
+  });
+});
