@@ -30,6 +30,7 @@ import { formatCompact } from "./format";
 // TrendingNowSection ⇄ AddToPlannerSlideout import cycle (TDZ crash).
 import { trendingThumbType, type TrendingItem } from "./trending-item";
 import { formatHandle } from "@/lib/platform-display";
+import { INSPIRATION_VIDEO_PARAM } from "@/lib/inspiration/deep-link";
 
 /**
  * Owner, 2026-08-28: *"make the load limit for this section on the inspo page
@@ -58,6 +59,8 @@ const RECENCY_DAYS: Record<RecencyRange, number | null> = {
 interface TrendingNowSectionProps {
   /** Currently-selected niche id, or null for "All" — owned by the page. */
   selectedNiche: string | null;
+  /** `?video=<id>` from the URL: open the slide-out on this video on load. */
+  deepLinkVideoId?: string | null;
   /** Human-readable name of the selected niche, for empty-state copy. */
   selectedNicheName: string | null;
 }
@@ -73,6 +76,7 @@ interface TrendingNowSectionProps {
 export function TrendingNowSection({
   selectedNiche,
   selectedNicheName,
+  deepLinkVideoId = null,
 }: TrendingNowSectionProps) {
   const [items, setItems] = useState<TrendingItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -132,6 +136,33 @@ export function TrendingNowSection({
     fetchFeed(selectedNiche, RECENCY_DAYS[recencyRange]);
     setPage(1);
   }, [fetchFeed, selectedNiche, recencyRange]);
+
+  // Deep link (`/inspiration?video=<id>`, lib/inspiration/deep-link.ts — the
+  // Discord trending drop posts it): open the slide-out on that video. Fetched
+  // by id, so it opens even when the video is not on the grid's first page.
+  // An unknown or removed id drops the param and leaves the plain library.
+  useEffect(() => {
+    if (!deepLinkVideoId) return;
+    let cancelled = false;
+    fetch(`/api/inspiration/trending/${encodeURIComponent(deepLinkVideoId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.item) setActiveItem(data.item as TrendingItem);
+        else clearDeepLinkParam();
+      })
+      .catch(() => {
+        if (!cancelled) clearDeepLinkParam();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deepLinkVideoId]);
+
+  const closeSlideout = useCallback(() => {
+    setActiveItem(null);
+    clearDeepLinkParam();
+  }, []);
 
   return (
     <section
@@ -245,7 +276,7 @@ export function TrendingNowSection({
           purely logical. */}
       <AddToPlannerSlideout
         item={activeItem}
-        onClose={() => setActiveItem(null)}
+        onClose={closeSlideout}
       />
     </section>
   );
@@ -389,4 +420,16 @@ function TrendingVideoCard({
       </div>
     </GlassCard>
   );
+}
+
+/**
+ * Drop `?video=` from the address bar with replaceState: closing the deep-linked
+ * slide-out must not leave a URL that reopens it on reload, and must not add a
+ * history entry (Back still leaves the page, as it would have before).
+ */
+function clearDeepLinkParam() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(INSPIRATION_VIDEO_PARAM)) return;
+  url.searchParams.delete(INSPIRATION_VIDEO_PARAM);
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }

@@ -87,8 +87,10 @@ import {
   processTrendDropJob,
   isConfigDue,
   toPhaseFailure,
+  buildTrendDropEmbed,
   TREND_DROP_ENQUEUES_PER_RUN_CAP,
 } from "@/worker/trending-drops";
+import { inspirationVideoUrl } from "@/lib/inspiration/deep-link";
 import { dayIndex } from "@/lib/community/discord-digest";
 import { claimTrendDelivery, MAX_PHASE_ATTEMPTS } from "@/lib/discord/trending/deliver";
 
@@ -202,6 +204,10 @@ describe("processTrendDropJob — deliver, kill switch", () => {
     await processTrendDropJob({ kind: "deliver", deliveryId: "d1" }, NOW);
 
     expect(restMocks.postChannelEmbed).toHaveBeenCalledWith("bot-tok", "chan1", expect.any(Object), "abc123");
+    // The embed title and its "Open in Ripple" link land on the slide-out deep link.
+    const sent = restMocks.postChannelEmbed.mock.calls[0][2];
+    expect(sent.url).toBe(inspirationVideoUrl("tv1"));
+    expect(sent.description).toContain(`[Open in Ripple →](${inspirationVideoUrl("tv1")})`);
     expect(prismaMock.discordTrendDelivery.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "d1" },
@@ -657,5 +663,38 @@ describe("inventory-leak fix — FAILED_TERMINAL without a post releases the cla
     const finalRow = table.get(deliveryId);
     expect(finalRow?.status).not.toBe("FAILED_TERMINAL");
     expect(finalRow?.discordMessageId).toBe("msg1");
+  });
+});
+
+// ─── buildTrendDropEmbed — the Ripple deep link ─────────────────────────
+
+describe("buildTrendDropEmbed — links into the inspiration slide-out", () => {
+  const item = {
+    platform: "TIKTOK",
+    creatorHandle: "maker",
+    caption: "watch this",
+    thumbnailUrl: "https://cdn.example/t.jpg",
+    viewCount: 1000,
+    likeCount: 10,
+    commentCount: 1,
+    postedAt: new Date("2026-08-14T00:00:00.000Z"),
+  };
+  const ripple = "https://www.rippleugc.com/inspiration?video=pcv9";
+  const post = "https://www.tiktok.com/@maker/video/1";
+
+  it("title url is the Ripple deep link; description has Open in Ripple AND the original post", () => {
+    const e = buildTrendDropEmbed(item, post, ripple);
+    expect(e.url).toBe(ripple);
+    expect(e.description).toContain("watch this");
+    expect(e.description).toContain(`[Open in Ripple →](${ripple})`);
+    expect(e.description).toContain(`[Watch on TikTok](${post})`);
+    expect(e.thumbnail).toEqual({ url: "https://cdn.example/t.jpg" });
+  });
+
+  it("still links both ways when the source row is gone (item null)", () => {
+    const e = buildTrendDropEmbed(null, post, ripple);
+    expect(e.url).toBe(ripple);
+    expect(e.description).toContain(`[Open in Ripple →](${ripple})`);
+    expect(e.description).toContain(`](${post})`);
   });
 });

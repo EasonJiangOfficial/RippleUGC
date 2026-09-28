@@ -990,6 +990,22 @@ export async function middleware(req: NextRequest) {
     }
   }
 
+  // ── /inspiration: logged-out bounce KEEPS the deep link ─────────────────────
+  // The Discord trending drop links `/inspiration?video=<id>`
+  // (lib/inspiration/deep-link.ts). The page's own layout guard redirects a
+  // signed-out visitor to a bare `/login` — it has no query string to carry —
+  // so the link was lost at sign-in. Only the NO-TOKEN case is handled here;
+  // /inspiration stays out of CREATOR_ROUTE_PREFIXES, so brand/editor/VA
+  // routing is unchanged.
+  if (pathname === "/inspiration") {
+    const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
+    if (!token) {
+      const loginUrl = new URL("/login", req.url);
+      loginUrl.searchParams.set("callbackUrl", selfPath);
+      return NextResponse.redirect(loginUrl);
+    }
+  }
+
   // ── Admin route protection ─────────────────────────────────────────────────
   const isAdminPage = pathname === "/admin" || pathname.startsWith("/admin/");
   const isAdminApi = pathname.startsWith("/api/admin");

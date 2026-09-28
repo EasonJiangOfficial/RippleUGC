@@ -85,6 +85,7 @@ import {
   resolvedDailyLimitMinutes,
 } from "@/lib/inspiration/asr-budget";
 import { enqueueTrendDelivery, type DiscordTrendDropJobData } from "@/lib/queue";
+import { inspirationVideoUrl } from "@/lib/inspiration/deep-link";
 
 /** Safety cap on claims/enqueues per sweep tick — mirrors
  *  DIGEST_SENDS_PER_RUN_CAP (worker/daily-discord-digest.ts) and plan §6.2. */
@@ -437,7 +438,7 @@ async function applyFailureOutcome(
 // ── Display metadata (embed content) — re-fetched at SEND time, not stored
 // on the delivery row, since a resume can run long after selection. ──
 
-interface DisplayItem {
+export interface DisplayItem {
   readonly platform: string;
   readonly creatorHandle: string;
   readonly caption: string | null;
@@ -534,7 +535,21 @@ function clampText(s: string, max: number): string {
  * one real field, gated on `thumbnailDeadAt`, which is the actual
  * negative-confirmation signal on these two models. See the U7 report.
  */
-function buildTrendDropEmbed(item: DisplayItem | null, postUrl: string): DiscordEmbed {
+const PLATFORM_LABEL: Record<string, string> = { TIKTOK: "TikTok", INSTAGRAM: "Instagram", YOUTUBE: "YouTube" };
+
+/**
+ * Owner: *"for the videos in backfill and future vids on that discord component
+ * can you add a link that when clicked on or when the vid is clicked on it goes
+ * to ripple inspo library and brings the sldieout on that specific post"*. The
+ * title `url` is the Ripple deep link (Discord opens it on a title click; a
+ * thumbnail click only opens the image, so the description carries an explicit
+ * "Open in Ripple" link too). The original post stays one click away.
+ */
+export function buildTrendDropEmbed(
+  item: DisplayItem | null,
+  postUrl: string,
+  rippleUrl: string,
+): DiscordEmbed {
   const platform = item?.platform ?? "";
   const handle = item?.creatorHandle ?? "";
   const title = clampText(
@@ -543,12 +558,13 @@ function buildTrendDropEmbed(item: DisplayItem | null, postUrl: string): Discord
   );
 
   const postedLabel = item?.postedAt ? ` · posted ${item.postedAt.toISOString().slice(0, 10)}` : "";
+  const links = `**[Open in Ripple →](${rippleUrl})** · [Watch on ${PLATFORM_LABEL[platform] ?? "the original"}](${postUrl})`;
 
   return {
     title,
-    url: postUrl,
+    url: rippleUrl,
     color: 0x5865f2,
-    ...(item?.caption ? { description: clampText(item.caption, EMBED_DESCRIPTION_MAX) } : {}),
+    description: `${item?.caption ? `${clampText(item.caption, EMBED_DESCRIPTION_MAX)}\n\n` : ""}${links}`,
     ...(item?.thumbnailUrl ? { thumbnail: { url: item.thumbnailUrl } } : {}),
     ...(item
       ? {
@@ -589,7 +605,7 @@ async function sendEmbedPhase(
   now: Date,
 ): Promise<boolean> {
   const item = await loadDisplayItem(row.sourceType, row.sourceId);
-  const embed = buildTrendDropEmbed(item, row.postUrl);
+  const embed = buildTrendDropEmbed(item, row.postUrl, inspirationVideoUrl(row.sourceId));
   const result = await postChannelEmbed(conn.botToken, channelId, embed, row.nonce);
   if (result.ok) {
     const patch = applyEmbedSuccess(toDeliveryState(row), result.value.id, now);

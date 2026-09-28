@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { InspirationCreatorsPage } from "@/components/inspiration/InspirationCreatorsPage";
+import { INSPIRATION_VIDEO_PARAM } from "@/lib/inspiration/deep-link";
 
 export const metadata: Metadata = {
   title: "Inspiration Creators",
@@ -50,6 +51,13 @@ export const metadata: Metadata = {
  * this body, and a creator who was bounced straight back off the page was
  * credited with the step anyway. Both now live in the layout, guard first.
  */
-export default async function Page() {
-  return <InspirationCreatorsPage />;
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  // `?video=<id>` — the deep link the Discord trending drop posts
+  // (lib/inspiration/deep-link.ts). Opens that video's slide-out.
+  const video = (await searchParams)[INSPIRATION_VIDEO_PARAM];
+  return <InspirationCreatorsPage deepLinkVideoId={typeof video === "string" && video ? video : null} />;
 }
