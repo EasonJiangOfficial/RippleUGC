@@ -1059,13 +1059,16 @@ export function AskPanel({
                     className="h-1 w-1 rounded-full bg-[var(--text-faint)]"
                     aria-hidden
                   />
-                  Research console
+                  {canResearch ? "Research console" : "Help console"}
                 </p>
                 <h2
                   id="ask-heading"
                   className="text-lg font-medium leading-tight tracking-[-0.012em] text-themed"
                 >
-                  Ask the research agent
+                  {/* Only MAX gets the research agent; every other plan that
+                      reaches this page (PRO, Lite UGM students) is answered by
+                      the help agent, so the heading must not promise research. */}
+                  {canResearch ? "Ask the research agent" : "Ask the Ripple assistant"}
                 </h2>
               </div>
             </div>

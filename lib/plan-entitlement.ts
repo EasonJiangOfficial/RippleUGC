@@ -510,6 +510,12 @@ export function isResearchAgentEligible(user: EffectivePlanUser): boolean {
  * library — ruling 1 of 2026-08-31 (*"Trial gets max feature set"*) landing
  * here unchanged. FREE, the terminal lapsed state, is absent, so a spent trial
  * loses the library along with everything else.
+ *
+ * ⛳ 2026-09-30: A LITE MEMBER OF USER GENERATED MOTION IS ALSO ADMITTED (owner:
+ * *"allow students in UGM to have access to inspriatoin library even if theyre
+ * on lite"*). That needs a membership read, which this pure module cannot do,
+ * so every gate goes through `hasInspirationAccess`
+ * (lib/inspiration/ugm-access.ts), not this set alone.
  */
 export const INSPIRATION_PLANS: readonly Plan[] = ["PRO", "MAX", "ADMIN"];
 

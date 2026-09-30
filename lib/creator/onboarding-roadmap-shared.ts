@@ -25,6 +25,8 @@ import {
 // `plan === "PRO" || plan === "MAX"` here instead would be a second opinion that
 // silently disagrees the day a tier is added or ULTRA is migrated.
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
+// Pure leaf (no Prisma, no next/*). The Benson booking link is Pro and Max only.
+import { isProTierPlan } from "@/lib/plan-entitlement";
 // TYPE-ONLY, and it has to stay that way: the overrides module imports
 // `CreatorOnboardingStepId` back from here, so a runtime import in either
 // direction would be a module cycle. `import type` is erased at compile time,
@@ -1239,7 +1241,15 @@ export function buildCreatorOnboardingRoadmap(
     pct,
     nextStep,
     focusMode: !planDone,
-    partnerCallBookingUrl: signals.partnerCallBookingUrl ?? null,
+    // ⛳ PRO AND MAX ONLY (owner, 2026-09-30: *"specify in the book call with
+    // benson step that it's only for max and pro users"*). A call with Benson
+    // is a person doing work, which is what `isProTierPlan` gates. On any other
+    // plan the URL is dropped, so the link is absent (the same plan-keyed
+    // presence the editing step uses), never a dead upsell. A trial resolves
+    // to MAX upstream and keeps it.
+    partnerCallBookingUrl: isProTierPlan(effectivePlan)
+      ? (signals.partnerCallBookingUrl ?? null)
+      : null,
     // Hardcoded, and deliberately NOT `signals.requiresDrive`: the signal is
     // accepted-and-ignored (see its docblock) so a stale caller still passing
     // `requiresDrive: true` cannot resurrect the requirement through the back

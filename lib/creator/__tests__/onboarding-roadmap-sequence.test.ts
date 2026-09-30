@@ -218,6 +218,27 @@ it("keeps account connection directly after campaign without a separate booking 
   expect(r.partnerCallBookingUrl).toBe("https://cal.example/benson");
 });
 
+// Owner, 2026-09-30: *"specify in the book call with benson step that it's
+// only for max and pro users"*. The builder drops the URL on every other plan,
+// so the "Book a call with Benson" link never renders for them.
+it.each(["PRO", "MAX", "ADMIN"] as const)("keeps the Benson booking link on %s", (plan) => {
+  const r = buildCreatorOnboardingRoadmap(
+    { ...BASE, partnerCallBookingUrl: "https://cal.example/benson" },
+    plan,
+  );
+  expect(r.partnerCallBookingUrl).toBe("https://cal.example/benson");
+});
+
+it.each(["LITE", "FREE"] as const)("drops the Benson booking link on %s", (plan) => {
+  const r = buildCreatorOnboardingRoadmap(
+    { ...BASE, partnerCallBookingUrl: "https://cal.example/benson" },
+    plan,
+  );
+  expect(r.partnerCallBookingUrl).toBeNull();
+  // The accounts step itself is unchanged: only the call link is plan-gated.
+  expect(step(r, "accounts").skipped).toBe(false);
+});
+
 /**
  * ⛳ THE `credits` STEP STOPPED BEING PLAN-SKIPPED ON 2026-09-05.
  *
