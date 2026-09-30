@@ -182,6 +182,8 @@ describe("CreatorOnboardingRoadmapCard", () => {
       "https://calendly.com/swello-ai/onboarding",
     );
     expect(current.queryByRole("link", { name: "Start" })).toBeNull();
+    // Owner, 2026-09-30: the call is only for Pro and Max, and the step says so.
+    expect(current.getByText("Only for Pro and Max plans.")).toBeInTheDocument();
   });
 
   /**
@@ -261,6 +263,19 @@ describe("CreatorOnboardingRoadmapCard", () => {
     const row = within(screen.getByTestId("onboarding-step-accounts"));
     expect(row.queryByRole("link", { name: "Start" })).toBeNull();
     expect(row.getByRole("link", { name: "Book a call with Benson" })).toHaveAttribute("href", accountsNext.partnerCallBookingUrl);
+    expect(row.getByText("Only for Pro and Max plans.")).toBeInTheDocument();
+  });
+
+  it("shows no Benson link and no plan note when the booking URL is absent (LITE)", () => {
+    mockHook.mockReturnValue({
+      roadmap: { ...roadmap, nextStep: roadmap.steps[1], partnerCallBookingUrl: null },
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard />);
+    const row = within(screen.getByTestId("onboarding-step-accounts"));
+    expect(row.queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
+    expect(row.queryByText("Only for Pro and Max plans.")).toBeNull();
   });
 
   /**

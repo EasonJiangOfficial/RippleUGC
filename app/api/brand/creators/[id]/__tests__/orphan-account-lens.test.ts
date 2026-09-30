@@ -144,7 +144,10 @@ function post(
     mediaUrl: null,
     permalinkUrl: null,
     caption: null,
-    postedAt: new Date("2026-07-01T00:00:00Z"),
+    // ⚠️ RELATIVE TO NOW, never a literal date: the charts are a trailing
+    // 90-day window, and a fixed "2026-07-01" aged out on 2026-09-29 and turned
+    // this suite red on an untouched main.
+    postedAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
     markedIrrelevantAt: null,
     excludeFromEarnings: false,
     unifiedVideoId: null,
