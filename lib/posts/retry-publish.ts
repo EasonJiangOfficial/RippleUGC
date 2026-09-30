@@ -57,6 +57,14 @@ import {
   notifyTransientRetryExhausted,
 } from "@/lib/posts/transient-retry";
 import {
+  deferYouTubeQuotaTarget,
+  youtubeQuotaDeferredMessage,
+} from "@/lib/posts/youtube-quota-defer";
+import {
+  isYouTubeUploadQuotaError,
+  YOUTUBE_UPLOAD_QUOTA_MESSAGE,
+} from "@/lib/posts/failure-summary";
+import {
   buildFinalCaption,
   buildYouTubePublishDescription,
   buildYouTubePublishTitle,
@@ -911,6 +919,26 @@ export async function retryPublishTarget(params: {
           ? TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE
           : TIKTOK_RATE_CAP_MESSAGE,
         code: "TIKTOK_RATE_CAP",
+      };
+    }
+
+    // YouTube's daily upload quota. Covers the manual button, the email link,
+    // AND the sweep's own replays (the sweep relies on this to RE-defer while
+    // the quota is still full): queue the target for just after the next
+    // midnight-Pacific reset. A pending deferral is reported, never stacked.
+    if (isYouTubeUploadQuotaError(fullMessage)) {
+      const label = `${account.platform} @${account.username}`;
+      const sched = await deferYouTubeQuotaTarget(targetId, label, (level, message) =>
+        prisma.postLog
+          .create({ data: { scheduledPostId: postId, level, message } })
+          .catch(() => {}),
+      );
+      return {
+        ok: false,
+        status: 429,
+        error: sched?.nextAt
+          ? youtubeQuotaDeferredMessage(label, sched.nextAt)
+          : YOUTUBE_UPLOAD_QUOTA_MESSAGE,
       };
     }
 

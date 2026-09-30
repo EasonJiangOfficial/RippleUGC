@@ -16,6 +16,8 @@ import type {
 import { pfmPlatformSlug } from "@/lib/providers/pfm-tiktok-business";
 import type { MediaCover } from "@/lib/providers/types";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { deferYouTubeQuotaTarget } from "@/lib/posts/youtube-quota-defer";
+import { isYouTubeUploadQuotaError } from "@/lib/posts/failure-summary";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -597,6 +599,9 @@ async function applyBatchResult(args: {
           e instanceof Error ? e.message : e,
         ),
       );
+    } else if (isYouTubeUploadQuotaError(result.error)) {
+      // Daily upload quota: defer to just after the midnight-Pacific reset.
+      await deferYouTubeQuotaTarget(target.id, label, log);
     }
     return false;
   }

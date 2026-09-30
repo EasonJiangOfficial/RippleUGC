@@ -1,8 +1,10 @@
 /**
  * Auto-retry sweep: replay FAILED targets whose scheduled auto-retry is due.
  *
- * Serves BOTH auto-retry schedulers that write `PostTarget.autoRetryAt`:
+ * Serves EVERY auto-retry scheduler that writes `PostTarget.autoRetryAt`:
  *   - lib/posts/cap-retry.ts — TikTok's 24h active-creator cap (~24h out)
+ *   - lib/posts/youtube-quota-defer.ts — YouTube's daily upload quota
+ *     (once, just after the next midnight-Pacific reset)
  *   - lib/posts/transient-retry.ts — transient provider errors (5xx/network,
  *     e.g. a PFM gateway 502 on the publish create) with escalating
  *     ~10m/20m/40m spacing
