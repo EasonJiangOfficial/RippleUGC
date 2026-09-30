@@ -203,3 +203,13 @@ describe("/inspiration page header — title only", () => {
     expect(src).toContain("Find your next");
   });
 });
+
+describe("AskPanel heading names the agent the plan actually gets", () => {
+  // Only MAX reaches the research agent; PRO and Lite UGM students are answered
+  // by the help agent, so an unconditional "Ask the research agent" misled them.
+  const panel = read("AskPanel.tsx");
+  it("promises research only when canResearch", () => {
+    expect(panel).toContain('canResearch ? "Ask the research agent" : "Ask the Ripple assistant"');
+    expect(panel).toContain('canResearch ? "Research console" : "Help console"');
+  });
+});
