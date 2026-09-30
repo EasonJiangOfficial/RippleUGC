@@ -111,8 +111,10 @@ export function isTikTokRateCapError(message: string): boolean {
  * module docblock of lib/posts/transient-retry.ts): the cap cadence is gated on
  * `isTikTokRateCapError`, and a YouTube quota failure arrives as a plain Error
  * (PFM returns HTTP 200 with a failed result), so `isTransientPublishError`
- * (axios-only) is false and nothing auto-retries it. Do not "fix" that by
- * folding YouTube into either auto-retry path.
+ * (axios-only) is false, so neither minutes-cadence path touches it. Instead
+ * it gets its OWN once-a-day deferral to just after the midnight-Pacific reset
+ * (lib/posts/youtube-quota-defer.ts). Do not fold YouTube into the TikTok cap
+ * or transient cadences.
  */
 export function isYouTubeUploadQuotaError(message: string): boolean {
   if (!/youtube/i.test(message)) return false;
@@ -139,10 +141,12 @@ export const TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE =
 /**
  * YouTube's project-wide daily upload quota is full. Ripple's to lift (a quota
  * increase with Google), and unlike the TikTok cap it does have a real daily
- * reset, so saying so is honest rather than a false promise.
+ * reset, so saying so is honest rather than a false promise. The publish paths
+ * defer the target to just after that reset (lib/posts/youtube-quota-defer.ts),
+ * which is why this copy promises an automatic post.
  */
 export const YOUTUBE_UPLOAD_QUOTA_MESSAGE =
-  "YouTube's daily upload limit for Ripple's YouTube app is used up for today. Nothing is wrong with your channel or your video: this limit is shared by everyone who posts through Ripple. It resets once a day, so you can retry tomorrow. Ripple has to ask YouTube for a bigger limit to stop it happening again, which isn't something you can fix.";
+  "YouTube's daily upload limit for Ripple's YouTube app is used up for today. Nothing is wrong with your channel or your video: this limit is shared by everyone who posts through Ripple. It resets at midnight Pacific time, and Ripple posts this video automatically after the reset, so there is nothing you need to do.";
 
 /** A dead or revoked login for the account. Reconnecting genuinely fixes it. */
 export const CREDENTIAL_FAILURE_MESSAGE =

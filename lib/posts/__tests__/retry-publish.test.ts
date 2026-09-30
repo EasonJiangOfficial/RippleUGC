@@ -470,6 +470,49 @@ describe("retryPublishTarget — result mapping", () => {
     expect(store.target.status).toBe("PUBLISHED");
   });
 
+  /**
+   * Production 2026-09-29 (@RagztheYapper): PFM's shared YouTube project ran
+   * out of 'Video Uploads per day'. The retry must queue the target for just
+   * after the midnight-Pacific reset and tell the creator it goes out on its
+   * own, never "retry tomorrow".
+   */
+  it("YouTube upload quota defers to just after midnight Pacific", async () => {
+    store.account = { ...store.account, platform: "YOUTUBE", username: "chan" };
+    store.target = makeTarget({
+      providerPostId: null,
+      autoRetryAt: null,
+      youtubePrivacy: "public",
+      youtubeMadeForKids: false,
+      youtubeTitle: "t",
+    });
+    mockPublishForAccount.mockRejectedValue(
+      new Error(
+        "Failed to post to Youtube: Failed to start YouTube resumable upload session: 429 Too Many Requests. Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com'",
+      ),
+    );
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 429 });
+    expect((r as { error: string }).error).toMatch(/automatically/i);
+    expect(store.target.status).toBe("FAILED");
+    const nextAt = store.target.autoRetryAt as Date;
+    expect(nextAt).toBeInstanceOf(Date);
+    const pt = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(nextAt);
+    expect(pt).toBe("00:05");
+    expect(nextAt.getTime() - Date.now()).toBeLessThanOrEqual(25 * 60 * 60 * 1000);
+    expect(
+      store.postLogs.some((l) => l.level === "INFO" && /post it automatically/i.test(l.message)),
+    ).toBe(true);
+    // Not the minutes-cadence transient path.
+    expect(mockScheduleTransientRetry).not.toHaveBeenCalled();
+  });
+
   it("429 + code TIKTOK_RATE_CAP on the active-creator cap error", async () => {
     store.target = makeTarget({ providerPostId: null });
     mockPublishForAccount.mockRejectedValue(

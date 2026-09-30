@@ -69,11 +69,14 @@ describe("summarizePostLogMessage — the owner's YouTube quota row", () => {
   });
 
   it("says whose problem it is and whether the creator must act", () => {
-    // Ripple's to lift (a quota increase), it does reset daily, and the
-    // creator's channel/video is not at fault.
+    // It resets at midnight Pacific, Ripple posts the video automatically
+    // after the reset (lib/posts/youtube-quota-defer.ts), and the creator's
+    // channel/video is not at fault, so there is nothing for them to do.
     expect(out.summary).toMatch(/Nothing is wrong with your channel/i);
-    expect(out.summary).toMatch(/resets once a day/i);
-    expect(out.summary).toMatch(/isn't something you can fix/i);
+    expect(out.summary).toMatch(/resets at midnight Pacific/i);
+    expect(out.summary).toMatch(/posts this video automatically/i);
+    expect(out.summary).toMatch(/nothing you need to do/i);
+    expect(out.summary).not.toMatch(/retry tomorrow/i);
   });
 });
 

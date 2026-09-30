@@ -220,6 +220,8 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { deferYouTubeQuotaTarget } from "@/lib/posts/youtube-quota-defer";
+import { isYouTubeUploadQuotaError } from "@/lib/posts/failure-summary";
 import { trialLapsedHoldReason } from "@/lib/posts/trial-hold";
 import {
   editorHoldReason,
@@ -1708,6 +1710,10 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
           if (sched?.scheduled && sched.nextAt) {
             await log("INFO", capRetryPendingMessage(label, sched.nextAt));
           }
+        } else if (isYouTubeUploadQuotaError(`${message} ${apiResponse}`)) {
+          // YouTube's daily upload quota: defer to just after the midnight-
+          // Pacific reset instead of failing for good (youtube-quota-defer.ts).
+          await deferYouTubeQuotaTarget(target.id, label, log);
         } else if (transient) {
           // TRANSIENT provider failure (5xx / network) with no post upstream
           // (the shouldLeavePublishing branch and the orphan-adoption guard
