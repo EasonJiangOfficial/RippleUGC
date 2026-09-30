@@ -13,8 +13,8 @@ import {
   effectivePlan,
   type EffectivePlanUser,
 } from "@/lib/plan";
+import { hasInspirationAccess } from "@/lib/inspiration/ugm-access";
 import {
-  isInspirationEligible,
   isProTierFeatureEligible,
   isResearchAgentEligible,
   isSoftwareFeatureEligible,
@@ -465,11 +465,15 @@ export async function GET() {
     /**
      * May this account open the INSPIRATION LIBRARY (the page and every
      * `/api/inspiration/*` route)? PRO / MAX / ADMIN / active trial — owner,
-     * 2026-09-03: *"limit the inspiration page to pro and max plan no lite"*.
+     * 2026-09-03: *"limit the inspiration page to pro and max plan no lite"* —
+     * plus a LITE member of User Generated Motion (owner, 2026-09-30).
      * Mirrors the field of the same name on `GET /api/user/plan` and is the
      * exact predicate `requireInspirationUser` enforces.
      */
-    inspirationAvailable: isInspirationEligible(user as EffectivePlanUser),
+    inspirationAvailable: await hasInspirationAccess(
+      userId!,
+      effectivePlan(user as EffectivePlanUser),
+    ),
     /**
      * May this account use the Ripple RESEARCH agent (`POST
      * /api/inspiration/ask`)? MAX / ADMIN / active trial. PRO and LITE get the

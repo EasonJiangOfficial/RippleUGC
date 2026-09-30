@@ -185,7 +185,9 @@ describe("the ask route's ADMISSION gate is the RESEARCH-AGENT set", () => {
     expect(
       read("lib/inspiration/reference-video-access.ts"),
       "the reference-video guard must be plan-aware, not session-only",
-    ).toContain("isInspirationEligible");
+      // ⬅️ 2026-09-30: the one library rule is `hasInspirationAccess` (plan
+      // set + the LITE UGM carve-in), lib/inspiration/ugm-access.ts.
+    ).toContain("hasInspirationAccess(");
   });
 
   it("CAMPAIGN inspiration did NOT move — a UGC Deal's own sources stay on LITE", () => {
@@ -242,9 +244,12 @@ describe("the client resolver mirrors the server predicates, field for field", (
     // resolver's door is the LIBRARY's, and the library left the software set
     // that day, so pinning `softwareFeaturesAvailable` here would pin the
     // client to a boolean that still admits LITE.
+    // ⬅️ 2026-09-30: through `hasInspirationAccess`, the same rule
+    // `requireInspirationUser` runs (LITE UGM students are admitted by both).
     expect(PLAN).toContain(
-      "const inspirationAvailable = isInspirationEligible(",
+      "const inspirationAvailable = await hasInspirationAccess(",
     );
+    expect(PLAN).toContain("hasInspirationAccess(userId, plan)");
     expect(PLAN).toContain(
       "const researchAgentAvailable = isResearchAgentEligible(",
     );

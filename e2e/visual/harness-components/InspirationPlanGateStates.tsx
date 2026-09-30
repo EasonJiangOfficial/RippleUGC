@@ -85,12 +85,28 @@ const PLANS = {
       researchAgentAvailable: true,
     },
   },
+  // Owner, 2026-09-30: *"allow students in UGM to have access to inspriatoin
+  // library even if theyre on lite"*. Same LITE payload, but the server's
+  // `hasInspirationAccess` answers true for a User Generated Motion member.
+  "lite-ugm": {
+    label: "LITE + UGM student — the workspace, HELP agent (2026-09-30)",
+    payload: {
+      plan: "LITE",
+      isPro: false,
+      isMax: false,
+      trial: { isTrialing: false, trialExpired: false },
+      proFeaturesAvailable: false,
+      softwareFeaturesAvailable: true,
+      inspirationAvailable: true,
+      researchAgentAvailable: false,
+    },
+  },
 } as const;
 
 type PlanKey = keyof typeof PLANS;
 
 const isPlanKey = (v: string | null): v is PlanKey =>
-  v === "lite" || v === "pro" || v === "max";
+  v !== null && Object.prototype.hasOwnProperty.call(PLANS, v);
 
 /** An empty-but-valid answer for every non-plan endpoint the page touches. */
 function stubbedBody(url: string): unknown {
@@ -141,7 +157,7 @@ export function InspirationPlanGateStates() {
           marginBottom: 20,
         }}
       >
-        {label} · ?plan=lite | pro | max
+        {label} · ?plan=lite | lite-ugm | pro | max
       </h2>
       <InspirationCreatorsPage />
     </div>

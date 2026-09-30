@@ -55,6 +55,7 @@ import {
   needsExpiredPlanDecision,
   type PlanExpiryUser,
 } from "@/lib/plan-expiry";
+import { hasInspirationAccess } from "@/lib/inspiration/ugm-access";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
@@ -1098,6 +1099,9 @@ export async function cancelStripeSubscription(
 async function requirePlanAccess(
   allowedPlans: readonly Plan[],
   featureName: string,
+  /** Replaces the plain `allowedPlans` membership test when a gate needs more
+   *  than the plan (the inspiration library's UGM carve-in). */
+  admits?: (plan: Plan, userId: string) => Promise<boolean>,
 ): Promise<{ userId: string | null; error: NextResponse | null }> {
   const { userId, error } = await requireSession();
   if (error) return { userId: null, error };
@@ -1135,7 +1139,10 @@ async function requirePlanAccess(
   // A SPENT trial is still refused, and by the right mechanism: `effectivePlan`
   // resolves it to "FREE" through `needsTrialDecision`, and FREE is in none of
   // the allowed sets.
-  if (!allowedPlans.includes(plan)) {
+  const allowed = admits
+    ? await admits(plan, userId!)
+    : allowedPlans.includes(plan);
+  if (!allowed) {
     return {
       userId: null,
       error: NextResponse.json(
@@ -1227,14 +1234,19 @@ export async function requireResearchAgentUser(): Promise<{
  * 2026-08-31). Do not "simplify" the three Ask routes onto this guard.
  *
  * Its client twin is `inspirationAvailable` on `GET /api/user/plan` and
- * `GET /api/user/profile`. Both come from `isInspirationEligible`, so
+ * `GET /api/user/profile`. Both come from `hasInspirationAccess`, so
  * admission and the rendered page cannot disagree.
  */
 export async function requireInspirationUser(): Promise<{
   userId: string | null;
   error: NextResponse | null;
 }> {
-  return requirePlanAccess(INSPIRATION_PLANS, "Pro");
+  // ⛳ 2026-09-30: plus a LITE member of User Generated Motion (owner: *"allow
+  // students in UGM to have access to inspriatoin library even if theyre on
+  // lite"*). The ONE rule is `hasInspirationAccess` (lib/inspiration/ugm-access.ts).
+  return requirePlanAccess(INSPIRATION_PLANS, "Pro", (plan, userId) =>
+    hasInspirationAccess(userId, plan),
+  );
 }
 
 /**
@@ -1732,7 +1744,12 @@ export async function getPlanStatus(userId: string) {
   //   researchAgentAvailable                  MAX / ADMIN / trial
   // Reading the wrong rung is the drift this file keeps paying for; each one
   // is the exact predicate its matching route guard enforces.
-  const inspirationAvailable = isInspirationEligible(entitlementUser);
+  // ⛳ 2026-09-30: through `hasInspirationAccess`, the same rule the route
+  // guard runs, so a LITE UGM student is admitted by both or by neither.
+  const inspirationAvailable = await hasInspirationAccess(
+    userId,
+    effectivePlan(entitlementUser),
+  );
 
   const creditMetered = isCreditMeteredUser({ ...user, plan });
 

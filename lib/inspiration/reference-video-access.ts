@@ -55,9 +55,10 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import {
   EFFECTIVE_PLAN_SELECT,
-  isInspirationEligible,
+  effectivePlan,
   type EffectivePlanUser,
 } from "@/lib/plan-entitlement";
+import { hasInspirationAccess } from "@/lib/inspiration/ugm-access";
 import { userHoldsEditorSeat } from "@/lib/editor/auth";
 
 /**
@@ -88,7 +89,7 @@ export async function requireReferenceVideoViewer(): Promise<{
       error: NextResponse.json({ error: "User not found" }, { status: 404 }),
     };
   }
-  if (isInspirationEligible(user as EffectivePlanUser)) {
+  if (await hasInspirationAccess(userId!, effectivePlan(user as EffectivePlanUser))) {
     return { userId, error: null };
   }
 
