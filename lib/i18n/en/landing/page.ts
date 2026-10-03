@@ -340,13 +340,15 @@ export const landingPage = {
      ("/mo") and `pricing.yearlyBilling` survive and are the two the card uses. */
   // ⛳ Buffer / Repurpose vs Ripple (2026-09-18). Checks, not a paragraph.
   // Brand names stay literals at the table. Prices arrive as {price}.
-  "compare.heading": "Schedulers vs Ripple",
-  "compare.row.month": "4 platforms",
+  "compare.heading": "VAs and schedulers vs Ripple",
   "compare.row.post": "One video",
   "compare.row.edit": "Edit",
   "compare.row.warmup": "Warmup",
   "compare.row.vpn": "VPN drop",
-  "compare.price": "{price}/mo",
+  "compare.va.post": "By hand",
+  "compare.va.edit": "Extra cost",
+  "compare.va.warmup": "By hand",
+  "compare.va.vpn": "VPN risk",
   "compare.buffer.post": "Schedule",
   "compare.repurpose.post": "Copy over",
   "compare.ripple.post": "One post",

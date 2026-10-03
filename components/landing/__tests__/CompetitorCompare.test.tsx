@@ -4,7 +4,7 @@ import { render } from "@testing-library/react";
 import CompetitorCompare from "@/components/landing/CompetitorCompare";
 
 describe("CompetitorCompare", () => {
-  it("shows Buffer, Repurpose, and Ripple with the 30-day prices", () => {
+  it("shows a VA, Buffer, Repurpose, and Ripple, with no price row", () => {
     const { container } = render(<CompetitorCompare />);
     const table = container.querySelector("[data-competitor-compare]");
     expect(table).toBeTruthy();
@@ -12,9 +12,12 @@ describe("CompetitorCompare", () => {
     expect(text).toContain("Buffer");
     expect(text).toContain("Repurpose");
     expect(text).toContain("Ripple");
-    expect(text).toContain("$24");
-    expect(text).toContain("$35");
-    expect(text).toContain("$149");
+    expect(text).toContain("VA");
+    // Owner, 2026-10-03: "get rid of price". No dollar figure, no month row.
+    expect(text).not.toMatch(/\$\d/);
+    expect(container.querySelector('[data-compare-row="month"]')).toBeNull();
+    const va = container.querySelector('[data-compare-row="vpn"]')?.textContent ?? "";
+    expect(va).toContain("VPN risk");
   });
 
   it("ticks only the Ripple column", () => {
@@ -22,8 +25,12 @@ describe("CompetitorCompare", () => {
     const checks = container.querySelectorAll(
       "[data-competitor-compare] [role='cell'] svg",
     );
-    expect(checks.length).toBe(5);
-    const month = container.querySelector('[data-compare-row="month"]');
-    expect(month?.querySelector("svg")).toBeTruthy();
+    expect(checks.length).toBe(4);
+    for (const row of container.querySelectorAll("[data-compare-row]")) {
+      const cells = row.querySelectorAll("[role='cell']");
+      expect(cells.length).toBe(4);
+      // Only the last cell (Ripple) carries the check.
+      cells.forEach((c, i) => expect(!!c.querySelector("svg")).toBe(i === cells.length - 1));
+    }
   });
 });
