@@ -10,7 +10,14 @@ vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/components/campaigns/InspirationSection", () => ({ InspirationSection: () => null }));
 import { PlannerSlideout, parsePlannerInstagramDraft } from "../PlannerSlideout";
 const account = { id: "mapped", platform: "INSTAGRAM", username: "synthetic", tokenExpiresAt: null, provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: true };
-const props = { open: true, onClose: vi.fn(), campaignId: "campaign", campaignName: "Synthetic", campaignColor: "#123456", campaignAccounts: [account], campaigns: [{ id: "campaign", name: "Synthetic", color: "#123456", fulfilment: "BOOSTED" as const, connectedAccounts: [account] }], prefillDate: "2026-10-01", onPostCreated: vi.fn() };
+// ⚠️ RELATIVE, never a literal day: the slideout refuses to schedule into the
+// past, so the fixed "2026-10-01" turned both create-post cases into 5s
+// timeouts on 2026-10-02 with no code change. A week ahead, local calendar day.
+const FUTURE_DAY = (() => {
+  const d = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+})();
+const props = { open: true, onClose: vi.fn(), campaignId: "campaign", campaignName: "Synthetic", campaignColor: "#123456", campaignAccounts: [account], campaigns: [{ id: "campaign", name: "Synthetic", color: "#123456", fulfilment: "BOOSTED" as const, connectedAccounts: [account] }], prefillDate: FUTURE_DAY, onPostCreated: vi.fn() };
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); vi.stubGlobal("EventSource", class { close() {} }); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }))); });
 afterEach(() => { f.metered = false; cleanup(); vi.unstubAllGlobals(); });
 it("quotes the Facebook half-credit on both existing schedule cost surfaces", async () => {
