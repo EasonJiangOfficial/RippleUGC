@@ -71,7 +71,15 @@ interface BoostedCampaignListItem {
    *  partner-run accounts are still attached until staff detach them — but
    *  badged and sorted last so it is never mistaken for a live deal. */
   archived: boolean;
+  /** Live Boosted deal whose partner accounts cannot post yet, and the missing step. */
+  swelloSetup?: "needs_creator_link" | "needs_adoption" | null;
 }
+
+/** The admin step a blocked Boosted deal is missing. */
+const SWELLO_SETUP_COPY = {
+  needs_creator_link: "This deal can't post yet: link it to the posting-service creator (ID from Benson), then adopt its accounts.",
+  needs_adoption: "This deal can't post yet: adopt its accounts under \"Use existing Ripple accounts\" in the Boosted account link.",
+} as const;
 
 interface AdminConnectionRow {
   id: string;
@@ -540,6 +548,16 @@ export default function AdminBoostedAccountsTab() {
           </p>
         )}
 
+        {!loadingCampaigns && campaigns.some(c => c.swelloSetup) && (
+          <p
+            role="alert"
+            data-testid="boosted-swello-setup-count"
+            className="mb-3 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,var(--surface))] px-3 py-2 text-sm text-themed"
+          >
+            {(() => { const n = campaigns.filter(c => c.swelloSetup).length; return `${n} Boosted UGC ${n === 1 ? "Deal" : "Deals"} can't post yet.`; })()}{" "}
+            Each is marked below. Open one to link it to its posting-service creator (ID from Benson), then adopt its accounts.
+          </p>
+        )}
         {loadingCampaigns ? (
           <p className="text-sm text-themed-dim">Loading…</p>
         ) : campaigns.length === 0 ? (
@@ -602,6 +620,15 @@ export default function AdminBoostedAccountsTab() {
                     instruction to go and attach one; on a torn-down deal that is
                     the opposite of what staff should do. Absence of accounts on
                     an archived deal is the finished state, not a backlog item. */}
+                {c.swelloSetup && (
+                  <span
+                    data-testid="boosted-campaign-swello-setup"
+                    title={SWELLO_SETUP_COPY[c.swelloSetup]}
+                    className={`shrink-0 rounded border px-1.5 py-0.5 text-micro ${selectedCampaignId === c.id && c.boosted ? "border-current text-current" : "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] text-[var(--color-warning)]"}`}
+                  >
+                    Can&apos;t post yet
+                  </span>
+                )}
                 {c.boosted && c.needsAttach === true && !c.archived && (
                   <span
                     title="Boosted with no account attached yet"
@@ -623,6 +650,12 @@ export default function AdminBoostedAccountsTab() {
       </Card>
 
       {/* ── Selected campaign's detail ───────────────────────────────────── */}
+      {/* First thing in the detail: a blocked Boosted deal names its missing step. */}
+      {selectedCampaign?.swelloSetup && (
+        <p role="alert" data-testid="boosted-swello-setup-warning" className="rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,var(--surface))] px-4 py-3 text-sm text-themed">
+          {SWELLO_SETUP_COPY[selectedCampaign.swelloSetup]}
+        </p>
+      )}
       {selectedCampaignId && (
         <Card className="p-5">
           {loadingDetail ? (

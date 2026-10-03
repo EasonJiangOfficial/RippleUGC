@@ -22,6 +22,8 @@ vi.mock("@/lib/admin-auth", () => ({
 const campaignFindMany = vi.hoisted(() => vi.fn());
 const adminAccountConnectionFindMany = vi.hoisted(() => vi.fn());
 const connectedAccountFindMany = vi.hoisted(() => vi.fn());
+const swelloAccountMappingFindMany = vi.hoisted(() => vi.fn());
+const swelloCreatorMappingFindMany = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaign: { findMany: (...a: unknown[]) => campaignFindMany(...a) },
@@ -29,6 +31,8 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (...a: unknown[]) => adminAccountConnectionFindMany(...a),
     },
     connectedAccount: { findMany: (...a: unknown[]) => connectedAccountFindMany(...a) },
+    swelloAccountMapping: { findMany: (...a: unknown[]) => swelloAccountMappingFindMany(...a) },
+    swelloCreatorMapping: { findMany: (...a: unknown[]) => swelloCreatorMappingFindMany(...a) },
   },
 }));
 
@@ -41,6 +45,8 @@ beforeEach(() => {
   // matches the happy-path fixtures' expectations unless a test overrides it.
   adminAccountConnectionFindMany.mockResolvedValue([]);
   connectedAccountFindMany.mockResolvedValue([]);
+  swelloAccountMappingFindMany.mockResolvedValue([]);
+  swelloCreatorMappingFindMany.mockResolvedValue([]);
 });
 
 describe("authorisation", () => {
@@ -80,6 +86,7 @@ describe("the happy path", () => {
         // `archived` added 2026-09-06 (owner ruling): the list now includes
         // archived boosted deals, so every row has to say which it is.
         archived: false,
+        swelloSetup: null,
       },
       {
         id: "c2",
@@ -91,6 +98,7 @@ describe("the happy path", () => {
         hasAdminBinding: false,
         needsAttach: true,
         archived: false,
+        swelloSetup: null,
       },
     ]);
   });
@@ -307,5 +315,34 @@ describe("archived boosted deals stay visible (owner ruling 2026-09-06)", () => 
     expect(BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE).toEqual({ fulfilment: "BOOSTED" });
     expect(BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE).not.toHaveProperty("archivedAt");
     expect(Object.isFrozen(BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE)).toBe(true);
+  });
+});
+
+describe("swelloSetup — a live Boosted deal whose partner accounts cannot post yet", () => {
+  it("names the missing step per deal: creator link first, then account adoption", async () => {
+    campaignFindMany.mockResolvedValue([
+      { id: "no-link", name: "A", archivedAt: null, user: { name: null, email: "a@x.com" } },
+      { id: "unadopted", name: "B", archivedAt: null, user: { name: null, email: "b@x.com" } },
+      { id: "ready", name: "C", archivedAt: null, user: { name: null, email: "c@x.com" } },
+      { id: "no-accounts", name: "D", archivedAt: null, user: { name: null, email: "d@x.com" } },
+      { id: "archived", name: "E", archivedAt: new Date(), user: { name: null, email: "e@x.com" } },
+    ]);
+    connectedAccountFindMany.mockResolvedValue([
+      { id: "a1", campaignId: "no-link" }, { id: "b1", campaignId: "unadopted" }, { id: "c1", campaignId: "ready" }, { id: "e1", campaignId: "archived" },
+    ]);
+    swelloAccountMappingFindMany.mockResolvedValue([{ connectedAccountId: "c1", schedulable: true }]);
+    swelloCreatorMappingFindMany.mockResolvedValue([{ campaignId: "unadopted" }, { campaignId: "ready" }]);
+    const body = await (await GET()).json();
+    const setup = Object.fromEntries(body.campaigns.map((c: { id: string; swelloSetup: unknown }) => [c.id, c.swelloSetup]));
+    expect(setup).toEqual({ "no-link": "needs_creator_link", unadopted: "needs_adoption", ready: null, "no-accounts": null, archived: null });
+    expect(swelloCreatorMappingFindMany.mock.calls[0][0].where).toMatchObject({ revokedAt: null });
+  });
+  it("a failed mapping read leaves the list up and the setup state unknown", async () => {
+    campaignFindMany.mockResolvedValue([{ id: "no-link", name: "A", archivedAt: null, user: { name: null, email: "a@x.com" } }]);
+    connectedAccountFindMany.mockResolvedValue([{ id: "a1", campaignId: "no-link" }]);
+    swelloAccountMappingFindMany.mockRejectedValue(new Error("down"));
+    const body = await (await GET()).json();
+    expect(body.unavailable).toBe(false);
+    expect(body.campaigns[0].swelloSetup).toBeNull();
   });
 });
