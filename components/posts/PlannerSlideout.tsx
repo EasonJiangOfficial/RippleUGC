@@ -5603,7 +5603,7 @@ export function PlannerSlideout({
           )
           .map((acc) => (
             <div key={acc.id} className="space-y-3">
-            {(instagramSwelloAvailable(acc) || typeof swelloInstagramByAccount[acc.id] === "boolean") && <SwelloInstagramSettings accountId={acc.id} username={acc.username} value={swelloInstagramByAccount[acc.id] ?? null} available={instagramSwelloAvailable(acc)} facebookAvailable={acc.swelloFacebookCrosspostAvailable === true} disabled={isSubmitting} onChange={value => setSwelloInstagramByAccount(prev => ({ ...prev, [acc.id]: value }))} />}
+            {(instagramSwelloAvailable(acc) || typeof swelloInstagramByAccount[acc.id] === "boolean") && <SwelloInstagramSettings accountId={acc.id} username={acc.username} value={swelloInstagramByAccount[acc.id] ?? null} available={instagramSwelloAvailable(acc)} facebookAvailable={acc.swelloFacebookCrosspostAvailable === true} defaultFacebook={acc.boostedFacebookCrosspost === true} disabled={isSubmitting} onChange={value => setSwelloInstagramByAccount(prev => ({ ...prev, [acc.id]: value }))} />}
             {typeof swelloInstagramByAccount[acc.id] !== "boolean" && !premiumRail && <InstagramPostSettings
               accountId={acc.id}
               username={acc.username}
