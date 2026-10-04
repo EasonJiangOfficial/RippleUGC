@@ -9,6 +9,8 @@
  * row: the table compares what each one DOES, not what it costs. A VA posts
  * and warms up by hand, edits only at extra cost, and works behind a VPN,
  * which is the drop that shadowbans.
+ * Owner, 2026-10-04: "remove the first line what does one post even mean".
+ * The "One video / One post" row is gone.
  */
 import { Check } from "lucide-react";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
@@ -52,15 +54,6 @@ export default function CompetitorCompare() {
   const t = useEditorT("landing");
 
   const rows = [
-    {
-      key: "post",
-      label: t("compare.row.post"),
-      va: t("compare.va.post"),
-      buffer: t("compare.buffer.post"),
-      repurpose: t("compare.repurpose.post"),
-      ripple: t("compare.ripple.post"),
-      win: true,
-    },
     {
       key: "edit",
       label: t("compare.row.edit"),

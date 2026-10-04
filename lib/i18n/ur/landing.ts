@@ -37,7 +37,7 @@ export const landing = {
   // ─── Hero ──────────────────────────────────────────────────────────────────
   "hero.heading": "اپنا UGC ورک فلو 10x کریں",
   "hero.paragraph":
-    "UGC کا غلام بن کر تھک گئے؟ پاپا کو کرنے دیں۔ Ripple آپ کے اکاؤنٹس وارم اپ کرے گا، ہر پلیٹ فارم پر پوسٹ کرے گا، اور ایڈیٹنگ بھی سنبھال لے گا۔ اگر آپ یہ سب خود کر رہے ہیں تو آپ گئے کام سے *whip sounds*",
+    "UGC کا غلام بن کر تھک گئے؟ پاپا کو کرنے دیں۔ Ripple پہلا اور واحد autoposter ہے جو اصلی فونز استعمال کرتا ہے، اس لیے آپ کے ویوز خراب نہیں ہوں گے۔ Ripple آپ کے اکاؤنٹس وارم اپ کرے گا، ہر پلیٹ فارم پر پوسٹ کرے گا، اور ایڈیٹنگ بھی سنبھال لے گا۔ اگر آپ یہ سب خود کر رہے ہیں تو آپ گئے کام سے *whip sounds*",
   "hero.cta": "اپنا مفت ٹرائل شروع کریں",
 
   // ─── The word stack (the second section) ────────────────────────────────
@@ -705,17 +705,12 @@ export const landing = {
   // The five quotes themselves are NOT here: a testimonial is a quotation and
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
   "compare.heading": "VA اور شیڈیولرز بمقابلہ Ripple",
-  "compare.row.post": "ایک ویڈیو",
   "compare.row.edit": "ایڈٹ",
   "compare.row.warmup": "وارم اپ",
   "compare.row.vpn": "VPN ڈراپ",
-  "compare.va.post": "ہاتھ سے",
   "compare.va.edit": "اضافی خرچ",
   "compare.va.warmup": "ہاتھ سے",
   "compare.va.vpn": "VPN خطرہ",
-  "compare.buffer.post": "شیڈول",
-  "compare.repurpose.post": "کاپی",
-  "compare.ripple.post": "ایک پوسٹ",
   "compare.no": "نہیں",
   "compare.yes": "ہاں",
   "compare.buffer.vpn": "API خطرہ",
