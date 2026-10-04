@@ -29,97 +29,113 @@ async function open(options: { marker?: boolean | null; capable?: boolean; faceb
 }
 beforeEach(() => { vi.clearAllMocks(); f.bodies.length = 0; f.hold = false; f.resume = null; sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-const mode = () => screen.getByRole("checkbox", { name: "Standard Instagram Reel" });
+const fb = () => screen.getByRole("checkbox", { name: "Also post to Facebook" });
+const noReelBox = () => expect(screen.queryByRole("checkbox", { name: "Standard Instagram Reel" })).toBeNull();
+const noTrial = () => expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
 const save = () => fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
-it.each([false, true])("requires explicit choice and sends Swello only (%s)", async facebook => {
-  await open(); expect(mode()).not.toBeChecked();
-  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
-  fireEvent.click(mode()); if (facebook) fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" }));
+// Owner, 2026-10-04: boosted posting is always a standard Reel, so there is no
+// box to tick. Facebook stays an explicit choice.
+it.each([false, true])("has no Standard Reel box and sends the Swello standard Reel default (Facebook %s)", async facebook => {
+  await open(); noReelBox(); noTrial();
+  await waitFor(() => expect(fb()).not.toBeChecked());
+  if (facebook) fireEvent.click(fb());
   save(); await waitFor(() => expect(f.bodies).toHaveLength(1));
   expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: facebook });
   expect(f.bodies[0]).not.toHaveProperty("igTrialReelType");
 });
 it.each([false, true])("retains saved %s after refusal", async marker => {
-  await open({ marker, fail: true }); expect(mode()).toBeChecked(); save();
+  await open({ marker, fail: true }); expect(fb()).toHaveAttribute("aria-checked", String(marker)); save();
   await waitFor(() => expect(f.error).toHaveBeenCalledWith(expect.stringContaining("Synthetic refusal")));
-  expect(mode()).toBeChecked(); expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).toHaveAttribute("aria-checked", String(marker));
+  expect(fb()).toHaveAttribute("aria-checked", String(marker));
 });
-it.each(["capability", "facebook", "mixed"])("blocks saved intent for %s loss", async loss => {
-  await open({ marker: true, capable: loss !== "capability", facebook: loss !== "facebook", mixed: loss === "mixed" });
-  expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).toBeChecked();
-  expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).toBeDisabled();
-  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull(); save(); expect(f.bodies).toHaveLength(0);
+it.each(["capability", "mixed"])("blocks saved intent for %s loss and names the reason", async loss => {
+  await open({ marker: true, capable: loss !== "capability", mixed: loss === "mixed" });
+  expect(screen.queryByRole("checkbox", { name: "Also post to Facebook" })).toBeNull();
+  expect(screen.getAllByRole("alert").length).toBeGreaterThan(0);
+  noTrial(); save(); expect(f.bodies).toHaveLength(0);
 });
-it("requires reconfirmation after account expansion and a rail round trip", async () => {
-  await open({ marker: false, extra: true });
+it("blocks a saved Facebook ON after Facebook loss until the creator turns it off", async () => {
+  await open({ marker: true, facebook: false });
+  expect(fb()).toBeChecked(); expect(fb()).toBeEnabled();
+  noTrial(); save(); expect(f.bodies).toHaveLength(0);
+  fireEvent.click(fb()); expect(fb()).not.toBeChecked(); expect(fb()).toBeDisabled();
+  save(); await waitFor(() => expect(f.bodies).toHaveLength(1));
+  expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: false });
+});
+it("drops Facebook back to the safe default after account expansion and a rail round trip", async () => {
+  await open({ marker: true, extra: true }); expect(fb()).toBeChecked();
   fireEvent.click(screen.getAllByRole("checkbox").filter(node => node.tagName === "INPUT")[1]);
-  expect(mode()).not.toBeChecked(); save(); expect(f.bodies).toHaveLength(0);
-  fireEvent.click(mode()); fireEvent.click(screen.getByRole("radio", { name: /Normal posting/ }));
-  expect(mode()).toBeDisabled(); save(); expect(f.bodies).toHaveLength(0);
-  fireEvent.click(screen.getByRole("radio", { name: /^Boosted/ })); expect(mode()).not.toBeChecked();
-  fireEvent.click(mode()); save(); await waitFor(() => expect(f.bodies).toHaveLength(1));
+  await waitFor(() => expect(fb()).not.toBeChecked());
+  fireEvent.click(fb()); fireEvent.click(screen.getByRole("radio", { name: /Normal posting/ }));
+  expect(screen.queryByRole("checkbox", { name: "Also post to Facebook" })).toBeNull(); save(); expect(f.bodies).toHaveLength(0);
+  fireEvent.click(screen.getByRole("radio", { name: /^Boosted/ }));
+  await waitFor(() => expect(fb()).not.toBeChecked());
+  save(); await waitFor(() => expect(f.bodies).toHaveLength(1));
   expect(f.bodies[0].postToAccountIds).toEqual(["mapped", "second"]);
+  expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: false });
 });
 it("restores the saved target subset along with consent after OAuth refresh", async () => {
   await open({ marker: true, extra: true });
-  fireEvent.click(screen.getAllByRole("checkbox").filter(node => node.tagName === "INPUT")[1]); expect(mode()).not.toBeChecked();
+  fireEvent.click(screen.getAllByRole("checkbox").filter(node => node.tagName === "INPUT")[1]);
+  await waitFor(() => expect(fb()).not.toBeChecked());
   fireEvent(window, new MessageEvent("message", { data: { type: "oauth_complete", platform: "google-drive", success: true } }));
-  await waitFor(() => expect(mode()).toBeChecked());
+  await waitFor(() => expect(fb()).toBeChecked());
   expect(screen.getAllByRole("checkbox").filter(node => node.tagName === "INPUT")[1]).not.toBeChecked();
 });
-it("does not revive Trial Reels when explicit Swello settings are deselected on Boosted", async () => {
-  await open(); fireEvent.click(mode()); fireEvent.click(mode());
-  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull(); save();
+it("does not revive Trial Reels when Facebook is toggled on and off on Boosted", async () => {
+  await open(); await waitFor(() => expect(fb()).not.toBeChecked());
+  fireEvent.click(fb()); fireEvent.click(fb());
+  noTrial(); save();
   await waitFor(() => expect(f.bodies).toHaveLength(1));
-  expect(f.bodies[0].igTrialReelType).toBeNull(); expect(f.bodies[0]).not.toHaveProperty("instagramSettings");
+  expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: false });
+  expect(f.bodies[0]).not.toHaveProperty("igTrialReelType");
 });
 it("allows saved IG-only mode without Facebook capability", async () => {
   await open({ marker: false, facebook: false });
-  expect(mode()).toBeChecked(); expect(screen.getByRole("checkbox", { name: "Also post to Facebook" })).toBeDisabled(); save();
+  noReelBox(); expect(fb()).not.toBeChecked(); expect(fb()).toBeDisabled(); save();
   await waitFor(() => expect(f.bodies).toHaveLength(1)); expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: false });
 });
-it("does not carry consent into a different campaign", async () => {
-  await open({ marker: true }); expect(mode()).toBeChecked();
+it("does not carry Facebook into a different campaign", async () => {
+  await open({ marker: true }); expect(fb()).toBeChecked();
   fireEvent.click(screen.getByTestId("drive-campaign-select")); fireEvent.click(await screen.findByRole("option", { name: /Other campaign/ }));
-  await waitFor(() => expect(mode()).not.toBeChecked());
-  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
+  await waitFor(() => expect(fb()).not.toBeChecked());
+  noTrial();
 });
 it("ignores an old campaign OAuth response after switching campaigns", async () => {
   await open({ marker: true }); f.hold = true;
   fireEvent(window, new MessageEvent("message", { data: { type: "oauth_complete", platform: "google-drive", success: true } }));
   await waitFor(() => expect(f.resume).not.toBeNull());
   fireEvent.click(screen.getByTestId("drive-campaign-select")); fireEvent.click(await screen.findByRole("option", { name: /Other campaign/ }));
-  await waitFor(() => expect(mode()).not.toBeChecked());
+  await waitFor(() => expect(fb()).not.toBeChecked());
   await act(async () => { f.resume!(); });
-  expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).toBeNull();
-  expect(mode()).not.toBeChecked();
+  noTrial();
+  expect(fb()).not.toBeChecked();
 });
-it("requires fresh consent after selecting a different source folder", async () => {
-  await open({ marker: true });
+it("drops Facebook back to the safe default after selecting a different source folder", async () => {
+  await open({ marker: true }); expect(fb()).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Change" }));
   fireEvent.change(await screen.findByPlaceholderText("https://drive.google.com/drive/folders/..."), { target: { value: "https://drive.google.com/drive/folders/another-folder" } });
-  expect(mode()).not.toBeChecked(); save(); expect(f.bodies).toHaveLength(0);
+  await waitFor(() => expect(fb()).not.toBeChecked());
 });
 it.each(["message", "focus"])("restores the saved READY source together with consent after OAuth %s", async refresh => {
   await open({ marker: true, ready: true, raw: true });
   fireEvent.click(within(screen.getByTestId("drive-ready-folder-field")).getByRole("button", { name: "Change" }));
   fireEvent.change(screen.getByRole("textbox", { name: /^READY subfolder of the folder above/ }), { target: { value: "changed-ready" } });
-  expect(mode()).not.toBeChecked();
+  await waitFor(() => expect(fb()).not.toBeChecked());
   if (refresh === "focus") {
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Google Drive" }));
     fireEvent.click(await screen.findByTestId("drive-connect-button")); fireEvent.focus(window);
   } else fireEvent(window, new MessageEvent("message", { data: { type: "oauth_complete", platform: "google-drive", success: true } }));
-  await waitFor(() => expect(mode()).toBeChecked()); save();
+  await waitFor(() => expect(fb()).toBeChecked()); save();
   await waitFor(() => expect(f.bodies).toHaveLength(1));
   expect(f.bodies[0].readyFolderId).toBe("synthetic-ready");
   expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: true });
 });
-it("stages legacy READY clearing until explicit Swello source reconfirmation", async () => {
+it("stages legacy READY clearing and drops Facebook to the safe default until re-chosen", async () => {
   await open({ marker: true, ready: true });
   fireEvent.click(within(screen.getByTestId("drive-ready-folder-field")).getByRole("button", { name: "Clear" }));
-  expect(f.bodies).toHaveLength(0); expect(mode()).not.toBeChecked();
-  save(); expect(f.bodies).toHaveLength(0);
-  fireEvent.click(mode()); fireEvent.click(screen.getByRole("checkbox", { name: "Also post to Facebook" })); save();
+  expect(f.bodies).toHaveLength(0); await waitFor(() => expect(fb()).not.toBeChecked());
+  fireEvent.click(fb()); save();
   await waitFor(() => expect(f.bodies).toHaveLength(1));
   expect(f.bodies[0].readyFolderId).toBeNull(); expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: true });
   expect(f.bodies[0]).not.toHaveProperty("igTrialReelType");
