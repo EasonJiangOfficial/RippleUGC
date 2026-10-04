@@ -269,6 +269,7 @@ import { editorSubmitRefusal, type EditorSubmitRefusal } from "@/lib/editor/subm
 import { EditorSubmitRefusalNotice } from "@/components/posts/EditorSubmitRefusalNotice";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
+import type { SwelloLinkState } from "@/lib/swello/unavailable-copy";
 import type {
   EditRequestGateDto,
   StagedIngredient,
@@ -281,6 +282,8 @@ export interface ComposerAccount {
   readonly swelloYouTubeDefaultsAvailable?: boolean;
   readonly swelloInstagramAvailable?: boolean;
   readonly swelloFacebookCrosspostAvailable?: boolean;
+  /** Why a partner account is unavailable for Boosted posting (GET /api/campaigns). */
+  readonly swelloLinkState?: SwelloLinkState | null;
   readonly boostedFacebookCrosspost?: boolean | null;
   readonly id: string;
   readonly platform: string;

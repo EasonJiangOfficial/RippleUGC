@@ -45,6 +45,7 @@ import {
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
 import type { ComposerAccount } from "@/components/posts/composer/NewVideoComposer";
+import { boostedUnavailableCopy } from "@/lib/swello/unavailable-copy";
 import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
 import { SwelloYouTubeSettings } from "@/components/posts/SwelloYouTubeSettings";
 import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
@@ -393,7 +394,7 @@ export function PlatformsStep({
               hidden={!advancedOpen}
               className="space-y-5 border-t border-themed px-4 py-4">
               {tiktokSelected.map((a) => (
-                boosted ? <div key={a.id}><SwelloTikTokSettings accountId={a.id} username={a.username} checked={swelloDefaultsByAccount[a.id] === true} onChange={checked => onSwelloConsent?.(a.id, checked)} soundUrl={swelloSoundByAccount[a.id] ?? ""} onSoundUrlChange={value => onSwelloSound?.(a.id, value)} disabled={!a.swelloTikTokDefaultsAvailable} />{!a.swelloTikTokDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">Boosted posting is unavailable for this account.</p>}</div> :
+                boosted ? <div key={a.id}><SwelloTikTokSettings accountId={a.id} username={a.username} checked={swelloDefaultsByAccount[a.id] === true} onChange={checked => onSwelloConsent?.(a.id, checked)} soundUrl={swelloSoundByAccount[a.id] ?? ""} onSoundUrlChange={value => onSwelloSound?.(a.id, value)} disabled={!a.swelloTikTokDefaultsAvailable} />{!a.swelloTikTokDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">{boostedUnavailableCopy(a.swelloLinkState)}</p>}</div> :
                 <TikTokPostSettings
                   key={a.id}
                   accountId={a.id}
@@ -405,7 +406,7 @@ export function PlatformsStep({
                 />
               ))}
               {youtubeSelected.map((a) => (
-                boosted ? <div key={a.id}><SwelloYouTubeSettings accountId={a.id} username={a.username} title={resolveYouTube(a.id).title} checked={swelloDefaultsByAccount[a.id] === true} onTitleChange={title => setYoutubeByAccount(prev => ({ ...prev, [a.id]: { ...resolveYouTube(a.id), title } }))} onChange={checked => { setYoutubeByAccount(prev => ({ ...prev, [a.id]: resolveYouTube(a.id) })); onSwelloConsent?.(a.id, checked); }} disabled={!a.swelloYouTubeDefaultsAvailable} />{!a.swelloYouTubeDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">Boosted posting is unavailable for this account.</p>}</div> :
+                boosted ? <div key={a.id}><SwelloYouTubeSettings accountId={a.id} username={a.username} title={resolveYouTube(a.id).title} checked={swelloDefaultsByAccount[a.id] === true} onTitleChange={title => setYoutubeByAccount(prev => ({ ...prev, [a.id]: { ...resolveYouTube(a.id), title } }))} onChange={checked => { setYoutubeByAccount(prev => ({ ...prev, [a.id]: resolveYouTube(a.id) })); onSwelloConsent?.(a.id, checked); }} disabled={!a.swelloYouTubeDefaultsAvailable} />{!a.swelloYouTubeDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">{boostedUnavailableCopy(a.swelloLinkState)}</p>}</div> :
                 <YouTubePostSettings
                   key={a.id}
                   accountId={a.id}
@@ -418,7 +419,7 @@ export function PlatformsStep({
               ))}
               {instagramSelected
                 .filter(() => boosted)
-                .map(a => <SwelloInstagramSettings key={a.id} accountId={a.id} username={a.username} value={a.id in facebookByAccount ? facebookByAccount[a.id] : a.boostedFacebookCrosspost ?? false} onChange={value => onFacebook?.(a.id, value)} available={a.swelloInstagramAvailable === true} facebookAvailable={a.swelloFacebookCrosspostAvailable === true} />)}
+                .map(a => <SwelloInstagramSettings key={a.id} accountId={a.id} username={a.username} value={a.id in facebookByAccount ? facebookByAccount[a.id] : a.boostedFacebookCrosspost ?? false} onChange={value => onFacebook?.(a.id, value)} available={a.swelloInstagramAvailable === true} facebookAvailable={a.swelloFacebookCrosspostAvailable === true} linkState={a.swelloLinkState} />)}
               {instagramSelected
                 .filter((a) =>
                   shouldShowInstagramSettings(a.platform, { boosted }),

@@ -110,6 +110,7 @@ import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnbo
 import { useSpotlightTarget } from "@/lib/spotlight";
 import { useToast } from "@/lib/toast-context";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
+import type { SwelloLinkState } from "@/lib/swello/unavailable-copy";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -118,6 +119,7 @@ interface CampaignAccount {
   swelloYouTubeDefaultsAvailable?: boolean;
   swelloInstagramAvailable?: boolean;
   swelloFacebookCrosspostAvailable?: boolean;
+  swelloLinkState?: SwelloLinkState | null;
   boostedFacebookCrosspost?: boolean | null;
   id: string;
   platform: string;
@@ -923,6 +925,7 @@ function AutoPosterPageInner() {
                   swelloYouTubeDefaultsAvailable: a.swelloYouTubeDefaultsAvailable,
                   swelloInstagramAvailable: a.swelloInstagramAvailable,
                   swelloFacebookCrosspostAvailable: a.swelloFacebookCrosspostAvailable,
+                  swelloLinkState: a.swelloLinkState ?? null,
                   boostedFacebookCrosspost: a.boostedFacebookCrosspost,
                 })),
               }))}

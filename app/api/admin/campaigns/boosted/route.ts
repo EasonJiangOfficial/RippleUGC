@@ -26,6 +26,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 // Opted in to the SCOPED admin layer (owner 2026-08-26): a partner admin
 // holding BOOSTED_CAMPAIGNS manages this queue. Full admins are unaffected.
 import { BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE } from "@/lib/plan/boosted-campaigns";
+import { loadSwelloLinkStatesForAdmin } from "@/lib/swello/account-capability";
 
 export interface BoostedCampaignListItem {
   readonly id: string;
@@ -64,6 +65,14 @@ export interface BoostedCampaignListItem {
    * "Archived" badge; ⛔ never fold an archived row into a live count.
    */
   readonly archived: boolean;
+  /**
+   * A LIVE Boosted deal whose partner accounts cannot post yet (2026-10-03: five
+   * deals sat like this, creators saw only "unavailable"). Same predicate as the
+   * composer (`loadSwelloLinkStates`). `needs_creator_link` = no non-revoked
+   * creator link; `needs_adoption` = linked, but some accounts are not adopted.
+   * null = fine, archived, no partner accounts, or unreadable.
+   */
+  readonly swelloSetup: "needs_creator_link" | "needs_adoption" | null;
 }
 
 export async function GET() {
@@ -98,15 +107,30 @@ export async function GET() {
     }
 
     let livePartnerCampaignIds: Set<string> | null;
+    let livePartnerAccounts: { id: string; campaignId: string | null }[] = [];
     try {
-      const rows = await prisma.connectedAccount.findMany({
+      livePartnerAccounts = await prisma.connectedAccount.findMany({
         where: { provider: "PARTNER", disconnectedAt: null, campaignId: { not: null } },
-        select: { campaignId: true },
-        distinct: ["campaignId"],
+        select: { id: true, campaignId: true },
       });
-      livePartnerCampaignIds = new Set(rows.flatMap(row => row.campaignId ? [row.campaignId] : []));
+      livePartnerCampaignIds = new Set(livePartnerAccounts.flatMap(row => row.campaignId ? [row.campaignId] : []));
     } catch {
       livePartnerCampaignIds = null;
+    }
+
+    // Which live Boosted deals cannot post yet, and the missing admin step.
+    const swelloSetup = new Map<string, "needs_creator_link" | "needs_adoption">();
+    try {
+      const liveBoosted = new Set(campaigns.filter(c => !c.archivedAt).map(c => c.id));
+      const accounts = livePartnerAccounts.filter(a => a.campaignId && liveBoosted.has(a.campaignId));
+      const states = await loadSwelloLinkStatesForAdmin(accounts.map(a => a.id));
+      const blocked = new Set(accounts.filter(a => states.get(a.id) === "not_linked").map(a => a.campaignId!));
+      if (blocked.size) {
+        const linked = new Set((await prisma.swelloCreatorMapping.findMany({ where: { campaignId: { in: [...blocked] }, revokedAt: null }, select: { campaignId: true } })).map(m => m.campaignId));
+        for (const id of blocked) swelloSetup.set(id, linked.has(id) ? "needs_adoption" : "needs_creator_link");
+      }
+    } catch {
+      swelloSetup.clear();
     }
 
     // A live admin binding can outlast Boosted fulfilment. Keep those NORMAL
@@ -142,6 +166,7 @@ export async function GET() {
         hasAdminBinding: liveAttachedCampaignIds?.has(c.id) ?? false,
         needsAttach: !c.boosted ? false : liveAttachedCampaignIds === null ? null : !liveAttachedCampaignIds.has(c.id),
         archived: c.archivedAt != null,
+        swelloSetup: c.boosted ? swelloSetup.get(c.id) ?? null : null,
       }))
       // LIVE FIRST, archived last, name order preserved inside each group
       // (Array#sort is stable). Kept in JS rather than a NULLS-FIRST `orderBy`

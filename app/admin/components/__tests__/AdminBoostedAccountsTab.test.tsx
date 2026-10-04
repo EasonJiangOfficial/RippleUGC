@@ -72,6 +72,22 @@ afterEach(() => {
 });
 
 describe("the campaign picker", () => {
+  it("counts every live Boosted deal that cannot post yet and marks each one", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: [
+        { id: "a", name: "Folk", ownerLabel: "G", ownerEmail: "g@x.com", boosted: true, archived: false, needsAttach: false, swelloSetup: "needs_creator_link" },
+        { id: "b", name: "Glow", ownerLabel: "H", ownerEmail: "h@x.com", boosted: true, archived: false, needsAttach: false, swelloSetup: "needs_adoption" },
+        { id: "c", name: "Ready", ownerLabel: "I", ownerEmail: "i@x.com", boosted: true, archived: false, needsAttach: false, swelloSetup: null },
+      ] });
+      throw new Error(`unexpected fetch: ${String(input)}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    expect((await screen.findByTestId("boosted-swello-setup-count")).textContent).toMatch(/2 Boosted UGC Deals can.t post yet/);
+    expect(screen.getAllByTestId("boosted-campaign-swello-setup")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: /Folk/ }));
+    expect((await screen.findByTestId("boosted-swello-setup-warning")).textContent).toMatch(/link it to the posting-service creator \(ID from Benson\), then adopt its accounts/);
+  });
+
   it("shows existing links on NORMAL deals as needing review and blocks Boosted actions", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import type { SwelloLinkState } from "./unavailable-copy";
 
 /** Display-only snapshot. Mutations must revalidate current mapping ownership. */
 export async function loadSwelloTikTokDefaultsAvailability(userId: string, accounts: readonly { id: string; campaignId: string }[]): Promise<Set<string>> {
@@ -24,4 +25,29 @@ async function loadDefaultsAvailability(userId: string, accounts: readonly { id:
   });
   const visible = new Map(accounts.map(a => [a.id, a.campaignId]));
   return new Set(rows.filter(row => row.connectedAccountId && visible.get(row.connectedAccountId) === row.creatorMapping.campaignId && row.connectedAccount?.campaignId === row.creatorMapping.campaignId && row.connectedAccount.providerAccountId === String(row.remoteAccountId) && row.connectedAccount.platformUserId === `partner:swello:${row.remoteAccountId}`).map(row => row.connectedAccountId!));
+}
+
+/** Display-only: why a PARTNER account is not boosted-schedulable. Absent = linked and activated.
+ * A mapping under a revoked creator link counts as not linked. */
+export async function loadSwelloLinkStates(userId: string, accountIds: readonly string[]): Promise<Map<string, SwelloLinkState>> {
+  if (!userId) return new Map();
+  return linkStates(accountIds, { userId });
+}
+/** The same predicate for the admin Boosted list, across every creator. Admin-only callers. */
+export function loadSwelloLinkStatesForAdmin(accountIds: readonly string[]): Promise<Map<string, SwelloLinkState>> {
+  return linkStates(accountIds, null);
+}
+async function linkStates(accountIds: readonly string[], owner: { userId: string } | null): Promise<Map<string, SwelloLinkState>> {
+  if (accountIds.length === 0) return new Map();
+  const rows = await prisma.swelloAccountMapping.findMany({
+    where: { connectedAccountId: { in: [...accountIds] }, creatorMapping: { revokedAt: null }, ...(owner ? { connectedAccount: { userId: owner.userId } } : {}) },
+    select: { connectedAccountId: true, schedulable: true },
+  });
+  const byId = new Map(rows.map(r => [r.connectedAccountId, r.schedulable]));
+  const states = new Map<string, SwelloLinkState>();
+  for (const id of accountIds) {
+    if (!byId.has(id)) states.set(id, "not_linked");
+    else if (byId.get(id) === false) states.set(id, "not_ready");
+  }
+  return states;
 }

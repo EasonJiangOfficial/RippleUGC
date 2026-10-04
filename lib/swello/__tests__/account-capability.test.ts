@@ -29,3 +29,20 @@ it.each([{ providerAccountId: "wrong", platformUserId: "partner:swello:9" }, { p
 it("does not query with no visible accounts", async () => {
   expect(await loadSwelloTikTokDefaultsAvailability("owner", [])).toEqual(new Set()); expect(findMany).not.toHaveBeenCalled();
 });
+it("names why a partner account cannot boosted-post: never linked vs not activated by the partner", async () => {
+  const { loadSwelloLinkStates } = await import("../account-capability");
+  findMany.mockResolvedValue([{ connectedAccountId: "waiting", schedulable: false }, { connectedAccountId: "ready", schedulable: true }]);
+  const states = await loadSwelloLinkStates("owner", ["handle-only", "waiting", "ready"]);
+  expect(states).toEqual(new Map([["handle-only", "not_linked"], ["waiting", "not_ready"]]));
+  expect(findMany.mock.calls[0][0].where).toMatchObject({ connectedAccountId: { in: ["handle-only", "waiting", "ready"] }, connectedAccount: { userId: "owner" } });
+  expect(await loadSwelloLinkStates("owner", [])).toEqual(new Map());
+  expect(findMany).toHaveBeenCalledTimes(1);
+});
+it("admin link states use the SAME predicate without a creator scope, and a revoked creator link is not linked", async () => {
+  const { loadSwelloLinkStatesForAdmin } = await import("../account-capability");
+  findMany.mockResolvedValue([{ connectedAccountId: "adopted", schedulable: true }]);
+  expect(await loadSwelloLinkStatesForAdmin(["adopted", "handle-only"])).toEqual(new Map([["handle-only", "not_linked"]]));
+  const where = findMany.mock.calls[0][0].where;
+  expect(where).toMatchObject({ connectedAccountId: { in: ["adopted", "handle-only"] }, creatorMapping: { revokedAt: null } });
+  expect(where.connectedAccount).toBeUndefined();
+});
