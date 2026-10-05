@@ -50,7 +50,7 @@ export const landing = {
   // ─── Hero ──────────────────────────────────────────────────────────────────
   "hero.heading": "10x alur kerja UGC kamu",
   "hero.paragraph":
-    "Capek jadi budak UGC? Biar papa yang urus. Ripple bakal warmup akun kamu, posting ke semua platform, bahkan mengurus editing. Kalau kamu masih mengerjakan semua ini sendiri, ya sudah tamat *whip sounds*",
+    "Capek jadi budak UGC? Biar papa yang urus. Ripple adalah autoposter pertama dan satu-satunya yang pakai HP asli, jadi views kamu nggak bakal rusak. Ripple bakal warmup akun kamu, posting ke semua platform, bahkan mengurus editing. Kalau kamu masih mengerjakan semua ini sendiri, ya sudah tamat *whip sounds*",
   "hero.cta": "Mulai trial gratis kamu",
 
   // ─── The word stack (the second section) ────────────────────────────────
@@ -722,17 +722,12 @@ export const landing = {
   // The five quotes themselves are NOT here: a testimonial is a quotation and
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
   "compare.heading": "VA dan scheduler lawan Ripple",
-  "compare.row.post": "Satu video",
   "compare.row.edit": "Edit",
   "compare.row.warmup": "Warmup",
   "compare.row.vpn": "VPN drop",
-  "compare.va.post": "Manual",
   "compare.va.edit": "Biaya tambahan",
   "compare.va.warmup": "Manual",
   "compare.va.vpn": "Risiko VPN",
-  "compare.buffer.post": "Jadwal",
-  "compare.repurpose.post": "Salin",
-  "compare.ripple.post": "Satu post",
   "compare.no": "Tidak",
   "compare.yes": "Ya",
   "compare.buffer.vpn": "Risiko API",

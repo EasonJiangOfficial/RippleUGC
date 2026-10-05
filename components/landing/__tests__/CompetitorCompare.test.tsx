@@ -25,7 +25,8 @@ describe("CompetitorCompare", () => {
     const checks = container.querySelectorAll(
       "[data-competitor-compare] [role='cell'] svg",
     );
-    expect(checks.length).toBe(4);
+    expect(checks.length).toBe(3);
+    expect(container.querySelector('[data-compare-row="post"]')).toBeNull();
     for (const row of container.querySelectorAll("[data-compare-row]")) {
       const cells = row.querySelectorAll("[role='cell']");
       expect(cells.length).toBe(4);

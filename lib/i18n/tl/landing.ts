@@ -40,7 +40,7 @@ export const landing = {
   // ─── Hero ──────────────────────────────────────────────────────────────────
   "hero.heading": "10x ang UGC workflow mo",
   "hero.paragraph":
-    "Pagod ka nang maging alipin ng UGC? Si papa na ang bahala. Wa-warm up ng Ripple ang mga account mo, magpo-post sa lahat ng platform, at kahit ang editing. Kung ginagawa mo pa rin lahat ng ito mag-isa, luto ka na *whip sounds*",
+    "Pagod ka nang maging alipin ng UGC? Si papa na ang bahala. Ang Ripple ang una at nag-iisang autoposter na gumagamit ng totoong phone, kaya hindi masisira ang views mo. Wa-warm up ng Ripple ang mga account mo, magpo-post sa lahat ng platform, at kahit ang editing. Kung ginagawa mo pa rin lahat ng ito mag-isa, luto ka na *whip sounds*",
   "hero.cta": "Simulan ang libreng trial mo",
 
   // ─── The word stack (the second section) ────────────────────────────────
@@ -746,17 +746,12 @@ export const landing = {
   // The five quotes themselves are NOT here: a testimonial is a quotation and
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
   "compare.heading": "Mga VA at scheduler kontra Ripple",
-  "compare.row.post": "Isang video",
   "compare.row.edit": "Edit",
   "compare.row.warmup": "Warmup",
   "compare.row.vpn": "VPN drop",
-  "compare.va.post": "Mano-mano",
   "compare.va.edit": "Dagdag na bayad",
   "compare.va.warmup": "Mano-mano",
   "compare.va.vpn": "Panganib sa VPN",
-  "compare.buffer.post": "Iskedyul",
-  "compare.repurpose.post": "Kopya",
-  "compare.ripple.post": "Isang post",
   "compare.no": "Hindi",
   "compare.yes": "Oo",
   "compare.buffer.vpn": "Panganib sa API",

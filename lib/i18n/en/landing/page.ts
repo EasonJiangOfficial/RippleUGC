@@ -118,7 +118,7 @@ export const landingPage = {
   // `app/__tests__/landing-hero-rivers.test.tsx` pins the string character for
   // character. Do not "fix" it.
   "hero.paragraph":
-    "Tired of being a slave to UGC? Let papa help u. Ripple will warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*",
+    "Tired of being a slave to UGC? Let papa help u. Ripple is the first and only autoposter using real phones, so it won't fuck up your views. It'll warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*",
   "hero.cta": "Start your free trial",
 
   // ─── The word stack (the second section) ────────────────────────────────
@@ -341,17 +341,12 @@ export const landingPage = {
   // ⛳ Buffer / Repurpose vs Ripple (2026-09-18). Checks, not a paragraph.
   // Brand names stay literals at the table. Prices arrive as {price}.
   "compare.heading": "VAs and schedulers vs Ripple",
-  "compare.row.post": "One video",
   "compare.row.edit": "Edit",
   "compare.row.warmup": "Warmup",
   "compare.row.vpn": "VPN drop",
-  "compare.va.post": "By hand",
   "compare.va.edit": "Extra cost",
   "compare.va.warmup": "By hand",
   "compare.va.vpn": "VPN risk",
-  "compare.buffer.post": "Schedule",
-  "compare.repurpose.post": "Copy over",
-  "compare.ripple.post": "One post",
   "compare.no": "No",
   "compare.yes": "Yes",
   "compare.buffer.vpn": "API risk",
