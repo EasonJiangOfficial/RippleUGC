@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ creators: vi.fn(), sync: vi.fn(), reconcile: vi.fn(), autoLink: vi.fn() }));
+const f = vi.hoisted(() => ({ creators: vi.fn(), sync: vi.fn(), reconcile: vi.fn(), autoLink: vi.fn(), unknown: vi.fn() }));
+vi.mock("../unknown-schedule-reconciliation", () => ({ reconcileUnknownSwelloSchedules: f.unknown }));
 vi.mock("../auto-link", () => ({ runSwelloAutoLink: f.autoLink }));
 vi.mock("../receipt-reconciliation", () => ({ reconcileObservedSwelloReceipts: f.reconcile }));
 vi.mock("../client", () => ({ SwelloClient: class { creators = f.creators; } }));
@@ -25,7 +26,10 @@ it("reconciles only when explicitly enabled after account import; never creates 
   f.creators.mockResolvedValue(remote); f.sync.mockResolvedValue({ counts: {}, capped: false });
   await runSwelloAccountSync(); expect(f.reconcile).not.toHaveBeenCalled();
   vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "true"); f.reconcile.mockResolvedValue({ confirmed: 1 });
-  expect(await runSwelloAccountSync()).toMatchObject({ receipts: { confirmed: 1 } });
+  f.unknown.mockResolvedValue({ notReceived: 1 });
+  expect(await runSwelloAccountSync()).toMatchObject({ receipts: { confirmed: 1 }, unknownSchedules: { notReceived: 1 } });
+  expect(f.reconcile.mock.invocationCallOrder[0]).toBeLessThan(f.unknown.mock.invocationCallOrder[0]);
+  expect(f.unknown.mock.calls[0][1].shouldContinue).toBe(f.reconcile.mock.calls[0][2].shouldContinue);
   const continueScan = f.reconcile.mock.calls[0][2].shouldContinue;
   expect(continueScan()).toBe(true);
   vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "false"); expect(continueScan()).toBe(false);
