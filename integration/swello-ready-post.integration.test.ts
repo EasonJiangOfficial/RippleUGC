@@ -7,6 +7,13 @@ vi.mock("@/lib/queue", () => ({ postQueue: { add: legacy.queue }, enqueuePostRem
 vi.mock("@/lib/sheets/handoff-writer", () => ({ writeScheduledPostToHandoffSheet: legacy.sheet }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
 vi.mock("@/lib/email/approval-decision", () => ({ sendApprovalDecisionEmail: vi.fn() }));
+// The dispatcher reads GET /v1/capabilities before each claim (#1754). Unmocked,
+// that read goes through the stubbed fetch (one extra call) or the real network,
+// and the fixture's now+24h slot falls outside the live 08:00-02:00 ET window for
+// six hours a day. The window itself is covered by boosted-slot-guard.test.ts.
+vi.mock("@/lib/swello/capabilities", () => ({
+  getBoostedLimits: async () => ({ spacingHours: 6, windowOpen: "00:00", windowClose: "24:00", timezone: "America/New_York", minLeadHours: 2, maxDaysOut: 100_000, source: "fallback" }),
+}));
 import { prisma as appDb } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { postCreditEntryInTx } from "@/lib/credits/ledger";

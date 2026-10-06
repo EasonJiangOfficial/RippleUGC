@@ -38,6 +38,10 @@ async function clear() {
   await db.creditLedgerEntry.deleteMany({ where: { userId: uid } });
   await db.creditAccount.deleteMany({ where: { userId: uid } });
   await db.user.deleteMany({ where: { id: { in: [uid, admin] } } });
+  // The kill switch is a GLOBAL singleton row in the shared test database. Tests
+  // here engage it; leaving it engaged after afterAll halts credit spend for every
+  // later integration file (financial-retry-guards failed only in the full run).
+  await db.creditKillSwitch.updateMany({ where: { id: "default" }, data: { engaged: false } });
 }
 beforeEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllEnvs();
