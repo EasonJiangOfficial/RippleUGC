@@ -28,6 +28,27 @@ export const swelloAccountSchema = z
     facebook_linked: z.boolean(),
   })
   .passthrough();
+/** A creator's account list, minus accounts on platforms Ripple does not post
+ * to. Production 2026-10-06: Swello returned a `snapchat` account and the
+ * strict enum rejected the WHOLE /v1/creators response, so every account-sync
+ * tick failed and auto-link, receipt and stuck-schedule reconciliation stopped
+ * for every boosted deal. An unsupported platform is skipped; a malformed
+ * account on a SUPPORTED platform still fails the parse. */
+const SUPPORTED_PLATFORMS: ReadonlySet<string> = new Set(platform.options);
+const swelloAccountListSchema = z
+  .array(z.unknown())
+  .transform((accounts) =>
+    accounts.filter(
+      (account) =>
+        !(
+          typeof account === "object" &&
+          account !== null &&
+          typeof (account as { platform?: unknown }).platform === "string" &&
+          !SUPPORTED_PLATFORMS.has((account as { platform: string }).platform)
+        ),
+    ),
+  )
+  .pipe(z.array(swelloAccountSchema));
 export const swelloCreatorsSchema = z
   .object({
     data: z
@@ -38,11 +59,11 @@ export const swelloCreatorsSchema = z
               id,
               name: z.string(),
               status: z.string().min(1),
-              accounts: z.array(swelloAccountSchema),
+              accounts: swelloAccountListSchema,
             })
             .passthrough(),
         ),
-        unassigned_accounts: z.array(swelloAccountSchema),
+        unassigned_accounts: swelloAccountListSchema,
       })
       .passthrough(),
   })
