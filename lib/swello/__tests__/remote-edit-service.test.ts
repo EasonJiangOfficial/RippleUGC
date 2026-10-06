@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 const f = vi.hoisted(() => ({ transaction: vi.fn(), patch: vi.fn(), posts: vi.fn(), lock: vi.fn(), stamp: null as any, operations: [] as any[], post: null as any, tx: null as any }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: f.transaction, swelloOperation: { updateMany: (...args: any[]) => f.tx.swelloOperation.updateMany(...args), findUniqueOrThrow: (...args: any[]) => f.tx.swelloOperation.findUniqueOrThrow(...args) } } }));
-vi.mock("../config", () => ({ swelloScheduleDispatchConfig: () => ({ apiKey: "synthetic" }) }));
+vi.mock("../config", () => ({ swelloScheduleDispatchConfig: () => ({ apiKey: "synthetic" }), swelloConfig: () => null }));
 vi.mock("../client", () => ({ SwelloClient: class { patch = f.patch; posts = f.posts; } }));
 vi.mock("../authorization", () => ({ parseSwelloScheduleAuthorization: () => f.stamp }));
 vi.mock("@/lib/credits/effective-plan", () => ({ CREDIT_EFFECTIVE_PLAN_SELECT: { id: true }, loadEffectivePlan: async () => "MAX" }));

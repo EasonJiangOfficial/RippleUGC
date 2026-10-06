@@ -101,6 +101,8 @@ import {
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
+import { findBoostedSlotProblem } from "@/lib/scheduling/boosted-window";
+import { getBoostedLimits } from "@/lib/swello/capabilities";
 
 import { ReferenceVideoType, type Plan } from "@prisma/client";
 import { createId } from "@paralleldrive/cuid2";
@@ -1233,6 +1235,34 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         },
         { status: 400 },
       );
+    }
+
+    // ── Swello's posting window (incident 2026-10-04) ──────────────────────
+    // These rows are targetless, so per-account spacing is judged later, when
+    // PATCH /api/posts/[id] gives a row its accounts. The window does not
+    // depend on accounts, so a row Swello would refuse is refused now, whole
+    // batch, with the row named, like the lead-time rule above.
+    const boostedItems = items.filter((i) => {
+      const id = resolveRowDeal(i.campaignId, campaignId);
+      return resolvedPremiumRail(i.premiumRail, Boolean(id && campaignBoostedById.get(id)));
+    });
+    if (boostedItems.length > 0) {
+      const boostedLimits = await getBoostedLimits();
+      for (const item of boostedItems) {
+        const problem = findBoostedSlotProblem({
+          at: new Date(item.scheduledAt).getTime(),
+          now: nowMsForLead,
+          earliestMs: earliestScheduleMs(boostedLead, nowMsForLead),
+          limits: boostedLimits,
+          siblings: [],
+        });
+        if (problem) {
+          return NextResponse.json(
+            { error: problem.message, code: problem.code, nextAllowedAt: problem.nextAllowedAt, ref: item.ref },
+            { status: 400 },
+          );
+        }
+      }
     }
 
     // ⛳ THE `/auto-edit` DELIVERIES PAGE'S BATCH-FOLDER ID (EditRequest.

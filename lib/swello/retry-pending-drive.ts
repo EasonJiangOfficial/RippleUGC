@@ -73,6 +73,9 @@ export async function retryPendingDriveSwelloPosts(
       const result = await submitReadySwelloPost({ userId: row.userId, scheduledPostId: row.id });
       if (result.status === "BLOCKED" && result.reason === "LEAD_TIME") {
         await failLeadTime();
+      } else if (result.status === "REFUSED") {
+        // The dispatcher already FAILED the destination, logged and notified;
+        // the row leaves SCHEDULED, so this sweep never picks it again.
       } else if (result.status === "BLOCKED" || result.status === "DISABLED") {
         // Rotate a still-retryable refusal behind the rest of the bounded batch.
         await prisma.scheduledPost.updateMany({

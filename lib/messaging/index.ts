@@ -893,7 +893,9 @@ export async function handleApprovalDecision(
       // Approval is committed, but provider confirmation is a separate state.
       // No legacy rollback, refund, or fallback after selected ownership.
       try {
-        await submitReadySwelloPost({ userId: post.userId, scheduledPostId: postId });
+        const swello = await submitReadySwelloPost({ userId: post.userId, scheduledPostId: postId });
+        // A refused slot already FAILED the destination and notified the creator.
+        if (swello.status === "REFUSED") console.warn(`[messaging] Swello refused approved post ${postId}: ${swello.reason}`);
       } catch (err) {
         console.error(`[messaging] Swello confirmation pending for approved post ${postId}`, err);
       }

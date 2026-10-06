@@ -111,8 +111,12 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     // cancellation likewise never becomes publication or a money decision.
     if (target.status === "CANCELLED" || (target.status === "PUBLISHED" && observation.status !== "posted") || (op.remoteStatus === "posted" && observation.status !== "posted")) return rotate();
     if (observation.status === "posted" && !observation.posted_at) return rotate();
-    const publishedAt = observation.posted_at ? new Date(observation.posted_at) : null;
-    if (publishedAt && (publishedAt > observedAt || (op.remotePostedAt && op.remotePostedAt.getTime() !== publishedAt.getTime()) || (target.publishedAt && target.publishedAt.getTime() !== publishedAt.getTime()))) return rotate();
+    // The first terminal posted_at is binding. Swello revises posted_at on later
+    // reads of the same verified post id; that is not a conflict, and refusing it
+    // also refused the late URL, so the target never linked (Folk, 2026-10-04).
+    const firstPostedAt = op.remoteStatus === "posted" && observation.status === "posted" ? op.remotePostedAt : null;
+    const publishedAt = firstPostedAt ?? (observation.posted_at ? new Date(observation.posted_at) : null);
+    if (publishedAt && ((!firstPostedAt && publishedAt > observedAt) || (op.remotePostedAt && op.remotePostedAt.getTime() !== publishedAt.getTime()) || (target.publishedAt && target.publishedAt.getTime() !== publishedAt.getTime()))) return rotate();
     const url = safeSwelloPostUrl(observation.url, observation.platform);
     await tx.swelloOperation.update({ where: { id: op.id }, data: {
       remoteStatus: observation.status, ...(url ? { remoteUrl: url } : {}),
@@ -151,7 +155,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
  * No remote writes, credit, metrics or earnings mutation. Confirmed publication
  * queues a per-operation email in the same transaction; it never sends here.
  * Existing PlatformPost identity links may be attached without changing facts. */
-export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}, budget: Budget = DEFAULT_BUDGET, facebookAccountScope?: { userId: string; accountId: string }) {
+export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}, budget: Budget = DEFAULT_BUDGET, facebookAccountScope?: { userId: string; accountId: string }, operationIds?: string[]) {
   const result = { checked: 0, applied: 0, unresolved: 0, stale: 0, requests: 0, capped: false, readFailures: [] as StatusReadFailureTelemetry[] };
   if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) return result;
   const config = swelloConfig();
@@ -166,9 +170,11 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
     return tx.swelloOperation.findMany({ where: {
     action: "SCHEDULE", state: "RECEIPT_CONFIRMED", firstAttemptAt: { not: null }, remoteContentId: { not: null }, remotePostId: { not: null },
     ...(facebookAccountScope ? facebookCrosspostRetryWhere(facebookAccountScope) : {}),
+    // Operator backfill only: posted rows whose missing-URL window already closed.
+    ...(operationIds ? { id: { in: operationIds }, remoteStatus: "posted", remoteUrl: null } : {}),
     AND: [
       { OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: new Date(Date.now() - MIN_POLL_MS) } }] },
-      ...(facebookAccountScope ? [] : [{ OR: [
+      ...(facebookAccountScope || operationIds ? [] : [{ OR: [
         { remoteStatus: null },
         { remoteStatus: { notIn: ["posted", "failed"] } },
         { remoteStatus: "posted", remoteUrl: null, remoteObservedAt: { gte: new Date(Date.now() - 86_400_000) } },

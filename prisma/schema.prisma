@@ -1036,6 +1036,7 @@ model User {
   creatorPayments         Payment[]                @relation("CreatorPayments")
   brandCampaigns          Campaign[]               @relation("BrandCampaigns")
   unifiedVideos           UnifiedVideo[]
+  expenses                Expense[]
   matchExclusions         MatchExclusion[]
   debugRequests           DebugRequest[]
   driveWatchFolders       DriveWatchFolder[]
@@ -1786,6 +1787,7 @@ model Campaign {
   user                  User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   brand                 User?                    @relation("BrandCampaigns", fields: [brandId], references: [id], onDelete: SetNull)
   connectedAccounts     ConnectedAccount[]
+  expenses              Expense[]
   scheduledPosts        ScheduledPost[]
   payments              Payment[]
   campaignRefreshLinks  CampaignRefreshLink[]
@@ -11339,3 +11341,33 @@ model SwelloConfirmationAttempt {
   completedAt DateTime?
   operation SwelloOperation @relation(fields: [operationId], references: [id], onDelete: Restrict)
 }
+
+// A creator's own bookkeeping row (editor costs, tools, ads, equipment, a
+// subscription). Display only: finances shows profit = earnings - expenses.
+// Never feeds payouts, pay cycles or any balance.
+model Expense {
+  id             String    @id @default(cuid())
+  userId         String
+  // Optional deal link for per-deal margin. SetNull keeps the cost when the
+  // deal is deleted; it then counts as a general expense.
+  campaignId     String?
+  amountCents    Int
+  currency       String    @default("USD")
+  // Calendar day, no time: an expense on Oct 1 is in October in every zone.
+  spentOn        DateTime  @db.Date
+  // EDITOR | TOOLS | ADS | EQUIPMENT | SUBSCRIPTION | OTHER (lib/finances/expenses.ts)
+  category       String
+  note           String?   @db.Text
+  // Monthly repeat from spentOn, until endsOn (inclusive) or forever.
+  repeatsMonthly Boolean   @default(false)
+  endsOn         DateTime? @db.Date
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  @@index([userId, spentOn])
+  @@index([campaignId])
+}
+

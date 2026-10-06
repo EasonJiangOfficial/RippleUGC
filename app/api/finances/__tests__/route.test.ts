@@ -1781,3 +1781,47 @@ describe("GET /api/finances — viewAggregationMode", () => {
     expect(body.earnings[0].totalEarned).toBe(20);
   });
 });
+
+describe("GET /api/finances — one clip on two rails", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.postTarget.findMany.mockResolvedValue([]);
+    mocks.prisma.creatorPaymentOverride.findMany.mockResolvedValue([]);
+  });
+
+  it("a boosted PARTNER copy and a Post-for-Me copy of the same reel count once", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ accountIds: ["partner-ig", "pfm-ig"], paymentPerVideo: 30 }),
+    ]);
+    const permalinkUrl = "https://www.instagram.com/reel/DauKYFGEryw/";
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      {
+        ...makePlatformPost({
+          id: "pp-partner",
+          connectedAccountId: "partner-ig",
+          platformPostId: "DauKYFGEryw",
+          viewCount: 2000,
+          paymentPerVideoSnapshot: 30,
+        }),
+        permalinkUrl,
+      },
+      {
+        ...makePlatformPost({
+          id: "pp-pfm",
+          connectedAccountId: "pfm-ig",
+          platformPostId: "17900000000000000",
+          viewCount: 2000,
+        }),
+        permalinkUrl,
+      },
+    ]);
+    const res = await GET(getRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.earnings).toHaveLength(1);
+    expect(body.earnings[0].id).toBe("pp-partner");
+    expect(body.summary.totalEarned).toBe(30);
+    expect(body.contentRows).toHaveLength(1);
+  });
+});

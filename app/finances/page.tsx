@@ -64,6 +64,9 @@ import {
   EyeOff,
   RotateCcw,
   X,
+  Receipt,
+  Wallet,
+  Percent,
 } from "lucide-react";
 // Aliased: `Tooltip` is already taken in this file by recharts' chart tooltip.
 import {
@@ -85,6 +88,15 @@ import {
   startOfYear,
 } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
+import { ExpensesCard, type ExpenseItem } from "@/components/finances/ExpensesCard";
+import {
+  formatMargin,
+  periodWindow,
+  profitOf,
+  toCents,
+  totalExpenses,
+} from "@/lib/finances/expenses";
+import { todayLocalISODate } from "@/lib/date-only";
 
 type TimePeriod = "day" | "week" | "month" | "year" | "all" | "custom";
 type SortBy = "date" | "earnings" | "views";
@@ -361,10 +373,13 @@ function BrandEarningsSummary({
   lines,
   payInfo,
   onPaySaved,
+  expenseCentsByCampaign,
 }: {
   lines: CampaignEarningsLine[];
   payInfo: Record<string, CampaignPayInfo>;
   onPaySaved: () => void;
+  /** The selected period's deal-linked expenses (lib/finances/expenses.ts). */
+  expenseCentsByCampaign: Record<string, number>;
 }) {
   const brandSummaries = useMemo(
     () => lines.filter((l) => l.totalEarned > 0 || l.videoCount > 0),
@@ -405,6 +420,25 @@ function BrandEarningsSummary({
                 )}
               </div>
             </div>
+            {(expenseCentsByCampaign[s.campaignId] ?? 0) > 0 && (() => {
+              const cost = expenseCentsByCampaign[s.campaignId];
+              const p = profitOf(toCents(s.totalEarned), cost);
+              return (
+                <div
+                  className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-[var(--hairline)] pt-2 text-xs text-themed-muted"
+                  data-testid="deal-profit"
+                >
+                  <span>Expenses {fmtMoney(cost / 100)}</span>
+                  <span className="tabular-nums">
+                    Profit{" "}
+                    <span className={`font-semibold ${p.profitCents < 0 ? "text-[var(--color-danger)]" : "text-themed"}`}>
+                      {fmtMoney(p.profitCents / 100)}
+                    </span>
+                    {" · "}Margin {formatMargin(p.marginPct)}
+                  </span>
+                </div>
+              );
+            })()}
             {payInfo[s.campaignId] && (
               <CampaignPayEditor
                 info={payInfo[s.campaignId]}
@@ -458,6 +492,21 @@ export default function FinancesPage() {
   // reuse the same modal as the per-row click flow via its `bulkSelection`
   // prop — keeps the input UX consistent with the single-row case.
   const [bulkCustomPriceOpen, setBulkCustomPriceOpen] = useState(false);
+
+  // The creator's own expenses (display only — profit = earnings − expenses).
+  // `null` until loaded or when hidden (a leader viewing as a member).
+  const [expenses, setExpenses] = useState<ExpenseItem[] | null>(null);
+  const fetchExpenses = useCallback(() => {
+    fetch("/api/finances/expenses")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error())))
+      .then((d: { expenses: ExpenseItem[]; private?: boolean }) =>
+        setExpenses(d.private ? null : d.expenses),
+      )
+      .catch(() => toast.error("We couldn't load your expenses."));
+  }, [toast]);
+  useEffect(() => {
+    fetchExpenses();
+  }, [fetchExpenses]);
 
   const fetchFinances = () => {
     const params = new URLSearchParams();
@@ -868,6 +917,29 @@ export default function FinancesPage() {
         : "Projection unavailable for this selection."
       : null;
 
+  // ── Profit (display only) ──────────────────────────────────────────────
+  // Same period as the earnings above, and the same deal filter: a deal's
+  // costs lower that deal's profit; general costs lower only the overall.
+  const expenseTotals = expenses
+    ? totalExpenses(
+        expenses,
+        periodWindow(timePeriod, customStart, customEnd),
+        todayLocalISODate(),
+        campaignFilter || null,
+      )
+    : null;
+  const profit = expenseTotals
+    ? profitOf(toCents(filteredSummary.totalEarned), expenseTotals.totalCents)
+    : null;
+  const profitStats =
+    expenseTotals && profit
+      ? [
+          { label: "Expenses", value: fmtMoney(expenseTotals.totalCents / 100), icon: Receipt, meaning: "money" as const, negative: false },
+          { label: "Profit", value: fmtMoney(profit.profitCents / 100), icon: Wallet, meaning: "money" as const, negative: profit.profitCents < 0 },
+          { label: "Margin", value: formatMargin(profit.marginPct), icon: Percent, meaning: "performance" as const, negative: profit.profitCents < 0 },
+        ]
+      : [];
+
   const stats =
     incomeView === "current"
       ? [
@@ -996,6 +1068,32 @@ export default function FinancesPage() {
           </motion.div>
         ))}
       </div>
+
+      {incomeView === "current" && profitStats.length > 0 && (
+        <div data-testid="profit-summary" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {profitStats.map((stat) => (
+            <Card key={stat.label} className="p-5 min-w-0">
+              <div className="flex items-center gap-3 mb-3 min-w-0">
+                <MeaningIcon
+                  meaning={stat.meaning}
+                  icon={stat.icon}
+                  tile
+                  tileSize={32}
+                  className="w-4 h-4"
+                  tileClassName="rounded-xl"
+                />
+                <span className="text-xs text-themed-dim truncate">{stat.label}</span>
+              </div>
+              <p
+                className={`text-xl sm:text-2xl font-bold truncate tabular-nums ${stat.negative ? "text-[var(--color-danger)]" : "text-themed"}`}
+                title={stat.value}
+              >
+                {stat.value}
+              </p>
+            </Card>
+          ))}
+        </div>
+      )}
 
       <EarningsCalendar
         campaignId={campaignFilter || null}
@@ -1206,9 +1304,19 @@ export default function FinancesPage() {
             fetchCampaignPayInfo();
             fetchFinances();
           }}
+          expenseCentsByCampaign={expenseTotals?.byCampaign ?? {}}
         />
       ) : (
         <ProjectionBySummary projection={projection} />
+      )}
+
+      {expenses && (
+        <ExpensesCard
+          expenses={expenses}
+          campaigns={data.campaigns}
+          defaultCampaignId={campaignFilter}
+          onChanged={fetchExpenses}
+        />
       )}
 
       {/* Bulk-select summary bar — shows whenever ≥1 row is selected */}

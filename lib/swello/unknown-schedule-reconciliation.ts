@@ -76,24 +76,41 @@ export async function reconcileUnknownSwelloSchedules(
         await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: "INFO", message: `Boosted posting: Swello did receive this post (${match!.id}); tracking it now.` } });
         return "received" as const;
       }
-      await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "REFUSED", refusalCode: NOT_RECEIVED, version: { increment: 1 } } });
-      const stamp = parseSwelloScheduleAuthorization(current.authorizationSnapshot);
-      const targetId = stamp?.source.targets.find(t => t.accountMappingId === current.accountMappingId)?.targetId;
-      const target = targetId ? await tx.postTarget.findUnique({ where: { id: targetId }, select: { id: true, status: true, scheduledPostId: true } }) : null;
-      if (target && target.scheduledPostId === current.scheduledPostId && ["SCHEDULED", "PUBLISHING"].includes(target.status)) {
-        await tx.postTarget.update({ where: { id: target.id }, data: { status: "FAILED" } });
-      }
-      const post = await tx.scheduledPost.findUnique({ where: { id: current.scheduledPostId }, select: { status: true } });
-      const targets = await tx.postTarget.findMany({ where: { scheduledPostId: current.scheduledPostId }, select: { status: true } });
-      if (post && targets.length && post.status !== "PUBLISHED" && targets.every(t => ["PUBLISHED", "FAILED", "CANCELLED"].includes(t.status)) && targets.some(t => t.status !== "CANCELLED")) {
-        const published = targets.filter(t => t.status === "PUBLISHED").length;
-        await tx.scheduledPost.update({ where: { id: current.scheduledPostId }, data: { status: published === targets.length ? "PUBLISHED" : published > 0 ? "PARTIALLY_PUBLISHED" : "FAILED" } });
-      }
-      await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: "ERROR", message: `Boosted posting: Swello never received this post for one account (Swello account ${current.remoteAccountId}). It was not sent again. Reschedule it to try again.` } });
+      await refuseSwelloScheduleInTx(tx, current, { refusalCode: NOT_RECEIVED, level: "ERROR", message: `Boosted posting: Swello never received this post for one account (Swello account ${current.remoteAccountId}). It was not sent again. Reschedule it to try again.` });
       return "not_received" as const;
     }, TX);
     result.plan.push({ operationId: op.id, verdict: applied, ...(match ? { remotePostId: match.id } : {}) });
     result[applied === "not_received" ? "notReceived" : applied]++;
   }
   return result;
+}
+
+/**
+ * Settle one SCHEDULE operation that Swello will never hold, inside the caller's
+ * transaction (which must already hold the post, target and operation locks):
+ * the operation becomes REFUSED with `refusalCode`, its target FAILED, the post
+ * rolls up once every target is terminal (all-cancelled stays with the
+ * cancellation flow), and the post gets one PostLog. Never sends, never
+ * refunds. Shared by NOT_RECEIVED reconciliation and the dispatcher's
+ * send-time slot refusal.
+ */
+export async function refuseSwelloScheduleInTx(
+  tx: Prisma.TransactionClient,
+  current: { id: string; scheduledPostId: string; accountMappingId: string; authorizationSnapshot: Prisma.JsonValue },
+  outcome: { refusalCode: string; level: "ERROR" | "WARN"; message: string },
+): Promise<void> {
+  await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "REFUSED", refusalCode: outcome.refusalCode, version: { increment: 1 } } });
+  const stamp = parseSwelloScheduleAuthorization(current.authorizationSnapshot);
+  const targetId = stamp?.source.targets.find(t => t.accountMappingId === current.accountMappingId)?.targetId;
+  const target = targetId ? await tx.postTarget.findUnique({ where: { id: targetId }, select: { id: true, status: true, scheduledPostId: true } }) : null;
+  if (target && target.scheduledPostId === current.scheduledPostId && ["SCHEDULED", "PUBLISHING"].includes(target.status)) {
+    await tx.postTarget.update({ where: { id: target.id }, data: { status: "FAILED" } });
+  }
+  const post = await tx.scheduledPost.findUnique({ where: { id: current.scheduledPostId }, select: { status: true } });
+  const targets = await tx.postTarget.findMany({ where: { scheduledPostId: current.scheduledPostId }, select: { status: true } });
+  if (post && targets.length && post.status !== "PUBLISHED" && targets.every(t => ["PUBLISHED", "FAILED", "CANCELLED"].includes(t.status)) && targets.some(t => t.status !== "CANCELLED")) {
+    const published = targets.filter(t => t.status === "PUBLISHED").length;
+    await tx.scheduledPost.update({ where: { id: current.scheduledPostId }, data: { status: published === targets.length ? "PUBLISHED" : published > 0 ? "PARTIALLY_PUBLISHED" : "FAILED" } });
+  }
+  await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: outcome.level, message: outcome.message } });
 }

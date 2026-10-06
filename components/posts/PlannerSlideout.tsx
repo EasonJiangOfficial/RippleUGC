@@ -78,6 +78,7 @@ import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { BoostedSlotHint } from "@/components/posts/BoostedSlotHint";
 import {
   TikTokPostSettings,
   TikTokDisclaimer,
@@ -5327,6 +5328,14 @@ export function PlannerSlideout({
             >
               {leadTimeWarning}
             </p>
+          )}
+          {premiumRail && !leadTimeWarning && (
+            <BoostedSlotHint
+              scheduledAt={scheduledAt}
+              accountIds={Array.from(selectedAccounts)}
+              postId={existingPostId}
+              onUseSlot={(iso) => setScheduledAt(toLocalDatetimeString(new Date(iso)))}
+            />
           )}
         </div>
 

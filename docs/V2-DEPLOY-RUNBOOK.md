@@ -1,9 +1,9 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-09-27 21:32:17 UTC read-only refresh:**
-the candidate has 182 migration directories. All 181 older local names are
-applied in production (including `20260924120000_multi_video_edit_requests`);
-only `20260927150000_discord_format_digest` is pending, with zero unresolved
+**Latest verified snapshot — 2026-10-06 03:16:29 UTC read-only refresh:**
+the candidate has 183 migration directories. All 182 older local names are
+applied in production (including `20260927150000_discord_format_digest`);
+only `20261006000000_creator_expenses` is pending, with zero unresolved
 rows. No production write was performed. This supersedes historical pending
 counts below. Repeat §6 before applying any migration.
 
@@ -144,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 182 migration
-   directories and 1 pending** against the 2026-09-27 21:32:17 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 183 migration
+   directories and 1 pending** against the 2026-10-06 03:16:29 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -443,22 +443,26 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-27 21:32:17 UTC read-only refresh
+### Current production snapshot — 2026-10-06 03:16:29 UTC read-only refresh
 
-`prisma/migrations/` has **182** migration directories in this branch. A fresh
-read-only production query verified all 181 older local names applied and zero
+`prisma/migrations/` has **183** migration directories in this branch. A fresh
+read-only production query verified all 182 older local names applied and zero
 unresolved migrations.
 **1 is pending** in the local candidate:
 
 ```text
-20260927150000_discord_format_digest
+20261006000000_creator_expenses
 ```
 
-The pending migration adds one table, `DiscordFormatDigest` (the daily
-viral-formats Discord digest ledger), its `(feedConfigId, day)` unique index
-and a cascading FK to `DiscordTrendingFeedConfig`. RLS enabled, `anon` and
-`authenticated` revoked, no policy. No backfill, no existing row touched, so
-it cannot fail on apply.
+The pending migration adds one table, `Expense` (a creator's own bookkeeping
+for the Finances profit view: amount in cents, a calendar day, a category, an
+optional note, an optional deal link, and an optional monthly repeat), two
+indexes and FKs to `User` (cascade) and `Campaign` (set null). RLS enabled,
+`anon` and `authenticated` revoked, no policy. No backfill, no existing row
+touched, so it cannot fail on apply. Display only: it feeds no payout.
+
+The now-applied `20260927150000_discord_format_digest` adds one table,
+`DiscordFormatDigest`, with RLS and no backfill.
 
 The now-applied `20260924120000_multi_video_edit_requests` adds immutable `EditRequest.videoCount` (default 1),
 `deliveredVideoCount` (default 0), indexed delivery slots, and nullable prior

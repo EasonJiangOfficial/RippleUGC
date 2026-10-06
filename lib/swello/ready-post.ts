@@ -11,6 +11,15 @@ export type SwelloReadyPostResult =
       status: "RECEIPT_PENDING" | "PENDING_CONFIRMATION";
       groupId: string;
       operations: Array<{ operationId: string; result: SwelloDispatchResult | { status: "UNCONFIRMED" } }>;
+    }
+  /** Swello would not accept this time, so a destination was never sent and is
+   * now FAILED (lib/swello/dispatcher.ts). `message` names the next slot. */
+  | {
+      status: "REFUSED";
+      reason: string;
+      message: string;
+      groupId: string;
+      operations: Array<{ operationId: string; result: SwelloDispatchResult | { status: "UNCONFIRMED" } }>;
     };
 
 /** Trusted server caller only: authenticate the actor and choose Swello BEFORE
@@ -51,6 +60,8 @@ export async function submitReadySwelloPost(
     }
     operations.push({ operationId, result });
   }
+  const refused = operations.map(op => op.result).find((result): result is Extract<SwelloDispatchResult, { status: "REFUSED" }> => result.status === "REFUSED");
+  if (refused) return { status: "REFUSED", reason: refused.reason, message: refused.message, groupId: authorized.groupId, operations };
   return {
     status: operations.length > 0 && operations.every(op => op.result.status === "RECEIPT_PENDING")
       ? "RECEIPT_PENDING" : "PENDING_CONFIRMATION",
