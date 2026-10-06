@@ -25,7 +25,10 @@ const uid = "swello-link-user",
   pid = "swello-link-post",
   vid = "swello-link-video",
   cmid = "swello-link-creator";
-const posted = "2026-09-07T12:01:02.123Z";
+// Relative, never a fixed date: the feed freezes views after the 14-day window,
+// so a fixed 2026-09-07 fixture silently aged out of the metrics path on
+// 2026-09-22 and two tests went red with no code change.
+const posted = new Date(Date.now() - 3_600_000).toISOString();
 async function clear() {
   await db.platformPost.deleteMany({
     where: { connectedAccountId: { startsWith: "swello-link-account-" } },

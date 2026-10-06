@@ -170,6 +170,34 @@ it("bounds missing-link followups to one day from first terminal proof", async (
   await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null, remoteObservedAt: new Date(Date.now() - 86_400_001) } });
   expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(0);
 });
+it("adopts a late URL whose posted_at drifted, keeps the first publication time, and links the synced post", async () => {
+  // Production 2026-10-04 (Folk): the first "posted" read had url=null; a later
+  // read carried the URL with a revised posted_at, was refused as a conflict,
+  // and the boosted target never linked to its synced PlatformPost.
+  await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, url: null })) });
+  const emails = await db.emailOutbox.count({ where: { costOwnerUserId: uid } });
+  for (const remote of [8101, 8102]) {
+    await db.platformPost.create({ data: { connectedAccountId: `swello-status-account-${remote}`, platform: "INSTAGRAM", platformPostId: "fixture", permalinkUrl: "https://www.instagram.com/reel/fixture/", postedAt: new Date(posted), viewCount: 131 } });
+  }
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null } });
+  const drifted = new Date(new Date(posted).getTime() + 355_273).toISOString();
+  expect((await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, posted_at: drifted })) })).applied).toBe(2);
+  for (const op of await db.swelloOperation.findMany({ where: { scheduledPostId: pid } })) expect(op).toMatchObject({ remoteUrl: "https://www.instagram.com/reel/fixture/", remotePostedAt: new Date(posted) });
+  expect(await db.postTarget.count({ where: { scheduledPostId: pid, status: "PUBLISHED", publishedAt: new Date(posted), platformPostId: "fixture" } })).toBe(2);
+  expect(await db.platformPost.count({ where: { connectedAccountId: { startsWith: "swello-status-account-" }, scheduledPostTargetId: { not: null } } })).toBe(2);
+  expect(await db.emailOutbox.count({ where: { costOwnerUserId: uid } })).toBe(emails);
+});
+it("an operator operationIds scope re-reads only named posted rows past the missing-URL window", async () => {
+  await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, url: null })) });
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null, remoteObservedAt: new Date(Date.now() - 2 * 86_400_000) } });
+  const fetcher = provider();
+  expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(0);
+  const [named] = await db.swelloOperation.findMany({ where: { scheduledPostId: pid }, orderBy: { id: "asc" } });
+  expect((await syncSwelloPostStatuses({ fetch: fetcher }, undefined, undefined, [named.id])).applied).toBe(1);
+  expect((await db.swelloOperation.findMany({ where: { scheduledPostId: pid, remoteUrl: { not: null } } })).map(op => op.id)).toEqual([named.id]);
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null } });
+  expect((await syncSwelloPostStatuses({ fetch: fetcher }, undefined, undefined, [named.id])).requests).toBe(0);
+});
 it("a capped page or repeated cursor cannot apply a match from the first page", async () => {
   const base = provider();
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (...args) => {

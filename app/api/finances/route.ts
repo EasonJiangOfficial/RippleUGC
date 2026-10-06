@@ -67,6 +67,7 @@ import {
   PROJ_GRANULARITIES,
   type ProjGranularity,
 } from "@/lib/finances/creator-projection";
+import { dropCrossRailCopies } from "@/lib/finances/cross-rail-dedupe";
 import { startOfMonth } from "date-fns";
 
 interface ContentRow {
@@ -356,7 +357,7 @@ export async function GET(req: NextRequest) {
   }
 
   // Get ALL synced PlatformPosts for those accounts (these are the real posted videos)
-  const allPosts = await prisma.platformPost.findMany({
+  const syncedPosts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId: { in: accountIds },
       // Defense in depth: never sum a soft-disconnected account's posts, even if
@@ -381,6 +382,8 @@ export async function GET(req: NextRequest) {
       id: true,
       platform: true,
       platformPostId: true,
+      // Clip identity across rails (lib/finances/cross-rail-dedupe.ts).
+      permalinkUrl: true,
       caption: true,
       mediaUrl: true,
       viewCount: true,
@@ -416,6 +419,10 @@ export async function GET(req: NextRequest) {
       },
     },
   });
+
+  // A boosted deal's PARTNER account and the creator's Post-for-Me account
+  // share a handle, so both rails import the same clip. Count it once.
+  const allPosts = dropCrossRailCopies(syncedPosts);
 
   // Group posts by UnifiedVideo (matched cross-platform) or standalone
   const groupedByUnified = new Map<string, typeof allPosts>();
