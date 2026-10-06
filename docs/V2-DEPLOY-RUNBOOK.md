@@ -1,13 +1,11 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-06 03:16:29 UTC read-only refresh:**
-the candidate had 183 migration directories. All 182 older local names are
-applied in production (including `20260927150000_discord_format_digest`);
-only `20261006000000_creator_expenses` was pending, with zero unresolved
-rows. Since then `20261006060000_swello_creator_shared` was authored (no new
-production read), so the candidate now has 184 directories and 2 pending
-against that read. No production write was performed. This supersedes historical pending
-counts below. Repeat §6 before applying any migration.
+**Latest verified snapshot — 2026-10-06 06:34:44 UTC read-only refresh:**
+the candidate has 184 migration directories. All 183 older local names are
+applied in production (including `20261006000000_creator_expenses`, applied by
+the #1755 production build); only `20261006060000_swello_creator_shared` is
+pending, with zero unresolved rows. No production write was performed. This
+supersedes historical pending counts below. Repeat §6 before applying any migration.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
 prior Swello and planner properties migrations, including the approved
@@ -147,7 +145,7 @@ on `main`):
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
    both move. **The current local candidate carries 184 migration
-   directories and 2 pending** against the 2026-10-06 03:16:29 UTC read-only refresh (the figures §1 states, and the
+   directories and 1 pending** against the 2026-10-06 06:34:44 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -445,24 +443,23 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-06 03:16:29 UTC read-only refresh
+### Current production snapshot — 2026-10-06 06:34:44 UTC read-only refresh
 
 `prisma/migrations/` has **184** migration directories in this branch. A fresh
-read-only production query verified all 182 older local names applied and zero
+read-only production query verified all 183 older local names applied and zero
 unresolved migrations.
-**2 are pending** in the local candidate:
+**1 is pending** in the local candidate:
 
 ```text
-20261006000000_creator_expenses
 20261006060000_swello_creator_shared
 ```
 
 `20261006060000_swello_creator_shared` drops the UNIQUE index on
 `SwelloCreatorMapping.remoteCreatorId` and adds a plain index, so one Swello
 creator can back several boosted deals. No table, column or row touched; it
-cannot fail on apply. Authored after the read above; re-run §6 first.
+cannot fail on apply.
 
-The pending migration adds one table, `Expense` (a creator's own bookkeeping
+The now-applied `20261006000000_creator_expenses` adds one table, `Expense` (a creator's own bookkeeping
 for the Finances profit view: amount in cents, a calendar day, a category, an
 optional note, an optional deal link, and an optional monthly repeat), two
 indexes and FKs to `User` (cascade) and `Campaign` (set null). RLS enabled,
