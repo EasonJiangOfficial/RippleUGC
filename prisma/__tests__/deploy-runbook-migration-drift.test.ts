@@ -441,11 +441,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // 181 -> 182 on 2026-09-27: 20260927150000_discord_format_digest (one table,
 // RLS, no backfill). Read-only preflight at 21:32:17 UTC: 181 applied, this
 // one pending, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 182;
+// 182 -> 183 on 2026-10-06: 20261006000000_creator_expenses (one table, RLS,
+// no backfill). Read-only preflight at 03:16:29 UTC: 182 applied, this one
+// pending, zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 183;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20260927150000_discord_format_digest",
+  "20261006000000_creator_expenses",
 ];
 
 function migrationDirs(): string[] {
