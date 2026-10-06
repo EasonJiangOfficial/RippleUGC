@@ -9,10 +9,14 @@ import { claimAuthorizedSwelloSchedule, SwelloAuthorizedClaimRefusal } from "./a
 import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
 import { isConfirmationWarningCode, normalizeConfirmationWarningCodes } from "./confirmation-warning-codes";
 import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { formatBoostedInstant, type BoostedLimits, type BoostedSlotCode } from "@/lib/scheduling/boosted-window";
+import { getBoostedLimits } from "./capabilities";
+import { boostedSlotRefusalNow, sendTimeRefusalLog } from "./boosted-slot-guard";
 
 export type SwelloDispatchResult =
   | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" | "NOT_AUTHORIZED" }
-  | { status: "RECEIPT_PENDING" | "UNKNOWN" | "CONFIRMATION_REQUIRED" };
+  | { status: "RECEIPT_PENDING" | "UNKNOWN" | "CONFIRMATION_REQUIRED" }
+  | { status: "REFUSED"; reason: BoostedSlotCode };
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 /** The reference guarantees no writes for needs_confirmation, but does not
@@ -53,7 +57,7 @@ const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
  * again automatically, refunds money, or changes publication/earnings state. */
 export async function dispatchSwelloSchedule(
   input: { operationId: string; userId: string },
-  dependencies: { fetch?: typeof fetch; now?: () => Date } = {},
+  dependencies: { fetch?: typeof fetch; now?: () => Date; limits?: () => Promise<BoostedLimits> } = {},
 ): Promise<SwelloDispatchResult> {
   const config = swelloScheduleDispatchConfig();
   if (!config) return { status: "SKIPPED", reason: "DISABLED_OR_UNCONFIGURED" };
@@ -61,7 +65,7 @@ export async function dispatchSwelloSchedule(
   // Constructor validation also precedes claims. Timeout below the journal's
   // 30-second lease; the lease is not authority to retry a failed HTTP request.
   const client = new SwelloClient({ ...config, timeoutMs: 10_000 }, { fetch: dependencies.fetch });
-  const first = await prisma.swelloOperation.findUnique({ where: { id: input.operationId }, include: { accountMapping: { select: { platform: true } } } });
+  const first = await prisma.swelloOperation.findUnique({ where: { id: input.operationId }, include: { accountMapping: { select: { platform: true, connectedAccountId: true } } } });
   if (!first) return { status: "SKIPPED", reason: "NOT_FOUND" };
   if (first.action !== "SCHEDULE") return { status: "SKIPPED", reason: "UNSUPPORTED_INTENT" };
   const body = first.requestBody;
@@ -79,6 +83,8 @@ export async function dispatchSwelloSchedule(
   const scheduled = typeof body.scheduled_for === "string" ? Date.parse(body.scheduled_for) : NaN;
   const lead = scheduled - now.getTime();
   if (!Number.isFinite(lead) || lead < MIN_LEAD_MS || lead > MAX_LEAD_MS) return { status: "SKIPPED", reason: "LEAD_TIME" };
+  // Read Swello's live limits BEFORE the claim: no network inside a lock.
+  const limits = await (dependencies.limits ?? getBoostedLimits)();
   let claimed;
   try {
     claimed = await claimAuthorizedSwelloSchedule(first.id, input.userId, clock, { version: first.version, requestHash: first.requestHash, action: "SCHEDULE" });
@@ -87,6 +93,23 @@ export async function dispatchSwelloSchedule(
     throw error;
   }
   if (!claimed) return { status: "SKIPPED", reason: "NOT_CLAIMED" };
+  // ⛳ SEND-TIME RE-CHECK (incident 2026-10-04). The write paths refuse a slot
+  // Swello would refuse or question, but a sibling or Swello's limits may have
+  // changed since. Same rule, same guard (BOOSTED_SLOT_LOCK). On a refusal
+  // NOTHING is sent and no other time is ever substituted: the operation is
+  // REFUSED with the rule's code and the post says why and what to pick.
+  const refusal = await boostedSlotRefusalNow({
+    connectedAccountIds: first.accountMapping.connectedAccountId ? [first.accountMapping.connectedAccountId] : [],
+    scheduledAt: new Date(scheduled),
+    excludePostId: first.scheduledPostId,
+    limits,
+    now: clock(),
+  });
+  if (refusal) {
+    await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome: "REFUSED", refusalCode: refusal.code }, clock());
+    await prisma.postLog.create({ data: { scheduledPostId: first.scheduledPostId, level: "WARN", message: sendTimeRefusalLog(refusal, ms => formatBoostedInstant(ms, limits)) } }).catch(() => undefined);
+    return { status: "REFUSED", reason: refusal.code };
+  }
   let outcome: "UNKNOWN" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED" = "UNKNOWN";
   let remoteContentId: number | undefined, remotePostId: string | undefined;
   let remoteScheduledFor: Date | undefined;

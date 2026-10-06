@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import {
+  boostedSlotMoveMessage,
   findBoostedSlotProblem,
   type BoostedLimits,
   type BoostedSibling,
@@ -38,10 +39,12 @@ const LOOKAHEAD_MS = 21 * 24 * HOUR_MS;
 export class BoostedSlotRefusal extends Error {
   readonly code: BoostedSlotProblem["code"];
   readonly nextAllowedAt: string | null;
+  readonly handle?: string;
   constructor(problem: BoostedSlotProblem) {
     super(problem.message);
     this.code = problem.code;
     this.nextAllowedAt = problem.nextAllowedAt;
+    this.handle = problem.handle;
   }
   /** Window and horizon are bad input (400); spacing is a conflict with another post (409). */
   get status(): 400 | 409 {
@@ -139,15 +142,45 @@ export async function assertBoostedSlotInTx(tx: Prisma.TransactionClient, input:
 /**
  * The Drive variant. A Drive import has already written its Video and dedup
  * marker, so refusing would strand the file. Instead the slot moves to the
- * next one Swello accepts. Same lock, same sibling read.
+ * next one Swello accepts, and `log` says so (null when nothing moved). Same
+ * lock, same sibling read. The caller writes `log` as an INFO PostLog.
  */
-export async function nextBoostedSlotInTx(tx: Prisma.TransactionClient, input: BoostedSlotInput): Promise<Date> {
+export async function moveBoostedSlotInTx(
+  tx: Prisma.TransactionClient,
+  input: BoostedSlotInput & { planned?: boolean },
+): Promise<{ at: Date; log: string | null }> {
   try {
     await assertBoostedSlotInTx(tx, input);
-    return input.scheduledAt;
+    return { at: input.scheduledAt, log: null };
   } catch (error) {
-    if (error instanceof BoostedSlotRefusal && error.nextAllowedAt) return new Date(error.nextAllowedAt);
-    if (error instanceof BoostedSlotRefusal) return input.scheduledAt;
+    if (!(error instanceof BoostedSlotRefusal)) throw error;
+    if (!error.nextAllowedAt) return { at: input.scheduledAt, log: null };
+    const at = new Date(error.nextAllowedAt);
+    return {
+      at,
+      log: boostedSlotMoveMessage(input.scheduledAt.getTime(), at.getTime(), { code: error.code, message: error.message, nextAllowedAt: error.nextAllowedAt, handle: error.handle }, input.limits, input.planned),
+    };
+  }
+}
+
+/**
+ * The send-time re-check (lib/swello/dispatcher.ts). Same guard, same lock, in
+ * its own short transaction, so it reads every committed sibling. Returns the
+ * refusal instead of throwing; nothing is written here.
+ */
+export async function boostedSlotRefusalNow(input: BoostedSlotInput): Promise<BoostedSlotRefusal | null> {
+  try {
+    await prisma.$transaction((tx) => assertBoostedSlotInTx(tx, input));
+    return null;
+  } catch (error) {
+    if (error instanceof BoostedSlotRefusal) return error;
     throw error;
   }
+}
+
+/** "Swello would not accept this time: … Reschedule to …" for a PostLog. */
+export function sendTimeRefusalLog(refusal: BoostedSlotRefusal, formatInstant: (ms: number) => string): string {
+  const rule = refusal.message.replace(/ (The earliest slot is|The next free slot is|Pick) .*$/, "");
+  return `Swello would not accept this time: ${rule}` +
+    (refusal.nextAllowedAt ? ` Reschedule to ${formatInstant(Date.parse(refusal.nextAllowedAt))} or later.` : " Reschedule to an earlier time.");
 }

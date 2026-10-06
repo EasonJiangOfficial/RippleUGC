@@ -9,7 +9,7 @@ import {
   BoostedSlotRefusal,
   boostedSlotLockKey,
   checkBoostedSlot,
-  nextBoostedSlotInTx,
+  moveBoostedSlotInTx,
 } from "../boosted-slot-guard";
 
 /**
@@ -171,7 +171,19 @@ describe("BOOSTED_SLOT_LOCK", () => {
 describe("the Drive variant moves instead of refusing", () => {
   it("returns the next accepted slot", async () => {
     const w = world([partner("a", "1")], [post("sibling", slot, "a")]);
-    const at = await w.transaction((tx) => nextBoostedSlotInTx(tx, { connectedAccountIds: ["a"], scheduledAt: new Date("2026-10-04T10:16:00Z"), limits, now }));
-    expect(at.toISOString()).toBe("2026-10-04T22:16:00.000Z");
+    const moved = await w.transaction((tx) => moveBoostedSlotInTx(tx, { connectedAccountIds: ["a"], scheduledAt: new Date("2026-10-04T10:16:00Z"), limits, now }));
+    expect(moved.at.toISOString()).toBe("2026-10-04T22:16:00.000Z");
+    expect(moved.log).toBe("Moved from Sun, Oct 4, 6:16 AM ET to Sun, Oct 4, 6:16 PM ET: boosted posting runs 8 AM to 2 AM Eastern.");
+  });
+
+  it("a spacing move names the handle; a creator-set planned time says so", async () => {
+    const w = world([partner("a", "1", "deskdaily")], [post("sibling", slot, "a")]);
+    const moved = await w.transaction((tx) => moveBoostedSlotInTx(tx, { connectedAccountIds: ["a"], scheduledAt: new Date(slot.getTime() + 2 * H), limits, now, planned: true }));
+    expect(moved.log).toBe("Your planned time was moved from Sun, Oct 4, 2:16 PM ET to Sun, Oct 4, 6:16 PM ET: boosted posting needs 6 hours between posts on @deskdaily.");
+  });
+
+  it("a clear slot does not move and writes nothing", async () => {
+    const w = world([partner("a", "1")]);
+    expect(await w.transaction((tx) => moveBoostedSlotInTx(tx, { connectedAccountIds: ["a"], scheduledAt: slot, limits, now }))).toEqual({ at: slot, log: null });
   });
 });

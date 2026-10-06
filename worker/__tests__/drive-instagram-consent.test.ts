@@ -23,11 +23,11 @@ function run(anchor: string, scope: Record<string, unknown>, tx: unknown) {
 function fixture(consent: boolean, needsApproval = false, targets: Record<string, unknown>[] = []) {
   const folder = { userId: "u", campaignId: "c", igFacebookCrosspost: consent, swelloUseAccountDefaults: null, campaign: { fulfilment: "BOOSTED", defaultHashtags: [] } };
   const row = { id: "post" };
-  const tx = { $queryRaw: vi.fn(), video: { updateMany: vi.fn(async () => ({ count: 1 })) }, postTarget: { findMany: vi.fn(async () => targets), updateMany: vi.fn(), createMany: vi.fn() }, scheduledPost: { updateMany: vi.fn(async () => ({ count: 1 })), findUnique: vi.fn(async () => row), update: vi.fn(), create: vi.fn(async (args) => args.data) } };
+  const tx = { postLog: { create: vi.fn() }, $queryRaw: vi.fn(), video: { updateMany: vi.fn(async () => ({ count: 1 })) }, postTarget: { findMany: vi.fn(async () => targets), updateMany: vi.fn(), createMany: vi.fn() }, scheduledPost: { updateMany: vi.fn(async () => ({ count: 1 })), findUnique: vi.fn(async () => row), update: vi.fn(), create: vi.fn(async (args) => args.data) } };
   const createScheduledPostRow = vi.fn(async (_intent, create) => create());
   const scope = { folder, hasExplicitSwelloIntent, lockDriveImportSettingsInTx: async () => [], buildDriveTargetSeeds: () => [], claimed: { id: "post", targets }, args: { videoId: "video", fileName: "video.mp4" }, rowStatus: needsApproval ? "PENDING_APPROVAL" : "SCHEDULED", label: "test", driveFolderRail: () => true, DriveSwelloSettingsRefusal: Error, resolveDriveIngestCaption: () => "caption", resolveFillHashtags: () => [], moved: false, hasOwnTargets: targets.length > 0, needsApproval, CAMPAIGN_FULFILMENT: { BOOSTED: "BOOSTED" }, stampPremiumRail: () => true, createScheduledPostRow, loadEffectivePlan: async () => "MAX", video: { id: "video" }, autoCaption: "caption", scheduleTime: new Date(), status: "SCHEDULED", INITIAL_TOP_SORT_ORDER: 1, fileIndex: 0, youtubeTitle: "video" };
   // The boosted slot guard's free variables; limits null = no slot move (covered in boosted-slot-guard.test.ts).
-  const slotScope = { driveBoostedLimits: null, fillBoostedLimits: null, plannedScheduleTime: new Date(), slot: {}, targetSeeds: [], fillAccountIds: [], nextBoostedSlotInTx: vi.fn() };
+  const slotScope = { driveBoostedLimits: null, fillBoostedLimits: null, plannedScheduleTime: new Date(), slot: {}, targetSeeds: [], fillAccountIds: [], moveBoostedSlotInTx: vi.fn() };
   return { tx, scope: { ...scope, ...slotScope, storagePath: "videos/video.mp4", file: { id: "drive-file" } }, createScheduledPostRow };
 }
 it.each([false, true])("refuses a planned native Instagram target under folder consent %s before writing", async consent => {
@@ -91,4 +91,32 @@ it("rejects sound changes between planned claim and locked fill", async () => {
   scope.claimed.targets = [{ ...target, tiktokSoundUrl: null }];
   await expect(run("const currentTargets", scope, tx)).rejects.toThrow();
   expect(tx.scheduledPost.updateMany).not.toHaveBeenCalled();
+});
+
+// Concern 7 (incident 2026-10-04): a boosted Drive slot Swello would refuse moves, and the post says so.
+const moveTo = new Date("2026-10-12T12:00:00Z");
+const moveLog = "Moved from Mon, Oct 12, 7:16 AM ET to Mon, Oct 12, 8:00 AM ET: boosted posting runs 8 AM to 2 AM Eastern.";
+it("a new boosted import whose slot moved is created at the new time with an INFO PostLog", async () => {
+  const { tx, scope } = fixture(false);
+  const moveBoostedSlotInTx = vi.fn(async () => ({ at: moveTo, log: moveLog }));
+  const result = await run("const driveCampaignBoosted", { ...scope, driveBoostedLimits: {}, moveBoostedSlotInTx }, tx);
+  expect(result.scheduledAt).toBe(moveTo);
+  expect(tx.postLog.create).toHaveBeenCalledWith({ data: { scheduledPostId: undefined, level: "INFO", message: moveLog } });
+});
+it("a new boosted import whose slot is clear writes no PostLog", async () => {
+  const { tx, scope } = fixture(false);
+  const planned = new Date("2026-10-12T16:00:00Z");
+  const result = await run("const driveCampaignBoosted", { ...scope, plannedScheduleTime: planned, driveBoostedLimits: {}, moveBoostedSlotInTx: vi.fn(async () => ({ at: planned, log: null })) }, tx);
+  expect(result.scheduledAt).toBe(planned);
+  expect(tx.postLog.create).not.toHaveBeenCalled();
+});
+it("a planned-row fill that changes the creator's time writes the new time and says so", async () => {
+  const { tx, scope } = fixture(false, false, []);
+  const planned = new Date("2026-10-12T11:16:00Z");
+  const log = "Your planned time was moved from Mon, Oct 12, 7:16 AM ET to Mon, Oct 12, 8:00 AM ET: boosted posting runs 8 AM to 2 AM Eastern.";
+  const moveBoostedSlotInTx = vi.fn(async () => ({ at: moveTo, log }));
+  await run("const currentTargets", { ...scope, scheduledAt: planned, fillBoostedLimits: {}, fillAccountIds: ["acct"], moveBoostedSlotInTx }, tx);
+  expect(moveBoostedSlotInTx).toHaveBeenCalledWith(tx, expect.objectContaining({ scheduledAt: planned, excludePostId: "post", planned: true }));
+  expect(tx.scheduledPost.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ scheduledAt: moveTo }) }));
+  expect(tx.postLog.create).toHaveBeenCalledWith({ data: { scheduledPostId: "post", level: "INFO", message: log } });
 });

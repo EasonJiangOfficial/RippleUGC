@@ -26,6 +26,25 @@ describe("boosted slot guard wiring", () => {
     expect(s).toContain("if (err instanceof BoostedSlotRefusal) return NextResponse.json(err.body(), { status: err.status });");
   });
 
+  it("PATCH judges the FINAL rail: the slot check runs after the campaign re-stamp and before the first write", () => {
+    const s = src("app/api/posts/[id]/route.ts");
+    const stamp = s.indexOf("effectivePremiumRail = stamped;");
+    const check = s.indexOf("const boostedSlot =");
+    const firstWrite = s.indexOf("if (postToAccountIds === undefined) {\n    // Regular (non-managed, non-retarget) parent write");
+    expect(stamp).toBeGreaterThan(0);
+    expect(check).toBeGreaterThan(stamp);
+    expect(firstWrite).toBeGreaterThan(check);
+  });
+
+  it("every PATCH transaction that writes a time or targets re-checks under the lock", () => {
+    const s = src("app/api/posts/[id]/route.ts");
+    // revision, settings, plain reschedule, retarget; the cancel branch never runs with a slot.
+    expect(s.match(/if \(boostedSlot\) await assertBoostedSlotInTx\(tx, boostedSlot\);/g)).toHaveLength(3);
+    expect(s).toMatch(/\} else if \(boostedSlot\) \{\s+cas = await prisma\.\$transaction/);
+    // release-from-hold moves a past-due slot to now + 5 min
+    expect(s).toMatch(/const release = await prisma\.\$transaction\(async \(tx\) => \{\s+if \(releaseSlotLimits && newScheduledAt\) \{\s+await assertBoostedSlotInTx\(tx, /);
+  });
+
   it("the Swello remote reschedule is guarded inside its locked transaction", () => {
     expect(src("lib/swello/remote-edit.ts")).toMatch(/await assertRescheduleEntitlement\(tx, scope\.userId, patch\);\s+if \(slotLimits && patch\.scheduled_for\) await assertBoostedSlotInTx\(tx, /);
   });
@@ -34,9 +53,17 @@ describe("boosted slot guard wiring", () => {
     expect(src("app/api/posts/batch-plan/route.ts")).toMatch(/findBoostedSlotProblem\(\{[\s\S]{0,200}siblings: \[\]/);
   });
 
+  it("the Swello dispatcher re-checks right before the SCHEDULE call and never sends on a refusal", () => {
+    const s = src("lib/swello/dispatcher.ts");
+    const check = s.indexOf("const refusal = await boostedSlotRefusalNow(");
+    expect(check).toBeGreaterThan(s.indexOf("if (!claimed) return"));
+    expect(check).toBeLessThan(s.indexOf("await client.schedule("));
+  });
+
   it("both Drive ingest paths move a boosted slot instead of stranding the file", () => {
     const s = src("worker/index.ts");
-    expect(s.match(/await nextBoostedSlotInTx\(tx, /g)).toHaveLength(2);
+    expect(s.match(/await moveBoostedSlotInTx\(tx, /g)).toHaveLength(2);
+    expect(s.match(/level: "INFO", message: (slotMove|fillMove)\.log/g)).toHaveLength(2);
     expect(s).toContain("slot.at = scheduleTime;");
   });
 });

@@ -177,7 +177,7 @@ import {
 import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { retryPendingDriveSwelloPosts } from "@/lib/swello/retry-pending-drive";
 import { getBoostedLimits } from "@/lib/swello/capabilities";
-import { nextBoostedSlotInTx } from "@/lib/swello/boosted-slot-guard";
+import { moveBoostedSlotInTx } from "@/lib/swello/boosted-slot-guard";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { runDiscordHealthSweep } from "./discord-health";
 import {
@@ -5527,9 +5527,10 @@ async function processDriveWatchFolder(
         .$transaction(
           async (tx) => {
             // Shadows the planned time for the create below; `slot.at` carries it out.
-            const scheduleTime = driveBoostedLimits
-              ? await nextBoostedSlotInTx(tx, { connectedAccountIds: targetSeeds.map((seed) => seed.connectedAccountId), scheduledAt: plannedScheduleTime, limits: driveBoostedLimits })
-              : plannedScheduleTime;
+            const slotMove = driveBoostedLimits
+              ? await moveBoostedSlotInTx(tx, { connectedAccountIds: targetSeeds.map((seed) => seed.connectedAccountId), scheduledAt: plannedScheduleTime, limits: driveBoostedLimits })
+              : null;
+            const scheduleTime = slotMove?.at ?? plannedScheduleTime;
             slot.at = scheduleTime;
             const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
             const marker = await tx.video.updateMany({
@@ -5645,6 +5646,8 @@ async function processDriveWatchFolder(
                   },
                 }),
             );
+            // Say why the slot is not the one the folder's schedule produced.
+            if (slotMove?.log) await tx.postLog.create({ data: { scheduledPostId: created.id, level: "INFO", message: slotMove.log } });
             return created;
           },
           { maxWait: 5_000, timeout: 10_000 },
@@ -6129,12 +6132,14 @@ async function fillPlannedSlot(args: {
         : args.targetSeeds.map((seed) => seed.connectedAccountId)
       : [];
     const updated = await prisma.$transaction(async (tx) => {
-      if (fillBoostedLimits) {
-        const allowed = await nextBoostedSlotInTx(tx, { connectedAccountIds: fillAccountIds, scheduledAt, excludePostId: claimed.id, limits: fillBoostedLimits });
-        if (allowed.getTime() !== scheduledAt.getTime()) {
-          scheduledAt = allowed;
-          moved = true;
-        }
+      // `moved` already true means Drive picked this time (the planned slot had
+      // passed); false means it is the time the creator set in the planner.
+      const fillMove = fillBoostedLimits
+        ? await moveBoostedSlotInTx(tx, { connectedAccountIds: fillAccountIds, scheduledAt, excludePostId: claimed.id, limits: fillBoostedLimits, planned: !moved })
+        : null;
+      if (fillMove?.log) {
+        scheduledAt = fillMove.at;
+        moved = true;
       }
       const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
       const lockedTargetSeeds = buildDriveTargetSeeds({ ...folder, premiumRail: driveFolderRail(folder) }, lockedAccounts, rowStatus, args.fileName.replace(/\.[^/.]+$/, "").slice(0, 100), label);
@@ -6194,6 +6199,7 @@ async function fillPlannedSlot(args: {
           `planned row ${claimed.id} changed under the fill (cancelled or re-pointed) — aborting before dispatch`,
         );
       }
+      if (fillMove?.log) await tx.postLog.create({ data: { scheduledPostId: claimed.id, level: "INFO", message: fillMove.log } });
       const row = await tx.scheduledPost.findUnique({
         where: { id: claimed.id },
       });

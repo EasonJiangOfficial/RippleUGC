@@ -2694,36 +2694,6 @@ async function patchHandler(
     );
   }
 
-  // ═══ ⛳ SWELLO'S POSTING WINDOW AND SPACING (incident 2026-10-04) ═════════
-  // A boosted post Swello would refuse or question (`outside_posting_window`,
-  // `posts_too_close`) is refused here, with the next allowed slot. Judged
-  // whenever this request sets the time, flips the rail on, or changes the
-  // accounts, and never on a cancel. The 3-hour lead rule above still applies;
-  // the unfreeze-after-slot ruling is untouched (it only lifts the freeze).
-  // Checked here for a fast answer, then again under BOOSTED_SLOT_LOCK inside
-  // the write transaction below.
-  const boostedSlot =
-    effectivePremiumRail &&
-    !cancelsPost &&
-    !["PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED", "CANCELLED", "REJECTED"].includes(post.status) &&
-    (newDate !== undefined || railFlippingToBoosted || postToAccountIds !== undefined)
-      ? {
-          connectedAccountIds:
-            postToAccountIds ??
-            (await prisma.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
-          scheduledAt: newDate ?? post.scheduledAt,
-          excludePostId: id,
-          limits: await getBoostedLimits(),
-        }
-      : null;
-  if (boostedSlot) {
-    const problem = await checkBoostedSlot(boostedSlot);
-    if (problem) {
-      const refusal = new BoostedSlotRefusal(problem);
-      return NextResponse.json(refusal.body(), { status: refusal.status });
-    }
-  }
-
   // ═══ ⛳ BOOSTED MAY NOT BE MOVED PAST THE TRIAL (owner, 2026-09-06) ═══════
   //
   // Verbatim: *"for boosted posting it should know if a person is scheudlign a
@@ -3312,6 +3282,38 @@ async function patchHandler(
       );
       nextPremiumRail = stamped;
       effectivePremiumRail = stamped;
+    }
+  }
+
+  // ═══ ⛳ SWELLO'S POSTING WINDOW AND SPACING (incident 2026-10-04) ═════════
+  // A boosted post Swello would refuse or question (`outside_posting_window`,
+  // `posts_too_close`) is refused here, with the next allowed slot. Judged
+  // against the FINAL rail (after the campaign re-stamp directly above) when
+  // this request sets the time, puts the post on the boosted rail, or changes
+  // the accounts, and never on a cancel. The 3-hour lead rule still applies;
+  // the unfreeze-after-slot ruling is untouched (it only lifts the freeze).
+  // Checked here, before any write or charge, for a fast answer, then again
+  // under BOOSTED_SLOT_LOCK inside every write transaction that sets the time
+  // or the targets.
+  const boostedSlot =
+    effectivePremiumRail &&
+    !cancelsPost &&
+    !["PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED", "CANCELLED", "REJECTED"].includes(post.status) &&
+    (newDate !== undefined || post.premiumRail !== true || postToAccountIds !== undefined)
+      ? {
+          connectedAccountIds:
+            postToAccountIds ??
+            (await prisma.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+          scheduledAt: newDate ?? post.scheduledAt,
+          excludePostId: id,
+          limits: await getBoostedLimits(),
+        }
+      : null;
+  if (boostedSlot) {
+    const problem = await checkBoostedSlot(boostedSlot);
+    if (problem) {
+      const refusal = new BoostedSlotRefusal(problem);
+      return NextResponse.json(refusal.body(), { status: refusal.status });
     }
   }
 
@@ -3990,6 +3992,7 @@ async function patchHandler(
     } else if (footageAction === "REQUEST_REVISION") {
       try {
         cas = await prisma.$transaction(async (tx) => {
+          if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
           const res = await tx.scheduledPost.updateMany({
             where: { id, status: post.status, publishJobId: post.publishJobId, publishTransport: null },
             data: casData,
@@ -4040,6 +4043,7 @@ async function patchHandler(
     } else if (tiktokSettings || youtubeSettings || instagramSettings) {
       if (Object.values(tiktokSettings ?? {}).some(settings => !usesSwelloTikTokDefaults(settings) && settings.isBrandedContent && settings.privacyLevel === "SELF_ONLY")) return NextResponse.json({ error: "TikTok branded content cannot use the private (Only Me) privacy level." }, { status: 400 });
       cas = await prisma.$transaction(async tx => {
+        if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
         const defaultsIds = swelloTikTokDefaultsAccountIds(tiktokSettings, Object.keys(tiktokSettings ?? {}));
         const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettings, Object.keys(youtubeSettings ?? {}));
         const instagramIds = swelloInstagramAccountIds(instagramSettings, Object.keys(instagramSettings ?? {}));
@@ -5025,7 +5029,18 @@ async function patchHandler(
     // release does not flip it above); a mismatch means a worker/approve moved the
     // row since, so 409 BEFORE any BullMQ side effect and never re-time/re-job a
     // post that already went live. Never promote a live/in-flight target.
+    // A past-due boosted release moves the slot to now + 5 min. That write is a
+    // new time on the boosted rail, so it is judged like any other.
+    const releaseSlotLimits = effectivePremiumRail && newScheduledAt ? await getBoostedLimits() : null;
     const release = await prisma.$transaction(async (tx) => {
+      if (releaseSlotLimits && newScheduledAt) {
+        await assertBoostedSlotInTx(tx, {
+          connectedAccountIds: (await tx.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+          scheduledAt: newScheduledAt,
+          excludePostId: id,
+          limits: releaseSlotLimits,
+        });
+      }
       {
         await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
         if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;

@@ -127,6 +127,8 @@ export interface BoostedSlotProblem {
   readonly message: string;
   /** ISO instant of the next slot that passes every rule, or null when none applies. */
   readonly nextAllowedAt: string | null;
+  /** The clashing account's handle, on BOOSTED_POSTS_TOO_CLOSE only. */
+  readonly handle?: string;
 }
 
 function hourLabel(value: string): string {
@@ -201,7 +203,20 @@ export function findBoostedSlotProblem(input: {
       message: `Boosted posts on @${clash.handle.replace(/^@/, "")} need ${limits.spacingHours} hours between them.` +
         (next ? ` The next free slot is ${formatBoostedInstant(next, limits)}.` : ""),
       nextAllowedAt: next ? new Date(next).toISOString() : null,
+      handle: clash.handle.replace(/^@/, ""),
     };
   }
   return null;
+}
+
+/**
+ * The INFO line Drive writes when it moves a boosted slot, e.g. "Moved from
+ * Mon, Oct 12, 7:16 AM ET to Mon, Oct 12, 8:00 AM ET: boosted posting runs
+ * 8 AM to 2 AM Eastern." `planned` marks a time the creator set in the planner.
+ */
+export function boostedSlotMoveMessage(fromMs: number, toMs: number, problem: BoostedSlotProblem, limits: BoostedLimits, planned = false): string {
+  const why = problem.code === "BOOSTED_POSTS_TOO_CLOSE"
+    ? `boosted posting needs ${limits.spacingHours} hours between posts on @${problem.handle ?? "this account"}`
+    : `boosted posting runs ${hourLabel(limits.windowOpen)} to ${hourLabel(limits.windowClose)} ${zoneLabel(limits.timezone).long}`;
+  return `${planned ? "Your planned time was moved" : "Moved"} from ${formatBoostedInstant(fromMs, limits)} to ${formatBoostedInstant(toMs, limits)}: ${why}.`;
 }

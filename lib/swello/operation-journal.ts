@@ -144,9 +144,12 @@ export async function recordSwelloAttempt(input: {
   operationId: string; attemptToken: string; outcome: "UNKNOWN" | "REFUSED" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED";
   remoteContentId?: number; remotePostId?: string; remoteScheduledFor?: Date;
   warningCodes?: string[]; expectedRequestHash?: string; expectedVersion?: number;
+  /** Only with outcome REFUSED: a Ripple-side refusal that never reached Swello. */
+  refusalCode?: string;
 }, now = new Date()) {
   if (!["UNKNOWN", "REFUSED", "RECEIPT_PENDING", "CONFIRMATION_REQUIRED"].includes(input.outcome) || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   if (input.outcome === "CONFIRMATION_REQUIRED" && (input.remoteContentId !== undefined || input.remotePostId !== undefined)) return refuse("INVALID_INPUT");
+  if (input.refusalCode !== undefined && (input.outcome !== "REFUSED" || !/^[A-Z0-9_]{1,64}$/.test(input.refusalCode))) return refuse("INVALID_INPUT");
   const codes = input.warningCodes === undefined ? null : normalizeConfirmationWarningCodes(input.warningCodes);
   const hasEvidence = input.warningCodes !== undefined || input.expectedRequestHash !== undefined || input.expectedVersion !== undefined;
   if (hasEvidence && (input.outcome !== "CONFIRMATION_REQUIRED" || !codes || !input.expectedRequestHash || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion! < 0)) return refuse("INVALID_INPUT");
@@ -163,7 +166,7 @@ export async function recordSwelloAttempt(input: {
     if (input.outcome === "CONFIRMATION_REQUIRED" && (!current.firstAttemptAt || !["ATTEMPTING", "UNKNOWN"].includes(current.state) || current.remoteContentId !== null || current.remotePostId !== null || current.remoteScheduledFor !== null || current.receiptObservedAt !== null || current.receiptConfirmedAt !== null)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteContentId !== null && (input.remoteContentId !== current.remoteContentId || input.remotePostId !== current.remotePostId)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteScheduledFor && input.remoteScheduledFor && current.remoteScheduledFor.getTime() !== input.remoteScheduledFor.getTime()) return refuse("RECEIPT_MISMATCH");
-    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION", ...(codes ? { confirmationWarningEvidence: { codes, requestHash: current.requestHash, attemptToken: current.attemptToken, version: current.version + 1 } } : {}) } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
+    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.refusalCode ? { refusalCode: input.refusalCode } : {}), ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION", ...(codes ? { confirmationWarningEvidence: { codes, requestHash: current.requestHash, attemptToken: current.attemptToken, version: current.version + 1 } } : {}) } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
   }, options);
 }
 
