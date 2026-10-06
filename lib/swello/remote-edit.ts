@@ -12,6 +12,8 @@ import { CREDIT_EFFECTIVE_PLAN_SELECT, loadEffectivePlan } from "@/lib/credits/e
 import { unpaidTrialOverAt } from "@/lib/trial-gate";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { getBoostedLimits } from "./capabilities";
+import { assertBoostedSlotInTx } from "./boosted-slot-guard";
 
 const TX = { maxWait: 5_000, timeout: 10_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
@@ -93,6 +95,10 @@ async function groupInTx(tx: Prisma.TransactionClient, scope: Scope, sending: bo
 export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencies: { fetch?: typeof fetch } = {}) {
   const config = swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED", results: [] };
+  // Swello's posting window and spacing (incident 2026-10-04). Limits are read
+  // before the transaction; BOOSTED_SLOT_LOCK is taken inside it once the
+  // group is locked and the reschedule is otherwise allowed.
+  const slotLimits = edit.scheduledAt !== undefined ? await getBoostedLimits() : null;
   const ids = await prisma.$transaction(async tx => {
     const group = await groupInTx(tx, scope, true);
     const patch = validateSwelloEdit({
@@ -100,6 +106,7 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
       ...(edit.scheduledAt !== undefined ? { scheduled_for: edit.scheduledAt } : {}),
     });
     await assertRescheduleEntitlement(tx, scope.userId, patch);
+    if (slotLimits && patch.scheduled_for) await assertBoostedSlotInTx(tx, { connectedAccountIds: group.targets.map(target => target.connectedAccountId), scheduledAt: new Date(patch.scheduled_for), excludePostId: group.post.id, limits: slotLimits });
     const previous = group.all.filter(op => op.action === "PATCH").sort((a, b) => a.revision - b.revision);
     const revision = Math.max(0, ...previous.map(op => op.revision));
     const latest = previous.filter(op => op.revision === revision);

@@ -19,6 +19,8 @@ import {
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
+import { getBoostedLimits } from "@/lib/swello/capabilities";
+import { assertBoostedSlotInTx, BoostedSlotRefusal } from "@/lib/swello/boosted-slot-guard";
 
 import { resolveActingUserId } from "@/lib/community";
 import {
@@ -780,6 +782,9 @@ export async function POST(req: NextRequest) {
   // `plan` is the EFFECTIVE plan, never the stored column — a lapsed trial
   // still STORES `MAX` (see lib/plan.ts:150), and metering those users would
   // charge people the product treats as FREE.
+  // ⛳ SWELLO'S POSTING WINDOW AND SPACING (incident 2026-10-04). Read before
+  // the transaction (network), enforced inside it under BOOSTED_SLOT_LOCK.
+  const boostedLimits = stampedPremiumRail ? await getBoostedLimits() : null;
   const createScheduledPost = (
     db: typeof prisma | Prisma.TransactionClient,
     scheduledAt: Date,
@@ -813,6 +818,9 @@ export async function POST(req: NextRequest) {
         plan: requestEffectivePlan,
       },
       async () => {
+        if (boostedLimits) {
+          await assertBoostedSlotInTx(db as Prisma.TransactionClient, { connectedAccountIds: accountIds, scheduledAt, limits: boostedLimits });
+        }
         await lockSwelloTikTokDefaultsInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloDefaultsIds });
         await lockSwelloYouTubeDefaultsInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloYouTubeDefaultsIds });
         await lockSwelloInstagramInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloInstagramIds, settings: instagramSettingsMap });
@@ -910,6 +918,11 @@ export async function POST(req: NextRequest) {
         },
         { status: 409 },
       );
+    }
+    // Swello would refuse or question this slot. Nothing committed.
+    if (err instanceof BoostedSlotRefusal) {
+      await releaseOpKey();
+      return NextResponse.json(err.body(), { status: err.status });
     }
     // A credit refusal is an ORDINARY, EXPECTED outcome, not a server fault, so
     // it gets 402 and the exact numbers the upsell needs. The debit and the
@@ -1036,7 +1049,9 @@ export async function POST(req: NextRequest) {
       if (delivery.destination === "SWELLO") {
         // The saved post and local credit debit are not confirmed publication.
         // Do not promise automatic retry of an unknown provider outcome.
-        scheduleWarning = delivery.swello?.status === "RECEIPT_PENDING"
+        scheduleWarning = delivery.swello?.status === "REFUSED"
+          ? delivery.swello.message
+          : delivery.swello?.status === "RECEIPT_PENDING"
           ? "Your post was saved and is awaiting publishing confirmation. Check back before its scheduled time."
           : "Your post was saved, but its publishing schedule is not confirmed. It will not be sent through another service. Please contact support before changing or resubmitting it.";
       }

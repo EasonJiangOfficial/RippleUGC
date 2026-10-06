@@ -156,6 +156,13 @@ import { PATCH } from "@/app/api/posts/[id]/route";
 import { SHEET_HANDOFF_CLAIM_DATA } from "@/lib/scheduling/destination";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
+// Not a posting-window suite (lib/scheduling/__tests__/boosted-window.test.ts is), and its
+// times are relative to the wall clock, so Swello's window is held open all day here.
+vi.mock("@/lib/swello/capabilities", () => ({
+  getBoostedLimits: async () => ({ spacingHours: 6, windowOpen: "00:00", windowClose: "24:00", timezone: "America/New_York", minLeadHours: 2, maxDaysOut: 100_000, source: "fallback" }),
+}));
+
+
 const USER_ID = "user-1";
 const POST_ID = "post-1";
 const BRAND_ID = "brand-1";

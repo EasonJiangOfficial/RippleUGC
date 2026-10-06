@@ -21,6 +21,8 @@ import {
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
+import { getBoostedLimits } from "@/lib/swello/capabilities";
+import { assertBoostedSlotInTx, BoostedSlotRefusal, checkBoostedSlot } from "@/lib/swello/boosted-slot-guard";
 
 import { Prisma, type Plan, type ScheduledPost } from "@prisma/client";
 import { requireSession } from "@/lib/session";
@@ -3283,6 +3285,76 @@ async function patchHandler(
     }
   }
 
+  // ═══ ⛳ SWELLO'S POSTING WINDOW AND SPACING (incident 2026-10-04) ═════════
+  // A boosted post Swello would refuse or question (`outside_posting_window`,
+  // `posts_too_close`) is refused here, with the next allowed slot. Judged
+  // against the FINAL rail (after the campaign re-stamp directly above) when
+  // this request sets the time, puts the post on the boosted rail, or changes
+  // the accounts, and never on a cancel. The 3-hour lead rule still applies;
+  // the unfreeze-after-slot ruling is untouched (it only lifts the freeze).
+  // Checked here, before any write or charge, for a fast answer, then again
+  // under BOOSTED_SLOT_LOCK inside every write transaction that sets the time
+  // or the targets.
+  const boostedSlot =
+    effectivePremiumRail &&
+    !cancelsPost &&
+    !["PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED", "CANCELLED", "REJECTED"].includes(post.status) &&
+    (newDate !== undefined || post.premiumRail !== true || postToAccountIds !== undefined)
+      ? {
+          connectedAccountIds:
+            postToAccountIds ??
+            (await prisma.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+          scheduledAt: newDate ?? post.scheduledAt,
+          excludePostId: id,
+          limits: await getBoostedLimits(),
+        }
+      : null;
+  // ⛳ A PAST-DUE BOOSTED RELEASE FROM HOLD, judged before any write. Dropping
+  // the hold on a held post whose slot has passed re-times it to now + 5 min
+  // (the release block far below). On the boosted rail that slot is always
+  // inside the 3-hour lead floor, and Swello would never take it, so the
+  // release is refused HERE, with the next slot that clears every rule, and
+  // nothing (hold, flag, campaign, charge) is written. Same predicate as
+  // `releaseFromHold` below, read from inputs that are final at this line.
+  const releasesBoostedPastDue =
+    effectivePremiumRail &&
+    post.status === "PENDING_APPROVAL" &&
+    !reHoldForApproval &&
+    ((nextCampaignId !== undefined && nextCampaignId !== post.campaignId) ||
+      (post.creatorRequireApproval === true && nextCreatorRequireApproval === false)) &&
+    !isPostingPaused() &&
+    Boolean(videoId ?? post.videoId) &&
+    (newDate ?? post.scheduledAt).getTime() <= Date.now();
+  if (releasesBoostedPastDue) {
+    const nowMs = Date.now();
+    const lead = scheduleLeadTime({ boosted: true });
+    const earliest = new Date(earliestScheduleMs(lead, nowMs));
+    const next = await checkBoostedSlot({
+      connectedAccountIds:
+        postToAccountIds ??
+        (await prisma.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+      scheduledAt: earliest,
+      excludePostId: id,
+      limits: boostedSlot?.limits ?? (await getBoostedLimits()),
+    });
+    return NextResponse.json(
+      {
+        error: `This boosted post's time has passed, so releasing it would send it now. ${leadTimeRefusal(lead, nowMs)} Pick a new time, then release it.`,
+        code: "BOOSTED_MIN_LEAD_TIME",
+        earliestAt: earliest.toISOString(),
+        nextAllowedAt: next?.nextAllowedAt ?? earliest.toISOString(),
+      },
+      { status: 400 },
+    );
+  }
+  if (boostedSlot) {
+    const problem = await checkBoostedSlot(boostedSlot);
+    if (problem) {
+      const refusal = new BoostedSlotRefusal(problem);
+      return NextResponse.json(refusal.body(), { status: refusal.status });
+    }
+  }
+
   // ⛳ THE TARGETS MUST BE ON THE STAMPED RAIL — see
   // lib/connected-account/rail-mismatch.ts for why, and the twin guard in
   // POST /api/posts. `ownedAccountsForRetarget` is resolved by OWNERSHIP ONLY.
@@ -3869,7 +3941,7 @@ async function patchHandler(
     // nor an uncertain persistence result grants permission to fall back.
     try {
       const result = await submitReadySwelloPost({ userId: updated.userId, scheduledPostId: id });
-      scheduleWarning = result.status === "RECEIPT_PENDING"
+      scheduleWarning = result.status === "REFUSED" ? result.message : result.status === "RECEIPT_PENDING"
         ? "Swello received the schedule; publishing is pending confirmation."
         : "Your change was saved, but Swello scheduling is not confirmed. This post will not be sent through another publisher.";
     } catch {
@@ -3958,6 +4030,7 @@ async function patchHandler(
     } else if (footageAction === "REQUEST_REVISION") {
       try {
         cas = await prisma.$transaction(async (tx) => {
+          if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
           const res = await tx.scheduledPost.updateMany({
             where: { id, status: post.status, publishJobId: post.publishJobId, publishTransport: null },
             data: casData,
@@ -4008,6 +4081,7 @@ async function patchHandler(
     } else if (tiktokSettings || youtubeSettings || instagramSettings) {
       if (Object.values(tiktokSettings ?? {}).some(settings => !usesSwelloTikTokDefaults(settings) && settings.isBrandedContent && settings.privacyLevel === "SELF_ONLY")) return NextResponse.json({ error: "TikTok branded content cannot use the private (Only Me) privacy level." }, { status: 400 });
       cas = await prisma.$transaction(async tx => {
+        if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
         const defaultsIds = swelloTikTokDefaultsAccountIds(tiktokSettings, Object.keys(tiktokSettings ?? {}));
         const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettings, Object.keys(youtubeSettings ?? {}));
         const instagramIds = swelloInstagramAccountIds(instagramSettings, Object.keys(instagramSettings ?? {}));
@@ -4032,6 +4106,14 @@ async function patchHandler(
         tikTokSettingsApplied = true;
         if (defaultsIds.length || youtubeDefaultsIds.length || instagramIds.length) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
         return result;
+      });
+    } else if (boostedSlot) {
+      cas = await prisma.$transaction(async (tx) => {
+        await assertBoostedSlotInTx(tx, boostedSlot);
+        return tx.scheduledPost.updateMany({
+          where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null },
+          data: casData,
+        });
       });
     } else {
       cas = await prisma.scheduledPost.updateMany({
@@ -4331,6 +4413,7 @@ async function patchHandler(
       ? await requestEffectivePlan()
       : null;
     const retarget = await prisma.$transaction(async (tx) => {
+      if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
       const tikTokDefaultsIds = swelloTikTokDefaultsAccountIds(Object.fromEntries(ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => [a.id, effectiveTikTok(a.id)!])), ownedAccounts.map(a => a.id));
       const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettingsMap, ownedAccounts.filter(a => a.platform === "YOUTUBE").map(a => a.id));
       const instagramIds = swelloInstagramAccountIds(instagramSettingsMap, ownedAccounts.filter(a => a.platform === "INSTAGRAM").map(a => a.id));
@@ -4984,7 +5067,18 @@ async function patchHandler(
     // release does not flip it above); a mismatch means a worker/approve moved the
     // row since, so 409 BEFORE any BullMQ side effect and never re-time/re-job a
     // post that already went live. Never promote a live/in-flight target.
+    // A past-due boosted release moves the slot to now + 5 min. That write is a
+    // new time on the boosted rail, so it is judged like any other.
+    const releaseSlotLimits = effectivePremiumRail && newScheduledAt ? await getBoostedLimits() : null;
     const release = await prisma.$transaction(async (tx) => {
+      if (releaseSlotLimits && newScheduledAt) {
+        await assertBoostedSlotInTx(tx, {
+          connectedAccountIds: (await tx.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+          scheduledAt: newScheduledAt,
+          excludePostId: id,
+          limits: releaseSlotLimits,
+        });
+      }
       {
         await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
         if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;
@@ -6248,6 +6342,7 @@ export const PATCH = routeHandler(
       await settlePromotionCharge(receipt);
       if (err instanceof PostTransportOwnedError) return postTransportConflictResponse();
       if (err instanceof SwelloTikTokSettingsRefusal) return NextResponse.json({ error: err.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
+      if (err instanceof BoostedSlotRefusal) return NextResponse.json(err.body(), { status: err.status });
       throw err;
     }
   },

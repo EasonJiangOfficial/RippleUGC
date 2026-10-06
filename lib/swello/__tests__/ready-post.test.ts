@@ -46,4 +46,10 @@ describe("ready-post coordinator", () => {
     m.dispatch.mockResolvedValueOnce({ status: "SKIPPED", reason: "LEAD_TIME" });
     expect((await submitReadySwelloPost(input)).status).toBe("PENDING_CONFIRMATION");
   });
+  it("a send-time slot refusal is returned as REFUSED with its message, not folded into pending", async () => {
+    m.dispatch.mockResolvedValueOnce({ status: "REFUSED", reason: "BOOSTED_OUTSIDE_POSTING_WINDOW", message: "Swello would not accept this time: x" });
+    const result = await submitReadySwelloPost(input);
+    expect(result).toMatchObject({ status: "REFUSED", reason: "BOOSTED_OUTSIDE_POSTING_WINDOW", message: "Swello would not accept this time: x", groupId: "group" });
+    expect(m.dispatch).toHaveBeenCalledTimes(2);
+  });
 });

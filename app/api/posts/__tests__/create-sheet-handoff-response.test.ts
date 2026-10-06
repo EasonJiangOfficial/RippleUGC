@@ -164,6 +164,13 @@ import { POST } from "@/app/api/posts/route";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
+// Not a posting-window suite (lib/scheduling/__tests__/boosted-window.test.ts is), and its
+// times are relative to the wall clock, so Swello's window is held open all day here.
+vi.mock("@/lib/swello/capabilities", () => ({
+  getBoostedLimits: async () => ({ spacingHours: 6, windowOpen: "00:00", windowClose: "24:00", timezone: "America/New_York", minLeadHours: 2, maxDaysOut: 100_000, source: "fallback" }),
+}));
+
+
 const USER_ID = "user-1";
 const ACCOUNT_ID = "acct-ig-1";
 // 4 hours out, not 2. These fixtures post on the BOOSTED rail, which since
