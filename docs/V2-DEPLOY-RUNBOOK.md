@@ -456,8 +456,10 @@ unresolved migrations.
 
 `20261006060000_swello_creator_shared` drops the UNIQUE index on
 `SwelloCreatorMapping.remoteCreatorId` and adds a plain index, so one Swello
-creator can back several boosted deals. No table, column or row touched; it
-cannot fail on apply.
+creator can back several boosted deals. It touches no rows. `DROP INDEX` and
+`CREATE INDEX` (not `CONCURRENTLY`) take a brief lock on `SwelloCreatorMapping`,
+a table of about 10 rows, so the apply can queue behind a long transaction on
+that table.
 
 The now-applied `20261006000000_creator_expenses` adds one table, `Expense` (a creator's own bookkeeping
 for the Finances profit view: amount in cents, a calendar day, a category, an

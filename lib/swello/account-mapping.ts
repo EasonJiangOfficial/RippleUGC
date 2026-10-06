@@ -11,6 +11,8 @@ export class SwelloMappingRefusal extends Error {
     super(`Swello mapping refused: ${reason}`);
   }
 }
+/** Handle comparison key: lowercase, no leading @, no whitespace. */
+export const normaliseHandle = (handle: string) => handle.trim().replace(/^@+/, "").replace(/\s+/g, "").toLowerCase();
 const validId = (id: number) => Number.isInteger(id) && id > 0 && id <= 2_147_483_647;
 
 async function withAccountTxRetry<T>(fn: () => Promise<T>): Promise<T> {
@@ -61,6 +63,13 @@ export async function verifySwelloCreatorMapping(input: {
   // Retried: the creator-row lock below can collide with a concurrent account
   // import that advanced a sibling mapping's cursor (Serializable conflict).
   return withAccountTxRetry(() => prisma.$transaction(async tx => {
+    // Lock order matches syncVerifiedSwelloAccounts (User -> Campaign ->
+    // SwelloCreatorMapping). The insert below takes FK key-share locks on both
+    // users, so locking a mapping row first would deadlock (40P01) against a
+    // sync of the same user's other deal.
+    const users = [...new Set([input.creatorUserId, input.adminUserId])];
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id IN (${Prisma.join(users)}) ORDER BY id FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${input.campaignId} FOR UPDATE`;
     const campaign = await tx.campaign.findUnique({ where: { id: input.campaignId }, select: {
       id: true, userId: true, fulfilment: true, archivedAt: true, masterCampaignId: true,
       user: { select: { role: true, isCreatorEnabled: true } },
@@ -87,7 +96,7 @@ export async function verifySwelloCreatorMapping(input: {
 }
 
 export type SwelloImportOutcome = "created" | "updated" | "mapping_changed" | "campaign_unavailable" |
-  "identity_conflict" | "disconnected" | "slot_taken" | "invalid_remote_id" | "unsupported_platform" | "stale_observation" | "shared_creator";
+  "identity_conflict" | "disconnected" | "slot_taken" | "invalid_remote_id" | "unsupported_platform" | "stale_observation" | "shared_creator" | "claimed_elsewhere";
 
 /** One full, validated creator snapshot. Callers must not manufacture a snapshot
  * from partial pages. Missing remote accounts are not a local disconnect signal.
@@ -169,6 +178,15 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
           remoteCreatorId: current.remoteCreatorId, id: { not: current.id }, revokedAt: null,
         }, select: { id: true } });
         if (sibling) return "shared_creator";
+        // An admin-set handle row in ANOTHER deal names this account: it is that
+        // deal's, waiting for its own link (e.g. no attach record yet). Never
+        // import it here, or this customer could post to the other's account.
+        const handle = normaliseHandle(account.username);
+        const legacyElsewhere = await tx.connectedAccount.findMany({ where: {
+          campaignId: { not: current.campaignId }, platform, provider: "PARTNER", providerAccountId: null,
+          disconnectedAt: null, platformUserId: { startsWith: "partner:" }, NOT: [{ platformUserId: { startsWith: "partner:swello:" } }],
+        }, select: { username: true } });
+        if (legacyElsewhere.some(row => normaliseHandle(row.username) === handle)) return "claimed_elsewhere";
         // The local identity is the stable remote ID, never the renameable handle.
         const connected = await tx.connectedAccount.create({ data: {
           userId: current.creatorUserId, campaignId: current.campaignId, platform,

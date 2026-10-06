@@ -25,7 +25,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
-import { SwelloMappingRefusal, verifySwelloCreatorMapping } from "./account-mapping";
+import { normaliseHandle, SwelloMappingRefusal, verifySwelloCreatorMapping } from "./account-mapping";
 import { LegacyAdoptionRefusal, reconcileSwelloLegacyAccounts } from "./legacy-account-adoption";
 import type { SwelloCreators } from "./types";
 
@@ -46,7 +46,7 @@ export type AutoLinkPlan = { campaignId: string; creatorUserId: string; remoteCr
 export type AutoLinkResult = AutoLinkPlan | { campaignId: string; refusal: AutoLinkRefusal };
 
 const ADOPTABLE = new Set(["INSTAGRAM", "TIKTOK", "YOUTUBE"]);
-export const normaliseHandle = (handle: string) => handle.trim().replace(/^@+/, "").replace(/\s+/g, "").toLowerCase();
+export { normaliseHandle };
 /** An admin-set handle row the adoption path can take: `partner:<handle>`, no remote id yet. */
 const isLegacyHandle = (a: AutoLinkDeal["accounts"][number]) =>
   ADOPTABLE.has(a.platform) && a.providerAccountId === null && a.platformUserId.startsWith("partner:") && !a.platformUserId.startsWith("partner:swello:");
