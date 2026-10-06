@@ -21,6 +21,8 @@ import {
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
+import { getBoostedLimits } from "@/lib/swello/capabilities";
+import { assertBoostedSlotInTx, BoostedSlotRefusal, checkBoostedSlot } from "@/lib/swello/boosted-slot-guard";
 
 import { Prisma, type Plan, type ScheduledPost } from "@prisma/client";
 import { requireSession } from "@/lib/session";
@@ -2692,6 +2694,36 @@ async function patchHandler(
     );
   }
 
+  // ═══ ⛳ SWELLO'S POSTING WINDOW AND SPACING (incident 2026-10-04) ═════════
+  // A boosted post Swello would refuse or question (`outside_posting_window`,
+  // `posts_too_close`) is refused here, with the next allowed slot. Judged
+  // whenever this request sets the time, flips the rail on, or changes the
+  // accounts, and never on a cancel. The 3-hour lead rule above still applies;
+  // the unfreeze-after-slot ruling is untouched (it only lifts the freeze).
+  // Checked here for a fast answer, then again under BOOSTED_SLOT_LOCK inside
+  // the write transaction below.
+  const boostedSlot =
+    effectivePremiumRail &&
+    !cancelsPost &&
+    !["PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED", "CANCELLED", "REJECTED"].includes(post.status) &&
+    (newDate !== undefined || railFlippingToBoosted || postToAccountIds !== undefined)
+      ? {
+          connectedAccountIds:
+            postToAccountIds ??
+            (await prisma.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+          scheduledAt: newDate ?? post.scheduledAt,
+          excludePostId: id,
+          limits: await getBoostedLimits(),
+        }
+      : null;
+  if (boostedSlot) {
+    const problem = await checkBoostedSlot(boostedSlot);
+    if (problem) {
+      const refusal = new BoostedSlotRefusal(problem);
+      return NextResponse.json(refusal.body(), { status: refusal.status });
+    }
+  }
+
   // ═══ ⛳ BOOSTED MAY NOT BE MOVED PAST THE TRIAL (owner, 2026-09-06) ═══════
   //
   // Verbatim: *"for boosted posting it should know if a person is scheudlign a
@@ -4033,6 +4065,14 @@ async function patchHandler(
         if (defaultsIds.length || youtubeDefaultsIds.length || instagramIds.length) await selectSwelloTransportInTx(tx, { userId: post.userId, scheduledPostId: id });
         return result;
       });
+    } else if (boostedSlot) {
+      cas = await prisma.$transaction(async (tx) => {
+        await assertBoostedSlotInTx(tx, boostedSlot);
+        return tx.scheduledPost.updateMany({
+          where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null },
+          data: casData,
+        });
+      });
     } else {
       cas = await prisma.scheduledPost.updateMany({
         where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null },
@@ -4331,6 +4371,7 @@ async function patchHandler(
       ? await requestEffectivePlan()
       : null;
     const retarget = await prisma.$transaction(async (tx) => {
+      if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
       const tikTokDefaultsIds = swelloTikTokDefaultsAccountIds(Object.fromEntries(ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => [a.id, effectiveTikTok(a.id)!])), ownedAccounts.map(a => a.id));
       const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettingsMap, ownedAccounts.filter(a => a.platform === "YOUTUBE").map(a => a.id));
       const instagramIds = swelloInstagramAccountIds(instagramSettingsMap, ownedAccounts.filter(a => a.platform === "INSTAGRAM").map(a => a.id));
@@ -6248,6 +6289,7 @@ export const PATCH = routeHandler(
       await settlePromotionCharge(receipt);
       if (err instanceof PostTransportOwnedError) return postTransportConflictResponse();
       if (err instanceof SwelloTikTokSettingsRefusal) return NextResponse.json({ error: err.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
+      if (err instanceof BoostedSlotRefusal) return NextResponse.json(err.body(), { status: err.status });
       throw err;
     }
   },

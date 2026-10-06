@@ -176,6 +176,8 @@ import {
 // NOT widen the worker/Next.js boundary violation.
 import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { retryPendingDriveSwelloPosts } from "@/lib/swello/retry-pending-drive";
+import { getBoostedLimits } from "@/lib/swello/capabilities";
+import { nextBoostedSlotInTx } from "@/lib/swello/boosted-slot-guard";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { runDiscordHealthSweep } from "./discord-health";
 import {
@@ -5514,9 +5516,21 @@ async function processDriveWatchFolder(
       // here so the next poll can re-import cleanly. F13: explicit
       // maxWait/timeout so this never relies on Prisma's 2s default maxWait
       // under pool pressure.
+      // ⛳ SWELLO'S POSTING WINDOW AND SPACING (incident 2026-10-04). Refusing
+      // here would strand the imported file, so a boosted slot Swello would
+      // refuse MOVES to the next slot it accepts. BOOSTED_SLOT_LOCK is the first
+      // lock in the transaction, the same order every API writer uses.
+      const driveBoostedLimits = driveFolderRail(folder) ? await getBoostedLimits() : null;
+      const plannedScheduleTime = scheduleTime;
+      const slot = { at: plannedScheduleTime };
       const post = await prisma
         .$transaction(
           async (tx) => {
+            // Shadows the planned time for the create below; `slot.at` carries it out.
+            const scheduleTime = driveBoostedLimits
+              ? await nextBoostedSlotInTx(tx, { connectedAccountIds: targetSeeds.map((seed) => seed.connectedAccountId), scheduledAt: plannedScheduleTime, limits: driveBoostedLimits })
+              : plannedScheduleTime;
+            slot.at = scheduleTime;
             const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
             const marker = await tx.video.updateMany({
               where: {
@@ -5823,7 +5837,7 @@ async function processDriveWatchFolder(
       }
 
       console.log(
-        `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
+        `${label} Scheduled "${file.name}" → ${slot.at.toISOString()} (${status})`
       );
 
       // Approval hold vs direct publish enqueue — the SAME dispatch the
@@ -5832,7 +5846,7 @@ async function processDriveWatchFolder(
         post,
         folder,
         needsApproval,
-        scheduleTime,
+        scheduleTime: slot.at,
         label,
       });
 
@@ -5843,7 +5857,7 @@ async function processDriveWatchFolder(
 
       // Track for the next file in this batch.
       ({ lastScheduledAt, scheduledTodayCount } = trackDriveScheduledTime({
-        scheduleTime,
+        scheduleTime: slot.at,
         tz,
         todayStart,
         occupiedSlotKeys,
@@ -6106,7 +6120,22 @@ async function fillPlannedSlot(args: {
     // maxWait/timeout (this path already has proper failure cleanup via the
     // outer try/catch's rollbackDriveSlotFill — this addition is ONLY about
     // not relying on Prisma's 2s default maxWait under pool pressure).
+    // ⛳ SWELLO'S POSTING WINDOW AND SPACING — same rule as new-row ingest: a
+    // boosted fill Swello would refuse moves to the next slot it accepts.
+    const fillBoostedLimits = driveFolderRail(folder) ? await getBoostedLimits() : null;
+    const fillAccountIds = fillBoostedLimits
+      ? hasOwnTargets
+        ? (await prisma.postTarget.findMany({ where: { scheduledPostId: claimed.id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId)
+        : args.targetSeeds.map((seed) => seed.connectedAccountId)
+      : [];
     const updated = await prisma.$transaction(async (tx) => {
+      if (fillBoostedLimits) {
+        const allowed = await nextBoostedSlotInTx(tx, { connectedAccountIds: fillAccountIds, scheduledAt, excludePostId: claimed.id, limits: fillBoostedLimits });
+        if (allowed.getTime() !== scheduledAt.getTime()) {
+          scheduledAt = allowed;
+          moved = true;
+        }
+      }
       const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
       const lockedTargetSeeds = buildDriveTargetSeeds({ ...folder, premiumRail: driveFolderRail(folder) }, lockedAccounts, rowStatus, args.fileName.replace(/\.[^/.]+$/, "").slice(0, 100), label);
       await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${claimed.id} FOR UPDATE`;

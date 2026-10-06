@@ -26,7 +26,9 @@ function fixture(consent: boolean, needsApproval = false, targets: Record<string
   const tx = { $queryRaw: vi.fn(), video: { updateMany: vi.fn(async () => ({ count: 1 })) }, postTarget: { findMany: vi.fn(async () => targets), updateMany: vi.fn(), createMany: vi.fn() }, scheduledPost: { updateMany: vi.fn(async () => ({ count: 1 })), findUnique: vi.fn(async () => row), update: vi.fn(), create: vi.fn(async (args) => args.data) } };
   const createScheduledPostRow = vi.fn(async (_intent, create) => create());
   const scope = { folder, hasExplicitSwelloIntent, lockDriveImportSettingsInTx: async () => [], buildDriveTargetSeeds: () => [], claimed: { id: "post", targets }, args: { videoId: "video", fileName: "video.mp4" }, rowStatus: needsApproval ? "PENDING_APPROVAL" : "SCHEDULED", label: "test", driveFolderRail: () => true, DriveSwelloSettingsRefusal: Error, resolveDriveIngestCaption: () => "caption", resolveFillHashtags: () => [], moved: false, hasOwnTargets: targets.length > 0, needsApproval, CAMPAIGN_FULFILMENT: { BOOSTED: "BOOSTED" }, stampPremiumRail: () => true, createScheduledPostRow, loadEffectivePlan: async () => "MAX", video: { id: "video" }, autoCaption: "caption", scheduleTime: new Date(), status: "SCHEDULED", INITIAL_TOP_SORT_ORDER: 1, fileIndex: 0, youtubeTitle: "video" };
-  return { tx, scope: { ...scope, storagePath: "videos/video.mp4", file: { id: "drive-file" } }, createScheduledPostRow };
+  // The boosted slot guard's free variables; limits null = no slot move (covered in boosted-slot-guard.test.ts).
+  const slotScope = { driveBoostedLimits: null, fillBoostedLimits: null, plannedScheduleTime: new Date(), slot: {}, targetSeeds: [], fillAccountIds: [], nextBoostedSlotInTx: vi.fn() };
+  return { tx, scope: { ...scope, ...slotScope, storagePath: "videos/video.mp4", file: { id: "drive-file" } }, createScheduledPostRow };
 }
 it.each([false, true])("refuses a planned native Instagram target under folder consent %s before writing", async consent => {
   const target = { id: "target", igFacebookCrosspost: null, swelloUseAccountDefaults: null, connectedAccount: { userId: "u", campaignId: "c", platform: "INSTAGRAM" } };

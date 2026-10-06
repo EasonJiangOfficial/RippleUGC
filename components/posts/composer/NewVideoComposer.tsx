@@ -116,6 +116,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { BoostedSlotHint } from "@/components/posts/BoostedSlotHint";
 import {
   InspirationPickerPanel,
   type PendingReference,
@@ -5156,6 +5157,7 @@ export function NewVideoComposer({
                     {leadTimeWarning}
                   </p>
                 )}
+                {premiumRail && !leadTimeWarning && <BoostedSlotHint scheduledAt={scheduledAt} accountIds={accountIds} onUseSlot={(iso) => setScheduledAt(localDatetimeAt(Date.parse(iso)))} autoApply={!scheduledTouchedRef.current} />}
               </div>}
               {/*
                 Owner, verbatim: "for the scheduling section of the plan post

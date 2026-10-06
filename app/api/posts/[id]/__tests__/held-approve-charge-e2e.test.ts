@@ -134,6 +134,13 @@ import { priceCredits } from "@/lib/credits/rates";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 import { SCHEDULED_POST_REF_TYPE } from "@/lib/scheduling/hooks";
 
+// Not a posting-window suite (lib/scheduling/__tests__/boosted-window.test.ts is), and its
+// times are relative to the wall clock, so Swello's window is held open all day here.
+vi.mock("@/lib/swello/capabilities", () => ({
+  getBoostedLimits: async () => ({ spacingHours: 6, windowOpen: "00:00", windowClose: "24:00", timezone: "America/New_York", minLeadHours: 2, maxDaysOut: 100_000, source: "fallback" }),
+}));
+
+
 const USER_ID = "user-1";
 const POST_ID = "post-1";
 const PREMIUM_PER_PLATFORM = priceCredits("PREMIUM_POST", 1);

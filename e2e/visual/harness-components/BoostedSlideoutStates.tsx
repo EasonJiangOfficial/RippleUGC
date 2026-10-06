@@ -27,6 +27,10 @@
  *                                       "combine these")
  *   ?state=create-normal-solo           the same fixed-deal case on a NORMAL
  *                                       deal: pill on its own row, no strip
+ *   ?state=create-boosted-slot-window   a boosted time before Swello's 08:00 ET
+ *                                       window opens: refusal + "Use" slot
+ *   ?state=create-boosted-slot-clash    a boosted time 2 h from a sibling on
+ *                                       the same account: spacing refusal
  *
  * Real component, stubbed transport (fidelity level 3 — e2e/visual/README.md).
  * Nothing here reaches a database, and the route 404s in production.
@@ -37,6 +41,11 @@ import { SessionProvider } from "next-auth/react";
 import { ToastProvider } from "@/lib/toast-context";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { priceCredits } from "@/lib/credits/rates";
+import {
+  boostedConstraintSummary,
+  findBoostedSlotProblem,
+  LAST_KNOWN_BOOSTED_LIMITS,
+} from "@/lib/scheduling/boosted-window";
 import {
   HARNESS_CAMPAIGNS,
   HARNESS_PREMIUM_RAIL_GATES,
@@ -183,10 +192,31 @@ function installStubFetch(boosted: boolean, state: string) {
         maxVideoPostDurationSec: 600,
       });
     }
+    // The boosted posting hint: the REAL pure rule over Swello's last-known
+    // limits, with one sibling on the same account in the clash state.
+    if (url.includes("/api/posts/boosted-slot")) {
+      const at = Date.parse(new URL(url, "http://harness").searchParams.get("at") ?? "");
+      const siblings = state.includes("slot-clash") ? [{ at: slotDay(15), handle: "deskdaily" }] : [];
+      const now = Date.now();
+      return jsonResponse({
+        summary: boostedConstraintSummary(LAST_KNOWN_BOOSTED_LIMITS),
+        problem: Number.isFinite(at)
+          ? findBoostedSlotProblem({ at, now, earliestMs: now + 3 * 3_600_000, limits: LAST_KNOWN_BOOSTED_LIMITS, siblings })
+          : null,
+        source: "fallback",
+      });
+    }
     if (url.includes(`/api/posts/${POST_ID}`)) return jsonResponse(post);
     if (url.includes("/api/campaigns")) return jsonResponse(HARNESS_CAMPAIGNS);
     return jsonResponse({});
   }) as typeof fetch;
+}
+
+/** A week out, at `utcHour`:16Z. 11Z is 06:16/07:16 ET (window closed); 15Z and 17Z are open. */
+function slotDay(utcHour: number): number {
+  const d = new Date(Date.now() + 7 * 86_400_000);
+  d.setUTCHours(utcHour, 16, 0, 0);
+  return d.getTime();
 }
 
 export function BoostedSlideoutStates({ state }: { state: string }) {
@@ -227,7 +257,13 @@ export function BoostedSlideoutStates({ state }: { state: string }) {
                     slideoutCampaign(false, state) as never,
                   ]
             }
-            prefillDate="2026-08-20T15:00:00.000Z"
+            prefillDate={
+              state.includes("slot-window")
+                ? new Date(slotDay(11)).toISOString()
+                : state.includes("slot-clash")
+                  ? new Date(slotDay(17)).toISOString()
+                  : "2026-08-20T15:00:00.000Z"
+            }
             {...(state.startsWith("existing") ? { existingPostId: POST_ID } : {})}
             onPostCreated={() => {}}
             onPostUpdated={() => {}}
