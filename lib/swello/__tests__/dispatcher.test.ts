@@ -77,6 +77,17 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   fetcher.mockResolvedValue(new Response(JSON.stringify(envelope),{status:409}));
   expect(await run()).toEqual({status:"UNKNOWN"});
  });
+ it("logs the uncertain envelope's structure only, never provider text",async()=>{
+  const warn=vi.spyOn(console,"warn").mockImplementation(()=>{});
+  try{
+   fetcher.mockResolvedValue(new Response(JSON.stringify({error:{code:"needs_confirmation",message:"secret text"},warnings:[{code:"posts_too_close",message:"secret too",account_id:718}]}),{status:409}));
+   expect(await run()).toEqual({status:"UNKNOWN"});
+   const line=warn.mock.calls.map(c=>String(c[0])).find(l=>l.startsWith("[swello-dispatch]"))!;
+   expect(line).toContain("status=409");expect(line).toContain("code=needs_confirmation");
+   expect(line).toContain("warnings=posts_too_close");expect(line).toContain("warningKeys=account_id,code,message");
+   expect(line).not.toContain("secret");
+  }finally{warn.mockRestore();}
+ });
  it.each([undefined,"false","1","TRUE"])("flag %s returns before any database read",async flag=>{
   vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED",flag);expect(await run()).toEqual({status:"SKIPPED",reason:"DISABLED_OR_UNCONFIGURED"});expect(mocks.find).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
  });
