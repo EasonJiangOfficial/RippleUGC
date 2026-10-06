@@ -74,6 +74,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isRetiredProvider } from "@/lib/providers/types";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 import {
   CAMPAIGN_CONNECT_MODE_SELECT,
   isAdminControlledConnect,
@@ -147,6 +148,14 @@ export async function findSupersededAccounts(
   // direction; a leftover duplicate card is cosmetic, retiring a live earning
   // account is not.
   if (isRetiredProvider(survivor.provider)) return [];
+  // A provider MOVE only ever happens on the API rail. A boosted deal's
+  // admin-set PARTNER account (token-less, Swello-mapped) shares the creator's
+  // @handle by design — the deal holds one account per platform PER RAIL
+  // (lib/connected-account/rails.ts) — so it is never superseded and never
+  // supersedes. Production 2026-10-06T01:41:52Z, Folk: a passive
+  // sync-from-pfm retired PARTNER Instagram @lockinwithragz this way and moved
+  // its scheduled boosted target onto the Post-for-Me account.
+  if (survivor.provider === "PARTNER") return [];
 
   const handle = normalizeHandle(survivor.username);
   // No handle, or a handle that is really the provider's own id (the
@@ -163,6 +172,8 @@ export async function findSupersededAccounts(
       id: { not: survivor.id },
       // THE SAFETY RAIL — never merge two rows from the same provider.
       provider: { not: survivor.provider },
+      // API rail only — see the PARTNER clause above.
+      ...sameRailWhere(true),
     },
     select: { id: true, username: true, provider: true, campaignId: true },
   });

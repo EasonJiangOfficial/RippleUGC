@@ -31,6 +31,8 @@ type Account = {
   platformUserId: string;
   campaignId: string | null;
   disconnectedAt: Date | null;
+  /** "" = the token-less partner rail; anything else = API rail. Default API. */
+  accessToken?: string;
 };
 
 type Target = {
@@ -59,7 +61,12 @@ function makeDb(accounts: Account[], targets: Target[], posts: Post[]) {
               a.platform === where.platform &&
               a.disconnectedAt === null &&
               a.id !== where.id.not &&
-              a.provider !== where.provider.not,
+              a.provider !== where.provider.not &&
+              // sameRailWhere: `{ accessToken: "" }` or `{ accessToken: { not: "" } }`.
+              (where.accessToken === undefined ||
+                (where.accessToken === ""
+                  ? (a.accessToken ?? "enc") === ""
+                  : (a.accessToken ?? "enc") !== "")),
           )
           .map((a) => ({
             id: a.id,
@@ -181,6 +188,58 @@ describe("a retired provider can never be the survivor", () => {
 
     expect(result.retiredAccountIds).toEqual(["ca_old"]);
     expect(accounts.find((a) => a.id === "ca_old")!.disconnectedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("a boosted PARTNER account is never superseded (Gannan, Folk, 2026-10-05)", () => {
+  // Production 2026-10-06T01:41:52Z: a passive /api/accounts/sync-from-pfm
+  // reconciled his Post-for-Me Instagram @lockinwithragz on the BOOSTED Folk
+  // deal, matched the admin-set PARTNER Instagram with the same handle as a
+  // "cross-provider reconnect", retired it, and re-pointed its scheduled
+  // boosted target onto the API account. The two rails are separate slots by
+  // design (lib/connected-account/rails.ts sameRailWhere): same handle, two
+  // accounts, both live.
+  const PARTNER_IG: Account = {
+    id: "ca_partner",
+    userId: "u1",
+    platform: "INSTAGRAM",
+    username: "lockinwithragz",
+    provider: "PARTNER",
+    platformUserId: "partner:swello:718",
+    campaignId: "camp_boosted",
+    disconnectedAt: null,
+    accessToken: "",
+  };
+  const API_IG: Account = {
+    id: "ca_api",
+    userId: "u1",
+    platform: "INSTAGRAM",
+    username: "lockinwithragz",
+    provider: "POST_FOR_ME",
+    platformUserId: "17841425407560231",
+    campaignId: "camp_boosted",
+    disconnectedAt: null,
+  };
+
+  it("an API reconnect leaves the PARTNER account live and its boosted targets in place", async () => {
+    const accounts = [{ ...PARTNER_IG }, { ...API_IG }];
+    const targets: Target[] = [
+      { id: "t_boost", scheduledPostId: "p1", connectedAccountId: "ca_partner", status: "SCHEDULED", publishedAt: null, platformPostId: null },
+    ];
+    const db = makeDb(accounts, targets, [{ id: "p1", status: "SCHEDULED" }]);
+
+    expect(await findSupersededAccounts(survivorOf(API_IG), db)).toEqual([]);
+    const result = await retireSupersededAccounts(survivorOf(API_IG), db);
+
+    expect(result.retiredAccountIds).toEqual([]);
+    expect(accounts.find((a) => a.id === "ca_partner")!.disconnectedAt).toBeNull();
+    expect(targets[0].connectedAccountId).toBe("ca_partner");
+  });
+
+  it("a PARTNER survivor never retires the creator's API account", async () => {
+    const accounts = [{ ...PARTNER_IG }, { ...API_IG }];
+    const db = makeDb(accounts, [], []);
+    expect(await findSupersededAccounts(survivorOf(PARTNER_IG), db)).toEqual([]);
   });
 });
 

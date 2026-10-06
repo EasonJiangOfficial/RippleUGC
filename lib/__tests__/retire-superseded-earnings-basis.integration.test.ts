@@ -200,6 +200,16 @@ function accountMatches(account: AccountRow, filter: Record<string, unknown>) {
       } else if (sub.in && (account.campaignId === null || !sub.in.includes(account.campaignId))) {
         return false;
       }
+    } else if (key === "accessToken") {
+      // sameRailWhere. Every fixture here is an API-rail (OAuth) row.
+      const token = (account as { accessToken?: string }).accessToken ?? "enc";
+      if (value === "") {
+        if (token !== "") return false;
+      } else if ((value as { not?: string }).not === "") {
+        if (token === "") return false;
+      } else {
+        unknownKey("connectedAccount", `accessToken=${JSON.stringify(value)}`);
+      }
     } else if (key === "platform") {
       if (account.platform !== value) return false;
     } else if (key === "provider") {
