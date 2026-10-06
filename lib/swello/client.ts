@@ -190,7 +190,9 @@ export class SwelloClient {
   }
 
   private decode<T>(
-    schema: z.ZodType<T>,
+    // Input is `unknown`: a schema may transform (e.g. the creators list drops
+    // accounts on platforms Ripple does not post to), so in != out.
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
     envelope: unknown,
     mutation = false,
   ): T {
