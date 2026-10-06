@@ -34,7 +34,7 @@ it("normalises handles: lowercase, no leading @, no whitespace", () => {
 });
 
 it("a unique exact match links the creator and pairs every account", () => {
-  expect(planSwelloAutoLinks([FOLK], snapshot([FOLK_REMOTE, { id: 26, accounts: [acct(1, "tiktok", "someoneelse")] }]), new Map(), new Set())).toEqual([
+  expect(planSwelloAutoLinks([FOLK], snapshot([FOLK_REMOTE, { id: 26, accounts: [acct(1, "tiktok", "someoneelse")] }]), new Set())).toEqual([
     { campaignId: "folk", creatorUserId: "u-folk", remoteCreatorId: 33, needsMapping: true, accounts: [
       { connectedAccountId: "tt", remoteAccountId: 717, platform: "TIKTOK" },
       { connectedAccountId: "ig", remoteAccountId: 718, platform: "INSTAGRAM" },
@@ -45,28 +45,58 @@ it("a unique exact match links the creator and pairs every account", () => {
 
 it("several matching creators link nothing", () => {
   const twin = { id: 40, accounts: [acct(900, "tiktok", "lockedinwithragz")] };
-  expect(planSwelloAutoLinks([FOLK], snapshot([FOLK_REMOTE, twin]), new Map(), new Set())).toEqual([{ campaignId: "folk", refusal: "several_creators_match" }]);
+  expect(planSwelloAutoLinks([FOLK], snapshot([FOLK_REMOTE, twin]), new Set())).toEqual([{ campaignId: "folk", refusal: "several_creators_match" }]);
 });
 
-it("a creator already linked to another deal links nothing", () => {
-  expect(planSwelloAutoLinks([FOLK], snapshot([FOLK_REMOTE]), new Map([[33, "other-deal"]]), new Set())).toEqual([{ campaignId: "folk", refusal: "creator_linked_elsewhere" }]);
+it("a creator already linked to another deal still plans (one creator may back several deals)", () => {
+  // The other deal's link is invisible to the planner; only adopted accounts exclude.
+  expect(planSwelloAutoLinks([FOLK], snapshot([FOLK_REMOTE]), new Set([719]))).toEqual([
+    { campaignId: "folk", creatorUserId: "u-folk", remoteCreatorId: 33, needsMapping: true, accounts: [
+      { connectedAccountId: "tt", remoteAccountId: 717, platform: "TIKTOK" }, { connectedAccountId: "ig", remoteAccountId: 718, platform: "INSTAGRAM" },
+    ] },
+  ]);
 });
 
-it("one creator matching two unlinked deals links neither", () => {
+it("two deals wanting the same remote account: neither gets it; a deal left with nothing is refused", () => {
   const copy = deal("copy", [legacy("tt2", "TIKTOK", "lockedinwithragz")]);
-  expect(planSwelloAutoLinks([FOLK, copy], snapshot([FOLK_REMOTE]), new Map(), new Set())).toEqual([
-    { campaignId: "folk", refusal: "creator_matches_several_deals" }, { campaignId: "copy", refusal: "creator_matches_several_deals" },
+  expect(planSwelloAutoLinks([FOLK, copy], snapshot([FOLK_REMOTE]), new Set())).toEqual([
+    { campaignId: "folk", creatorUserId: "u-folk", remoteCreatorId: 33, needsMapping: true, accounts: [
+      { connectedAccountId: "ig", remoteAccountId: 718, platform: "INSTAGRAM" }, { connectedAccountId: "yt", remoteAccountId: 719, platform: "YOUTUBE" },
+    ] },
+    { campaignId: "copy", refusal: "account_matches_several_deals" },
+  ]);
+});
+
+// Production 2026-10-05: Swello creator 42 "Kent" backs two customers' deals.
+const KENT_REMOTE = { id: 42, accounts: [
+  acct(4201, "tiktok", "kenthustles"), acct(4202, "instagram", "kenthustles"), acct(4203, "youtube", "kent-hustlesb2b"),
+  acct(4204, "tiktok", "kentinvests"), acct(4205, "instagram", "kentinvests"), acct(4206, "youtube", "investingwithkent007"),
+] };
+const HIGGSFIELD = deal("higgsfield", [legacy("h-yt", "YOUTUBE", "kenthustles"), legacy("h-tt", "TIKTOK", "kenthustles"), legacy("h-ig", "INSTAGRAM", "kenthustles")]);
+const INVO = deal("invo", [legacy("i-yt", "YOUTUBE", "investingwithkent007"), legacy("i-tt", "TIKTOK", "kentinvests"), legacy("i-ig", "INSTAGRAM", "kentinvests")]);
+
+it("production shape: Kent (42) backs Higgsfield and Invo, each gets only its own accounts", () => {
+  const results = planSwelloAutoLinks([HIGGSFIELD, INVO], snapshot([KENT_REMOTE]), new Set());
+  expect(results).toEqual([
+    // Higgsfield's youtube "kenthustles" does not match "kent-hustlesb2b": stays unplanned.
+    { campaignId: "higgsfield", creatorUserId: "u-higgsfield", remoteCreatorId: 42, needsMapping: true, accounts: [
+      { connectedAccountId: "h-tt", remoteAccountId: 4201, platform: "TIKTOK" }, { connectedAccountId: "h-ig", remoteAccountId: 4202, platform: "INSTAGRAM" },
+    ] },
+    { campaignId: "invo", creatorUserId: "u-invo", remoteCreatorId: 42, needsMapping: true, accounts: [
+      { connectedAccountId: "i-yt", remoteAccountId: 4206, platform: "YOUTUBE" }, { connectedAccountId: "i-tt", remoteAccountId: 4204, platform: "TIKTOK" },
+      { connectedAccountId: "i-ig", remoteAccountId: 4205, platform: "INSTAGRAM" },
+    ] },
   ]);
 });
 
 it("no match, and a handle only on another platform, are named apart", () => {
-  expect(planSwelloAutoLinks([deal("a", [legacy("x", "TIKTOK", "nobody")])], snapshot([FOLK_REMOTE]), new Map(), new Set())).toEqual([{ campaignId: "a", refusal: "no_match" }]);
-  expect(planSwelloAutoLinks([deal("b", [legacy("x", "INSTAGRAM", "lockedinwithragz")])], snapshot([FOLK_REMOTE]), new Map(), new Set())).toEqual([{ campaignId: "b", refusal: "platform_mismatch" }]);
+  expect(planSwelloAutoLinks([deal("a", [legacy("x", "TIKTOK", "nobody")])], snapshot([FOLK_REMOTE]), new Set())).toEqual([{ campaignId: "a", refusal: "no_match" }]);
+  expect(planSwelloAutoLinks([deal("b", [legacy("x", "INSTAGRAM", "lockedinwithragz")])], snapshot([FOLK_REMOTE]), new Set())).toEqual([{ campaignId: "b", refusal: "platform_mismatch" }]);
 });
 
 it("a partial match links only the matched accounts; the rest stay as they are", () => {
   const partial = deal("p", [legacy("tt", "TIKTOK", "lockedinwithragz"), legacy("ig", "INSTAGRAM", "different")]);
-  expect(planSwelloAutoLinks([partial], snapshot([FOLK_REMOTE]), new Map(), new Set())).toEqual([
+  expect(planSwelloAutoLinks([partial], snapshot([FOLK_REMOTE]), new Set())).toEqual([
     { campaignId: "p", creatorUserId: "u-p", remoteCreatorId: 33, needsMapping: true, accounts: [{ connectedAccountId: "tt", remoteAccountId: 717, platform: "TIKTOK" }] },
   ]);
 });
@@ -74,7 +104,7 @@ it("a partial match links only the matched accounts; the rest stay as they are",
 it("an already-linked deal (crash resume, or a manual link) adopts within its own creator only", () => {
   const resumed = deal("folk", FOLK.accounts, 33);
   const twin = { id: 40, accounts: [acct(900, "tiktok", "lockedinwithragz")] };
-  expect(planSwelloAutoLinks([resumed], snapshot([FOLK_REMOTE, twin]), new Map([[33, "folk"]]), new Set([717]))).toEqual([
+  expect(planSwelloAutoLinks([resumed], snapshot([FOLK_REMOTE, twin]), new Set([717]))).toEqual([
     { campaignId: "folk", creatorUserId: "u-folk", remoteCreatorId: 33, needsMapping: false, accounts: [
       { connectedAccountId: "ig", remoteAccountId: 718, platform: "INSTAGRAM" }, { connectedAccountId: "yt", remoteAccountId: 719, platform: "YOUTUBE" },
     ] },
@@ -83,7 +113,7 @@ it("an already-linked deal (crash resume, or a manual link) adopts within its ow
 
 it("matched accounts the partner has not activated are refused, not adopted", () => {
   const waiting = { id: 33, accounts: [acct(717, "tiktok", "lockedinwithragz", false)] };
-  expect(planSwelloAutoLinks([deal("w", [legacy("tt", "TIKTOK", "lockedinwithragz")])], snapshot([waiting]), new Map(), new Set())).toEqual([{ campaignId: "w", refusal: "partner_not_ready" }]);
+  expect(planSwelloAutoLinks([deal("w", [legacy("tt", "TIKTOK", "lockedinwithragz")])], snapshot([waiting]), new Set())).toEqual([{ campaignId: "w", refusal: "partner_not_ready" }]);
 });
 
 // ── the worker step ────────────────────────────────────────────────────────
@@ -107,6 +137,19 @@ it("links then adopts through the SAME adoption path the admin form uses", async
   expect(result.linked).toEqual([{ campaignId: "folk", remoteCreatorId: 33, connectedAccountIds: ["tt", "ig", "yt"] }]);
   expect(info.mock.calls.some(c => String(c[0]).includes("swello.auto_link") && JSON.stringify(c).includes("folk") && JSON.stringify(c).includes("33"))).toBe(true);
   info.mockRestore();
+});
+
+it("two deals sharing one creator both link and adopt in the same tick", async () => {
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  f.campaigns.mockResolvedValue([HIGGSFIELD, INVO].map(d => ({ id: d.campaignId, userId: d.creatorUserId, swelloCreatorMapping: null, connectedAccounts: d.accounts })));
+  const result = await runSwelloAutoLink(snapshot([KENT_REMOTE]));
+  expect(f.verify).toHaveBeenCalledTimes(2);
+  expect(f.verify.mock.calls.map(c => [c[0].campaignId, c[0].remoteCreatorId])).toEqual([["higgsfield", 42], ["invo", 42]]);
+  expect(result.refused).toEqual([]);
+  expect(result.linked).toEqual([
+    { campaignId: "higgsfield", remoteCreatorId: 42, connectedAccountIds: ["h-tt", "h-ig"] },
+    { campaignId: "invo", remoteCreatorId: 42, connectedAccountIds: ["i-yt", "i-tt", "i-ig"] },
+  ]);
 });
 
 it("dry run writes nothing", async () => {

@@ -444,11 +444,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // 182 -> 183 on 2026-10-06: 20261006000000_creator_expenses (one table, RLS,
 // no backfill). Read-only preflight at 03:16:29 UTC: 182 applied, this one
 // pending, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 183;
+// 183 -> 184 on 2026-10-06: 20261006060000_swello_creator_shared (unique index
+// -> plain index, no row touched). Authored after that read; no new read.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 184;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20261006000000_creator_expenses",
+  "20261006060000_swello_creator_shared",
 ];
 
 function migrationDirs(): string[] {

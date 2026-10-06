@@ -58,30 +58,36 @@ export async function verifySwelloCreatorMapping(input: {
   if (!validId(input.remoteCreatorId)) throw new SwelloMappingRefusal("INVALID_REMOTE_ID");
   const snapshot = swelloCreatorsSchema.parse(remote);
   if (!snapshot.data.creators.some(c => c.id === input.remoteCreatorId)) throw new SwelloMappingRefusal("REMOTE_CREATOR_MISSING");
-  return prisma.$transaction(async tx => {
+  // Retried: the creator-row lock below can collide with a concurrent account
+  // import that advanced a sibling mapping's cursor (Serializable conflict).
+  return withAccountTxRetry(() => prisma.$transaction(async tx => {
     const campaign = await tx.campaign.findUnique({ where: { id: input.campaignId }, select: {
       id: true, userId: true, fulfilment: true, archivedAt: true, masterCampaignId: true,
       user: { select: { role: true, isCreatorEnabled: true } },
     } });
     if (!campaign || campaign.userId !== input.creatorUserId || !isAdminControlledConnect(campaign) ||
         campaign.archivedAt || !isCreatorCapable(campaign.user)) throw new SwelloMappingRefusal("CAMPAIGN_UNAVAILABLE");
-    const existing = await tx.swelloCreatorMapping.findFirst({ where: { OR: [
-      { remoteCreatorId: input.remoteCreatorId }, { campaignId: input.campaignId },
-    ] } });
+    // One deal links to at most one creator. One creator may back several deals
+    // (Swello creator 42 backs two customers' deals); account exclusivity is
+    // enforced per remote account by SwelloAccountMapping, not here.
+    const existing = await tx.swelloCreatorMapping.findFirst({ where: { campaignId: input.campaignId } });
     if (existing) {
-      if (existing.remoteCreatorId !== input.remoteCreatorId || existing.campaignId !== input.campaignId ||
+      if (existing.remoteCreatorId !== input.remoteCreatorId ||
           existing.creatorUserId !== input.creatorUserId || existing.revokedAt) throw new SwelloMappingRefusal("MAPPING_CONFLICT");
       return existing;
     }
+    // Serialises against syncVerifiedSwelloAccounts, which locks its own mapping
+    // row before deciding whether this creator is shared (see "shared_creator").
+    await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE "remoteCreatorId"=${input.remoteCreatorId} ORDER BY id FOR UPDATE`;
     return tx.swelloCreatorMapping.create({ data: {
       remoteCreatorId: input.remoteCreatorId, creatorUserId: input.creatorUserId,
       campaignId: input.campaignId, verifiedByUserId: input.adminUserId,
     } });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 }
 
 export type SwelloImportOutcome = "created" | "updated" | "mapping_changed" | "campaign_unavailable" |
-  "identity_conflict" | "disconnected" | "slot_taken" | "invalid_remote_id" | "unsupported_platform" | "stale_observation";
+  "identity_conflict" | "disconnected" | "slot_taken" | "invalid_remote_id" | "unsupported_platform" | "stale_observation" | "shared_creator";
 
 /** One full, validated creator snapshot. Callers must not manufacture a snapshot
  * from partial pages. Missing remote accounts are not a local disconnect signal.
@@ -150,6 +156,19 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
           campaignId: current.campaignId, platform, disconnectedAt: null, ...sameRailWhere(false),
         }, select: { id: true } });
         if (occupied) return "slot_taken";
+        // A creator shared by several deals never auto-imports: the new remote
+        // account could belong to the OTHER customer's deal, and importing it
+        // here would let this customer post (and spend credits) to it. Shared
+        // creators get their accounts by explicit/auto-link mapping only.
+        // INVARIANT: verifySwelloCreatorMapping locks every mapping row of this
+        // remoteCreatorId FOR UPDATE before inserting a sibling, and this tx
+        // holds this mapping's row lock (above) while reading siblings under
+        // Serializable, so the two serialise: once a sibling mapping commits,
+        // this deal never imports again (a stale read aborts and retries).
+        const sibling = await tx.swelloCreatorMapping.findFirst({ where: {
+          remoteCreatorId: current.remoteCreatorId, id: { not: current.id }, revokedAt: null,
+        }, select: { id: true } });
+        if (sibling) return "shared_creator";
         // The local identity is the stable remote ID, never the renameable handle.
         const connected = await tx.connectedAccount.create({ data: {
           userId: current.creatorUserId, campaignId: current.campaignId, platform,

@@ -10,8 +10,11 @@
  *   2. adopts the matched accounts with `reconcileSwelloLegacyAccounts` (the
  *      admin "Use existing Ripple accounts" path). No second implementation.
  *
- * ⛳ RACE GUARD: `SwelloCreatorMapping.campaignId` and `.remoteCreatorId` are
- * both UNIQUE, and the link runs in a Serializable transaction; adoption is
+ * ⛳ SHARED CREATOR: one creator may back several deals (Swello creator 42
+ * "Kent" backs both Higgsfield and Invo). Exclusivity is per remote ACCOUNT:
+ * an account two deals want in one tick goes to neither.
+ * ⛳ RACE GUARD: `SwelloCreatorMapping.campaignId` is UNIQUE (one creator per
+ * deal; `.remoteCreatorId` is NOT), and the link runs in a Serializable transaction; adoption is
  * Serializable with a compare-and-set on the account row and UNIQUE
  * `SwelloAccountMapping.remoteAccountId/connectedAccountId`. A lost race
  * surfaces as P2002/P2034 or a refusal; this step defers it to the next tick.
@@ -27,8 +30,8 @@ import { LegacyAdoptionRefusal, reconcileSwelloLegacyAccounts } from "./legacy-a
 import type { SwelloCreators } from "./types";
 
 export type AutoLinkRefusal =
-  | "no_match" | "platform_mismatch" | "several_creators_match" | "creator_linked_elsewhere"
-  | "creator_matches_several_deals" | "partner_not_ready" | "creator_link_revoked"
+  | "no_match" | "platform_mismatch" | "several_creators_match"
+  | "account_matches_several_deals" | "partner_not_ready" | "creator_link_revoked"
   | "no_admin_attach_record" | "link_conflict" | "adoption_refused" | "retry_next_tick";
 
 export interface AutoLinkDeal {
@@ -48,9 +51,8 @@ export const normaliseHandle = (handle: string) => handle.trim().replace(/^@+/, 
 const isLegacyHandle = (a: AutoLinkDeal["accounts"][number]) =>
   ADOPTABLE.has(a.platform) && a.providerAccountId === null && a.platformUserId.startsWith("partner:") && !a.platformUserId.startsWith("partner:swello:");
 
-/** Pure. `linkedCreators` = remoteCreatorId -> campaignId of every existing link;
- * `mappedRemoteAccounts` = remote account ids already adopted anywhere. */
-export function planSwelloAutoLinks(deals: readonly AutoLinkDeal[], snapshot: SwelloCreators, linkedCreators: ReadonlyMap<number, string>, mappedRemoteAccounts: ReadonlySet<number>): AutoLinkResult[] {
+/** Pure. `mappedRemoteAccounts` = remote account ids already adopted anywhere. */
+export function planSwelloAutoLinks(deals: readonly AutoLinkDeal[], snapshot: SwelloCreators, mappedRemoteAccounts: ReadonlySet<number>): AutoLinkResult[] {
   const creators = snapshot.data.creators;
   const results: AutoLinkResult[] = [];
   for (const deal of deals) {
@@ -74,8 +76,6 @@ export function planSwelloAutoLinks(deals: readonly AutoLinkDeal[], snapshot: Sw
         continue;
       }
       creator = candidates[0];
-      const owner = linkedCreators.get(creator.id);
-      if (owner !== undefined && owner !== deal.campaignId) { results.push({ campaignId: deal.campaignId, refusal: "creator_linked_elsewhere" }); continue; }
     }
     let notReady = false;
     const accounts: AutoLinkAccount[] = [];
@@ -88,10 +88,14 @@ export function planSwelloAutoLinks(deals: readonly AutoLinkDeal[], snapshot: Sw
     if (accounts.length === 0) { if (notReady || deal.mappedRemoteCreatorId === null) results.push({ campaignId: deal.campaignId, refusal: notReady ? "partner_not_ready" : "no_match" }); continue; }
     results.push({ campaignId: deal.campaignId, creatorUserId: deal.creatorUserId, remoteCreatorId: creator.id, needsMapping: deal.mappedRemoteCreatorId === null, accounts });
   }
-  // One creator claimed by two unlinked deals: neither is safe.
+  // One remote account wanted by two deals: neither gets it.
   const claims = new Map<number, number>();
-  for (const r of results) if ("needsMapping" in r && r.needsMapping) claims.set(r.remoteCreatorId, (claims.get(r.remoteCreatorId) ?? 0) + 1);
-  return results.map(r => "needsMapping" in r && r.needsMapping && (claims.get(r.remoteCreatorId) ?? 0) > 1 ? { campaignId: r.campaignId, refusal: "creator_matches_several_deals" as const } : r);
+  for (const r of results) if ("accounts" in r) for (const a of r.accounts) claims.set(a.remoteAccountId, (claims.get(a.remoteAccountId) ?? 0) + 1);
+  return results.map(r => {
+    if (!("accounts" in r)) return r;
+    const accounts = r.accounts.filter(a => claims.get(a.remoteAccountId) === 1);
+    return accounts.length === 0 ? { campaignId: r.campaignId, refusal: "account_matches_several_deals" as const } : { ...r, accounts };
+  });
 }
 
 /** Read the deals the matcher works on. Live BOOSTED deals with PARTNER accounts. */
@@ -113,11 +117,8 @@ async function loadDeals() {
 
 export async function runSwelloAutoLink(snapshot: SwelloCreators, options: { dryRun?: boolean } = {}) {
   const { deals, revoked } = await loadDeals();
-  const [links, adopted] = await Promise.all([
-    prisma.swelloCreatorMapping.findMany({ select: { remoteCreatorId: true, campaignId: true } }),
-    prisma.swelloAccountMapping.findMany({ select: { remoteAccountId: true } }),
-  ]);
-  const results = planSwelloAutoLinks(deals, snapshot, new Map(links.map(l => [l.remoteCreatorId, l.campaignId])), new Set(adopted.map(a => a.remoteAccountId)));
+  const adopted = await prisma.swelloAccountMapping.findMany({ select: { remoteAccountId: true } });
+  const results = planSwelloAutoLinks(deals, snapshot, new Set(adopted.map(a => a.remoteAccountId)));
   const refused: { campaignId: string; refusal: AutoLinkRefusal }[] = revoked.map(campaignId => ({ campaignId, refusal: "creator_link_revoked" as const }));
   const plans: AutoLinkPlan[] = [];
   for (const r of results) if ("refusal" in r) refused.push(r); else plans.push(r);
