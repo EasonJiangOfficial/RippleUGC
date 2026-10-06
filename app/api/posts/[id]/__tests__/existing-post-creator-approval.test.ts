@@ -594,3 +594,30 @@ describe("a decided post cannot switch approval OFF", () => {
     expect(currentRow.creatorRequireApproval).toBe(false);
   });
 });
+
+describe("a past-due BOOSTED release from hold is refused before any write (incident 2026-10-04 follow-up)", () => {
+  it("dropping the hold on a held boosted post whose slot passed answers 400 and changes nothing", async () => {
+    currentRow = heldRow({ scheduledAt: new Date(Date.now() - 60 * 60 * 1000), ...({ premiumRail: true } as Partial<Row>) });
+    const before = structuredClone(currentRow);
+    const targetsBefore = [...targetStatuses];
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("BOOSTED_MIN_LEAD_TIME");
+    expect(body.error).toMatch(/^This boosted post's time has passed, so releasing it would send it now\./);
+    expect(typeof body.nextAllowedAt).toBe("string");
+    expect(currentRow).toEqual(before);
+    expect(targetStatuses).toEqual(targetsBefore);
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.postTarget.updateMany).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("control: the same release on a NORMAL-rail post still goes through", async () => {
+    currentRow = heldRow({ scheduledAt: new Date(Date.now() - 60 * 60 * 1000) });
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("SCHEDULED");
+  });
+});

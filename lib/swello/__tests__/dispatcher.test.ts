@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks=vi.hoisted(()=>({find:vi.fn(),claim:vi.fn(),record:vi.fn(),postLog:vi.fn(),tx:{} as Record<string,unknown>}));
+const mocks=vi.hoisted(()=>({find:vi.fn(),claim:vi.fn(),record:vi.fn(),postLog:vi.fn(),refuse:vi.fn(),notify:vi.fn(),current:vi.fn(),tx:{} as Record<string,unknown>}));
+vi.mock("../unknown-schedule-reconciliation",()=>({refuseSwelloScheduleInTx:mocks.refuse}));
+vi.mock("@/lib/notification-service",()=>({createNotification:mocks.notify}));
 vi.mock("@/lib/prisma",()=>({prisma:{swelloOperation:{findUnique:mocks.find},postLog:{create:mocks.postLog},$transaction:async(fn:(tx:unknown)=>unknown)=>fn(mocks.tx)}}));
 vi.mock("../operation-journal",async original=>{
  const actual=await original<typeof import("../operation-journal")>();
@@ -26,7 +28,9 @@ const run=(clock=()=>now)=>dispatchSwelloSchedule({operationId:"operation",userI
 const response=(over={})=>new Response(JSON.stringify({data:{object:"schedule",content_id:993,video:{url:body.video_url,bytes:100,source_url:null},posts:[{id:"remote",platform:"instagram",account:"fixture",account_id:287,status:"queued",scheduled_for:body.scheduled_for,requested_for:body.scheduled_for,jitter_minutes:0,post_date:"2026-09-08"}],warnings:[],...over}}),{status:200});
 beforeEach(()=>{
  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED","true");vi.stubEnv("SWELLO_API_KEY","synthetic-key");
- mocks.find.mockReset().mockResolvedValue(make());mocks.claim.mockReset().mockImplementation(async()=>({...make(),version:1,attemptToken:"lease-token"}));mocks.record.mockReset().mockResolvedValue({});mocks.postLog.mockReset().mockResolvedValue({});mocks.tx={};
+ mocks.find.mockReset().mockResolvedValue(make());mocks.claim.mockReset().mockImplementation(async()=>({...make(),version:1,attemptToken:"lease-token"}));mocks.record.mockReset().mockResolvedValue({});mocks.postLog.mockReset().mockResolvedValue({});mocks.refuse.mockReset().mockResolvedValue(undefined);mocks.notify.mockReset().mockResolvedValue({ok:true});
+ mocks.current.mockReset().mockResolvedValue({id:"operation",state:"ATTEMPTING",attemptToken:"lease-token",remoteContentId:null,remotePostId:null,scheduledPostId:"post"});
+ mocks.tx={$queryRaw:vi.fn(),swelloOperation:{findUnique:mocks.current}};
  fetcher.mockReset().mockImplementation(async()=>response());
 });
 afterEach(()=>vi.unstubAllEnvs());
@@ -146,28 +150,44 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
 describe("send-time posting window and spacing re-check (incident 2026-10-04)",()=>{
  // 10:16Z is 06:16 EDT: before Swello's 08:00 ET window opens.
  const early={...body,scheduled_for:"2026-09-08T10:16:00Z"};
+ const windowLog="Swello would not accept this time: Boosted posts go out between 8 AM and 2 AM Eastern. Reschedule to Tue, Sep 8, 8:00 AM ET or later.";
  const withSlot=(requestBody:Record<string,unknown>)=>{const op={...make(requestBody),scheduledPostId:"post",accountMapping:{platform:"INSTAGRAM",connectedAccountId:"account"}};mocks.find.mockResolvedValue(op);mocks.claim.mockResolvedValue({...op,version:1,attemptToken:"lease-token"});};
- it("outside the window: no Swello call, REFUSED with the code, and a PostLog naming the next slot",async()=>{
+ it("outside the window: no Swello call; REFUSED + target FAILED + post rolled up + WARN log in one transaction; creator notified once",async()=>{
   withSlot(early);
-  expect(await run()).toEqual({status:"REFUSED",reason:"BOOSTED_OUTSIDE_POSTING_WINDOW"});
+  expect(await run()).toEqual({status:"REFUSED",reason:"BOOSTED_OUTSIDE_POSTING_WINDOW",message:windowLog});
   expect(fetcher).not.toHaveBeenCalled();
-  expect(mocks.record).toHaveBeenCalledWith({operationId:"operation",attemptToken:"lease-token",outcome:"REFUSED",refusalCode:"BOOSTED_OUTSIDE_POSTING_WINDOW"},now);
-  expect(mocks.postLog).toHaveBeenCalledWith({data:{scheduledPostId:"post",level:"WARN",message:"Swello would not accept this time: Boosted posts go out between 8 AM and 2 AM Eastern. Reschedule to Tue, Sep 8, 8:00 AM ET or later."}});
+  expect(mocks.record).not.toHaveBeenCalled();
+  expect(mocks.refuse).toHaveBeenCalledWith(mocks.tx,expect.objectContaining({id:"operation"}),{refusalCode:"BOOSTED_OUTSIDE_POSTING_WINDOW",level:"WARN",message:windowLog});
+  expect(mocks.notify).toHaveBeenCalledTimes(1);
+  expect(mocks.notify).toHaveBeenCalledWith({userId:"creator",type:"POST_FAILED",title:"Choose a new time for your Boosted post",body:windowLog,linkUrl:"/posts/post",dedupeKey:"swello-slot-refused:operation"});
+ });
+ it("idempotent: an operation another call already settled is neither failed nor notified again",async()=>{
+  withSlot(early);
+  mocks.current.mockResolvedValue({id:"operation",state:"REFUSED",attemptToken:"lease-token",remoteContentId:null,remotePostId:null});
+  expect((await run()).status).toBe("REFUSED");
+  expect(mocks.refuse).not.toHaveBeenCalled();expect(mocks.notify).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
+ });
+ it("a stale lease (another attempt holds it) settles nothing",async()=>{
+  withSlot(early);
+  mocks.current.mockResolvedValue({id:"operation",state:"ATTEMPTING",attemptToken:"someone-else",remoteContentId:null,remotePostId:null});
+  await run();
+  expect(mocks.refuse).not.toHaveBeenCalled();expect(mocks.notify).not.toHaveBeenCalled();
  });
  it("too close to a sibling on the same remote account: no Swello call, REFUSED",async()=>{
   withSlot(body); // 13:00 ET, inside the window
   const executeRaw=vi.fn(async()=>1);
-  mocks.tx={$executeRaw:executeRaw,connectedAccount:{findMany:async()=>[{platform:"INSTAGRAM",platformUserId:"partner:swello:287",username:"fixture"}]},
-   postTarget:{findMany:async()=>[{scheduledPost:{scheduledAt:new Date("2026-09-08T15:00:00Z")},connectedAccount:{username:"fixture"}}]}};
-  expect(await run()).toEqual({status:"REFUSED",reason:"BOOSTED_POSTS_TOO_CLOSE"});
+  Object.assign(mocks.tx,{$executeRaw:executeRaw,connectedAccount:{findMany:async()=>[{platform:"INSTAGRAM",platformUserId:"partner:swello:287",username:"fixture"}]},
+   postTarget:{findMany:async()=>[{scheduledPost:{scheduledAt:new Date("2026-09-08T15:00:00Z")},connectedAccount:{username:"fixture"}}]}});
+  const result=await run();
+  expect(result).toMatchObject({status:"REFUSED",reason:"BOOSTED_POSTS_TOO_CLOSE"});
   expect(executeRaw).toHaveBeenCalledTimes(1);
   expect(fetcher).not.toHaveBeenCalled();
-  expect(mocks.postLog.mock.calls[0][0].data.message).toBe("Swello would not accept this time: Boosted posts on @fixture need 6 hours between them. Reschedule to Tue, Sep 8, 5:00 PM ET or later.");
+  expect(mocks.refuse.mock.calls[0][2].message).toBe("Swello would not accept this time: Boosted posts on @fixture need 6 hours between them. Reschedule to Tue, Sep 8, 5:00 PM ET or later.");
  });
- it("a clear slot is sent unchanged",async()=>{
+ it("a clear slot is sent unchanged and settles nothing",async()=>{
   withSlot(body);
   expect(await run()).toEqual({status:"RECEIPT_PENDING"});
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).scheduled_for).toBe(body.scheduled_for);
-  expect(mocks.postLog).not.toHaveBeenCalled();
+  expect(mocks.refuse).not.toHaveBeenCalled();expect(mocks.notify).not.toHaveBeenCalled();
  });
 });

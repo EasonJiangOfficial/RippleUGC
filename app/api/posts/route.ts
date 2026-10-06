@@ -1049,7 +1049,9 @@ export async function POST(req: NextRequest) {
       if (delivery.destination === "SWELLO") {
         // The saved post and local credit debit are not confirmed publication.
         // Do not promise automatic retry of an unknown provider outcome.
-        scheduleWarning = delivery.swello?.status === "RECEIPT_PENDING"
+        scheduleWarning = delivery.swello?.status === "REFUSED"
+          ? delivery.swello.message
+          : delivery.swello?.status === "RECEIPT_PENDING"
           ? "Your post was saved and is awaiting publishing confirmation. Check back before its scheduled time."
           : "Your post was saved, but its publishing schedule is not confirmed. It will not be sent through another service. Please contact support before changing or resubmitting it.";
       }

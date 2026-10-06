@@ -12,11 +12,13 @@ import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import { formatBoostedInstant, type BoostedLimits, type BoostedSlotCode } from "@/lib/scheduling/boosted-window";
 import { getBoostedLimits } from "./capabilities";
 import { boostedSlotRefusalNow, sendTimeRefusalLog } from "./boosted-slot-guard";
+import { refuseSwelloScheduleInTx } from "./unknown-schedule-reconciliation";
+import { createNotification } from "@/lib/notification-service";
 
 export type SwelloDispatchResult =
   | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" | "NOT_AUTHORIZED" }
   | { status: "RECEIPT_PENDING" | "UNKNOWN" | "CONFIRMATION_REQUIRED" }
-  | { status: "REFUSED"; reason: BoostedSlotCode };
+  | { status: "REFUSED"; reason: BoostedSlotCode; message: string };
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 /** The reference guarantees no writes for needs_confirmation, but does not
@@ -106,9 +108,31 @@ export async function dispatchSwelloSchedule(
     now: clock(),
   });
   if (refusal) {
-    await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome: "REFUSED", refusalCode: refusal.code }, clock());
-    await prisma.postLog.create({ data: { scheduledPostId: first.scheduledPostId, level: "WARN", message: sendTimeRefusalLog(refusal, ms => formatBoostedInstant(ms, limits)) } }).catch(() => undefined);
-    return { status: "REFUSED", reason: refusal.code };
+    const message = sendTimeRefusalLog(refusal, ms => formatBoostedInstant(ms, limits));
+    // ONE transaction, the same settlement NOT_RECEIVED uses: operation
+    // REFUSED, target FAILED, post rolled up, WARN PostLog. Only the lease this
+    // call holds may settle it, so a second dispatch or tick is a no-op.
+    const applied = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${first.scheduledPostId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${first.scheduledPostId} ORDER BY id FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${first.scheduledPostId} ORDER BY id FOR UPDATE`;
+      const current = await tx.swelloOperation.findUnique({ where: { id: claimed.id } });
+      if (!current || current.state !== "ATTEMPTING" || current.attemptToken !== claimed.attemptToken || current.remoteContentId !== null || current.remotePostId !== null) return false;
+      await refuseSwelloScheduleInTx(tx, current, { refusalCode: refusal.code, level: "WARN", message });
+      return true;
+    });
+    if (applied) {
+      // The existing boosted failure notice (in-app + email), deduped per operation.
+      await createNotification({
+        userId: input.userId,
+        type: "POST_FAILED",
+        title: "Choose a new time for your Boosted post",
+        body: message,
+        linkUrl: `/posts/${first.scheduledPostId}`,
+        dedupeKey: `swello-slot-refused:${claimed.id}`,
+      }).catch(() => undefined);
+    }
+    return { status: "REFUSED", reason: refusal.code, message };
   }
   let outcome: "UNKNOWN" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED" = "UNKNOWN";
   let remoteContentId: number | undefined, remotePostId: string | undefined;

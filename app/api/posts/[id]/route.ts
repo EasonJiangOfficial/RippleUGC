@@ -3309,6 +3309,44 @@ async function patchHandler(
           limits: await getBoostedLimits(),
         }
       : null;
+  // ⛳ A PAST-DUE BOOSTED RELEASE FROM HOLD, judged before any write. Dropping
+  // the hold on a held post whose slot has passed re-times it to now + 5 min
+  // (the release block far below). On the boosted rail that slot is always
+  // inside the 3-hour lead floor, and Swello would never take it, so the
+  // release is refused HERE, with the next slot that clears every rule, and
+  // nothing (hold, flag, campaign, charge) is written. Same predicate as
+  // `releaseFromHold` below, read from inputs that are final at this line.
+  const releasesBoostedPastDue =
+    effectivePremiumRail &&
+    post.status === "PENDING_APPROVAL" &&
+    !reHoldForApproval &&
+    ((nextCampaignId !== undefined && nextCampaignId !== post.campaignId) ||
+      (post.creatorRequireApproval === true && nextCreatorRequireApproval === false)) &&
+    !isPostingPaused() &&
+    Boolean(videoId ?? post.videoId) &&
+    (newDate ?? post.scheduledAt).getTime() <= Date.now();
+  if (releasesBoostedPastDue) {
+    const nowMs = Date.now();
+    const lead = scheduleLeadTime({ boosted: true });
+    const earliest = new Date(earliestScheduleMs(lead, nowMs));
+    const next = await checkBoostedSlot({
+      connectedAccountIds:
+        postToAccountIds ??
+        (await prisma.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+      scheduledAt: earliest,
+      excludePostId: id,
+      limits: boostedSlot?.limits ?? (await getBoostedLimits()),
+    });
+    return NextResponse.json(
+      {
+        error: `This boosted post's time has passed, so releasing it would send it now. ${leadTimeRefusal(lead, nowMs)} Pick a new time, then release it.`,
+        code: "BOOSTED_MIN_LEAD_TIME",
+        earliestAt: earliest.toISOString(),
+        nextAllowedAt: next?.nextAllowedAt ?? earliest.toISOString(),
+      },
+      { status: 400 },
+    );
+  }
   if (boostedSlot) {
     const problem = await checkBoostedSlot(boostedSlot);
     if (problem) {
@@ -3903,7 +3941,7 @@ async function patchHandler(
     // nor an uncertain persistence result grants permission to fall back.
     try {
       const result = await submitReadySwelloPost({ userId: updated.userId, scheduledPostId: id });
-      scheduleWarning = result.status === "RECEIPT_PENDING"
+      scheduleWarning = result.status === "REFUSED" ? result.message : result.status === "RECEIPT_PENDING"
         ? "Swello received the schedule; publishing is pending confirmation."
         : "Your change was saved, but Swello scheduling is not confirmed. This post will not be sent through another publisher.";
     } catch {
