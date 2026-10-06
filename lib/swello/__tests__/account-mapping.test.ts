@@ -99,6 +99,14 @@ describe("verified account auto-import", () => {
     expect(f.tx).toHaveBeenCalledTimes(3);
     expect(f.cursorUpdate).toHaveBeenCalledOnce();
   });
+  it("retries the completed-creator absence check after one recognized write conflict", async () => {
+    f.accountGet.mockResolvedValue(known);
+    const real = f.tx.getMockImplementation()!;
+    f.tx.mockImplementationOnce(real).mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }));
+    expect((await syncVerifiedSwelloAccounts(remote(),now)).counts).toEqual({updated:1});
+    // One account attempt, then the absence check twice.
+    expect(f.tx).toHaveBeenCalledTimes(3);
+  });
   it("bounds persistent write-conflict retries and never retries unrelated errors", async () => {
     const conflict = Object.assign(new Error("conflict"), { code: "P2034" });
     f.tx.mockRejectedValue(conflict);

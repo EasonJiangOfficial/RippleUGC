@@ -231,7 +231,9 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
   // a per-account budget stop returns before this point. Other creators may
   // remain capped without making this creator's complete response partial.
   async function invalidateMissing(mapping: typeof mappings[number], remoteCreator: typeof snapshot.data.creators[number] | undefined) {
-    await prisma.$transaction(async tx => {
+    // Retried like the account import: one Serializable conflict here used to
+    // throw out of the whole sync tick. Every write below is conditional.
+    await withAccountTxRetry(() => prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "User" WHERE id=${mapping.creatorUserId} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${mapping.campaignId} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE id=${mapping.id} FOR UPDATE`;
@@ -246,6 +248,6 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
         await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${account.id} FOR UPDATE`;
         await tx.swelloAccountMapping.updateMany({ where: { id: known.id, creatorMappingId: current.id, connectedAccountId: account.id, observedAt: { lte: now }, connectedAccount: { userId: current.creatorUserId, campaignId: current.campaignId, disconnectedAt: null, platform: "INSTAGRAM", provider: "PARTNER", accessToken: "", providerAccountId: String(known.remoteAccountId), platformUserId: `partner:swello:${known.remoteAccountId}` } }, data: { facebookLinked: null, observedAt: now } });
       }
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 1_000, timeout: 3_000 });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 1_000, timeout: 3_000 }));
   }
 }
