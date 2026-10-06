@@ -2782,7 +2782,10 @@ model ScheduledPost {
 
 model PlannerConfiguration {
   userId String @id
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// onUpdate: NoAction matches the applied 20260908130000_planner_properties
+  /// DDL (inline REFERENCES, Postgres default NO ACTION). Prisma's implicit
+  /// default is CASCADE, which made `migrate diff` report drift on every install.
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   revision Int @default(0)
   config Json
   rows PlannerRowValues[]
@@ -2790,9 +2793,10 @@ model PlannerConfiguration {
 
 model PlannerRowValues {
   postId String @id
-  post ScheduledPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  /// onUpdate: NoAction on both relations: see PlannerConfiguration.user.
+  post ScheduledPost @relation(fields: [postId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   userId String
-  configuration PlannerConfiguration @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  configuration PlannerConfiguration @relation(fields: [userId], references: [userId], onDelete: Cascade, onUpdate: NoAction)
   values Json
   @@index([userId])
 }

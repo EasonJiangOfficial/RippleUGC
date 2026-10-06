@@ -15,6 +15,7 @@ import * as journal from "@/lib/swello/operation-journal";
 import { dispatchSwelloSchedule } from "@/lib/swello/dispatcher";
 import { syncReviewLinkForPost } from "@/lib/review-link/auto-mint";
 import { claimAuthorizedSwelloSchedule } from "@/lib/swello/authorized-claim";
+import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 const db = makeTestPrisma();
 const uid = "swello-atomic-creator", admin = "swello-atomic-admin", cid = "swello-atomic-campaign", postId = "swello-atomic-post", videoId = "swello-atomic-video", creatorMapId = "swello-atomic-creator-map";
 const input = () => ({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" as const });
@@ -45,6 +46,10 @@ async function clear() {
   await db.creditLedgerEntry.deleteMany({ where: { userId: uid } });
   await db.creditAccount.deleteMany({ where: { userId: uid } });
   await db.user.deleteMany({ where: { id: { in: [uid, admin] } } });
+  // The kill switch is a GLOBAL singleton row in the shared test database. Tests
+  // here engage it; leaving it engaged after afterAll halts credit spend for every
+  // later integration file (financial-retry-guards failed only in the full run).
+  await db.creditKillSwitch.updateMany({ where: { id: "default" }, data: { engaged: false } });
 }
 beforeEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllEnvs();
@@ -370,8 +375,15 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
   });
   it("a valid trial schedule expiring during a credit-lock wait is re-evaluated before lease", async () => {
     const initialNow = new Date();
-    await db.user.update({ where: { id: uid }, data: { creatorTrialAcceptedAt: new Date(+initialNow - 7 * 86_400_000 + 3 * 3_600_000), creatorTrialCompletedAt: null } });
-    await db.scheduledPost.update({ where: { id: postId }, data: { scheduledAt: new Date(+initialNow + 2.5 * 3_600_000) } });
+    // Offsets are anchored to BOOSTED_MIN_LEAD_MS, not literal hours: this was
+    // written against a 2h boosted lead (slot +2.5h, trial end +3h), and #1686
+    // raised the producer's minimum to 3h, so a +2.5h slot was refused LEAD_TIME
+    // at prepare() before the lock-wait scenario was ever reached. The slot sits
+    // 30 min past the minimum lead and the trial ends 30 min after the slot, so
+    // the schedule is valid at initialNow and stale once the clock jumps past it.
+    const trialEndsAt = +initialNow + BOOSTED_MIN_LEAD_MS + 3_600_000;
+    await db.user.update({ where: { id: uid }, data: { creatorTrialAcceptedAt: new Date(trialEndsAt - 7 * 86_400_000), creatorTrialCompletedAt: null } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { scheduledAt: new Date(+initialNow + BOOSTED_MIN_LEAD_MS + 1_800_000) } });
     const result = await prepare(); let held!: () => void, release!: () => void;
     const locked = new Promise<void>(resolve => { held = resolve; }); const gate = new Promise<void>(resolve => { release = resolve; });
     const holder = db.$transaction(async tx => {
@@ -380,7 +392,7 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     });
     await locked; let now = initialNow; const fetcher = provider();
     const sending = dispatchSwelloSchedule({ operationId: result.operationIds[0], userId: uid }, { fetch: fetcher, now: () => now });
-    await new Promise(resolve => setTimeout(resolve, 30)); now = new Date(+initialNow + 3 * 3_600_000 + 1); release(); await holder;
+    await new Promise(resolve => setTimeout(resolve, 30)); now = new Date(trialEndsAt + 1); release(); await holder;
     expect((await sending).status).toBe("SKIPPED"); expect(fetcher).not.toHaveBeenCalled();
     expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).state).toBe("INTENT");
   });
