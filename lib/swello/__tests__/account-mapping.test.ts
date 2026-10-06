@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({
   tx: vi.fn(), campaign: vi.fn(), mappingList: vi.fn(), mappingGet: vi.fn(), mappingFind: vi.fn(), mappingCreate: vi.fn(), rotate: vi.fn(), cursorUpdate: vi.fn(),
-  accountGet: vi.fn(), accountList: vi.fn(), accountCreate: vi.fn(), accountUpdate: vi.fn(), occupied: vi.fn(), connectCreate: vi.fn(), connectUpdate: vi.fn(), attribution: vi.fn(),
+  accountGet: vi.fn(), accountList: vi.fn(), accountCreate: vi.fn(), accountUpdate: vi.fn(), occupied: vi.fn(), connectCreate: vi.fn(), connectUpdate: vi.fn(), attribution: vi.fn(), legacyElsewhere: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   $transaction: f.tx, swelloCreatorMapping: { findMany: f.mappingList, updateMany: f.rotate },
@@ -20,13 +20,13 @@ beforeEach(() => {
   f.mappingCreate.mockResolvedValue(mapping); f.rotate.mockResolvedValue({count:1});
   f.campaign.mockResolvedValue({id:"c1",userId:"u1",fulfilment:"BOOSTED",archivedAt:null,user:{role:"CREATOR",isCreatorEnabled:false}});
   f.accountGet.mockResolvedValue(null); f.occupied.mockResolvedValue(null); f.connectCreate.mockResolvedValue(connected);
-  f.accountList.mockResolvedValue([]);
+  f.accountList.mockResolvedValue([]); f.legacyElsewhere.mockResolvedValue([]);
   f.tx.mockImplementation(async callback => callback({
     $queryRaw: vi.fn().mockResolvedValue([]),
     campaign:{findUnique:f.campaign},
     swelloCreatorMapping:{findUnique:f.mappingGet,findFirst:f.mappingFind,create:f.mappingCreate,update:f.cursorUpdate},
     swelloAccountMapping:{findUnique:f.accountGet,findMany:f.accountList,create:f.accountCreate,update:f.accountUpdate},
-    connectedAccount:{findFirst:f.occupied,create:f.connectCreate,update:f.connectUpdate},
+    connectedAccount:{findFirst:f.occupied,findMany:f.legacyElsewhere,create:f.connectCreate,update:f.connectUpdate},
     adminAccountConnection:{create:f.attribution},
   }));
 });
@@ -98,6 +98,14 @@ describe("verified account auto-import", () => {
     // Two account attempts plus the normal completed-creator absence check.
     expect(f.tx).toHaveBeenCalledTimes(3);
     expect(f.cursorUpdate).toHaveBeenCalledOnce();
+  });
+  it("retries the completed-creator absence check after one recognized write conflict", async () => {
+    f.accountGet.mockResolvedValue(known);
+    const real = f.tx.getMockImplementation()!;
+    f.tx.mockImplementationOnce(real).mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }));
+    expect((await syncVerifiedSwelloAccounts(remote(),now)).counts).toEqual({updated:1});
+    // One account attempt, then the absence check twice.
+    expect(f.tx).toHaveBeenCalledTimes(3);
   });
   it("bounds persistent write-conflict retries and never retries unrelated errors", async () => {
     const conflict = Object.assign(new Error("conflict"), { code: "P2034" });

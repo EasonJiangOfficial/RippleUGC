@@ -11244,7 +11244,7 @@ model EditTask {
 model SwelloCreatorMapping {
   lastSyncedAccountId Int?
   id String @id @default(cuid())
-  remoteCreatorId Int @unique
+  remoteCreatorId Int
   lastSyncedAt DateTime?
   creatorUserId String
   campaignId String @unique
@@ -11258,6 +11258,9 @@ model SwelloCreatorMapping {
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
   accounts SwelloAccountMapping[]
   @@index([creatorUserId])
+  // One Swello creator may back several boosted deals; exclusivity is per
+  // remote account (SwelloAccountMapping.remoteAccountId @unique).
+  @@index([remoteCreatorId])
 }
 
 /// Stable provider identity survives username changes and local disconnects.
