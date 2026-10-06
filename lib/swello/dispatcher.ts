@@ -30,6 +30,19 @@ function isConfirmationRequired(error: unknown): boolean {
     Object.keys(warning).every(key => ["code", "message"].includes(key)) && (warning.message === undefined || typeof warning.message === "string"));
 }
 
+/** Structure only: kind, HTTP status, allowlisted error code and key names.
+ * Never the provider's free text, caption, media URL or identifiers. */
+export function uncertainAttemptTelemetry(error: unknown): string {
+  if (!(error instanceof SwelloError)) return "kind=UNEXPECTED";
+  const envelope = record(error.response) ? error.response : null;
+  const detail = envelope && record(envelope.error) ? envelope.error : null;
+  const code = detail && typeof detail.code === "string" && /^[a-z0-9_]{1,64}$/.test(detail.code) ? detail.code : "none";
+  const keys = (value: unknown) => record(value) ? Object.keys(value).filter(key => /^[A-Za-z0-9_]{1,64}$/.test(key)).sort().join(",") : "none";
+  const warnings = envelope && Array.isArray(envelope.warnings) ? envelope.warnings : [];
+  const warningCodes = warnings.map(w => record(w) && typeof w.code === "string" && /^[a-z0-9_]{1,64}$/.test(w.code) ? w.code : "?").join(",") || "none";
+  return `kind=${error.kind} status=${error.status ?? "none"} code=${code} keys=${keys(envelope)} errorKeys=${keys(detail)} warnings=${warningCodes} warningKeys=${[...new Set(warnings.map(keys))].join("|") || "none"}`;
+}
+
 const MIN_LEAD_MS = BOOSTED_MIN_LEAD_MS;
 const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
@@ -103,14 +116,15 @@ export async function dispatchSwelloSchedule(
         remoteContentId = response.data.content_id;
         remotePostId = post.id;
         remoteScheduledFor = new Date(post.scheduled_for);
-      }
-    }
+      } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=RECEIPT_MISMATCH posts=${response.data.posts.length} status=${/^[a-z ]{1,32}$/.test(post?.status ?? "") ? post.status : "?"}`);
+    } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=SEND_SKIPPED_AFTER_CLAIM`);
   } catch (error) {
     if (isConfirmationRequired(error)) {
       outcome = "CONFIRMATION_REQUIRED";
       warningCodes = normalizeConfirmationWarningCodes(((error as SwelloError).response as { warnings: { code: string }[] }).warnings.map(warning => warning.code))!;
     }
     // All other errors remain uncertain. No raw envelope, force or refund.
+    else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} ${uncertainAttemptTelemetry(error)}`);
   }
   // Do not catch persistence failure and invent success. The durable lease
   // survives; a later invocation makes it UNKNOWN and never re-POSTs it.
