@@ -2,6 +2,14 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async () => "https://storage.example.invalid/recovery.mp4") }));
+// #1754 enforces Swello's live 08:00-02:00 ET posting window on every write and
+// send path. These fixtures post at "now + N days", so for six hours a night they
+// fell outside it and failed with BOOSTED_OUTSIDE_POSTING_WINDOW. An open window
+// keeps this suite about authorization; the window rule is covered by
+// boosted-slot-guard.test.ts. It also stops the capabilities read reaching the network.
+vi.mock("@/lib/swello/capabilities", () => ({
+  getBoostedLimits: async () => ({ spacingHours: 6, windowOpen: "00:00", windowClose: "24:00", timezone: "America/New_York", minLeadHours: 2, maxDaysOut: 100_000, source: "fallback" }),
+}));
 import { prisma as appDb } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";

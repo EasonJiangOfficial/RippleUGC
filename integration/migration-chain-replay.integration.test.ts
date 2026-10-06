@@ -410,7 +410,11 @@ describe("migration chain replays onto production's applied state", () => {
         "origin/main has migrations this branch does not — the branch is behind main " +
           "and this replay would not model production. Forward-merge origin/main first.",
       ).toEqual([]);
-      expect(pending.length).toBeGreaterThan(0);
+      // No `pending.length > 0` assertion: this file was written on the V2
+      // branch, where a pending set always existed. On `main` itself (and on any
+      // branch with no new migration) pending is legitimately EMPTY, and the test
+      // still proves main's own chain builds, survives the out-of-band DDL of
+      // Phase 1b, re-deploys as a no-op, and has zero drift.
 
       const url = await recreateScratchDb(PRODUCTION_SHAPED_DB);
 
