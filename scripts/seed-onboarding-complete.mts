@@ -98,7 +98,6 @@ const DEFAULT_EMAILS = [
   "admin@ripple.local",
   "editor@ripple.local",
   "easonjiangabc@gmail.com",
-  "katiechen2004@gmail.com",
 ];
 
 const emails = (process.env.EMAILS ?? "")
