@@ -52,6 +52,8 @@ const N = 48000;
 const W = 440;
 /** Creators the owner explicitly removed from the public field. */
 const EXCLUDED_HANDLES = new Set([
+  // 2026-10-09 owner: "remove katie chen from the particle swarm".
+  "@dear.kxtie",
   "@wendy.studying",
   "@therichardlin",
   // 2026-09-08 owner: take these off the landing particle field.
