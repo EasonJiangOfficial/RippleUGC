@@ -150,6 +150,8 @@ export interface FreeTierRevocationPass {
   readonly withheld: ReadonlySet<string>;
   /** Set when Discord rate limited us; the caller persists the deadline and ends the tick. */
   readonly rateLimited?: Extract<DiscordFailure, { kind: "rate_limited" }>;
+  /** Set when Discord answered 401/403 to a removal: the bot cannot kick. Never set for other failures. */
+  readonly authBlocked?: "unauthorized" | "forbidden";
 }
 
 /**
@@ -185,6 +187,7 @@ export async function revokeFreeTierMembers(
   let removed = 0;
   let attempts = 0;
   let stopped = false;
+  let authBlocked: "unauthorized" | "forbidden" | undefined;
   for (const member of candidates) {
     const discordUserId = member.user!.id!;
     if (stopped || attempts >= MAX_REVOCATIONS_PER_TICK) {
@@ -202,6 +205,7 @@ export async function revokeFreeTierMembers(
             "Kick Members, and its role must sit ABOVE the member's highest role. Removals stopped for this tick.",
         );
         stopped = true;
+        authBlocked = result.failure.kind;
       } else {
         console.warn(`[discord/provisioning] could not remove member ${discordUserId}: ${result.failure.kind}; retrying next tick`);
       }
@@ -216,5 +220,5 @@ export async function revokeFreeTierMembers(
       console.log(`[discord/provisioning] dry-run: would remove member ${discordUserId} (user ${userId}) from the community guild`);
     }
   }
-  return { removed, withheld };
+  return { removed, withheld, ...(authBlocked ? { authBlocked } : {}) };
 }

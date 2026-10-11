@@ -23,6 +23,7 @@ import {
   losesDiscordAccess,
   loadDiscordAccessRevocations,
   removeIfStillFreeTier,
+  revokeFreeTierMembers,
   DISCORD_ACCESS_USER_SELECT,
   type DiscordAccessUser,
 } from "../free-tier-access";
@@ -271,6 +272,35 @@ describe("removeIfStillFreeTier — the locked re-check before one kick", () => 
     if (out.ok) throw new Error("unreachable");
     expect(out.failure.kind).toBe("unavailable");
     expect(f.kick).not.toHaveBeenCalled();
+  });
+
+  describe("revokeFreeTierMembers — authBlocked", () => {
+    const full = { ...config, botUserId: "444444444444444444" };
+    const members = [{ user: { id: D1 }, roles: [] }];
+    beforeEach(() => {
+      f.findMany.mockResolvedValue([user()]);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    it.each(["forbidden", "unauthorized"] as const)("is %s when the kick answers it", async (kind) => {
+      f.kick.mockResolvedValue({ ok: false, failure: { kind, message: kind } });
+      const pass = await revokeFreeTierMembers(full as never, members as never, NOW, "enforce");
+      expect(pass.authBlocked).toBe(kind);
+      expect(pass.removed).toBe(0);
+    });
+
+    it("is NOT set when the kick is merely unavailable", async () => {
+      f.kick.mockResolvedValue({ ok: false, failure: { kind: "unavailable", message: "5xx" } });
+      const pass = await revokeFreeTierMembers(full as never, members as never, NOW, "enforce");
+      expect("authBlocked" in pass).toBe(false);
+    });
+
+    it("is NOT set when the removal succeeds", async () => {
+      const pass = await revokeFreeTierMembers(full as never, members as never, NOW, "enforce");
+      expect(pass.removed).toBe(1);
+      expect("authBlocked" in pass).toBe(false);
+    });
   });
 });
 

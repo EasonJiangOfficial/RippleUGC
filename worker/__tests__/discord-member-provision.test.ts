@@ -227,3 +227,37 @@ describe("the app/worker boundary stays clean", () => {
     }
   });
 });
+
+describe("a blocked free-tier removal (bot lacks Kick Members) is loud", () => {
+  it("raises ONE ops alert naming the fix, without stoppedReason", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, freeTierRevokeBlocked: "forbidden" });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    expect(resolveAlertMock).not.toHaveBeenCalled();
+    const input = recordAlertMock.mock.calls[0]![0] as { message: string };
+    expect(input.message).toContain("cannot remove");
+    expect(input.message).toContain("Kick Members");
+    expect(input.message).toContain("Server Settings > Roles");
+    expect(input.message).toContain("above UGC Creator");
+  });
+
+  it("adds the kick advice to an alert that is already being raised", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, failed: 1, freeTierRevokeBlocked: "unauthorized" });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    expect((recordAlertMock.mock.calls[0]![0] as { message: string }).message).toContain("Kick Members");
+  });
+
+  it("does not alert, and resolves, when removals succeed", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, membersRemoved: 2 });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(resolveAlertMock).toHaveBeenCalledTimes(1);
+  });
+});

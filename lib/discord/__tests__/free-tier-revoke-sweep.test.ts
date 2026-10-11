@@ -327,6 +327,35 @@ describe("bounded, and a failure never takes provisioning down with it", () => {
     expect(rowOf(b)).toBeUndefined();
     expect(summary.membersRemoved).toBe(0);
     expect(summary.stoppedReason).toBeUndefined();
+    expect(summary.freeTierRevokeBlocked).toBe("forbidden");
+  });
+
+  it("a 401 on removal sets freeTierRevokeBlocked to unauthorized, still without stoppedReason", async () => {
+    const [a, paid] = [1, 2].map(id);
+    listed = [member(a), member(paid)];
+    store.users = [linked(a), linked(paid, PAID)];
+    restMock.removeGuildMember.mockResolvedValue({ ok: false, failure: { kind: "unauthorized", message: "401" } });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary.freeTierRevokeBlocked).toBe("unauthorized");
+    expect(summary.stoppedReason).toBeUndefined();
+    expect(rowOf(paid)?.supportChannelId).toBeTruthy();
+  });
+
+  it("an unavailable removal is NOT a blocked kick, and a clean removal leaves the field unset", async () => {
+    const [a, b] = [1, 2].map(id);
+    listed = [member(a), member(b)];
+    store.users = [linked(a), linked(b)];
+    restMock.removeGuildMember.mockResolvedValueOnce({ ok: false, failure: { kind: "unavailable", message: "5xx" } });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary.membersRemoved).toBe(1);
+    expect(summary.freeTierRevokeBlocked).toBeUndefined();
+    expect("freeTierRevokeBlocked" in summary).toBe(false);
   });
 
   it("a 429 on removal persists the deadline and ends the tick", async () => {

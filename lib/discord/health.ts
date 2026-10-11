@@ -76,6 +76,7 @@ import {
 } from "./rest";
 import {
   DEFAULT_DISCORD_COMMUNITY_INVITE_URL,
+  discordFreeTierRevokeMode,
   isSnowflake,
   overflowCategoryEnvVars,
   parseSnowflakeList,
@@ -95,6 +96,10 @@ import {
   isProdLikeDiscordRuntime,
 } from "./env";
 import { httpRequest, MessagingApiError } from "@/lib/messaging/http";
+
+// BigInt(), not `1n`: this repo targets ES2017 (see channel-plan.ts).
+const PERM_KICK_MEMBERS = BigInt(1) << BigInt(1);
+const PERM_ADMINISTRATOR = BigInt(1) << BigInt(3);
 
 export type DiscordCheckState = "pass" | "fail" | "unknown";
 
@@ -686,6 +691,48 @@ export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
         ? undefined
         : `In Discord: Server Settings, Roles, drag the bot's own role ABOVE "${role.name}". Position must be strictly greater, not equal.`,
     });
+  }
+
+  // ── 5b. Can the bot REMOVE members? (free-tier removal needs Kick Members) ─
+  //
+  // Computed from @everyone (its role id is the guild id) plus the bot's own
+  // roles; ADMINISTRATOR implies everything. Channel overwrites do not matter
+  // for kicks. Skipped when the owner turned removals off.
+  if (discordFreeTierRevokeMode() !== "off") {
+    const label = "Bot can remove members (Kick Members)";
+    const KICK_FIX =
+      "In Discord: Server Settings, Roles, open the Ripple bot's role and turn on Kick Members. Keep that role above UGC Creator, or removals still 403.";
+    if (roles === null || botRoleIds === null) {
+      checks.push({
+        id: "bot-kick-members",
+        label,
+        state: "unknown",
+        detail: rolesFailure
+          ? `Could not tell. ${describeFailure(rolesFailure)}`
+          : "Not run: the server's roles or the bot's own member record could not be read.",
+        fix: "Resolve the rows above, then re-run.",
+      });
+    } else {
+      let granted = BigInt(0);
+      for (const r of roles) {
+        if (r.id !== guildId && !botRoleIds.includes(r.id)) continue;
+        try {
+          granted |= BigInt(r.permissions ?? "0");
+        } catch {
+          // A malformed permission string grants nothing.
+        }
+      }
+      const ok = (granted & (PERM_KICK_MEMBERS | PERM_ADMINISTRATOR)) !== BigInt(0);
+      checks.push({
+        id: "bot-kick-members",
+        label,
+        state: ok ? "pass" : "fail",
+        detail: ok
+          ? "The bot holds Kick Members (or Administrator), so free-tier removal can run."
+          : "The bot's roles do not include Kick Members or Administrator. Every free-tier removal gets a 403 and nobody is removed.",
+        fix: ok ? undefined : KICK_FIX,
+      });
+    }
   }
 
   // ── 6. Staff-read roles, resolved BY NAME ───────────────────────────────
