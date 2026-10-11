@@ -61,6 +61,7 @@ import {
 } from "@/lib/discord/rest";
 import { buildChannelCapacity } from "@/lib/discord/capacity";
 import { provisionMemberChannels } from "@/lib/discord/provisioning";
+import { DISCORD_ACCESS_USER_SELECT, losesDiscordAccess } from "@/lib/discord/free-tier-access";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import { appUrl } from "@/lib/email/app-url";
 import { sessionIsEditor, type EditorSessionUser } from "@/lib/editor/session";
@@ -197,6 +198,30 @@ async function provisionNow(discordUserId: string, rippleUserId: string): Promis
       "[oauth/discord/link] immediate provisioning failed; the sweep will retry:",
       err instanceof Error ? err.message : String(err),
     );
+  }
+}
+
+/**
+ * True iff this user is NOT entitled to the community guild (free tier, no
+ * active trial), by the SAME predicate the revoke sweep uses. A fresh read, so
+ * it sees the identity link just written. FAILS OPEN: an unreadable user is
+ * "entitled", which is today's behaviour (the predicate's unknown-means-keep
+ * rule), because wrongly withholding a paid member's join is worse than
+ * letting the sweep remove a free one later.
+ */
+async function isNotEntitledToGuild(userId: string): Promise<boolean> {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: DISCORD_ACCESS_USER_SELECT,
+    });
+    return losesDiscordAccess(user);
+  } catch (err) {
+    console.error(
+      "[oauth/discord/link] entitlement read failed; treating as entitled:",
+      err instanceof Error ? err.message : "unknown error",
+    );
+    return false;
   }
 }
 
@@ -337,6 +362,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   // THE LINK IS DONE AND STAYS DONE from here on. Everything below can only
   // change WHICH success message is shown.
+  //
+  // A free-tier member keeps the stored link but is NOT put in the guild: the
+  // revoke sweep would only kick them again. No join, no provisioning.
+  if (await isNotEntitledToGuild(userId as string)) {
+    clearDiscordMembershipCache();
+    return settingsRedirect(baseUrl, "not_entitled");
+  }
+
   const join = await joinCommunityGuild(discordUserId, accessToken);
 
   // Only worth attempting when they are actually in the guild. `skipped` means
