@@ -48,12 +48,14 @@ import { withDiscordIdentityLock } from "./identity-lock";
 import { createOwnedChannel } from "./create-owned-channel";
 import { roomPurposePatch } from "./room-purpose";
 import { ensureEligibleEditingRole, loadEditingEligibleDiscordIds, loadConfirmedLiteDiscordIds, removeConfirmedLiteEditingChannel } from "./editing-entitlement";
+import { revokeFreeTierMembers, type FreeTierRevocationPass } from "./free-tier-access";
 import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
   categoryEnvVarFor,
   discordCreatorRoleId,
   discordEditorRoleId,
+  discordFreeTierRevokeMode,
   nextOverflowCategoryEnvVar,
   resolveChannelCategoryIds,
   getDiscordProvisioningConfig,
@@ -305,6 +307,8 @@ export interface ProvisionSummary {
   readonly capacityBlocked?: number;
   /** Live channel occupancy at the START of the tick. Absent = not read. */
   readonly channelsUsed?: number;
+  /** Free-tier / expired-trial members removed from the guild this tick. */
+  readonly membersRemoved?: number;
 }
 
 const EMPTY_SUMMARY: ProvisionSummary = {
@@ -1427,6 +1431,22 @@ export async function runDiscordMemberProvisioning(
     );
   }
 
+  // ── FREE TIER / EXPIRED TRIAL LOSE ACCESS (owner, 2026-10-11). Only on a
+  //    COMPLETE listing, and BEFORE provisioning, so a member about to be
+  //    removed is never given a room or the creator role first. Their existing
+  //    channels stay (LEAVE POLICY); a paid rejoin reuses them.
+  const revokeMode = discordFreeTierRevokeMode();
+  const revocation: FreeTierRevocationPass = revokeMode !== "off" && listing.complete
+    ? await revokeFreeTierMembers(config.value, listing.members, now, revokeMode)
+    : { removed: 0, withheld: new Set<string>() };
+  let stoppedReason: string | undefined;
+  if (revocation.rateLimited) {
+    await setRetryDeadline(RATE_LIMIT_DEADLINE_NAME, now.getTime() + revocation.rateLimited.retryAfterMs);
+    stoppedReason = `rate limited by Discord while removing free-tier members (retry after ~${Math.ceil(
+      revocation.rateLimited.retryAfterMs / 1000,
+    )}s${revocation.rateLimited.global ? ", global — whole token paused" : ""})`;
+  }
+
   // ONE query for the whole tick — see loadRippleEditorsByDiscordId.
   const editors = await loadRippleEditorsByDiscordId();
   const editingEligibleDiscordIds = await loadEditingEligibleDiscordIds(
@@ -1446,13 +1466,14 @@ export async function runDiscordMemberProvisioning(
   let failed = 0;
   let editorRolesGranted = 0;
   let roleWrites = 0;
-  let stoppedReason: string | undefined;
 
-  for (const member of listing.members) {
+  // A rate limit in the removal pass ends the tick: no member is provisioned.
+  for (const member of stoppedReason ? [] : listing.members) {
     if (provisioned + channelRemovals >= MAX_PROVISIONS_PER_TICK) {
       stoppedReason = `hit the per-tick cap of ${MAX_PROVISIONS_PER_TICK}`;
       break;
     }
+    if (revocation.withheld.has(member.user?.id ?? "")) continue;
 
     // ⚠️ THE ROLE BUDGET IS SEPARATE FROM THE CHANNEL CAP, AND THAT SEPARATION
     // IS LOAD-BEARING. The channel cap above only bites when `provisioned`
@@ -1564,6 +1585,7 @@ export async function runDiscordMemberProvisioning(
     roleWrites,
     overwriteRepairs,
     capacityBlocked,
+    membersRemoved: revocation.removed,
     ...(capacity ? { channelsUsed: capacity.guildTotal } : {}),
     ...(stoppedReason ? { stoppedReason } : {}),
   };
