@@ -2871,11 +2871,12 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
     // Quiet by default: an unconfigured deployment must not print a line every
     // ten minutes forever, and a tick with nothing to do is not news. A tick
     // that stopped early is ALERTED, not merely logged — see the sweep.
-    if (summary.provisioned > 0 || summary.failed > 0 || summary.departed > 0) {
+    const removed = summary.membersRemoved ?? 0;
+    if (summary.provisioned > 0 || summary.failed > 0 || summary.departed > 0 || removed > 0) {
       console.log(
         `[cron] discord provisioning: ${summary.provisioned} provisioned, ` +
           `${summary.alreadyProvisioned} already, ${summary.failed} failed, ` +
-          `${summary.departed} departed (${summary.seen} member(s) seen)` +
+          `${summary.departed} departed, ${removed} removed (free tier) (${summary.seen} member(s) seen)` +
           (summary.stoppedReason ? `. stopped: ${summary.stoppedReason}` : ""),
       );
     }
