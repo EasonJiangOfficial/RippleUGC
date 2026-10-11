@@ -54,6 +54,11 @@ export const DISCORD_LINK_STATUSES = [
    */
   "linked_join_failed",
   "linked_join_blocked",
+  /**
+   * Linked and saved, but the person is on the free tier with no active trial,
+   * so we did not put them in the server. Upgrading is the fix, not a retry.
+   */
+  "not_entitled",
   "already_linked",
   "denied",
   "invalid_state",
@@ -143,6 +148,16 @@ const NOTICES: Readonly<Record<DiscordLinkStatus, DiscordLinkNotice>> = {
     title: "Connected, but our bot could not add you",
     message:
       "Your Discord account is connected and that half is saved. Our own Ripple bot is missing the permission it needs to add people to the server, so it could not put you in. That is on us, not you, and trying again will not help. Use the invite link to join by hand and you are done.",
+    retryLabel: null,
+  },
+  not_entitled: {
+    // The LINK stands; only the guild join was withheld. No retry button:
+    // trying again gives the same answer until the plan changes.
+    status: "not_entitled",
+    tone: "info",
+    title: "Discord is for members",
+    message:
+      "The Ripple Discord is for members on a paid plan or an active trial. Your Discord is linked, and you can join once you upgrade.",
     retryLabel: null,
   },
   already_linked: {

@@ -451,6 +451,60 @@ describe("GET /api/oauth/discord/link/callback", () => {
       expect(httpRequest).toHaveBeenCalledTimes(2);
     });
   });
+
+  // ═══ THE ENTRY GATE ══════════════════════════════════════════════════════
+  //
+  // A free-tier member keeps the stored link but is not put in the guild.
+  describe("entry gate — free tier keeps the link, not the join", () => {
+    /** A plain FREE creator: the one shape `losesDiscordAccess` removes. */
+    const FREE_USER = {
+      id: "user-1", discordUserId: SNOWFLAKE, role: "CREATOR", isCreatorEnabled: false,
+      adminRole: "USER", adminCapabilities: [], isCoachingAccount: false,
+      plan: "FREE", creatorTrialAcceptedAt: null, creatorTrialCompletedAt: null, trialEndsAt: null,
+      stripeSubscriptionId: null, trialDecisionMade: true, creatorTrialGrantedAt: null, scheduledPosts: [],
+      teamMemberships: [], editorProfile: null,
+    };
+    /** The identity lookup (by discordUserId) finds nobody; the entitlement read (by id) returns `user`. */
+    function readsUser(user: unknown) {
+      userFindUnique.mockImplementation(async (args: { where: { discordUserId?: string } }) =>
+        args.where.discordUserId ? null : user,
+      );
+    }
+
+    it("not entitled: link stored, NO join, redirect discord=not_entitled", async () => {
+      configureGuild();
+      mockDiscordOk();
+      readsUser(FREE_USER);
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(location(res)).toBe("https://app.example.com/settings?discord=not_entitled");
+      expect(userUpdate).toHaveBeenCalledTimes(1);
+      expect(userUpdate.mock.calls[0][0].data.discordUserId).toBe(SNOWFLAKE);
+      expect(httpRequest).toHaveBeenCalledTimes(2); // exchange + me, no join
+    });
+
+    it("entitled: unchanged, joins and lands on discord=linked", async () => {
+      configureGuild();
+      mockDiscordOk();
+      readsUser({ ...FREE_USER, plan: "PRO" });
+      httpRequest.mockResolvedValueOnce(undefined);
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(location(res)).toBe("https://app.example.com/settings?discord=linked");
+      expect(httpRequest).toHaveBeenCalledTimes(3);
+    });
+
+    it("entitlement read fails: fails OPEN to today's behaviour", async () => {
+      configureGuild();
+      mockDiscordOk();
+      userFindUnique.mockImplementation(async (args: { where: { discordUserId?: string } }) => {
+        if (args.where.discordUserId) return null;
+        throw new Error("db down");
+      });
+      httpRequest.mockResolvedValueOnce(undefined);
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(location(res)).toBe("https://app.example.com/settings?discord=linked");
+      expect(httpRequest).toHaveBeenCalledTimes(3);
+    });
+  });
 });
 
 vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: (tx: unknown) => Promise<unknown>) => fn((await import("@/lib/prisma")).prisma), discordIdentitySignal: () => undefined }));
