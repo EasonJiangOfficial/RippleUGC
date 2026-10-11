@@ -309,6 +309,12 @@ export interface ProvisionSummary {
   readonly channelsUsed?: number;
   /** Free-tier / expired-trial members removed from the guild this tick. */
   readonly membersRemoved?: number;
+  /**
+   * Set when Discord refused a free-tier removal with 401/403 (the bot lacks
+   * Kick Members or ranks below the member). Provisioning for everyone else
+   * continues and `stoppedReason` stays unset; the worker raises the ops alert.
+   */
+  readonly freeTierRevokeBlocked?: "unauthorized" | "forbidden";
 }
 
 const EMPTY_SUMMARY: ProvisionSummary = {
@@ -1586,6 +1592,7 @@ export async function runDiscordMemberProvisioning(
     overwriteRepairs,
     capacityBlocked,
     membersRemoved: revocation.removed,
+    ...(revocation.authBlocked ? { freeTierRevokeBlocked: revocation.authBlocked } : {}),
     ...(capacity ? { channelsUsed: capacity.guildTotal } : {}),
     ...(stoppedReason ? { stoppedReason } : {}),
   };
