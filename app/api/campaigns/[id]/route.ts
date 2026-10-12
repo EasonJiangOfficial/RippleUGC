@@ -4,6 +4,7 @@
  * DELETE /api/campaigns/[id] — delete a campaign (accounts become unassigned)
  */
 import { NextRequest, NextResponse } from "next/server";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import {
   EDIT_HOLD_REQUEST_SELECT,
 } from "@/lib/posts/editor-hold";
@@ -166,7 +167,7 @@ const patchSchema = z.object({
   // below for brand-sponsored replicas, mirroring dailyVideos.
   budgetCap: z.number().positive().finite().max(MAX_PAY_RATE).nullable().optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
-    (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
+    (val) => val === null || val === undefined || countHashtags(val) <= MAX_HASHTAGS,
     { message: "Maximum 5 hashtags allowed" }
   ),
   notes: z.string().max(10_000).nullable().optional(),

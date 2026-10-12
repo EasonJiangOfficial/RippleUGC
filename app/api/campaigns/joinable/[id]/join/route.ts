@@ -15,6 +15,7 @@
  * SESSION user (requireSession), never resolveActingUserId.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import {
@@ -64,7 +65,7 @@ const finishSchema = z.object({
       (val) =>
         val === null ||
         val === undefined ||
-        (val.match(/#\S+/g) ?? []).length <= 5,
+        countHashtags(val) <= MAX_HASHTAGS,
       { message: "Maximum 5 hashtags allowed" },
     ),
   dailyVideos: z.number().int().min(1).max(30).optional(),

@@ -475,8 +475,9 @@ function publicHashtags(row: PublicReviewRow): readonly string[] {
   return raw
     .split(/\s+/)
     .map((t) => t.trim())
-    .filter((t) => t.length > 0 && t !== "#")
-    .map((t) => (t.startsWith("#") ? t : `#${t}`));
+    .filter((t) => t.length > 0 && t !== "#" && t !== "@")
+    // An @mention is an account, not a hashtag: keep it as typed.
+    .map((t) => (t.startsWith("#") || t.startsWith("@") ? t : `#${t}`));
 }
 
 /** Platform ENUMS, deduped, order preserved. Never the accounts behind them. */

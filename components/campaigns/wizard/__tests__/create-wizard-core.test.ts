@@ -182,6 +182,12 @@ describe("create-wizard-core · summarizeHashtags", () => {
       summarizeHashtags(campaign({ defaultHashtags: "#fyp #studytok #a" })),
     ).toEqual(["#fyp", "#studytok", "#a"]);
   });
+
+  it("lists @mentions alongside hashtags, in typed order", () => {
+    expect(
+      summarizeHashtags(campaign({ defaultHashtags: "#fyp @nike words #a" })),
+    ).toEqual(["#fyp", "@nike", "#a"]);
+  });
 });
 
 describe("create-wizard-core · summarizePay", () => {

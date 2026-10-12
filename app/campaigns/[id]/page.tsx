@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
@@ -2995,16 +2996,15 @@ export default function CampaignDetailPage() {
                 value={draftHashtags}
                 onChange={(e) => {
                   const val = e.target.value;
-                  const count = (val.match(/#\S+/g) ?? []).length;
-                  if (count <= 5) setDraftHashtags(val);
+                  if (countHashtags(val) <= MAX_HASHTAGS) setDraftHashtags(val);
                 }}
-                placeholder="#brand #marketing #ugc"
+                placeholder="#brand #marketing #ugc @yourbrand"
                 rows={2}
                 className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
               />
               <div className="flex items-center justify-between">
-                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-[var(--color-warning)]" : "text-themed-dim"}`}>
-                  {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
+                <span className={`text-xs ${countHashtags(draftHashtags) >= MAX_HASHTAGS ? "text-[var(--color-warning)]" : "text-themed-dim"}`}>
+                  {countHashtags(draftHashtags)} / {MAX_HASHTAGS} hashtags · @mentions don&apos;t count
                 </span>
                 <div className="flex gap-2">
                   <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
