@@ -110,7 +110,11 @@ export default function TeamInviteAcceptPage({
         toast.error(data.error ?? "Could not join");
         return;
       }
-      toast.success(`Joined ${orgName}!`);
+      toast.success(
+        data.alreadyMember
+          ? `You're already on ${orgName}'s team`
+          : `Joined ${orgName}!`,
+      );
       // A pre-existing session's membership claims refresh on the periodic
       // re-check; navigate now and the workspace guard settles within minutes.
       router.push(data.redirectTo ?? "/");
@@ -171,7 +175,11 @@ export default function TeamInviteAcceptPage({
       toast.error(data.error ?? "Could not join");
       return false;
     }
-    toast.success(`Welcome to ${orgName}!`);
+    toast.success(
+      data.alreadyMember
+        ? `You're already on ${orgName}'s team`
+        : `Welcome to ${orgName}!`,
+    );
     router.push(data.redirectTo ?? "/");
     router.refresh();
     return true;
