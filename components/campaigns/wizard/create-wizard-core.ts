@@ -59,7 +59,7 @@ export interface CreateWizardStepDef {
 export const CREATE_WIZARD_STEPS: readonly CreateWizardStepDef[] = [
   { id: "fulfilment", label: "Normal or boosted" },
   { id: "basics", label: "Name & color" },
-  { id: "hashtags", label: "Default hashtags" },
+  { id: "hashtags", label: "Default hashtags & @mentions" },
   { id: "daily-limit", label: "Daily video limit" },
   { id: "pay", label: "Pay structure" },
   { id: "accounts", label: "Connect accounts" },

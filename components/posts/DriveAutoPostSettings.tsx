@@ -1622,7 +1622,7 @@ export function DriveAutoPostSettings({
               <div className="mb-5" data-testid="drive-default-hashtags">
                 <label className="flex items-center gap-2 text-sm font-medium text-themed-muted mb-2">
                   <Hash className="w-4 h-4" />
-                  Default hashtags
+                  Default hashtags &amp; @mentions
                   {/* Optional, and said plainly: an empty value is a normal,
                       supported state, not a warning. */}
                   {driveCampaignHasNoHashtags && (

@@ -287,7 +287,7 @@ describe("JoinCampaignWizard · entry is a read-only preview (ZERO writes)", () 
     render(<JoinCampaignWizardPage />);
     await chooseFulfilment(user, "normal");
 
-    await screen.findByRole("heading", { name: /default hashtags/i });
+    await screen.findByRole("heading", { name: /default hashtags & @mentions/i });
     expect(previewGets()).toHaveLength(1);
     // The preview was a GET, not a POST — nothing was written at entry.
     expect(joinPostCalls()).toHaveLength(0);

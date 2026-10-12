@@ -1704,7 +1704,7 @@ export default function CampaignDetailPage() {
       if (res.ok) {
         setCampaign((prev) => prev ? { ...prev, defaultHashtags: data.defaultHashtags } : prev);
         setEditingHashtags(false);
-        toast.success("Default hashtags saved");
+        toast.success("Default hashtags & @mentions saved");
       } else {
         const msg = typeof data.error === "string" ? data.error : "Failed to save hashtags";
         toast.error(msg);
@@ -2978,7 +2978,7 @@ export default function CampaignDetailPage() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Hash className="w-4 h-4 text-themed-dim" />
-              <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
+              <span className="text-sm font-medium text-themed-muted">Default Hashtags &amp; @mentions</span>
             </div>
             {!editingHashtags && !brandControlled && (
               <button
@@ -3023,7 +3023,7 @@ export default function CampaignDetailPage() {
             </div>
           ) : (
             <p className="mt-1 text-sm text-themed-dim break-words">
-              {campaign.defaultHashtags || "No default hashtags set"}
+              {campaign.defaultHashtags || "No default hashtags or @mentions set"}
             </p>
           )}
         </Card>
