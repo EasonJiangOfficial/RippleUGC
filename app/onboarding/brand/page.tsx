@@ -2229,7 +2229,7 @@ function BrandSettingsView() {
             </div>
 
             <div>
-              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Default Hashtags</label>
+              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Default Hashtags &amp; @mentions</label>
               <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center gap-2 text-themed">
                 <Hash className="h-4 w-4 text-themed-dim" />
                 #acme #ugc #skincare

@@ -297,7 +297,7 @@ describe("CreateCampaignWizard · driver flow", () => {
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
     // ── Step 3: hashtags → buffered ───────────────────────────────────
-    await screen.findByRole("heading", { name: /default hashtags/i });
+    await screen.findByRole("heading", { name: /default hashtags & @mentions/i });
     expect(screen.getByText(/3\/7/)).toBeInTheDocument();
     await user.type(screen.getByLabelText(/hashtags/i), "#a #b");
     await user.click(screen.getByRole("button", { name: /continue/i }));

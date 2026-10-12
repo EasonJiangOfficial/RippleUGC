@@ -89,19 +89,19 @@ export function SetDefaultHashtagsPrompt({
         throw new Error(
           typeof d.error === "string"
             ? d.error
-            : "Failed to save default hashtags",
+            : "Failed to save default hashtags & @mentions",
         );
       }
       toast.success(
         trimmed
-          ? `Default hashtags saved for ${campaignName}`
-          : `Default hashtags cleared for ${campaignName}`,
+          ? `Default hashtags & @mentions saved for ${campaignName}`
+          : `Default hashtags & @mentions cleared for ${campaignName}`,
       );
       onSaved(trimmed);
       setOpen(false);
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Failed to save default hashtags",
+        err instanceof Error ? err.message : "Failed to save default hashtags & @mentions",
       );
     } finally {
       setSaving(false);
@@ -120,7 +120,7 @@ export function SetDefaultHashtagsPrompt({
         data-testid="set-default-hashtags-prompt"
       >
         <Hash className="w-3 h-3" />
-        Set default hashtags for this UGC deal
+        Set default hashtags &amp; @mentions for this UGC deal
       </button>
     );
   }
@@ -145,7 +145,7 @@ export function SetDefaultHashtagsPrompt({
         }}
         maxLength={2200}
         placeholder="#brand #marketing #ugc @yourbrand"
-        aria-label="Default hashtags for this UGC deal"
+        aria-label="Default hashtags & @mentions for this UGC deal"
         className="w-full glass-input p-2.5 text-sm"
         data-testid="set-default-hashtags-input"
       />

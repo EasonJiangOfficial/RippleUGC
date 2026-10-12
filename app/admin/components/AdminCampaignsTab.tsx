@@ -1177,7 +1177,7 @@ export default function AdminCampaignsTab() {
                   </div>
 
                   <div>
-                    <label className={labelCls}>Default hashtags (max 5 · @mentions don&apos;t count)</label>
+                    <label className={labelCls}>Default hashtags &amp; @mentions (max 5 hashtags)</label>
                     <input
                       value={editor.defaultHashtags}
                       onChange={(e) => setEditor({ ...editor, defaultHashtags: e.target.value })}
