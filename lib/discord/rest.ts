@@ -350,6 +350,35 @@ export async function addGuildMember(
 }
 
 /**
+ * DELETE /guilds/{guild}/members/{user} — REMOVE (KICK) A MEMBER. Not a ban:
+ * they can rejoin. Needs KICK_MEMBERS and a bot role above the member's
+ * highest role; either missing is a 403 (`forbidden`). A 404 means they are
+ * already gone, which is the outcome the caller wanted.
+ *
+ * `auditLogReason`, when given, shows in the server's audit log. Discord wants
+ * it URL-encoded and at most 512 characters.
+ */
+export async function removeGuildMember(
+  botToken: string,
+  guildId: string,
+  discordUserId: string,
+  auditLogReason?: string,
+): Promise<DiscordResult<null>> {
+  const headers = botAuth(botToken);
+  if (auditLogReason) headers["X-Audit-Log-Reason"] = encodeURIComponent(auditLogReason.slice(0, 512));
+  try {
+    await httpRequest<unknown>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
+      { method: "DELETE", headers },
+    );
+    return { ok: true, value: null };
+  } catch (err) {
+    const failure = classifyDiscordError(err);
+    return failure.kind === "not_found" ? { ok: true, value: null } : { ok: false, failure };
+  }
+}
+
+/**
  * GET /guilds/{guild}/members?limit&after — one page of the member list.
  *
  * Discord caps `limit` at 1000 and paginates by the HIGHEST user id seen

@@ -232,6 +232,30 @@ export function discordCreatorRoleId(): string | null {
   return isSnowflake(raw) ? raw : null;
 }
 
+/**
+ * Kill switch for removing free-tier / expired-trial members from the guild.
+ * DISCORD_FREE_TIER_REVOKE: "off" = no removals, "dry-run" = log who would be
+ * removed and change nothing. Anything else, or unset, = enforce. Case is
+ * ignored so "OFF" typed in a hurry still turns it off.
+ */
+export type DiscordFreeTierRevokeMode = "enforce" | "dry-run" | "off";
+function revokeMode(name: string): DiscordFreeTierRevokeMode {
+  const raw = readTrimmed(name)?.toLowerCase();
+  return raw === "off" || raw === "dry-run" ? raw : "enforce";
+}
+export function discordFreeTierRevokeMode(): DiscordFreeTierRevokeMode {
+  return revokeMode("DISCORD_FREE_TIER_REVOKE");
+}
+
+/**
+ * Kill switch for removing UNLINKED members after the link deadline
+ * (lib/discord/unlinked-deadline.ts). DISCORD_UNLINKED_REVOKE reads exactly
+ * like DISCORD_FREE_TIER_REVOKE, and the two are independent.
+ */
+export function discordUnlinkedRevokeMode(): DiscordFreeTierRevokeMode {
+  return revokeMode("DISCORD_UNLINKED_REVOKE");
+}
+
 /** Category (channel type 4) that a RIPPLE EDITOR's own channels are filed under. */
 export function discordEditorCategoryId(): string | null {
   const raw = readTrimmed("DISCORD_EDITOR_CATEGORY_ID");

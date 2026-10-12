@@ -52,16 +52,16 @@ describe("the redirect notices", () => {
         (m) => m[1],
       ),
     );
-    // 9 original outcomes + the two the automatic guild join added.
-    expect(emitted.size).toBe(11);
+    // 9 original outcomes + the two the automatic guild join added + not_entitled.
+    expect(emitted.size).toBe(12);
     expect([...emitted].sort()).toEqual([...DISCORD_LINK_STATUSES].sort());
   });
 
   it("gives every status its own distinct title and message", () => {
     const notices = allDiscordLinkNotices();
-    expect(notices).toHaveLength(11);
-    expect(new Set(notices.map((n) => n.title)).size).toBe(11);
-    expect(new Set(notices.map((n) => n.message)).size).toBe(11);
+    expect(notices).toHaveLength(12);
+    expect(new Set(notices.map((n) => n.title)).size).toBe(12);
+    expect(new Set(notices.map((n) => n.message)).size).toBe(12);
   });
 
   it("offers no retry where retrying cannot help", () => {
@@ -69,7 +69,7 @@ describe("the redirect notices", () => {
     // absent: a retry button would blame the user and then fail identically.
     // `linked_join_blocked` is the same class — our bot is missing a Discord
     // permission, so a retry would fail identically and read as their fault.
-    const UNFIXABLE_BY_RETRY = ["linked", "not_configured", "linked_join_blocked"];
+    const UNFIXABLE_BY_RETRY = ["linked", "not_configured", "linked_join_blocked", "not_entitled"];
     for (const s of UNFIXABLE_BY_RETRY) {
       expect(
         describeDiscordLinkStatus(s as (typeof DISCORD_LINK_STATUSES)[number]).retryLabel,
@@ -149,6 +149,14 @@ describe("the redirect notices", () => {
       /trying again will not help/i,
     );
     expect(describeDiscordLinkStatus("linked_join_failed").retryLabel).toBe("Try again");
+  });
+
+  it("tells a free-tier member the link is saved and the fix is upgrading", () => {
+    const n = describeDiscordLinkStatus("not_entitled");
+    expect(n.title).toBe("Discord is for members");
+    expect(n.message.toLowerCase()).toContain("linked");
+    expect(n.message.toLowerCase()).toContain("upgrade");
+    expect(n.retryLabel).toBeNull();
   });
 
   it("does not let the success notice ASSERT a guild membership", () => {

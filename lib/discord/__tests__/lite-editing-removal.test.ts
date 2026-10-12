@@ -95,6 +95,14 @@ it("keeps unknown, staff and privileged live Discord members", async () => {
   f.roles.mockResolvedValue({ok:true,value:[{id:"admin",permissions:"8"}]});
   expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled();
 });
+it("keeps a live member without the creator role", async () => {
+  f.member.mockResolvedValue({ok:true,value:{user:{id:"d1"},roles:["999999999999999999"]}});
+  expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();
+});
+it.each(["roles","guild"] as const)("keeps when the live %s read fails", async (read) => {
+  f[read].mockResolvedValue({ok:false,failure:{kind:"unavailable",message:"down"}});
+  expect(await run()).toEqual({ok:true,value:false}); expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();
+});
 it("dry run validates but never deletes or clears", async () => {
   expect(await removeConfirmedLiteEditingChannel(config,"d1","r1","editing",{dryRun:true})).toEqual({ok:true,value:true});
   expect(f.remove).not.toHaveBeenCalled(); expect(f.clear).not.toHaveBeenCalled();

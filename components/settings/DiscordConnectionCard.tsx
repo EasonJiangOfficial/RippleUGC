@@ -119,13 +119,20 @@ function WithJoinLink({
   sentenceKey,
   t,
   inviteUrl,
-  linked,
+  communityInviteAllowed,
+  plain = false,
 }: {
   sentenceKey: "discord.description" | "discord.notConnected";
   t: Translator<"workspace">;
   inviteUrl?: string;
-  /** Whether this user has connected their Discord to Ripple. */
-  linked: boolean;
+  /**
+   * TRUE only when the community invite may be an anchor: the user is linked AND
+   * the server has said `entitled: true`. Loading, a failed load, unlinked and
+   * not entitled all render the words as plain text.
+   */
+  communityInviteAllowed: boolean;
+  /** Not entitled: the label as plain text for ANY invite, so the sentence stays whole but carries no invite. */
+  plain?: boolean;
 }) {
   const [before, after = ""] = t(sentenceKey).split("{joinLink}");
   // 2026-10-12 owner: members must "connect their discord by October 15th or
@@ -137,7 +144,7 @@ function WithJoinLink({
   return (
     <>
       {before}
-      {isCommunityInvite && !linked ? (
+      {plain || (isCommunityInvite && !communityInviteAllowed) ? (
         <span data-testid="discord-join-server-text">{t("discord.joinLink")}</span>
       ) : (
         <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
@@ -177,6 +184,8 @@ export interface LinkStatus {
    * Straight from `DiscordMemberProvision.provisionedAt`; never re-derived.
    */
   provisioned?: boolean | null;
+  /** FALSE = free tier or expired trial: the sweep kicks them, so no invite anywhere. Absent = entitled. */
+  entitled?: boolean;
 }
 
 /**
@@ -344,7 +353,24 @@ export function DiscordConnectionCardView({
    */
   const t = useEditorT("workspace");
   const linked = status?.linked === true;
-  const serverHalf = serverHalfPanel(status, t);
+  // The community invite is an anchor only once the server has CONFIRMED
+  // entitlement: never while loading, after a failed load, or for a free user.
+  const communityInviteAllowed = linked && status?.entitled === true;
+  const isCommunityInvite = (inviteUrl ?? DISCORD_INVITE_URL) === DISCORD_INVITE_URL;
+  /**
+   * NOT ENTITLED = the notice already says they cannot join until they upgrade.
+   * The server half ("you have not joined yet, joining takes one click") and the
+   * description's invite link would offer the exact thing the notice withholds,
+   * and the sweep would kick them within minutes. Show the upgrade copy alone.
+   */
+  // SERVER-DRIVEN too: the `?discord=` param is stripped after one render, so a
+  // kicked free user reloading /settings must still get no invite (they would
+  // rejoin, be kicked next tick, and loop).
+  const notEntitled = notice?.status === "not_entitled" || status?.entitled === false;
+  const upgradeNotice = linked && status?.entitled === false && notice?.status !== "not_entitled"
+    ? describeDiscordLinkStatus("not_entitled")
+    : null;
+  const serverHalf = notEntitled ? null : serverHalfPanel(status, t);
   const linkedAtLabel = (() => {
     if (!status?.linkedAt) return null;
     const d = new Date(status.linkedAt);
@@ -360,12 +386,21 @@ export function DiscordConnectionCardView({
       <SettingsCardHeader
         icon={DiscordIcon}
         title="Discord"
-        description={<WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} linked={linked} />}
+        description={
+          // Not entitled: no description at all. Its only invite sits mid-sentence,
+          // and the not_entitled notice already explains.
+          notEntitled ? undefined : (
+            <WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} communityInviteAllowed={communityInviteAllowed} />
+          )
+        }
       />
 
       <div className="space-y-4">
         {notice && (
           <DiscordLinkCallbackNotice notice={notice} onRetry={onConnect} />
+        )}
+        {upgradeNotice && (
+          <DiscordLinkCallbackNotice notice={upgradeNotice} onRetry={onConnect} />
         )}
 
         {isLoading ? (
@@ -438,7 +473,7 @@ export function DiscordConnectionCardView({
               >
                 <p className="text-sm font-medium text-themed">{serverHalf.title}</p>
                 <p className="mt-1 text-sm text-themed-muted">{serverHalf.body}</p>
-                {serverHalf.offerInvite && (
+                {serverHalf.offerInvite && (!isCommunityInvite || communityInviteAllowed) && (
                   <p className="mt-2 text-sm text-themed-muted">
                     <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
                   </p>
@@ -526,13 +561,13 @@ export function DiscordConnectionCardView({
            */
           <div data-testid="discord-not-connected" className="space-y-2.5">
             <p className="text-sm text-themed-muted">
-              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} linked={false} />{" "}
+              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} communityInviteAllowed={false} plain={notEntitled} />
               {/* ⚠️ ENGLISH LITERAL ON PURPOSE, and the one string on this card
                   that is. It is pinned verbatim by DiscordConnectionCard.test
                   ("one step and not two") as the claim the `guilds.join` scope
-                  earns, so it is asserted rather than translated. */}
-              Connecting also puts you in the Ripple server, so this is one step
-              and not two.
+                  earns, so it is asserted rather than translated. Not entitled:
+                  the callback links but does not add them, so it is withheld. */}
+              {!notEntitled && " Connecting also puts you in the Ripple server, so this is one step and not two."}
             </p>
             <button
               type="button"
@@ -552,9 +587,14 @@ export function DiscordConnectionCardView({
             </p>
             {/* Being in the server and being SET UP are minutes apart, and the
                 card says so before the wait rather than after the complaint. */}
-            <p data-testid="discord-setup-wait" className="text-sm text-themed-muted">
-              {t("discord.setupWait")} {t("discord.joinFaster")}
-            </p>
+            {!notEntitled && (
+              <p data-testid="discord-setup-wait" className="text-sm text-themed-muted">
+                {t("discord.setupWait")}
+                {/* "Joining with the link above" only makes sense when the card
+                    actually shows the community invite above it. */}
+                {!isCommunityInvite || communityInviteAllowed ? ` ${t("discord.joinFaster")}` : null}
+              </p>
+            )}
           </div>
         )}
       </div>
