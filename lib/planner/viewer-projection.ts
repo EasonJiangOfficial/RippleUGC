@@ -41,6 +41,9 @@ export const VIEWER_POST_SELECT = {
   campaignId: true,
   sortOrder: true,
   editorState: true,
+  // Creator's hand-off note. Projected ONLY where the raw video url is (editor
+  // and the creator's own views), see projectViewerPost.
+  editorHandOffNote: true,
   // Editor timing — MONEY-FREE net ms + break count.
   editNetMs: true,
   editBreakCount: true,
@@ -80,6 +83,7 @@ export interface ProjectableScheduledPost {
   campaignId: string | null;
   sortOrder: number | null;
   editorState: string;
+  editorHandOffNote?: string | null;
   editNetMs: number;
   editBreakCount: number;
   referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
@@ -143,6 +147,9 @@ export function projectViewerPost(
     referenceVideoType: row.referenceVideoType,
     referenceVideoId: row.referenceVideoId,
     referenceVideoSnapshot: row.referenceVideoSnapshot ?? null,
+    // Same bound as the raw video url: the assigned editor and the creator who
+    // wrote it. VA / dashboard / leader projections pass false and get no key.
+    ...(includeVideoUrl ? { handOffNote: row.editorHandOffNote ?? null } : {}),
   };
 }
 

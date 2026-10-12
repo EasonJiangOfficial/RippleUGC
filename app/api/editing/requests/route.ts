@@ -118,7 +118,7 @@ const bodySchema = z.object({
     (val) => !val || !val.startsWith("[Tutorial] "),
     { message: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
   ),
-  notes: z.string().max(5000).nullish(),
+  notes: z.string().trim().max(5000).nullish(),
   videoCount: z.number().int().min(1).max(20).default(1),
   /**
    * SERVER-MINTED KEYS ONLY — the client sends nothing else about a file.
@@ -395,7 +395,7 @@ async function postHandler(req: NextRequest) {
     campaignId: parsed.data.campaignId ?? null,
     title: parsed.data.title ?? null,
     caption: parsed.data.caption ?? null,
-    notes: parsed.data.notes ?? null,
+    notes: parsed.data.notes || null,
     videoCount: parsed.data.videoCount,
     assets: verified.assets,
     revalidateAssets: async () => {

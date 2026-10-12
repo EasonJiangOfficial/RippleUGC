@@ -677,6 +677,8 @@ export async function notifyEditorsVideoHandedOff(params: {
    * true here too, so an unassigned id notifies no one.
    */
   editorUserId?: string | null;
+  /** Creator's hand-off note. Appended to the body; absent keeps the body byte-identical. */
+  note?: string | null;
 }): Promise<void> {
   const assignments = await prisma.editorAssignment.findMany({
     where: {
@@ -694,7 +696,10 @@ export async function notifyEditorsVideoHandedOff(params: {
   const creatorName = creator?.name?.trim() || "A creator";
   const label = normalizeVideoLabel(params.videoLabel);
   const title = "Video ready for editing";
-  const body = `${creatorName} handed off "${label}" for editing.`;
+  const note = params.note?.trim();
+  const body = note
+    ? `${creatorName} handed off "${label}" for editing. Notes: ${note}`
+    : `${creatorName} handed off "${label}" for editing.`;
   const linkUrl = "/editor";
   const type = "EDITOR_VIDEO_HANDOFF";
 

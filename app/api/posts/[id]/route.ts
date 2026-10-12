@@ -2261,6 +2261,12 @@ async function patchHandler(
     if (footageAction === "HAND_OFF" && handOffEditorChoice) {
       footageWorkflowPatch.editedByUserId = handOffEditorChoice;
     }
+    // Every non-pool hand-off (named, or the legacy omit-the-id one) writes the
+    // note, so a blank or absent one CLEARS a stale note from an earlier round.
+    // The pool branch returned above and keeps EditRequest.notes.
+    if (footageAction === "HAND_OFF") {
+      footageWorkflowPatch.editorHandOffNote = parsed.data.handOffNotes || null;
+    }
     // ─── THE REMAKE UNHOOK ────────────────────────────────────────────────
     // Leaving `editedVideoId` set publishes the video the creator just asked
     // to be remade. The phase flip to EDITING holds the row (reason 1 of
@@ -6083,6 +6089,7 @@ async function patchHandler(
               // Without this every assigned editor in every org was told, which
               // is the cross-org leak the send path must not recreate.
               editorUserId: handOffEditorChoice,
+              note: parsed.data.handOffNotes || undefined,
             });
     void notify().catch((err) =>
       console.warn(`[posts] editor notify failed for ${id}:`, err),

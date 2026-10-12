@@ -70,6 +70,19 @@ beforeEach(() => {
 });
 
 describe("getEditorPlanner", () => {
+  it("projects the hand-off note for the assigned editor, bounded by creatorUserIds", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      dbRow({ editorHandOffNote: "Keep the jump cuts" }),
+      dbRow({ id: "post-2" }),
+    ]);
+    const out = await getEditorPlanner(["creator-a"]);
+    expect(out.posts.map((p) => p.handOffNote)).toEqual(["Keep the jump cuts", null]);
+    const arg = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
+    expect(arg.select.editorHandOffNote).toBe(true);
+    // An unassigned editor has no creator ids: no read, so no note.
+    expect((await getEditorPlanner([])).posts).toEqual([]);
+  });
+
   it("queries the EDITING + FEEDBACK sections, scoped to the passed creatorUserIds", async () => {
     await getEditorPlanner(["creator-a", "creator-b"]);
     const arg = mockPrisma.scheduledPost.findMany.mock.calls[0][0];

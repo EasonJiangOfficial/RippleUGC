@@ -101,6 +101,26 @@ describe("GET /api/editor/jobs", () => {
     ]);
   });
 
+  it("projects the hand-off note on the job detail, inside the same assignment bound", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", editorHandOffNote: "Warm colour grade" }),
+      post({ id: "p2" }),
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as {
+      rows: { id: string; detail: { handOffNote?: string | null } }[];
+    };
+    expect(body.rows.map((r) => r.detail.handOffNote)).toEqual(["Warm colour grade", null]);
+    // Bound unchanged: only this editor's assigned creators are ever read.
+    expect(mockPostFindMany.mock.calls[0][0].where.userId).toEqual({ in: ["c1", "c2"] });
+  });
+
+  it("an editor with no assignment to the creator never reads the post (no note)", async () => {
+    mockRequireEditor.mockResolvedValue({ userId: "e9", creatorUserIds: [], error: null });
+    expect(await (await GET()).json()).toEqual({ rows: [] });
+    expect(mockPostFindMany).not.toHaveBeenCalled();
+  });
+
   it("derives the state with the shared function, not a second vocabulary", async () => {
     mockPostFindMany.mockResolvedValue([
       post({ id: "working", editorState: "IN_PROGRESS" }),

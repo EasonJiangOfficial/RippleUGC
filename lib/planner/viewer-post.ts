@@ -94,6 +94,10 @@ export interface ViewerPlannerPost {
   // editor planner only (lib/editor/planner.ts), never by the pure
   // projection — undefined on the VA / creator boards.
   readonly latestRevisionNote?: string | null;
+  // ─── Creator's hand-off note — editor and the creator's own views only ───
+  // ScheduledPost.editorHandOffNote, set by a non-pool hand-off. Absent on the
+  // VA / dashboard / leader projections (includeVideoUrl=false).
+  readonly handOffNote?: string | null;
 }
 
 export interface ViewerPlanner {

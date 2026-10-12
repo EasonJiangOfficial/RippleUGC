@@ -65,6 +65,20 @@ beforeEach(() => {
 });
 
 describe("notifyEditorsVideoHandedOff", () => {
+  it("appends the hand-off note to the body; no note keeps the body byte-identical", async () => {
+    mockPrisma.editorAssignment.findMany.mockResolvedValue([{ editorUserId: "editor-1" }]);
+    const base = { creatorUserId: "creator-1", postId: "post-n", videoLabel: "Gym vlog" };
+
+    await notifyEditorsVideoHandedOff(base);
+    await notifyEditorsVideoHandedOff({ ...base, postId: "post-n2", note: "   " });
+    await notifyEditorsVideoHandedOff({ ...base, postId: "post-n3", note: "  Cut the intro.  " });
+
+    const bodies = createdMessages().map((m) => m.body);
+    expect(bodies[0]).toBe('Jordan Lee handed off "Gym vlog" for editing.');
+    expect(bodies[1]).toBe(bodies[0]);
+    expect(bodies[2]).toBe('Jordan Lee handed off "Gym vlog" for editing. Notes: Cut the intro.');
+  });
+
   it("notifies ONLY the creator's assigned editor — not other editors, not the creator, and no earnings", async () => {
     // The creator has exactly one assigned editor. `findMany` is scoped to the
     // creator, so editors of OTHER creators are never in scope.
