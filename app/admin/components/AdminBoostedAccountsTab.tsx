@@ -473,7 +473,8 @@ export default function AdminBoostedAccountsTab() {
       }
       setDetail(current => current?.campaignId === campaignId ? {
         ...current,
-        creatorAccounts: current.creatorAccounts.map(row => row.id === account.id ? { ...row, boostedFacebookCrosspost: result.boostedFacebookCrosspost } : row),
+        // The value is deal-wide: every partner Instagram row of this deal shows it.
+        creatorAccounts: current.creatorAccounts.map(row => row.id === account.id || (row.campaignId === campaignId && row.provider === PARTNER_PROVIDER && row.platform === "INSTAGRAM") ? { ...row, boostedFacebookCrosspost: result.boostedFacebookCrosspost } : row),
       } : current);
     } catch (error) {
       setCrosspostError({ campaignId, text: error instanceof Error ? error.message : "Could not save Facebook crossposting." });

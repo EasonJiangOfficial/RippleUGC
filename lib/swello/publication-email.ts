@@ -67,11 +67,14 @@ export async function enqueueSwelloPublicationEmailInTx(
       } catch { return false; }
     });
     const publication = schedule?.remoteStatus === "posted" ? schedule : null;
+    // The authorized stamp is what was sent: a link drop downgrades the row's
+    // Facebook choice to Instagram-only there, so never claim Facebook from the row.
+    const sent = schedule ? parseSwelloScheduleAuthorization(schedule.authorizationSnapshot)?.source.targets.find(target => target.targetId === row.id) : undefined;
     return {
       platform: row.connectedAccount.platform, username: row.connectedAccount.username,
       status: row.status, assignedAt: receipt?.remoteScheduledFor ?? null, publishedAt: row.publishedAt,
       url: safeUrl(publication?.remoteUrl ?? null, row.connectedAccount.platform.toLowerCase()),
-      facebookCrosspost: row.connectedAccount.platform === "INSTAGRAM" && row.igFacebookCrosspost === true,
+      facebookCrosspost: row.connectedAccount.platform === "INSTAGRAM" && (sent ? sent.facebookCrosspost === true : row.igFacebookCrosspost === true),
     };
   });
   await enqueueEmail({

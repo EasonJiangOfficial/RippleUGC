@@ -85,8 +85,12 @@ export async function buildSwelloScheduleSnapshotInTx(
     if (!mapping) return refuse("TARGET_NOT_READY");
     const current = await lockSwelloOperationScopeInTx(tx, post.id, mapping.id, input.userId);
     if (current.platform !== target.connectedAccount.platform) return refuse("SCOPE_CHANGED");
-    if (swelloInstagram && target.igFacebookCrosspost === true && current.facebookLinked !== true) return refuse("TARGET_NOT_READY");
-    snapshots.push(Object.freeze({ targetId: target.id, connectedAccountId: target.connectedAccountId, accountMappingId: current.id, remoteAccountId: current.remoteAccountId, platform: current.platform, ...(swelloInstagram ? { facebookCrosspost: target.igFacebookCrosspost! } : {}), ...(swelloTikTok || swelloYouTube ? { swelloUseAccountDefaults: true } : {}), ...(swelloTikTok && target.tiktokSoundUrl != null ? { soundUrl: target.tiktokSoundUrl } : {}), ...(platform === "YOUTUBE" && target.youtubeTitle !== null ? { title: target.youtubeTitle } : {}) }));
+    // A Facebook stamp (often the deal default) must not block the Instagram
+    // post when the Page link drops before authorization: degrade this target
+    // to Instagram-only. Derived from locked reads only, so a claim-time rebuild
+    // reaches the same hash; the wire and billing both read facebookCrosspost.
+    const facebookDowngraded = swelloInstagram && target.igFacebookCrosspost === true && current.facebookLinked !== true;
+    snapshots.push(Object.freeze({ targetId: target.id, connectedAccountId: target.connectedAccountId, accountMappingId: current.id, remoteAccountId: current.remoteAccountId, platform: current.platform, ...(swelloInstagram ? { facebookCrosspost: target.igFacebookCrosspost! && !facebookDowngraded } : {}), ...(facebookDowngraded ? { facebookDowngraded: true as const } : {}), ...(swelloTikTok || swelloYouTube ? { swelloUseAccountDefaults: true } : {}), ...(swelloTikTok && target.tiktokSoundUrl != null ? { soundUrl: target.tiktokSoundUrl } : {}), ...(platform === "YOUTUBE" && target.youtubeTitle !== null ? { title: target.youtubeTitle } : {}) }));
   }
   return Object.freeze({
     // Canonical publishing facts, not the row's generic edit clock. Link mint/

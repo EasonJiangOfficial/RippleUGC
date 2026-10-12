@@ -1302,6 +1302,33 @@ describe("JoinCampaignWizard · a BOOSTED join books a call, it does not OAuth",
     ).toBe(false);
   });
 
+  it("an untouched Step 6 sends the ON it shows: boostedFacebookCrosspost:true rides in the join POST", async () => {
+    // A re-link writes the value only when it is sent, so a replica a backfill
+    // set to false would otherwise show "Cross-posting on" and stay off.
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await chooseFulfilment(user, "boosted");
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /pay structure/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByTestId("create-step-partner-call");
+    expect(screen.getByRole("switch", { name: "Cross-post boosted Instagram posts to Facebook" }).getAttribute("aria-checked")).toBe("true");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
+    await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
+    expect(
+      (joinPostCalls()[0].body as Record<string, unknown>).boostedFacebookCrosspost,
+    ).toBe(true);
+  });
+
   it("recovers a lost successful boost response at the trial cap using the committed replica quote", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");

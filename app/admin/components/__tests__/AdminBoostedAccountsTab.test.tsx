@@ -267,6 +267,28 @@ describe("the campaign detail panel, once a campaign is selected", () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
   });
 
+  it("a deal-wide Facebook save updates every partner Instagram row of the deal, not only the clicked one", async () => {
+    const accounts = [
+      { id: "ig_a", platform: "INSTAGRAM", username: "first", provider: "PARTNER", disconnectedAt: null, campaignId: "camp_1", boostedFacebookCrosspost: true },
+      { id: "ig_b", platform: "INSTAGRAM", username: "second", provider: "PARTNER", disconnectedAt: null, campaignId: "camp_1", boostedFacebookCrosspost: true },
+    ];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && !init?.method) return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, creatorAccounts: accounts });
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "PATCH") return jsonResponse({ connectedAccountId: "ig_a", boostedFacebookCrosspost: false });
+      throw new Error(`unexpected fetch: ${url} ${init?.method ?? "GET"}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    const first = await screen.findByRole("switch", { name: "Crosspost @first to Facebook" });
+    const second = screen.getByRole("switch", { name: "Crosspost @second to Facebook" });
+    expect(second).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(first);
+    await waitFor(() => expect(first).toHaveAttribute("aria-checked", "false"));
+    expect(second).toHaveAttribute("aria-checked", "false");
+  });
+
   it("marks partner-managed rows in the existing-account picker", async () => {
     render(<AdminBoostedAccountsTab />);
     fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));

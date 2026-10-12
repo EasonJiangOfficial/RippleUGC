@@ -62,6 +62,7 @@ describe("BoostedAccountCards", () => {
     expect(toggle.getAttribute("aria-checked")).toBe(String(on));
     expect(toggle).not.toBeDisabled();
     expect(facebook.getByText(/charged as 2 platforms/)).toBeTruthy();
+    expect(facebook.getByText(/Changes apply to posts scheduled after you change this\. Drive folders keep their own setting\./)).toBeTruthy();
   });
 
   it("shows the switch with no Instagram account yet, and no switch when nothing can save it", () => {

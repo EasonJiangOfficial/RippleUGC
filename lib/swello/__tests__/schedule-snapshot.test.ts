@@ -8,6 +8,8 @@ vi.mock("@/lib/posts/editor-hold", () => ({ EDIT_HOLD_REQUEST_SELECT: {} }));
 vi.mock("../operation-journal", () => ({ lockSwelloOperationScopeInTx: vi.fn() }));
 import { lockSwelloOperationScopeInTx } from "../operation-journal";
 import { buildSwelloScheduleSnapshotInTx } from "../schedule-snapshot";
+import { buildSwelloBillingAllocation } from "../billing-allocation";
+import { priceCredits } from "@/lib/credits/rates";
 
 const now = new Date("2026-09-10T12:00:00Z");
 function fixture(platform: string, settings = {}, user = {}, batch?: { status: string; autoEdit: boolean }, postOverrides = {}) {
@@ -65,9 +67,30 @@ it("ignores saved cover choices and Trial Reels disabled for Boosted", async () 
   expect((await f.read()).video).not.toHaveProperty("coverFrameMs");
   expect((await f.read()).targets[0]).not.toHaveProperty("igTrialReelType");
 });
-it.each([false, null])("refuses Facebook on when current linked capability is %s", async facebookLinked => {
+it.each([false, null])("degrades a Facebook-on target to Instagram-only when the current link is %s, billing 1 platform, and rebuilds identically", async facebookLinked => {
   const f = fixture("INSTAGRAM", { igFacebookCrosspost: true });
   vi.mocked(lockSwelloOperationScopeInTx).mockResolvedValue({ id: "mapping", remoteAccountId: 287, platform: "INSTAGRAM", facebookLinked } as never);
+  const authorized = await f.read();
+  expect(authorized.targets[0]).toMatchObject({ facebookCrosspost: false, facebookDowngraded: true });
+  expect(buildSwelloBillingAllocation(authorized.targets).targetCredits).toEqual({ mapping: priceCredits("PREMIUM_POST", 1, 3) });
+  const claimed = await f.read();
+  expect(JSON.stringify(claimed)).toBe(JSON.stringify(authorized));
+});
+it("keeps Facebook on while the Page is still linked, billing 2 platforms, and rebuilds identically", async () => {
+  const f = fixture("INSTAGRAM", { igFacebookCrosspost: true });
+  vi.mocked(lockSwelloOperationScopeInTx).mockResolvedValue({ id: "mapping", remoteAccountId: 287, platform: "INSTAGRAM", facebookLinked: true } as never);
+  const authorized = await f.read();
+  expect(authorized.targets[0]).toMatchObject({ facebookCrosspost: true });
+  expect(authorized.targets[0]).not.toHaveProperty("facebookDowngraded");
+  expect(buildSwelloBillingAllocation(authorized.targets).targetCredits).toEqual({ mapping: priceCredits("PREMIUM_POST", 2, 3) });
+  expect(JSON.stringify(await f.read())).toBe(JSON.stringify(authorized));
+});
+it("never downgrades an explicit Instagram-only choice, and still refuses a missing mapping", async () => {
+  const f = fixture("INSTAGRAM", { igFacebookCrosspost: false });
+  vi.mocked(lockSwelloOperationScopeInTx).mockResolvedValue({ id: "mapping", remoteAccountId: 287, platform: "INSTAGRAM", facebookLinked: false } as never);
+  expect((await f.read()).targets[0]).not.toHaveProperty("facebookDowngraded");
+  Object.assign(f.target, { igFacebookCrosspost: true });
+  f.tx.swelloAccountMapping.findUnique = async () => null as never;
   await expect(f.read()).rejects.toMatchObject({ reason: "TARGET_NOT_READY" });
 });
 it("refuses crosspost settings attached to another platform", async () => {

@@ -29,6 +29,7 @@ import {
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { accountsUpdatedToast } from "@/components/posts/credits-adjustment-toast";
+import { previewsFacebookCrosspost } from "@/components/posts/composer/batch-post-settings";
 import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
@@ -1268,7 +1269,7 @@ export function PlannerSlideout({
     return new Date(a.tokenExpiresAt) > new Date();
   });
   // Facebook shares Instagram's remote target but adds one billable platform.
-  const scheduleBillablePlatforms = selectedAccounts.size + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && (a.id in swelloInstagramByAccount ? swelloInstagramByAccount[a.id] : a.boostedFacebookCrosspost) === true).length : 0);
+  const scheduleBillablePlatforms = selectedAccounts.size + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(swelloInstagramByAccount[a.id], a)).length : 0);
   const existingBillablePlatforms = (existingPost?.targets.length ?? 0) + (existingPost?.premiumRail ? existingPost.targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && t.igFacebookCrosspost === true).length : 0);
 
   /**

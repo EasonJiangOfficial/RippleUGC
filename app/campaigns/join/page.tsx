@@ -591,6 +591,13 @@ export default function JoinCampaignWizardPage() {
             // pick covered.
             body: JSON.stringify({
               ...editsRef.current,
+              // Step 6 shows Facebook ON unless the joiner turned it off, and a
+              // re-link writes only a value it is sent: always send what the
+              // switch shows, so an untouched ON is never silently left OFF.
+              // NORMAL never shows the switch, so it sends nothing new.
+              ...(fulfilmentRef.current === "BOOSTED"
+                ? { boostedFacebookCrosspost: editsRef.current.boostedFacebookCrosspost !== false }
+                : {}),
               connectedPlatforms: Array.from(connectedPlatformsRef.current),
               connectedAccountIds: selectedAccountIdsRef.current,
             }),

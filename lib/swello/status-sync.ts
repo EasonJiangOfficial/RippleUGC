@@ -140,7 +140,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     }
     if (observation.status === "posted") {
       await linkSwelloPlatformPostInTx(tx, op.id, op.version + 1);
-      if (source.platform === "INSTAGRAM" && target.igFacebookCrosspost === true) {
+      if (source.platform === "INSTAGRAM" && source.facebookCrosspost === true) {
         await linkFacebookCrosspostInTx(tx, { targetId: target.id, connectedAccountId: source.connectedAccountId, facebook: observation.facebook });
       }
       if (["SCHEDULED", "PUBLISHING", "FAILED"].includes(target.status)) {
