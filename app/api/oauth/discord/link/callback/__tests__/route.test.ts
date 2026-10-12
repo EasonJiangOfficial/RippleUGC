@@ -471,6 +471,11 @@ describe("GET /api/oauth/discord/link/callback", () => {
       );
     }
 
+    const joinCalls = () =>
+      httpRequest.mock.calls.filter(
+        (c: unknown[]) => (c[1] as { method?: string } | undefined)?.method === "PUT" && /\/guilds\/987654321098765432\/members\//.test(String(c[0])),
+      );
+
     it("not entitled: link stored, NO join, redirect discord=not_entitled", async () => {
       configureGuild();
       mockDiscordOk();
@@ -480,6 +485,7 @@ describe("GET /api/oauth/discord/link/callback", () => {
       expect(userUpdate).toHaveBeenCalledTimes(1);
       expect(userUpdate.mock.calls[0][0].data.discordUserId).toBe(SNOWFLAKE);
       expect(httpRequest).toHaveBeenCalledTimes(2); // exchange + me, no join
+      expect(joinCalls()).toHaveLength(0);
     });
 
     it("entitled: unchanged, joins and lands on discord=linked", async () => {
@@ -489,7 +495,9 @@ describe("GET /api/oauth/discord/link/callback", () => {
       httpRequest.mockResolvedValueOnce(undefined);
       const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
       expect(location(res)).toBe("https://app.example.com/settings?discord=linked");
-      expect(httpRequest).toHaveBeenCalledTimes(3);
+      // The join itself, not a total count: immediate provisioning may add
+      // reads when a member category is configured (the sealed QA env sets one).
+      expect(joinCalls()).toHaveLength(1);
     });
 
     it("entitlement read fails: fails OPEN to today's behaviour", async () => {
@@ -502,7 +510,9 @@ describe("GET /api/oauth/discord/link/callback", () => {
       httpRequest.mockResolvedValueOnce(undefined);
       const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
       expect(location(res)).toBe("https://app.example.com/settings?discord=linked");
-      expect(httpRequest).toHaveBeenCalledTimes(3);
+      // The join itself, not a total count: immediate provisioning may add
+      // reads when a member category is configured (the sealed QA env sets one).
+      expect(joinCalls()).toHaveLength(1);
     });
   });
 });
