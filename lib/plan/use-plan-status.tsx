@@ -38,6 +38,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -64,6 +65,8 @@ export interface PlanStatusPayload {
 export type PlanStatusPhase = "loading" | "resolved" | "error";
 
 export interface PlanStatusState {
+  /** False when the provider skips the fetch; consumers must not wait on it. */
+  enabled: boolean;
   phase: PlanStatusPhase;
   data: PlanStatusPayload | null;
   /** Re-run the fetch from scratch (fresh retry budget). */
@@ -76,6 +79,7 @@ export interface PlanStatusState {
 // rather than crashing, mirroring the repo's ThemeContext default-value
 // convention.
 const IDLE_STATE: PlanStatusState = {
+  enabled: true,
   phase: "loading",
   data: null,
   retry: () => {},
@@ -93,7 +97,7 @@ function isRetryableStatus(status: number): boolean {
  * Production code should use PlanStatusProvider / usePlanStatus below so the
  * fetch is shared across both gates instead of duplicated per hook instance.
  */
-export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
+export function usePlanStatusFetch(enabled: boolean): Omit<PlanStatusState, "enabled"> {
   const [phase, setPhase] = useState<PlanStatusPhase>("loading");
   const [data, setData] = useState<PlanStatusPayload | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -224,9 +228,13 @@ export function PlanStatusProvider({
   enabled: boolean;
   children: React.ReactNode;
 }) {
-  const state = usePlanStatusFetch(enabled);
+  const { phase, data, retry } = usePlanStatusFetch(enabled);
+  const value = useMemo(
+    () => ({ enabled, phase, data, retry }),
+    [enabled, phase, data, retry],
+  );
   return (
-    <PlanStatusContext.Provider value={state}>
+    <PlanStatusContext.Provider value={value}>
       {children}
     </PlanStatusContext.Provider>
   );

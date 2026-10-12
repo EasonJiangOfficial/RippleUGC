@@ -41,8 +41,14 @@ export function ReconcileGate({ children }: { children: React.ReactNode }) {
 
   // BRAND accounts have no creator campaign cap, and the chooser page must
   // always be reachable even while over the cap -- neither is gated.
+  // `planStatus.enabled` is false wherever TrialGate skips the fetch (non-plan
+  // routes, confined staff); without it this gate would wait forever on a
+  // payload that is never coming and show a spinner.
   const gated =
-    status === "authenticated" && role !== "BRAND" && pathname !== "/reconcile";
+    planStatus.enabled &&
+    status === "authenticated" &&
+    role !== "BRAND" &&
+    pathname !== "/reconcile";
   const needsReconcile =
     planStatus.phase === "resolved" && planStatus.data?.needsReconcile === true;
 
