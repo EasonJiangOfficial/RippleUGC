@@ -213,18 +213,18 @@ describe("the raw-clips section locks itself after a send", () => {
   it("keeps unsent notes when a draft gains its id, but never carries them to another post", async () => {
     const control = (postId: string | null) => wrap(<SendClipsToEditorButton postId={postId} creativePhase="NOT_STARTED" hasVideo size="panel" />);
     const view = render(control(null));
-    const notes = await screen.findByLabelText("Notes for your editor");
+    const notes = await screen.findByLabelText("Notes for your editor (optional)");
     await userEvent.type(notes, "Keep this draft's opening.");
     view.rerender(control("draft-one"));
-    expect(screen.getByLabelText("Notes for your editor")).toHaveValue("Keep this draft's opening.");
+    expect(screen.getByLabelText("Notes for your editor (optional)")).toHaveValue("Keep this draft's opening.");
     view.rerender(control("other-post"));
-    expect(screen.getByLabelText("Notes for your editor")).toHaveValue("");
+    expect(screen.getByLabelText("Notes for your editor (optional)")).toHaveValue("");
   });
 
   it("retains the brief after a refused send so the retry carries the same notes", async () => {
     patchResponse = { ok: false, body: { error: "Try again" } };
     render(section());
-    const notes = await screen.findByLabelText("Notes for your editor");
+    const notes = await screen.findByLabelText("Notes for your editor (optional)");
     await userEvent.type(notes, "Keep my original words.");
     await userEvent.click(await screen.findByRole("button", { name: SEND_LABEL }));
     await screen.findByText("Try again");
@@ -240,7 +240,7 @@ describe("the raw-clips section locks itself after a send", () => {
     render(section());
 
     const button = await screen.findByRole("button", { name: SEND_LABEL });
-    await userEvent.type(screen.getByLabelText("Notes for your editor"), "Keep the first shot.");
+    await userEvent.type(screen.getByLabelText("Notes for your editor (optional)"), "Keep the first shot.");
     await userEvent.click(button);
     const sent = vi.mocked(fetch).mock.calls.find(([, options]) => options?.method === "PATCH");
     expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ handOffNotes: "Keep the first shot." });

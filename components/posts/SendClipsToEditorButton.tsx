@@ -27,6 +27,7 @@ import {
   useCreditBalance,
 } from "@/components/credits/use-credit-balance";
 import { EditCostNote } from "@/components/credits/ActionCostNote";
+import { EditorNoteField } from "@/components/editing/EditorNoteField";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 export function SendClipsToEditorButton({
   postId,
@@ -266,7 +267,7 @@ export function SendClipsToEditorButton({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           footageAction: "HAND_OFF",
-          ...(toPool && notes.trim() ? { handOffNotes: notes.trim() } : {}),
+          ...(notes.trim() ? { handOffNotes: notes.trim() } : {}),
           // The server re-checks a NAMED editor against the EditorAssignment
           // row and notifies only them. The `RIPPLE_POOL_TARGET` sentinel is
           // re-checked against the POOL PLAN GATE instead and takes the
@@ -513,20 +514,15 @@ export function SendClipsToEditorButton({
         {picker}
         {/* ONE post, ONE finished video. Several videos back is the
             "Several" tab (BatchSendToEditorPanel), not a count on this rail. */}
-        {toPool && (
-          <label className="mb-2 flex flex-col gap-1.5 text-control text-themed-muted">
-            Notes for your editor
-            <textarea
-              value={notes}
-              onChange={(event) => setNoteDraft({ postId, text: event.target.value })}
-              disabled={pending}
-              rows={3}
-              maxLength={5000}
-              placeholder="Optional: pacing, shots to keep, or anything to change."
-              className="glass-input w-full resize-y px-3 py-2 text-body-sm"
-            />
-          </label>
-        )}
+        {/* Every destination takes a note: a named editor gets it on the
+            post (`handOffNotes`), the pool on its EditRequest. */}
+        <EditorNoteField
+          className="mb-2"
+          value={notes}
+          onChange={(text) => setNoteDraft({ postId, text })}
+          disabled={pending}
+          testId="send-clips-note"
+        />
         <Button
           type="button"
           size="sm"

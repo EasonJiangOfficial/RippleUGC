@@ -198,6 +198,36 @@ describe("PlannerViewerBoard — VA", () => {
   });
 });
 
+describe("PlannerViewerBoard — creator hand-off note (EDITOR only)", () => {
+  function payloadWithHandOff(handOffNote: string | null) {
+    const payload = plannerPayload(null);
+    return { ...payload, posts: [{ ...payload.posts[0], handOffNote }] };
+  }
+
+  it("EDITOR sees a two-line preview of the creator's note", async () => {
+    mockFetchOnceWith(payloadWithHandOff("Open on the reveal. Keep it under 20 seconds."));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+    const note = await screen.findByTestId("viewer-handoff-note-preview");
+    expect(note).toHaveTextContent("Notes from the creator:");
+    expect(note).toHaveTextContent("Open on the reveal.");
+    expect(note.className).toContain("line-clamp-2");
+  });
+
+  it("EDITOR sees nothing when the note is null", async () => {
+    mockFetchOnceWith(payloadWithHandOff(null));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+    await screen.findByTestId("viewer-caption");
+    expect(screen.queryByTestId("viewer-handoff-note-preview")).toBeNull();
+  });
+
+  it("VA never sees it, even if the payload carried one", async () => {
+    mockFetchOnceWith(payloadWithHandOff("Should never show for a VA"));
+    render(<PlannerViewerBoard dataEndpoint="/api/va/planner" viewerRole="VA" />);
+    await screen.findByTestId("viewer-caption");
+    expect(screen.queryByTestId("viewer-handoff-note-preview")).toBeNull();
+  });
+});
+
 // ── Durable revision note (owner directive 2026-07-10) — non-Ultra gap fix ──
 describe("PlannerViewerBoard — latestRevisionNote (EDITOR only)", () => {
   function payloadWithNote(latestRevisionNote: string | null | undefined) {

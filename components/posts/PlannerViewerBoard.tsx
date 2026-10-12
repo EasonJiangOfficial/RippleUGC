@@ -436,6 +436,21 @@ function ViewerRow({
           </div>
         )}
 
+        {/* The creator's hand-off note, previewed; the drawer has it whole. */}
+        {viewerRole === "EDITOR" && post.handOffNote?.trim() ? (
+          // Padding on the box, the clamp on the text: a clamped element that
+          // carries its own padding lets a third line show through it.
+          <div className="mt-2 rounded-control border border-themed bg-[var(--surface-secondary)] px-3 py-2">
+            <p
+              data-testid="viewer-handoff-note-preview"
+              className="line-clamp-2 break-words text-xs text-themed-muted"
+            >
+              <span className="font-semibold text-themed">Notes from the creator:</span>{" "}
+              {post.handOffNote}
+            </p>
+          </div>
+        ) : null}
+
         {/* Non-Ultra durable revision note (owner directive 2026-07-10): the
             latest PostRevisionEvent note for this post, mirroring how the
             Ultra shared pool (EditorQueueView) surfaces EditTask.revisionNote.

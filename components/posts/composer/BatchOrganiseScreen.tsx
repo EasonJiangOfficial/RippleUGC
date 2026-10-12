@@ -57,6 +57,7 @@ import { useCallback, useRef, useState, type DragEvent } from "react";
 import { Clapperboard, FileAudio, Film, Image as ImageIcon, Plus, Trash2, UploadCloud, X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { EditorNoteField } from "@/components/editing/EditorNoteField";
 import {
   EDIT_ASSET_ACCEPT_ATTRIBUTE,
   editAssetKindFromMime,
@@ -216,6 +217,12 @@ export interface BatchOrganiseScreenProps {
    * missing one, on the card, never as a banner over the whole board.
    */
   readonly referenceRequired?: boolean;
+  /**
+   * One optional note per video, for a rail where each video is its own job
+   * (the named editor). Supplied together or not at all; absent draws nothing.
+   */
+  readonly noteFor?: (videoId: string) => string;
+  readonly onNoteChange?: (videoId: string, note: string) => void;
 }
 
 export function BatchOrganiseScreen({
@@ -233,6 +240,8 @@ export function BatchOrganiseScreen({
   onPickReference,
   onClearReference,
   referenceRequired = false,
+  noteFor,
+  onNoteChange,
 }: BatchOrganiseScreenProps) {
   /** The card the pointer is currently over, so the drop target is visible. */
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -556,6 +565,15 @@ export function BatchOrganiseScreen({
                 <ul className="mt-2 rounded-lg border border-themed">
                   {video.materialPaths.map((p) => row(p, video.id))}
                 </ul>
+              ) : null}
+              {noteFor && onNoteChange ? (
+                <EditorNoteField
+                  className="mt-2"
+                  rows={2}
+                  value={noteFor(video.id)}
+                  onChange={(text) => onNoteChange(video.id, text)}
+                  testId={`batch-video-note-${video.id}`}
+                />
               ) : null}
             </li>
           ))}
