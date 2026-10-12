@@ -881,6 +881,11 @@ export async function middleware(req: NextRequest) {
         !isVaSurface &&
         !isAuthApi &&
         !adminActingAs &&
+        // Same team-invite exemption as the editor block above: a VA opening a
+        // (possibly second) org's invite link must reach the landing page +
+        // accept POST. The accept route itself refuses a second confined seat
+        // (409 cross-org-staff).
+        !isTeamInviteAcceptSurface &&
         // Same identity-link exemption as the editor block above.
         !isDiscordLinkSurface &&
         !vaCreatorExempt &&

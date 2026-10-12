@@ -316,10 +316,18 @@ describe("logged-in join", () => {
   it("is idempotent for an existing member — no dup row, no use spent, no role churn", async () => {
     loggedIn("joiner-1");
     stubInvite({ role: "EDITOR" });
-    mocks.tx.brandTeamMember.findUnique.mockResolvedValue({ id: "m-existing" });
+    mocks.tx.brandTeamMember.findUnique.mockResolvedValue({
+      id: "m-existing",
+      role: "EDITOR",
+    });
     const res = await POST(req(), params());
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ success: true, role: "EDITOR" });
+    expect(await res.json()).toMatchObject({
+      success: true,
+      alreadyMember: true,
+      role: "EDITOR",
+      redirectTo: "/editor",
+    });
     expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
     expect(mocks.tx.teamInvite.updateMany).not.toHaveBeenCalled();
     expect(mocks.tx.teamInvite.update).not.toHaveBeenCalled();
@@ -521,6 +529,64 @@ describe("cross-org confined-seat guard (M9) — the same 409 the invite API giv
     expect(res.status).toBe(200);
     expect(mocks.tx.brandTeamMember.findFirst).not.toHaveBeenCalled();
     expect(mocks.tx.brandTeamMember.create).toHaveBeenCalled();
+  });
+});
+
+describe("already a member of THIS org (BUG 2) — reports the EXISTING seat", () => {
+  it.each([
+    ["OWNER", "BRAND", "/brand/dashboard"],
+    ["MANAGER", "BRAND", "/brand/dashboard"],
+    ["MANAGER", "COMMUNITY", "/community/dashboard"],
+  ])(
+    "%s of a %s org opening an EDITOR link gets alreadyMember with their OWN role + redirect",
+    async (role, orgType, dest) => {
+      loggedIn("joiner-1");
+      stubInvite({ role: "EDITOR", brand: { orgType } });
+      mocks.tx.brandTeamMember.findUnique.mockResolvedValue({
+        id: "m-existing",
+        role,
+      });
+      const res = await POST(req(), params());
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        success: true,
+        alreadyMember: true,
+        role,
+        redirectTo: dest,
+      });
+      expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
+      expect(mocks.tx.teamInvite.updateMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it("an existing EDITOR joining a SECOND org's EDITOR link still gets a seat", async () => {
+    loggedIn("joiner-editor");
+    stubInvite({ role: "EDITOR" });
+    // The real predicate only conflicts an EDITOR grant with a VA seat, so an
+    // editor seat elsewhere yields no conflict.
+    mocks.tx.brandTeamMember.findFirst.mockResolvedValue(null);
+    const res = await POST(req(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).not.toHaveProperty("alreadyMember");
+    expect(mocks.tx.brandTeamMember.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ role: { in: ["VA"] } }),
+      }),
+    );
+    expect(mocks.tx.brandTeamMember.create).toHaveBeenCalledWith({
+      data: { brandId: BRAND_ID, userId: "joiner-editor", role: "EDITOR" },
+    });
+  });
+
+  it("a VA joining a SECOND confined seat still gets 409", async () => {
+    loggedIn("joiner-va");
+    stubInvite({ role: "VA" });
+    mocks.tx.brandTeamMember.findFirst.mockResolvedValue({ role: "VA" });
+    const res = await POST(req(), params());
+    expect(res.status).toBe(409);
+    expect((await res.json()).reason).toBe("cross-org-staff");
+    expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
   });
 });
 
