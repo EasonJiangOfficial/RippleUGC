@@ -48,6 +48,7 @@ const CAMPAIGN: WizardCampaign = {
   flatRateEnabled: false,
   flatRateAmount: null,
   requiredPlatforms: [],
+  boostedFacebookCrosspost: true,
 };
 
 beforeEach(() => {
@@ -94,6 +95,18 @@ describe("parseWizardCampaign", () => {
     expect(parsed?.cpmViewUnit).toBe(1000);
     expect(parsed?.cpmCapViews).toBe(500_000);
     expect(parsed?.cpmMinViews).toBe(1000);
+  });
+
+  it("keeps boostedFacebookCrosspost and defaults it to true when missing", () => {
+    expect(parseWizardCampaign({ id: "a", name: "b" })?.boostedFacebookCrosspost).toBe(true);
+    expect(
+      parseWizardCampaign({ id: "a", name: "b", boostedFacebookCrosspost: false })
+        ?.boostedFacebookCrosspost,
+    ).toBe(false);
+    expect(
+      parseWizardCampaign({ id: "a", name: "b", boostedFacebookCrosspost: true })
+        ?.boostedFacebookCrosspost,
+    ).toBe(true);
   });
 
   it("defaults malformed/missing optional fields and rejects junk", () => {

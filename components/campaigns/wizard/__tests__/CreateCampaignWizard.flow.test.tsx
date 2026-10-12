@@ -462,6 +462,7 @@ describe("CreateCampaignWizard · driver flow", () => {
 async function walkToReview(
   user: ReturnType<typeof userEvent.setup>,
   which: "normal" | "boosted" = "normal",
+  atPartnerCall?: () => Promise<void>,
 ) {
   await chooseFulfilment(user, which);
   await screen.findByRole("heading", { name: /create your UGC deal/i });
@@ -479,6 +480,7 @@ async function walkToReview(
     // ⛔ No attest click since 2026-08-26: only a partner marks the call, so
     // the step is informational and Continue is not gated on it.
     expect(screen.queryByTestId("create-step-partner-call-attest")).toBeNull();
+    if (atPartnerCall) await atPartnerCall();
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
   } else {
     await screen.findByText("accounts-continue");
@@ -577,6 +579,42 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
       (c) => c.url === "/api/campaigns/new1/boost" && c.method === "POST",
     );
     expect(boostCalls).toHaveLength(1);
+  });
+
+  it("switching Facebook cross-post OFF at Step 6 PATCHes it before Finish, and /boost still carries only maxChargeCredits", async () => {
+    installFetch("PRO");
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+    await walkToReview(user, "boosted", async () => {
+      const sw = screen.getByRole("switch", {
+        name: "Cross-post boosted Instagram posts to Facebook",
+      });
+      expect(sw.getAttribute("aria-checked")).toBe("true");
+      await user.click(sw);
+      await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
+    });
+
+    const patches = calls.filter(
+      (c) =>
+        c.url === "/api/campaigns/new1" &&
+        c.method === "PATCH" &&
+        (c.body as Record<string, unknown>)?.boostedFacebookCrosspost !== undefined,
+    );
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ boostedFacebookCrosspost: false });
+    expect(screen.getByText("Cross-posting off")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
+    const boostIdx = calls.findIndex(
+      (c) => c.url === "/api/campaigns/new1/boost" && c.method === "POST",
+    );
+    expect(calls.indexOf(patches[0])).toBeLessThan(boostIdx);
+    // Only maxChargeCredits may ride (JSON drops it when undefined). The
+    // cross-post choice is never re-sent to the charge route.
+    expect(
+      Object.keys((calls[boostIdx].body ?? {}) as object).filter((k) => k !== "maxChargeCredits"),
+    ).toEqual([]);
   });
 
   it("Back returns from Step 2 to Step 1 with the fulfilment choice still selected", async () => {

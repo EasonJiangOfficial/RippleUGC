@@ -64,6 +64,7 @@ function existingCampaign(overrides: Record<string, unknown> = {}) {
     flatRateEnabled: false,
     flatRateAmount: null,
     requiredPlatforms: [] as string[],
+    boostedFacebookCrosspost: true,
     ...overrides,
   };
 }

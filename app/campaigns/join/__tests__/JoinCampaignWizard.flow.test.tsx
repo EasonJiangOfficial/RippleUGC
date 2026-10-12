@@ -1269,6 +1269,39 @@ describe("JoinCampaignWizard · a BOOSTED join books a call, it does not OAuth",
     );
   });
 
+  it("Facebook cross-post is ON by default; switching it OFF shows on Review and rides in the join POST", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await chooseFulfilment(user, "boosted");
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /pay structure/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByTestId("create-step-partner-call");
+    const sw = screen.getByRole("switch", {
+      name: "Cross-post boosted Instagram posts to Facebook",
+    });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    await user.click(sw);
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    // Nothing is committed mid-wizard.
+    expect(joinPostCalls()).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    expect(screen.getByText("Cross-posting off")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /go to UGC deal|finish setup: included/i }));
+    await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
+    expect(
+      (joinPostCalls()[0].body as Record<string, unknown>).boostedFacebookCrosspost,
+    ).toBe(false);
+  });
+
   it("recovers a lost successful boost response at the trial cap using the committed replica quote", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");

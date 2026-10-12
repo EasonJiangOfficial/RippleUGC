@@ -49,6 +49,7 @@ function seededCampaign(over: Partial<WizardCampaign> = {}): WizardCampaign {
     flatRateEnabled: false,
     flatRateAmount: null,
     requiredPlatforms: [],
+    boostedFacebookCrosspost: true,
     ...over,
   };
 }

@@ -17,6 +17,7 @@ import React from "react";
 import { motion } from "framer-motion";
 import { CheckCircle2, Hash, CalendarClock, DollarSign, Share2, Rocket } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import {
   stepListVariants,
   stepItemVariants,
@@ -138,12 +139,17 @@ export function StepReview({
           </ReviewRow>
 
           {fulfilment === "BOOSTED" && (
+            <>
             <ReviewRow icon={<Rocket className="h-4 w-4" />} label="Fulfilment">
               <span className="flex flex-col gap-1.5">
                 <BoostedMark className="self-start" />
                 {boost.quote?.boosted ? <span className="text-sm text-themed-muted">{boost.description}</span> : <BoostedDealCostSummary quote={boost.quote} footnote={boost.description} />}
               </span>
             </ReviewRow>
+            <ReviewRow icon={<FacebookIcon className="h-4 w-4" />} label="Facebook">
+              {campaign.boostedFacebookCrosspost ? "Cross-posting on" : "Cross-posting off"}
+            </ReviewRow>
+            </>
           )}
 
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
