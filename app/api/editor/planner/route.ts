@@ -17,7 +17,7 @@ import { requireEditor } from "@/lib/editor/auth";
 import { getEditorPlanner } from "@/lib/editor/planner";
 
 export async function GET(req: Request) {
-  const { creatorUserIds, error } = await requireEditor();
+  const { userId, creatorUserIds, error } = await requireEditor();
   if (error) return error;
 
   const creatorId = new URL(req.url).searchParams.get("creatorId");
@@ -29,6 +29,6 @@ export async function GET(req: Request) {
     scopedIds = [creatorId];
   }
 
-  const planner = await getEditorPlanner(scopedIds);
+  const planner = await getEditorPlanner(scopedIds, userId);
   return NextResponse.json(planner);
 }

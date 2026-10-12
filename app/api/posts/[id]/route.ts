@@ -2225,6 +2225,14 @@ async function patchHandler(
             { status: created.status },
           );
         }
+        // The pool keeps its note on EditRequest.notes, so a named note left
+        // from an earlier round is stale and must not reach an editor surface.
+        if (post.editorHandOffNote != null) {
+          await prisma.scheduledPost.update({
+            where: { id: post.id },
+            data: { editorHandOffNote: null },
+          });
+        }
         const currentPost = await prisma.scheduledPost.findUnique({
           where: { id: post.id },
           select: { creativePhase: true },

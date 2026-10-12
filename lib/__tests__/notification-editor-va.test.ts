@@ -67,7 +67,12 @@ beforeEach(() => {
 describe("notifyEditorsVideoHandedOff", () => {
   it("appends the hand-off note to the body; no note keeps the body byte-identical", async () => {
     mockPrisma.editorAssignment.findMany.mockResolvedValue([{ editorUserId: "editor-1" }]);
-    const base = { creatorUserId: "creator-1", postId: "post-n", videoLabel: "Gym vlog" };
+    const base = {
+      creatorUserId: "creator-1",
+      postId: "post-n",
+      videoLabel: "Gym vlog",
+      editorUserId: "editor-1",
+    };
 
     await notifyEditorsVideoHandedOff(base);
     await notifyEditorsVideoHandedOff({ ...base, postId: "post-n2", note: "   " });
@@ -77,6 +82,46 @@ describe("notifyEditorsVideoHandedOff", () => {
     expect(bodies[0]).toBe('Jordan Lee handed off "Gym vlog" for editing.');
     expect(bodies[1]).toBe(bodies[0]);
     expect(bodies[2]).toBe('Jordan Lee handed off "Gym vlog" for editing. Notes: Cut the intro.');
+  });
+
+  it("the legacy fan-out (no named editor) never carries the note text", async () => {
+    mockPrisma.editorAssignment.findMany.mockResolvedValue([
+      { editorUserId: "editor-1" },
+      { editorUserId: "editor-2" },
+    ]);
+    await notifyEditorsVideoHandedOff({
+      creatorUserId: "creator-1",
+      postId: "post-l",
+      videoLabel: "Gym vlog",
+      editorUserId: null,
+      note: "Secret brief for one editor",
+    });
+    const msgs = createdMessages();
+    expect(msgs).toHaveLength(2);
+    for (const m of msgs) {
+      expect(m.body).toBe('Jordan Lee handed off "Gym vlog" for editing.');
+      expect(m.dedupeKey).toBe(`editor-handoff:post-l:${m.userId}`);
+    }
+  });
+
+  it("folds a hash of the note into the dedupe key: same note dedupes, a new note notifies, no note is unchanged", async () => {
+    mockPrisma.editorAssignment.findMany.mockResolvedValue([{ editorUserId: "editor-1" }]);
+    const base = {
+      creatorUserId: "creator-1",
+      postId: "post-d",
+      videoLabel: "Gym vlog",
+      editorUserId: "editor-1",
+    };
+    await notifyEditorsVideoHandedOff({ ...base, note: "Cut the intro." });
+    await notifyEditorsVideoHandedOff({ ...base, note: "  Cut the intro.  " });
+    await notifyEditorsVideoHandedOff({ ...base, note: "Keep the intro." });
+    await notifyEditorsVideoHandedOff(base);
+    const keys = createdMessages().map((m) => m.dedupeKey);
+    expect(keys[0]).toMatch(/^editor-handoff:post-d:editor-1:n:[0-9a-f]{12}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(keys[2]).toMatch(/^editor-handoff:post-d:editor-1:n:[0-9a-f]{12}$/);
+    expect(keys[3]).toBe("editor-handoff:post-d:editor-1");
   });
 
   it("notifies ONLY the creator's assigned editor — not other editors, not the creator, and no earnings", async () => {

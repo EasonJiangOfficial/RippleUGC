@@ -308,6 +308,8 @@ export async function GET() {
       p as unknown as ProjectableScheduledPost,
       // The creator owns this footage, so the raw URL is theirs to have.
       true,
+      // ...and the hand-off note is the one they wrote.
+      { creatorView: true },
     ),
   });
 

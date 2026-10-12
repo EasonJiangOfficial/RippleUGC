@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
 import { appUrl } from "@/lib/email/app-url";
@@ -677,7 +678,11 @@ export async function notifyEditorsVideoHandedOff(params: {
    * true here too, so an unassigned id notifies no one.
    */
   editorUserId?: string | null;
-  /** Creator's hand-off note. Appended to the body; absent keeps the body byte-identical. */
+  /**
+   * Creator's hand-off note. Appended to the body ONLY on a named hand-off
+   * (`editorUserId` set): the legacy fan-out reaches editors it was not
+   * written for. Absent keeps the body and dedupe key byte-identical.
+   */
   note?: string | null;
 }): Promise<void> {
   const assignments = await prisma.editorAssignment.findMany({
@@ -696,12 +701,15 @@ export async function notifyEditorsVideoHandedOff(params: {
   const creatorName = creator?.name?.trim() || "A creator";
   const label = normalizeVideoLabel(params.videoLabel);
   const title = "Video ready for editing";
-  const note = params.note?.trim();
+  const note = params.editorUserId ? params.note?.trim() : undefined;
   const body = note
     ? `${creatorName} handed off "${label}" for editing. Notes: ${note}`
     : `${creatorName} handed off "${label}" for editing.`;
   const linkUrl = "/editor";
   const type = "EDITOR_VIDEO_HANDOFF";
+  const noteKey = note
+    ? `:n:${createHash("sha256").update(note).digest("hex").slice(0, 12)}`
+    : "";
 
   for (const { editorUserId } of assignments) {
     await createNotification({
@@ -710,7 +718,8 @@ export async function notifyEditorsVideoHandedOff(params: {
       title,
       body,
       linkUrl,
-      dedupeKey: `editor-handoff:${params.postId}:${editorUserId}`,
+      // A re-send with a NEW note must notify again; the same note dedupes.
+      dedupeKey: `editor-handoff:${params.postId}:${editorUserId}${noteKey}`,
     });
   }
 }

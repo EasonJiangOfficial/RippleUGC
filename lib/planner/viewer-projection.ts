@@ -44,6 +44,8 @@ export const VIEWER_POST_SELECT = {
   // Creator's hand-off note. Projected ONLY where the raw video url is (editor
   // and the creator's own views), see projectViewerPost.
   editorHandOffNote: true,
+  // Who the note is for: an editor surface shows it only to this editor.
+  editedByUserId: true,
   // Editor timing — MONEY-FREE net ms + break count.
   editNetMs: true,
   editBreakCount: true,
@@ -84,6 +86,7 @@ export interface ProjectableScheduledPost {
   sortOrder: number | null;
   editorState: string;
   editorHandOffNote?: string | null;
+  editedByUserId?: string | null;
   editNetMs: number;
   editBreakCount: number;
   referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
@@ -110,6 +113,17 @@ function coerceEditorState(raw: string): ViewerEditorState {
 }
 
 /**
+ * Who may read `handOffNote` (only when `includeVideoUrl`). Fails closed: the
+ * default `{}` gives null. `creatorView` is the creator's own surface; an
+ * editor surface passes the viewing (or previewed) editor's id, and the note
+ * shows only on rows that editor was named on (`editedByUserId`).
+ */
+export interface HandOffNoteViewer {
+  creatorView?: boolean;
+  editorUserId?: string | null;
+}
+
+/**
  * Map ONE selected row to the wire shape. Pure + total.
  *
  * @param includeVideoUrl when true (editors), populate the raw video `url`
@@ -119,7 +133,11 @@ function coerceEditorState(raw: string): ViewerEditorState {
 export function projectViewerPost(
   row: ProjectableScheduledPost,
   includeVideoUrl: boolean,
+  noteViewer: HandOffNoteViewer = {},
 ): ViewerPlannerPost {
+  const noteVisible =
+    noteViewer.creatorView === true ||
+    (!!noteViewer.editorUserId && row.editedByUserId === noteViewer.editorUserId);
   return {
     id: row.id,
     status: row.status,
@@ -147,9 +165,11 @@ export function projectViewerPost(
     referenceVideoType: row.referenceVideoType,
     referenceVideoId: row.referenceVideoId,
     referenceVideoSnapshot: row.referenceVideoSnapshot ?? null,
-    // Same bound as the raw video url: the assigned editor and the creator who
-    // wrote it. VA / dashboard / leader projections pass false and get no key.
-    ...(includeVideoUrl ? { handOffNote: row.editorHandOffNote ?? null } : {}),
+    // Same bound as the raw video url, narrowed to the NAMED editor and the
+    // creator who wrote it. VA / dashboard / leader projections get no key.
+    ...(includeVideoUrl
+      ? { handOffNote: noteVisible ? (row.editorHandOffNote ?? null) : null }
+      : {}),
   };
 }
 
@@ -162,8 +182,9 @@ export function projectViewerPost(
 export function buildViewerPlanner(
   rows: ReadonlyArray<ProjectableScheduledPost>,
   includeVideoUrl: boolean,
+  noteViewer: HandOffNoteViewer = {},
 ): ViewerPlanner {
-  const posts = rows.map((r) => projectViewerPost(r, includeVideoUrl));
+  const posts = rows.map((r) => projectViewerPost(r, includeVideoUrl, noteViewer));
 
   const campaignsById = new Map<string, ViewerPlannerCampaign>();
   for (const r of rows) {

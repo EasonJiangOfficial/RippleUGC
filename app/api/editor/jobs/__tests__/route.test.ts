@@ -103,8 +103,8 @@ describe("GET /api/editor/jobs", () => {
 
   it("projects the hand-off note on the job detail, inside the same assignment bound", async () => {
     mockPostFindMany.mockResolvedValue([
-      post({ id: "p1", editorHandOffNote: "Warm colour grade" }),
-      post({ id: "p2" }),
+      post({ id: "p1", editorHandOffNote: "Warm colour grade", editedByUserId: "e1" }),
+      post({ id: "p2", editedByUserId: "e1" }),
     ]);
     const res = await GET();
     const body = (await res.json()) as {
@@ -113,6 +113,30 @@ describe("GET /api/editor/jobs", () => {
     expect(body.rows.map((r) => r.detail.handOffNote)).toEqual(["Warm colour grade", null]);
     // Bound unchanged: only this editor's assigned creators are ever read.
     expect(mockPostFindMany.mock.calls[0][0].where.userId).toEqual({ in: ["c1", "c2"] });
+  });
+
+  it("hides the note from another editor assigned to the same creator", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", editorHandOffNote: "Warm colour grade", editedByUserId: "e2" }),
+      post({ id: "p2", editorHandOffNote: "Not named on this one", editedByUserId: null }),
+    ]);
+    const body = (await (await GET()).json()) as {
+      rows: { detail: { handOffNote?: string | null } }[];
+    };
+    expect(body.rows.map((r) => r.detail.handOffNote)).toEqual([null, null]);
+  });
+
+  it("under a preview, keys the note on the previewed editor id", async () => {
+    // requireEditor returns the PREVIEWED seat's id as userId.
+    mockRequireEditor.mockResolvedValue({ userId: "e2", creatorUserIds: ["c1"], error: null });
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", editorHandOffNote: "For e2", editedByUserId: "e2" }),
+      post({ id: "p2", editorHandOffNote: "For e1", editedByUserId: "e1" }),
+    ]);
+    const body = (await (await GET()).json()) as {
+      rows: { detail: { handOffNote?: string | null } }[];
+    };
+    expect(body.rows.map((r) => r.detail.handOffNote)).toEqual(["For e2", null]);
   });
 
   it("an editor with no assignment to the creator never reads the post (no note)", async () => {

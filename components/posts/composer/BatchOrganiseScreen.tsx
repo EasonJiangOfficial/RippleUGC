@@ -220,8 +220,9 @@ export interface BatchOrganiseScreenProps {
   /**
    * One optional note per video, for a rail where each video is its own job
    * (the named editor). Supplied together or not at all; absent draws nothing.
+   * Returning null hides the field on that one card.
    */
-  readonly noteFor?: (videoId: string) => string;
+  readonly noteFor?: (videoId: string) => string | null;
   readonly onNoteChange?: (videoId: string, note: string) => void;
 }
 
@@ -566,11 +567,11 @@ export function BatchOrganiseScreen({
                   {video.materialPaths.map((p) => row(p, video.id))}
                 </ul>
               ) : null}
-              {noteFor && onNoteChange ? (
+              {noteFor && onNoteChange && noteFor(video.id) !== null ? (
                 <EditorNoteField
                   className="mt-2"
                   rows={2}
-                  value={noteFor(video.id)}
+                  value={noteFor(video.id) ?? ""}
                   onChange={(text) => onNoteChange(video.id, text)}
                   testId={`batch-video-note-${video.id}`}
                 />

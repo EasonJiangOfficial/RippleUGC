@@ -32,6 +32,8 @@ const {
         findFirst: vi.fn(),
         updateMany: vi.fn(),
         findUnique: vi.fn(),
+        // Only the pool branch's stale-note clear calls it.
+        update: vi.fn(),
       },
       campaign: {
         findUnique: vi.fn(),
@@ -484,6 +486,38 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     }));
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("a pool send after a named send with a note CLEARS the stale editorHandOffNote", async () => {
+    createEditRequestMock.mockResolvedValueOnce({
+      ok: true,
+      editRequestId: "req_2",
+      creditsCharged: 4,
+      duplicate: false,
+    });
+    // The row as the earlier NAMED send left it: note X, editor named.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({
+        creativePhase: "FILMING",
+        editorState: "NOT_STARTED",
+        editedByUserId: "ed-riley",
+        editorHandOffNote: "X",
+      }),
+    );
+    prismaMock.scheduledPost.update.mockResolvedValue({});
+
+    const res = await PATCH(
+      makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: RIPPLE_POOL_TARGET }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.scheduledPost.update).toHaveBeenCalledWith({
+      where: { id: POST_ID },
+      data: { editorHandOffNote: null },
+    });
+    // Still the pool rail: no free hand-off write.
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
   it("rejects an oversized handoff brief before creating a request", async () => {

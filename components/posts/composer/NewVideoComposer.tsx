@@ -4553,7 +4553,16 @@ export function NewVideoComposer({
                 onNewVideo={addBoardVideo}
                 onRemoveVideo={removeBoardVideo}
                 blocked={batchBlockHere}
-                noteFor={batchHandsOff ? (id) => handOffNoteByRef[id] ?? "" : undefined}
+                // Only cards with clips: runPlanItem plans a clip-less video
+                // without the HAND_OFF PATCH, so its note would be dropped.
+                noteFor={
+                  batchHandsOff
+                    ? (id) =>
+                        batchItems?.find((it) => it.ref === id)?.files.length
+                          ? (handOffNoteByRef[id] ?? "")
+                          : null
+                    : undefined
+                }
                 onNoteChange={
                   batchHandsOff
                     ? (id, text) =>

@@ -772,6 +772,21 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
     ).toBe("Open on the reveal.");
   });
 
+  it("shows the note field only on a card that has clips (a clip-less video is never handed off)", async () => {
+    const user = userEvent.setup();
+    await toReference(user);
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> clips
+    expect(screen.queryByTestId("batch-video-note-video-1")).toBeNull();
+    fireEvent.change(screen.getByTestId("batch-organise-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
+      target: { value: "video-1" },
+    });
+    expect(screen.getByTestId("batch-video-note-video-1")).toBeTruthy();
+  });
+
   it("sends no handOffNotes key when the note is left blank", async () => {
     const user = userEvent.setup();
     await toReference(user);
