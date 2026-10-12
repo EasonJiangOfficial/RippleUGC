@@ -131,6 +131,18 @@ function WithJoinLink({
   );
 }
 
+/**
+ * The description minus its join sentence: keep everything before `{joinLink}`
+ * and cut back to the last full stop, so no invite and no dangling clause
+ * ("Those are created after you ...") reaches a not-entitled user.
+ */
+function descriptionWithoutJoin(sentence: string): string {
+  const before = sentence.split("{joinLink}")[0].trimEnd();
+  const stops = [...before.matchAll(/[.!?。]\s/g)];
+  const last = stops[stops.length - 1];
+  return last?.index !== undefined ? before.slice(0, last.index + 1) : before;
+}
+
 /** Mirrors `DiscordLinkStatusPayload` from app/api/discord/link/route.ts. */
 export interface LinkStatus {
   linked: boolean;
@@ -328,7 +340,14 @@ export function DiscordConnectionCardView({
    */
   const t = useEditorT("workspace");
   const linked = status?.linked === true;
-  const serverHalf = serverHalfPanel(status, t);
+  /**
+   * NOT ENTITLED = the notice already says they cannot join until they upgrade.
+   * The server half ("you have not joined yet, joining takes one click") and the
+   * description's invite link would offer the exact thing the notice withholds,
+   * and the sweep would kick them within minutes. Show the upgrade copy alone.
+   */
+  const notEntitled = notice?.status === "not_entitled";
+  const serverHalf = notEntitled ? null : serverHalfPanel(status, t);
   const linkedAtLabel = (() => {
     if (!status?.linkedAt) return null;
     const d = new Date(status.linkedAt);
@@ -344,7 +363,13 @@ export function DiscordConnectionCardView({
       <SettingsCardHeader
         icon={DiscordIcon}
         title="Discord"
-        description={<WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} />}
+        description={
+          notEntitled ? (
+            descriptionWithoutJoin(t("discord.description"))
+          ) : (
+            <WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} />
+          )
+        }
       />
 
       <div className="space-y-4">
