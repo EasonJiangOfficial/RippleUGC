@@ -16,6 +16,7 @@ import { swelloScheduleDispatchConfig } from "./config";
 import { validateSwelloScheduleInput } from "./client";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
 import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 
 export const SWELLO_AUTHORIZATION_KIND = "ripple-swello-authorized-v1";
 export const SWELLO_MEDIA_MIN_REMAINING_MS = 60_000;
@@ -124,27 +125,33 @@ export async function authorizeSwelloSchedule(input: {
   } catch { return refuse("INVALID_INPUT"); }
 
   return prisma.$transaction(async tx => {
-    const source = await buildSwelloScheduleSnapshotInTx(tx, input);
-    if (hash(source.video) !== hash(initialMedia)) return refuse("SOURCE_CHANGED");
-    const lead = +new Date(source.scheduledAt) - Date.now();
-    if (lead < BOOSTED_MIN_LEAD_MS) return refuse("LEAD_TIME");
-    if (lead > 120 * 86_400_000) return refuse("INVALID_INPUT");
-    const current = await tx.scheduledPost.findUniqueOrThrow({ where: { id: input.scheduledPostId }, select: { publishTransport: true } });
-    if (current.publishTransport !== null && current.publishTransport !== "SWELLO" && current.publishTransport !== SWELLO_PENDING_TRANSPORT) return refuse("TRANSPORT_OWNED");
-    const campaign = await tx.campaign.findUniqueOrThrow({ where: { id: source.campaignId }, select: { defaultHashtags: true } });
-    const fullSource: Source = { ...source, caption: buildFinalCaption(source.description, source.hashtags, campaign.defaultHashtags) };
-    if (!fullSource.caption.trim() || BigInt(source.video.sizeBytes) > MAX_MEDIA_BYTES) return refuse("INVALID_INPUT");
-    if (+expiresAt - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
-    // Reuse the exact transport validator BEFORE taking any credits. The
-    // journal will mint its real reference; this internal placeholder is never
-    // persisted or sent and carries no authority.
-    const bodies = new Map<string, Prisma.InputJsonObject>();
-    for (const target of source.targets) {
-      try {
-        const body = buildAuthorizedSwelloScheduleBody(fullSource, target, videoUrl);
-        bodies.set(target.targetId, body as Prisma.InputJsonObject);
-      } catch { return refuse("INVALID_INPUT"); }
-    }
+    // The snapshot takes every source lock itself (User → Campaign → Post →
+    // targets → mappings). It runs once, and again only after a cross-post stamp.
+    const prepare = async () => {
+      const source = await buildSwelloScheduleSnapshotInTx(tx, input);
+      if (hash(source.video) !== hash(initialMedia)) return refuse("SOURCE_CHANGED");
+      const lead = +new Date(source.scheduledAt) - Date.now();
+      if (lead < BOOSTED_MIN_LEAD_MS) return refuse("LEAD_TIME");
+      if (lead > 120 * 86_400_000) return refuse("INVALID_INPUT");
+      const current = await tx.scheduledPost.findUniqueOrThrow({ where: { id: input.scheduledPostId }, select: { publishTransport: true } });
+      if (current.publishTransport !== null && current.publishTransport !== "SWELLO" && current.publishTransport !== SWELLO_PENDING_TRANSPORT) return refuse("TRANSPORT_OWNED");
+      const campaign = await tx.campaign.findUniqueOrThrow({ where: { id: source.campaignId }, select: { defaultHashtags: true } });
+      const fullSource: Source = { ...source, caption: buildFinalCaption(source.description, source.hashtags, campaign.defaultHashtags) };
+      if (!fullSource.caption.trim() || BigInt(source.video.sizeBytes) > MAX_MEDIA_BYTES) return refuse("INVALID_INPUT");
+      if (+expiresAt - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
+      // Reuse the exact transport validator BEFORE taking any credits. The
+      // journal will mint its real reference; this internal placeholder is never
+      // persisted or sent and carries no authority.
+      const bodies = new Map<string, Prisma.InputJsonObject>();
+      for (const target of source.targets) {
+        try {
+          const body = buildAuthorizedSwelloScheduleBody(fullSource, target, videoUrl);
+          bodies.set(target.targetId, body as Prisma.InputJsonObject);
+        } catch { return refuse("INVALID_INPUT"); }
+      }
+      return { source, fullSource, bodies, current };
+    };
+    let { source, fullSource, bodies, current } = await prepare();
     await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${input.scheduledPostId} ORDER BY id FOR UPDATE`;
     const prior = await tx.swelloOperation.findMany({ where: { scheduledPostId: input.scheduledPostId }, orderBy: { id: "asc" } });
 
@@ -161,6 +168,11 @@ export async function authorizeSwelloSchedule(input: {
     if ((await creditSpendRefusal(tx)).refused) return refuse("CREDIT_REFUSED");
     const totals = async () => account ? refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, input.scheduledPostId) : NO_SWELLO_FUNDING;
     let funding = await totals();
+    // A NULL Instagram target follows the UGC deal until it is sent. Resolve it
+    // here, once, after the snapshot holds the locks, so stamp, price and body
+    // are one decision. Never on a replay (its hash is fixed) and never on a
+    // pre-funded post (it keeps its historic Instagram-only price).
+    if (!prior.length && funding.refundableCredits === 0 && await inheritBoostedFacebookCrosspostForNewTargets(tx, { scheduledPostId: input.scheduledPostId, userId: input.userId, createdPost: true }) > 0) ({ source, fullSource, bodies, current } = await prepare());
     let billing: SwelloBillingAllocation | undefined = buildSwelloBillingAllocation(source.targets);
     let required = Object.values(billing.targetCredits).reduce((a, b) => a + b, 0);
 

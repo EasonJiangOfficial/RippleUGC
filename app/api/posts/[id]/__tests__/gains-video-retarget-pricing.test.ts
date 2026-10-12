@@ -30,13 +30,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const { requireSessionMock, postQueueAddMock, postQueueGetJobMock, sheetWriteMock } =
+const { requireSessionMock, postQueueAddMock, postQueueGetJobMock, sheetWriteMock, inheritMock } =
   vi.hoisted(() => ({
     requireSessionMock: vi.fn(),
     postQueueAddMock: vi.fn(),
     postQueueGetJobMock: vi.fn(),
     sheetWriteMock: vi.fn(),
+    inheritMock: vi.fn(async () => 1),
   }));
+// Spied so a creation-time cross-post stamp is seen: only Swello authorization may call it.
+vi.mock("@/lib/connected-account/boosted-facebook-crosspost", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/connected-account/boosted-facebook-crosspost")>()),
+  inheritBoostedFacebookCrosspostForNewTargets: inheritMock,
+}));
 
 const holder = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/lib/prisma", () => ({
@@ -462,6 +468,19 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
     expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
     expect(entriesFor("DEBIT")).toHaveLength(0);
     expect(netCharged()).toBe(0);
+  });
+
+  it("a blank draft's first boosted Instagram targets stay NULL: they follow the UGC deal until Swello authorization", async () => {
+    seedTargets(0);
+    const res = await PATCH(
+      makeReq({ videoId: "vid-1", postToAccountIds: ["acct-1", "acct-2"] }),
+      { params },
+    );
+    expect(res.status).toBe(200);
+    expect(inheritMock).not.toHaveBeenCalled();
+    const rows = postTarget.createMany.mock.calls[0][0].data as Array<Record<string, unknown>>;
+    expect(rows.map(row => row.igFacebookCrosspost ?? null)).toEqual([null, null]);
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
   });
 });
 

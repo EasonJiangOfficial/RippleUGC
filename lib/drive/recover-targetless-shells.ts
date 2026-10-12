@@ -91,7 +91,6 @@ import {
 } from "@/lib/posts/recover-scheduled";
 import { hasEditingWorkMarker } from "@/lib/posts/active-production-marker";
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
-import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { lockDriveImportSettingsInTx } from "@/lib/swello/drive-settings";
 import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { recordAlert } from "@/lib/alerts/record";
@@ -421,10 +420,6 @@ export async function recoverDriveTargetlessShells(
         data: seeds.map((seed) => ({ ...seed, scheduledPostId: post.id })),
         skipDuplicates: true,
       });
-      if (post.premiumRail) {
-        const newTargets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, select: { id: true } });
-        await inheritBoostedFacebookCrosspostForNewTargets(tx, { scheduledPostId: post.id, userId: post.userId, newTargetIds: newTargets.map(target => target.id) });
-      }
       return created.count;
     }, TARGET_INSERT_TX_OPTIONS);
 

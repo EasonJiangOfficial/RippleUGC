@@ -3,6 +3,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { expect, it, vi } from "vitest";
 import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
+import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
 
 // Execute the actual transaction callbacks without starting the worker's Redis clients.
 const source = ts.createSourceFile("worker.ts", readFileSync(join(__dirname, "../index.ts"), "utf8"), ts.ScriptTarget.Latest, true);
@@ -54,6 +55,23 @@ it.each([false, true])("keeps matching planned Instagram consent %s and reserves
   await run("const currentTargets", scope, tx);
   expect(tx.postTarget.updateMany).toHaveBeenCalledWith({ where: { scheduledPostId: "post" }, data: { status: "SCHEDULED" } });
   expect(target.igFacebookCrosspost).toBe(consent);
+  expect(tx.scheduledPost.update).toHaveBeenCalledWith(expect.objectContaining({ data: { publishTransport: "SWELLO_PENDING" } }));
+});
+it("a boosted planned fill leaves the new Instagram target NULL: it follows the deal until Swello authorization", async () => {
+  const { tx, scope } = fixture(false);
+  Object.assign(scope.folder, { igFacebookCrosspost: null, youtubePrivacy: "public", youtubeMadeForKids: false });
+  tx.scheduledPost.findUnique = vi.fn(async () => ({ id: "post", userId: "u", premiumRail: true }));
+  // Present in scope so a re-added import-time stamp would be seen, not crash.
+  const inherit = vi.fn(async () => 1);
+  const accounts = [{ id: "ig", platform: "INSTAGRAM", username: "ig" }, { id: "yt", platform: "YOUTUBE", username: "yt" }];
+  await run("const currentTargets", { ...scope, buildDriveTargetSeeds, lockDriveImportSettingsInTx: async () => accounts, inheritBoostedFacebookCrosspostForNewTargets: inherit }, tx);
+  expect(inherit).not.toHaveBeenCalled();
+  expect(tx.postTarget.createMany).toHaveBeenCalledWith({ data: [
+    { connectedAccountId: "ig", status: "SCHEDULED", scheduledPostId: "post" },
+    { connectedAccountId: "yt", status: "SCHEDULED", swelloUseAccountDefaults: true, youtubeMadeForKids: false, scheduledPostId: "post" },
+  ] });
+  expect(tx.postTarget.updateMany).not.toHaveBeenCalled();
+  // The boosted YouTube seed is persisted consent, so the row reserves Swello now.
   expect(tx.scheduledPost.update).toHaveBeenCalledWith(expect.objectContaining({ data: { publishTransport: "SWELLO_PENDING" } }));
 });
 it("refuses changed target consent between claim and transaction", async () => {

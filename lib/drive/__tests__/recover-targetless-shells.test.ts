@@ -255,6 +255,13 @@ describe("recoverDriveTargetlessShells", () => {
     expect(h.deleteStorageObject).not.toHaveBeenCalled();
     expect(h.recordAlert).toHaveBeenCalledWith(expect.objectContaining({ entityId: "post-1", message: expect.stringContaining("Instagram") }));
   });
+  it("restores a boosted shell's Instagram target as NULL: it follows the deal until Swello authorization", async () => {
+    h.findManyPosts.mockResolvedValue([orphan({ premiumRail: true })]);
+    // The insert tx has no postTarget.findMany/updateMany: a recovery-time stamp would throw here.
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.targetsRestored).toBe(1);
+    expect(h.txCreateMany).toHaveBeenCalledWith({ data: [{ connectedAccountId: "acc-ig", status: "SCHEDULED", scheduledPostId: "post-1" }], skipDuplicates: true });
+  });
   it("holds unknown historical intent instead of inheriting current folder consent", async () => {
     h.findManyPosts.mockResolvedValue([orphan()]);
     const folder = await h.findFirstFolder();
