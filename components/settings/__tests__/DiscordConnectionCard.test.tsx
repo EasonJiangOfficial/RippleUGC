@@ -27,6 +27,7 @@ vi.mock("@/lib/toast-context", () => ({
 
 import {
   DiscordConnectionCard,
+  DISCORD_INVITE_URL,
   DiscordConnectionCardView,
   type LinkStatus,
 } from "../DiscordConnectionCard";
@@ -34,7 +35,6 @@ import {
   DISCORD_LINK_STATUSES,
   describeDiscordLinkStatus,
 } from "@/lib/discord/link-status";
-import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
 
 function expectJoinInvite(container: HTMLElement) {
   const links = screen.getAllByTestId("discord-join-server-link");
@@ -119,13 +119,19 @@ describe("DiscordConnectionCardView states", () => {
     // the Discord account id; private channels come from the guild invite.
     expect(notConnected.textContent).toMatch(/private channels/i);
     expect(notConnected.textContent).toMatch(/Ripple server/i);
-    expectJoinInvite(screen.getByTestId("discord-connection-card"));
+    // 2026-10-12: an unlinked creator is never handed the public community
+    // invite (joining through it never links a Ripple account); the words stay
+    // as plain text and the Connect button is the way in.
+    expect(screen.queryAllByTestId("discord-join-server-link")).toHaveLength(0);
+    expect(screen.getAllByTestId("discord-join-server-text").length).toBeGreaterThan(0);
+    const card = screen.getByTestId("discord-connection-card");
+    expect(card.innerHTML).not.toContain(DISCORD_INVITE_URL);
   });
 
   it("names joining the Ripple server in the header after connect too", () => {
     render(<DiscordConnectionCardView {...viewProps} status={LINKED} />);
     expectJoinInvite(screen.getByTestId("discord-connection-card"));
-    // The invite is not only on the not-connected panel. JoinDiscordCard is
+    // The invite is not only on the not-connected panel. the sidebar Connect Discord card is
     // permanently dismissible, so this card is the remaining route.
     expect(screen.queryByTestId("discord-not-connected")).toBeNull();
     expect(screen.getAllByTestId("discord-join-server-link").length).toBe(1);

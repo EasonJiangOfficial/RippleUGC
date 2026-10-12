@@ -173,16 +173,18 @@ describe("the community invite link has one value", () => {
     expect(found).toEqual([]);
   });
 
-  it("the sidebar Join Discord card imports the ONE invite constant", () => {
-    const card = readFileSync(path.join(ROOT, "components/layout/JoinDiscordCard.tsx"), "utf8");
-    expect(card).toMatch(
-      /import\s*\{[^}]*DEFAULT_DISCORD_COMMUNITY_INVITE_URL[^}]*\}\s*from\s*["']@\/lib\/discord\/community-config["']/,
-    );
-    expect(card).toMatch(/DISCORD_INVITE_URL\s*=\s*DEFAULT_DISCORD_COMMUNITY_INVITE_URL/);
-    // Live value comes from the profile GET (the accessor), not a second literal.
-    expect(card).toMatch(/discordCommunityInviteUrl/);
-    expect(card).toMatch(/inviteFromProfile/);
-    // And the constant it imports is still the real one.
+  // 2026-10-12 owner: "connect their discord by October 15th or they will be
+  // removed from the discord". Joining through the public invite never links a
+  // Ripple account, so the sidebar card now starts the Connect flow instead and
+  // must not offer the invite at all.
+  it("the sidebar Join Discord card starts the Connect flow and offers no invite", () => {
+    const card = readFileSync(path.join(ROOT, "components/layout/JoinDiscordCard.tsx"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    expect(card).toMatch(/import\s*\{[^}]*DISCORD_LINK_START_PATH[^}]*\}\s*from\s*["']@\/lib\/discord\/link-status["']/);
+    expect(card).toMatch(/href=\{DISCORD_LINK_START_PATH\}/);
+    expect(card).not.toMatch(/DEFAULT_DISCORD_COMMUNITY_INVITE_URL|discordCommunityInviteUrl|inviteFromProfile/);
+    // The constant still exists for the server-side and editor uses that remain.
     expect(DEFAULT_DISCORD_COMMUNITY_INVITE_URL).toMatch(/^https:\/\/discord\.gg\//);
   });
 });
