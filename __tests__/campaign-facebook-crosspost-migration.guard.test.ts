@@ -50,3 +50,18 @@ describe("Campaign.boostedFacebookCrosspost migration", () => {
     expect(account).toMatch(/DEPRECATED 2026-10-12: superseded by Campaign\.boostedFacebookCrosspost\.[^\n]*\n\s*boostedFacebookCrosspost\s+Boolean\?\n/);
   });
 });
+
+/**
+ * 20261012210000_boosted_facebook_crosspost_default_on — owner 2026-10-12: "it
+ * should be enabled be defulat and be opt out". Reverses the OFF backfill above
+ * for existing BOOSTED deals only; creators opt out on the deal page.
+ */
+describe("boosted Facebook cross-post: default ON for existing boosted deals", () => {
+  const ON_SQL = readFileSync(join(ROOT, "prisma/migrations/20261012210000_boosted_facebook_crosspost_default_on/migration.sql"), "utf8");
+  const ON = ON_SQL.split("\n").map(line => line.replace(/--.*$/, "")).join("\n").replace(/\s+/g, " ").trim();
+
+  it("is ONE update that turns BOOSTED deals ON and touches nothing else", () => {
+    expect(ON).toBe(`UPDATE "Campaign" SET "boostedFacebookCrosspost" = true WHERE "fulfilment" = 'BOOSTED' AND "boostedFacebookCrosspost" = false;`);
+    expect(ON).not.toMatch(/'NORMAL'|"PostTarget"|"ScheduledPost"|ALTER|DROP|DELETE/i);
+  });
+});

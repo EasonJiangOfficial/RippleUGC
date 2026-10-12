@@ -2845,7 +2845,78 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(150);
     },
   },
+  // ═══ The creator's optional note to an editor (2026-10-12) ═══════════════
+  // Owner: *"notes for each job in every flow that allows me to send stuff to
+  // editors"*. The note is TYPED by driving the real textarea, so the capture
+  // proves the field takes text, not that a fixture renders.
+  {
+    slug: "handoff-note-single-named",
+    path: "/review/harness/editor-handoff-notes?state=single",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByLabel("Notes for your editor (optional)").fill(HANDOFF_NOTE);
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "handoff-note-several-named",
+    path: "/review/harness/editor-handoff-notes?state=several",
+    settleMs: 400,
+    action: async (page) => {
+      await fillHandOffBoard(page, 2);
+      const notes = page.locator("textarea[data-testid^='batch-video-note-']");
+      await notes.nth(0).fill("Open on the reveal. Keep it under 20 seconds.");
+      await notes.nth(1).fill("Slower cuts here, let the texture shot breathe.");
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "handoff-note-several-pool",
+    path: "/review/harness/editor-handoff-notes?state=pool",
+    settleMs: 400,
+    action: async (page) => {
+      await fillHandOffBoard(page, 2);
+      await page.getByTestId("batch-send-pool-note").fill("Same pacing on both. Trending audio, low under my voice.");
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "handoff-note-editor-detail",
+    path: "/review/harness/editor-handoff-notes?state=editor",
+    settleMs: 900,
+  },
+  {
+    slug: "handoff-note-editor-board",
+    path: "/review/harness/editor-handoff-notes?state=editor-board",
+    settleMs: 600,
+  },
 ];
+
+const HANDOFF_NOTE =
+  "Open on the reveal, not the unboxing.\nKeep it under 20 seconds and cut the part where I fumble the lid.";
+
+/** Drop `count` clips into the Several organiser and file one per video. */
+async function fillHandOffBoard(page: Page, count: number): Promise<void> {
+  await page.setInputFiles(
+    '[data-testid="batch-organise-input"]',
+    Array.from({ length: count }, (_, i) => ({
+      name: `clip-${i + 1}.webm`,
+      mimeType: "video/webm",
+      buffer: TINY_WEBM,
+    })),
+  );
+  for (let i = 1; i < count; i += 1) {
+    await page.getByTestId("batch-organise-new-video").click();
+  }
+  for (let i = 0; i < count; i += 1) {
+    const select = page.getByTestId(`batch-assign-staged-${i + 1}`);
+    const value = await select.locator("option").nth(i + 1).getAttribute("value");
+    await select.selectOption(value ?? "");
+  }
+}
 
 /**
  * Stage `count` clips through the batch panel's REAL file input.

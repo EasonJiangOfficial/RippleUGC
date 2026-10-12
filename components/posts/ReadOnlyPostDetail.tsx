@@ -233,6 +233,21 @@ export function ReadOnlyPostDetail({
           </div>
         ) : null}
 
+        {/* The creator's brief for this hand-off. Neutral, not the warning
+            tint: it is direction, not a problem. Above any revision note,
+            because it was written first and the revision builds on it. */}
+        {rendered.handOffNote?.trim() ? (
+          <div>
+            <SectionLabel>{t("handOffNote.fromCreator")}</SectionLabel>
+            <p
+              data-testid="viewer-handoff-note"
+              className="whitespace-pre-wrap break-words rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed"
+            >
+              {rendered.handOffNote}
+            </p>
+          </div>
+        ) : null}
+
         {rendered.latestRevisionNote ? (
           <div
             data-testid="viewer-revision-note"

@@ -65,6 +65,11 @@ export const workspace = {
   "editorContact.copied": "Copied",
   "editorContact.copy": "Copy mention",
 
+  // ─── THE HAND-OFF NOTE (EditorNoteField, ReadOnlyPostDetail, PlannerViewerBoard)
+  "handOffNote.fieldLabel": "Notes for your editor (optional)",
+  "handOffNote.fieldPlaceholder": "Anything your editor should know: the hook, pacing, music, what to cut.",
+  "handOffNote.fromCreator": "Notes from the creator",
+
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "Dashboard",
   "shell.nav.jobs": "Jobs",

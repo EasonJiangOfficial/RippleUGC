@@ -73,6 +73,19 @@ describe("runBatchSendToEditor", () => {
     expect(d.handOff).toHaveBeenCalledWith("post-1", "editor-1", "video-1");
   });
 
+  it("passes each video's own trimmed note to handOff, and none when blank", async () => {
+    const d = deps();
+    await runBatchSendToEditor({
+      videos: board,
+      material: tray,
+      editorUserId: "editor-1",
+      notes: { "video-1": "  warm grade ", "video-2": "   " },
+      deps: d,
+    });
+    expect(d.handOff).toHaveBeenNthCalledWith(1, "post-1", "editor-1", "video-1", "warm grade");
+    expect(d.handOff).toHaveBeenNthCalledWith(2, "post-2", "editor-1", "video-2");
+  });
+
   it("reports a row that never got created as failed, and keeps going", async () => {
     let n = 0;
     const d = deps({

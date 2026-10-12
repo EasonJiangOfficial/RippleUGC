@@ -741,6 +741,81 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
     ).toBe("u-theo");
   });
 
+  it("carries each video's own editor note on its hand-off, and omits a blank one", async () => {
+    const user = userEvent.setup();
+    await toReference(user);
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> clips
+    fireEvent.change(screen.getByTestId("batch-organise-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
+      target: { value: "video-1" },
+    });
+    const note = screen.getByTestId("batch-video-note-video-1");
+    expect(screen.getAllByLabelText("Notes for your editor (optional)")).toHaveLength(1);
+    await user.type(note, "  Open on the reveal.  ");
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(advance()); // -> schedule
+    await user.click(advance()); // submit
+    await waitFor(
+      () => expect(screen.getByTestId("batch-results")).toBeTruthy(),
+      { timeout: 5000 },
+    );
+    const handoff = fetchMock.mock.calls.filter((c) =>
+      String((c[1] as RequestInit)?.body ?? "").includes("HAND_OFF"),
+    );
+    expect(handoff).toHaveLength(1);
+    expect(
+      JSON.parse(String((handoff[0]![1] as RequestInit).body)).handOffNotes,
+    ).toBe("Open on the reveal.");
+  });
+
+  it("shows the note field only on a card that has clips (a clip-less video is never handed off)", async () => {
+    const user = userEvent.setup();
+    await toReference(user);
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> clips
+    expect(screen.queryByTestId("batch-video-note-video-1")).toBeNull();
+    fireEvent.change(screen.getByTestId("batch-organise-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
+      target: { value: "video-1" },
+    });
+    expect(screen.getByTestId("batch-video-note-video-1")).toBeTruthy();
+  });
+
+  it("sends no handOffNotes key when the note is left blank", async () => {
+    const user = userEvent.setup();
+    await toReference(user);
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> clips
+    fireEvent.change(screen.getByTestId("batch-organise-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
+      target: { value: "video-1" },
+    });
+    await user.type(screen.getByTestId("batch-video-note-video-1"), "   ");
+    await user.click(advance());
+    await user.click(advance());
+    await user.click(advance());
+    await user.click(advance());
+    await waitFor(
+      () => expect(screen.getByTestId("batch-results")).toBeTruthy(),
+      { timeout: 5000 },
+    );
+    const handoff = fetchMock.mock.calls.filter((c) =>
+      String((c[1] as RequestInit)?.body ?? "").includes("HAND_OFF"),
+    );
+    expect(handoff).toHaveLength(1);
+    expect(
+      "handOffNotes" in JSON.parse(String((handoff[0]![1] as RequestInit).body)),
+    ).toBe(false);
+  });
+
   /** OFF is not cosmetic and loses no work: the clips still upload and attach. */
   it("OFF still uploads and attaches the clips, and hands nothing off", async () => {
     const user = userEvent.setup();
