@@ -116,7 +116,7 @@ vi.mock("@/lib/prisma", () => {
       // This fixture's sole partner IG connection has no saved cross-post default.
       findMany: vi.fn(async ({ where }: { where: { scheduledPostId: string } }) =>
         store.posts.some(post => post.id === where.scheduledPostId)
-          ? [{ id: "target-1", connectedAccount: { boostedFacebookCrosspost: null } }]
+          ? [{ id: "target-1", connectedAccount: { swelloAccountMapping: null } }]
           : []),
     },
     $transaction: async (fn: (tx: unknown) => unknown) => fn(prismaStub),

@@ -143,6 +143,9 @@ const finishSchema = z.object({
     .nullable()
     .optional(),
   notes: z.string().max(10_000).nullable().optional(),
+  // Deal-level Facebook cross-post default (the creator's own cost). Kept on a
+  // brand-sponsored master too, like notes: buildReplicaData puts it in `base`.
+  boostedFacebookCrosspost: z.boolean().optional(),
 });
 
 async function postHandler(req: NextRequest, { params }: Params) {

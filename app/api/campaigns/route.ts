@@ -21,6 +21,7 @@ import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
+import { partnerInstagramFacebookDefault } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability, loadSwelloInstagramAvailability, loadSwelloLinkStates } from "@/lib/swello/account-capability";
 
 const createSchema = z.object({
@@ -81,7 +82,6 @@ export async function GET(req: NextRequest) {
           // Needed client-side to decide PFM-vs-direct: only the direct
           // YouTube path (provider === "YOUTUBE_DIRECT") honors categoryId.
           provider: true,
-          boostedFacebookCrosspost: true,
           // Credential health. Stripped from the response below — it only
           // feeds the computed `tokenExpired` boolean the composer filters on.
           needsReauthAt: true,
@@ -191,6 +191,8 @@ export async function GET(req: NextRequest) {
       connectedAccounts: c.connectedAccounts.map(({ needsReauthAt, ...a }) => ({
         ...a,
         tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
+        // Deal-level Facebook cross-post default, on partner Instagram rows only.
+        boostedFacebookCrosspost: partnerInstagramFacebookDefault(a, c.boostedFacebookCrosspost),
         swelloTikTokDefaultsAvailable: swelloDefaults.has(a.id),
         swelloYouTubeDefaultsAvailable: swelloYouTubeDefaults.has(a.id),
         swelloInstagramAvailable: swelloInstagram.instagram.has(a.id),

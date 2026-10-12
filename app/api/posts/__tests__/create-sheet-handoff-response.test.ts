@@ -29,7 +29,7 @@ const store = vi.hoisted(() => ({ seq: 0, posts: new Map<string, Record<string, 
 const db = vi.hoisted(() => ({
   $queryRaw: vi.fn(async () => []),
   // These native fixtures have no persisted Swello account-default consent.
-  postTarget: { findFirst: vi.fn(async () => null), findMany: vi.fn(async (_args: { where: { scheduledPostId: string } }): Promise<Array<{ id: string; connectedAccountId: string; connectedAccount: { boostedFacebookCrosspost: boolean | null } }>> => []) },
+  postTarget: { findFirst: vi.fn(async () => null), findMany: vi.fn(async (_args: { where: { scheduledPostId: string } }): Promise<Array<{ id: string; connectedAccountId: string; connectedAccount: { swelloAccountMapping: { facebookLinked: boolean | null } | null } }>> => []) },
   user: { findUnique: vi.fn() },
   video: { findFirst: vi.fn() },
   // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts)
@@ -270,7 +270,7 @@ beforeEach(() => {
     return Object.assign(row, data);
   });
   db.postTarget.findMany.mockImplementation(async ({ where }) => store.posts.has(where.scheduledPostId)
-    ? [{ id: "target-1", connectedAccountId: ACCOUNT_ID, connectedAccount: { boostedFacebookCrosspost: null } }]
+    ? [{ id: "target-1", connectedAccountId: ACCOUNT_ID, connectedAccount: { swelloAccountMapping: null } }]
     : []);
   swelloSubmitMock.mockResolvedValue({ status: "DISABLED" });
   db.scheduledPost.updateMany.mockImplementation(async ({ where, data }) => {

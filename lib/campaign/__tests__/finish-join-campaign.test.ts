@@ -1358,3 +1358,33 @@ describe("finishJoinOpenCampaign — R2 fixes", () => {
     expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("finishJoinOpenCampaign — boostedFacebookCrosspost (the creator's own cost)", () => {
+  it.each([
+    ["brand-sponsored", brandMaster, MASTER_ID],
+    ["standalone", standaloneMaster, "master-b"],
+    ["community", communityMaster, "master-c"],
+  ] as const)("%s master: an explicit false lands on the replica create", async (_label, master, id) => {
+    txMasterFindFirstMock.mockResolvedValue(master());
+    const r = await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: id, edits: { boostedFacebookCrosspost: false } });
+    expect(r.ok).toBe(true);
+    expect(txCampaignCreateMock.mock.calls[0][0].data.boostedFacebookCrosspost).toBe(false);
+  });
+
+  it.each([
+    ["brand-sponsored", brandMaster, MASTER_ID],
+    ["standalone", standaloneMaster, "master-b"],
+  ] as const)("%s master: omitted → the key is absent, so the column default (true) applies", async (_label, master, id) => {
+    txMasterFindFirstMock.mockResolvedValue(master());
+    await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: id, edits: { notes: "x" } });
+    expect(txCampaignCreateMock.mock.calls[0][0].data).not.toHaveProperty("boostedFacebookCrosspost");
+  });
+
+  it("LINK path carries the joiner's choice too, like notes", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+    txExistingFindFirstMock.mockResolvedValue({ id: "own-legacy", userId: CREATOR, name: "Acme Open", brandId: BRAND_ID, masterCampaignId: null, archivedAt: null });
+    const r = await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: MASTER_ID, edits: { boostedFacebookCrosspost: false } });
+    expect(r.ok && r.status).toBe("linked");
+    expect(txCampaignUpdateMock.mock.calls[0][0].data.boostedFacebookCrosspost).toBe(false);
+  });
+});
