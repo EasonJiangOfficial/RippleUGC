@@ -21,7 +21,8 @@ import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
 import { PENDING_BOOST_NOTE } from "@/lib/creator/partner-call";
 
 const mockUseCreditBalance = vi.fn();
-vi.mock("@/components/credits/use-credit-balance", () => ({
+vi.mock("@/components/credits/use-credit-balance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/credits/use-credit-balance")>()),
   useCreditBalance: () => mockUseCreditBalance(),
 }));
 
@@ -158,4 +159,34 @@ it("passes the included zero quote only on finish", async () => {
   expect(finish).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: "Finish setup: included" }));
   expect(finish).toHaveBeenCalledWith(0);
+});
+
+describe("StepReview · a FULL admin's boosted deal is included, not priced", () => {
+  const ADMIN_QUOTE = { available: true, eligible: true, boosted: false, blockedReason: null, chargeCredits: 30, recurringCredits: 30, shortfallCredits: 0, entitledCount: 3, remainingIncluded: 0, usedIncluded: 3 };
+
+  it("an admin reads 'Included for admins', with no charge or renewal sentence, and still finishes at the real price", async () => {
+    mockUseCreditBalance.mockReturnValue({ balance: { metered: false, unlimited: true, plan: "MAX" }, loading: false });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, json: async () => ({ ...ADMIN_QUOTE, unlimited: true }) } as Response);
+    const finish = vi.fn();
+    render(<StepReview campaign={CAMPAIGN} onFinish={finish} onBack={() => {}} finishing={false} fulfilment="BOOSTED" />);
+
+    const button = await screen.findByRole("button", { name: "Finish setup: included" });
+    const price = await screen.findByTestId("boosted-price");
+    expect(price.textContent).toBe("Included for admins");
+    expect(document.body.textContent).not.toMatch(/credits are charged|each billing period|credits a month|per platform, per post/i);
+    expect(screen.queryByTestId("boosted-cost-timing")).not.toBeInTheDocument();
+    fireEvent.click(button);
+    // The POST's accepted maximum stays the server price; the debit waives it.
+    expect(finish).toHaveBeenCalledWith(30);
+  });
+
+  it("a creator given the same quote WITHOUT the flag still reads the price", async () => {
+    mockUseCreditBalance.mockReturnValue({ balance: { metered: true, plan: "MAX" }, loading: false });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, json: async () => ADMIN_QUOTE } as Response);
+    render(<StepReview campaign={CAMPAIGN} onFinish={() => {}} onBack={() => {}} finishing={false} fulfilment="BOOSTED" />);
+
+    expect(await screen.findByRole("button", { name: "Finish setup: 30 credits" })).toBeEnabled();
+    expect((await screen.findByTestId("boosted-cost-timing")).textContent).toMatch(/30 credits are charged when you finish setup/i);
+    expect(screen.queryByText("Included for admins")).not.toBeInTheDocument();
+  });
 });

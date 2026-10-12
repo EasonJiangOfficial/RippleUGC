@@ -2096,7 +2096,7 @@ const SURFACES: Surface[] = [
   // capture per (surface, account) so each crop is judged on its own; the
   // creator twin is there to prove the creator render did not move.
   ...(["admin", "creator"] as const).flatMap((who) =>
-    (["card", "sidebar", "credits", "note"] as const).map((surface) => ({
+    (["card", "sidebar", "credits", "note", "boost"] as const).map((surface) => ({
       slug: `credits-unlimited-${surface}-${who}`,
       path: `/review/harness/credits-unlimited?who=${who}&surface=${surface}${
         surface === "credits" && who === "admin" ? "&plan=admin" : ""

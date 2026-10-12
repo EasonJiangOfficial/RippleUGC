@@ -76,6 +76,7 @@ vi.mock("../operation-journal", async (importOriginal) => {
 
 import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
+import { debitCredits } from "@/lib/credits/debit";
 import { grantCycleCredits } from "@/lib/credits/cycle";
 import { canonicalSwelloRequest } from "../operation-journal";
 import { authorizeSwelloSchedule, parseSwelloScheduleAuthorization } from "../authorization";
@@ -313,5 +314,61 @@ describe("an unfunded stamp has authority only for a user who is exempt NOW, and
   ])("the parser refuses %s", async (_label, credit) => {
     await demotedAdminGroup();
     expect(parseSwelloScheduleAuthorization({ ...s.ops[0].authorizationSnapshot, credit })).toBeNull();
+  });
+});
+
+describe("a post PARTLY funded before its owner became a full admin", () => {
+  /** 0.5 taken for ONE platform as a MAX creator; the post now has two. */
+  async function partlyFundedPost(promote: boolean) {
+    fp.seedUser({ id: "user", plan: "MAX" });
+    await fund("user", 50);
+    const debit = await debitCredits({ userId: "user", plan: "MAX", action: "PREMIUM_POST", unitCount: 1, refType: "SCHEDULED_POST", refId: POST, idempotencyKey: "first-platform", memo: "one platform" });
+    expect(debit).toMatchObject({ ok: true, metered: true });
+    expect(await balance("user")).toBe(49.5);
+    if (promote) fp.users.get("user")!.adminRole = "ADMIN";
+    boostedPost("user", ["TIKTOK", "YOUTUBE"]);
+  }
+
+  it("authorizes with no further charge, keeps the 0.5 recorded, and a pristine cancel refunds exactly 0.5", async () => {
+    await partlyFundedPost(true);
+    expect(await authorize("user")).toMatchObject({ replayed: false });
+    const account = [...fp.accounts.values()][0];
+    expect(stampCredit()).toEqual({ exempt: true, accountId: account.id, required: 0.5, charged: 0.5, refunded: 0 });
+    expect(parseSwelloScheduleAuthorization(s.ops[0].authorizationSnapshot)).not.toBeNull();
+    expect(ledger("DEBIT")).toHaveLength(1);
+    expect(await balance("user")).toBe(49.5);
+    expect(await authorize("user")).toMatchObject({ replayed: true });
+
+    expect(await cancelPristineSwelloPost({ userId: "user", scheduledPostId: POST })).toEqual({ cancelled: true, cancelledCount: 2, duplicate: false, refundedCredits: 0.5 });
+    expect(await cancelPristineSwelloPost({ userId: "user", scheduledPostId: POST })).toMatchObject({ duplicate: true, refundedCredits: 0 });
+    expect(await balance("user")).toBe(50);
+  });
+
+  it("claims every target, and remote cancellation refunds exactly 0.5 in total", async () => {
+    await partlyFundedPost(true);
+    await authorize("user");
+    await claimAll("user");
+    expect(s.leases).toHaveLength(2);
+    await cancelRemotely("user");
+    // One refund row: the 0.5 sits on the first target, the second holds 0.
+    expect(ledger("REFUND")).toHaveLength(1);
+    expect(await balance("user")).toBe(50);
+    expect(s.posts.get(POST)).toMatchObject({ status: "CANCELLED" });
+  });
+
+  it("a NON-exempt user with the same partial funding is still refused FUNDING_CHANGED", async () => {
+    await partlyFundedPost(false);
+    await expect(authorize("user")).rejects.toMatchObject({ reason: "FUNDING_CHANGED" });
+    expect(s.ops).toHaveLength(0);
+    expect(await balance("user")).toBe(49.5);
+  });
+
+  it("an exempt stamp that holds credits must bind an account, and binds only its own", async () => {
+    await partlyFundedPost(true);
+    await authorize("user");
+    const stamp = s.ops[0].authorizationSnapshot;
+    expect(parseSwelloScheduleAuthorization({ ...stamp, credit: { ...stamp.credit, accountId: undefined } })).toBeNull();
+    for (const op of s.ops) op.authorizationSnapshot.credit.accountId = "someone-else";
+    for (const op of s.ops) await expect(claimAuthorizedSwelloSchedule(op.id, "user")).rejects.toMatchObject({ reason: "FUNDING_CHANGED" });
   });
 });

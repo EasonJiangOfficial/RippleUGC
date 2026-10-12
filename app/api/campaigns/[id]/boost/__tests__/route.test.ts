@@ -116,7 +116,7 @@ describe("GET — the quote the creator sees before confirming", () => {
 
     const body = await (await GET(req, params)).json();
 
-    expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 0 });
+    expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 0, unlimited: true });
     expect(isCreditExemptMock).toHaveBeenCalledWith("u1");
   });
 
@@ -126,6 +126,7 @@ describe("GET — the quote the creator sees before confirming", () => {
     const body = await (await GET(req, params)).json();
 
     expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 30 });
+    expect(body).not.toHaveProperty("unlimited");
   });
 
   it("an unauthenticated caller gets the session helper's own error response", async () => {
@@ -423,5 +424,15 @@ describe("confirmed charge contract", () => {
     previewCampaignBoostMock.mockClear();
     expect((await quote()).status).toBe(401);
     expect(previewCampaignBoostMock).not.toHaveBeenCalled();
+  });
+  it("the uncreated-deal quote carries unlimited for a full admin only", async () => {
+    const { GET: quote } = await import("../../../boost-quote/route");
+    previewCampaignBoostMock.mockResolvedValue({ chargeCredits: 30, recurringCredits: 30, shortfallCredits: 30 });
+    const creator = await (await quote()).json();
+    expect(creator).toMatchObject({ chargeCredits: 30, shortfallCredits: 30 });
+    expect(creator).not.toHaveProperty("unlimited");
+    isCreditExemptMock.mockResolvedValueOnce(true);
+    // The price stays: it is the POST's accepted maximum. Only the shortfall goes.
+    expect(await (await quote()).json()).toEqual({ chargeCredits: 30, recurringCredits: 30, shortfallCredits: 0, unlimited: true });
   });
 });

@@ -6,7 +6,7 @@ import { CreditsUnlimitedStates } from "@/e2e/visual/harness-components/CreditsU
 /**
  * Visual-verification harness: ADMIN ("Unlimited" / "Included for admins")
  * versus CREATOR on the balance card, the sidebar pill, the /credits page and
- * the cost notes. `?who=admin|creator&surface=card|sidebar|credits|note`.
+ * the cost notes. `?who=admin|creator&surface=card|sidebar|credits|note|boost`.
  * See `e2e/visual/README.md`.
  *
  * Gated out of production builds: `next build` sets NODE_ENV=production, so

@@ -91,12 +91,13 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   return { post, group, confirmed, all, targets, stamp, targetRefunds };
 }
 
-/** This post's funding under the stamp's account, account-locked. A funded
- * stamp needs that exact account. An exempt stamp binds none and is never
- * rechecked here: a user demoted since authorization must still cancel. */
+/** This post's funding under the stamp's account, account-locked. A stamp
+ * that binds an account (funded, or exempt but partly funded) needs that exact
+ * account. The exemption is never rechecked here: a user demoted since
+ * authorization must still cancel. */
 async function lockedFunding(tx: Prisma.TransactionClient, input: Scope, stamp: NonNullable<ReturnType<typeof parseSwelloScheduleAuthorization>>) {
   const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
-  if (!stamp.credit.exempt && (!account || account.id !== stamp.credit.accountId)) return refuse("FUNDING_CHANGED");
+  if (stamp.credit.accountId !== undefined && account?.id !== stamp.credit.accountId) return refuse("FUNDING_CHANGED");
   if (!account) return NO_SWELLO_FUNDING;
   await acquireCreditAccountLock(tx, account.id);
   return refundableCredits(tx, account.id, "SCHEDULED_POST", input.scheduledPostId);
@@ -114,8 +115,9 @@ export async function cancelPristineSwelloPost(input: Scope) {
     const credits = scope.stamp.credit.required;
     if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + (duplicate ? credits : 0) || (!duplicate && funding.refundableCredits !== credits)) return refuse("FUNDING_CHANGED");
     let refundedCredits = 0;
-    // An exempt stamp funded nothing, so there is nothing to refund.
-    if (!scope.stamp.credit.exempt) {
+    // An unfunded exempt stamp holds nothing, so there is nothing to refund.
+    // A partly funded one refunds exactly what it holds.
+    if (credits > 0) {
       // NULL exists only inside this locked transaction for the existing refund
       // guard. Failure rolls it back; committed ownership remains SWELLO.
       if (!duplicate) await tx.scheduledPost.update({ where: { id: scope.post.id }, data: { publishTransport: null } });
@@ -152,8 +154,8 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     const targetRefund = scope.targetRefunds[op.accountMappingId];
     const completedRefunds = completed.reduce((total, row) => total + scope.targetRefunds[row.accountMappingId], 0);
     if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + completedRefunds || funding.refundableCredits < targetRefund) return refuse("FUNDING_CHANGED");
-    // An exempt stamp allocated 0 to every target: nothing to refund.
-    if (!scope.stamp.credit.exempt) {
+    // A target allocated 0 (an unfunded exempt stamp) has nothing to refund.
+    if (targetRefund > 0) {
       // Provider cancellation is durably proven; temporary NULL is private to
       // this refund transaction. Never weaken the shared legacy refund guard.
       await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: null } });

@@ -41,7 +41,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Plan as PrismaPlan } from "@prisma/client";
 
-import { useCreditBalance } from "@/components/credits/use-credit-balance";
+import {
+  INCLUDED_FOR_ADMINS,
+  isUnlimitedCredits,
+  useCreditBalance,
+} from "@/components/credits/use-credit-balance";
 import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   boostedCampaignCeiling,
@@ -59,7 +63,7 @@ import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
 
 export interface BoostedDealCostSummaryProps {
   /** Final confirmation uses the exact quote from the purchase route. */
-  readonly quote?: { entitledCount: number | null; remainingIncluded: number | null } | null;
+  readonly quote?: { entitledCount: number | null; remainingIncluded: number | null; unlimited?: true } | null;
   /** Rendered under the chips, inside the SAME eligibility gate, so a timing
    *  sentence can never appear on a screen that is showing no price. */
   readonly footnote?: ReactNode;
@@ -148,6 +152,26 @@ export function BoostedDealCostSummary({ footnote, quote }: BoostedDealCostSumma
         ? includedBoostedCampaigns(plan)
         : 0
       : (entitledCount ?? Infinity);
+
+  // A full admin is never debited: one verdict, no price, no renewal, no
+  // per-post chip. The footnote is the hook's timing sentence, which for an
+  // admin only repeats this, so it is dropped.
+  if (
+    planKnown &&
+    isExternalHandoffPlan(plan) &&
+    (isUnlimitedCredits(balance) || quote?.unlimited === true)
+  ) {
+    return (
+      <div data-testid="boosted-price" className="flex flex-wrap items-center gap-1.5">
+        <span
+          data-testid="boosted-cost-state"
+          className="border border-[var(--color-success)] px-2 py-0.5 text-[11px] text-[var(--color-success)]"
+        >
+          {INCLUDED_FOR_ADMINS}
+        </span>
+      </div>
+    );
+  }
 
   if (!planKnown || !eligible) return null;
 

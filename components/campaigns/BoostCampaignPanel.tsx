@@ -110,6 +110,9 @@ export interface BoostPreviewWire {
    */
   partnerCallRequired?: boolean;
   partnerCallBookingUrl?: string | null;
+  /** A full admin: never debited. `chargeCredits` is still the real price
+   *  (the POST's accepted maximum); the copy says "Included for admins". */
+  unlimited?: true;
 }
 
 /** UTC date, spelled the way the rest of the creator surfaces spell one. */

@@ -9,10 +9,11 @@ export async function GET() {
   if (error) return error;
   const preview = await previewCampaignBoost({ userId, plan, creditMetered: !trialFunded });
   // A full admin is never debited (lib/credits/debit.ts check 0a): the price
-  // stands, the shortfall that disables Boost does not.
+  // stands (the POST's accepted maximum), the shortfall that disables Boost
+  // does not, and `unlimited` tells the wizard to say "Included for admins".
   return NextResponse.json(
-    preview.shortfallCredits > 0 && (await isCreditExempt(userId))
-      ? { ...preview, shortfallCredits: 0 }
+    (await isCreditExempt(userId))
+      ? { ...preview, shortfallCredits: 0, unlimited: true }
       : preview,
   );
 }

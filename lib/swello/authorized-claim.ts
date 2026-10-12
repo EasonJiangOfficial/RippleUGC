@@ -67,7 +67,8 @@ export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClie
       // An exempt stamp binds no account. It binds the exemption, re-read here
       // with the debit's own predicate: a user demoted since authorization (or
       // a forged marker) must never dispatch an unfunded group.
-      if (stamp.credit.exempt ? !(await isCreditExempt(userId, tx)) : !account || account.id !== stamp.credit.accountId) return refuse("FUNDING_CHANGED");
+      // A partly funded exempt stamp also binds the account that holds it.
+      if (stamp.credit.exempt ? !(await isCreditExempt(userId, tx)) || (stamp.credit.accountId !== undefined && account?.id !== stamp.credit.accountId) : !account || account.id !== stamp.credit.accountId) return refuse("FUNDING_CHANGED");
       if (account) await acquireCreditAccountLock(tx, account.id);
 
       // A credit or source lock wait may cross a trial/edit deadline. Rebuild

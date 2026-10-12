@@ -37,6 +37,7 @@ import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
 import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { resolveActingUserId } from "@/lib/community";
 
 export type CreditBalanceResponse =
   /** Owner spec Q8 — outside the credit system. No numbers, on purpose. */
@@ -126,7 +127,16 @@ export async function GET(): Promise<NextResponse> {
     //
     // ⚠️ A FULL ADMIN RESOLVES TO MAX, NOT ADMIN (2026-10-12), so the plan
     // alone no longer finds them: ask the same predicate the debit refuses on.
-    if (plan === "ADMIN" || (await isCreditExempt(userId))) {
+    //
+    // ⛔ NEVER DURING A "VIEW AS" (2026-10-12). A full-admin leader viewing a
+    // creator would otherwise see THEIR OWN "Unlimited" on the creator's
+    // render. Same rule as `impersonationViewPlanStatus` (creditUnlimited:
+    // false). The cookie is only consulted on this branch, and this route still
+    // serves the session user's own data — it never widens to the creator.
+    if (
+      (plan === "ADMIN" || (await isCreditExempt(userId))) &&
+      !(await resolveActingUserId(userId)).impersonating
+    ) {
       return NextResponse.json({
         metered: false,
         unlimited: true,
