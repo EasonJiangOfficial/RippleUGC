@@ -224,7 +224,10 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
     expect(mockCreateRow).toHaveBeenCalledTimes(2);
   });
 
-  it("authorizes a real ADMIN role through the normal MAX credit gate", async () => {
+  // ⛔ INVERTED 2026-10-12: a real ADMIN keeps MAX features but is never
+  // charged (lib/credits/debit.ts check 0a), so the gate gets
+  // `creditMetered: false` and offers the rail with no balance pre-check.
+  it("authorizes a real ADMIN role through the MAX gate, unmetered", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: "u1",
       plan: "LITE",
@@ -237,7 +240,7 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
     }));
 
     expect(res.status).toBe(200);
-    expect(mockResolveGate).toHaveBeenCalledWith("u1", "MAX", true);
+    expect(mockResolveGate).toHaveBeenCalledWith("u1", "MAX", false);
     expect(mockCreateRow).toHaveBeenCalledOnce();
   });
 
@@ -257,7 +260,7 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
     }));
 
     expect(res.status).toBe(200);
-    expect(mockResolveGate).toHaveBeenCalledWith("u1", "MAX", true);
+    expect(mockResolveGate).toHaveBeenCalledWith("u1", "MAX", false);
   });
 
   it("GUARDS THE GUARD — an UNMARKED batch on a normal campaign is untouched", async () => {

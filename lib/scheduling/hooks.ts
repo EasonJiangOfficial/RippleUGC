@@ -750,7 +750,8 @@ export async function premiumPostChargeState(
   // if their 27.5 credits are spent the post drops off the partner rail. That is
   // correct and it is what "a trial pays like MAX" means; it is also the least
   // obvious behaviour change in that diff, which is why it is written down here.
-  // The cohort this still answers `paid: true` for is LITE / FREE / ADMIN.
+  // The cohort this still answers `paid: true` for is LITE / FREE / ADMIN —
+  // and, since 2026-10-12, a FULL admin on MAX (`isCreditExemptUser`).
   //
   // ⚠️ IT MUST NOT BE ASKED BEHIND `if (!account)` — that was the 2026-08-13 gap,
   // and metering the trial makes it sharper rather than moot: `grantTrialCredits`
@@ -1290,6 +1291,9 @@ export async function reconcilePremiumPostCharge(args: {
         message: debit.message,
       });
     }
+    // A no-op debit (a full admin, lib/credits/debit.ts check 0a) moved no
+    // money, so the receipt must not claim it did.
+    if (!debit.metered) return { charged: 0, refunded: 0, netCredits: net };
     return {
       charged: desired - net,
       refunded: 0,

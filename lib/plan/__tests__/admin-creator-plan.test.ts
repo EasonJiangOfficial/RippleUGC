@@ -13,7 +13,7 @@ const settled = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("effectiveCreatorPlan", () => {
-  it("maps a real ADMIN role to MAX so Boosted uses the normal credit ledger", () => {
+  it("maps a real ADMIN role to MAX for features (credits are exempt, not metered)", () => {
     expect(
       effectiveCreatorPlan(settled({ adminRole: "ADMIN" })),
     ).toBe("MAX");

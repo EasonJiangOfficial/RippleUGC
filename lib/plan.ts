@@ -75,7 +75,7 @@ import type { PrismaTx } from "@/lib/credits/tx";
 // is a SYNTHETIC status object for a leader viewing-as: there is no user row,
 // no trial, and the plan is a hardcoded MAX — so the tier-level question is the
 // right one there. Every REAL user goes through `isCreditMeteredUser`.
-import { isCreditMeteredPlan, isCreditMeteredUser } from "@/lib/credits/plans";
+import { isCreditExemptUser, isCreditMeteredPlan, isCreditMeteredUser } from "@/lib/credits/plans";
 // The Creator Catalyst wind-down gate. It lives in `lib/credits/effective-plan.ts`
 // rather than here because the CREDIT ENGINE and the WORKER need the same
 // answer and cannot import this file (next/server + next-auth). One definition,
@@ -1795,11 +1795,13 @@ export async function getPlanStatus(userId: string) {
     // trialing account credit-INVISIBLE everywhere at once rather than in five
     // separately-remembered places.
     creditMetered,
-    // ADMIN is unmetered because it is never charged (see
-    // app/api/credits/balance/route.ts). Surfaced separately from
-    // `creditMetered` so the create page can mount the credit card for an
-    // admin without ever treating them as metered.
-    creditUnlimited: plan === "ADMIN",
+    // Never charged, so never metered: the legacy ADMIN plan, and a FULL admin
+    // (adminRole ADMIN, who resolves to MAX — the debit's check 0a waives
+    // them, lib/credits/plans.ts `isCreditExemptUser`). Surfaced separately
+    // from `creditMetered` so the create page can mount the credit card for
+    // an admin without ever treating them as metered. Scoped admins and
+    // REVIEWERs are charged, so they are not unlimited.
+    creditUnlimited: plan === "ADMIN" || isCreditExemptUser(user),
     /**
      * Is the editing UI PRESENT in this creator's flow? The composer omits its
      * `assets` step entirely when false (owner, 2026-08-08: LITE's flow must

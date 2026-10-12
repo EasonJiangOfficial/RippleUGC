@@ -53,6 +53,16 @@ vi.mock("@/lib/plan/boosted-campaign-billing", () => ({
   previewCampaignBoost: (...a: unknown[]) => previewCampaignBoostMock(...a),
 }));
 
+const isCreditExemptMock = vi.fn(async (_userId: string) => false);
+vi.mock("@/lib/credits/debit", () => ({
+  isCreditExempt: (userId: string) => isCreditExemptMock(userId),
+}));
+
+const impersonatingMock = vi.fn(() => false);
+vi.mock("@/lib/community", () => ({
+  resolveActingUserId: async (id: string) => ({ actingUserId: id, impersonating: impersonatingMock() }),
+}));
+
 import { DELETE, GET, POST } from "../route";
 
 const params = { params: Promise.resolve({ id: "c1" }) };
@@ -101,6 +111,36 @@ describe("GET — the quote the creator sees before confirming", () => {
     expect(previewCampaignBoostMock).toHaveBeenCalledWith(
       expect.objectContaining({ plan: "FREE" }),
     );
+  });
+
+  it("a FULL admin is never debited, so the preview carries no shortfall to block Boost", async () => {
+    // lib/credits/debit.ts check (0a): `boostCampaign`'s debit is a no-op for
+    // them, so a 0-balance shortfall would disable a button whose POST succeeds.
+    previewCampaignBoostMock.mockResolvedValue({ chargeCredits: 30, shortfallCredits: 30 });
+    isCreditExemptMock.mockResolvedValueOnce(true);
+
+    const body = await (await GET(req, params)).json();
+
+    expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 0, unlimited: true });
+    expect(isCreditExemptMock).toHaveBeenCalledWith("u1");
+  });
+
+  it("an admin leader using View as never paints their exemption onto the viewed creator", async () => {
+    previewCampaignBoostMock.mockResolvedValue({ chargeCredits: 30, shortfallCredits: 30 });
+    isCreditExemptMock.mockResolvedValueOnce(true);
+    impersonatingMock.mockReturnValueOnce(true);
+    const body = await (await GET(req, params)).json();
+    expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 30 });
+    expect(body).not.toHaveProperty("unlimited");
+  });
+
+  it("PROVES THE ABOVE IS NOT VACUOUS: a creator's shortfall is passed through", async () => {
+    previewCampaignBoostMock.mockResolvedValue({ chargeCredits: 30, shortfallCredits: 30 });
+
+    const body = await (await GET(req, params)).json();
+
+    expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 30 });
+    expect(body).not.toHaveProperty("unlimited");
   });
 
   it("an unauthenticated caller gets the session helper's own error response", async () => {
@@ -398,5 +438,15 @@ describe("confirmed charge contract", () => {
     previewCampaignBoostMock.mockClear();
     expect((await quote()).status).toBe(401);
     expect(previewCampaignBoostMock).not.toHaveBeenCalled();
+  });
+  it("the uncreated-deal quote carries unlimited for a full admin only", async () => {
+    const { GET: quote } = await import("../../../boost-quote/route");
+    previewCampaignBoostMock.mockResolvedValue({ chargeCredits: 30, recurringCredits: 30, shortfallCredits: 30 });
+    const creator = await (await quote()).json();
+    expect(creator).toMatchObject({ chargeCredits: 30, shortfallCredits: 30 });
+    expect(creator).not.toHaveProperty("unlimited");
+    isCreditExemptMock.mockResolvedValueOnce(true);
+    // The price stays: it is the POST's accepted maximum. Only the shortfall goes.
+    expect(await (await quote()).json()).toEqual({ chargeCredits: 30, recurringCredits: 30, shortfallCredits: 0, unlimited: true });
   });
 });

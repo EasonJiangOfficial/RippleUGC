@@ -32,10 +32,12 @@
 import { NextResponse } from "next/server";
 import { LOW_BALANCE_THRESHOLD_CREDITS } from "@/lib/credits/low-balance";
 import { getCreditBalance } from "@/lib/credits/account";
+import { isCreditExempt } from "@/lib/credits/debit";
 import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
 import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { resolveActingUserId } from "@/lib/community";
 
 export type CreditBalanceResponse =
   /** Owner spec Q8 — outside the credit system. No numbers, on purpose. */
@@ -122,7 +124,19 @@ export async function GET(): Promise<NextResponse> {
     // outside the product. Say so, so the funnel is visible to an admin
     // walking it. Checked BEFORE the generic branch — ADMIN also fails
     // `creditMetered`, so the order is what distinguishes them.
-    if (plan === "ADMIN") {
+    //
+    // ⚠️ A FULL ADMIN RESOLVES TO MAX, NOT ADMIN (2026-10-12), so the plan
+    // alone no longer finds them: ask the same predicate the debit refuses on.
+    //
+    // ⛔ NEVER DURING A "VIEW AS" (2026-10-12). A full-admin leader viewing a
+    // creator would otherwise see THEIR OWN "Unlimited" on the creator's
+    // render. Same rule as `impersonationViewPlanStatus` (creditUnlimited:
+    // false). The cookie is only consulted on this branch, and this route still
+    // serves the session user's own data — it never widens to the creator.
+    if (
+      (plan === "ADMIN" || (await isCreditExempt(userId))) &&
+      !(await resolveActingUserId(userId)).impersonating
+    ) {
       return NextResponse.json({
         metered: false,
         unlimited: true,

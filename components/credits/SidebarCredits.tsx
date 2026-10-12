@@ -95,7 +95,9 @@ import Link from "next/link";
 import { Coins, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
+  INCLUDED_FOR_ADMINS,
   credits,
+  isUnlimitedCredits,
   useCreditBalance,
   type CreditBalanceView,
 } from "@/components/credits/use-credit-balance";
@@ -106,6 +108,12 @@ export interface SidebarCreditsProps {
   balance?: CreditBalanceView | null;
   /** Icon-rail mode: an icon + the bare figure, no meter and no button. */
   collapsed?: boolean;
+  /**
+   * `creditUnlimited` off the plan endpoint. Either this OR the wire's
+   * `unlimited: true` makes the readout say "Unlimited", so the rail is right
+   * whichever of the two endpoints is first to know the account is an admin.
+   */
+  unlimited?: boolean;
   /** Surfaced by the sidebar's toast — this component owns no provider. */
   onError?: (message: string) => void;
 }
@@ -117,6 +125,7 @@ const LABEL = "text-label font-medium text-themed-dim";
 export function SidebarCredits({
   balance: provided,
   collapsed = false,
+  unlimited: planUnlimited = false,
   onError,
 }: SidebarCreditsProps) {
   const { balance } = useCreditBalance(provided);
@@ -162,21 +171,22 @@ export function SidebarCredits({
 
   // Loading and failed both render nothing — see the header. `balance` is null
   // in both cases, so one guard covers them.
-  if (!balance) return null;
+  const adminUnlimited = isUnlimitedCredits(balance, planUnlimited);
+  if (!balance && !adminUnlimited) return null;
 
-  if (!balance.metered) {
+  if (adminUnlimited || (balance && !balance.metered)) {
     // ── OWNER SPEC Q8 — LITE/FREE ARE OUTSIDE THE CREDIT SYSTEM. SILENCE. ──
-    if (!("unlimited" in balance)) return null;
+    if (!adminUnlimited) return null;
 
     // ── ADMIN — never charged. A word, not a figure, and nothing to buy. ──
     return collapsed ? (
       <div
         className={cn(FRAME, "flex justify-center px-2 py-2.5")}
         data-testid="sidebar-credits"
-        title="Unlimited credits"
+        title={`Unlimited credits. ${INCLUDED_FOR_ADMINS}.`}
       >
         <Coins className="h-4 w-4 text-themed-dim" aria-hidden="true" />
-        <span className="sr-only">Unlimited credits</span>
+        <span className="sr-only">Unlimited credits. {INCLUDED_FOR_ADMINS}.</span>
       </div>
     ) : (
       <div className={cn(FRAME, "px-4 py-3")} data-testid="sidebar-credits">
@@ -187,6 +197,9 @@ export function SidebarCredits({
         >
           Unlimited
         </p>
+        <p className="mt-1.5 text-label text-themed-dim" data-testid="sidebar-credits-admin-note">
+          {INCLUDED_FOR_ADMINS}
+        </p>
         {/* NO BAR. It existed only so the ADMIN branch stayed symmetric with
             the metered meter beside it; that meter is gone (owner ruling
             2026-08-31, see the header), and a lone decorative full bar under
@@ -195,6 +208,10 @@ export function SidebarCredits({
       </div>
     );
   }
+
+  // Unreachable at runtime (the block above returned for every other shape);
+  // here so TypeScript narrows `balance` to the metered view.
+  if (!balance || !balance.metered) return null;
 
   const frozen = balance.accountStatus === "FROZEN";
   const status = frozen ? "On hold" : balance.lowBalance ? "Low" : null;

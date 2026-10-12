@@ -47,6 +47,12 @@ vi.mock("@/lib/editor/creator-session", () => ({
   })),
 }));
 
+/** Is the session user a FULL admin (`isCreditExempt`, lib/credits/debit.ts)? */
+const exempt = vi.hoisted(() => ({ value: false }));
+vi.mock("@/lib/credits/debit", () => ({
+  isCreditExempt: vi.fn(async () => exempt.value),
+}));
+
 const stripeMock = vi.hoisted(() => ({
   /** priceId -> unit_amount, or a thrown error when the id is absent. */
   amounts: new Map<string, number>(),
@@ -77,6 +83,7 @@ beforeEach(() => {
   session.error = null;
   session.creditMetered = null;
   session.trialFunded = false;
+  exempt.value = false;
   for (const v of ALL_ENV_VARS) {
     PREV[v] ??= process.env[v];
     delete process.env[v];
@@ -225,6 +232,18 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
     );
   });
 
+  it("a FULL admin (MAX, unmetered since 2026-10-12) may still buy, like ADMIN", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    session.plan = "MAX";
+    session.creditMetered = false;
+    exempt.value = true;
+
+    const { body } = await call();
+
+    expect(body.purchasable).toBe(true);
+    expect(body.packs).toHaveLength(CREDIT_PACKS.length);
+  });
+
   /**
    * ⚠️ Companion to the topup route's own trial case. A trial that ever reads
    * as credit-metered must STILL be sent an empty pack list, or /credits
@@ -250,10 +269,13 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
     // — since 2026-08-31 — both exclude a funded trial FIRST.
     const packsSrc = readFileSync(join(__dirname, "../packs/route.ts"), "utf8");
     const topupSrc = readFileSync(join(__dirname, "../topup/route.ts"), "utf8");
+    // Since 2026-10-12 both also admit a FULL admin by the same predicate.
     expect(packsSrc).toMatch(
-      /const purchasable = !trialFunded && \(creditMetered \|\| plan === "ADMIN"\)/,
+      /const purchasable =\s*!trialFunded && \(creditMetered \|\| plan === "ADMIN" \|\| \(await isCreditExempt\(userId\)\)\)/,
     );
-    expect(topupSrc).toMatch(/if \(!creditMetered && plan !== "ADMIN"\)/);
+    expect(topupSrc).toMatch(
+      /if \(!creditMetered && plan !== "ADMIN" && !\(await isCreditExempt\(userId\)\)\)/,
+    );
   });
 
   /**

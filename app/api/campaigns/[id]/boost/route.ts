@@ -46,6 +46,8 @@ import { NextResponse } from "next/server";
 
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { isCreditExempt } from "@/lib/credits/debit";
+import { resolveActingUserId } from "@/lib/community";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -139,7 +141,18 @@ export async function GET(_req: Request, { params }: Params) {
 
   const { id } = await params;
   const preview = await previewCampaignBoost({ userId, plan, campaignId: id, creditMetered: boostedNotTrial });
-  return NextResponse.json(preview);
+  // A full admin is never debited (lib/credits/debit.ts check 0a): the price
+  // stands (the POST's accepted maximum), the shortfall that disables Boost
+  // does not, and `unlimited` tells the wizard to say "Included for admins".
+  // Same rule as /api/campaigns/boost-quote.
+  return NextResponse.json(
+    // Under a leader's "View as" this is the viewer's own exemption, not the
+    // viewed creator's: never paint it onto their screens (same rule as
+    // /api/credits/balance).
+    (await isCreditExempt(userId)) && !(await resolveActingUserId(userId)).impersonating
+      ? { ...preview, shortfallCredits: 0, unlimited: true }
+      : preview,
+  );
 }
 
 export async function POST(req: Request, { params }: Params) {

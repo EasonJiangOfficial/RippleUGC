@@ -2124,6 +2124,20 @@ const SURFACES: Surface[] = [
     path: "/review/harness/credits-page",
     settleMs: 500,
   },
+  // ═══ ADMIN vs CREATOR on the credit surfaces (2026-10-12) ═════════════════
+  // An admin is never charged: "Unlimited" where a balance would be, "Included
+  // for admins" where a price would be, no figure and no shortfall prompt. One
+  // capture per (surface, account) so each crop is judged on its own; the
+  // creator twin is there to prove the creator render did not move.
+  ...(["admin", "creator"] as const).flatMap((who) =>
+    (["card", "sidebar", "credits", "note", "boost"] as const).map((surface) => ({
+      slug: `credits-unlimited-${surface}-${who}`,
+      path: `/review/harness/credits-unlimited?who=${who}&surface=${surface}${
+        surface === "credits" && who === "admin" ? "&plan=admin" : ""
+      }`,
+      settleMs: surface === "credits" ? 600 : 400,
+    })),
+  ),
   // ── The Niche tab + the campaign-scoped empty states (owner ask 2026-08-01:
   // "there should be a sort by campaign tab ... also a niche tab") ──────────
   //
