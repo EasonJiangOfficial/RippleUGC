@@ -1177,11 +1177,11 @@ export default function AdminCampaignsTab() {
                   </div>
 
                   <div>
-                    <label className={labelCls}>Default hashtags (max 5)</label>
+                    <label className={labelCls}>Default hashtags (max 5 · @mentions don&apos;t count)</label>
                     <input
                       value={editor.defaultHashtags}
                       onChange={(e) => setEditor({ ...editor, defaultHashtags: e.target.value })}
-                      placeholder="#brand #ugc"
+                      placeholder="#brand #ugc @yourbrand"
                       className={inputCls()}
                     />
                   </div>

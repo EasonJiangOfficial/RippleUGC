@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { ProviderScheduleTimes, ProviderTimeChangeNotice, ScheduleTimingInfo, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
 import { usePostDetailRefresh } from "./usePostDetailRefresh";
 import dynamic from "next/dynamic";
@@ -608,8 +609,6 @@ function instagramSummaryLine(t: {
 }
 
 const MAX_DESC_LENGTH = 2200;
-const MAX_HASHTAGS = 5;
-
 const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "error" | "glass"> = {
   SCHEDULED: "default",
   PUBLISHING: "glass",
@@ -4802,8 +4801,7 @@ export function PlannerSlideout({
             value={hashtags}
             onChange={(e) => {
               const val = e.target.value;
-              const count = (val.match(/#\S+/g) ?? []).length;
-              if (count <= MAX_HASHTAGS) setHashtags(val);
+              if (countHashtags(val) <= MAX_HASHTAGS) setHashtags(val);
             }}
             maxLength={2200}
           />
@@ -4813,12 +4811,12 @@ export function PlannerSlideout({
           <div className="flex justify-end text-xs mt-1">
             <span
               className={
-                (hashtags.match(/#\S+/g) ?? []).length >= MAX_HASHTAGS
+                countHashtags(hashtags) >= MAX_HASHTAGS
                   ? "text-[var(--color-warning)]"
                   : "text-themed-dim"
               }
             >
-              {(hashtags.match(/#\S+/g) ?? []).length} / {MAX_HASHTAGS}
+              {countHashtags(hashtags)} / {MAX_HASHTAGS} · @mentions don&apos;t count
             </span>
           </div>
           {canSetCampaignDefaultHashtags && (

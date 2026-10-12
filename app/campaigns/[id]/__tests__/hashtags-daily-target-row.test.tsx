@@ -310,9 +310,27 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
 
     // Hashtag card now shows its textarea; the row structure and the
     // untouched Posting Target card are still both present.
-    expect(within(wrapper).getByPlaceholderText("#brand #marketing #ugc")).toBeInTheDocument();
+    expect(within(wrapper).getByPlaceholderText("#brand #marketing #ugc @yourbrand")).toBeInTheDocument();
     expect(within(wrapper).getByText("Posting Target")).toBeInTheDocument();
     expect(wrapper.className).toContain("md:grid-cols-2");
+  });
+
+  it("[happy] @mentions sit beside five hashtags and never count toward the 5; a sixth hashtag is still refused", async () => {
+    mockFetchWithCampaign(campaignFixture());
+    await renderPage();
+
+    const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]') as HTMLElement;
+    fireEvent.click(within(wrapper).getAllByRole("button", { name: "Edit" })[0]);
+    const field = within(wrapper).getByPlaceholderText(
+      "#brand #marketing #ugc @yourbrand",
+    ) as HTMLTextAreaElement;
+
+    fireEvent.change(field, { target: { value: "#a #b #c #d #e @nike @adidas" } });
+    expect(field.value).toBe("#a #b #c #d #e @nike @adidas");
+    expect(within(wrapper).getByText(/5 \/ 5 hashtags · @mentions don't count/)).toBeInTheDocument();
+
+    fireEvent.change(field, { target: { value: "#a #b #c #d #e #f @nike @adidas" } });
+    expect(field.value).toBe("#a #b #c #d #e @nike @adidas");
   });
 
   it("[happy] entering posting-target edit mode renders ONLY the posting-target control — no budget cap input anywhere", async () => {
