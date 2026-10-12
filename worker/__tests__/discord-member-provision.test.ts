@@ -264,11 +264,19 @@ describe("a blocked free-tier removal (bot lacks Kick Members) is loud", () => {
   });
 
   it("does not alert, and resolves, when removals succeed", async () => {
-    runMock.mockResolvedValue({ ...SUMMARY, membersRemoved: 2 });
+    runMock.mockResolvedValue({ ...SUMMARY, membersRemoved: 2, unlinkedRemoved: 3 });
 
     await runDiscordMemberProvisioningSweep();
 
     expect(recordAlertMock).not.toHaveBeenCalled();
     expect(resolveAlertMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("names unlinked members in the blocked-kick advice too", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, freeTierRevokeBlocked: "forbidden" });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect((recordAlertMock.mock.calls[0]![0] as { message: string }).message).toContain("free-tier or unlinked members");
   });
 });

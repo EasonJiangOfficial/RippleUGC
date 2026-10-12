@@ -65,9 +65,9 @@ const ALERT_CODE = ALERT_CODES.DISCORD_MEMBER_PROVISION_SWEEP_FAILED;
  *  missing variables after it. */
 const NOT_CONFIGURED_PREFIX = "not configured";
 
-/** Operator text for a blocked free-tier removal (Discord 401/403 on kick or its reads). */
+/** Operator text for a blocked free-tier or unlinked removal (Discord 401/403 on kick or its reads). */
 export const FREE_TIER_KICK_BLOCKED_MESSAGE =
-  "The Ripple bot cannot remove some free-tier members from the Discord server. Two causes give this: " +
+  "The Ripple bot cannot remove some free-tier or unlinked members from the Discord server. Two causes give this: " +
   "(1) the Ripple bot role is missing Kick Members (Server Settings > Roles), or (2) the member's highest " +
   "role sits at or above the Ripple bot role, so drag the bot role above it (and above UGC Creator).";
 
@@ -150,7 +150,7 @@ export async function runDiscordMemberProvisioningSweep(
         severity: "ERROR",
         source: ALERT_SOURCES.DISCORD_MEMBER_PROVISION,
         code: ALERT_CODE,
-        message: `Discord free-tier removal is blocked (${summary.freeTierRevokeBlocked}). ${kickBlockedNote(summary.freeTierRevokeBlockedCount)}`,
+        message: `Discord member removal is blocked (${summary.freeTierRevokeBlocked}). ${kickBlockedNote(summary.freeTierRevokeBlockedCount)}`,
         context: { seen: summary.seen, failed: summary.failed },
       });
     } else {
