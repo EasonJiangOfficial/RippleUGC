@@ -456,11 +456,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // (one column + a BOOSTED-only backfill). Read-only preflight at 18:39:30 UTC:
 // 185 applied (the banner column landed with #1765), this one pending, zero
 // unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 186;
+// 186 -> 187 on 2026-10-12: 20261012200000_scheduled_post_editor_handoff_note
+// (one nullable column). Read-only preflight at 20:29:23 UTC: 186 applied (the
+// cross-post column landed with #1768), this one pending, zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 187;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261012180000_campaign_boosted_facebook_crosspost",
+  "20261012200000_scheduled_post_editor_handoff_note",
 ];
 
 function migrationDirs(): string[] {
