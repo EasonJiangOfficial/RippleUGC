@@ -718,7 +718,7 @@ describe("Instagram Facebook crosspost preference", () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
       if (init?.method === "PATCH") {
-        if (refuse) return jsonResponse({ error: "Facebook page is no longer linked.", reason: "FACEBOOK_NOT_LINKED" }, 409);
+        if (refuse) return jsonResponse({ error: "Choose a live partner Instagram account attached to this UGC Deal.", reason: "ACCOUNT_NOT_AVAILABLE" }, 409);
         preference = JSON.parse(String(init.body)).boostedFacebookCrosspost;
         return jsonResponse({ ok: true, connectedAccountId: "acct_1", boostedFacebookCrosspost: preference });
       }
@@ -745,9 +745,22 @@ describe("Instagram Facebook crosspost preference", () => {
     expect(writes[0][1].method).toBe("PATCH");
     expect(JSON.parse(writes[0][1].body)).toEqual({ connectedAccountId: "acct_1", boostedFacebookCrosspost: true });
   });
-  it.each([false, null])("does not allow enabling without confirmed linked capability (%s)", async linked => {
-    setupPreference(null, linked);
-    expect(await open()).toBeDisabled();
+  it.each([false, null])("lets the admin turn it on before the page is linked (%s)", async linked => {
+    setupPreference(false, linked);
+    const toggle = await open();
+    expect(toggle).not.toBeDisabled();
+    expect(screen.queryByText(/Waiting for the Facebook link/)).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Crosspost @handle1 to Facebook" })).toBeChecked());
+    const writes = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(writes[0][1].body)).toEqual({ connectedAccountId: "acct_1", boostedFacebookCrosspost: true });
+    expect(screen.getByText("Waiting for the Facebook link in Swello. Posts go to Instagram only.")).toBeInTheDocument();
+  });
+  it("shows no waiting line when linked and no stale 'Not set' line", async () => {
+    setupPreference(true, true);
+    await open();
+    expect(screen.queryByText(/Waiting for the Facebook link/)).toBeNull();
+    expect(screen.queryByText(/Not set/)).toBeNull();
   });
   it("allows switching off saved intent even after the page link is lost", async () => {
     setupPreference(true, false);
@@ -760,7 +773,7 @@ describe("Instagram Facebook crosspost preference", () => {
   it("shows refusal and keeps the saved value", async () => {
     setupPreference(false, true, true);
     fireEvent.click(await open());
-    expect(await screen.findByText("Facebook page is no longer linked.")).toBeInTheDocument();
+    expect(await screen.findByText("Choose a live partner Instagram account attached to this UGC Deal.")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Crosspost @handle1 to Facebook" })).not.toBeChecked();
   });
   it("locks the switch while saving and does not claim success before the reply", async () => {

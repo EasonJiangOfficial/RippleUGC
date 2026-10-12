@@ -291,6 +291,8 @@ interface Campaign {
   archivedAt: string | null;
   /** Absent on stale payloads → treated as not boosted. */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /** Deal-level Facebook cross-post setting for boosted Instagram posts (default ON). */
+  boostedFacebookCrosspost: boolean;
   /**
    * PENDING BOOST — the creator chose Boosted and nothing has been charged.
    * Absent on stale payloads → treated as no pending boost. Read only through
@@ -668,6 +670,7 @@ export default function CampaignDetailPage() {
   const [editingHashtags, setEditingHashtags] = useState(false);
   const [draftHashtags, setDraftHashtags] = useState("");
   const [savingHashtags, setSavingHashtags] = useState(false);
+  const [savingFacebookCrosspost, setSavingFacebookCrosspost] = useState(false);
   // "Posting Target" card — the per-day posting-target control. Formerly
   // "Budget & Target" (merged with a budget-cap planning number); the
   // budget-cap half was removed entirely for creator-side surfaces (owner
@@ -1654,6 +1657,40 @@ export default function CampaignDetailPage() {
     }
   };
 
+  // Not optimistic: the switch keeps the saved value until the server answers.
+  // A refusal (the 403 under admin view-as included) is toasted, never silently undone.
+  const handleToggleFacebookCrosspost = async (next: boolean) => {
+    if (savingFacebookCrosspost) return;
+    setSavingFacebookCrosspost(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boostedFacebookCrosspost: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && typeof data.boostedFacebookCrosspost === "boolean") {
+        const saved: boolean = data.boostedFacebookCrosspost;
+        const fresh: Array<{ id: string; boostedFacebookCrosspost?: boolean | null; swelloFacebookLinked?: boolean | null }> =
+          Array.isArray(data.connectedAccounts) ? data.connectedAccounts : [];
+        setCampaign((prev) => prev ? {
+          ...prev,
+          boostedFacebookCrosspost: saved,
+          connectedAccounts: prev.connectedAccounts.map((a) => {
+            const r = fresh.find((x) => x.id === a.id);
+            return r ? { ...a, boostedFacebookCrosspost: r.boostedFacebookCrosspost, swelloFacebookLinked: r.swelloFacebookLinked } : a;
+          }),
+        } : prev);
+      } else {
+        toast.error(typeof data.error === "string" ? data.error : "Could not save Facebook cross-posting. Try again.");
+      }
+    } catch {
+      toast.error("Could not save Facebook cross-posting. Try again.");
+    } finally {
+      setSavingFacebookCrosspost(false);
+    }
+  };
+
   const handleSaveHashtags = async () => {
     setSavingHashtags(true);
     try {
@@ -2592,6 +2629,9 @@ export default function CampaignDetailPage() {
         <BoostedAccountCards
           accounts={partnerAccounts}
           pending={campaign.fulfilment !== "BOOSTED"}
+          facebookCrosspost={campaign.boostedFacebookCrosspost}
+          onFacebookCrosspostChange={(next) => void handleToggleFacebookCrosspost(next)}
+          savingFacebookCrosspost={savingFacebookCrosspost}
         />
       </div>
       ) : (

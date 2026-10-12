@@ -25,7 +25,7 @@
  * which is the cheapest guard against the fetch creeping back.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { BoostedAccountCards } from "@/components/campaigns/BoostedAccountCards";
 
@@ -35,37 +35,63 @@ afterEach(() => {
 });
 
 describe("BoostedAccountCards", () => {
-  it("shows confirmed Facebook cross-posting under the Instagram username, not the legacy Facebook handle", () => {
-    render(<BoostedAccountCards pending={false} accounts={[
-      { platform: "INSTAGRAM", username: "same.creator", boostedFacebookCrosspost: true, swelloFacebookLinked: true },
+  it("shows the Instagram username on the Facebook card, not the legacy Facebook handle", () => {
+    render(<BoostedAccountCards pending={false} facebookCrosspost accounts={[
+      { platform: "INSTAGRAM", username: "same.creator", swelloFacebookLinked: true },
       { platform: "FACEBOOK", username: "legacy.page" },
     ]} />);
     const facebook = within(screen.getByTestId("boosted-account-card-facebook"));
-    expect(facebook.getByText("Cross-posted from Instagram")).toBeTruthy();
     expect(facebook.getByText("@same.creator")).toBeTruthy();
+    expect(facebook.getByText("Cross-posting to Facebook")).toBeTruthy();
     expect(facebook.getByText(/Legacy Facebook handle: @legacy.page/)).toBeTruthy();
   });
 
   it.each([
-    { boostedFacebookCrosspost: false, swelloFacebookLinked: true, message: "Cross-posting is off" },
-    { boostedFacebookCrosspost: null, swelloFacebookLinked: true, message: "Cross-posting is not enabled" },
-    { boostedFacebookCrosspost: true, swelloFacebookLinked: false, message: "Facebook linkage needs setup" },
-    { boostedFacebookCrosspost: true, swelloFacebookLinked: null, message: "Facebook linkage needs setup" },
-  ])("does not claim active cross-posting for $message", ({ message, ...state }) => {
-    render(<BoostedAccountCards pending={false} accounts={[{ platform: "INSTAGRAM", username: "creator", ...state }]} />);
+    { name: "ON + linked", on: true, linked: true, line: "Cross-posting to Facebook" },
+    { name: "ON + unlinked", on: true, linked: false, line: "On, but no Facebook Page is linked yet. Posts go to Instagram only until a Ripple partner links it." },
+    { name: "ON + unknown (null)", on: true, linked: null, line: "On. We are still confirming the Facebook Page link. Posts go to Instagram only until then." },
+    { name: "ON + unknown (absent)", on: true, linked: undefined, line: "On. We are still confirming the Facebook Page link. Posts go to Instagram only until then." },
+    { name: "OFF", on: false, linked: true, line: "Off. Boosted posts go to Instagram only." },
+  ])("$name has the right switch state and status line, and the switch is never locked by linking", ({ on, linked, line }) => {
+    render(<BoostedAccountCards pending={false} facebookCrosspost={on} onFacebookCrosspostChange={() => {}} accounts={[
+      { platform: "INSTAGRAM", username: "creator", swelloFacebookLinked: linked },
+    ]} />);
     const facebook = within(screen.getByTestId("boosted-account-card-facebook"));
-    expect(facebook.queryByText("Cross-posted from Instagram")).toBeNull();
-    expect(facebook.getByText(new RegExp(message))).toBeTruthy();
+    expect(facebook.getByTestId("boosted-facebook-status").textContent).toBe(line);
+    const toggle = facebook.getByRole("switch", { name: "Cross-post to Facebook" });
+    expect(toggle.getAttribute("aria-checked")).toBe(String(on));
+    expect(toggle).not.toBeDisabled();
+    expect(facebook.getByText(/charged as 2 platforms/)).toBeTruthy();
+  });
+
+  it("shows the switch with no Instagram account yet, and no switch when nothing can save it", () => {
+    const { unmount } = render(<BoostedAccountCards pending facebookCrosspost onFacebookCrosspostChange={() => {}} accounts={[]} />);
+    expect(screen.getByRole("switch", { name: "Cross-post to Facebook" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("boosted-account-empty-facebook")).toBeTruthy();
+    unmount();
+    render(<BoostedAccountCards pending facebookCrosspost accounts={[]} />);
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("reports the clicked value, holds the saved value, and locks only while saving", () => {
+    const onChange = vi.fn();
+    const accounts = [{ platform: "INSTAGRAM", username: "creator", swelloFacebookLinked: true }];
+    const { rerender } = render(<BoostedAccountCards pending={false} facebookCrosspost={false} onFacebookCrosspostChange={onChange} accounts={accounts} />);
+    fireEvent.click(screen.getByRole("switch"));
+    expect(onChange).toHaveBeenCalledWith(true);
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+    rerender(<BoostedAccountCards pending={false} facebookCrosspost={false} savingFacebookCrosspost onFacebookCrosspostChange={onChange} accounts={accounts} />);
+    expect(screen.getByRole("switch")).toBeDisabled();
   });
 
   it("does not treat a legacy Facebook handle without Instagram as a working connection", () => {
-    render(<BoostedAccountCards pending={false} accounts={[{ platform: "FACEBOOK", username: "old.page" }]} />);
+    render(<BoostedAccountCards facebookCrosspost={false} pending={false} accounts={[{ platform: "FACEBOOK", username: "old.page" }]} />);
     const facebook = within(screen.getByTestId("boosted-account-card-facebook"));
     expect(facebook.getByText(/Instagram setup is needed/)).toBeTruthy();
     expect(facebook.queryByText("Cross-posted from Instagram")).toBeNull();
   });
   it("renders all four platform cards, in the self-serve grid's order", async () => {
-    render(<BoostedAccountCards accounts={[]} pending={false} />);
+    render(<BoostedAccountCards facebookCrosspost={false} accounts={[]} pending={false} />);
 
     const wrapper = await screen.findByTestId("boosted-accounts-cards");
     expect(Array.from(wrapper.querySelectorAll("h3")).map((h) => h.textContent)).toEqual([
@@ -77,7 +103,7 @@ describe("BoostedAccountCards", () => {
   });
 
   it("offers NO booking action of its own — the deal has exactly one, and it is not here", async () => {
-    render(<BoostedAccountCards accounts={[]} pending />);
+    render(<BoostedAccountCards facebookCrosspost={false} accounts={[]} pending />);
 
     await screen.findByTestId("boosted-accounts-cards");
     // ⛳ Owner, 2026-09-01: one booking button per DEAL, not one per platform.
@@ -92,14 +118,14 @@ describe("BoostedAccountCards", () => {
     const spy = vi.fn();
     vi.stubGlobal("fetch", spy as unknown as typeof fetch);
 
-    render(<BoostedAccountCards accounts={[]} pending />);
+    render(<BoostedAccountCards facebookCrosspost={false} accounts={[]} pending />);
     await screen.findByTestId("boosted-accounts-cards");
     await waitFor(() => expect(spy).not.toHaveBeenCalled());
   });
 
   it("a platform with nothing connected still says who connects it and when", async () => {
     render(
-      <BoostedAccountCards
+      <BoostedAccountCards facebookCrosspost={false}
         accounts={[{ platform: "INSTAGRAM", username: "ripple.ugc" }]}
         pending={false}
       />,
@@ -118,7 +144,7 @@ describe("BoostedAccountCards", () => {
   });
 
   it("looks different from the self-serve grid, in the product's own boosted vocabulary", async () => {
-    render(<BoostedAccountCards accounts={[]} pending />);
+    render(<BoostedAccountCards facebookCrosspost={false} accounts={[]} pending />);
 
     // The SHARED mark, not a hand-rolled badge (see BoostedMark's docblock).
     expect(await screen.findByTestId("boosted-mark")).toBeTruthy();
@@ -132,7 +158,7 @@ describe("BoostedAccountCards", () => {
 
   it("shows a partner-attached handle read-only, with no way to detach it", async () => {
     render(
-      <BoostedAccountCards
+      <BoostedAccountCards facebookCrosspost={false}
         accounts={[{ platform: "INSTAGRAM", username: "ripple.ugc" }]}
         pending={false}
       />,

@@ -150,6 +150,8 @@ interface CampaignAccount {
   swelloTikTokDefaultsAvailable?: boolean;
   swelloInstagramAvailable?: boolean;
   swelloFacebookCrosspostAvailable?: boolean;
+  /** The deal's Facebook cross-post setting, filled on partner Instagram rows by GET /api/campaigns. */
+  boostedFacebookCrosspost?: boolean | null;
 }
 
 interface Campaign {
@@ -2429,6 +2431,7 @@ export function DriveAutoPostSettings({
                             value={driveSwelloInstagram}
                             available={driveInstagramAvailable}
                             facebookAvailable={driveFacebookAvailable}
+                            defaultFacebook={selectedInstagramAccounts.length > 0 && selectedInstagramAccounts.every(a => a.boostedFacebookCrosspost === true)}
                             disabled={driveSaving}
                             onChange={value => { setDriveSwelloInstagram(value); setDriveInstagramReconfirmationRequired(false); }}
                           />}

@@ -74,6 +74,15 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
+  // Four states of the real BoostedAccountCards Facebook card. ON is a saved
+  // choice even before the page is linked, so the status line (not a locked
+  // switch) says where posts actually go.
+  ...(["on-linked", "on-unlinked", "on-unknown", "off"] as const).map((state) => ({
+    slug: `boosted-facebook-crosspost-${state}`,
+    path: `/review/harness/boosted-facebook-crosspost-card?state=${state}`,
+    settleMs: 400,
+  })),
   // ═══ The boosted mark replaces the "Managed by the Ripple team" pill ══════
   // Owner, 2026-08-31: *"instead of managed by ripple team put the boosted tag
   // graphic on the card instead on your accounts popup"*. Both surfaces that

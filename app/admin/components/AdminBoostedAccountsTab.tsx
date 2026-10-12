@@ -1017,11 +1017,11 @@ export default function AdminBoostedAccountsTab() {
                       <label className="flex items-center justify-between gap-3 text-sm text-themed">
                         <span className="min-w-0 break-words">Crosspost @{account.username} to Facebook</span>
                         <Switch aria-label={`Crosspost @${account.username} to Facebook`} checked={account.boostedFacebookCrosspost === true}
-                          disabled={savingCrosspostId !== null || (account.boostedFacebookCrosspost !== true && account.swelloFacebookLinked !== true)}
+                          disabled={savingCrosspostId !== null}
                           onCheckedChange={() => void saveCrosspost(account)} className="shrink-0" />
                       </label>
-                      <p className="text-xs text-themed-muted">{account.swelloFacebookLinked === true ? "Facebook page linked." : account.swelloFacebookLinked === false ? "No linked Facebook page. Link it with the posting provider before enabling crossposting." : "Facebook page link not confirmed. Refresh after checking the posting provider."} This setting does not connect a page.</p>
-                      {account.boostedFacebookCrosspost == null && <p className="text-xs text-themed-dim">Not set · crossposting off.</p>}
+                      <p className="text-xs text-themed-muted">{account.swelloFacebookLinked === true ? "Facebook page linked." : account.swelloFacebookLinked === false ? "No linked Facebook page." : "Facebook page link not confirmed. Refresh after checking the posting provider."} This setting does not connect a page.</p>
+                      {account.boostedFacebookCrosspost === true && account.swelloFacebookLinked !== true && <p className="text-xs text-themed-muted">Waiting for the Facebook link in Swello. Posts go to Instagram only.</p>}
                       <div className="pt-3 mt-3 border-t border-themed space-y-2">
                         <div className="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)_auto] sm:items-end">
                           <label className="text-xs text-themed-muted">
