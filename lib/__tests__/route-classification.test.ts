@@ -39,6 +39,7 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/terms", "terms of service"],
       ["/invites/abc", "brand invite (magic-link token, plural)"],
       ["/invite/abc", "shareable invite code (singular) — must ALSO be public"],
+      ["/team-invite/abc", "staff invite accept page — runs its own register/verify flow"],
       ["/pricing", "pricing root"],
       ["/pricing/decide", "trial-gate decide page"],
       ["/portfolio-maker", "portfolio maker root"],
