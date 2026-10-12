@@ -2978,7 +2978,7 @@ export default function CampaignDetailPage() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Hash className="w-4 h-4 text-themed-dim" />
-              <span className="text-sm font-medium text-themed-muted">Default Hashtags &amp; @Mentions</span>
+              <span className="text-sm font-medium text-themed-muted">Default Hashtags &amp; @mentions</span>
             </div>
             {!editingHashtags && !brandControlled && (
               <button

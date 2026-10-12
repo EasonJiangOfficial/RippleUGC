@@ -137,7 +137,7 @@ test.describe("Brand → creator: default hashtags", () => {
     await openBrandCampaign(page);
 
     // The Default Hashtags card renders the raw string under the header.
-    await expect(page.getByText("Default Hashtags & @Mentions").first()).toBeVisible({
+    await expect(page.getByText("Default Hashtags & @mentions").first()).toBeVisible({
       timeout: 15_000,
     });
 

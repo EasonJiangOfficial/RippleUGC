@@ -557,7 +557,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
           {/* Default Hashtags */}
           <div>
             <label className="text-sm text-themed-muted mb-1.5 block">
-              Default Hashtags &amp; @Mentions
+              Default Hashtags &amp; @mentions
             </label>
             <Input
               icon={Hash}
