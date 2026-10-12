@@ -1,9 +1,9 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-12 20:29:23 UTC read-only refresh:**
-the candidate has 187 migration directories. All 186 older local names are
+**Latest verified snapshot — 2026-10-12 21:47:52 UTC read-only refresh:**
+the candidate has 188 migration directories. All 186 older local names are
 applied in production (including `20261012180000_campaign_boosted_facebook_crosspost`, applied by the #1768 production build
-at 19:50:38 UTC); only `20261012200000_scheduled_post_editor_handoff_note` is pending, with zero unresolved rows. No production write was performed. This
+at 19:50:38 UTC); `20261012200000_scheduled_post_editor_handoff_note` and `20261012210000_boosted_facebook_crosspost_default_on` are pending, with zero unresolved rows. No production write was performed. This
 supersedes historical pending counts below. Repeat §6 before applying any migration.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -143,8 +143,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 187 migration
-   directories and 1 pending** against the 2026-10-12 20:29:23 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 188 migration
+   directories and 2 pending** against the 2026-10-12 21:47:52 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -442,16 +442,22 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-12 20:29:23 UTC read-only refresh
+### Current production snapshot — 2026-10-12 21:47:52 UTC read-only refresh
 
-`prisma/migrations/` has **187** migration directories in this branch. A fresh
+`prisma/migrations/` has **188** migration directories in this branch. A fresh
 read-only production query verified all 186 older local names applied and zero
 unresolved migrations.
-**1 is pending** in the local candidate:
+**2 are pending** in the local candidate:
 
 ```text
 20261012200000_scheduled_post_editor_handoff_note
+20261012210000_boosted_facebook_crosspost_default_on
 ```
+
+`20261012210000_boosted_facebook_crosspost_default_on` is data only: it turns Facebook cross-posting ON for every existing
+BOOSTED deal (owner 2026-10-12: "it should be enabled be defulat and be opt
+out"), reversing the OFF backfill of `20261012180000_campaign_boosted_facebook_crosspost`. Creators opt out on the deal page.
+NORMAL rows and existing post targets are untouched.
 
 `20261012200000_scheduled_post_editor_handoff_note` adds one nullable TEXT column, `ScheduledPost.editorHandOffNote`: the
 creator's optional note to a named editor on a hand-off. Additive, no default,
