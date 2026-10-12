@@ -9,8 +9,14 @@
  * kick, not a ban). Trial expiry has no write event (the effective plan flips
  * by clock), so removal rides the 10-minute provisioning sweep.
  *
+ * A second rule rides the same machinery: after the link deadline, a plain
+ * member whose Discord id is on no Ripple User is removed too
+ * (lib/discord/unlinked-deadline.ts). Free tier goes first and both share one
+ * per-tick budget.
+ *
  * Fail direction everywhere: unknown means KEEP. A failed read, a missing
- * field, an unlinked member or a protected member is never removed.
+ * field or a protected member is never removed. An unlinked member is removed
+ * only by the deadline rule.
  *
  * NO next/*, NO next-auth: the Railway worker imports this.
  */
@@ -22,8 +28,13 @@ import {
   type CreditEffectivePlanUser,
 } from "@/lib/credits/effective-plan";
 import { withDiscordIdentityLock, withDiscordRequestDeadline } from "./identity-lock";
-import { getDiscordMembershipConfig, type DiscordProvisioningConfig } from "./community-config";
+import {
+  discordCreatorRoleId,
+  getDiscordMembershipConfig,
+  type DiscordProvisioningConfig,
+} from "./community-config";
 import { isProtectedGuildMember } from "./editing-entitlement";
+import { discordLinkDeadline, isUnlinkedRemovalShape, unlinkedDeadlinePassed } from "./unlinked-deadline";
 import {
   fetchGuild,
   fetchGuildMember,
@@ -34,8 +45,15 @@ import {
   type DiscordResult,
 } from "./rest";
 
-/** Removal attempts per tick (a 403 rotates that member to the back, see FORBIDDEN_AT).A kick shares the bucket the membership check uses. */
+/**
+ * Removal attempts per tick, SHARED by the free-tier and unlinked passes (free
+ * tier first). A 403 rotates that member to the back. A kick shares the bucket
+ * the membership check uses.
+ */
 export const MAX_REVOCATIONS_PER_TICK = 10;
+
+/** Shown in the server's audit log on an unlinked removal. */
+export const UNLINKED_AUDIT_LOG_REASON = "Ripple: Discord not linked to a Ripple account by the deadline";
 
 /** Editor applicants keep access so they can finish editor onboarding. */
 const EDITOR_APPLICANT_STATUSES: ReadonlySet<string> = new Set(["PENDING", "APPROVED"]);
@@ -107,6 +125,37 @@ export async function loadDiscordAccessRevocations(
 }
 
 export type RevocationOutcome = "removed" | "would_remove" | "kept";
+type RemovalResult = DiscordResult<{ outcome: RevocationOutcome; userId: string | null }>;
+const kept = (userId: string | null): RemovalResult => ({ ok: true, value: { outcome: "kept", userId } });
+
+/**
+ * Fresh member, guild roles and owner. null = departed (404) or protected,
+ * which keeps. A failed read is `unavailable` (UNKNOWN: the caller withholds),
+ * and a 429 comes back as is so the caller backs off.
+ */
+async function liveUnprotectedMember(
+  config: DiscordProvisioningConfig,
+  discordUserId: string,
+  what: string,
+): Promise<DiscordResult<DiscordGuildMember | null>> {
+  const [member, roles, guild] = await Promise.all([
+    fetchGuildMember(config.botToken, config.guildId, discordUserId),
+    fetchGuildRoles(config.botToken, config.guildId),
+    fetchGuild(config.botToken, config.guildId),
+  ]);
+  for (const read of [member, roles, guild]) if (!read.ok && read.failure.kind === "rate_limited") return { ok: false, failure: read.failure };
+  if (!member.ok && member.failure.kind === "not_found") return { ok: true, value: null };
+  if (!member.ok || !roles.ok || !guild.ok) {
+    return { ok: false, failure: { kind: "unavailable", message: `${what} could not read the member's current Discord state; retrying later.` } };
+  }
+  return { ok: true, value: isProtectedGuildMember(config, member.value, discordUserId, roles.value, guild.value.owner_id) ? null : member.value };
+}
+
+/** Only ever acts in DISCORD_COMMUNITY_GUILD_ID. */
+function isCommunityGuild(config: DiscordProvisioningConfig): boolean {
+  const community = getDiscordMembershipConfig();
+  return community.configured && community.value.guildId === config.guildId;
+}
 
 /**
  * Remove ONE member if, re-read under the identity lock with the User row
@@ -119,54 +168,75 @@ export async function removeIfStillFreeTier(
   discordUserId: string,
   now: Date = new Date(),
   options: { dryRun?: boolean } = {},
-): Promise<DiscordResult<{ outcome: RevocationOutcome; userId: string | null }>> {
-  const community = getDiscordMembershipConfig();
-  if (!community.configured || community.value.guildId !== config.guildId) {
-    return { ok: true, value: { outcome: "kept", userId: null } };
-  }
+): Promise<RemovalResult> {
+  if (!isCommunityGuild(config)) return kept(null);
   try {
-    return await withDiscordIdentityLock(discordUserId, () => prisma.$transaction(async (tx) => withDiscordRequestDeadline(10_000, async () => {
+    return await withDiscordIdentityLock(discordUserId, () => prisma.$transaction(async (tx) => withDiscordRequestDeadline(10_000, async (): Promise<RemovalResult> => {
       const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "discordUserId" = ${discordUserId} FOR UPDATE`;
       const user = await tx.user.findFirst({ where: { discordUserId }, select: DISCORD_ACCESS_USER_SELECT });
       const userId = user?.id ?? null;
-      if (!user || !locked.some((row) => row.id === user.id) || !losesDiscordAccess(user, now)) {
-        return { ok: true as const, value: { outcome: "kept" as const, userId } };
-      }
-      // Own reads, not confirmedUnprotectedMember: that helper folds a failed read and a
-      // protected member into the same null. A failed read is UNKNOWN (withheld by the
-      // caller); only a departed or protected member is a real "kept".
-      const [member, roles, guild] = await Promise.all([
-        fetchGuildMember(config.botToken, config.guildId, discordUserId),
-        fetchGuildRoles(config.botToken, config.guildId),
-        fetchGuild(config.botToken, config.guildId),
-      ]);
-      for (const read of [member, roles, guild]) if (!read.ok && read.failure.kind === "rate_limited") return { ok: false as const, failure: read.failure };
-      if (!member.ok && member.failure.kind === "not_found") return { ok: true as const, value: { outcome: "kept" as const, userId } };
-      if (!member.ok || !roles.ok || !guild.ok) {
-        return { ok: false as const, failure: { kind: "unavailable" as const, message: "Free-tier removal could not read the member's current Discord state; retrying later." } };
-      }
-      if (isProtectedGuildMember(config, member.value, discordUserId, roles.value, guild.value.owner_id)) {
-        return { ok: true as const, value: { outcome: "kept" as const, userId } };
-      }
-      if (options.dryRun) return { ok: true as const, value: { outcome: "would_remove" as const, userId } };
+      if (!user || !locked.some((row) => row.id === user.id) || !losesDiscordAccess(user, now)) return kept(userId);
+      const live = await liveUnprotectedMember(config, discordUserId, "Free-tier removal");
+      if (!live.ok) return live;
+      if (!live.value) return kept(userId);
+      if (options.dryRun) return { ok: true, value: { outcome: "would_remove", userId } };
       const removed = await removeGuildMember(config.botToken, config.guildId, discordUserId);
-      return removed.ok ? { ok: true as const, value: { outcome: "removed" as const, userId } } : removed;
+      return removed.ok ? { ok: true, value: { outcome: "removed", userId } } : removed;
     }), { timeout: 15000, maxWait: 2000 }));
   } catch {
     return { ok: false, failure: { kind: "unavailable", message: "Free-tier removal could not confirm current access; retrying later." } };
   }
 }
 
+/**
+ * Remove ONE unlinked member if, re-read under the identity lock, the deadline
+ * has passed, no Ripple User holds the id, and Discord still shows a plain,
+ * unprotected member past the 24h grace. The OAuth link callback writes the
+ * link under the same lock, so a link that lands first is seen here and keeps.
+ */
+export async function removeIfStillUnlinked(
+  config: DiscordProvisioningConfig,
+  discordUserId: string,
+  now: Date = new Date(),
+  options: { dryRun?: boolean } = {},
+): Promise<RemovalResult> {
+  if (!isCommunityGuild(config) || !unlinkedDeadlinePassed(now)) return kept(null);
+  try {
+    return await withDiscordIdentityLock(discordUserId, () => withDiscordRequestDeadline(10_000, async (): Promise<RemovalResult> => {
+      const user = await prisma.user.findUnique({ where: { discordUserId }, select: { id: true } });
+      if (user) return kept(user.id);
+      const live = await liveUnprotectedMember(config, discordUserId, "Unlinked removal");
+      if (!live.ok) return live;
+      if (!live.value || !isUnlinkedRemovalShape(live.value, discordCreatorRoleId(), now)) return kept(null);
+      if (options.dryRun) return { ok: true, value: { outcome: "would_remove", userId: null } };
+      const removed = await removeGuildMember(config.botToken, config.guildId, discordUserId, UNLINKED_AUDIT_LOG_REASON);
+      return removed.ok ? { ok: true, value: { outcome: "removed", userId: null } } : removed;
+    }));
+  } catch {
+    return { ok: false, failure: { kind: "unavailable", message: "Unlinked removal could not confirm the member is still unlinked; retrying later." } };
+  }
+}
+
 // ponytail: per-process memory of when each member last 403'd; resets on worker restart,
-// which only costs one tick of the listing order.
-const FORBIDDEN_AT = new Map<string, number>();
+// which only costs one tick of the listing order. One map per pass, so one pass's
+// pruning never forgets the other's.
+interface RemovalKind {
+  readonly label: "free-tier" | "unlinked";
+  readonly why: string;
+  readonly forbiddenAt: Map<string, number>;
+  readonly remove: typeof removeIfStillFreeTier;
+}
+const FREE_TIER: RemovalKind = { label: "free-tier", why: "free tier or expired trial", forbiddenAt: new Map(), remove: removeIfStillFreeTier };
+const UNLINKED: RemovalKind = { label: "unlinked", why: "Discord not linked to a Ripple account by the deadline", forbiddenAt: new Map(), remove: removeIfStillUnlinked };
 let forbiddenClock = 0;
 /** Test hook: forget which members 403'd. */
-export function resetFreeTierRevokeMemory(): void { FORBIDDEN_AT.clear(); forbiddenClock = 0; }
+export function resetFreeTierRevokeMemory(): void { FREE_TIER.forbiddenAt.clear(); UNLINKED.forbiddenAt.clear(); forbiddenClock = 0; }
 
 export interface FreeTierRevocationPass {
   /** Members actually removed from the guild this tick. */
   readonly removed: number;
+  /** Removal attempts this pass spent from the shared per-tick budget. */
+  readonly attempts: number;
   /** Members provisioning must skip this tick: no rooms, no role, then a kick. */
   readonly withheld: ReadonlySet<string>;
   /** Set when Discord rate limited us; the caller persists the deadline and ends the tick. */
@@ -175,65 +245,69 @@ export interface FreeTierRevocationPass {
   readonly authBlocked?: "unauthorized" | "forbidden";
 }
 
+const emptyPass = (): FreeTierRevocationPass => ({ removed: 0, attempts: 0, withheld: new Set<string>() });
+const humanMembers = (members: readonly DiscordGuildMember[]) =>
+  members.filter((m) => typeof m.user?.id === "string" && m.user.id.length > 0 && m.user.bot !== true);
+
 /**
- * One removal pass over a COMPLETE member listing (the caller guarantees it).
- * Unlinked and protected members are never candidates. At most
- * MAX_REVOCATIONS_PER_TICK attempts; a 401/403 skips that member only. Dry-run
- * logs and changes nothing, so it withholds nothing either.
+ * One removal pass over `targets` (ids the caller has already judged). At most
+ * `budget` attempts; a 401/403 skips that member only. Dry-run logs and changes
+ * nothing, so it withholds nothing either.
  */
-export async function revokeFreeTierMembers(
+async function runRemovalPass(
   config: DiscordProvisioningConfig,
-  members: readonly DiscordGuildMember[],
+  humans: readonly DiscordGuildMember[],
+  targets: ReadonlySet<string>,
   now: Date,
   mode: "enforce" | "dry-run",
+  budget: number,
+  kind: RemovalKind,
 ): Promise<FreeTierRevocationPass> {
   const withheld = new Set<string>();
-  const humans = members.filter((m) => typeof m.user?.id === "string" && m.user.id.length > 0 && m.user.bot !== true);
-  const linked = await loadDiscordAccessRevocations(humans.map((m) => m.user!.id!), now);
-  if (linked.size === 0) return { removed: 0, withheld };
-  const withholdAll = () => { if (mode === "enforce") for (const id of linked.keys()) withheld.add(id); };
+  const withholdAll = () => { if (mode === "enforce") for (const id of targets) withheld.add(id); };
 
-  // One read of the guild's owner and roles for the whole tick, so a member
+  // One read of the guild's owner and roles for the whole pass, so a member
   // protected on Discord's side never costs an attempt.
   const [roles, guild] = await Promise.all([fetchGuildRoles(config.botToken, config.guildId), fetchGuild(config.botToken, config.guildId)]);
   for (const read of [roles, guild]) {
-    if (!read.ok && read.failure.kind === "rate_limited") return { removed: 0, withheld, rateLimited: read.failure };
+    if (!read.ok && read.failure.kind === "rate_limited") return { removed: 0, attempts: 0, withheld, rateLimited: read.failure };
   }
   if (!roles.ok || !guild.ok) {
     console.warn("[discord/provisioning] could not read the guild's roles or owner; removing nobody this tick");
-    // Protection is unknown, so any linked free member might be in the remove set:
+    // Protection is unknown, so any target might be in the remove set:
     // no rooms or creator role for them this tick (sweep rule 3).
     withholdAll();
-    return { removed: 0, withheld };
+    return { removed: 0, attempts: 0, withheld };
   }
   // Least-recently-403'd first (never = -1, ties keep listing order), so un-kickable
   // members (role above the bot) rotate to the back and cannot starve those behind them.
-  const candidates = humans.filter((m) => linked.has(m.user!.id!) &&
+  const forbiddenAt = kind.forbiddenAt;
+  const candidates = humans.filter((m) => targets.has(m.user!.id!) &&
     !isProtectedGuildMember(config, m, m.user!.id!, roles.value, guild.value.owner_id))
-    .sort((a, b) => (FORBIDDEN_AT.get(a.user!.id!) ?? -1) - (FORBIDDEN_AT.get(b.user!.id!) ?? -1));
+    .sort((a, b) => (forbiddenAt.get(a.user!.id!) ?? -1) - (forbiddenAt.get(b.user!.id!) ?? -1));
   const candidateIds = new Set(candidates.map((m) => m.user!.id!));
-  for (const k of FORBIDDEN_AT.keys()) if (!candidateIds.has(k)) FORBIDDEN_AT.delete(k);
+  for (const k of forbiddenAt.keys()) if (!candidateIds.has(k)) forbiddenAt.delete(k);
 
   let removed = 0;
   let attempts = 0;
   let authBlocked: "unauthorized" | "forbidden" | undefined;
   for (const member of candidates) {
     const discordUserId = member.user!.id!;
-    if (attempts >= MAX_REVOCATIONS_PER_TICK) {
+    if (attempts >= budget) {
       if (mode === "enforce") withheld.add(discordUserId);
       continue;
     }
     attempts++;
-    const result = await removeIfStillFreeTier(config, discordUserId, now, { dryRun: mode === "dry-run" });
+    const result = await kind.remove(config, discordUserId, now, { dryRun: mode === "dry-run" });
     if (!result.ok) {
       if (mode === "enforce") withheld.add(discordUserId);
-      if (result.failure.kind === "rate_limited") return { removed, withheld, rateLimited: result.failure };
+      if (result.failure.kind === "rate_limited") return { removed, attempts, withheld, rateLimited: result.failure };
       if (result.failure.kind === "unauthorized" || result.failure.kind === "forbidden") {
         console.error(
-          `[discord/provisioning] could not remove free-tier member ${discordUserId} (${result.failure.kind}). The bot needs ` +
+          `[discord/provisioning] could not remove ${kind.label} member ${discordUserId} (${result.failure.kind}). The bot needs ` +
             "Kick Members, and its role must sit ABOVE the member's highest role. Skipping this member; the rest of the tick continues.",
         );
-        FORBIDDEN_AT.set(discordUserId, ++forbiddenClock);
+        forbiddenAt.set(discordUserId, ++forbiddenClock);
         authBlocked = result.failure.kind;
       } else {
         console.warn(`[discord/provisioning] could not remove member ${discordUserId}: ${result.failure.kind}; retrying next tick`);
@@ -241,13 +315,78 @@ export async function revokeFreeTierMembers(
       continue;
     }
     const { outcome, userId } = result.value;
+    const who = `member ${discordUserId} (${userId ? `user ${userId}` : "no Ripple user"})`;
     if (outcome === "removed") {
       removed++;
       withheld.add(discordUserId);
-      console.log(`[discord/provisioning] removed member ${discordUserId} (user ${userId}) from the community guild: free tier or expired trial`);
+      console.log(`[discord/provisioning] removed ${who} from the community guild: ${kind.why}`);
     } else if (outcome === "would_remove") {
-      console.log(`[discord/provisioning] dry-run: would remove member ${discordUserId} (user ${userId}) from the community guild`);
+      console.log(`[discord/provisioning] dry-run: would remove ${who} from the community guild: ${kind.why}`);
     }
   }
-  return { removed, withheld, ...(authBlocked ? { authBlocked } : {}) };
+  return { removed, attempts, withheld, ...(authBlocked ? { authBlocked } : {}) };
+}
+
+/**
+ * Free-tier pass over a COMPLETE member listing (the caller guarantees it).
+ * Unlinked and protected members are never candidates.
+ */
+export async function revokeFreeTierMembers(
+  config: DiscordProvisioningConfig,
+  members: readonly DiscordGuildMember[],
+  now: Date,
+  mode: "enforce" | "dry-run",
+  budget: number = MAX_REVOCATIONS_PER_TICK,
+): Promise<FreeTierRevocationPass> {
+  const humans = humanMembers(members);
+  const linked = await loadDiscordAccessRevocations(humans.map((m) => m.user!.id!), now);
+  if (linked.size === 0) return emptyPass();
+  return runRemovalPass(config, humans, new Set(linked.keys()), now, mode, budget, FREE_TIER);
+}
+
+/** Every listed id a Ripple User holds, or null when the read failed (null removes nobody). */
+async function loadLinkedDiscordIds(discordUserIds: readonly string[]): Promise<ReadonlySet<string> | null> {
+  try {
+    const users = await prisma.user.findMany({
+      where: { discordUserId: { in: [...discordUserIds] } },
+      select: { discordUserId: true },
+    });
+    return new Set(users.flatMap((u) => (u.discordUserId ? [u.discordUserId] : [])));
+  } catch {
+    console.warn("[discord/provisioning] linked-account lookup failed; removing no unlinked members this tick");
+    return null;
+  }
+}
+
+/**
+ * Unlinked pass over a COMPLETE member listing, run AFTER the free-tier pass
+ * with what is left of the shared budget. Nothing happens before the deadline.
+ * Candidates: plain members (no roles or only the creator role) past the 24h
+ * join grace whose id is on no Ripple User.
+ */
+export async function revokeUnlinkedMembers(
+  config: DiscordProvisioningConfig,
+  members: readonly DiscordGuildMember[],
+  now: Date,
+  mode: "enforce" | "dry-run",
+  budget: number = MAX_REVOCATIONS_PER_TICK,
+): Promise<FreeTierRevocationPass> {
+  const deadline = discordLinkDeadline();
+  if (!deadline) {
+    console.warn(
+      "[discord/provisioning] DISCORD_LINK_DEADLINE is not an ISO instant with a zone (example: 2026-10-16T04:00:00Z); " +
+        "removing no unlinked members",
+    );
+    return emptyPass();
+  }
+  if (!unlinkedDeadlinePassed(now, deadline)) return emptyPass();
+  const creatorRoleId = discordCreatorRoleId();
+  const humans = humanMembers(members);
+  const shaped = humans.filter((m) => isUnlinkedRemovalShape(m, creatorRoleId, now)).map((m) => m.user!.id!);
+  if (shaped.length === 0) return emptyPass();
+  const linked = await loadLinkedDiscordIds(shaped);
+  if (!linked) return emptyPass();
+  const targets = new Set(shaped.filter((id) => !linked.has(id)));
+  if (targets.size === 0) return emptyPass();
+  return runRemovalPass(config, humans, targets, now, mode, budget, UNLINKED);
 }

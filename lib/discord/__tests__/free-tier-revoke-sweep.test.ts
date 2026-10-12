@@ -96,7 +96,7 @@ vi.mock("@/lib/discord/create-owned-channel", () => ({ createOwnedChannel: async
 } }));
 
 import { runDiscordMemberProvisioning } from "../provisioning";
-import { MAX_REVOCATIONS_PER_TICK, resetFreeTierRevokeMemory } from "../free-tier-access";
+import { MAX_REVOCATIONS_PER_TICK, UNLINKED_AUDIT_LOG_REASON, resetFreeTierRevokeMemory } from "../free-tier-access";
 import { setRetryDeadline } from "@/lib/cron-lock";
 
 const NOW = new Date("2026-10-11T12:00:00.000Z");
@@ -112,9 +112,10 @@ const ENV: Record<string, string | undefined> = {
   DISCORD_CREATOR_ROLE_ID: CREATOR_ROLE, DISCORD_EDITOR_ROLE_ID: EDITOR_ROLE, DISCORD_FREE_TIER_REVOKE: undefined,
   DISCORD_EDITOR_CATEGORY_ID: undefined, DISCORD_STAFF_ROLE_IDS: undefined, DISCORD_OWNER_USER_ID: undefined,
   DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2: undefined, DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID_2: undefined,
+  DISCORD_UNLINKED_REVOKE: undefined, DISCORD_LINK_DEADLINE: undefined,
 };
 const saved: Record<string, string | undefined> = {};
-let listed: { user: { id: string; username: string; bot?: boolean }; roles: string[] }[] = [];
+let listed: { user: { id: string; username: string; bot?: boolean }; roles: string[]; joined_at?: string }[] = [];
 
 const id = (n: number) => String(BigInt("200000000000000000") + BigInt(n));
 function member(discordUserId: string, roles: string[] = [], bot = false) {
@@ -485,5 +486,267 @@ describe("DISCORD_FREE_TIER_REVOKE", () => {
     expect(summary.membersRemoved).toBe(0);
     expect(log.mock.calls.some((c) => String(c[0]).includes(`dry-run: would remove member ${free} (user user-${free})`))).toBe(true);
     expect(rowOf(free)?.supportChannelId).toBeTruthy();
+  });
+});
+
+describe("after the link deadline, unlinked plain members are removed", () => {
+  const DEADLINE = new Date("2026-10-16T04:00:00.000Z");
+  const AFTER = new Date("2026-10-17T12:00:00.000Z");
+  const OTHER_ROLE = "700000000000000009";
+  const joinedAgo = (ms: number, at: Date = AFTER) => new Date(at.getTime() - ms).toISOString();
+  /** A member who joined well before AFTER. */
+  const plain = (d: string, roles: string[] = [], joined = joinedAgo(30 * DAY)) => ({ ...member(d, roles), joined_at: joined });
+  const rateLimited = { ok: false, failure: { kind: "rate_limited", retryAfterMs: 4000, global: false, message: "slow" } };
+  const forbidden = { ok: false, failure: { kind: "forbidden", message: "Missing Permissions" } };
+
+  it("removes unlinked members with no roles or only the creator role, with the audit-log reason", async () => {
+    const [bare, creator, paid] = [1, 2, 3].map(id);
+    listed = [plain(bare), plain(creator, [CREATOR_ROLE]), plain(paid)];
+    store.users = [linked(paid, PAID)];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(kicked()).toEqual([bare, creator]);
+    expect(restMock.removeGuildMember).toHaveBeenCalledWith("bot-tok", GUILD, bare, UNLINKED_AUDIT_LOG_REASON);
+    expect(summary.unlinkedRemoved).toBe(2);
+    expect(summary.membersRemoved).toBe(0);
+    expect(rowOf(bare)).toBeUndefined();
+    expect(rowOf(creator)).toBeUndefined();
+    expect(rowOf(paid)?.supportChannelId).toBeTruthy();
+    const lines = log.mock.calls.map((c) => c.join(" ")).filter((l) => l.includes("removed member"));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain(`${bare} (no Ripple user)`);
+    expect(lines[0]).toContain("not linked");
+  });
+
+  it("keeps any other role, the 24h join grace, and a missing joined_at; 24h exactly is removed", async () => {
+    const [other, both, fresh, edge, unknown] = [1, 2, 3, 4, 5].map(id);
+    listed = [plain(other, [OTHER_ROLE]), plain(both, [CREATOR_ROLE, OTHER_ROLE]), plain(fresh, [], joinedAgo(DAY - 60_000)),
+      plain(edge, [], joinedAgo(DAY)), member(unknown)];
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(kicked()).toEqual([edge]);
+    expect(summary.unlinkedRemoved).toBe(1);
+    for (const keep of [other, both, fresh, unknown]) expect(rowOf(keep)?.supportChannelId).toBeTruthy();
+  });
+
+  it("does nothing before the deadline and starts at the deadline exactly", async () => {
+    const bare = id(1);
+    listed = [plain(bare, [], joinedAgo(30 * DAY, DEADLINE))];
+
+    const before = await runDiscordMemberProvisioning(new Date(DEADLINE.getTime() - 1));
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+    // No removal work at all before the deadline: not even the guild read.
+    expect(restMock.fetchGuild).not.toHaveBeenCalled();
+    expect(before.unlinkedRemoved).toBe(0);
+    expect(rowOf(bare)?.supportChannelId).toBeTruthy();
+
+    const at = await runDiscordMemberProvisioning(DEADLINE);
+    expect(kicked()).toEqual([bare]);
+    expect(at.unlinkedRemoved).toBe(1);
+  });
+
+  it("never removes the guild owner or a bot", async () => {
+    const bot = id(2);
+    listed = [plain(OWNER), { ...member(bot, [], true), joined_at: joinedAgo(30 * DAY) }];
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+    expect(summary.unlinkedRemoved).toBe(0);
+    expect(rowOf(OWNER)?.supportChannelId).toBeTruthy();
+  });
+
+  it("re-checks under the identity lock: a member who linked after the listing is kept", async () => {
+    const late = id(1);
+    listed = [plain(late)];
+    prismaMock.user.findUnique.mockResolvedValueOnce({ id: "user-late" } as never);
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+    expect(summary.unlinkedRemoved).toBe(0);
+    expect(rowOf(late)?.supportChannelId).toBeTruthy();
+  });
+
+  it("re-checks live Discord state: a member who got a role after the listing is kept", async () => {
+    const promoted = id(1);
+    listed = [plain(promoted)];
+    restMock.fetchGuildMember.mockResolvedValueOnce({ ok: true, value: plain(promoted, [OTHER_ROLE]) });
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+    expect(summary.unlinkedRemoved).toBe(0);
+  });
+
+  it("shares the per-tick budget with the free-tier pass, free tier first; the rest get no rooms", async () => {
+    const free = Array.from({ length: 8 }, (_, i) => id(i + 1));
+    const unlinkedIds = Array.from({ length: 4 }, (_, i) => id(i + 101));
+    // Unlinked listed FIRST: the order comes from the pass, not the listing.
+    listed = [...unlinkedIds, ...free].map((d) => plain(d));
+    store.users = free.map((d) => linked(d));
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(kicked()).toEqual([...free, unlinkedIds[0], unlinkedIds[1]]);
+    expect(restMock.removeGuildMember).toHaveBeenCalledTimes(MAX_REVOCATIONS_PER_TICK);
+    expect(summary.membersRemoved).toBe(8);
+    expect(summary.unlinkedRemoved).toBe(2);
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+  });
+
+  it("a budget the free-tier pass used up leaves unlinked members for the next tick, without rooms", async () => {
+    const free = Array.from({ length: MAX_REVOCATIONS_PER_TICK }, (_, i) => id(i + 1));
+    const late = id(101);
+    listed = [...free, late].map((d) => plain(d));
+    store.users = free.map((d) => linked(d));
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(kicked()).not.toContain(late);
+    expect(summary.unlinkedRemoved).toBe(0);
+    expect(rowOf(late)).toBeUndefined();
+  });
+
+  it("a 429 on an unlinked removal persists the deadline and ends the tick", async () => {
+    const [unlinkedId, paid] = [1, 2].map(id);
+    listed = [plain(unlinkedId), plain(paid)];
+    store.users = [linked(paid, PAID)];
+    restMock.removeGuildMember.mockResolvedValue(rateLimited);
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(setRetryDeadline).toHaveBeenCalledWith("discord-member-provision", AFTER.getTime() + 4000);
+    expect(summary.stoppedReason).toMatch(/rate limited by Discord while removing unlinked members/);
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    expect(restMock.replaceChannelOverwrites).not.toHaveBeenCalled();
+  });
+
+  it("a 429 in the free-tier pass skips the unlinked pass", async () => {
+    const [free, unlinkedId] = [1, 2].map(id);
+    listed = [plain(free), plain(unlinkedId)];
+    store.users = [linked(free)];
+    restMock.removeGuildMember.mockResolvedValueOnce(rateLimited);
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(kicked()).toEqual([free]);
+    expect(summary.stoppedReason).toMatch(/while removing free-tier members/);
+  });
+
+  it("a 403 on an unlinked removal is loud, skips that member only, and gives them no room", async () => {
+    const [stuck, b, paid] = [1, 2, 3].map(id);
+    listed = [plain(stuck), plain(b), plain(paid)];
+    store.users = [linked(paid, PAID)];
+    restMock.removeGuildMember.mockImplementation(async (_t: string, _g: string, d: string) => (d === stuck ? forbidden : { ok: true, value: null }));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(kicked()).toEqual([stuck, b]);
+    expect(summary.unlinkedRemoved).toBe(1);
+    expect(summary.freeTierRevokeBlocked).toBe("forbidden");
+    expect(summary.stoppedReason).toBeUndefined();
+    expect(error.mock.calls.filter((c) => String(c[0]).includes("unlinked member") && String(c[0]).includes("Kick Members"))).toHaveLength(1);
+    expect(rowOf(stuck)).toBeUndefined();
+    expect(rowOf(paid)?.supportChannelId).toBeTruthy();
+  });
+
+  it("an un-kickable unlinked member rotates to the back, even while the free-tier pass prunes its own memory", async () => {
+    const [stuck, free, free2, next] = [1, 2, 3, 4].map(id);
+    listed = [plain(stuck), plain(free)];
+    store.users = [linked(free), linked(free2)];
+    restMock.removeGuildMember.mockImplementation(async (_t: string, _g: string, d: string) => (d === stuck ? forbidden : { ok: true, value: null }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runDiscordMemberProvisioning(AFTER);
+    expect(kicked()).toEqual([free, stuck]);
+
+    restMock.removeGuildMember.mockClear();
+    listed = [plain(stuck), plain(free2), plain(next)];
+    await runDiscordMemberProvisioning(AFTER);
+    expect(kicked()).toEqual([free2, next, stuck]);
+  });
+
+  it("a failed linked-account lookup removes no unlinked member", async () => {
+    const unlinkedId = id(1);
+    listed = [plain(unlinkedId)];
+    prismaMock.user.findMany.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("db down"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+    expect(summary.unlinkedRemoved).toBe(0);
+    expect(rowOf(unlinkedId)?.supportChannelId).toBeTruthy();
+  });
+
+  describe("switches", () => {
+    it("DISCORD_UNLINKED_REVOKE=off: no unlinked removal, the member is provisioned, free tier still runs", async () => {
+      process.env.DISCORD_UNLINKED_REVOKE = "off";
+      const [unlinkedId, free] = [1, 2].map(id);
+      listed = [plain(unlinkedId), plain(free)];
+      store.users = [linked(free)];
+
+      const summary = await runDiscordMemberProvisioning(AFTER);
+
+      expect(kicked()).toEqual([free]);
+      expect(summary.unlinkedRemoved).toBe(0);
+      expect(rowOf(unlinkedId)?.supportChannelId).toBeTruthy();
+    });
+
+    it("DISCORD_UNLINKED_REVOKE=dry-run: logs, sends no DELETE, and withholds nothing", async () => {
+      process.env.DISCORD_UNLINKED_REVOKE = "dry-run";
+      const unlinkedId = id(1);
+      listed = [plain(unlinkedId)];
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      const summary = await runDiscordMemberProvisioning(AFTER);
+
+      expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+      expect(summary.unlinkedRemoved).toBe(0);
+      expect(log.mock.calls.some((c) => String(c[0]).includes(`dry-run: would remove member ${unlinkedId} (no Ripple user)`))).toBe(true);
+      expect(rowOf(unlinkedId)?.supportChannelId).toBeTruthy();
+    });
+
+    it("DISCORD_FREE_TIER_REVOKE=off does not turn off the unlinked rule, which gets the whole budget", async () => {
+      process.env.DISCORD_FREE_TIER_REVOKE = "off";
+      const unlinkedIds = Array.from({ length: MAX_REVOCATIONS_PER_TICK + 1 }, (_, i) => id(i + 1));
+      listed = unlinkedIds.map((d) => plain(d));
+
+      const summary = await runDiscordMemberProvisioning(AFTER);
+
+      expect(summary.unlinkedRemoved).toBe(MAX_REVOCATIONS_PER_TICK);
+      expect(rowOf(unlinkedIds[MAX_REVOCATIONS_PER_TICK])).toBeUndefined();
+    });
+
+    it("DISCORD_LINK_DEADLINE moves the deadline", async () => {
+      process.env.DISCORD_LINK_DEADLINE = "2026-10-20T04:00:00Z";
+      const unlinkedId = id(1);
+      const later = new Date("2026-10-21T00:00:00Z");
+      listed = [plain(unlinkedId)];
+
+      await runDiscordMemberProvisioning(AFTER);
+      expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+
+      await runDiscordMemberProvisioning(later);
+      expect(kicked()).toEqual([unlinkedId]);
+    });
+
+    it("a malformed DISCORD_LINK_DEADLINE removes nobody and says so", async () => {
+      process.env.DISCORD_LINK_DEADLINE = "Oct 15";
+      listed = [plain(id(1))];
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const summary = await runDiscordMemberProvisioning(AFTER);
+
+      expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+      expect(summary.unlinkedRemoved).toBe(0);
+      expect(warn.mock.calls.some((c) => String(c[0]).includes("DISCORD_LINK_DEADLINE"))).toBe(true);
+    });
   });
 });

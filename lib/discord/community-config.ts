@@ -239,9 +239,21 @@ export function discordCreatorRoleId(): string | null {
  * ignored so "OFF" typed in a hurry still turns it off.
  */
 export type DiscordFreeTierRevokeMode = "enforce" | "dry-run" | "off";
-export function discordFreeTierRevokeMode(): DiscordFreeTierRevokeMode {
-  const raw = readTrimmed("DISCORD_FREE_TIER_REVOKE")?.toLowerCase();
+function revokeMode(name: string): DiscordFreeTierRevokeMode {
+  const raw = readTrimmed(name)?.toLowerCase();
   return raw === "off" || raw === "dry-run" ? raw : "enforce";
+}
+export function discordFreeTierRevokeMode(): DiscordFreeTierRevokeMode {
+  return revokeMode("DISCORD_FREE_TIER_REVOKE");
+}
+
+/**
+ * Kill switch for removing UNLINKED members after the link deadline
+ * (lib/discord/unlinked-deadline.ts). DISCORD_UNLINKED_REVOKE reads exactly
+ * like DISCORD_FREE_TIER_REVOKE, and the two are independent.
+ */
+export function discordUnlinkedRevokeMode(): DiscordFreeTierRevokeMode {
+  return revokeMode("DISCORD_UNLINKED_REVOKE");
 }
 
 /** Category (channel type 4) that a RIPPLE EDITOR's own channels are filed under. */
