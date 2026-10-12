@@ -583,6 +583,11 @@ model User {
   /// Same presentation-only contract as the four above. Default OFF, so no
   /// backfill and no existing row changes behaviour.
   v2LaunchBannerDismissed         Boolean @default(false)
+  /// One-off announcement: unlinked creators must connect Discord by Oct 15th
+  /// or be removed from the guild (components/DiscordLinkDeadlineBanner.tsx).
+  /// Its OWN column for the same reason as the four above. Presentation only,
+  /// default OFF, no backfill.
+  discordLinkDeadlineBannerDismissed Boolean @default(false)
 
   /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
   /// when they have never linked one (the default for every existing row — the
