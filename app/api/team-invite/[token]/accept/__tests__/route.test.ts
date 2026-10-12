@@ -626,6 +626,17 @@ describe("staff seat keeps an existing creator's account (H9)", () => {
   });
 });
 
+describe("two accepts for the same user at once", () => {
+  it("the loser of the unique-key race gets a clear 409, not a 500", async () => {
+    loggedIn("joiner-1");
+    mocks.tx.brandTeamMember.create.mockRejectedValueOnce(Object.assign(new Error("Unique constraint failed"), { code: "P2002" }));
+    const res = await POST(req(), params());
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.reason).toBe("already-member");
+  });
+});
+
 describe("unexpected failure", () => {
   it("500s (generic, no internal leak) when the transaction throws unexpectedly", async () => {
     loggedIn("joiner-1");

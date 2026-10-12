@@ -396,6 +396,15 @@ export async function POST(
         { status: 410 },
       );
     }
+    // Two accepts for the same user at once (a double click, two tabs): the
+    // loser hits the brandId_userId unique key. Its transaction rolled back,
+    // so no use was consumed; the person is on the team.
+    if ((err as { code?: string } | null)?.code === "P2002") {
+      return NextResponse.json(
+        { error: "You're already on this team. Refresh the page.", reason: "already-member" },
+        { status: 409 },
+      );
+    }
     console.error("[team-invite/accept]", err);
     return NextResponse.json(
       { error: "Something went wrong. Please try again." },
