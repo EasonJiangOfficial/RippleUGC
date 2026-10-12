@@ -60,3 +60,9 @@ it("lets a creator turn Facebook OFF after it becomes unavailable, never back ON
   view.rerender(<SwelloInstagramSettings accountId="a" username="handle" value={null} onChange={onChange} available facebookAvailable={false} />);
   expect(fbSwitch()).toBeDisabled();
 });
+it("says whether the post follows the UGC deal or has its own choice", () => {
+  const view = render(<SwelloInstagramSettings accountId="a" username="handle" value={null} onChange={vi.fn()} available facebookAvailable defaultFacebook />);
+  expect(screen.getByTestId("swello-instagram-facebook-source").textContent).toBe("Uses the UGC deal setting.");
+  view.rerender(<SwelloInstagramSettings accountId="a" username="handle" value={false} onChange={vi.fn()} available facebookAvailable defaultFacebook />);
+  expect(screen.getByTestId("swello-instagram-facebook-source").textContent).toBe("This post only.");
+});
