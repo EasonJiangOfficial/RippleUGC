@@ -34,7 +34,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
-import { saveBoostedFacebookCrosspost, BoostedFacebookCrosspostRefusal } from "@/lib/connected-account/boosted-facebook-crosspost";
+import { saveBoostedFacebookCrosspost, BoostedFacebookCrosspostRefusal, partnerInstagramFacebookDefault } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { saveBoostedFacebookScrapeSource, BoostedFacebookScrapeSourceRefusal } from "@/lib/connected-account/boosted-facebook-scrape-source";
 import { facebookResourceKind } from "@/lib/partner-analytics/facebook-resource-kind";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -163,7 +163,7 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
 }> {
   let campaign;
   try {
-    campaign = await prisma.campaign.findUnique({ where: { id: campaignId }, select: { id: true, name: true, userId: true } });
+    campaign = await prisma.campaign.findUnique({ where: { id: campaignId }, select: { id: true, name: true, userId: true, boostedFacebookCrosspost: true } });
   } catch {
     return { campaignName: null, creatorAccounts: [], campaignUnavailable: true, creatorAccountsUnavailable: true };
   }
@@ -180,7 +180,6 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
         provider: true,
         disconnectedAt: true,
         campaignId: true,
-        boostedFacebookCrosspost: true,
         boostedFacebookScrapeUrl: true,
         boostedFacebookSyncState: true,
         swelloAccountMapping: { select: { facebookLinked: true } },
@@ -206,7 +205,8 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
       provider: a.provider,
       disconnectedAt: a.disconnectedAt ? a.disconnectedAt.toISOString() : null,
       campaignId: a.campaignId,
-      boostedFacebookCrosspost: a.boostedFacebookCrosspost ?? null,
+      // The deal default, shown only on this deal's partner Instagram row.
+      boostedFacebookCrosspost: a.campaignId === campaign.id ? partnerInstagramFacebookDefault(a, campaign.boostedFacebookCrosspost) : null,
       swelloFacebookLinked: a.swelloAccountMapping?.facebookLinked ?? null,
       ...(a.platform === "INSTAGRAM" ? {
         facebookScrapeUrl: a.boostedFacebookScrapeUrl ?? null,

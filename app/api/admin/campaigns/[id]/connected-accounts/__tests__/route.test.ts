@@ -175,6 +175,7 @@ beforeEach(() => {
     id: "c1",
     name: "Summer push",
     userId: "creator_1",
+    boostedFacebookCrosspost: true,
   });
   prismaMock.accountFindMany.mockResolvedValue([]);
   prismaMock.accountFindFirst.mockResolvedValue(null);
@@ -404,10 +405,27 @@ describe("GET surfaces a STALE admin connection instead of hiding it", () => {
 });
 
 describe("GET also surfaces campaign identity + the owner's accounts, for the attach picker", () => {
-  it("reports Instagram crosspost intent separately from observed Facebook capability", async () => {
-    prismaMock.accountFindMany.mockResolvedValue([{ id: "ig", platform: "INSTAGRAM", username: "same.name", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, boostedFacebookCrosspost: true, boostedFacebookScrapeUrl: "https://www.facebook.com/acme", boostedFacebookSyncState: { v: 0, resourceKind: "PROFILE" }, swelloAccountMapping: { facebookLinked: false } }]);
+  it("reports the deal's crosspost intent separately from observed Facebook capability", async () => {
+    prismaMock.accountFindMany.mockResolvedValue([{ id: "ig", platform: "INSTAGRAM", username: "same.name", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, boostedFacebookScrapeUrl: "https://www.facebook.com/acme", boostedFacebookSyncState: { v: 0, resourceKind: "PROFILE" }, swelloAccountMapping: { facebookLinked: false } }]);
     const body = await (await GET(undefined as never, params("c1"))).json();
     expect(body.creatorAccounts[0]).toMatchObject({ boostedFacebookCrosspost: true, swelloFacebookLinked: false, facebookScrapeUrl: "https://www.facebook.com/acme", facebookResourceKind: "PROFILE" });
+    // The deal row is the source: the retired account column is not selected.
+    expect(prismaMock.campaignFindUnique.mock.calls[0][0].select).toMatchObject({ boostedFacebookCrosspost: true });
+    expect(prismaMock.accountFindMany.mock.calls[0][0].select).not.toHaveProperty("boostedFacebookCrosspost");
+  });
+  it.each([true, false])("gives only this deal's partner Instagram row the deal value (%s); rows on other deals get null", async deal => {
+    prismaMock.campaignFindUnique.mockResolvedValue({ id: "c1", name: "Summer push", userId: "creator_1", boostedFacebookCrosspost: deal });
+    prismaMock.accountFindMany.mockResolvedValue([
+      { id: "ig-here", platform: "INSTAGRAM", username: "a", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, swelloAccountMapping: null },
+      { id: "ig-other-deal", platform: "INSTAGRAM", username: "b", provider: "PARTNER", campaignId: "c2", disconnectedAt: null, swelloAccountMapping: null },
+      { id: "ig-unattached", platform: "INSTAGRAM", username: "c", provider: "PARTNER", campaignId: null, disconnectedAt: null, swelloAccountMapping: null },
+      { id: "tt-here", platform: "TIKTOK", username: "d", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, swelloAccountMapping: null },
+      { id: "ig-direct-here", platform: "INSTAGRAM", username: "e", provider: "META_DIRECT", campaignId: "c1", disconnectedAt: null, swelloAccountMapping: null },
+    ]);
+    const body = await (await GET(undefined as never, params("c1"))).json();
+    expect(body.creatorAccounts.map((a: { id: string; boostedFacebookCrosspost: unknown }) => [a.id, a.boostedFacebookCrosspost])).toEqual([
+      ["ig-here", deal], ["ig-other-deal", null], ["ig-unattached", null], ["tt-here", null], ["ig-direct-here", null],
+    ]);
   });
   it("returns campaignName and creatorAccounts from a PLAIN query — independent of the driver mock", async () => {
     prismaMock.accountFindMany.mockResolvedValue([
