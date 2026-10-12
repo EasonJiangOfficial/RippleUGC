@@ -1031,9 +1031,20 @@ describe("bot can remove members (Kick Members)", () => {
     expect(byId((await runDiscordHealthChecks()).checks, "bot-kick-members").state).toBe("unknown");
   });
 
-  it("is not reported at all when free-tier removal is off", async () => {
+  it("is not reported at all when BOTH removal rules are off", async () => {
     vi.stubEnv("DISCORD_FREE_TIER_REVOKE", "off");
+    vi.stubEnv("DISCORD_UNLINKED_REVOKE", "off");
     const { checks } = await runDiscordHealthChecks();
     expect(checks.some((c) => c.id === "bot-kick-members")).toBe(false);
+  });
+
+  it.each([
+    ["free-tier off, unlinked on", "off", "dry-run"],
+    ["free-tier on, unlinked off", "dry-run", "off"],
+  ])("still runs when only one rule is off (%s)", async (_label, free, unlinked) => {
+    vi.stubEnv("DISCORD_FREE_TIER_REVOKE", free);
+    vi.stubEnv("DISCORD_UNLINKED_REVOKE", unlinked);
+    const { checks } = await runDiscordHealthChecks();
+    expect(checks.some((c) => c.id === "bot-kick-members")).toBe(true);
   });
 });

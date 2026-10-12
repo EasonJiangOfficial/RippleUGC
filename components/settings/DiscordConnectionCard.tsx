@@ -119,14 +119,18 @@ function WithJoinLink({
   sentenceKey,
   t,
   inviteUrl,
-  linked,
+  communityInviteAllowed,
   plain = false,
 }: {
   sentenceKey: "discord.description" | "discord.notConnected";
   t: Translator<"workspace">;
   inviteUrl?: string;
-  /** Whether this user has connected their Discord to Ripple. */
-  linked: boolean;
+  /**
+   * TRUE only when the community invite may be an anchor: the user is linked AND
+   * the server has said `entitled: true`. Loading, a failed load, unlinked and
+   * not entitled all render the words as plain text.
+   */
+  communityInviteAllowed: boolean;
   /** Not entitled: the label as plain text for ANY invite, so the sentence stays whole but carries no invite. */
   plain?: boolean;
 }) {
@@ -140,7 +144,7 @@ function WithJoinLink({
   return (
     <>
       {before}
-      {plain || (isCommunityInvite && !linked) ? (
+      {plain || (isCommunityInvite && !communityInviteAllowed) ? (
         <span data-testid="discord-join-server-text">{t("discord.joinLink")}</span>
       ) : (
         <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
@@ -349,6 +353,10 @@ export function DiscordConnectionCardView({
    */
   const t = useEditorT("workspace");
   const linked = status?.linked === true;
+  // The community invite is an anchor only once the server has CONFIRMED
+  // entitlement: never while loading, after a failed load, or for a free user.
+  const communityInviteAllowed = linked && status?.entitled === true;
+  const isCommunityInvite = (inviteUrl ?? DISCORD_INVITE_URL) === DISCORD_INVITE_URL;
   /**
    * NOT ENTITLED = the notice already says they cannot join until they upgrade.
    * The server half ("you have not joined yet, joining takes one click") and the
@@ -382,7 +390,7 @@ export function DiscordConnectionCardView({
           // Not entitled: no description at all. Its only invite sits mid-sentence,
           // and the not_entitled notice already explains.
           notEntitled ? undefined : (
-            <WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} linked={linked} />
+            <WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} communityInviteAllowed={communityInviteAllowed} />
           )
         }
       />
@@ -465,7 +473,7 @@ export function DiscordConnectionCardView({
               >
                 <p className="text-sm font-medium text-themed">{serverHalf.title}</p>
                 <p className="mt-1 text-sm text-themed-muted">{serverHalf.body}</p>
-                {serverHalf.offerInvite && (
+                {serverHalf.offerInvite && (!isCommunityInvite || communityInviteAllowed) && (
                   <p className="mt-2 text-sm text-themed-muted">
                     <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
                   </p>
@@ -553,7 +561,7 @@ export function DiscordConnectionCardView({
            */
           <div data-testid="discord-not-connected" className="space-y-2.5">
             <p className="text-sm text-themed-muted">
-              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} linked={false} plain={notEntitled} />
+              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} communityInviteAllowed={false} plain={notEntitled} />
               {/* ⚠️ ENGLISH LITERAL ON PURPOSE, and the one string on this card
                   that is. It is pinned verbatim by DiscordConnectionCard.test
                   ("one step and not two") as the claim the `guilds.join` scope

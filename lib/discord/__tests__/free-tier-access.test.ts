@@ -171,7 +171,7 @@ describe("loadDiscordAccessRevocations — the batch read", () => {
 
 describe("removeIfStillFreeTier — the locked re-check before one kick", () => {
   const saved: Record<string, string | undefined> = {};
-  const ENV = ["DISCORD_BOT_TOKEN", "DISCORD_COMMUNITY_GUILD_ID", "DISCORD_EDITOR_ROLE_ID", "DISCORD_STAFF_ROLE_IDS", "DISCORD_OWNER_USER_ID"];
+  const ENV = ["DISCORD_BOT_TOKEN", "DISCORD_COMMUNITY_GUILD_ID", "DISCORD_EDITOR_ROLE_ID", "DISCORD_STAFF_ROLE_IDS", "DISCORD_OWNER_USER_ID", "DISCORD_CREATOR_ROLE_ID"];
   const order: string[] = [];
 
   beforeEach(() => {
@@ -249,10 +249,23 @@ describe("removeIfStillFreeTier — the locked re-check before one kick", () => 
     expect(f.kick).not.toHaveBeenCalled();
   });
 
-  it("removes a member who holds only the creator label role (no creator-role requirement)", async () => {
+  // Round 3: the plain-member rule (owner: "normal people and not plugs or other
+  // higher tier roles") applies on the LIVE re-read too, not only at listing time.
+  it("removes a member who holds only the creator role (DISCORD_CREATOR_ROLE_ID)", async () => {
+    process.env.DISCORD_CREATOR_ROLE_ID = "123456789012345678";
     f.member.mockResolvedValue({ ok: true, value: { user: { id: D1 }, roles: ["123456789012345678"] } });
     expect((await removeIfStillFreeTier(config, D1, NOW)).ok).toBe(true);
     expect(f.kick).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["the creator role plus Plug (granted since the listing)", ["123456789012345678", "700000000000000001"]],
+    ["any non-creator role only", ["700000000000000002"]],
+  ])("keeps a member whose LIVE roles are %s", async (_label, roles) => {
+    process.env.DISCORD_CREATOR_ROLE_ID = "123456789012345678";
+    f.member.mockResolvedValue({ ok: true, value: { user: { id: D1 }, roles } });
+    expect(await removeIfStillFreeTier(config, D1, NOW)).toEqual({ ok: true, value: { outcome: "kept", userId: "u1" } });
+    expect(f.kick).not.toHaveBeenCalled();
   });
 
   it("dry-run reports would_remove and sends no DELETE", async () => {

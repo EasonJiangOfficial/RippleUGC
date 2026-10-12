@@ -63,6 +63,8 @@ const LINKED: LinkStatus = {
   linked: true,
   linkedAt: "2026-08-09T12:00:00.000Z",
   discordUsername: "Ripple Fan",
+  // The real payload always carries it; the community invite needs it confirmed.
+  entitled: true,
 };
 /** Connected AND in the guild: the only combination that unblocks a payout. */
 const IN_GUILD: LinkStatus = {

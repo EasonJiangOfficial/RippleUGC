@@ -75,6 +75,21 @@ describe("discordLinkDeadline", () => {
     expect(discordLinkDeadline()).toBeNull();
   });
 
+  // Well-formed but WRONG: Date rolls 2026-02-30 over to March 2, and year 0026
+  // would be in the past, removing every unlinked member at once.
+  it.each([
+    "2026-02-30T04:00:00Z", "2026-04-31T04:00:00Z", "2026-10-16T24:00:00Z", "2026-10-16T04:60:00Z",
+    "0026-10-16T04:00:00Z", "2025-10-16T04:00:00Z", "2026-10-16T04:00:00+25:00",
+  ])("a well-formed but impossible %j is null", (raw) => {
+    process.env.DISCORD_LINK_DEADLINE = raw;
+    expect(discordLinkDeadline()).toBeNull();
+  });
+
+  it("still reads fractional seconds and a leap day", () => {
+    process.env.DISCORD_LINK_DEADLINE = "2028-02-29T04:00:00.5Z";
+    expect(discordLinkDeadline()?.toISOString()).toBe("2028-02-29T04:00:00.500Z");
+  });
+
   it("passes at the deadline exactly, not 1ms before, and never on a null deadline", () => {
     expect(unlinkedDeadlinePassed(new Date(DEADLINE.getTime() - 1))).toBe(false);
     expect(unlinkedDeadlinePassed(DEADLINE)).toBe(true);

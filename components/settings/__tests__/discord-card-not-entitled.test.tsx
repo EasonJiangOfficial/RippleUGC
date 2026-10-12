@@ -87,3 +87,46 @@ describe("no locale renders a dangling fragment of the description", () => {
     });
   }
 });
+
+describe("the community invite is an anchor ONLY once entitled: true is known", () => {
+  const anchors = (c: HTMLElement) => c.querySelectorAll("a[data-testid='discord-join-server-link']").length;
+  const IN_GUILD: LinkStatus = { ...NOT_IN_GUILD, inGuild: true, membershipReason: "member", membershipUserActionable: false };
+
+  it("loading: plain words, no anchor", () => {
+    const { container } = render(<DiscordConnectionCardView {...viewProps} isLoading status={null} />);
+    expect(anchors(container)).toBe(0);
+    expect(screen.getAllByTestId("discord-join-server-text").length).toBeGreaterThan(0);
+  });
+
+  it("load failed: plain words, no anchor (view and container)", async () => {
+    const { container, unmount } = render(<DiscordConnectionCardView {...viewProps} loadFailed status={null} />);
+    expect(anchors(container)).toBe(0);
+    expect(screen.getAllByTestId("discord-join-server-text").length).toBeGreaterThan(0);
+    unmount();
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, text: async () => "{}" }) as unknown as Response));
+    const live = render(<DiscordConnectionCard />);
+    await screen.findByTestId("discord-load-failed");
+    expect(anchors(live.container)).toBe(0);
+  });
+
+  it("entitled: false: no anchor", () => {
+    const { container } = render(<DiscordConnectionCardView {...viewProps} status={{ ...IN_GUILD, entitled: false }} />);
+    expect(anchors(container)).toBe(0);
+  });
+
+  it("entitled absent (unknown): no anchor", () => {
+    const { container } = render(<DiscordConnectionCardView {...viewProps} status={IN_GUILD} />);
+    expect(anchors(container)).toBe(0);
+  });
+
+  it("entitled: true: the only state with the community anchor", () => {
+    const { container } = render(<DiscordConnectionCardView {...viewProps} status={{ ...IN_GUILD, entitled: true }} />);
+    expect(anchors(container)).toBeGreaterThan(0);
+  });
+
+  it("the EDITOR invite is unaffected: an anchor even while loading", () => {
+    const EDITOR = "https://discord.gg/editor-invite";
+    const { container } = render(<DiscordConnectionCardView {...viewProps} inviteUrl={EDITOR} isLoading status={null} />);
+    expect(container.querySelector(`a[href='${EDITOR}']`)).not.toBeNull();
+  });
+});

@@ -34,7 +34,7 @@ import {
   type DiscordProvisioningConfig,
 } from "./community-config";
 import { isProtectedGuildMember } from "./editing-entitlement";
-import { discordLinkDeadline, isUnlinkedRemovalShape, unlinkedDeadlinePassed } from "./unlinked-deadline";
+import { discordLinkDeadline, isPlainCommunityMember, isUnlinkedRemovalShape, unlinkedDeadlinePassed } from "./unlinked-deadline";
 import {
   fetchGuild,
   fetchGuildMember,
@@ -175,20 +175,26 @@ export async function removeIfStillFreeTier(
   options: { dryRun?: boolean } = {},
 ): Promise<RemovalResult> {
   if (!isCommunityGuild(config)) return kept(null);
+  const attempt = { deleteSent: false, userId: null as string | null };
   try {
     return await withDiscordIdentityLock(discordUserId, () => prisma.$transaction(async (tx) => withDiscordRequestDeadline(10_000, async (): Promise<RemovalResult> => {
       const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "discordUserId" = ${discordUserId} FOR UPDATE`;
       const user = await tx.user.findFirst({ where: { discordUserId }, select: DISCORD_ACCESS_USER_SELECT });
       const userId = user?.id ?? null;
+      attempt.userId = userId;
       if (!user || !locked.some((row) => row.id === user.id) || !losesDiscordAccess(user, now)) return kept(userId);
       const live = await liveUnprotectedMember(config, discordUserId, "Free-tier removal");
       if (!live.ok) return live;
-      if (!live.value) return kept(userId);
+      // Same plain-member rule as the unlinked pass, on the LIVE roles: a role
+      // granted since the listing (Plug, Coaching, Brand, ...) keeps.
+      if (!live.value || !isPlainCommunityMember(live.value, discordCreatorRoleId())) return kept(userId);
       if (options.dryRun) return { ok: true, value: { outcome: "would_remove", userId } };
+      attempt.deleteSent = true;
       const removed = await removeGuildMember(config.botToken, config.guildId, discordUserId);
       return removed.ok ? { ok: true, value: { outcome: "removed", userId } } : removed;
     }), { timeout: 15000, maxWait: 2000 }));
   } catch {
+    logUnknownRemoval("free-tier", discordUserId, attempt);
     return { ok: false, failure: { kind: "unavailable", message: "Free-tier removal could not confirm current access; retrying later." } };
   }
 }
@@ -206,6 +212,7 @@ export async function removeIfStillUnlinked(
   options: { dryRun?: boolean } = {},
 ): Promise<RemovalResult> {
   if (!isCommunityGuild(config) || !unlinkedDeadlinePassed(now)) return kept(null);
+  const attempt = { deleteSent: false, userId: null as string | null };
   try {
     return await withDiscordIdentityLock(discordUserId, () => withDiscordRequestDeadline(10_000, async (): Promise<RemovalResult> => {
       const user = await prisma.user.findUnique({ where: { discordUserId }, select: { id: true } });
@@ -214,17 +221,32 @@ export async function removeIfStillUnlinked(
       if (!live.ok) return live;
       if (!live.value || !isUnlinkedRemovalShape(live.value, discordCreatorRoleId(), now)) return kept(null);
       if (options.dryRun) return { ok: true, value: { outcome: "would_remove", userId: null } };
+      attempt.deleteSent = true;
       const removed = await removeGuildMember(config.botToken, config.guildId, discordUserId, UNLINKED_AUDIT_LOG_REASON);
       return removed.ok ? { ok: true, value: { outcome: "removed", userId: null } } : removed;
     }));
   } catch {
+    logUnknownRemoval("unlinked", discordUserId, attempt);
     return { ok: false, failure: { kind: "unavailable", message: "Unlinked removal could not confirm the member is still unlinked; retrying later." } };
   }
 }
 
-// ponytail: per-process memory of when each member's attempt last FAILED (any kind);
-// resets on worker restart, which only costs one tick of the listing order. One map per
-// pass, so one pass's pruning never forgets the other's; one shared clock.
+/**
+ * The DELETE went out, then the lock, transaction or deadline threw: the kick may
+ * have landed. Still classified `unavailable`, but the audit trail gets one line.
+ */
+function logUnknownRemoval(label: string, discordUserId: string, attempt: { deleteSent: boolean; userId: string | null }): void {
+  if (!attempt.deleteSent) return;
+  console.error(
+    `[discord/provisioning] ${label} member ${discordUserId} (${attempt.userId ? `user ${attempt.userId}` : "no Ripple user"}): ` +
+      "removal attempted, result unknown",
+  );
+}
+
+// ponytail: per-process memory of when each member was last TRIED without being removed
+// (any failure, or a dry-run would_remove); resets on worker restart, which only costs one
+// tick of the listing order. One map per pass, so one pass's pruning never forgets the
+// other's; one shared clock.
 interface RemovalKind {
   readonly label: "free-tier" | "unlinked";
   readonly why: string;
@@ -272,6 +294,12 @@ async function runRemovalPass(
 ): Promise<FreeTierRevocationPass> {
   const withheld = new Set<string>();
   const withholdAll = () => { if (mode === "enforce") for (const id of targets) withheld.add(id); };
+  if (budget <= 0) {
+    // No attempt to spend, so no guild reads: every target waits for the next tick,
+    // with no rooms or creator role meanwhile (targets are plain members, never staff).
+    withholdAll();
+    return { removed: 0, attempts: 0, withheld };
+  }
 
   // One read of the guild's owner and roles for the whole pass, so a member
   // protected on Discord's side never costs an attempt.
@@ -331,6 +359,8 @@ async function runRemovalPass(
       withheld.add(discordUserId);
       console.log(`[discord/provisioning] removed ${who} from the community guild: ${kind.why}`);
     } else if (outcome === "would_remove") {
+      // Dry-run rotates too, so successive ticks cover every candidate.
+      failedAt.set(discordUserId, ++failedClock);
       console.log(`[discord/provisioning] dry-run: would remove ${who} from the community guild: ${kind.why}`);
     }
   }
@@ -377,7 +407,12 @@ export async function revokeFreeTierMembers(
     return pass;
   }
   if (linked.size === 0) return emptyPass();
-  return runRemovalPass(config, humans, new Set(linked.keys()), now, mode, budget, FREE_TIER);
+  // Only PLAIN members (no roles, or only the creator role): a free account holding
+  // Plug, Coaching, Brand or any staff role keeps (same rule as the unlinked pass).
+  const creatorRoleId = discordCreatorRoleId();
+  const targets = new Set(humans.filter((m) => linked.has(m.user!.id!) && isPlainCommunityMember(m, creatorRoleId)).map((m) => m.user!.id!));
+  if (targets.size === 0) return emptyPass();
+  return runRemovalPass(config, humans, targets, now, mode, budget, FREE_TIER);
 }
 
 /** Every listed id a Ripple User holds, or null when the read failed (null removes nobody and withholds the candidates). */

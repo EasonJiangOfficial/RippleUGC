@@ -241,6 +241,60 @@ describe("the sweep removes linked free-tier members, and only them", () => {
   });
 });
 
+describe("only PLAIN members lose access (owner: \"not plugs or other higher tier roles\")", () => {
+  const [PLUG, COACHING, BRAND] = ["700000000000000011", "700000000000000012", "700000000000000013"];
+  it("keeps a linked FREE member with UGC Creator + Plug, Coaching, or Brand; removes UGC Creator only and no roles", async () => {
+    const [creatorPlug, coaching, brand, creatorOnly, bare] = [1, 2, 3, 4, 5].map(id);
+    listed = [member(creatorPlug, [CREATOR_ROLE, PLUG]), member(coaching, [COACHING]), member(brand, [BRAND]),
+      member(creatorOnly, [CREATOR_ROLE]), member(bare)];
+    store.users = [creatorPlug, coaching, brand, creatorOnly, bare].map((d) => linked(d));
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(kicked()).toEqual([creatorOnly, bare]);
+    expect(summary.membersRemoved).toBe(2);
+    // Gated at LISTING time: the role holders never cost an attempt or a live read.
+    const liveReads = restMock.fetchGuildMember.mock.calls.map((c) => c[2]);
+    for (const keep of [creatorPlug, coaching, brand]) {
+      expect(liveReads).not.toContain(keep);
+      expect(rowOf(keep)?.supportChannelId).toBeTruthy();
+    }
+  });
+
+  it("re-checks the roles LIVE: a Plug role granted after the listing keeps", async () => {
+    const free = id(1);
+    listed = [member(free, [CREATOR_ROLE])];
+    store.users = [linked(free)];
+    restMock.fetchGuildMember.mockResolvedValue({ ok: true, value: member(free, [CREATOR_ROLE, PLUG]) });
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+  });
+});
+
+describe("dry-run", () => {
+  it("rotates: successive dry-run ticks cover every candidate", async () => {
+    process.env.DISCORD_FREE_TIER_REVOKE = "dry-run";
+    const free = Array.from({ length: MAX_REVOCATIONS_PER_TICK + 3 }, (_, i) => id(i + 1));
+    listed = free.map((d) => member(d));
+    store.users = free.map((d) => linked(d));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const tried = () => restMock.fetchGuildMember.mock.calls.map((c) => c[2] as string);
+
+    await runDiscordMemberProvisioning(NOW);
+    const first = tried();
+    expect(first).toHaveLength(MAX_REVOCATIONS_PER_TICK);
+    restMock.fetchGuildMember.mockClear();
+    await runDiscordMemberProvisioning(NOW);
+    const second = tried();
+
+    expect(new Set([...first, ...second])).toEqual(new Set(free));
+    expect(second.slice(0, 3)).toEqual(free.slice(MAX_REVOCATIONS_PER_TICK));
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+  });
+});
+
 describe("unknown means keep", () => {
   it("removes nobody on a PARTIAL listing", async () => {
     const free = id(1);
@@ -646,6 +700,53 @@ describe("after the link deadline, unlinked plain members are removed", () => {
     expect(kicked()).not.toContain(late);
     expect(summary.unlinkedRemoved).toBe(0);
     expect(rowOf(late)).toBeUndefined();
+  });
+
+  it("a DRY-RUN free-tier pass does not spend the budget an ENFORCING unlinked pass gets", async () => {
+    process.env.DISCORD_FREE_TIER_REVOKE = "dry-run";
+    const free = Array.from({ length: MAX_REVOCATIONS_PER_TICK }, (_, i) => id(i + 1));
+    const late = id(101);
+    listed = [...free, late].map((d) => plain(d));
+    store.users = free.map((d) => linked(d));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    expect(kicked()).toEqual([late]);
+    expect(summary.unlinkedRemoved).toBe(1);
+    expect(summary.membersRemoved).toBe(0);
+  });
+
+  it("a pass with a budget of 0 makes no guild reads, and its candidates get no rooms", async () => {
+    const free = Array.from({ length: MAX_REVOCATIONS_PER_TICK }, (_, i) => id(i + 1));
+    const late = id(101);
+    listed = [...free, late].map((d) => plain(d));
+    store.users = free.map((d) => linked(d));
+
+    await runDiscordMemberProvisioning(AFTER);
+
+    // One pass-level read for the free-tier pass + one live read per attempt; none for the unlinked pass.
+    expect(restMock.fetchGuildRoles).toHaveBeenCalledTimes(1 + MAX_REVOCATIONS_PER_TICK);
+    expect(restMock.fetchGuild).toHaveBeenCalledTimes(1 + MAX_REVOCATIONS_PER_TICK);
+    expect(rowOf(late)).toBeUndefined();
+  });
+
+  it("a DELETE followed by a throw is logged as 'removal attempted, result unknown', still unavailable", async () => {
+    const free = id(1);
+    listed = [plain(free)];
+    store.users = [linked(free)];
+    restMock.removeGuildMember.mockImplementationOnce(async () => { throw new Error("deadline"); });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const summary = await runDiscordMemberProvisioning(AFTER);
+
+    const lines = error.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("removal attempted, result unknown"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(free);
+    expect(lines[0]).toContain(`user user-${free}`);
+    expect(summary.membersRemoved).toBe(0);
+    expect(rowOf(free)).toBeUndefined();
   });
 
   it("a 429 on an unlinked removal persists the deadline and ends the tick", async () => {

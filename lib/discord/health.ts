@@ -77,6 +77,7 @@ import {
 import {
   DEFAULT_DISCORD_COMMUNITY_INVITE_URL,
   discordFreeTierRevokeMode,
+  discordUnlinkedRevokeMode,
   isSnowflake,
   overflowCategoryEnvVars,
   parseSnowflakeList,
@@ -697,8 +698,8 @@ export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
   //
   // Computed from @everyone (its role id is the guild id) plus the bot's own
   // roles; ADMINISTRATOR implies everything. Channel overwrites do not matter
-  // for kicks. Skipped when the owner turned removals off.
-  if (discordFreeTierRevokeMode() !== "off") {
+  // for kicks. Skipped only when the owner turned BOTH removal rules off.
+  if (discordFreeTierRevokeMode() !== "off" || discordUnlinkedRevokeMode() !== "off") {
     const label = "Bot can remove members (Kick Members)";
     const KICK_FIX =
       "In Discord: Server Settings, Roles, open the Ripple bot's role and turn on Kick Members. Keep that role above UGC Creator, or removals still 403.";

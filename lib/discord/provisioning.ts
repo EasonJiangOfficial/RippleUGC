@@ -1457,11 +1457,14 @@ export async function runDiscordMemberProvisioning(
     ? await revokeFreeTierMembers(config.value, listing.members, now, revokeMode)
     : noPass;
   // ── UNLINKED AFTER THE LINK DEADLINE (owner, 2026-10-12). Same rules, run
-  //    second on what is left of the shared budget; never after a 429.
+  //    second on what is left of the shared budget; never after a 429. A
+  //    dry-run free-tier pass removes nobody, so its attempts are not charged
+  //    to the budget a real pass gets.
   const unlinkedMode = discordUnlinkedRevokeMode();
+  const freeTierSpent = revokeMode === "enforce" ? revocation.attempts : 0;
   const unlinked: FreeTierRevocationPass = unlinkedMode !== "off" && listing.complete && !revocation.rateLimited
     ? await revokeUnlinkedMembers(config.value, listing.members, now, unlinkedMode,
-      Math.max(0, MAX_REVOCATIONS_PER_TICK - revocation.attempts))
+      Math.max(0, MAX_REVOCATIONS_PER_TICK - freeTierSpent))
     : noPass;
   const withheld = new Set([...revocation.withheld, ...unlinked.withheld]);
   const removalRateLimit = revocation.rateLimited ?? unlinked.rateLimited;
