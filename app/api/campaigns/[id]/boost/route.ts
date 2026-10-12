@@ -47,6 +47,7 @@ import { NextResponse } from "next/server";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { isCreditExempt } from "@/lib/credits/debit";
+import { resolveActingUserId } from "@/lib/community";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -145,7 +146,10 @@ export async function GET(_req: Request, { params }: Params) {
   // does not, and `unlimited` tells the wizard to say "Included for admins".
   // Same rule as /api/campaigns/boost-quote.
   return NextResponse.json(
-    (await isCreditExempt(userId))
+    // Under a leader's "View as" this is the viewer's own exemption, not the
+    // viewed creator's: never paint it onto their screens (same rule as
+    // /api/credits/balance).
+    (await isCreditExempt(userId)) && !(await resolveActingUserId(userId)).impersonating
       ? { ...preview, shortfallCredits: 0, unlimited: true }
       : preview,
   );

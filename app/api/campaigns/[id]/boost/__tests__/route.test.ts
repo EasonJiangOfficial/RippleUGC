@@ -58,6 +58,11 @@ vi.mock("@/lib/credits/debit", () => ({
   isCreditExempt: (userId: string) => isCreditExemptMock(userId),
 }));
 
+const impersonatingMock = vi.fn(() => false);
+vi.mock("@/lib/community", () => ({
+  resolveActingUserId: async (id: string) => ({ actingUserId: id, impersonating: impersonatingMock() }),
+}));
+
 import { DELETE, GET, POST } from "../route";
 
 const params = { params: Promise.resolve({ id: "c1" }) };
@@ -118,6 +123,15 @@ describe("GET — the quote the creator sees before confirming", () => {
 
     expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 0, unlimited: true });
     expect(isCreditExemptMock).toHaveBeenCalledWith("u1");
+  });
+
+  it("an admin leader using View as never paints their exemption onto the viewed creator", async () => {
+    previewCampaignBoostMock.mockResolvedValue({ chargeCredits: 30, shortfallCredits: 30 });
+    isCreditExemptMock.mockResolvedValueOnce(true);
+    impersonatingMock.mockReturnValueOnce(true);
+    const body = await (await GET(req, params)).json();
+    expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 30 });
+    expect(body).not.toHaveProperty("unlimited");
   });
 
   it("PROVES THE ABOVE IS NOT VACUOUS: a creator's shortfall is passed through", async () => {
