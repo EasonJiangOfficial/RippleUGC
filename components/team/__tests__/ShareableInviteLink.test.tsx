@@ -42,7 +42,7 @@ describe("ShareableInviteLink — read-only preview", () => {
     });
     await clickGenerate();
     expect(
-      await screen.findByText("Exit the preview to generate an invite link."),
+      await screen.findByText("Exit the preview to change invite links."),
     ).toBeTruthy();
   });
 
