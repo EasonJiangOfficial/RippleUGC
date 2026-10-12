@@ -14,23 +14,38 @@ function tokens(value: string): string[] {
   return value.split(/\s+/).filter((t) => t.length > 0);
 }
 
-const isHashtag = (t: string): boolean => t.length > 1 && t.startsWith("#");
-const isMention = (t: string): boolean => t.length > 1 && t.startsWith("@");
+/**
+ * "#@name" is an @mention that an older save rewrote (brand/admin routes once
+ * #-prefixed every token). Read it as the mention it was typed as.
+ */
+const asMention = (t: string): string | null => {
+  if (t.length > 1 && t.startsWith("@")) return t;
+  if (t.length > 2 && t.startsWith("#@")) return t.slice(1);
+  return null;
+};
 
-/** Number of `#tag` tokens. @mentions and plain words are not counted. */
+/** A token holding a "#" followed by text, the old `/#\S+/g` rule, unless it is
+ *  a mention. Keeps "x#f" counted, as the APIs always did. */
+const countsAsHashtag = (t: string): boolean =>
+  asMention(t) === null && /#\S/.test(t);
+
+/** Number of hashtags. @mentions and plain words are never counted. */
 export function countHashtags(value: string): number {
-  return tokens(value).filter(isHashtag).length;
+  return tokens(value).filter(countsAsHashtag).length;
 }
 
 /** The `#tag` and `@mention` tokens, in the order typed (for chips/summaries). */
 export function tagTokens(value: string | null | undefined): string[] {
-  return tokens(value ?? "").filter((t) => isHashtag(t) || isMention(t));
+  return tokens(value ?? "")
+    .map((t) => asMention(t) ?? t)
+    .filter((t) => t.length > 1 && (t.startsWith("#") || t.startsWith("@")));
 }
 
 /**
  * Normalise a tag field for saving: a bare word gets a leading "#", an
- * @mention stays exactly as typed, a lone "#" or "@" is dropped, and only the
- * first `max` hashtags are kept. @mentions are never dropped. Order is kept.
+ * @mention stays exactly as typed (an old "#@name" is repaired to "@name"), a
+ * lone "#" or "@" is dropped, and only the first `max` hashtags are kept.
+ * @mentions are never dropped. Order is kept.
  * Returns null when nothing is left.
  */
 export function normalizeTags(
@@ -41,8 +56,9 @@ export function normalizeTags(
   let hashtags = 0;
   for (const t of tokens(value)) {
     if (t === "#" || t === "@") continue;
-    if (t.startsWith("@")) {
-      out.push(t);
+    const mention = asMention(t);
+    if (mention !== null) {
+      out.push(mention);
       continue;
     }
     if (hashtags >= max) continue;

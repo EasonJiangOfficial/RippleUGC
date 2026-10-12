@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { countHashtags } from "@/lib/hashtags";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { ProviderScheduleTimes, ProviderTimeChangeNotice, ScheduleTimingInfo, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
 import { usePostDetailRefresh } from "./usePostDetailRefresh";
 import dynamic from "next/dynamic";
@@ -609,8 +609,6 @@ function instagramSummaryLine(t: {
 }
 
 const MAX_DESC_LENGTH = 2200;
-const MAX_HASHTAGS = 5;
-
 const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "error" | "glass"> = {
   SCHEDULED: "default",
   PUBLISHING: "glass",

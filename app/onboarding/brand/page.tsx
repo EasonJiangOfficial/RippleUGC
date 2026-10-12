@@ -2235,7 +2235,7 @@ function BrandSettingsView() {
                 #acme #ugc #skincare
               </div>
               <p className="mt-1 text-body-sm text-themed-muted">
-                3/5 hashtags · used on every creator post in this program
+                3/5 hashtags · @mentions don&apos;t count · used on every creator post in this program
               </p>
             </div>
 

@@ -18,6 +18,15 @@ describe("countHashtags", () => {
     expect(countHashtags("")).toBe(0);
   });
 
+  it("still counts a # inside a word, as the APIs always did, but never a mention", () => {
+    expect(countHashtags("#a #b #c #d #e x#f y#g")).toBe(7);
+    expect(countHashtags("@nike#ad")).toBe(0);
+  });
+
+  it("reads an old saved #@name as a mention, not a hashtag", () => {
+    expect(countHashtags("#@nike #ugc")).toBe(1);
+  });
+
   it("lets five hashtags sit beside any number of mentions", () => {
     const value = "#1 #2 #3 #4 #5 @a @b @c";
     expect(countHashtags(value)).toBe(MAX_HASHTAGS);
@@ -54,6 +63,11 @@ describe("normalizeTags", () => {
     expect(normalizeTags("#1 @a #2 #3 #4 #5 #6 @b #7")).toBe(
       "#1 @a #2 #3 #4 #5 @b",
     );
+  });
+
+  it("repairs an old #@name back to the @mention it was typed as", () => {
+    expect(normalizeTags("#@nike #ugc")).toBe("@nike #ugc");
+    expect(tagTokens("#@nike #ugc")).toEqual(["@nike", "#ugc"]);
   });
 
   it("drops a lone # or @ and returns null when nothing is left", () => {
