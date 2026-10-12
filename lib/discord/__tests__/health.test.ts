@@ -90,13 +90,16 @@ async function useRealRest(...names: (keyof typeof rest)[]) {
   }
 }
 
+const KICK = "2"; // KICK_MEMBERS (1 << 1)
+const ADMIN = "8"; // ADMINISTRATOR (1 << 3)
+
 /** Bot at position 3, both granted roles below it. The healthy world. */
 function healthyRoles(botPosition = 3) {
   return [
     { id: GUILD, name: "@everyone", position: 0 },
     { id: ROLE_CREATOR, name: "UGC Creator", position: 1 },
     { id: ROLE_EDITOR, name: "Editor", position: 2 },
-    { id: ROLE_BOT, name: "Ripple", position: botPosition },
+    { id: ROLE_BOT, name: "Ripple", position: botPosition, permissions: KICK },
     { id: ROLE_ADMIN, name: "Admin", position: 9 },
   ];
 }
@@ -988,5 +991,60 @@ describe("the community invite check", () => {
     stubFetch({ code: 50270, message: "Invite is expired." }, 404);
     const report = await runDiscordHealthChecks();
     expect(JSON.stringify(byId(report.checks, "community-invite"))).not.toContain(BOT_TOKEN);
+  });
+});
+
+describe("bot can remove members (Kick Members)", () => {
+  const rolesWith = (everyone: string, bot: string) =>
+    healthyRoles().map((r) => (r.id === GUILD ? { ...r, permissions: everyone } : r.id === ROLE_BOT ? { ...r, permissions: bot } : r));
+
+  it("passes when the bot's own role holds Kick Members", async () => {
+    expect(byId((await runDiscordHealthChecks()).checks, "bot-kick-members").state).toBe("pass");
+  });
+
+  it("passes on Administrator alone", async () => {
+    rest.fetchGuildRoles.mockResolvedValue(ok(rolesWith("0", ADMIN)));
+    expect(byId((await runDiscordHealthChecks()).checks, "bot-kick-members").state).toBe("pass");
+  });
+
+  it("passes when only @everyone holds it", async () => {
+    rest.fetchGuildRoles.mockResolvedValue(ok(rolesWith(KICK, "0")));
+    expect(byId((await runDiscordHealthChecks()).checks, "bot-kick-members").state).toBe("pass");
+  });
+
+  it("FAILS, with the fix, when neither @everyone nor the bot's roles hold it", async () => {
+    rest.fetchGuildRoles.mockResolvedValue(ok(rolesWith("0", "1024")));
+    const check = byId((await runDiscordHealthChecks()).checks, "bot-kick-members");
+    expect(check.state).toBe("fail");
+    expect(check.fix).toContain("Kick Members");
+  });
+
+  it("ignores Kick Members held by a role the bot does not wear", async () => {
+    rest.fetchGuildRoles.mockResolvedValue(
+      ok(rolesWith("0", "0").map((r) => (r.id === ROLE_ADMIN ? { ...r, permissions: KICK } : r))),
+    );
+    expect(byId((await runDiscordHealthChecks()).checks, "bot-kick-members").state).toBe("fail");
+  });
+
+  it("cannot tell when the roles could not be read", async () => {
+    rest.fetchGuildRoles.mockResolvedValue(fail({ kind: "unavailable", message: "down" }));
+    expect(byId((await runDiscordHealthChecks()).checks, "bot-kick-members").state).toBe("unknown");
+  });
+
+  it("is not reported at all when BOTH removal rules are off", async () => {
+    vi.stubEnv("DISCORD_FREE_TIER_REVOKE", "off");
+    vi.stubEnv("DISCORD_UNLINKED_REVOKE", "off");
+    const { checks } = await runDiscordHealthChecks();
+    expect(checks.some((c) => c.id === "bot-kick-members")).toBe(false);
+  });
+
+  it.each([
+    ["free-tier off, unlinked on", "off", "dry-run"],
+    ["free-tier on, unlinked off", "dry-run", "off"],
+  ])("still runs when only one rule is off (%s)", async (_label, free, unlinked) => {
+    vi.stubEnv("DISCORD_FREE_TIER_REVOKE", free);
+    vi.stubEnv("DISCORD_UNLINKED_REVOKE", unlinked);
+    const { checks } = await runDiscordHealthChecks();
+    expect(checks.some((c) => c.id === "bot-kick-members")).toBe(true);
   });
 });

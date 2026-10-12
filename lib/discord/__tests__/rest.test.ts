@@ -22,6 +22,7 @@ import {
   addGuildMember,
   addGuildMemberRole,
   removeGuildMemberRole,
+  removeGuildMember,
   MAX_RETRY_AFTER_MS,
   DISCORD_API,
 } from "../rest";
@@ -323,6 +324,48 @@ describe("removeGuildMemberRole — the revoke half", () => {
     expect(out.ok).toBe(false);
     if (out.ok) throw new Error("unreachable");
     expect(out.failure.kind).toBe("unavailable");
+  });
+});
+
+describe("removeGuildMember — the free-tier kick", () => {
+  it("DELETEs the member path (no role segment) with the bot token", async () => {
+    fetchMock.mockResolvedValue(res(null, 204));
+    expect(await removeGuildMember("bot-token", "g1", "u/1")).toEqual({ ok: true, value: null });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u%2F1`);
+    expect(init.method).toBe("DELETE");
+    expect(init.headers.Authorization).toBe("Bot bot-token");
+    expect(init.headers["X-Audit-Log-Reason"]).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("sends an optional audit-log reason, URL-encoded", async () => {
+    fetchMock.mockResolvedValue(res(null, 204));
+    await removeGuildMember("bot-token", "g1", "u1", "Ripple: not linked by the deadline");
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers["X-Audit-Log-Reason"]).toBe("Ripple%3A%20not%20linked%20by%20the%20deadline");
+    expect(init.headers.Authorization).toBe("Bot bot-token");
+  });
+
+  it("treats a 404 as already gone", async () => {
+    fetchMock.mockResolvedValue(res({ code: 10007, message: "Unknown Member" }, 404));
+    expect(await removeGuildMember("bot-token", "g1", "u1")).toEqual({ ok: true, value: null });
+  });
+
+  it("reports a 403 (no Kick Members, or role too low) as `forbidden`", async () => {
+    fetchMock.mockResolvedValue(res({ message: "Missing Permissions" }, 403));
+    const out = await removeGuildMember("bot-token", "g1", "u1");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("forbidden");
+  });
+
+  it("surfaces a 429 with its wait and does not retry", async () => {
+    fetchMock.mockResolvedValue(res({ retry_after: 2 }, 429));
+    const out = await removeGuildMember("bot-token", "g1", "u1");
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure).toMatchObject({ kind: "rate_limited", retryAfterMs: 2000 });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
 

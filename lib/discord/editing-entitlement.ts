@@ -1,7 +1,8 @@
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import { isCreatorEditingEntitled } from "./creator-editing-plan";
-import { deleteChannel, fetchChannel, fetchGuildMember, fetchGuildRoles, fetchGuild, putChannelRoleOverwrite, type DiscordChannel, type DiscordResult } from "./rest";
+import { deleteChannel, fetchChannel, fetchGuildMember, fetchGuildRoles, fetchGuild, putChannelRoleOverwrite, type DiscordChannel, type DiscordGuildMember, type DiscordResult, type DiscordRole } from "./rest";
+import { staffRoleAllowlist } from "./commands/guild-org";
 import { discordEditorRoleId, discordCreatorRoleId, resolveChannelCategoryIds, type DiscordProvisioningConfig } from "./community-config";
 import { prisma } from "@/lib/prisma";
 import { withDiscordIdentityLock, withDiscordRequestDeadline } from "./identity-lock";
@@ -69,16 +70,41 @@ function ownedCreatorRoom(config: DiscordProvisioningConfig, room: DiscordChanne
       !resolveChannelCategoryIds(config, "support", false).includes(room.parent_id));
 }
 
+/**
+ * Discord-side protection, independent of Ripple's database: the guild owner,
+ * DISCORD_OWNER_USER_ID, bots, staff roles (DISCORD_COMMUNITY_STAFF_ROLE_IDS and
+ * DISCORD_STAFF_ROLE_IDS), the editor role, and any role with ADMINISTRATOR or
+ * MANAGE_GUILD (0x8 | 0x20). Unknown owner or a garbled member protects.
+ */
+export function isProtectedGuildMember(
+  config: DiscordProvisioningConfig,
+  member: DiscordGuildMember,
+  discordUserId: string,
+  guildRoles: readonly DiscordRole[],
+  guildOwnerId: string | undefined,
+): boolean {
+  const roleIds = member.roles;
+  if (member.user?.id !== discordUserId || member.user?.bot || !Array.isArray(roleIds)) return true;
+  if (!guildOwnerId || guildOwnerId === discordUserId || discordUserId === process.env.DISCORD_OWNER_USER_ID) return true;
+  const protectedRoles = new Set<string | null>([...config.staffRoleIds, ...staffRoleAllowlist(), discordEditorRoleId(),
+    ...guildRoles.filter(role => (BigInt(role.permissions ?? "0") & BigInt(40)) !== BigInt(0)).map(role => role.id)]);
+  return roleIds.some(id => protectedRoles.has(id));
+}
+
+/** Live positive evidence that a member is unprotected: the fresh member, or
+ * null to keep. Failed reads keep; a rate limit is returned so callers back off. */
+export async function confirmedUnprotectedMember(config: DiscordProvisioningConfig, discordUserId: string): Promise<DiscordResult<DiscordGuildMember | null>> {
+  const [member, roles, guild] = await Promise.all([fetchGuildMember(config.botToken, config.guildId, discordUserId), fetchGuildRoles(config.botToken, config.guildId), fetchGuild(config.botToken, config.guildId)]);
+  for (const read of [member, roles, guild]) if (!read.ok && read.failure.kind === "rate_limited") return { ok: false, failure: read.failure };
+  if (!member.ok || !roles.ok || !guild.ok) return { ok: true, value: null };
+  return { ok: true, value: isProtectedGuildMember(config, member.value, discordUserId, roles.value, guild.value.owner_id) ? null : member.value };
+}
+
 /** Member identity is positive evidence; unknown, departed, staff and bot keep. */
 async function confirmedCreatorMember(config: DiscordProvisioningConfig, discordUserId: string): Promise<boolean> {
-  const [member, roles, guild] = await Promise.all([fetchGuildMember(config.botToken, config.guildId, discordUserId), fetchGuildRoles(config.botToken, config.guildId), fetchGuild(config.botToken, config.guildId)]);
-  if (!member.ok || !roles.ok || !guild.ok || guild.value.owner_id === discordUserId || member.value.user?.bot || member.value.user?.id !== discordUserId) return false;
-  const roleIds = member.value.roles ?? [];
+  const live = await confirmedUnprotectedMember(config, discordUserId);
   const creatorRole = discordCreatorRoleId();
-  if (!creatorRole || !roleIds.includes(creatorRole)) return false;
-  const protectedRoles = new Set([...config.staffRoleIds, discordEditorRoleId(), ...roles.value.filter(role => (BigInt(role.permissions ?? "0") & BigInt(40)) !== BigInt(0)).map(role => role.id)]);
-  if (discordUserId === process.env.DISCORD_OWNER_USER_ID) return false;
-  return !roleIds.some(id => protectedRoles.has(id));
+  return Boolean(live.ok && live.value && creatorRole && live.value.roles?.includes(creatorRole));
 }
 
 /** Delete only positively identified creator rooms without new paid/trial access.

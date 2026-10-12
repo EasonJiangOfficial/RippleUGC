@@ -162,6 +162,57 @@ describe("connecting sets the person up immediately", () => {
   });
 });
 
+describe("entry gate — a free-tier member is not set up", () => {
+  const FREE_USER = {
+    id: USER_ID, discordUserId: SNOWFLAKE, role: "CREATOR", isCreatorEnabled: false,
+    adminRole: "USER", adminCapabilities: [], isCoachingAccount: false,
+    plan: "FREE", creatorTrialAcceptedAt: null, creatorTrialCompletedAt: null, trialEndsAt: null,
+    stripeSubscriptionId: null, trialDecisionMade: true, creatorTrialGrantedAt: null, scheduledPosts: [],
+    teamMemberships: [], editorProfile: null,
+  };
+  /** Identity lookup (by discordUserId) finds nobody; the entitlement read (by id) returns `user`. */
+  function readsUser(user: unknown) {
+    userFindUnique.mockImplementation(async (args: { where: { discordUserId?: string } }) =>
+      args.where.discordUserId ? null : user,
+    );
+  }
+
+  it("not entitled: link stored, no addGuildMember, no provisionNow, discord=not_entitled", async () => {
+    readsUser(FREE_USER);
+
+    const res = await GET(req(createDiscordLinkState(USER_ID)));
+
+    expect(userUpdate).toHaveBeenCalledTimes(1);
+    expect(addGuildMember).not.toHaveBeenCalled();
+    expect(fetchGuildMember).not.toHaveBeenCalled();
+    expect(provisionMemberChannels).not.toHaveBeenCalled();
+    expect(res.headers.get("location")).toContain("discord=not_entitled");
+  });
+
+  it("entitled: joins and provisions exactly as before", async () => {
+    readsUser({ ...FREE_USER, plan: "PRO" });
+
+    const res = await GET(req(createDiscordLinkState(USER_ID)));
+
+    expect(addGuildMember).toHaveBeenCalledTimes(1);
+    expect(provisionMemberChannels).toHaveBeenCalledTimes(1);
+    expect(res.headers.get("location")).toContain("discord=linked");
+  });
+
+  it("read failure: fails open, joins and provisions as before", async () => {
+    userFindUnique.mockImplementation(async (args: { where: { discordUserId?: string } }) => {
+      if (args.where.discordUserId) return null;
+      throw new Error("db down");
+    });
+
+    const res = await GET(req(createDiscordLinkState(USER_ID)));
+
+    expect(addGuildMember).toHaveBeenCalledTimes(1);
+    expect(provisionMemberChannels).toHaveBeenCalledTimes(1);
+    expect(res.headers.get("location")).toContain("discord=linked");
+  });
+});
+
 describe("⛔ the fast path can never cost somebody their link", () => {
   it("still links when provisioning throws", async () => {
     provisionMemberChannels.mockRejectedValue(new Error("discord exploded"));

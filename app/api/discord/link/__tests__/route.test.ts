@@ -398,6 +398,56 @@ describe("/api/discord/link", () => {
       expect(body.membershipReason).toBe("not_linked");
     });
   });
+
+  describe("entitled — the sweep's own predicate, for the session user", () => {
+    const NOW = Date.now();
+    const plainFree = {
+      id: "user-1", discordUserId: SNOWFLAKE, role: "CREATOR", isCreatorEnabled: false, adminRole: "USER", adminCapabilities: [],
+      isCoachingAccount: false, plan: "FREE", creatorTrialAcceptedAt: null, creatorTrialCompletedAt: null, trialEndsAt: null,
+      stripeSubscriptionId: null, stripePriceId: null, planExpiresAt: null, trialDecisionMade: true, creatorTrialGrantedAt: null,
+      scheduledPosts: [], teamMemberships: [], editorProfile: null,
+    };
+    /** The link-row read answers the row; the access read (selects `role`) answers `access`. */
+    function reads(access: unknown) {
+      findUnique.mockImplementation(async (args: { where: { id: string }; select: Record<string, unknown> }) => {
+        if (args.select.role) {
+          if (access instanceof Error) throw access;
+          return access;
+        }
+        return { discordUserId: SNOWFLAKE, discordLinkedAt: new Date("2026-10-01T00:00:00.000Z") };
+      });
+    }
+
+    it("is FALSE for a linked free-tier user, read for the SESSION user", async () => {
+      reads(plainFree);
+      const body = await jsonOf(await GET());
+      expect(body.entitled).toBe(false);
+      expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "user-1" }, select: expect.objectContaining({ role: true }) }));
+    });
+
+    it("is TRUE for a paid user", async () => {
+      reads({ ...plainFree, plan: "PRO", stripeSubscriptionId: "sub_paid" });
+      expect((await jsonOf(await GET())).entitled).toBe(true);
+    });
+
+    it("is TRUE for a live trial", async () => {
+      reads({ ...plainFree, trialDecisionMade: false, creatorTrialAcceptedAt: new Date(NOW - 2 * 86_400_000) });
+      expect((await jsonOf(await GET())).entitled).toBe(true);
+    });
+
+    it("fails OPEN to TRUE when the access read fails (unknown means keep)", async () => {
+      reads(new Error("db down"));
+      const res = await GET();
+      expect(res.status).toBe(200);
+      expect((await jsonOf(res)).entitled).toBe(true);
+    });
+
+    it("DELETE answers with it too, so a free user's card cannot regain the invite", async () => {
+      reads(plainFree);
+      update.mockResolvedValue({});
+      expect((await jsonOf(await DELETE(deleteReq({ confirm: "DISCONNECT" })))).entitled).toBe(false);
+    });
+  });
 });
 
 vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: (tx: unknown) => Promise<unknown>) => fn((await import("@/lib/prisma")).prisma), discordIdentitySignal: () => undefined }));
