@@ -61,7 +61,7 @@ const campaigns = [
     name: "Summer Drop",
     color: "#3b82f6",
     connectedAccounts: [
-      { id: "acct-1", platform: "TIKTOK", username: "summer1", tokenExpiresAt: null },
+      { id: "acct-1", platform: "TIKTOK", username: "summer1", boostedFacebookCrosspost: null, tokenExpiresAt: null },
     ],
   },
   {
@@ -69,13 +69,13 @@ const campaigns = [
     name: "Fall Launch",
     color: "#22c55e",
     connectedAccounts: [
-      { id: "acct-2", platform: "INSTAGRAM", username: "fall1", tokenExpiresAt: null },
+      { id: "acct-2", platform: "INSTAGRAM", username: "fall1", boostedFacebookCrosspost: null, tokenExpiresAt: null },
       // Expired token — must be filtered OUT of the re-seeded selection.
       {
         id: "acct-3",
         platform: "TIKTOK",
         username: "fall2-expired",
-        tokenExpiresAt: "2020-01-01T00:00:00.000Z",
+        boostedFacebookCrosspost: null, tokenExpiresAt: "2020-01-01T00:00:00.000Z",
       },
     ],
   },

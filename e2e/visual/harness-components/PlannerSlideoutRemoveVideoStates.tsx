@@ -135,7 +135,7 @@ export function PlannerSlideoutRemoveVideoStates() {
                 id: "acct-1",
                 platform: "INSTAGRAM",
                 username: "harness_creator",
-                tokenExpiresAt: null,
+                boostedFacebookCrosspost: null, tokenExpiresAt: null,
               },
             ]}
             prefillDate={new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString()}

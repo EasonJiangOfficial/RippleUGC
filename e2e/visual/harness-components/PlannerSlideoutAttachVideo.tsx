@@ -122,7 +122,7 @@ export function PlannerSlideoutAttachVideo() {
                 id: "acct-1",
                 platform: "INSTAGRAM",
                 username: "harness_creator",
-                tokenExpiresAt: null,
+                boostedFacebookCrosspost: null, tokenExpiresAt: null,
               },
             ]}
             prefillDate={new Date(

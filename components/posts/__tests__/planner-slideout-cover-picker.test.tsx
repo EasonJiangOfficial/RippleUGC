@@ -218,9 +218,11 @@ describe("the cover picker follows the video, not the branch", () => {
     await screen.findByText("serum.mp4");
     expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pick a frame" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Instagram settings")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("instagram-settings-edit")).not.toBeInTheDocument();
+    // A boosted Instagram target now always shows its boosted line (a NULL
+    // target follows the UGC deal), but never a Trial Reel control or copy.
+    expect(screen.getByText(/Boosted posting · standard Reel/)).toBeInTheDocument();
     expect(screen.queryByText(/Trial Reel/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).not.toBeInTheDocument();
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
   });
 

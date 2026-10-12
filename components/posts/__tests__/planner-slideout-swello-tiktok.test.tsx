@@ -9,7 +9,7 @@ vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/components/campaigns/InspirationSection", () => ({ InspirationSection: () => null }));
 vi.mock("@/components/posts/TikTokPostSettings", async original => ({ ...await original<typeof import("../TikTokPostSettings")>(), TikTokPostSettings: (props: { accountId: string }) => { f.native(props.accountId); return <div data-testid={`native-${props.accountId}`} />; } }));
 import { PlannerSlideout, parsePlannerTikTokDraft } from "../PlannerSlideout";
-const account = { id: "mapped", platform: "TIKTOK", username: "synthetic", tokenExpiresAt: null, provider: "PARTNER", swelloTikTokDefaultsAvailable: true };
+const account = { id: "mapped", platform: "TIKTOK", username: "synthetic", boostedFacebookCrosspost: null, tokenExpiresAt: null, provider: "PARTNER", swelloTikTokDefaultsAvailable: true };
 const props = { open: true, onClose: vi.fn(), campaignId: "campaign", campaignName: "Synthetic", campaignColor: "#123456", campaignAccounts: [account], campaigns: [{ id: "campaign", name: "Synthetic", color: "#123456", fulfilment: "BOOSTED" as const, connectedAccounts: [account] }], prefillDate: "2026-10-01", onPostCreated: vi.fn() };
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); vi.stubGlobal("EventSource", class { close() {} }); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }))); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -85,7 +85,7 @@ it("Discard removes restored sound and returns to fresh platform defaults", asyn
   expect(await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   fireEvent.change(screen.getByRole("textbox", { name: "TikTok music link (optional)" }), { target: { value: sound } });
   expect(screen.getByRole("checkbox", { name: "Not made for kids" })).toBeChecked();
-  fireEvent.change(screen.getByRole("textbox", { name: "Title *" }), { target: { value: "Saved title" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Saved title" } });
   await waitFor(() => expect(Object.values(localStorage).some(value => value.includes(sound))).toBe(true), { timeout: 2000 });
   first.unmount();
   for (const key of Object.keys(localStorage)) {
@@ -98,7 +98,7 @@ it("Discard removes restored sound and returns to fresh platform defaults", asyn
   expect(screen.getByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeChecked();
   expect(screen.getByRole("textbox", { name: "TikTok music link (optional)" })).toHaveValue("");
   expect(screen.getByRole("checkbox", { name: "Not made for kids" })).toBeChecked();
-  fireEvent.change(screen.getByRole("textbox", { name: "Title *" }), { target: { value: "New title" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "New title" } });
   fireEvent.change(screen.getByPlaceholderText(/caption/i), { target: { value: "A new draft" } });
   await waitFor(() => expect(Object.values(localStorage).some(value => value.includes("A new draft"))).toBe(true), { timeout: 2000 });
   expect(Object.values(localStorage).some(value => value.includes(sound))).toBe(false);
