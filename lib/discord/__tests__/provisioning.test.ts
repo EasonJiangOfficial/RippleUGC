@@ -363,7 +363,9 @@ describe("a first-time member gets exactly two private channels", () => {
 
   it("the sweep refreshes entitlements even after a support-only member was completed", async () => {
     restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
-    prismaMock.user.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    // Tick 1 reads users four times: free-tier access, sweep eligibility,
+    // confirmed-Lite candidates, then this member's own eligibility.
+    prismaMock.user.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     await runDiscordMemberProvisioning(NOW);
     expect((store.rows[0] as Row).editingChannelId).toBeNull();
     await runDiscordMemberProvisioning(NOW);

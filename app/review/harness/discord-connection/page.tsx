@@ -226,10 +226,12 @@ export default function DiscordConnectionHarness() {
               notice: describeDiscordLinkStatus(s),
               // A join outcome is a CONNECTED account: pairing those notices
               // with a "Not connected" body would misread as a failed link.
+              // `not_entitled` is connected too: the link is stored, only the
+              // guild join was withheld.
               status:
                 s === "linked"
                   ? LINKED_SETTING_UP
-                  : s.startsWith("linked_join")
+                  : s.startsWith("linked_join") || s === "not_entitled"
                     ? LINKED_NOT_IN_GUILD
                     : UNLINKED,
             })}

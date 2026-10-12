@@ -227,3 +227,56 @@ describe("the app/worker boundary stays clean", () => {
     }
   });
 });
+
+describe("a blocked free-tier removal (bot lacks Kick Members) is loud", () => {
+  it("raises ONE ops alert naming the fix, without stoppedReason", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, freeTierRevokeBlocked: "forbidden" });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    expect(resolveAlertMock).not.toHaveBeenCalled();
+    const input = recordAlertMock.mock.calls[0]![0] as { message: string };
+    expect(input.message).toContain("cannot remove");
+    expect(input.message).toContain("Kick Members");
+    expect(input.message).toContain("Server Settings > Roles");
+    expect(input.message).toContain("above UGC Creator");
+  });
+
+  it("names BOTH causes of a 403 and how many members were blocked this tick", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, freeTierRevokeBlocked: "forbidden", freeTierRevokeBlockedCount: 3 });
+
+    await runDiscordMemberProvisioningSweep();
+
+    const message = (recordAlertMock.mock.calls[0]![0] as { message: string }).message;
+    expect(message).toContain("Kick Members");
+    expect(message).toMatch(/highest role sits at or above the Ripple bot role/);
+    expect(message).toContain("3 member(s) blocked this tick");
+  });
+
+  it("adds the kick advice to an alert that is already being raised", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, failed: 1, freeTierRevokeBlocked: "unauthorized" });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    expect((recordAlertMock.mock.calls[0]![0] as { message: string }).message).toContain("Kick Members");
+  });
+
+  it("does not alert, and resolves, when removals succeed", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, membersRemoved: 2, unlinkedRemoved: 3 });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(resolveAlertMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("names unlinked members in the blocked-kick advice too", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, freeTierRevokeBlocked: "forbidden" });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect((recordAlertMock.mock.calls[0]![0] as { message: string }).message).toContain("free-tier or unlinked members");
+  });
+});
