@@ -22,7 +22,7 @@ import { READ_ONLY_SESSION_CODE } from "@/lib/community/mutation-guard";
 /** The preview wall's 403 reads as a fault; say what to do instead. */
 const readOnlyOr = (data: { code?: string; error?: string }, fallback: string) =>
   data.code === READ_ONLY_SESSION_CODE
-    ? "Exit the preview to generate an invite link."
+    ? "Exit the preview to change invite links."
     : (data.error ?? fallback);
 
 interface InviteLink {
