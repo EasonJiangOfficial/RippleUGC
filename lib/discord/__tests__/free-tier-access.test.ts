@@ -229,6 +229,8 @@ describe("removeIfStillFreeTier — the locked re-check before one kick", () => 
     ["a MANAGE_GUILD role", () => { f.roles.mockResolvedValue({ ok: true, value: [{ id: "888888888888888888", name: "Ops", position: 2, permissions: "32" }] }); f.member.mockResolvedValue({ ok: true, value: { user: { id: D1 }, roles: ["888888888888888888"] } }); }],
     ["a member whose roles Discord did not send", () => f.member.mockResolvedValue({ ok: true, value: { user: { id: D1 } } })],
     ["a member Discord no longer has", () => f.member.mockResolvedValue({ ok: false, failure: { kind: "not_found", message: "gone" } })],
+    ["a member whose live guild roles read failed", () => f.roles.mockResolvedValue({ ok: false, failure: { kind: "unavailable", message: "down" } })],
+    ["a member whose live guild read failed", () => f.guild.mockResolvedValue({ ok: false, failure: { kind: "unavailable", message: "down" } })],
   ])("never removes %s", async (_label, arrange) => {
     arrange();
     expect(await removeIfStillFreeTier(config, D1, NOW)).toEqual({ ok: true, value: { outcome: "kept", userId: "u1" } });
