@@ -32,6 +32,7 @@
 import { NextResponse } from "next/server";
 import { LOW_BALANCE_THRESHOLD_CREDITS } from "@/lib/credits/low-balance";
 import { getCreditBalance } from "@/lib/credits/account";
+import { isCreditExempt } from "@/lib/credits/debit";
 import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
 import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
@@ -122,7 +123,10 @@ export async function GET(): Promise<NextResponse> {
     // outside the product. Say so, so the funnel is visible to an admin
     // walking it. Checked BEFORE the generic branch — ADMIN also fails
     // `creditMetered`, so the order is what distinguishes them.
-    if (plan === "ADMIN") {
+    //
+    // ⚠️ A FULL ADMIN RESOLVES TO MAX, NOT ADMIN (2026-10-12), so the plan
+    // alone no longer finds them: ask the same predicate the debit refuses on.
+    if (plan === "ADMIN" || (await isCreditExempt(userId))) {
       return NextResponse.json({
         metered: false,
         unlimited: true,

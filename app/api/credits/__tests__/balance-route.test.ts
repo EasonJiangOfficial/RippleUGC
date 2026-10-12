@@ -41,6 +41,12 @@ vi.mock("@/lib/editor/creator-session", () => ({
 
 const balanceReads = vi.hoisted(() => ({ count: 0 }));
 
+/** Is the session user a FULL admin (`isCreditExempt`, lib/credits/debit.ts)? */
+const exempt = vi.hoisted(() => ({ value: false }));
+vi.mock("@/lib/credits/debit", () => ({
+  isCreditExempt: vi.fn(async () => exempt.value),
+}));
+
 vi.mock("@/lib/credits/account", () => ({
   getCreditBalance: vi.fn(async (userId: string) => {
     balanceReads.count += 1;
@@ -68,6 +74,7 @@ beforeEach(() => {
   session.plan = "PRO";
   session.error = null;
   session.creditMetered = null;
+  exempt.value = false;
   balanceReads.count = 0;
   vi.mocked(getCreditBalance).mockClear();
 });
@@ -166,24 +173,31 @@ describe("OWNER SPEC Q8 — a non-metered plan gets NO numbers", () => {
   });
 });
 
-describe("a metered creator", () => {
-  it("returns the normal numeric ledger resolved for a real ADMIN role", async () => {
-    // requireCreatorWithPlan maps adminRole=ADMIN to the MAX creator plan; this
-    // route must keep the ordinary read/price shape rather than the legacy
-    // plan=ADMIN unlimited branch.
+describe("a FULL admin (adminRole ADMIN) is unlimited, on MAX (2026-10-12)", () => {
+  it("returns { metered: false, unlimited: true, plan: MAX } and reads no balance", async () => {
+    // requireCreatorWithPlan maps adminRole=ADMIN to the MAX creator plan for
+    // FEATURES, and `isCreditMeteredUser` is false for them because the debit
+    // never charges them (lib/credits/debit.ts check 0a). Replaces the
+    // 2026-09-14 case that showed a real admin metered numbers.
     session.plan = "MAX";
-    session.creditMetered = true;
-    const { body } = await call();
+    session.creditMetered = false;
+    exempt.value = true;
+    const { status, body } = await call();
 
-    expect(body).toMatchObject({
-      metered: true,
-      plan: "MAX",
-      balanceCredits: 42,
-      monthlyAllotmentCredits: MONTHLY_CREDIT_ALLOTMENT.MAX,
-      postCostCredits: priceCredits("PREMIUM_POST"),
-    });
-    expect(getCreditBalance).toHaveBeenCalledWith("u1");
+    expect(status).toBe(200);
+    expect(body).toEqual({ metered: false, unlimited: true, plan: "MAX" });
+    expect(getCreditBalance).not.toHaveBeenCalled();
   });
+
+  it("PROVES THE ABOVE IS NOT VACUOUS: the same unmetered MAX, NOT an admin, gets no unlimited flag", async () => {
+    session.plan = "MAX";
+    session.creditMetered = false;
+    const { body } = await call();
+    expect(body).toEqual({ metered: false, plan: "MAX" });
+  });
+});
+
+describe("a metered creator", () => {
   it("returns the balance, the allotment, and both prices", async () => {
     session.plan = "PRO";
     const { body } = await call();

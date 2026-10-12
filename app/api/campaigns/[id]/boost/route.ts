@@ -46,6 +46,7 @@ import { NextResponse } from "next/server";
 
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { isCreditExempt } from "@/lib/credits/debit";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -139,7 +140,13 @@ export async function GET(_req: Request, { params }: Params) {
 
   const { id } = await params;
   const preview = await previewCampaignBoost({ userId, plan, campaignId: id, creditMetered: boostedNotTrial });
-  return NextResponse.json(preview);
+  // A full admin is never debited (lib/credits/debit.ts check 0a): the price
+  // stands, the shortfall that disables Boost does not.
+  return NextResponse.json(
+    preview.shortfallCredits > 0 && (await isCreditExempt(userId))
+      ? { ...preview, shortfallCredits: 0 }
+      : preview,
+  );
 }
 
 export async function POST(req: Request, { params }: Params) {

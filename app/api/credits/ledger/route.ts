@@ -33,6 +33,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { isCreditExempt } from "@/lib/credits/debit";
 import {
   CREDIT_STATEMENT_DEFAULT_TAKE,
   CREDIT_STATEMENT_MAX_TAKE,
@@ -57,7 +58,10 @@ async function getHandler(req: NextRequest) {
   // `creditMetered`, NOT `isCreditMeteredPlan(plan)` — a trialing creator
   // resolves to MAX but is outside the credit system and has no entries to
   // show. Same gate as /api/credits/balance.
-  if (!creditMetered) {
+  //
+  // A FULL admin is unmetered too (2026-10-12) but keeps the statement: it may
+  // still buy packs (see /api/credits/packs) and holds its pre-exemption rows.
+  if (!creditMetered && !(await isCreditExempt(userId))) {
     return NextResponse.json({ metered: false, plan } satisfies CreditLedgerResponse);
   }
 

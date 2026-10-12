@@ -133,15 +133,21 @@ describe("premiumPostChargeState — a not-credit-metered creator owes nothing",
   });
 });
 
-describe("GUARDS THE GUARD — a genuinely metered creator is still answered from the LEDGER", () => {
-  it("a real ADMIN role is metered as MAX even when its stored tier is LITE", async () => {
+describe("⛔ INVERTED 2026-10-12 — a real ADMIN role is never charged, so it owes nothing", () => {
+  it("reads NET-PAID on MAX even when its stored tier is LITE (was: metered, paid:false)", async () => {
+    // `debitCreditsInTx` check (0a) writes no DEBIT for a full admin, so an
+    // empty ledger read as "unpaid" would downgrade their reschedule off the
+    // partner rail. Features stay MAX; only the charge is waived.
     fp.seedUser(REAL_ADMIN_ON_LITE);
     await getOrCreateCreditAccount(REAL_ADMIN_ON_LITE.id);
 
     const state = await premiumPostChargeState(REAL_ADMIN_ON_LITE.id, POST_ID);
 
-    expect(state.paid).toBe(false);
+    expect(state.paid).toBe(true);
   });
+});
+
+describe("GUARDS THE GUARD — a genuinely metered creator is still answered from the LEDGER", () => {
 
   it("a paying MAX with an account and no debit for this post is NOT paid", async () => {
     fp.seedUser(PAYING_MAX);
