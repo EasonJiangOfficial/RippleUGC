@@ -1271,9 +1271,16 @@ export async function createEditRequest(
           throw new Error("A planner post disappeared while submitting the batch.");
         }
       } else if (input.scheduledPostId) {
+        // The pool keeps its note on EditRequest.notes, so a NAMED hand-off
+        // note left on the row from an earlier round is stale and must not
+        // reach an editor surface. Cleared HERE, inside the debit's
+        // transaction, and not in the PATCH route: a refused or rolled-back
+        // send then changes nothing, and the route's pool branch performs no
+        // ScheduledPost write before its promotion charge
+        // (lib/scheduling/__tests__/promotion-seam-call-site.test.ts).
         await tx.scheduledPost.updateMany({
           where: { id: input.scheduledPostId, userId: input.creatorUserId },
-          data: { creativePhase: "EDITING" },
+          data: { creativePhase: "EDITING", editorHandOffNote: null },
         });
       }
 

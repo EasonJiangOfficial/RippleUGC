@@ -167,6 +167,16 @@ describe("GET /api/creator/editing-queue", () => {
     expect(byState(body, "AWAITING_EDITOR")).toEqual(["out"]);
   });
 
+  it("the creator keeps their own hand-off note, whoever the named editor is", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "out", editorHandOffNote: "Keep the jump cuts", editedByUserId: "ed-1" }),
+    ]);
+    const body = (await (await GET()).json()) as {
+      rows: { detail: { handOffNote?: string | null } }[];
+    };
+    expect(body.rows[0].detail.handOffNote).toBe("Keep the jump cuts");
+  });
+
   it("an ACCEPTED cut is still listed, as IN_USE", async () => {
     // It used to be dropped by both predicates and vanish off the page named
     // after it, so the creator never saw the finished job.

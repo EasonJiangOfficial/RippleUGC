@@ -29,6 +29,10 @@ export const workspace = {
   "editorContact.copied": "Disalin",
   "editorContact.copy": "Salin sebutan",
 
+  "handOffNote.fieldLabel": "Catatan untuk editor kamu (opsional)",
+  "handOffNote.fieldPlaceholder": "Apa pun yang perlu diketahui editor kamu: hook, tempo, musik, apa yang dipotong.",
+  "handOffNote.fromCreator": "Catatan dari kreator",
+
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "Dasbor",
   "shell.nav.jobs": "Pekerjaan",

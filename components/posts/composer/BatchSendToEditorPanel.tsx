@@ -100,6 +100,7 @@ import {
   type BatchSendProgress,
 } from "@/lib/planner/batch-send-run";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
+import { EditorNoteField } from "@/components/editing/EditorNoteField";
 
 /** Legacy per-post pool transport retained for injected callers and tests.
  * Production pool sends the entire selected board as one request in `run`.
@@ -269,6 +270,13 @@ export function BatchSendToEditorPanel({
   >({});
   /** Which card's picker is open, or null. */
   const [pickerForRef, setPickerForRef] = useState<string | null>(null);
+  /**
+   * ⛳ THE NOTE FOLLOWS THE JOB. On the named rail every card is its own
+   * hand-off, so each card carries its own note. On the pool rail the whole
+   * board is ONE EditRequest, so it carries ONE note.
+   */
+  const [notesByRef, setNotesByRef] = useState<Readonly<Record<string, string>>>({});
+  const [poolNote, setPoolNote] = useState("");
   const [running, setRunning] = useState(false);
   const poolPostIds = useRef<Record<string, string>>({});
   const poolReferences = useRef<Record<string, { referenceVideoId: string; referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" }>>({});
@@ -442,6 +450,7 @@ export function BatchSendToEditorPanel({
               ingredientGroups: selected.map((v) => v.materialPaths.map((path) => poolIngredients.current[path].storagePath)),
               videoCount: selected.length,
               autoEdit: true,
+              ...(poolNote.trim() ? { notes: poolNote.trim() } : {}),
               clientKey: poolSubmitKey.current,
             }),
           });
@@ -462,6 +471,7 @@ export function BatchSendToEditorPanel({
           videos,
           material,
           editorUserId: chosenEditor,
+          notes: toPool ? undefined : notesByRef,
           only,
           deps:
             deps ??
@@ -491,7 +501,7 @@ export function BatchSendToEditorPanel({
         setProgress(null);
       }
     },
-    [running, costUnavailable, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef],
+    [running, costUnavailable, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef, notesByRef, poolNote],
   );
 
   // ── Screen ③: what happened to each one ───────────────────────────────────
@@ -630,6 +640,7 @@ export function BatchSendToEditorPanel({
             // more. Left behind it would be replayed onto the NEXT card that
             // happened to reuse the id.
             setReferenceByRef(({ [id]: _gone, ...rest }) => rest);
+            setNotesByRef(({ [id]: _note, ...rest }) => rest);
           }}
           blocked={blocked}
           /* ⛳ THE REFERENCE, ON THE CARD. Rendered on BOTH rails: a named
@@ -651,8 +662,26 @@ export function BatchSendToEditorPanel({
             })
           }
           referenceRequired={toPool}
+          noteFor={toPool ? undefined : (id) => notesByRef[id] ?? ""}
+          onNoteChange={
+            toPool
+              ? undefined
+              : (id, text) => setNotesByRef((prev) => ({ ...prev, [id]: text }))
+          }
         />
       </div>
+      {toPool ? (
+        <EditorNoteField
+          className="mt-3"
+          value={poolNote}
+          onChange={setPoolNote}
+          // A failed pool send retries under the SAME clientKey, so the body
+          // must not change between attempts: the note is locked until the
+          // retry settles.
+          disabled={poolError !== null}
+          testId="batch-send-pool-note"
+        />
+      ) : null}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button

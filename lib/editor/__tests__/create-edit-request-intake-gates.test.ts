@@ -257,4 +257,28 @@ describe("new pool intake defaults its linked post to Editing once", () => {
     expect(post.creativePhase).toBe("FEEDBACK");
     expect(fake.editRequests.size).toBe(1);
   });
+
+  it("clears a stale NAMED hand-off note on the linked row, in the same write", async () => {
+    fake.seedUser({ id: CREATOR, plan: "PRO" });
+    await fake.seedCredits(CREATOR, 20);
+    const post = fake.seedScheduledPost("post_stale_note", new Date());
+    post.userId = CREATOR;
+    post.creativePhase = "FILMING";
+    post.editorHandOffNote = "X";
+    const result = await submit({ scheduledPostId: post.id });
+    expect(result.ok).toBe(true);
+    expect(post.editorHandOffNote).toBeNull();
+  });
+
+  it("a refused send leaves the stale note untouched (refusal changes nothing)", async () => {
+    fake.seedUser({ id: CREATOR, plan: "PRO" });
+    await fake.seedCredits(CREATOR, 20);
+    const post = fake.seedScheduledPost("post_refused_note", new Date());
+    post.userId = CREATOR;
+    post.status = "CANCELLED";
+    post.editorHandOffNote = "X";
+    const result = await submit({ scheduledPostId: post.id });
+    expect(result.ok).toBe(false);
+    expect(post.editorHandOffNote).toBe("X");
+  });
 });

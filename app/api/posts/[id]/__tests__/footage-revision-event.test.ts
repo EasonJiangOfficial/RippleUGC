@@ -32,6 +32,9 @@ const {
         findFirst: vi.fn(),
         updateMany: vi.fn(),
         findUnique: vi.fn(),
+        // Must stay uncalled: the pool branch's stale-note clear lives in
+        // createEditRequest's link write, after the charge (see below).
+        update: vi.fn(),
       },
       campaign: {
         findUnique: vi.fn(),
@@ -484,6 +487,43 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     }));
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("a pool send after a named send with a note CLEARS the stale editorHandOffNote", async () => {
+    createEditRequestMock.mockResolvedValueOnce({
+      ok: true,
+      editRequestId: "req_2",
+      creditsCharged: 4,
+      duplicate: false,
+    });
+    // The row as the earlier NAMED send left it: note X, editor named.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({
+        creativePhase: "FILMING",
+        editorState: "NOT_STARTED",
+        editedByUserId: "ed-riley",
+        editorHandOffNote: "X",
+      }),
+    );
+    prismaMock.scheduledPost.update.mockResolvedValue({});
+
+    const res = await PATCH(
+      makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: RIPPLE_POOL_TARGET }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    // The clear is the post-link write INSIDE createEditRequest's transaction
+    // (asserted in lib/editor/__tests__/create-edit-request-intake-gates.test.ts),
+    // so the route hands it the row and writes no ScheduledPost itself: a
+    // write here would precede the promotion charge
+    // (lib/scheduling/__tests__/promotion-seam-call-site.test.ts).
+    expect(createEditRequestMock).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduledPostId: POST_ID }),
+    );
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    // Still the pool rail: no free hand-off write.
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
   it("rejects an oversized handoff brief before creating a request", async () => {

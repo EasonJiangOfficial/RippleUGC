@@ -70,7 +70,10 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // `state` instead of by the route's English text.
   // 345 -> 351 (2026-09-07): six assigned-editor contact strings,
   // translated in every supported locale. No new pending gap.
-  workspace: 351,
+  // 351 -> 354 (2026-10-12): the three editor hand-off note strings
+  // (EditorNoteField label + placeholder, "Notes from the creator"),
+  // translated in all four locales.
+  workspace: 354,
   // 117 -> 119 (2026-08-28): "brief.round" and "brief.revisionNote", the two
   // keys that let an editor see a job came BACK and why.
   // +5 (2026-09-07): dynamic-note translation label, toggles, failure and retry.

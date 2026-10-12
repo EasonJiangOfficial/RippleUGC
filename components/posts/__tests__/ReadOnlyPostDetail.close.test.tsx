@@ -67,4 +67,27 @@ describe("ReadOnlyPostDetail close when the post is gone", () => {
       "Recut the hook",
     );
   });
+
+  it("shows the creator's hand-off note above the revision note, line breaks kept", () => {
+    render(
+      <ReadOnlyPostDetail
+        post={{ ...post, handOffNote: "Open on the reveal.\nNo music.", latestRevisionNote: "Recut the hook" }}
+        open
+        onClose={() => undefined}
+      />,
+    );
+    const note = screen.getByTestId("viewer-handoff-note");
+    expect(note.textContent).toBe("Open on the reveal.\nNo music.");
+    expect(note.className).toContain("whitespace-pre-wrap");
+    expect(note.className).not.toContain("warning");
+    expect(screen.getByText("Notes from the creator")).toBeTruthy();
+    const revision = screen.getByTestId("viewer-revision-note");
+    expect(note.compareDocumentPosition(revision) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("renders no hand-off note when there is none", () => {
+    render(<ReadOnlyPostDetail post={{ ...post, handOffNote: null }} open onClose={() => undefined} />);
+    expect(screen.queryByTestId("viewer-handoff-note")).toBeNull();
+    expect(screen.queryByText("Notes from the creator")).toBeNull();
+  });
 });

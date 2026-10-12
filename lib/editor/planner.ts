@@ -39,6 +39,9 @@ import type { ViewerPlanner } from "@/lib/planner/viewer-post";
  */
 export async function getEditorPlanner(
   creatorUserIds: string[],
+  // The viewing (or previewed) editor. The hand-off note shows only on rows
+  // naming them; absent/null fails closed to no note.
+  viewerEditorUserId: string | null = null,
 ): Promise<ViewerPlanner> {
   if (creatorUserIds.length === 0) return { campaigns: [], posts: [] };
 
@@ -54,7 +57,9 @@ export async function getEditorPlanner(
     orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],
   })) as unknown as ProjectableScheduledPost[];
 
-  const basePlanner = buildViewerPlanner(rows, /* includeVideoUrl */ true);
+  const basePlanner = buildViewerPlanner(rows, /* includeVideoUrl */ true, {
+    editorUserId: viewerEditorUserId,
+  });
   const providerTimes = await loadSwelloTargetTimes(rows);
   const planner = { ...basePlanner, posts: basePlanner.posts.map(post => ({ ...post, providerTimes: providerTimesForPost(providerTimes, post.id) })) };
 

@@ -28,6 +28,10 @@ export const workspace = {
   "editorContact.copied": "कॉपी किया गया",
   "editorContact.copy": "मेंशन कॉपी करें",
 
+  "handOffNote.fieldLabel": "आपके एडिटर के लिए नोट्स (वैकल्पिक)",
+  "handOffNote.fieldPlaceholder": "आपके एडिटर को जो कुछ भी जानना चाहिए: हुक, पेसिंग, म्यूज़िक, क्या काटना है।",
+  "handOffNote.fromCreator": "क्रिएटर के नोट्स",
+
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "डैशबोर्ड",
   "shell.nav.jobs": "जॉब",

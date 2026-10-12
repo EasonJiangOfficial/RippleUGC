@@ -650,6 +650,10 @@ export function NewVideoComposer({
 
   /** Which planned video's picker is open, or null. */
   const [pickerForRef, setPickerForRef] = useState<string | null>(null);
+  /** One optional editor note per board video, sent on its own hand-off. */
+  const [handOffNoteByRef, setHandOffNoteByRef] = useState<
+    Readonly<Record<string, string>>
+  >({});
 
   /**
    * ⛳ ONE CAPTION AND ONE SET OF HASHTAGS PER VIDEO, IN A BATCH.
@@ -2412,6 +2416,7 @@ export function NewVideoComposer({
     setCaptionByRef({});
     setHashtagsByRef({});
     setReferenceByRef({});
+    setHandOffNoteByRef({});
     setPickerForRef(null);
     setTimesByRef({});
     setBatchSettingsByRef({});
@@ -2655,6 +2660,7 @@ export function NewVideoComposer({
         // the batch cap. Its slot is gone, so the file goes with it.
         setQueue((qs) => qs.filter((q) => q.key !== videoId));
         setReferenceByRef(({ [videoId]: _r, ...rest }) => rest);
+        setHandOffNoteByRef(({ [videoId]: _n, ...rest }) => rest);
         setTimesByRef(({ [videoId]: _t, ...rest }) => rest);
         setBatchSettingsByRef(({ [videoId]: _settings, ...rest }) => rest);
         return removeMaterialVideo(prev, videoId);
@@ -3200,6 +3206,9 @@ export function NewVideoComposer({
             // server re-checks it against the EditorAssignment row and
             // notifies ONLY them. Omitted when there is nothing to name.
             ...(editorId ? { handOffEditorUserId: editorId } : {}),
+            ...(handOffNoteByRef[item.ref]?.trim()
+              ? { handOffNotes: handOffNoteByRef[item.ref].trim() }
+              : {}),
           }),
         });
         if (!res.ok) {
@@ -3222,6 +3231,7 @@ export function NewVideoComposer({
       batchHandsOff,
       campaignForRef,
       editorId,
+      handOffNoteByRef,
       referenceByRef,
       resolvedBatchSettings,
     ],
@@ -4543,6 +4553,22 @@ export function NewVideoComposer({
                 onNewVideo={addBoardVideo}
                 onRemoveVideo={removeBoardVideo}
                 blocked={batchBlockHere}
+                // Only cards with clips: runPlanItem plans a clip-less video
+                // without the HAND_OFF PATCH, so its note would be dropped.
+                noteFor={
+                  batchHandsOff
+                    ? (id) =>
+                        batchItems?.find((it) => it.ref === id)?.files.length
+                          ? (handOffNoteByRef[id] ?? "")
+                          : null
+                    : undefined
+                }
+                onNoteChange={
+                  batchHandsOff
+                    ? (id, text) =>
+                        setHandOffNoteByRef((prev) => ({ ...prev, [id]: text }))
+                    : undefined
+                }
               />
             </div>
           )}

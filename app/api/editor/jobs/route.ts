@@ -115,7 +115,10 @@ export async function GET() {
       // job's own detail, which is the thing the board does not show.
       href: `/editor/${p.user.id}`,
       // Editors download the raw file to cut it, so the video URL is theirs.
-      detail: projectViewerPost(p as unknown as ProjectableScheduledPost, true),
+      // The hand-off note only on rows naming THIS (or the previewed) editor.
+      detail: projectViewerPost(p as unknown as ProjectableScheduledPost, true, {
+        editorUserId: userId,
+      }),
     });
   }
 

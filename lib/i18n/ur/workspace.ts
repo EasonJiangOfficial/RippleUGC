@@ -26,6 +26,10 @@ export const workspace = {
   "editorContact.copied": "کاپی ہو گیا",
   "editorContact.copy": "مینشن کاپی کریں",
 
+  "handOffNote.fieldLabel": "آپ کے ایڈیٹر کے لیے نوٹس (اختیاری)",
+  "handOffNote.fieldPlaceholder": "جو کچھ آپ کے ایڈیٹر کو جاننا چاہیے: ہُک، رفتار، میوزک، کیا کاٹنا ہے۔",
+  "handOffNote.fromCreator": "کریئیٹر کے نوٹس",
+
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "ڈیش بورڈ",
   "shell.nav.jobs": "جابز",

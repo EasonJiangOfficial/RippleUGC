@@ -22,6 +22,10 @@ export const workspace = {
   "editorContact.copied": "Nakopya",
   "editorContact.copy": "Kopyahin ang mention",
 
+  "handOffNote.fieldLabel": "Mga note para sa editor mo (opsyonal)",
+  "handOffNote.fieldPlaceholder": "Kahit anong dapat malaman ng editor mo: ang hook, pacing, music, kung ano ang tatanggalin.",
+  "handOffNote.fromCreator": "Mga note mula sa creator",
+
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "Buod",
   "shell.nav.jobs": "Mga job",

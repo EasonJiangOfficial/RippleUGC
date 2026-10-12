@@ -2225,6 +2225,9 @@ async function patchHandler(
             { status: created.status },
           );
         }
+        // A stale NAMED note from an earlier round is cleared inside
+        // createEditRequest's transaction (the post-link write in
+        // lib/editor/requests.ts), so this branch writes no ScheduledPost row.
         const currentPost = await prisma.scheduledPost.findUnique({
           where: { id: post.id },
           select: { creativePhase: true },
@@ -2260,6 +2263,12 @@ async function patchHandler(
     footageWorkflowPatch = { ...(footagePlan.patch as Record<string, unknown>) };
     if (footageAction === "HAND_OFF" && handOffEditorChoice) {
       footageWorkflowPatch.editedByUserId = handOffEditorChoice;
+    }
+    // Every non-pool hand-off (named, or the legacy omit-the-id one) writes the
+    // note, so a blank or absent one CLEARS a stale note from an earlier round.
+    // The pool branch returned above and keeps EditRequest.notes.
+    if (footageAction === "HAND_OFF") {
+      footageWorkflowPatch.editorHandOffNote = parsed.data.handOffNotes || null;
     }
     // ─── THE REMAKE UNHOOK ────────────────────────────────────────────────
     // Leaving `editedVideoId` set publishes the video the creator just asked
@@ -6083,6 +6092,7 @@ async function patchHandler(
               // Without this every assigned editor in every org was told, which
               // is the cross-org leak the send path must not recreate.
               editorUserId: handOffEditorChoice,
+              note: parsed.data.handOffNotes || undefined,
             });
     void notify().catch((err) =>
       console.warn(`[posts] editor notify failed for ${id}:`, err),
