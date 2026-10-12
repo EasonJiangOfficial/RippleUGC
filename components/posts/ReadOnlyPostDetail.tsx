@@ -238,7 +238,7 @@ export function ReadOnlyPostDetail({
             because it was written first and the revision builds on it. */}
         {rendered.handOffNote?.trim() ? (
           <div>
-            <SectionLabel>Notes from the creator</SectionLabel>
+            <SectionLabel>{t("handOffNote.fromCreator")}</SectionLabel>
             <p
               data-testid="viewer-handoff-note"
               className="whitespace-pre-wrap break-words rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed"

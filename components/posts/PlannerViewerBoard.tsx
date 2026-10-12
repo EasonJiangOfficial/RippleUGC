@@ -445,7 +445,7 @@ function ViewerRow({
               data-testid="viewer-handoff-note-preview"
               className="line-clamp-2 break-words text-xs text-themed-muted"
             >
-              <span className="font-semibold text-themed">Notes from the creator:</span>{" "}
+              <span className="font-semibold text-themed">{t("handOffNote.fromCreator")}:</span>{" "}
               {post.handOffNote}
             </p>
           </div>

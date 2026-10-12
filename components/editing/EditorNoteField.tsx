@@ -7,6 +7,7 @@
  * limit: `handOffNotes` / `EditRequest.notes` are both capped at 5000.
  */
 import { useId } from "react";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 export const EDITOR_NOTE_MAX = 5000;
 /** The counter stays quiet until the creator is close to the cap. */
@@ -28,10 +29,11 @@ export function EditorNoteField({
   readonly className?: string;
 }) {
   const id = useId();
+  const t = useEditorT("workspace");
   return (
     <div className={`flex flex-col gap-1.5 ${className}`}>
       <label htmlFor={id} className="text-control text-themed-muted">
-        Notes for your editor (optional)
+        {t("handOffNote.fieldLabel")}
       </label>
       <textarea
         id={id}
@@ -40,7 +42,7 @@ export function EditorNoteField({
         disabled={disabled}
         rows={rows}
         maxLength={EDITOR_NOTE_MAX}
-        placeholder="Anything your editor should know: the hook, pacing, music, what to cut."
+        placeholder={t("handOffNote.fieldPlaceholder")}
         data-testid={testId}
         className="glass-input max-h-72 w-full resize-y px-3 py-2 text-body-sm"
         // Grows with the note (the house auto-grow, see the planner Script

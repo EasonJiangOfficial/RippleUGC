@@ -32,7 +32,8 @@ const {
         findFirst: vi.fn(),
         updateMany: vi.fn(),
         findUnique: vi.fn(),
-        // Only the pool branch's stale-note clear calls it.
+        // Must stay uncalled: the pool branch's stale-note clear lives in
+        // createEditRequest's link write, after the charge (see below).
         update: vi.fn(),
       },
       campaign: {
@@ -512,10 +513,15 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     );
 
     expect(res.status).toBe(200);
-    expect(prismaMock.scheduledPost.update).toHaveBeenCalledWith({
-      where: { id: POST_ID },
-      data: { editorHandOffNote: null },
-    });
+    // The clear is the post-link write INSIDE createEditRequest's transaction
+    // (asserted in lib/editor/__tests__/create-edit-request-intake-gates.test.ts),
+    // so the route hands it the row and writes no ScheduledPost itself: a
+    // write here would precede the promotion charge
+    // (lib/scheduling/__tests__/promotion-seam-call-site.test.ts).
+    expect(createEditRequestMock).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduledPostId: POST_ID }),
+    );
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
     // Still the pool rail: no free hand-off write.
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
   });

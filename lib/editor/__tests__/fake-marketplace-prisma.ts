@@ -144,6 +144,7 @@ export interface FakeScheduledPostRow {
   creativePhase?: string;
   editedByUserId?: string | null;
   editorState?: string | null;
+  editorHandOffNote?: string | null;
   description?: string | null;
   id: string;
   scheduledAt: Date | null;
