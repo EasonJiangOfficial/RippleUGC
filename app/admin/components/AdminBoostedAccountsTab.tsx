@@ -249,7 +249,12 @@ export default function AdminBoostedAccountsTab() {
       }
       group.deals.push(c);
     }
-    return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+    // Email breaks a name tie, so two same-name creators never swap on refresh.
+    return [...groups.values()].sort(
+      (a, b) =>
+        a.label.localeCompare(b.label, undefined, { sensitivity: "base" }) ||
+        (a.email ?? "").localeCompare(b.email ?? ""),
+    );
   }, [campaigns]);
 
   // ⚠️ 2026-08-29, owner ruling (*"I shouldnt have to enter the handle 2x"*):
@@ -587,9 +592,11 @@ export default function AdminBoostedAccountsTab() {
           )
         ) : (
           <div>
-            {ownerGroups.map((group) => (
+            {ownerGroups.map((group, groupIndex) => (
               <div
                 key={group.key}
+                role="group"
+                aria-labelledby={`boosted-owner-${groupIndex}`}
                 data-testid="boosted-campaign-owner-group"
                 className="border-t border-themed py-3 first:border-t-0 first:pt-0 last:pb-0"
               >
@@ -599,7 +606,7 @@ export default function AdminBoostedAccountsTab() {
                 {/* One line at every width: the email gives way first (truncates), so
                     a separator can never be left dangling at a line end. */}
                 <div className="mb-2 flex min-w-0 items-center gap-x-1.5 text-xs leading-tight">
-                  <span data-testid="boosted-campaign-owner" className="min-w-0 truncate font-medium text-themed">
+                  <span id={`boosted-owner-${groupIndex}`} data-testid="boosted-campaign-owner" className="min-w-0 truncate font-medium text-themed">
                     {group.label}
                   </span>
                   {group.email && group.email !== group.label && (

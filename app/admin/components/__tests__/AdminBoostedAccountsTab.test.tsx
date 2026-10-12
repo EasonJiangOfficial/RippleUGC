@@ -113,6 +113,22 @@ describe("the campaign picker, grouped by creator", () => {
     expect(groups[1].querySelector('[data-testid="boosted-campaign-owner-swello-setup"]')).toBeNull();
   });
 
+  it("keeps two same-name creators apart, ordered by email, and names each group for screen readers", async () => {
+    serve([deal("b", "Launch", "Sam", "sam.z@x.com"), deal("a", "Launch", "Sam", "sam.a@x.com")]);
+    render(<AdminBoostedAccountsTab />);
+    const groups = await screen.findAllByRole("group", { name: "Sam" });
+    expect(groups).toHaveLength(2);
+    expect(groups[0].textContent).toMatch(/sam\.a@x\.com/);
+    expect(groups[1].textContent).toMatch(/sam\.z@x\.com/);
+  });
+
+  it("hides the email when it is the only name the creator has", async () => {
+    serve([deal("a", "A1", "rae@x.com", "rae@x.com")]);
+    render(<AdminBoostedAccountsTab />);
+    const [group] = await screen.findAllByTestId("boosted-campaign-owner-group");
+    expect(group.textContent).toMatch(/^rae@x\.com·1 deal/);
+  });
+
   it("still selects the clicked deal from inside a group", async () => {
     serve([deal("a", "A1", "Ana", "ana@x.com"), deal("b", "B1", "Ana", "ana@x.com")]);
     render(<AdminBoostedAccountsTab />);
