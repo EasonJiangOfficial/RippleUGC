@@ -611,6 +611,23 @@ describe("POST /api/editing/requests — the material/editor pairing", () => {
     const row = [...fake.editRequests.values()][0]!;
     expect(row.notes).toBe("Punchy first three seconds, no music.");
   });
+
+  it("trims the notes, and whitespace-only notes are stored as null", async () => {
+    await seedCreator();
+    const req = (notes: string, clientKey: string) =>
+      jsonReq({
+        autoEdit: true,
+        referenceVideoId: "ref_1",
+        storagePaths: [OWN],
+        notes,
+        clientKey,
+      });
+    const a = await SUBMIT(req("  tight cuts  ", "key-trim-0001"));
+    expect(a.status).toBe(200);
+    const b = await SUBMIT(req("   \n  ", "key-blank-0002"));
+    expect(b.status).toBe(200);
+    expect([...fake.editRequests.values()].map((r) => r.notes)).toEqual(["tight cuts", null]);
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

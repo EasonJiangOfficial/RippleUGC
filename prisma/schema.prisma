@@ -2510,6 +2510,10 @@ model ScheduledPost {
   editStartedAt     DateTime?
   editDoneAt        DateTime?
   editedByUserId    String?
+  /// Creator's note from the latest non-pool hand-off. Overwritten on every
+  /// hand-off, so a blank note clears a stale one. The pool rail keeps
+  /// EditRequest.notes.
+  editorHandOffNote String?   @db.Text
   /// Times the creator sent this post back for revision after feedback.
   editRevisionCount Int       @default(0)
   /// Set when the creator approves the edit while still in FEEDBACK.
