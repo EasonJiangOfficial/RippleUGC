@@ -67,7 +67,8 @@ type BannerField =
   | "reconnectBannerDismissed"
   | "platformDegradedBannerDismissed"
   | "tiktokBusinessBannerDismissed"
-  | "v2LaunchBannerDismissed";
+  | "v2LaunchBannerDismissed"
+  | "discordLinkDeadlineBannerDismissed";
 
 export function useBannerDismissal(
   // Null uses only the authenticated profile; never a cross-user browser cache.
