@@ -216,10 +216,21 @@ export async function POST(
         where: {
           brandId_userId: { brandId: invite.brandId, userId: joinerId },
         },
-        select: { id: true },
+        select: { id: true, role: true },
       });
 
-      if (!existingMember) {
+      // Already on this team: idempotent success reporting the seat they
+      // ALREADY hold (an owner/manager opening an editor link must not be sent
+      // to /editor). No use consumed, role untouched (no silent downgrade).
+      if (existingMember) {
+        return {
+          kind: "already-member" as const,
+          role: existingMember.role,
+          redirectTo: redirectForRole(existingMember.role, orgType),
+        };
+      }
+
+      {
         // Cross-org confined-workspace guard — the SAME predicate POST
         // /api/brand/team runs (lib/team/seat-conflict.ts), which this door
         // simply never called. Without it a link hands an existing editor a VA
@@ -299,9 +310,6 @@ export async function POST(
           }
         }
       }
-      // else: already a member — idempotent success, no use consumed, role
-      // left untouched (no silent downgrade).
-
       return {
         kind: "joined" as const,
         redirectTo,
@@ -366,6 +374,13 @@ export async function POST(
           pendingVerification: true,
           email: result.email,
           message: PENDING_VERIFICATION_MESSAGE,
+        });
+      case "already-member":
+        return NextResponse.json({
+          success: true,
+          alreadyMember: true,
+          role: result.role,
+          redirectTo: result.redirectTo,
         });
       case "joined":
         return NextResponse.json({

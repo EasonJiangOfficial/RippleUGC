@@ -17,6 +17,13 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Link2, Copy, Check, Trash2 } from "lucide-react";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
+import { READ_ONLY_SESSION_CODE } from "@/lib/community/mutation-guard";
+
+/** The preview wall's 403 reads as a fault; say what to do instead. */
+const readOnlyOr = (data: { code?: string; error?: string }, fallback: string) =>
+  data.code === READ_ONLY_SESSION_CODE
+    ? "Exit the preview to generate an invite link."
+    : (data.error ?? fallback);
 
 interface InviteLink {
   id: string;
@@ -71,7 +78,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? "Could not generate link");
+        setError(readOnlyOr(data, "Could not generate link"));
         return;
       }
       await load();
@@ -93,7 +100,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        setError(data.error ?? "Could not revoke link");
+        setError(readOnlyOr(data, "Could not revoke link"));
         return;
       }
       await load();
