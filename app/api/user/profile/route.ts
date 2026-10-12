@@ -109,6 +109,7 @@ const updateSchema = z
     platformDegradedBannerDismissed: z.boolean().optional(),
     tiktokBusinessBannerDismissed: z.boolean().optional(),
     v2LaunchBannerDismissed: z.boolean().optional(),
+    discordLinkDeadlineBannerDismissed: z.boolean().optional(),
     /**
      * The first-visit welcome video popup was closed (owner, 2026-09-16).
      * `literal(true)` and SERVER-stamped, like `v1NoticeDismissed`, but written
@@ -140,6 +141,7 @@ const updateSchema = z
       v.platformDegradedBannerDismissed !== undefined ||
       v.tiktokBusinessBannerDismissed !== undefined ||
       v.v2LaunchBannerDismissed !== undefined ||
+      v.discordLinkDeadlineBannerDismissed !== undefined ||
       v.welcomeVideoSeen !== undefined,
     { message: "No fields to update" },
   );
@@ -188,6 +190,7 @@ export async function PATCH(req: NextRequest) {
     platformDegradedBannerDismissed?: boolean;
     tiktokBusinessBannerDismissed?: boolean;
     v2LaunchBannerDismissed?: boolean;
+    discordLinkDeadlineBannerDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -238,6 +241,9 @@ export async function PATCH(req: NextRequest) {
       parsed.data.tiktokBusinessBannerDismissed;
   if (parsed.data.v2LaunchBannerDismissed !== undefined)
     data.v2LaunchBannerDismissed = parsed.data.v2LaunchBannerDismissed;
+  if (parsed.data.discordLinkDeadlineBannerDismissed !== undefined)
+    data.discordLinkDeadlineBannerDismissed =
+      parsed.data.discordLinkDeadlineBannerDismissed;
 
   // ⚠️ THE WELCOME POPUP IS ADDRESSED TO THE ACCOUNT HOLDER. Under admin
   // "Log in as", `userId` is the TARGET creator, and stamping here would spend
@@ -285,6 +291,7 @@ export async function PATCH(req: NextRequest) {
       platformDegradedBannerDismissed: true,
       tiktokBusinessBannerDismissed: true,
       v2LaunchBannerDismissed: true,
+      discordLinkDeadlineBannerDismissed: true,
       welcomeVideoSeenAt: true,
     },
   });
@@ -373,6 +380,12 @@ export async function GET() {
       platformDegradedBannerDismissed: true,
       tiktokBusinessBannerDismissed: true,
       v2LaunchBannerDismissed: true,
+      discordLinkDeadlineBannerDismissed: true,
+      // Selected only to answer `discordLinked` below; the snowflake itself is
+      // stripped before the response.
+      discordUserId: true,
+      isCoachingAccount: true,
+      isCreatorEnabled: true,
       welcomeVideoSeenAt: true,
       _count: {
         select: {
@@ -427,6 +440,7 @@ export async function GET() {
     trialEndsAt: _end,
     trialDecisionMade: _decided,
     teamMemberships: _teamMemberships,
+    discordUserId,
     ...publicUser
   } = user;
 
@@ -435,6 +449,8 @@ export async function GET() {
   const result = {
     ...publicUser,
     isEditorStaff: sessionIsEditor(user),
+    /** BOOLEAN, never the snowflake. Serves components/DiscordLinkDeadlineBanner.tsx. */
+    discordLinked: Boolean(discordUserId),
     /**
      * The plan every gate in the product actually enforces — a lapsed,
      * undecided trial collapses to FREE here even though `plan` still reads
