@@ -243,6 +243,17 @@ describe("a blocked free-tier removal (bot lacks Kick Members) is loud", () => {
     expect(input.message).toContain("above UGC Creator");
   });
 
+  it("names BOTH causes of a 403 and how many members were blocked this tick", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, freeTierRevokeBlocked: "forbidden", freeTierRevokeBlockedCount: 3 });
+
+    await runDiscordMemberProvisioningSweep();
+
+    const message = (recordAlertMock.mock.calls[0]![0] as { message: string }).message;
+    expect(message).toContain("Kick Members");
+    expect(message).toMatch(/highest role sits at or above the Ripple bot role/);
+    expect(message).toContain("3 member(s) blocked this tick");
+  });
+
   it("adds the kick advice to an alert that is already being raised", async () => {
     runMock.mockResolvedValue({ ...SUMMARY, failed: 1, freeTierRevokeBlocked: "unauthorized" });
 

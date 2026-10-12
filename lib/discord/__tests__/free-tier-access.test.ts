@@ -146,7 +146,7 @@ describe("loadDiscordAccessRevocations — the batch read", () => {
       user({ id: "editor", discordUserId: "d-editor", teamMemberships: [{ id: "seat" }] }),
     ]);
     const out = await loadDiscordAccessRevocations(["d-free", "d-pro", "d-editor", "d-unlinked"], NOW);
-    expect([...out]).toEqual([["d-free", "free"]]);
+    expect([...(out ?? [])]).toEqual([["d-free", "free"]]);
     expect(f.findMany).toHaveBeenCalledOnce();
     expect(f.findMany).toHaveBeenCalledWith({
       where: { discordUserId: { in: ["d-free", "d-pro", "d-editor", "d-unlinked"] } },
@@ -158,13 +158,13 @@ describe("loadDiscordAccessRevocations — the batch read", () => {
     expect(DISCORD_ACCESS_USER_SELECT.teamMemberships).toEqual({ select: { id: true }, take: 1 });
   });
 
-  it("a failed read removes nobody", async () => {
+  it("a failed read is UNKNOWN (null): removes nobody, and the caller withholds instead", async () => {
     f.findMany.mockRejectedValue(new Error("db down"));
-    expect((await loadDiscordAccessRevocations([D1], NOW)).size).toBe(0);
+    expect(await loadDiscordAccessRevocations([D1], NOW)).toBeNull();
   });
 
   it("asks nothing for an empty listing", async () => {
-    expect((await loadDiscordAccessRevocations([], NOW)).size).toBe(0);
+    expect((await loadDiscordAccessRevocations([], NOW))?.size).toBe(0);
     expect(f.findMany).not.toHaveBeenCalled();
   });
 });
@@ -272,6 +272,17 @@ describe("removeIfStillFreeTier — the locked re-check before one kick", () => 
     expect(await removeIfStillFreeTier(config, D1, NOW)).toEqual({ ok: false, failure });
   });
 
+  // A 401/403 on a READ is the same bot token/permission problem as one on the
+  // DELETE, so it must reach the caller as auth-blocked (and alert), not `unavailable`.
+  it.each([
+    ["member", "forbidden"], ["roles", "unauthorized"], ["guild", "forbidden"],
+  ] as const)("returns a %s-read %s to the caller as-is and sends no DELETE", async (read, kind) => {
+    const failure = { kind, message: kind };
+    f[read].mockResolvedValue({ ok: false, failure });
+    expect(await removeIfStillFreeTier(config, D1, NOW)).toEqual({ ok: false, failure });
+    expect(f.kick).not.toHaveBeenCalled();
+  });
+
   it("returns a 429 on the live member read and sends no DELETE", async () => {
     const failure = { kind: "rate_limited", retryAfterMs: 5000, global: false, message: "slow down" };
     f.member.mockResolvedValue({ ok: false, failure });
@@ -301,7 +312,15 @@ describe("removeIfStillFreeTier — the locked re-check before one kick", () => 
       f.kick.mockResolvedValue({ ok: false, failure: { kind, message: kind } });
       const pass = await revokeFreeTierMembers(full as never, members as never, NOW, "enforce");
       expect(pass.authBlocked).toBe(kind);
+      expect(pass.authBlockedCount).toBe(1);
       expect(pass.removed).toBe(0);
+    });
+
+    it("is set when the member READ answers 403, so the operator is alerted", async () => {
+      f.member.mockResolvedValue({ ok: false, failure: { kind: "forbidden", message: "Missing Access" } });
+      const pass = await revokeFreeTierMembers(full as never, members as never, NOW, "enforce");
+      expect(pass.authBlocked).toBe("forbidden");
+      expect(f.kick).not.toHaveBeenCalled();
     });
 
     it("is NOT set when the kick is merely unavailable", async () => {

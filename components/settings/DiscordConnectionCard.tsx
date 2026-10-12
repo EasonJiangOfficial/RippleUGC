@@ -116,31 +116,22 @@ function WithJoinLink({
   sentenceKey,
   t,
   inviteUrl,
+  plain = false,
 }: {
   sentenceKey: "discord.description" | "discord.notConnected";
   t: Translator<"workspace">;
   inviteUrl?: string;
+  /** Not entitled: the label as plain text, so the sentence stays whole but carries no invite. */
+  plain?: boolean;
 }) {
   const [before, after = ""] = t(sentenceKey).split("{joinLink}");
   return (
     <>
       {before}
-      <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
+      {plain ? t("discord.joinLink") : <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />}
       {after}
     </>
   );
-}
-
-/**
- * The description minus its join sentence: keep everything before `{joinLink}`
- * and cut back to the last full stop, so no invite and no dangling clause
- * ("Those are created after you ...") reaches a not-entitled user.
- */
-function descriptionWithoutJoin(sentence: string): string {
-  const before = sentence.split("{joinLink}")[0].trimEnd();
-  const stops = [...before.matchAll(/[.!?。]\s/g)];
-  const last = stops[stops.length - 1];
-  return last?.index !== undefined ? before.slice(0, last.index + 1) : before;
 }
 
 /** Mirrors `DiscordLinkStatusPayload` from app/api/discord/link/route.ts. */
@@ -173,6 +164,8 @@ export interface LinkStatus {
    * Straight from `DiscordMemberProvision.provisionedAt`; never re-derived.
    */
   provisioned?: boolean | null;
+  /** FALSE = free tier or expired trial: the sweep kicks them, so no invite anywhere. Absent = entitled. */
+  entitled?: boolean;
 }
 
 /**
@@ -346,7 +339,13 @@ export function DiscordConnectionCardView({
    * description's invite link would offer the exact thing the notice withholds,
    * and the sweep would kick them within minutes. Show the upgrade copy alone.
    */
-  const notEntitled = notice?.status === "not_entitled";
+  // SERVER-DRIVEN too: the `?discord=` param is stripped after one render, so a
+  // kicked free user reloading /settings must still get no invite (they would
+  // rejoin, be kicked next tick, and loop).
+  const notEntitled = notice?.status === "not_entitled" || status?.entitled === false;
+  const upgradeNotice = linked && status?.entitled === false && notice?.status !== "not_entitled"
+    ? describeDiscordLinkStatus("not_entitled")
+    : null;
   const serverHalf = notEntitled ? null : serverHalfPanel(status, t);
   const linkedAtLabel = (() => {
     if (!status?.linkedAt) return null;
@@ -364,9 +363,9 @@ export function DiscordConnectionCardView({
         icon={DiscordIcon}
         title="Discord"
         description={
-          notEntitled ? (
-            descriptionWithoutJoin(t("discord.description"))
-          ) : (
+          // Not entitled: no description at all. Its only invite sits mid-sentence,
+          // and the not_entitled notice already explains.
+          notEntitled ? undefined : (
             <WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} />
           )
         }
@@ -375,6 +374,9 @@ export function DiscordConnectionCardView({
       <div className="space-y-4">
         {notice && (
           <DiscordLinkCallbackNotice notice={notice} onRetry={onConnect} />
+        )}
+        {upgradeNotice && (
+          <DiscordLinkCallbackNotice notice={upgradeNotice} onRetry={onConnect} />
         )}
 
         {isLoading ? (
@@ -535,13 +537,13 @@ export function DiscordConnectionCardView({
            */
           <div data-testid="discord-not-connected" className="space-y-2.5">
             <p className="text-sm text-themed-muted">
-              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} />{" "}
+              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} plain={notEntitled} />
               {/* ⚠️ ENGLISH LITERAL ON PURPOSE, and the one string on this card
                   that is. It is pinned verbatim by DiscordConnectionCard.test
                   ("one step and not two") as the claim the `guilds.join` scope
-                  earns, so it is asserted rather than translated. */}
-              Connecting also puts you in the Ripple server, so this is one step
-              and not two.
+                  earns, so it is asserted rather than translated. Not entitled:
+                  the callback links but does not add them, so it is withheld. */}
+              {!notEntitled && " Connecting also puts you in the Ripple server, so this is one step and not two."}
             </p>
             <button
               type="button"
@@ -561,9 +563,11 @@ export function DiscordConnectionCardView({
             </p>
             {/* Being in the server and being SET UP are minutes apart, and the
                 card says so before the wait rather than after the complaint. */}
-            <p data-testid="discord-setup-wait" className="text-sm text-themed-muted">
-              {t("discord.setupWait")} {t("discord.joinFaster")}
-            </p>
+            {!notEntitled && (
+              <p data-testid="discord-setup-wait" className="text-sm text-themed-muted">
+                {t("discord.setupWait")} {t("discord.joinFaster")}
+              </p>
+            )}
           </div>
         )}
       </div>

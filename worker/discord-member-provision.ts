@@ -65,10 +65,16 @@ const ALERT_CODE = ALERT_CODES.DISCORD_MEMBER_PROVISION_SWEEP_FAILED;
  *  missing variables after it. */
 const NOT_CONFIGURED_PREFIX = "not configured";
 
-/** Operator text for a blocked free-tier removal (Discord 401/403 on kick). */
+/** Operator text for a blocked free-tier removal (Discord 401/403 on kick or its reads). */
 export const FREE_TIER_KICK_BLOCKED_MESSAGE =
-  "The Ripple bot cannot remove free-tier members from the Discord server. In Discord go to " +
-  "Server Settings > Roles, grant the Ripple bot role Kick Members, and keep its role above UGC Creator.";
+  "The Ripple bot cannot remove some free-tier members from the Discord server. Two causes give this: " +
+  "(1) the Ripple bot role is missing Kick Members (Server Settings > Roles), or (2) the member's highest " +
+  "role sits at or above the Ripple bot role, so drag the bot role above it (and above UGC Creator).";
+
+/** The kick note with this tick's blocked count, when the sweep reported one. */
+function kickBlockedNote(count: number | undefined): string {
+  return `${count !== undefined ? `${count} member(s) blocked this tick. ` : ""}${FREE_TIER_KICK_BLOCKED_MESSAGE}`;
+}
 
 /**
  * Does this stop deserve an ops alert?
@@ -111,7 +117,7 @@ export async function runDiscordMemberProvisioningSweep(
 ): Promise<ProvisionSummary> {
   try {
     const summary = await runDiscordMemberProvisioning(now);
-    const kickNote = summary.freeTierRevokeBlocked ? `. ${FREE_TIER_KICK_BLOCKED_MESSAGE}` : "";
+    const kickNote = summary.freeTierRevokeBlocked ? `. ${kickBlockedNote(summary.freeTierRevokeBlockedCount)}` : "";
     if (summary.stoppedReason && shouldAlertOnStop(summary.stoppedReason)) {
       await recordAlert({
         severity: "ERROR",
@@ -144,7 +150,7 @@ export async function runDiscordMemberProvisioningSweep(
         severity: "ERROR",
         source: ALERT_SOURCES.DISCORD_MEMBER_PROVISION,
         code: ALERT_CODE,
-        message: `Discord free-tier removal is blocked (${summary.freeTierRevokeBlocked}). ${FREE_TIER_KICK_BLOCKED_MESSAGE}`,
+        message: `Discord free-tier removal is blocked (${summary.freeTierRevokeBlocked}). ${kickBlockedNote(summary.freeTierRevokeBlockedCount)}`,
         context: { seen: summary.seen, failed: summary.failed },
       });
     } else {

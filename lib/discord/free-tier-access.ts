@@ -34,7 +34,7 @@ import {
   type DiscordResult,
 } from "./rest";
 
-/** Removal attempts per tick (a 403 rotates that member to the back, see FORBIDDEN_AT).A kick shares the bucket the membership check uses. */
+/** Removal attempts per tick (any failed attempt rotates that member to the back, see FAILED_AT). A kick shares the bucket the membership check uses. */
 export const MAX_REVOCATIONS_PER_TICK = 10;
 
 /** Editor applicants keep access so they can finish editor onboarding. */
@@ -83,12 +83,13 @@ export function losesDiscordAccess(user: DiscordAccessUser | null | undefined, n
 
 /**
  * Batch read: `discordUserId -> userId` for every linked id that loses access.
- * A failed read returns an empty map, so nobody is removed on a DB blip.
+ * A failed read returns NULL (unknown): nobody is removed on a DB blip, and the
+ * caller withholds the linked members from provisioning instead.
  */
 export async function loadDiscordAccessRevocations(
   discordUserIds: readonly string[],
   now: Date = new Date(),
-): Promise<ReadonlyMap<string, string>> {
+): Promise<ReadonlyMap<string, string> | null> {
   const out = new Map<string, string>();
   if (discordUserIds.length === 0) return out;
   try {
@@ -101,9 +102,24 @@ export async function loadDiscordAccessRevocations(
     }
   } catch {
     console.warn("[discord/provisioning] free-tier access lookup failed; removing nobody this tick");
-    out.clear();
+    return null;
   }
   return out;
+}
+
+/**
+ * The access lookup failed, so who is free is unknown. Fail closed: withhold every
+ * LINKED member from new rooms and the creator role this tick. A lighter id-only
+ * read finds them; if that fails too, linked and unlinked cannot be told apart and
+ * every listed member is withheld.
+ */
+async function linkedDiscordIdsOrAll(discordUserIds: readonly string[]): Promise<readonly string[]> {
+  try {
+    const rows = await prisma.user.findMany({ where: { discordUserId: { in: [...discordUserIds] } }, select: { discordUserId: true } });
+    return rows.flatMap((r) => (r.discordUserId ? [r.discordUserId] : []));
+  } catch {
+    return discordUserIds;
+  }
 }
 
 export type RevocationOutcome = "removed" | "would_remove" | "kept";
@@ -141,6 +157,10 @@ export async function removeIfStillFreeTier(
         fetchGuild(config.botToken, config.guildId),
       ]);
       for (const read of [member, roles, guild]) if (!read.ok && read.failure.kind === "rate_limited") return { ok: false as const, failure: read.failure };
+      // A 401/403 on a READ is the same token/permission problem as one on the DELETE: surface it as auth-blocked.
+      for (const read of [member, roles, guild]) {
+        if (!read.ok && (read.failure.kind === "unauthorized" || read.failure.kind === "forbidden")) return { ok: false as const, failure: read.failure };
+      }
       if (!member.ok && member.failure.kind === "not_found") return { ok: true as const, value: { outcome: "kept" as const, userId } };
       if (!member.ok || !roles.ok || !guild.ok) {
         return { ok: false as const, failure: { kind: "unavailable" as const, message: "Free-tier removal could not read the member's current Discord state; retrying later." } };
@@ -157,12 +177,12 @@ export async function removeIfStillFreeTier(
   }
 }
 
-// ponytail: per-process memory of when each member last 403'd; resets on worker restart,
-// which only costs one tick of the listing order.
-const FORBIDDEN_AT = new Map<string, number>();
-let forbiddenClock = 0;
-/** Test hook: forget which members 403'd. */
-export function resetFreeTierRevokeMemory(): void { FORBIDDEN_AT.clear(); forbiddenClock = 0; }
+// ponytail: per-process memory of when each member's attempt last failed; resets on worker
+// restart, which only costs one tick of the listing order.
+const FAILED_AT = new Map<string, number>();
+let failedClock = 0;
+/** Test hook: forget which members failed. */
+export function resetFreeTierRevokeMemory(): void { FAILED_AT.clear(); failedClock = 0; }
 
 export interface FreeTierRevocationPass {
   /** Members actually removed from the guild this tick. */
@@ -171,15 +191,18 @@ export interface FreeTierRevocationPass {
   readonly withheld: ReadonlySet<string>;
   /** Set when Discord rate limited us; the caller persists the deadline and ends the tick. */
   readonly rateLimited?: Extract<DiscordFailure, { kind: "rate_limited" }>;
-  /** Set when Discord answered 401/403 to a removal: the bot cannot kick. Never set for other failures. */
+  /** Set when Discord answered 401/403 to a removal or its reads: the bot cannot kick. Never set for other failures. */
   readonly authBlocked?: "unauthorized" | "forbidden";
+  /** How many members hit that 401/403 this tick. Set with authBlocked. */
+  readonly authBlockedCount?: number;
 }
 
 /**
  * One removal pass over a COMPLETE member listing (the caller guarantees it).
  * Unlinked and protected members are never candidates. At most
- * MAX_REVOCATIONS_PER_TICK attempts; a 401/403 skips that member only. Dry-run
- * logs and changes nothing, so it withholds nothing either.
+ * MAX_REVOCATIONS_PER_TICK attempts; a failure skips that member only. Dry-run
+ * logs and changes nothing, so it withholds nothing either. A failed access
+ * lookup withholds every linked member (fail closed) and removes nobody.
  */
 export async function revokeFreeTierMembers(
   config: DiscordProvisioningConfig,
@@ -189,7 +212,16 @@ export async function revokeFreeTierMembers(
 ): Promise<FreeTierRevocationPass> {
   const withheld = new Set<string>();
   const humans = members.filter((m) => typeof m.user?.id === "string" && m.user.id.length > 0 && m.user.bot !== true);
-  const linked = await loadDiscordAccessRevocations(humans.map((m) => m.user!.id!), now);
+  const humanIds = humans.map((m) => m.user!.id!);
+  const linked = await loadDiscordAccessRevocations(humanIds, now);
+  if (linked === null) {
+    if (mode === "enforce") {
+      const ids = await linkedDiscordIdsOrAll(humanIds);
+      for (const id of ids) withheld.add(id);
+      console.warn(`[discord/provisioning] withholding ${ids.length} linked member(s) from provisioning this tick: free-tier status unknown`);
+    }
+    return { removed: 0, withheld };
+  }
   if (linked.size === 0) return { removed: 0, withheld };
   const withholdAll = () => { if (mode === "enforce") for (const id of linked.keys()) withheld.add(id); };
 
@@ -206,17 +238,19 @@ export async function revokeFreeTierMembers(
     withholdAll();
     return { removed: 0, withheld };
   }
-  // Least-recently-403'd first (never = -1, ties keep listing order), so un-kickable
-  // members (role above the bot) rotate to the back and cannot starve those behind them.
+  // Least-recently-failed first (never = -1, ties keep listing order), so members whose
+  // attempt fails (role above the bot, a 5xx every tick) rotate to the back and cannot
+  // starve those behind them.
   const candidates = humans.filter((m) => linked.has(m.user!.id!) &&
     !isProtectedGuildMember(config, m, m.user!.id!, roles.value, guild.value.owner_id))
-    .sort((a, b) => (FORBIDDEN_AT.get(a.user!.id!) ?? -1) - (FORBIDDEN_AT.get(b.user!.id!) ?? -1));
+    .sort((a, b) => (FAILED_AT.get(a.user!.id!) ?? -1) - (FAILED_AT.get(b.user!.id!) ?? -1));
   const candidateIds = new Set(candidates.map((m) => m.user!.id!));
-  for (const k of FORBIDDEN_AT.keys()) if (!candidateIds.has(k)) FORBIDDEN_AT.delete(k);
+  for (const k of FAILED_AT.keys()) if (!candidateIds.has(k)) FAILED_AT.delete(k);
 
   let removed = 0;
   let attempts = 0;
   let authBlocked: "unauthorized" | "forbidden" | undefined;
+  let authBlockedCount = 0;
   for (const member of candidates) {
     const discordUserId = member.user!.id!;
     if (attempts >= MAX_REVOCATIONS_PER_TICK) {
@@ -227,14 +261,15 @@ export async function revokeFreeTierMembers(
     const result = await removeIfStillFreeTier(config, discordUserId, now, { dryRun: mode === "dry-run" });
     if (!result.ok) {
       if (mode === "enforce") withheld.add(discordUserId);
+      FAILED_AT.set(discordUserId, ++failedClock);
       if (result.failure.kind === "rate_limited") return { removed, withheld, rateLimited: result.failure };
       if (result.failure.kind === "unauthorized" || result.failure.kind === "forbidden") {
         console.error(
           `[discord/provisioning] could not remove free-tier member ${discordUserId} (${result.failure.kind}). The bot needs ` +
             "Kick Members, and its role must sit ABOVE the member's highest role. Skipping this member; the rest of the tick continues.",
         );
-        FORBIDDEN_AT.set(discordUserId, ++forbiddenClock);
         authBlocked = result.failure.kind;
+        authBlockedCount++;
       } else {
         console.warn(`[discord/provisioning] could not remove member ${discordUserId}: ${result.failure.kind}; retrying next tick`);
       }
@@ -249,5 +284,5 @@ export async function revokeFreeTierMembers(
       console.log(`[discord/provisioning] dry-run: would remove member ${discordUserId} (user ${userId}) from the community guild`);
     }
   }
-  return { removed, withheld, ...(authBlocked ? { authBlocked } : {}) };
+  return { removed, withheld, ...(authBlocked ? { authBlocked, authBlockedCount } : {}) };
 }

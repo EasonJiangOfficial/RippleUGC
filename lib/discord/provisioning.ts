@@ -315,6 +315,8 @@ export interface ProvisionSummary {
    * continues and `stoppedReason` stays unset; the worker raises the ops alert.
    */
   readonly freeTierRevokeBlocked?: "unauthorized" | "forbidden";
+  /** How many members hit that 401/403 this tick. Set with freeTierRevokeBlocked. */
+  readonly freeTierRevokeBlockedCount?: number;
 }
 
 const EMPTY_SUMMARY: ProvisionSummary = {
@@ -1592,7 +1594,9 @@ export async function runDiscordMemberProvisioning(
     overwriteRepairs,
     capacityBlocked,
     membersRemoved: revocation.removed,
-    ...(revocation.authBlocked ? { freeTierRevokeBlocked: revocation.authBlocked } : {}),
+    ...(revocation.authBlocked
+      ? { freeTierRevokeBlocked: revocation.authBlocked, freeTierRevokeBlockedCount: revocation.authBlockedCount ?? 0 }
+      : {}),
     ...(capacity ? { channelsUsed: capacity.guildTotal } : {}),
     ...(stoppedReason ? { stoppedReason } : {}),
   };

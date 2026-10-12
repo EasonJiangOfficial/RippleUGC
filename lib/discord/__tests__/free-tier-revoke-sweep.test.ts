@@ -284,6 +284,25 @@ describe("unknown means keep", () => {
     expect(rowOf(bot)).toBeUndefined();
   });
 
+  it("a failed free-tier lookup withholds every LINKED member this tick; unlinked members are provisioned", async () => {
+    const [free, paid, unlinked] = [1, 2, 3].map(id);
+    listed = [member(free), member(paid), member(unlinked)];
+    store.users = [linked(free), linked(paid, PAID)];
+    // Only the access lookup (it selects `role`) fails; the id-only fallback read works.
+    prismaMock.user.findMany.mockImplementationOnce(async () => { throw new Error("db down"); });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+    expect(summary.membersRemoved).toBe(0);
+    expect(rowOf(free)).toBeUndefined();
+    expect(rowOf(paid)).toBeUndefined();
+    expect(rowOf(unlinked)?.supportChannelId).toBeTruthy();
+    expect(restMock.addGuildMemberRole.mock.calls.map((c) => c[2])).toEqual([unlinked]);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes("withholding 2 linked member(s)"))).toBe(true);
+  });
+
   it("removes nobody when the guild's roles or owner cannot be read", async () => {
     const free = id(1);
     listed = [member(free)];
@@ -359,6 +378,7 @@ describe("bounded, and a failure never takes provisioning down with it", () => {
     expect(summary.membersRemoved).toBe(0);
     expect(summary.stoppedReason).toBeUndefined();
     expect(summary.freeTierRevokeBlocked).toBe("forbidden");
+    expect(summary.freeTierRevokeBlockedCount).toBe(2);
   });
 
   it("one un-kickable member does not starve the members behind it, on any tick", async () => {
@@ -393,6 +413,22 @@ describe("bounded, and a failure never takes provisioning down with it", () => {
     restMock.removeGuildMember.mockImplementation(async (_t: string, _g: string, d: string) =>
       d === last ? { ok: true, value: null } : { ok: false, failure: { kind: "forbidden", message: "Missing Permissions" } });
     vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runDiscordMemberProvisioning(NOW);
+    expect(kicked()).not.toContain(last);
+
+    await runDiscordMemberProvisioning(NOW);
+    expect(kicked()).toContain(last);
+  });
+
+  it("members behind many ALWAYS-unavailable ones are reached within two ticks (any failure rotates)", async () => {
+    const flaky = Array.from({ length: MAX_REVOCATIONS_PER_TICK }, (_, i) => id(i + 1));
+    const last = id(60);
+    listed = [...flaky, last].map((d) => member(d));
+    store.users = [...flaky, last].map((d) => linked(d));
+    restMock.removeGuildMember.mockImplementation(async (_t: string, _g: string, d: string) =>
+      d === last ? { ok: true, value: null } : { ok: false, failure: { kind: "unavailable", message: "5xx" } });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await runDiscordMemberProvisioning(NOW);
     expect(kicked()).not.toContain(last);

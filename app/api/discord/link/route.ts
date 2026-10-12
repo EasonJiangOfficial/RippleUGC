@@ -57,6 +57,7 @@ import {
 } from "@/lib/discord/membership";
 import { toEditorPayoutGate } from "@/lib/discord/payout-gate";
 import { getDiscordMembershipConfig } from "@/lib/discord/community-config";
+import { DISCORD_ACCESS_USER_SELECT, losesDiscordAccess } from "@/lib/discord/free-tier-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -139,6 +140,22 @@ export interface DiscordLinkStatusPayload {
    *         rather than guessing, same rule as the membership fields.
    */
   readonly provisioned: boolean | null;
+  /**
+   * FALSE = this account is on the free tier or an expired trial, so the sweep
+   * kicks it from the guild. The card then offers no invite anywhere: a rejoin
+   * would be kicked on the next tick. Same predicate as the sweep.
+   */
+  readonly entitled: boolean;
+}
+
+/** Fails OPEN: a failed read is unknown, and unknown means keep (free-tier-access.ts). */
+async function entitledState(userId: string): Promise<boolean> {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: DISCORD_ACCESS_USER_SELECT });
+    return !losesDiscordAccess(user);
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -248,6 +265,7 @@ async function provisionedState(
 
 async function payload(
   row: { discordUserId: string | null; discordLinkedAt: Date | null } | null,
+  userId: string,
 ): Promise<DiscordLinkStatusPayload> {
   const missingConfig = missingLinkConfig();
   // ⚠️ ORDER IS DELIBERATE: the username lookup runs BEFORE the membership
@@ -271,6 +289,7 @@ async function payload(
       row?.discordUserId ?? null,
       seen.inGuild,
     ),
+    entitled: await entitledState(userId),
   };
 }
 
@@ -302,7 +321,7 @@ export async function GET(): Promise<NextResponse> {
     );
   }
 
-  return NextResponse.json(await payload(row), {
+  return NextResponse.json(await payload(row, userId as string), {
     status: 200,
     headers: { "Cache-Control": "no-store" },
   });
@@ -357,7 +376,7 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  return NextResponse.json(await payload(null), {
+  return NextResponse.json(await payload(null, userId as string), {
     status: 200,
     headers: { "Cache-Control": "no-store" },
   });
