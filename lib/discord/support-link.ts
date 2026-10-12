@@ -47,9 +47,18 @@ export interface SupportDiscordState {
   readonly guildId: string | null;
   /** `DiscordMemberProvision.supportChannelId`, when the sweep has run. */
   readonly supportChannelId: string | null;
+  /**
+   * `false` = nobody is signed in. Optional so every existing caller means
+   * "signed in", which is the only state the app shell can reach; `/support`
+   * is the one page that also answers a signed-out visitor.
+   */
+  readonly signedIn?: boolean;
 }
 
-export type SupportActionKind = "channel" | "server" | "link";
+export type SupportActionKind = "channel" | "server" | "link" | "signin";
+
+/** Where a signed-out visitor goes to sign in, then lands back on /support. */
+export const SUPPORT_SIGN_IN_PATH = "/login?callbackUrl=%2Fsupport";
 
 export interface SupportAction {
   readonly kind: SupportActionKind;
@@ -73,11 +82,34 @@ export function discordChannelUrl(guildId: string, channelId: string): string {
   return `https://discord.com/channels/${guildId}/${channelId}`;
 }
 
+/**
+ * `inviteUrl`:
+ *   - omitted      → the community invite (unchanged for existing callers).
+ *   - a string     → that invite (editors pass the editor invite).
+ *   - `null`       → NO public invite. This is what `/support` passes for a
+ *                    creator: the Connect flow already joins them to the
+ *                    guild, and a bare invite joins them WITHOUT telling Ripple
+ *                    who they are, so the sweep cannot find or channel them.
+ */
 export function resolveSupportDestination(
   state: SupportDiscordState,
-  inviteUrl: string = discordCommunityInviteUrl(),
+  inviteUrl: string | null = discordCommunityInviteUrl(),
 ): SupportDestination {
   const invite = inviteUrl;
+
+  if (state.signedIn === false) {
+    return {
+      primary: {
+        kind: "signin",
+        href: SUPPORT_SIGN_IN_PATH,
+        label: "Sign in to join the Ripple Discord",
+        external: false,
+      },
+      secondary: null,
+      explainer:
+        "Sign in, then connect your Discord account. We open a private channel for you in the Ripple server. That is where we answer you.",
+    };
+  }
 
   // ONE BUTTON PER STATE — these are sequential steps, not a choice.
   //
@@ -117,6 +149,22 @@ export function resolveSupportDestination(
       secondary: null,
       explainer:
         "This is your own private channel. Only you and the Ripple team can read it.",
+    };
+  }
+
+  if (invite === null) {
+    // Connected, but the sweep has not made the channel (or the automatic join
+    // failed). Re-running the link flow re-joins them; no public invite.
+    return {
+      primary: {
+        kind: "link",
+        href: DISCORD_LINK_START_PATH,
+        label: "Reconnect Discord",
+        external: false,
+      },
+      secondary: null,
+      explainer:
+        "Your Discord account is connected. Your private channel appears in the Ripple server within a few minutes. If it does not, reconnect and we will add you to the server again.",
     };
   }
 

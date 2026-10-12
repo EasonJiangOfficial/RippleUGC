@@ -69,16 +69,19 @@ import {
   type DiscordLinkNoticeTone,
 } from "@/lib/discord/link-status";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
-import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
+import { DEFAULT_DISCORD_COMMUNITY_INVITE_URL } from "@/lib/discord/community-config";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { Translator } from "@/lib/i18n/catalogue";
 
 /**
- * Same invite JoinDiscordCard uses. That sidebar card is permanently
- * dismissible, so a user who hid it still needs a route to the server from
- * this settings card. Connecting does not create private channels; joining
- * the guild does (lib/discord/provisioning.ts).
+ * The community invite, kept ONLY as this card's recovery route to the server
+ * (the automatic `guilds.join` can fail, and the invite grants the role at
+ * once). It used to live in JoinDiscordCard; the sidebar card now starts the
+ * Connect flow instead and holds no invite. Connecting does not create private
+ * channels; joining the guild does (lib/discord/provisioning.ts).
  */
+export const DISCORD_INVITE_URL = DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
+
 function JoinRippleServerLink({
   label,
   /**
