@@ -40,11 +40,7 @@ import {
 
 const STORAGE_KEY = "ripple:bannerDismissed:discordLinkDeadline";
 
-// ponytail: the hook's BannerField union lives in lib/hooks/useBannerDismissal.ts
-// (outside this unit's owned paths). Runtime is generic on the key; widen the
-// union there and drop this cast.
-const PROFILE_FIELD =
-  "discordLinkDeadlineBannerDismissed" as Parameters<typeof useBannerDismissal>[1];
+const PROFILE_FIELD = "discordLinkDeadlineBannerDismissed" as const;
 
 const CONNECT_HREF = `${DISCORD_LINK_START_PATH}?returnTo=${encodeURIComponent("/settings")}`;
 
