@@ -62,10 +62,7 @@ import {
   type SupportAction,
   type SupportDiscordState,
 } from "@/lib/discord/support-link";
-import {
-  discordCommunityInviteUrl,
-  discordEditorInviteUrl,
-} from "@/lib/discord/community-config";
+import { discordEditorInviteUrl } from "@/lib/discord/community-config";
 import { userHoldsEditorSeat } from "@/lib/editor/auth";
 
 // Reads the signed-in creator's support context from Postgres per request
@@ -84,6 +81,8 @@ const NOT_LINKED: SupportDiscordState = {
   supportChannelId: null,
 };
 
+const SIGNED_OUT: SupportDiscordState = { ...NOT_LINKED, signedIn: false };
+
 /**
  * What we know about this viewer's Discord.
  *
@@ -101,7 +100,7 @@ const NOT_LINKED: SupportDiscordState = {
 async function loadDiscordState(): Promise<SupportDiscordState> {
   const session = await getServerSession(authOptions);
   const userId = (session?.user as { id?: string } | undefined)?.id ?? null;
-  if (userId === null) return NOT_LINKED;
+  if (userId === null) return SIGNED_OUT;
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -137,16 +136,17 @@ async function loadDiscordState(): Promise<SupportDiscordState> {
  *
  * `userHoldsEditorSeat` is the same predicate `requireEditor` uses — a
  * `BrandTeamMember` with an editor role, NOT a global account role — so this
- * can never disagree with the gate. A signed-out viewer, or any failure, gets
- * the community invite: that is the status quo and the safe default.
+ * can never disagree with the gate. Editors keep their invite. Everyone else
+ * (creators, signed-out visitors) gets `null`: the Connect Discord flow, not a
+ * public invite. A failed seat lookup reads as "no seat", so it also lands on the creator path.
  */
-async function loadInviteUrl(): Promise<string> {
+async function loadInviteUrl(): Promise<string | null> {
   const session = await getServerSession(authOptions);
   const userId = (session?.user as { id?: string } | undefined)?.id ?? null;
-  if (userId === null) return discordCommunityInviteUrl();
-  return (await userHoldsEditorSeat(userId))
-    ? discordEditorInviteUrl()
-    : discordCommunityInviteUrl();
+  // Creators and signed-out visitors get NO public invite (null): they go
+  // through Connect Discord, which links the account and joins the guild.
+  if (userId === null) return null;
+  return (await userHoldsEditorSeat(userId)) ? discordEditorInviteUrl() : null;
 }
 
 const PRIMARY_ACTION_CLASS =

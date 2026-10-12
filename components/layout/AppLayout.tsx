@@ -33,6 +33,7 @@ import { PostingPausedBanner } from "@/components/PostingPausedBanner";
 import { CommunityFundingBanner } from "@/components/CommunityFundingBanner";
 import { PlatformDegradedBanner } from "@/components/PlatformDegradedBanner";
 import { V2LaunchBanner } from "@/components/V2LaunchBanner";
+import { DiscordLinkDeadlineBanner } from "@/components/DiscordLinkDeadlineBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
@@ -656,6 +657,12 @@ export const AppLayout = ({
             permanently so, which is why it is the only row in this stack gated
             on `showAnnouncements` (see the comment on that predicate). */}
         {showAnnouncements && <V2LaunchBanner />}
+        {/* Unlinked creators only; the banner decides that from the profile and
+            the deadline. Scoped admins are excluded here because only the
+            session carries their grants. */}
+        {showAnnouncements && !hasAnyAdminGrant(adminCapabilities) && (
+          <DiscordLinkDeadlineBanner />
+        )}
         {/* THE WELCOME POPUP. Owner, 2026-09-16: *"when they get into ripple
             for the first time, there should be a popup that has this video ...
             have that be the first thing they see"*. It is a portalled modal, so

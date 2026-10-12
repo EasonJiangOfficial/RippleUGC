@@ -69,16 +69,19 @@ import {
   type DiscordLinkNoticeTone,
 } from "@/lib/discord/link-status";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
-import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
+import { DEFAULT_DISCORD_COMMUNITY_INVITE_URL } from "@/lib/discord/community-config";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { Translator } from "@/lib/i18n/catalogue";
 
 /**
- * Same invite JoinDiscordCard uses. That sidebar card is permanently
- * dismissible, so a user who hid it still needs a route to the server from
- * this settings card. Connecting does not create private channels; joining
- * the guild does (lib/discord/provisioning.ts).
+ * The community invite, kept ONLY as this card's recovery route to the server
+ * (the automatic `guilds.join` can fail, and the invite grants the role at
+ * once). It used to live in JoinDiscordCard; the sidebar card now starts the
+ * Connect flow instead and holds no invite. Connecting does not create private
+ * channels; joining the guild does (lib/discord/provisioning.ts).
  */
+export const DISCORD_INVITE_URL = DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
+
 function JoinRippleServerLink({
   label,
   /**
@@ -116,19 +119,32 @@ function WithJoinLink({
   sentenceKey,
   t,
   inviteUrl,
+  linked,
   plain = false,
 }: {
   sentenceKey: "discord.description" | "discord.notConnected";
   t: Translator<"workspace">;
   inviteUrl?: string;
-  /** Not entitled: the label as plain text, so the sentence stays whole but carries no invite. */
+  /** Whether this user has connected their Discord to Ripple. */
+  linked: boolean;
+  /** Not entitled: the label as plain text for ANY invite, so the sentence stays whole but carries no invite. */
   plain?: boolean;
 }) {
   const [before, after = ""] = t(sentenceKey).split("{joinLink}");
+  // 2026-10-12 owner: members must "connect their discord by October 15th or
+  // they will be removed". Joining through the public COMMUNITY invite never
+  // links a Ripple account, so an unlinked creator gets the words as plain
+  // text and joins through the Connect button instead. The editor invite (a
+  // different URL, passed by the editor pages) stays a link.
+  const isCommunityInvite = (inviteUrl ?? DISCORD_INVITE_URL) === DISCORD_INVITE_URL;
   return (
     <>
       {before}
-      {plain ? t("discord.joinLink") : <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />}
+      {plain || (isCommunityInvite && !linked) ? (
+        <span data-testid="discord-join-server-text">{t("discord.joinLink")}</span>
+      ) : (
+        <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
+      )}
       {after}
     </>
   );
@@ -366,7 +382,7 @@ export function DiscordConnectionCardView({
           // Not entitled: no description at all. Its only invite sits mid-sentence,
           // and the not_entitled notice already explains.
           notEntitled ? undefined : (
-            <WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} />
+            <WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} linked={linked} />
           )
         }
       />
@@ -537,7 +553,7 @@ export function DiscordConnectionCardView({
            */
           <div data-testid="discord-not-connected" className="space-y-2.5">
             <p className="text-sm text-themed-muted">
-              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} plain={notEntitled} />
+              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} linked={false} plain={notEntitled} />
               {/* ⚠️ ENGLISH LITERAL ON PURPOSE, and the one string on this card
                   that is. It is pinned verbatim by DiscordConnectionCard.test
                   ("one step and not two") as the claim the `guilds.join` scope
