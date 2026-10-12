@@ -6,7 +6,7 @@ import { createSignedDownloadUrl } from "@/lib/storage";
 import { buildFinalCaption } from "@/lib/posts/final-caption";
 import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { refundableCredits } from "@/lib/credits/refund";
-import { debitCreditsInTx } from "@/lib/credits/debit";
+import { debitCreditsInTx, isCreditExempt } from "@/lib/credits/debit";
 import { creditSpendRefusal } from "@/lib/credits/kill-switch";
 import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE, premiumPostChargeState } from "@/lib/scheduling/hooks";
 import { buildSwelloBillingAllocation, readSwelloBillingAllocation, swelloBillingSchema, type SwelloBillingAllocation } from "./billing-allocation";
@@ -33,8 +33,16 @@ export interface SwelloScheduleAuthorization {
   operationIds: string[];
   operationHashes: Record<string, string>;
   media: { issuedAt: string; expiresAt: string; sourceHash: string };
-  credit: { accountId: string; required: number; charged: number; refunded: number; billing?: SwelloBillingAllocation };
+  /** Funded: bound to the user's credit account. Exempt: a credit-exempt user
+   * (lib/credits/debit.ts check 0a) is never debited, so the stamp binds no
+   * account and requires 0. `charged`/`refunded` are this post's ledger totals
+   * either way, so an exempt user's pre-exemption history must still match. */
+  credit:
+    | { exempt?: undefined; accountId: string; required: number; charged: number; refunded: number; billing?: SwelloBillingAllocation }
+    | { exempt: true; accountId?: undefined; required: 0; charged: number; refunded: number; billing?: undefined };
 }
+/** This post's ledger totals for a user who has no credit account. */
+export const NO_SWELLO_FUNDING = { chargedCredits: 0, alreadyRefundedCredits: 0, refundableCredits: 0 } as const;
 export class SwelloAuthorizationRefusal extends Error {
   constructor(readonly reason: "DISABLED" | "INVALID_INPUT" | "LEAD_TIME" | "SOURCE_CHANGED" | "TRANSPORT_OWNED" | "PRIOR_OPERATION" | "MEDIA_EXPIRED" | "CREDIT_REFUSED" | "FUNDING_CHANGED") {
     super(`Swello authorization refused: ${reason}`);
@@ -61,7 +69,12 @@ const authorizationSchema = z.object({
   expectedOperationCount: z.number().int().positive(), operationIds: z.array(z.string().min(1)).min(1),
   operationHashes: z.record(digestSchema),
   media: z.object({ issuedAt: z.string().datetime(), expiresAt: z.string().datetime(), sourceHash: digestSchema }).strict(),
-  credit: z.object({ accountId: z.string().min(1), required: z.number().positive().finite(), charged: z.number().nonnegative().finite(), refunded: z.number().nonnegative().finite(), billing: swelloBillingSchema.optional() }).strict(),
+  // required 0 is accepted ONLY with the explicit exempt marker. Consumers
+  // still recheck the exemption itself under their own locks.
+  credit: z.union([
+    z.object({ accountId: z.string().min(1), required: z.number().positive().finite(), charged: z.number().nonnegative().finite(), refunded: z.number().nonnegative().finite(), billing: swelloBillingSchema.optional() }).strict(),
+    z.object({ exempt: z.literal(true), required: z.literal(0), charged: z.number().nonnegative().finite(), refunded: z.number().nonnegative().finite() }).strict(),
+  ]),
 }).strict();
 
 /** Untrusted persisted JSON must fail closed, including invalid dates/duplicates.
@@ -132,11 +145,17 @@ export async function authorizeSwelloSchedule(input: {
     const prior = await tx.swelloOperation.findMany({ where: { scheduledPostId: input.scheduledPostId }, orderBy: { id: "asc" } });
 
     const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
-    if (!account) return refuse("CREDIT_REFUSED");
-    await acquireCreditAccountLock(tx, account.id);
-    const freshAccount = await tx.creditAccount.findUniqueOrThrow({ where: { id: account.id } });
-    if (freshAccount.status === "FROZEN" || (await creditSpendRefusal(tx)).refused) return refuse("CREDIT_REFUSED");
-    const totals = () => refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, input.scheduledPostId);
+    // No account means no credits, except for a credit-exempt user. Same
+    // predicate as the debit's check 0a, read in this transaction.
+    const exempt = await isCreditExempt(input.userId, tx);
+    if (!account && !exempt) return refuse("CREDIT_REFUSED");
+    if (account) {
+      await acquireCreditAccountLock(tx, account.id);
+      const freshAccount = await tx.creditAccount.findUniqueOrThrow({ where: { id: account.id } });
+      if (freshAccount.status === "FROZEN") return refuse("CREDIT_REFUSED");
+    }
+    if ((await creditSpendRefusal(tx)).refused) return refuse("CREDIT_REFUSED");
+    const totals = async () => account ? refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, input.scheduledPostId) : NO_SWELLO_FUNDING;
     let funding = await totals();
     let billing: SwelloBillingAllocation | undefined = buildSwelloBillingAllocation(source.targets);
     let required = Object.values(billing.targetCredits).reduce((a, b) => a + b, 0);
@@ -146,7 +165,7 @@ export async function authorizeSwelloSchedule(input: {
       if (current.publishTransport !== "SWELLO" || !stamp || stamp.kind !== SWELLO_AUTHORIZATION_KIND || stamp.revision !== input.revision || stamp.expectedOperationCount !== source.targets.length || stamp.operationIds.length !== prior.length || prior.length !== source.targets.length || hash(stamp.source) !== stamp.sourceHash || stamp.sourceHash !== hash(fullSource)) return refuse("PRIOR_OPERATION");
       if (prior.some(op => op.action !== "SCHEDULE" || op.revision !== input.revision || op.state !== "INTENT" || op.firstAttemptAt || stamp.operationHashes?.[op.id] !== op.requestHash || hash(op.requestBody) !== op.requestHash || !stamp.operationIds.includes(op.id) || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp))) return refuse("PRIOR_OPERATION");
       if (new Set(prior.map(op => op.accountMappingId)).size !== source.targets.length || source.targets.some(t => !prior.some(op => op.accountMappingId === t.accountMappingId && op.remoteAccountId === t.remoteAccountId))) return refuse("PRIOR_OPERATION");
-      if (stamp.credit.accountId !== account.id || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.refundableCredits !== stamp.credit.required) return refuse("FUNDING_CHANGED");
+      if ((stamp.credit.exempt ? !exempt : stamp.credit.accountId !== account?.id) || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.refundableCredits !== stamp.credit.required) return refuse("FUNDING_CHANGED");
       if (+new Date(stamp.media.issuedAt) > Date.now() || +new Date(stamp.media.expiresAt) - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
       return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: true };
     }
@@ -159,7 +178,14 @@ export async function authorizeSwelloSchedule(input: {
     if (current.publishTransport === SWELLO_PENDING_TRANSPORT) {
       await tx.scheduledPost.update({ where: { id: input.scheduledPostId, publishTransport: SWELLO_PENDING_TRANSPORT }, data: { publishTransport: null } });
     }
-    if (funding.refundableCredits === 0) {
+    let unfunded = false;
+    if (funding.refundableCredits === 0 && exempt) {
+      // UNFUNDED. A credit-exempt user is never debited (check 0a would waive
+      // the charge anyway): nothing is allocated and nothing is refundable.
+      unfunded = true;
+      required = 0;
+      billing = undefined;
+    } else if (funding.refundableCredits === 0) {
       const charge = await premiumPostChargeState(input.userId, input.scheduledPostId, tx);
       const debit = await debitCreditsInTx(tx, { userId: input.userId, plan: source.effectivePlan, action: "PREMIUM_POST", unitCount: required / PREMIUM_POST_CREDITS, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, idempotencyKey: charge.idempotencyKey, memo: "Swello authorized schedule" });
       if (!debit.ok || !debit.metered) return refuse("CREDIT_REFUSED");
@@ -184,7 +210,9 @@ export async function authorizeSwelloSchedule(input: {
       operationIds: operations.map(op => op.id).sort(),
       operationHashes: Object.fromEntries(operations.map(op => [op.id, op.requestHash])),
       media: { issuedAt: issuedAt.toISOString(), expiresAt: expiresAt.toISOString(), sourceHash: hash(initialMedia) },
-      credit: { accountId: account.id, required, charged: funding.chargedCredits, refunded: funding.alreadyRefundedCredits, ...(billing ? { billing } : {}) },
+      credit: unfunded
+        ? { exempt: true, required: 0, charged: funding.chargedCredits, refunded: funding.alreadyRefundedCredits }
+        : { accountId: account!.id, required, charged: funding.chargedCredits, refunded: funding.alreadyRefundedCredits, ...(billing ? { billing } : {}) },
     };
     const stamped = await tx.swelloOperation.updateMany({ where: { id: { in: stamp.operationIds }, state: "INTENT", authorizationSnapshot: { equals: Prisma.DbNull } }, data: { authorizationSnapshot: stamp as unknown as Prisma.InputJsonObject } });
     if (stamped.count !== source.targets.length) return refuse("PRIOR_OPERATION");

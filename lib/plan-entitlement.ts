@@ -148,11 +148,16 @@ export const EFFECTIVE_PLAN_SELECT = {
  * Resolve the creator-facing plan for a real full admin.
  *
  * `User.adminRole` is the authorization source for admin access; `User.plan`
- * remains the creator subscription. Full admins need to exercise Boosted and
- * its normal credit ledger even when that subscription would otherwise resolve
- * to FREE/LITE. Mapping the role to MAX (rather than the legacy ADMIN plan)
- * deliberately keeps the ordinary quote, balance, debit, freeze, and
- * insufficient-credit paths in force.
+ * remains the creator subscription. Full admins need every MAX feature,
+ * Boosted included, even when that subscription would otherwise resolve to
+ * FREE/LITE, so the role maps to MAX (not the legacy ADMIN plan).
+ *
+ * ⚠️ MAX here is FEATURES, NOT BILLING (2026-10-12, owner: "make it so admin
+ * accounts get unlimited credits"). A full admin is never debited: the
+ * debit's check 0a (lib/credits/debit.ts `isCreditExempt`) waives every
+ * charge, `isCreditMeteredUser` is false for them, quotes and the balance say
+ * unlimited, and a boosted post authorizes with an unfunded Swello stamp
+ * (lib/swello/authorization.ts). Scoped admins and REVIEWERs are charged.
  *
  * This is intentionally opt-in at creator credit/Boosted entry points. General
  * plan limits keep using {@link effectivePlan}, and a plan-only ADMIN row keeps

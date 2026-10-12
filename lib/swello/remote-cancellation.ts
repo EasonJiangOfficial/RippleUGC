@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { refundableCredits, refundCreditsInTx } from "@/lib/credits/refund";
 import { readSwelloBillingAllocation } from "./billing-allocation";
-import { parseSwelloScheduleAuthorization } from "./authorization";
+import { NO_SWELLO_FUNDING, parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { SwelloClient } from "./client";
 import { SwelloError } from "./errors";
@@ -91,6 +91,17 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   return { post, group, confirmed, all, targets, stamp, targetRefunds };
 }
 
+/** This post's funding under the stamp's account, account-locked. A funded
+ * stamp needs that exact account. An exempt stamp binds none and is never
+ * rechecked here: a user demoted since authorization must still cancel. */
+async function lockedFunding(tx: Prisma.TransactionClient, input: Scope, stamp: NonNullable<ReturnType<typeof parseSwelloScheduleAuthorization>>) {
+  const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+  if (!stamp.credit.exempt && (!account || account.id !== stamp.credit.accountId)) return refuse("FUNDING_CHANGED");
+  if (!account) return NO_SWELLO_FUNDING;
+  await acquireCreditAccountLock(tx, account.id);
+  return refundableCredits(tx, account.id, "SCHEDULED_POST", input.scheduledPostId);
+}
+
 /** Entire paid group never attempted HTTP. Preserve its immutable journal;
  * terminal post/targets block every authorized dispatcher under the same locks.
  * No configuration/key needed, no remote cancellation or legacy fallback. */
@@ -99,22 +110,24 @@ export async function cancelPristineSwelloPost(input: Scope) {
     const scope = await scopeInTx(tx, input, true, true);
     const duplicate = scope.post.status === "CANCELLED";
     if ((!duplicate && scope.post.status !== "SCHEDULED") || scope.targets.some(target => target.status !== (duplicate ? "CANCELLED" : "SCHEDULED") || target.publishedAt || target.providerPostId || target.platformPostId)) return refuse("TARGET_CHANGED");
-    const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
-    if (!account || account.id !== scope.stamp.credit.accountId) return refuse("FUNDING_CHANGED");
-    await acquireCreditAccountLock(tx, account.id);
-    const funding = await refundableCredits(tx, account.id, "SCHEDULED_POST", input.scheduledPostId);
+    const funding = await lockedFunding(tx, input, scope.stamp);
     const credits = scope.stamp.credit.required;
     if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + (duplicate ? credits : 0) || (!duplicate && funding.refundableCredits !== credits)) return refuse("FUNDING_CHANGED");
-    // NULL exists only inside this locked transaction for the existing refund
-    // guard. Failure rolls it back; committed ownership remains SWELLO.
-    if (!duplicate) await tx.scheduledPost.update({ where: { id: scope.post.id }, data: { publishTransport: null } });
-    const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: scope.post.id, credits, idempotencyKey: `swello:pristine-cancel:${scope.post.id}`, memo: "Cancelled before any Swello attempt" });
-    if (!refund.ok || !!refund.duplicate !== duplicate) return refuse("FUNDING_CHANGED");
+    let refundedCredits = 0;
+    // An exempt stamp funded nothing, so there is nothing to refund.
+    if (!scope.stamp.credit.exempt) {
+      // NULL exists only inside this locked transaction for the existing refund
+      // guard. Failure rolls it back; committed ownership remains SWELLO.
+      if (!duplicate) await tx.scheduledPost.update({ where: { id: scope.post.id }, data: { publishTransport: null } });
+      const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: scope.post.id, credits, idempotencyKey: `swello:pristine-cancel:${scope.post.id}`, memo: "Cancelled before any Swello attempt" });
+      if (!refund.ok || !!refund.duplicate !== duplicate) return refuse("FUNDING_CHANGED");
+      if (!duplicate) refundedCredits = refund.refundedCredits;
+    }
     if (!duplicate) {
       await tx.postTarget.updateMany({ where: { scheduledPostId: scope.post.id }, data: { status: "CANCELLED" } });
       await tx.scheduledPost.update({ where: { id: scope.post.id }, data: { status: "CANCELLED", publishTransport: "SWELLO" } });
     }
-    return { cancelled: true as const, cancelledCount: scope.targets.length, duplicate, refundedCredits: duplicate ? 0 : refund.refundedCredits };
+    return { cancelled: true as const, cancelledCount: scope.targets.length, duplicate, refundedCredits };
   }, options);
 }
 
@@ -134,19 +147,19 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     const source = scope.stamp.source.targets.find(target => target.accountMappingId === op.accountMappingId)!;
     const target = scope.targets.find(row => row.id === source.targetId)!;
     if (target.status !== "SCHEDULED" || target.publishedAt || target.platformPostId || target.providerPostId) return refuse("TARGET_CHANGED");
-    const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
-    if (!account || account.id !== scope.stamp.credit.accountId) return refuse("FUNDING_CHANGED");
-    await acquireCreditAccountLock(tx, account.id);
-    const funding = await refundableCredits(tx, account.id, "SCHEDULED_POST", input.scheduledPostId);
+    const funding = await lockedFunding(tx, input, scope.stamp);
     const completed = scope.all.filter(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED");
     const targetRefund = scope.targetRefunds[op.accountMappingId];
     const completedRefunds = completed.reduce((total, row) => total + scope.targetRefunds[row.accountMappingId], 0);
     if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + completedRefunds || funding.refundableCredits < targetRefund) return refuse("FUNDING_CHANGED");
-    // Provider cancellation is durably proven; temporary NULL is private to
-    // this refund transaction. Never weaken the shared legacy refund guard.
-    await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: null } });
-    const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: input.scheduledPostId, credits: targetRefund, idempotencyKey: `swello:remote-cancel:${op.id}`, memo: "Confirmed Swello target cancellation" });
-    if (!refund.ok) return refuse("FUNDING_CHANGED");
+    // An exempt stamp allocated 0 to every target: nothing to refund.
+    if (!scope.stamp.credit.exempt) {
+      // Provider cancellation is durably proven; temporary NULL is private to
+      // this refund transaction. Never weaken the shared legacy refund guard.
+      await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: null } });
+      const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: input.scheduledPostId, credits: targetRefund, idempotencyKey: `swello:remote-cancel:${op.id}`, memo: "Confirmed Swello target cancellation" });
+      if (!refund.ok) return refuse("FUNDING_CHANGED");
+    }
     await tx.postTarget.update({ where: { id: target.id }, data: { status: "CANCELLED" } });
     const remaining = await tx.postTarget.count({ where: { scheduledPostId: input.scheduledPostId, status: { not: "CANCELLED" } } });
     await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: "SWELLO", ...(remaining === 0 ? { status: "CANCELLED" } : {}) } });

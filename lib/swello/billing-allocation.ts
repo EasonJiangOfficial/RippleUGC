@@ -20,6 +20,9 @@ export function buildSwelloBillingAllocation(targets: readonly BillingTarget[]):
  * historical Facebook consent using today's extra-platform policy. */
 export function readSwelloBillingAllocation(credit: { required: number; billing?: unknown }, targets: readonly BillingTarget[]): Record<string, number> | null {
   if (!Array.isArray(targets) || !targets.length || targets.some(t => !t || typeof t.accountMappingId !== "string" || !t.accountMappingId) || new Set(targets.map(t => t.accountMappingId)).size !== targets.length) return null;
+  // An unfunded stamp allocates 0 credits to every target. Only the exempt
+  // marker admits required 0 (the authorization schema is that one gate).
+  if (credit.required === 0) return credit.billing === undefined ? Object.fromEntries(targets.map(t => [t.accountMappingId, 0])) : null;
   if (credit.billing === undefined) {
     const unit = credit.required / targets.length;
     return unit === priceCredits("PREMIUM_POST", 1, 3) ? Object.fromEntries(targets.map(t => [t.accountMappingId, unit])) : null;
