@@ -108,11 +108,15 @@ describe("EditCostNote", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("says nothing to an ADMIN, who is never charged", async () => {
+  it("tells an ADMIN it is 'Included for admins' — and prints NO figure", async () => {
+    // Was "says nothing to an ADMIN" until 2026-10-12. The slot is no longer
+    // silently blank on the one account that walks the whole funnel, but the
+    // no-invented-number rule is unchanged: the wire carries no price for it.
     stubBalance({ metered: false, unlimited: true, plan: "ADMIN" });
     render(<EditCostNote />);
-    await settle();
-    expect(screen.queryByTestId("edit-cost-note")).toBeNull();
+    const note = await screen.findByTestId("edit-cost-note");
+    expect(note.textContent).toBe("Included for admins.");
+    expect(note.textContent).not.toMatch(/\d|credit/i);
   });
 
   it("says nothing when the balance cannot be read", async () => {

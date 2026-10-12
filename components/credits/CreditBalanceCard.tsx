@@ -38,7 +38,9 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { cn } from "@/lib/utils";
 import {
+  INCLUDED_FOR_ADMINS,
   credits,
+  isUnlimitedCredits,
   useCreditBalance,
   type CreditBalanceView,
 } from "@/components/credits/use-credit-balance";
@@ -154,7 +156,7 @@ export function CreditBalanceCard({
   // but "this account cannot run out". Rendered so an admin walking the funnel
   // can see the credit surface instead of a blank space, WITHOUT inventing a
   // number — there is no balance to show and no top-up to sell.
-  if (balance && !balance.metered && "unlimited" in balance) {
+  if (isUnlimitedCredits(balance)) {
     return (
       <section
         className={cn("glass-panel rounded-2xl border border-themed p-5", className)}
@@ -166,10 +168,18 @@ export function CreditBalanceCard({
             <Coins className="h-5 w-5 text-[var(--color-primary)]" />
           </div>
           <div className="min-w-0">
-            <p className="text-heading-3 text-themed">Unlimited credits</p>
+            <p className="font-mono text-micro uppercase text-themed-dim">
+              Hyper Credits
+            </p>
+            <p
+              className="mt-1.5 font-mono text-[28px] leading-none text-themed"
+              data-testid="credit-balance-amount"
+            >
+              Unlimited
+            </p>
             <p className="mt-1 text-body-sm text-themed-muted">
-              Admin accounts are never charged, so posting and editing here
-              never spend credits.
+              {INCLUDED_FOR_ADMINS}. Posting and editing here never spend
+              credits.
             </p>
           </div>
         </div>

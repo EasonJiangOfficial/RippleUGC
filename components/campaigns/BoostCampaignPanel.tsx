@@ -62,7 +62,12 @@
  */
 
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  INCLUDED_FOR_ADMINS,
+  isUnlimitedCredits,
+  useCreditBalance,
+} from "@/components/credits/use-credit-balance";
 import Link from "next/link";
 import { CalendarClock } from "lucide-react";
 
@@ -136,7 +141,19 @@ export function BoostCampaignPanel({
    */
   flush?: boolean;
 }) {
-  const [preview, setPreview] = useState<BoostPreviewWire | null>(null);
+  const [rawPreview, setPreview] = useState<BoostPreviewWire | null>(null);
+  // ADMIN is never charged. The server's quote is left alone for the POST
+  // (`rawPreview` feeds `maxChargeCredits`), but what is PRINTED reads as
+  // included: no price, no renewal line, no shortfall, no disabled button.
+  const { balance: creditBalance } = useCreditBalance();
+  const adminIncluded = isUnlimitedCredits(creditBalance);
+  const preview = useMemo(
+    () =>
+      rawPreview && adminIncluded
+        ? { ...rawPreview, chargeCredits: 0, recurringCredits: 0, shortfallCredits: 0 }
+        : rawPreview,
+    [rawPreview, adminIncluded],
+  );
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   // Only "on" now. The creator has no way OFF (owner 2026-08-26).
@@ -194,7 +211,7 @@ export function BoostCampaignPanel({
       setMessage(null);
       setShortfall(null);
       try {
-        const res = await fetch(`/api/campaigns/${campaignId}/boost`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ maxChargeCredits: preview?.chargeCredits }) });
+        const res = await fetch(`/api/campaigns/${campaignId}/boost`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ maxChargeCredits: rawPreview?.chargeCredits }) });
         const data = (await res.json().catch(() => ({}))) as {
           error?: string;
           shortfallCredits?: number;
@@ -220,7 +237,7 @@ export function BoostCampaignPanel({
         setBusy(false);
       }
     },
-    [campaignId, load, onChanged, preview?.chargeCredits],
+    [campaignId, load, onChanged, rawPreview?.chargeCredits],
   );
 
 
@@ -605,7 +622,7 @@ export function BoostCampaignPanel({
             data-testid="boost-offer-open"
             onClick={() => setBoostOfferOpen(true)}
           >
-            {preview.chargeCredits > 0 ? `Boost this UGC Deal: ${preview.chargeCredits} credits` : "Boost this UGC Deal: included"}
+            {preview.chargeCredits > 0 ? `Boost this UGC Deal: ${preview.chargeCredits} credits` : `Boost this UGC Deal: ${adminIncluded ? INCLUDED_FOR_ADMINS.toLowerCase() : "included"}`}
           </Button>
           {preview.chargeCredits > 0 && <p className="mt-2 text-body-sm text-themed-muted">Renews at {preview.recurringCredits} credits each billing period.</p>}
         </div>
@@ -652,7 +669,9 @@ export function BoostCampaignPanel({
               third case — past the CEILING — never reaches here: it is refused
               above with a link to Max. */}
           <p data-testid="boost-quote" className="text-body-sm text-themed">
-            {preview.chargeCredits === 0 ? (
+            {adminIncluded ? (
+              <>Boosting this UGC Deal: {INCLUDED_FOR_ADMINS}.</>
+            ) : preview.chargeCredits === 0 ? (
               <>
                 Boosting this UGC Deal is{" "}
                 <span className="font-mono tabular-nums">included</span> in your
@@ -734,7 +753,7 @@ export function BoostCampaignPanel({
             >
               {preview.chargeCredits > 0
                 ? `Boost this UGC Deal: ${preview.chargeCredits} credits a month`
-                : "Boost this UGC Deal: included"}
+                : `Boost this UGC Deal: ${adminIncluded ? INCLUDED_FOR_ADMINS.toLowerCase() : "included"}`}
             </Button>
           )}
         </div>
