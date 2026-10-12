@@ -12,12 +12,14 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   push: vi.fn(),
   refresh: vi.fn(),
+  update: vi.fn(async () => null),
 }));
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
     data: { user: { id: "u1", email: "me@example.com" } },
     status: "authenticated",
+    update: mocks.update,
   }),
   signIn: vi.fn(),
 }));
@@ -88,5 +90,14 @@ describe("team-invite page — logged-in join", () => {
     await waitFor(() =>
       expect(mocks.success).toHaveBeenCalledWith("Joined Acme!"),
     );
+  });
+
+  it("refreshes the session's team claims BEFORE navigating into the new workspace", async () => {
+    stubFetch({ success: true, role: "EDITOR", redirectTo: "/editor" });
+    render(<TeamInviteAcceptPage params={params} />);
+    await userEvent.click(await screen.findByRole("button", { name: /join acme/i }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/editor"));
+    expect(mocks.update).toHaveBeenCalled();
+    expect(mocks.update.mock.invocationCallOrder[0]).toBeLessThan(mocks.push.mock.invocationCallOrder.at(-1)!);
   });
 });
