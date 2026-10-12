@@ -675,6 +675,10 @@ export function BatchSendToEditorPanel({
           className="mt-3"
           value={poolNote}
           onChange={setPoolNote}
+          // A failed pool send retries under the SAME clientKey, so the body
+          // must not change between attempts: the note is locked until the
+          // retry settles.
+          disabled={poolError !== null}
           testId="batch-send-pool-note"
         />
       ) : null}

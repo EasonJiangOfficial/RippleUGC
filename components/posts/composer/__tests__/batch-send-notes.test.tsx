@@ -51,7 +51,7 @@ const POOL_ONLY = {
 };
 const METERED = { metered: true, plan: "PRO", balanceCredits: 100, monthlyAllotmentCredits: 100, postCostCredits: 0.5, editCostCredits: 4, accountStatus: "ACTIVE", currentCycleKey: null, lowBalance: false };
 
-function serve(access: unknown) {
+function serve(access: unknown, poolStatus = 200) {
   const calls: Array<{ url: string; method?: string; body: Record<string, unknown> }> = [];
   let nextPost = 0;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -62,7 +62,11 @@ function serve(access: unknown) {
     calls.push({ url, method: init?.method, body });
     if (url === "/api/posts/draft") return { ok: true, json: async () => ({ id: `post-${++nextPost}` }) };
     if (url.includes("/reference-video")) return { ok: true, json: async () => ({ referenceVideoId: body.referenceVideoId, referenceVideoType: body.type }) };
-    if (url === "/api/editing/requests") return { ok: true, status: 200, json: async () => ({ editRequestId: "job" }) };
+    if (url === "/api/editing/requests") {
+      return poolStatus === 200
+        ? { ok: true, status: 200, json: async () => ({ editRequestId: "job" }) }
+        : { ok: false, status: poolStatus, json: async () => ({ error: "Try again" }) };
+    }
     return { ok: true, status: 200, json: async () => ({}) };
   }));
   return calls;
@@ -127,6 +131,17 @@ describe("Several, Ripple's pool: one note for the one job", () => {
     await act(async () => { fireEvent.click(screen.getByTestId("batch-send-submit")); });
     await waitFor(() => expect(calls.some((c) => c.url === "/api/editing/requests")).toBe(true));
     expect(calls.find((c) => c.url === "/api/editing/requests")!.body.notes).toBe("Same pacing on both.");
+  });
+
+  it("locks the note after a failed send, so a Retry replays the same body", async () => {
+    serve(POOL_ONLY, 503);
+    render(<BatchSendToEditorPanel onSent={() => {}} onCancel={() => {}} />);
+    await poolBoard();
+    const note = screen.getByTestId("batch-send-pool-note") as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: "Keep the intro." } });
+    await act(async () => { fireEvent.click(screen.getByTestId("batch-send-submit")); });
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect((screen.getByTestId("batch-send-pool-note") as HTMLTextAreaElement).disabled).toBe(true);
   });
 
   it("omits notes from the POST when the note is blank", async () => {
