@@ -589,7 +589,10 @@ export function DiscordConnectionCardView({
                 card says so before the wait rather than after the complaint. */}
             {!notEntitled && (
               <p data-testid="discord-setup-wait" className="text-sm text-themed-muted">
-                {t("discord.setupWait")} {t("discord.joinFaster")}
+                {t("discord.setupWait")}
+                {/* "Joining with the link above" only makes sense when the card
+                    actually shows the community invite above it. */}
+                {!isCommunityInvite || communityInviteAllowed ? ` ${t("discord.joinFaster")}` : null}
               </p>
             )}
           </div>

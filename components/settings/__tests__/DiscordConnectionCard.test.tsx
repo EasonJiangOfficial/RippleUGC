@@ -128,6 +128,9 @@ describe("DiscordConnectionCardView states", () => {
     expect(screen.getAllByTestId("discord-join-server-text").length).toBeGreaterThan(0);
     const card = screen.getByTestId("discord-connection-card");
     expect(card.innerHTML).not.toContain(DISCORD_INVITE_URL);
+    // No "joining with the link above" when there is no link above.
+    const wait = screen.queryByTestId("discord-setup-wait");
+    if (wait) expect(wait.textContent).not.toMatch(/link above/i);
   });
 
   it("names joining the Ripple server in the header after connect too", () => {
@@ -354,9 +357,18 @@ describe("DiscordConnectionCardView states", () => {
       render(<DiscordConnectionCardView {...viewProps} />);
       const wait = screen.getByTestId("discord-setup-wait");
       expect(wait.textContent).toMatch(/10 minutes/);
-      // ⚠️ THE INVITE IS THE FASTER ROUTE TO A ROLE and must not disappear:
-      // it grants the role ON JOIN, while the automatic join does not.
+      // 2026-10-12: an unlinked creator is not shown the community invite, so
+      // "joining with the link above" would point at nothing.
+      expect(wait.textContent).not.toMatch(/at once/i);
+    });
+
+    it("keeps the faster-route line where an editor invite is shown above it", () => {
+      // ⚠️ THE EDITOR INVITE IS THE FASTER ROUTE TO A ROLE and must not
+      // disappear: it grants the role ON JOIN, while the automatic join does not.
+      render(<DiscordConnectionCardView {...viewProps} inviteUrl="https://discord.gg/editor-invite-x" />);
+      const wait = screen.getByTestId("discord-setup-wait");
       expect(wait.textContent).toMatch(/at once/i);
+      expect(screen.getAllByTestId("discord-join-server-link")[0].getAttribute("href")).toBe("https://discord.gg/editor-invite-x");
     });
 
     it("tells an unconnected person that connecting ALSO joins the server", () => {

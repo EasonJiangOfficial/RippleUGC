@@ -13,9 +13,11 @@
  * Pure: no prisma, no next. The app may import the deadline for its banner.
  */
 import type { DiscordGuildMember } from "./rest";
+import { DISCORD_LINK_DEADLINE_ISO } from "./link-deadline";
 
-/** Midnight at the end of 2026-10-15 in US Eastern (EDT, UTC-4). */
-export const DEFAULT_DISCORD_LINK_DEADLINE = "2026-10-16T04:00:00Z";
+/** Midnight at the end of 2026-10-15 in US Eastern (EDT, UTC-4). One constant
+ *  with the in-app banner, so the date users are told is the date enforced. */
+export const DEFAULT_DISCORD_LINK_DEADLINE = DISCORD_LINK_DEADLINE_ISO;
 
 /** A member who joined less than this long ago has not had time to link. */
 export const UNLINKED_JOIN_GRACE_MS = 24 * 60 * 60 * 1000;
