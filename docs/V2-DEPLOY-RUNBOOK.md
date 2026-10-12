@@ -1,10 +1,9 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-12 17:35:13 UTC read-only refresh:**
-the candidate has 185 migration directories. All 184 older local names are
-applied in production (including `20261006060000_swello_creator_shared`, applied
-by the #1759 production build); only `20261012140000_user_discord_link_deadline_banner_dismissed` is pending, with zero unresolved
-rows. No production write was performed. This
+**Latest verified snapshot — 2026-10-12 18:39:30 UTC read-only refresh:**
+the candidate has 186 migration directories. All 185 older local names are
+applied in production (including `20261012140000_user_discord_link_deadline_banner_dismissed`, applied by the #1765 production build
+at 18:28:01 UTC); only `20261012180000_campaign_boosted_facebook_crosspost` is pending, with zero unresolved rows. No production write was performed. This
 supersedes historical pending counts below. Repeat §6 before applying any migration.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -144,8 +143,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 185 migration
-   directories and 1 pending** against the 2026-10-12 17:35:13 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 186 migration
+   directories and 1 pending** against the 2026-10-12 18:39:30 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -443,18 +442,25 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-12 17:35:13 UTC read-only refresh
+### Current production snapshot — 2026-10-12 18:39:30 UTC read-only refresh
 
-`prisma/migrations/` has **185** migration directories in this branch. A fresh
-read-only production query verified all 184 older local names applied and zero
+`prisma/migrations/` has **186** migration directories in this branch. A fresh
+read-only production query verified all 185 older local names applied and zero
 unresolved migrations.
 **1 is pending** in the local candidate:
 
 ```text
-20261012140000_user_discord_link_deadline_banner_dismissed
+20261012180000_campaign_boosted_facebook_crosspost
 ```
 
-`20261012140000_user_discord_link_deadline_banner_dismissed` adds one boolean column, `User.discordLinkDeadlineBannerDismissed`
+`20261012180000_campaign_boosted_facebook_crosspost` adds `Campaign.boostedFacebookCrosspost` (BOOLEAN NOT NULL DEFAULT true),
+the deal-level default for cross-posting boosted Instagram posts to the linked
+Facebook Page. In the same migration, every existing BOOSTED deal is set to false
+unless an admin had already turned cross-posting on for its live partner
+Instagram account. So existing deals keep today's behaviour (and price), and new
+deals start ON. No other row changes.
+
+The now-applied `20261012140000_user_discord_link_deadline_banner_dismissed` adds one boolean column, `User.discordLinkDeadlineBannerDismissed`
 (NOT NULL DEFAULT false), for the dismissable "connect your Discord by
 October 15" banner. Additive, no backfill, no existing row changes behaviour.
 
