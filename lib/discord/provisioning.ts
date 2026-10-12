@@ -48,7 +48,12 @@ import { withDiscordIdentityLock } from "./identity-lock";
 import { createOwnedChannel } from "./create-owned-channel";
 import { roomPurposePatch } from "./room-purpose";
 import { ensureEligibleEditingRole, loadEditingEligibleDiscordIds, loadConfirmedLiteDiscordIds, removeConfirmedLiteEditingChannel } from "./editing-entitlement";
-import { revokeFreeTierMembers, type FreeTierRevocationPass } from "./free-tier-access";
+import {
+  MAX_REVOCATIONS_PER_TICK,
+  revokeFreeTierMembers,
+  revokeUnlinkedMembers,
+  type FreeTierRevocationPass,
+} from "./free-tier-access";
 import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
@@ -56,6 +61,7 @@ import {
   discordCreatorRoleId,
   discordEditorRoleId,
   discordFreeTierRevokeMode,
+  discordUnlinkedRevokeMode,
   nextOverflowCategoryEnvVar,
   resolveChannelCategoryIds,
   getDiscordProvisioningConfig,
@@ -309,8 +315,10 @@ export interface ProvisionSummary {
   readonly channelsUsed?: number;
   /** Free-tier / expired-trial members removed from the guild this tick. */
   readonly membersRemoved?: number;
+  /** Unlinked members removed after the link deadline this tick. */
+  readonly unlinkedRemoved?: number;
   /**
-   * Set when Discord refused a free-tier removal with 401/403 (the bot lacks
+   * Set when Discord refused a free-tier or unlinked removal with 401/403 (the bot lacks
    * Kick Members or ranks below the member). Provisioning for everyone else
    * continues and `stoppedReason` stays unset; the worker raises the ops alert.
    */
@@ -1443,16 +1451,26 @@ export async function runDiscordMemberProvisioning(
   //    COMPLETE listing, and BEFORE provisioning, so a member about to be
   //    removed is never given a room or the creator role first. Their existing
   //    channels stay (LEAVE POLICY); a paid rejoin reuses them.
+  const noPass: FreeTierRevocationPass = { removed: 0, attempts: 0, withheld: new Set<string>() };
   const revokeMode = discordFreeTierRevokeMode();
   const revocation: FreeTierRevocationPass = revokeMode !== "off" && listing.complete
     ? await revokeFreeTierMembers(config.value, listing.members, now, revokeMode)
-    : { removed: 0, withheld: new Set<string>() };
+    : noPass;
+  // ── UNLINKED AFTER THE LINK DEADLINE (owner, 2026-10-12). Same rules, run
+  //    second on what is left of the shared budget; never after a 429.
+  const unlinkedMode = discordUnlinkedRevokeMode();
+  const unlinked: FreeTierRevocationPass = unlinkedMode !== "off" && listing.complete && !revocation.rateLimited
+    ? await revokeUnlinkedMembers(config.value, listing.members, now, unlinkedMode,
+      Math.max(0, MAX_REVOCATIONS_PER_TICK - revocation.attempts))
+    : noPass;
+  const withheld = new Set([...revocation.withheld, ...unlinked.withheld]);
+  const removalRateLimit = revocation.rateLimited ?? unlinked.rateLimited;
   let stoppedReason: string | undefined;
-  if (revocation.rateLimited) {
-    await setRetryDeadline(RATE_LIMIT_DEADLINE_NAME, now.getTime() + revocation.rateLimited.retryAfterMs);
-    stoppedReason = `rate limited by Discord while removing free-tier members (retry after ~${Math.ceil(
-      revocation.rateLimited.retryAfterMs / 1000,
-    )}s${revocation.rateLimited.global ? ", global — whole token paused" : ""})`;
+  if (removalRateLimit) {
+    await setRetryDeadline(RATE_LIMIT_DEADLINE_NAME, now.getTime() + removalRateLimit.retryAfterMs);
+    stoppedReason = `rate limited by Discord while removing ${revocation.rateLimited ? "free-tier" : "unlinked"} members (retry after ~${Math.ceil(
+      removalRateLimit.retryAfterMs / 1000,
+    )}s${removalRateLimit.global ? ", global — whole token paused" : ""})`;
   }
 
   // ONE query for the whole tick — see loadRippleEditorsByDiscordId.
@@ -1481,7 +1499,7 @@ export async function runDiscordMemberProvisioning(
       stoppedReason = `hit the per-tick cap of ${MAX_PROVISIONS_PER_TICK}`;
       break;
     }
-    if (revocation.withheld.has(member.user?.id ?? "")) continue;
+    if (withheld.has(member.user?.id ?? "")) continue;
 
     // ⚠️ THE ROLE BUDGET IS SEPARATE FROM THE CHANNEL CAP, AND THAT SEPARATION
     // IS LOAD-BEARING. The channel cap above only bites when `provisioned`
@@ -1594,8 +1612,12 @@ export async function runDiscordMemberProvisioning(
     overwriteRepairs,
     capacityBlocked,
     membersRemoved: revocation.removed,
-    ...(revocation.authBlocked
-      ? { freeTierRevokeBlocked: revocation.authBlocked, freeTierRevokeBlockedCount: revocation.authBlockedCount ?? 0 }
+    unlinkedRemoved: unlinked.removed,
+    ...(revocation.authBlocked ?? unlinked.authBlocked
+      ? {
+        freeTierRevokeBlocked: (revocation.authBlocked ?? unlinked.authBlocked)!,
+        freeTierRevokeBlockedCount: (revocation.authBlockedCount ?? 0) + (unlinked.authBlockedCount ?? 0),
+      }
       : {}),
     ...(capacity ? { channelsUsed: capacity.guildTotal } : {}),
     ...(stoppedReason ? { stoppedReason } : {}),

@@ -335,7 +335,16 @@ describe("removeGuildMember — the free-tier kick", () => {
     expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u%2F1`);
     expect(init.method).toBe("DELETE");
     expect(init.headers.Authorization).toBe("Bot bot-token");
+    expect(init.headers["X-Audit-Log-Reason"]).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("sends an optional audit-log reason, URL-encoded", async () => {
+    fetchMock.mockResolvedValue(res(null, 204));
+    await removeGuildMember("bot-token", "g1", "u1", "Ripple: not linked by the deadline");
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers["X-Audit-Log-Reason"]).toBe("Ripple%3A%20not%20linked%20by%20the%20deadline");
+    expect(init.headers.Authorization).toBe("Bot bot-token");
   });
 
   it("treats a 404 as already gone", async () => {
