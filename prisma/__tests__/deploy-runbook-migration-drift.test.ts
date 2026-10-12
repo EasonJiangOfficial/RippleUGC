@@ -448,11 +448,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // -> plain index, no row touched). Read-only preflight at 06:34:44 UTC: 183
 // applied (creator_expenses landed with the #1755 build), this one pending,
 // zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 184;
+// 184 -> 185 on 2026-10-12: 20261012140000_user_discord_link_deadline_banner_dismissed (one
+// additive boolean, no backfill). Read-only preflight at 17:35:13 UTC: 184
+// applied (swello_creator_shared landed with the #1759 build), this one pending,
+// zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 185;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261006060000_swello_creator_shared",
+  "20261012140000_user_discord_link_deadline_banner_dismissed",
 ];
 
 function migrationDirs(): string[] {
