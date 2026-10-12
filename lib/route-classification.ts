@@ -111,8 +111,13 @@ export function classifyRoute(pathname: string): RouteClassification {
   // does NOT match "/invite/abc", so without it a logged-out visitor is bounced
   // to /login and a fresh authenticated creator is bounced into onboarding —
   // in both cases they never reach the join.
+  //   /team-invite/[token] — staff (editor/VA/manager) accept page. It runs its
+  //     own register/verify flow, so a logged-out visitor must NOT be bounced
+  //     to /login and a confined editor must not meet the creator plan gate.
   const isInvitePage =
-    pathname.startsWith("/invites") || pathname.startsWith("/invite/");
+    pathname.startsWith("/invites") ||
+    pathname.startsWith("/invite/") ||
+    pathname.startsWith("/team-invite/");
   // /pricing and /pricing/decide both render without the app shell. The
   // decision page is a full-screen trial gate — keeping the sidebar off it
   // means an expired-trial user cannot navigate away without deciding.

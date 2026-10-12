@@ -87,6 +87,45 @@ describe("middleware — team-invite accept surface, EXISTING editor (second sea
   });
 });
 
+/** A VA seat holder: confined to /va by the VA block, which BUG 2 had missed. */
+const VA_TOKEN = {
+  role: "CREATOR",
+  teamMemberships: [{ role: "VA", orgType: "BRAND" }],
+};
+
+describe("middleware — team-invite accept surface, EXISTING VA", () => {
+  beforeEach(() => {
+    mockGetToken.mockResolvedValue(VA_TOKEN);
+  });
+
+  it("REGRESSION: a VA reaches the /team-invite landing page", async () => {
+    const res = await middleware(reqFor("/team-invite/rawTok123"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("admits a VA to the invite metadata GET", async () => {
+    expect((await middleware(reqFor("/api/team-invite/rawTok123"))).status).toBe(
+      200,
+    );
+  });
+
+  it("admits a VA to the accept POST", async () => {
+    const res = await middleware(
+      reqFor("/api/team-invite/rawTok123/accept", "POST"),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("keeps a VA confined everywhere else (invite MANAGEMENT, nested path)", async () => {
+    expect(
+      (await middleware(reqFor("/api/brand/team/invite-link", "POST"))).status,
+    ).toBe(403);
+    const nested = await middleware(reqFor("/team-invite/rawTok123/extra"));
+    expect(nested.headers.get("location")).toContain("/va");
+  });
+});
+
 describe("middleware — the exemption stays TIGHTLY scoped", () => {
   beforeEach(() => {
     mockGetToken.mockResolvedValue(EDITOR_TOKEN);

@@ -51,7 +51,17 @@ export default function TeamInviteAcceptPage({
 }) {
   const { token } = use(params);
   const router = useRouter();
-  const { data: session, status: authStatus } = useSession();
+  const { data: session, status: authStatus, update: updateSession } = useSession();
+  // The JWT was minted before this seat existed. Refresh its team claims
+  // (lib/auth.ts `trigger === "update"`) so the redirect below lands in the
+  // new workspace instead of bouncing through /dashboard. Best effort.
+  const refreshClaims = async () => {
+    try {
+      await updateSession();
+    } catch {
+      /* the periodic claim re-check still settles it */
+    }
+  };
   const toast = useToast();
 
   const [meta, setMeta] = useState<InviteMeta | null>(null);
@@ -110,9 +120,12 @@ export default function TeamInviteAcceptPage({
         toast.error(data.error ?? "Could not join");
         return;
       }
-      toast.success(`Joined ${orgName}!`);
-      // A pre-existing session's membership claims refresh on the periodic
-      // re-check; navigate now and the workspace guard settles within minutes.
+      toast.success(
+        data.alreadyMember
+          ? `You're already on ${orgName}'s team`
+          : `Joined ${orgName}!`,
+      );
+      await refreshClaims();
       router.push(data.redirectTo ?? "/");
       router.refresh();
     } catch {
@@ -171,7 +184,12 @@ export default function TeamInviteAcceptPage({
       toast.error(data.error ?? "Could not join");
       return false;
     }
-    toast.success(`Welcome to ${orgName}!`);
+    toast.success(
+      data.alreadyMember
+        ? `You're already on ${orgName}'s team`
+        : `Welcome to ${orgName}!`,
+    );
+    await refreshClaims();
     router.push(data.redirectTo ?? "/");
     router.refresh();
     return true;

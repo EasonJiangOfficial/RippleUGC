@@ -1,6 +1,8 @@
 "use client";
 
 import { isCreatorCapable } from "@/lib/creator/capability";
+import { sessionIsEditor } from "@/lib/editor/session";
+import { sessionIsVa } from "@/lib/va/session";
 import { isCreatorPlanGateRoute } from "@/lib/route-classification";
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
@@ -28,12 +30,26 @@ import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
  */
 export function TrialGate({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
-  const user = session?.user as { role?: string; isCreatorEnabled?: boolean } | undefined;
+  const user = session?.user as
+    | {
+        role?: string;
+        isCreatorEnabled?: boolean;
+        teamMemberships?: { role?: string; orgType?: string }[];
+      }
+    | undefined;
   const pathname = usePathname();
   const role = user?.role;
   // Share the canonical creator capability rule, and fetch only on routes
   // where a creator subscription can require a decision.
-  const enabled = status === "authenticated" && isCreatorCapable(user) && isCreatorPlanGateRoute(pathname ?? "", role);
+  // A confined EDITOR / VA (no creator opt-in) is 403'd by the edge on
+  // GET /api/user/plan (middleware.ts editor + VA blocks), so never fetch it.
+  const confinedStaff =
+    (sessionIsEditor(user) || sessionIsVa(user)) && user?.isCreatorEnabled !== true;
+  const enabled =
+    status === "authenticated" &&
+    !confinedStaff &&
+    isCreatorCapable(user) &&
+    isCreatorPlanGateRoute(pathname ?? "", role);
 
   return (
     <PlanStatusProvider enabled={enabled}>
