@@ -119,16 +119,29 @@ function WithJoinLink({
   sentenceKey,
   t,
   inviteUrl,
+  linked,
 }: {
   sentenceKey: "discord.description" | "discord.notConnected";
   t: Translator<"workspace">;
   inviteUrl?: string;
+  /** Whether this user has connected their Discord to Ripple. */
+  linked: boolean;
 }) {
   const [before, after = ""] = t(sentenceKey).split("{joinLink}");
+  // 2026-10-12 owner: members must "connect their discord by October 15th or
+  // they will be removed". Joining through the public COMMUNITY invite never
+  // links a Ripple account, so an unlinked creator gets the words as plain
+  // text and joins through the Connect button instead. The editor invite (a
+  // different URL, passed by the editor pages) stays a link.
+  const isCommunityInvite = (inviteUrl ?? DISCORD_INVITE_URL) === DISCORD_INVITE_URL;
   return (
     <>
       {before}
-      <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
+      {isCommunityInvite && !linked ? (
+        <span data-testid="discord-join-server-text">{t("discord.joinLink")}</span>
+      ) : (
+        <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
+      )}
       {after}
     </>
   );
@@ -347,7 +360,7 @@ export function DiscordConnectionCardView({
       <SettingsCardHeader
         icon={DiscordIcon}
         title="Discord"
-        description={<WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} />}
+        description={<WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} linked={linked} />}
       />
 
       <div className="space-y-4">
@@ -513,7 +526,7 @@ export function DiscordConnectionCardView({
            */
           <div data-testid="discord-not-connected" className="space-y-2.5">
             <p className="text-sm text-themed-muted">
-              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} />{" "}
+              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} linked={false} />{" "}
               {/* ⚠️ ENGLISH LITERAL ON PURPOSE, and the one string on this card
                   that is. It is pinned verbatim by DiscordConnectionCard.test
                   ("one step and not two") as the claim the `guilds.join` scope

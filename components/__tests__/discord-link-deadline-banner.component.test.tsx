@@ -13,7 +13,7 @@ import { DiscordLinkDeadlineBanner } from "@/components/DiscordLinkDeadlineBanne
 
 const ROW = "discord-link-deadline-banner";
 const STORAGE_KEY = "ripple:bannerDismissed:discordLinkDeadline";
-const UNLINKED = { discordLinked: false, adminRole: "USER", role: "USER" };
+const UNLINKED = { discordLinked: false, adminRole: "USER", role: "CREATOR" };
 
 function stubProfile(payload: Record<string, unknown>) {
   const fetchMock = vi.fn(

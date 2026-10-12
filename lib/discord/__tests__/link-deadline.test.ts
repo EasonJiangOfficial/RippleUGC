@@ -5,7 +5,7 @@ import {
 } from "@/lib/discord/link-deadline";
 
 const before = new Date("2026-10-13T12:00:00Z");
-const base = { discordLinked: false, adminRole: "USER", role: "USER" };
+const base = { discordLinked: false, adminRole: "USER", role: "CREATOR" };
 
 describe("shouldShowDiscordLinkDeadline", () => {
   it("shows for an unlinked creator before the deadline", () => {
@@ -28,6 +28,11 @@ describe("shouldShowDiscordLinkDeadline", () => {
     expect(show({ ...base, adminRole: "ADMIN" }, before)).toBe(false);
     expect(show({ ...base, role: "BRAND" }, before)).toBe(false);
     expect(show({ ...base, isEditorStaff: true }, before)).toBe(false);
+  });
+  it("hides for app-review (REVIEWER) accounts and VA seats", () => {
+    expect(show({ ...base, adminRole: "REVIEWER" }, before)).toBe(false);
+    expect(show({ ...base, role: "VA" }, before)).toBe(false);
+    expect(show({ ...base, role: "VA", isCreatorEnabled: true }, before)).toBe(true);
   });
   it("hides for coaching-only accounts but not for coaches with a creator account", () => {
     expect(show({ ...base, isCoachingAccount: true }, before)).toBe(false);

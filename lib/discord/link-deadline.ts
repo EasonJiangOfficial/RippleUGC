@@ -36,8 +36,12 @@ export function shouldShowDiscordLinkDeadline(
   if (now.getTime() >= Date.parse(DISCORD_LINK_DEADLINE_ISO)) return false;
   if (profile.discordLinked !== false) return false;
   if (profile.discordLinkDeadlineBannerDismissed) return false;
-  if (profile.adminRole === "ADMIN" || profile.role === "ADMIN") return false;
-  if (profile.role === "BRAND" || profile.isEditorStaff) return false;
+  // Full admins and app-review (REVIEWER) accounts never see it.
+  if (profile.adminRole === "ADMIN" || profile.adminRole === "REVIEWER") return false;
+  // Only creator accounts: role CREATOR, or a non-creator role that opted in
+  // to a creator account. BRAND and VA seats are org-side, not members.
+  if (profile.role !== "CREATOR" && profile.isCreatorEnabled !== true) return false;
+  if (profile.isEditorStaff) return false;
   if (profile.isCoachingAccount && profile.isCreatorEnabled !== true) return false;
   return true;
 }
