@@ -60,12 +60,13 @@ export const previewsFacebookCrosspost = (
   account: Pick<BatchSettingsAccount, "boostedFacebookCrosspost" | "swelloFacebookCrosspostAvailable">,
 ) => typeof choice === "boolean" ? choice : account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true;
 
-/** The value to store for a Facebook switch position: null when it equals what
- * the post would follow anyway, so the post keeps following the UGC deal. */
+/** The value to store for a Facebook switch position. An OFF is ALWAYS false,
+ * so a later Page relink or deal-ON cannot re-enable (and bill) it. An ON is
+ * null (follow the deal) only when the deal itself is ON, else true. */
 export const facebookChoice = (
   next: boolean,
-  account: Pick<BatchSettingsAccount, "boostedFacebookCrosspost" | "swelloFacebookCrosspostAvailable">,
-): boolean | null => next === previewsFacebookCrosspost(null, account) ? null : next;
+  account: Pick<BatchSettingsAccount, "boostedFacebookCrosspost">,
+): boolean | null => next ? (account.boostedFacebookCrosspost === true ? null : true) : false;
 
 /** Facebook seeds null (follow the UGC deal); the server resolves it once, at
  * authorization. A stored choice exists only where the creator differs. */

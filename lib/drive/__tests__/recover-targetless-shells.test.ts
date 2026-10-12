@@ -262,6 +262,25 @@ describe("recoverDriveTargetlessShells", () => {
     expect(result.targetsRestored).toBe(1);
     expect(h.txCreateMany).toHaveBeenCalledWith({ data: [{ connectedAccountId: "acc-ig", status: "SCHEDULED", scheduledPostId: "post-1" }], skipDuplicates: true });
   });
+  it("never creates boosted YouTube Swello consent from the folder's current settings", async () => {
+    h.findManyPosts.mockResolvedValue([orphan({ premiumRail: true })]);
+    h.findManyAccounts.mockResolvedValueOnce([{ id: "acc-ig", platform: "INSTAGRAM", username: "creator" }, { id: "acc-yt", platform: "YOUTUBE", username: "yt" }]);
+    const folder = await h.findFirstFolder();
+    h.findFirstFolder.mockResolvedValue({ ...folder, youtubePrivacy: "public", youtubeMadeForKids: false });
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.targetsRestored).toBe(1);
+    expect(h.txCreateMany).toHaveBeenCalledWith({ data: [{ connectedAccountId: "acc-ig", status: "SCHEDULED", scheduledPostId: "post-1" }], skipDuplicates: true });
+  });
+  it("holds a boosted YouTube-only shell for review instead of deleting it", async () => {
+    h.findManyPosts.mockResolvedValue([orphan({ premiumRail: true })]);
+    h.findManyAccounts.mockResolvedValueOnce([{ id: "acc-yt", platform: "YOUTUBE", username: "yt" }]);
+    const folder = await h.findFirstFolder();
+    h.findFirstFolder.mockResolvedValue({ ...folder, youtubePrivacy: "public", youtubeMadeForKids: false });
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.skippedIdentityUnknownIds).toContain("post-1");
+    expect(h.txCreateMany).not.toHaveBeenCalled();
+    expect(h.deleteStorageObject).not.toHaveBeenCalled();
+  });
   it("holds unknown historical intent instead of inheriting current folder consent", async () => {
     h.findManyPosts.mockResolvedValue([orphan()]);
     const folder = await h.findFirstFolder();

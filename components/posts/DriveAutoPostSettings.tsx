@@ -2388,6 +2388,7 @@ export function DriveAutoPostSettings({
                             showTitle={false}
                             showCategory={rep.provider === "YOUTUBE_DIRECT"}
                           />
+                          {driveRail === "BOOSTED" && (driveYoutube.privacy !== "public" || driveYoutube.madeForKids !== false) && <p data-testid="drive-boosted-youtube-note" className="text-xs text-themed-muted">Boosted posting needs YouTube set to Public and not made for kids. Until then, YouTube is skipped for this folder.</p>}
                         </div>
                       );
                     })()}

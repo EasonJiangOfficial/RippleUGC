@@ -1274,10 +1274,11 @@ export function PlannerSlideout({
   });
   // Facebook shares Instagram's remote target but adds one billable platform.
   const scheduleBillablePlatforms = selectedAccounts.size + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(swelloInstagramByAccount[a.id], a)).length : 0);
-  // A target not yet sent to Swello follows the UGC deal while its value is
-  // null; a sent one shows only what was stamped. Display only: the server
+  // A target not yet authorized follows the UGC deal while its value is null;
+  // once the post is authorized (publishTransport "SWELLO") the server never
+  // stamps again, so only what was stored shows. Display only: the server
   // decides at authorization.
-  const isPreSend = (t: { status: string }) => t.status === "SCHEDULED" || t.status === "PENDING_APPROVAL";
+  const isPreSend = (t: { status: string }) => (existingPost?.publishTransport == null || existingPost.publishTransport === "SWELLO_PENDING") && (t.status === "SCHEDULED" || t.status === "PENDING_APPROVAL");
   const fbOn = (t: NonNullable<typeof existingPost>["targets"][number]) => isPreSend(t)
     ? previewsFacebookCrosspost(t.igFacebookCrosspost, existingInstagramAccount(t.connectedAccount.id) ?? { boostedFacebookCrosspost: null, swelloFacebookCrosspostAvailable: false })
     : t.igFacebookCrosspost === true;

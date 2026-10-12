@@ -109,15 +109,17 @@ describe("batch post settings", () => {
     expect(seeded.swelloDefaultsByAccount).toEqual({ tt: true, yt: true });
     expect(seeded.facebookByAccount).toEqual({ ig: null });
   });
-  it("stores a Facebook choice only when it differs from what the post would follow", () => {
+  it("always stores a per-post OFF as false; an ON follows the deal only when the deal is ON", () => {
     const on = { boostedFacebookCrosspost: true, swelloFacebookCrosspostAvailable: true };
     const off = { boostedFacebookCrosspost: false, swelloFacebookCrosspostAvailable: true };
     const unlinked = { boostedFacebookCrosspost: true, swelloFacebookCrosspostAvailable: false };
     expect(facebookChoice(true, on)).toBeNull();
     expect(facebookChoice(false, on)).toBe(false);
-    expect(facebookChoice(false, off)).toBeNull();
+    // An OFF must stick: storing null here lets a later deal-ON or relink re-enable and bill it.
+    expect(facebookChoice(false, off)).toBe(false);
     expect(facebookChoice(true, off)).toBe(true);
-    expect(facebookChoice(false, unlinked)).toBeNull();
+    expect(facebookChoice(false, unlinked)).toBe(false);
+    expect(facebookChoice(true, unlinked)).toBeNull();
   });
   it("previews the extra Facebook platform only for an explicit choice or a deal ON with the Page linked", () => {
     expect(previewsFacebookCrosspost(undefined, { boostedFacebookCrosspost: true, swelloFacebookCrosspostAvailable: false })).toBe(false);

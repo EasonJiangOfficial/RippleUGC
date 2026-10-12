@@ -88,10 +88,10 @@ it("blocks a saved Facebook ON after Facebook loss until the creator turns it of
   await open({ marker: true, facebook: false });
   expect(fb()).toBeChecked(); expect(fb()).toBeEnabled();
   noTrial(); save(); expect(f.bodies).toHaveLength(0);
-  // OFF is what an unlinked account follows, so the saved ON is cleared to follow.
+  // A creator's OFF is stored as false, so a later relink cannot re-enable it.
   fireEvent.click(fb()); expect(fb()).not.toBeChecked(); expect(fb()).toBeDisabled();
   save(); await waitFor(() => expect(f.bodies).toHaveLength(1));
-  expect(f.bodies[0]).not.toHaveProperty("instagramSettings");
+  expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: false });
 });
 it("drops Facebook back to the safe default after account expansion and a rail round trip", async () => {
   await open({ marker: true, extra: true }); expect(fb()).toBeChecked();
@@ -120,9 +120,10 @@ it("does not revive Trial Reels when Facebook is toggled on and off on Boosted",
   fireEvent.click(fb()); fireEvent.click(fb());
   noTrial(); save();
   await waitFor(() => expect(f.bodies).toHaveLength(1));
-  // ON then OFF is back on the deal, so no choice is saved and no Trial Reel returns.
-  expect(f.bodies[0]).not.toHaveProperty("instagramSettings");
-  expect(f.bodies[0].igTrialReelType).toBeNull();
+  // ON then OFF stores an explicit OFF (never "follow"), and no Trial Reel returns.
+  expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: false });
+  // The Swello shape carries no Trial Reel field at all.
+  expect(f.bodies[0].igTrialReelType ?? null).toBeNull();
 });
 it("allows saved IG-only mode without Facebook capability", async () => {
   await open({ marker: false, facebook: false });

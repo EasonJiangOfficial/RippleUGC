@@ -26,7 +26,7 @@ it("is a switch, writes nothing on mount, and follows the deal when it has no ch
   expect(fbSwitch()).toHaveAttribute("aria-checked", "true");
   expect(onChange).not.toHaveBeenCalled();
 });
-it("emits null when the choice equals the deal, and the choice when it differs", () => {
+it("deal ON + linked: turning OFF stores false; OFF then ON goes back to null", () => {
   const onChange = vi.fn();
   const view = render(<SwelloInstagramSettings accountId="a" username="handle" value={null} onChange={onChange} available facebookAvailable defaultFacebook />);
   fireEvent.click(fbSwitch());
@@ -35,9 +35,24 @@ it("emits null when the choice equals the deal, and the choice when it differs",
   expect(fbSwitch()).toHaveAttribute("aria-checked", "false");
   fireEvent.click(fbSwitch());
   expect(onChange).toHaveBeenLastCalledWith(null);
-  view.rerender(<SwelloInstagramSettings accountId="a" username="handle" value={null} onChange={onChange} available facebookAvailable defaultFacebook={false} />);
+});
+it("deal OFF: turning ON stores true", () => {
+  const onChange = vi.fn();
+  render(<SwelloInstagramSettings accountId="a" username="handle" value={null} onChange={onChange} available facebookAvailable defaultFacebook={false} />);
   fireEvent.click(fbSwitch());
   expect(onChange).toHaveBeenLastCalledWith(true);
+});
+it("deal OFF + explicit true: turning OFF stores false, never null", () => {
+  const onChange = vi.fn();
+  render(<SwelloInstagramSettings accountId="a" username="handle" value onChange={onChange} available facebookAvailable defaultFacebook={false} />);
+  fireEvent.click(fbSwitch());
+  expect(onChange).toHaveBeenLastCalledWith(false);
+});
+it("deal ON + Page unlinked + explicit true: turning OFF stores false, so a relink cannot re-enable it", () => {
+  const onChange = vi.fn();
+  render(<SwelloInstagramSettings accountId="a" username="handle" value onChange={onChange} available facebookAvailable={false} defaultFacebook />);
+  fireEvent.click(fbSwitch());
+  expect(onChange).toHaveBeenLastCalledWith(false);
 });
 it("does not follow a deal that is ON when the Page is not linked", () => {
   render(<SwelloInstagramSettings accountId="a" username="handle" value={null} onChange={vi.fn()} available facebookAvailable={false} defaultFacebook />);
@@ -55,9 +70,9 @@ it("lets a creator turn Facebook OFF after it becomes unavailable, never back ON
   const view = render(<SwelloInstagramSettings accountId="a" username="handle" value onChange={onChange} available facebookAvailable={false} />);
   expect(screen.getByRole("alert").textContent).toMatch(/Facebook crossposting is unavailable/);
   fireEvent.click(fbSwitch());
-  // Off equals what an unlinked account follows, so it goes back to null.
-  expect(onChange).toHaveBeenCalledWith(null);
-  view.rerender(<SwelloInstagramSettings accountId="a" username="handle" value={null} onChange={onChange} available facebookAvailable={false} />);
+  // A creator's OFF is always stored, never folded back into "follow".
+  expect(onChange).toHaveBeenCalledWith(false);
+  view.rerender(<SwelloInstagramSettings accountId="a" username="handle" value={false} onChange={onChange} available facebookAvailable={false} />);
   expect(fbSwitch()).toBeDisabled();
 });
 it("says whether the post follows the UGC deal or has its own choice", () => {

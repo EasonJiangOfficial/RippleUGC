@@ -171,10 +171,10 @@ it.each(["capability", "facebook", "rail"])("blocks held Facebook intent on %s l
   expect(f.toast.error).toHaveBeenCalled();
   expect(request.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
   if (loss !== "facebook") return;
-  // Turning it OFF equals what the post would follow without a Page (off), so
-  // it saves as "follow": the native shape, which stores NULL on a boosted post.
+  // A creator's OFF always saves as an explicit false, never "follow": a later
+  // Page relink or deal-ON must not re-enable (and bill) it.
   fireEvent.click(fb()); expect(fb()).not.toBeChecked(); fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
-  await waitFor(() => expect(request.mock.calls.find(([, options]) => options?.method === "PATCH")?.[1]?.body).toBe(JSON.stringify({ instagramSettings: { mapped: { trialReel: false, trialReelType: "manual" } } })));
+  await waitFor(() => expect(request.mock.calls.find(([, options]) => options?.method === "PATCH")?.[1]?.body).toBe(JSON.stringify({ instagramSettings: { mapped: { mode: "SWELLO", facebookCrosspost: false } } })));
 });
 
 // ─── The owner's case: the UGC deal has Facebook ON and the Page is linked ───
@@ -229,4 +229,13 @@ it("deal ON: an already-sent NULL target never shows a Facebook row", async () =
   render(<PlannerSlideout {...dealOnProps} existingPostId="post" />);
   await screen.findAllByText("Synthetic");
   expect(screen.queryByText(/Cross-posted via Instagram/)).toBeNull();
+});
+// An authorized post (publishTransport "SWELLO") is never stamped again, so a
+// NULL target shows what is stored even while it is still SCHEDULED.
+it.each([["SWELLO", false], ["SWELLO_PENDING", true], [null, true]] as const)("deal ON: a SCHEDULED NULL target with transport %s follows the deal: %s", async (publishTransport, follows) => {
+  const post = draftVideoPost({ publishTransport, targets: [{ id: "target", status: "SCHEDULED", igFacebookCrosspost: null, igTrialReelType: null, connectedAccount: dealOn, metrics: null }] });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: url === "/api/posts/post", json: async () => url === "/api/posts/post" ? post : {} })));
+  render(<PlannerSlideout {...dealOnProps} existingPostId="post" />);
+  expect(await screen.findByText(follows ? /standard Reel · Facebook on · UGC deal setting/ : /standard Reel · Instagram only · UGC deal setting/)).toBeInTheDocument();
+  expect(screen.queryByText(/Cross-posted via Instagram/) !== null).toBe(follows);
 });
