@@ -2502,6 +2502,9 @@ const SURFACES: Surface[] = [
     },
   })),
 
+  // Admin → Boosted accounts: deal picker grouped by creator (owner 2026-10-12).
+  { slug: "admin-boosted-by-creator", path: "/review/harness/admin-boosted-by-creator" },
+
   // ═══ Admin per-user costs — sort + community/brand filters ═══
   // The REAL AdminCostsPerUserSection behind a stubbed transport that applies
   // the REAL comparator/filter, so each ordering below is the shipped logic.
