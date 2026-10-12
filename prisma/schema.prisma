@@ -1480,6 +1480,10 @@ model Campaign {
   // no rows. Boosting is only ever an explicit, purchased act.
   fulfilment       CampaignFulfilment @default(NORMAL)
 
+  /// Deal-level default for boosted Instagram targets: also post to the linked Facebook Page.
+  /// Applied only when Swello reports facebook_linked. Copied onto each NEW target; never rewrites existing posts.
+  boostedFacebookCrosspost Boolean @default(true)
+
   // WHEN boosting was turned on. Null for every NORMAL campaign, and null is
   // what all 195 existing rows get (no backfill — see the migration).
   //
@@ -1840,7 +1844,7 @@ enum Platform {
 }
 
 model ConnectedAccount {
-  /// Admin choice for new Boosted Instagram targets. Null is not consent.
+  /// DEPRECATED 2026-10-12: superseded by Campaign.boostedFacebookCrosspost. No reader or writer. Drop in a later migration.
   boostedFacebookCrosspost Boolean?
   /// Optional admin-owned public Facebook account URL for analytics scraping.
   /// This does not connect Facebook or affect Instagram cross-post publishing.

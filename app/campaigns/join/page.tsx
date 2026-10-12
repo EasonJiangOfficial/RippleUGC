@@ -187,6 +187,12 @@ export default function JoinCampaignWizardPage() {
   // synchronously (a notes edit merges here immediately before onFinish fires,
   // with no async state-flush race).
   const editsRef = useRef<Record<string, unknown>>({});
+  // Step 6's Facebook cross-post switch (boosted only). ON by default. The
+  // value rides in editsRef, so it is sent in the Finish body and survives a
+  // reload with the other edits; this state only drives the switch.
+  const [facebookCrosspost, setFacebookCrosspost] = useState<boolean>(
+    () => (editsRef.current.boostedFacebookCrosspost as boolean | undefined) ?? true,
+  );
   // The master id (= the preview's id) is the commit target for the finish POST
   // AND the sessionStorage persistence key across the OAuth round-trip.
   const masterIdRef = useRef<string | null>(null);
@@ -411,6 +417,7 @@ export default function JoinCampaignWizardPage() {
         setFulfilment((saved?.fulfilment as FulfilmentValue | undefined) ?? "NORMAL");
         setBasicsDraft(saved?.basicsDraft);
         setNotesDraft(saved?.notesDraft);
+        setFacebookCrosspost(restoredEdits.boostedFacebookCrosspost !== false);
         // The live current-step draft only matters if we land back on the
         // EXACT step that captured it — a same-tab OAuth/error return forces
         // the connect step regardless of where the draft was captured, in
@@ -584,6 +591,13 @@ export default function JoinCampaignWizardPage() {
             // pick covered.
             body: JSON.stringify({
               ...editsRef.current,
+              // Step 6 shows Facebook ON unless the joiner turned it off, and a
+              // re-link writes only a value it is sent: always send what the
+              // switch shows, so an untouched ON is never silently left OFF.
+              // NORMAL never shows the switch, so it sends nothing new.
+              ...(fulfilmentRef.current === "BOOSTED"
+                ? { boostedFacebookCrosspost: editsRef.current.boostedFacebookCrosspost !== false }
+                : {}),
               connectedPlatforms: Array.from(connectedPlatformsRef.current),
               connectedAccountIds: selectedAccountIdsRef.current,
             }),
@@ -893,6 +907,12 @@ export default function JoinCampaignWizardPage() {
       {step === 6 && fulfilment === "BOOSTED" && (
         <StepPartnerCall
           campaign={null}
+          facebookCrosspost={facebookCrosspost}
+          onFacebookCrosspostChange={(next) => {
+            editsRef.current = { ...editsRef.current, boostedFacebookCrosspost: next };
+            setFacebookCrosspost(next);
+            persistState();
+          }}
           onNext={() => goToStep(7)}
           onBack={() => goToStep(5)}
           stepNumber={6}
@@ -931,6 +951,7 @@ export default function JoinCampaignWizardPage() {
           finishError={finishError}
           brandControlled={brandControlled}
           fulfilment={fulfilment}
+          facebookCrosspost={facebookCrosspost}
           boostError={boostError}
           onSkipBoost={handleSkipBoostAndFinish}
         />

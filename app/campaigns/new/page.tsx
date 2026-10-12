@@ -451,6 +451,22 @@ export default function CreateCampaignWizardPage() {
     ],
   );
 
+  // Step 6's Facebook cross-post switch. The row exists by then, so this
+  // PATCHes through saveCampaign; the switch shows the SAVED value (not
+  // optimistic) and a refusal shows under it.
+  const [facebookCrosspostError, setFacebookCrosspostError] = useState<string | null>(null);
+  const [savingFacebookCrosspost, setSavingFacebookCrosspost] = useState(false);
+  const handleFacebookCrosspostChange = useCallback(
+    (next: boolean) => {
+      setSavingFacebookCrosspost(true);
+      setFacebookCrosspostError(null);
+      void saveCampaign({ boostedFacebookCrosspost: next })
+        .then((error) => setFacebookCrosspostError(error))
+        .finally(() => setSavingFacebookCrosspost(false));
+    },
+    [saveCampaign],
+  );
+
   const handleFinish = useCallback((maxChargeCredits?: number) => {
     if (finishing || !campaign || !fulfilment) return;
     setFinishing(true);
@@ -674,6 +690,10 @@ export default function CreateCampaignWizardPage() {
         {step === 6 && campaign && fulfilment === "BOOSTED" && (
           <StepPartnerCall
             campaign={campaign}
+            facebookCrosspost={campaign.boostedFacebookCrosspost}
+            onFacebookCrosspostChange={handleFacebookCrosspostChange}
+            facebookCrosspostError={facebookCrosspostError}
+            savingFacebookCrosspost={savingFacebookCrosspost}
             onNext={() => goToStep(7)}
             onBack={() => goToStep(5)}
             stepNumber={6}

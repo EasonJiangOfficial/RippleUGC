@@ -53,10 +53,19 @@ const EMPTY_SETTINGS: BatchPostSettings = {
   facebookByAccount: {},
 };
 
+/** Cost previews count the extra Facebook platform for an explicit choice, or
+ * else only where the deal is ON and the Page is linked, like the seeds. */
+export const previewsFacebookCrosspost = (
+  choice: boolean | null | undefined,
+  account: Pick<BatchSettingsAccount, "boostedFacebookCrosspost" | "swelloFacebookCrosspostAvailable">,
+) => typeof choice === "boolean" ? choice : account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true;
+
+/** Facebook seeds true only where the deal is ON and the Page is linked. An
+ * unavailable account seeds no choice: the deal value is not link-gated. */
 export function seedBatchPostSettings(rail: PostRail, accounts: ReadonlyArray<BatchSettingsAccount>): BatchPostSettings {
   const selected = accounts.filter(account => accountMatchesRail(account, rail));
   return { ...EMPTY_SETTINGS, rail, selectedAccountIds: selected.map(account => account.id),
-    facebookByAccount: Object.fromEntries(selected.filter(account => account.platform === "INSTAGRAM").map(account => [account.id, rail === "BOOSTED" && account.swelloInstagramAvailable === true ? account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true : account.boostedFacebookCrosspost ?? null])),
+    facebookByAccount: Object.fromEntries(selected.filter(account => account.platform === "INSTAGRAM").map(account => [account.id, rail === "BOOSTED" && account.swelloInstagramAvailable === true ? account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true : null])),
     swelloDefaultsByAccount: Object.fromEntries(selected.filter(account => rail === "BOOSTED" && ((account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable) || (account.platform === "YOUTUBE" && account.swelloYouTubeDefaultsAvailable))).map(account => [account.id, true])),
   };
 }

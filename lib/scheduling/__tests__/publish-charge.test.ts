@@ -480,7 +480,7 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) => where.id === row.id ? { ...row } : null),
         update: vi.fn(async ({ data }: { data: { publishTransport: string } }) => Object.assign(row, data)),
       },
-      postTarget: { findMany: vi.fn(async () => [{ id: "target", connectedAccountId: "ig", connectedAccount: { boostedFacebookCrosspost: null } }]) },
+      postTarget: { findMany: vi.fn(async () => [{ id: "target", connectedAccountId: "ig", connectedAccount: { swelloAccountMapping: null } }]) },
     };
     await createScheduledPostRow(intent({ tx: tx as never }), async () => ({ id: POST }));
 

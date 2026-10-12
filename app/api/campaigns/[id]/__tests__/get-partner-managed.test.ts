@@ -93,8 +93,8 @@ describe("GET /api/campaigns/[id] — partnerManaged projection", () => {
     { change: { creatorMapping: { campaignId: CAMPAIGN_ID, creatorUserId: "other", revokedAt: null } }, expected: null },
     { change: { creatorMapping: { campaignId: CAMPAIGN_ID, creatorUserId: USER_ID, revokedAt: new Date() } }, expected: null },
   ])("exposes only scoped, active Facebook capability ($expected)", async ({ change, expected }) => {
-    mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign({ connectedAccounts: [partnerAccount({
-      platform: "INSTAGRAM", boostedFacebookCrosspost: true, providerAccountId: "470", platformUserId: "partner:swello:470",
+    mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign({ boostedFacebookCrosspost: true, connectedAccounts: [partnerAccount({
+      platform: "INSTAGRAM", providerAccountId: "470", platformUserId: "partner:swello:470",
       swelloAccountMapping: { remoteAccountId: 470, connectedAccountId: "acct-partner", platform: "INSTAGRAM", schedulable: true, facebookLinked: true,
         creatorMapping: { campaignId: CAMPAIGN_ID, creatorUserId: USER_ID, revokedAt: null }, ...change },
     })] }));
@@ -103,6 +103,20 @@ describe("GET /api/campaigns/[id] — partnerManaged projection", () => {
     expect(body.connectedAccounts[0].boostedFacebookCrosspost).toBe(true);
     expect(body.connectedAccounts[0].swelloFacebookLinked).toBe(expected);
     expect(body.connectedAccounts[0]).not.toHaveProperty("swelloAccountMapping");
+  });
+  it.each([true, false])("fills the per-account Facebook default from the deal (%s) on the partner Instagram row only", async deal => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign({ boostedFacebookCrosspost: deal, connectedAccounts: [
+      partnerAccount({ id: "ig", platform: "INSTAGRAM" }),
+      partnerAccount({ id: "tt", platform: "TIKTOK" }),
+      partnerAccount({ id: "ig-direct", platform: "INSTAGRAM", provider: "META_DIRECT" }),
+    ] }));
+    const body = await (await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params())).json();
+    expect(body.boostedFacebookCrosspost).toBe(deal);
+    expect(body.connectedAccounts.map((a: { id: string; boostedFacebookCrosspost: unknown }) => [a.id, a.boostedFacebookCrosspost])).toEqual([
+      ["ig", deal], ["tt", null], ["ig-direct", null],
+    ]);
+    // The retired per-account column is not read.
+    expect(mocks.prisma.campaign.findFirst.mock.calls[0][0].include.connectedAccounts.select).not.toHaveProperty("boostedFacebookCrosspost");
   });
   it.each([{ providerAccountId: null }, { providerAccountId: "471" }, { platformUserId: "partner:legacy" }, { platformUserId: "partner:swello:471" }])("refuses stale local identity %j", async patch => {
     mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign({ connectedAccounts: [partnerAccount({

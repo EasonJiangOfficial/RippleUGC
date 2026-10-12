@@ -37,6 +37,7 @@ const campaign: WizardCampaign = {
   flatRateEnabled: false,
   flatRateAmount: null,
   requiredPlatforms: [],
+  boostedFacebookCrosspost: true,
 };
 
 describe("StepDailyLimit — 'Auto Poster' copy sweep", () => {

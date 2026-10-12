@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchPostCost, batchPostLeadTime, batchPlatformGaps, seedBatchPostSettings, resolveBatchPostSettings, serializeBatchPostSettings, type BatchPostSettingsByRef } from "../batch-post-settings";
+import { previewsFacebookCrosspost, batchPostCost, batchPostLeadTime, batchPlatformGaps, seedBatchPostSettings, resolveBatchPostSettings, serializeBatchPostSettings, type BatchPostSettingsByRef } from "../batch-post-settings";
 
 const accounts = [
   { id: "normal-ig", platform: "INSTAGRAM", provider: "META" },
@@ -103,6 +103,21 @@ describe("batch post settings", () => {
     ]);
     expect(seeded.swelloDefaultsByAccount).toEqual({ tt: true, yt: true });
     expect(seeded.facebookByAccount).toEqual({ ig: false });
+  });
+  it("previews the extra Facebook platform only for an explicit choice or a deal ON with the Page linked", () => {
+    expect(previewsFacebookCrosspost(undefined, { boostedFacebookCrosspost: true, swelloFacebookCrosspostAvailable: false })).toBe(false);
+    expect(previewsFacebookCrosspost(null, { boostedFacebookCrosspost: true })).toBe(false);
+    expect(previewsFacebookCrosspost(undefined, { boostedFacebookCrosspost: true, swelloFacebookCrosspostAvailable: true })).toBe(true);
+    expect(previewsFacebookCrosspost(undefined, { boostedFacebookCrosspost: false, swelloFacebookCrosspostAvailable: true })).toBe(false);
+    expect(previewsFacebookCrosspost(true, { boostedFacebookCrosspost: false, swelloFacebookCrosspostAvailable: false })).toBe(true);
+    expect(previewsFacebookCrosspost(false, { boostedFacebookCrosspost: true, swelloFacebookCrosspostAvailable: true })).toBe(false);
+  });
+  it("seeds no Facebook choice for a Boosted Instagram account Swello cannot post to, even with the deal ON", () => {
+    const seeded = seedBatchPostSettings("BOOSTED", [{ id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: false, swelloFacebookCrosspostAvailable: true, boostedFacebookCrosspost: true }]);
+    expect(seeded.facebookByAccount).toEqual({ ig: null });
+    const resolved = resolveBatchPostSettings({ ref: "row", settingsByRef: { row: seeded }, campaignAccounts: [{ id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: false, swelloFacebookCrosspostAvailable: true, boostedFacebookCrosspost: true }] });
+    expect(serializeBatchPostSettings(resolved)).not.toHaveProperty("instagramSettings");
+    expect(batchPostCost(resolved).destinations).toBe(1);
   });
   it("does not carry a saved Facebook-on preference through lost eligibility", () => {
     const seeded = seedBatchPostSettings("BOOSTED", [{ id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: false, boostedFacebookCrosspost: true }]);

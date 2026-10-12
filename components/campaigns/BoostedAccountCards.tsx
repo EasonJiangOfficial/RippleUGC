@@ -61,8 +61,16 @@
  * by structure and by words, exactly as the button used to carry it, without
  * offering a fifth way to book the same call.
  *
- * ⛔ THIS IS PRESENTATION OVER AN EXISTING REFUSAL, NEVER A NEW WRITE PATH.
- * There is no connect button, no disconnect button and no form here, because
+ * ⛳ ONE SWITCH, 2026-10-12: "Cross-post to Facebook" on the Facebook card. It is
+ * the deal's own setting (Campaign.boostedFacebookCrosspost, ON by default),
+ * so it is the creator's to change. The write goes through
+ * `onFacebookCrosspostChange`: the deal page PATCHes /api/campaigns/[id]; this
+ * component still makes no network call. ON is a saved choice even before the
+ * Facebook Page is linked; the per-Instagram-row line says where posts go.
+ * Attach and detach are still refused.
+ *
+ * ⛔ THIS IS PRESENTATION OVER AN EXISTING REFUSAL, NEVER A NEW WRITE PATH FOR
+ * ACCOUNTS. There is no connect button, no disconnect button and no form here, because
  * `refuseAdminControlledCampaignWrite` (lib/connected-account/campaign-bind-
  * guard.ts) already refuses a creator attaching or removing an account on an
  * admin-controlled deal. This component only stops the UI from offering an
@@ -72,6 +80,7 @@
 import { Instagram, Youtube } from "lucide-react";
 
 import { BoostedMark } from "@/components/posts/BoostedMark";
+import { Switch } from "@/components/shadcn/switch";
 import { TikTokIcon, FacebookIcon } from "@/components/ui/PlatformIcon";
 import { PENDING_BOOST_NOTE } from "@/lib/creator/partner-call";
 import { formatHandle } from "@/lib/platform-display";
@@ -79,7 +88,6 @@ import { formatHandle } from "@/lib/platform-display";
 export interface BoostedRailAccount {
   readonly platform: string;
   readonly username: string;
-  readonly boostedFacebookCrosspost?: boolean | null;
   readonly swelloFacebookLinked?: boolean | null;
 }
 
@@ -108,13 +116,34 @@ export interface BoostedAccountCardsProps {
    * either way (book the call, the partner does the rest).
    */
   readonly pending: boolean;
+  /** The deal's Facebook cross-post setting (Campaign.boostedFacebookCrosspost). */
+  readonly facebookCrosspost: boolean;
+  /**
+   * Set = the switch renders (also with no Instagram account yet). The page
+   * owns the PATCH; this component stays fetch-free.
+   */
+  readonly onFacebookCrosspostChange?: (next: boolean) => void;
+  /** True while the PATCH is in flight: the switch locks, it never flips early. */
+  readonly savingFacebookCrosspost?: boolean;
+}
+
+/** One Instagram row's Facebook line. ON is a saved choice; the link gate is applied per post. */
+function facebookStatusLine(on: boolean, linked: boolean | null | undefined): string {
+  if (!on) return "Off. Boosted posts go to Instagram only.";
+  if (linked === true) return "Cross-posting to Facebook";
+  if (linked === false) return "On, but no Facebook Page is linked yet. Posts go to Instagram only until a Ripple partner links it.";
+  return "On. We are still confirming the Facebook Page link. Posts go to Instagram only until then.";
 }
 
 export function BoostedAccountCards({
   accounts,
   pending,
+  facebookCrosspost,
+  onFacebookCrosspostChange,
+  savingFacebookCrosspost = false,
 }: BoostedAccountCardsProps) {
-  // ⛔ No state and no fetch. This is a pure read of what the partner has
+  const instagram = accounts.filter((a) => a.platform.toUpperCase() === "INSTAGRAM");
+  // ⛔ No fetch. This is a pure read of what the partner has
   // attached so far; the one booking action on the deal lives in
   // `BoostCampaignPanel`, directly above this grid in the same card.
   return (
@@ -164,19 +193,28 @@ export function BoostedAccountCards({
               </div>
 
               {key === "FACEBOOK" ? (
-                <div className="space-y-1.5">
-                  <p className="text-body-sm text-themed-muted">Boosted Facebook posts are cross-posted through Instagram.</p>
-                  {accounts.filter(a => a.platform.toUpperCase() === "INSTAGRAM").map(a => (
+                <div className="space-y-2">
+                  {onFacebookCrosspostChange && (
+                    <label className="flex items-center justify-between gap-3 text-body-sm font-medium text-themed">
+                      <span>Cross-post to Facebook</span>
+                      <Switch
+                        aria-label="Cross-post to Facebook"
+                        aria-describedby="boosted-facebook-help"
+                        checked={facebookCrosspost}
+                        disabled={savingFacebookCrosspost}
+                        onCheckedChange={(next) => onFacebookCrosspostChange(next === true)}
+                        className="shrink-0"
+                      />
+                    </label>
+                  )}
+                  <p id="boosted-facebook-help" className="text-body-sm text-themed-muted">Boosted Instagram posts also go to the linked Facebook Page. A cross-posted post is charged as 2 platforms. Changes apply to posts scheduled after you change this. Drive folders keep their own setting.</p>
+                  {instagram.map(a => (
                     <div key={a.username} className="border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-body-sm text-themed break-words">
                       <p>{formatHandle(a.username)}</p>
-                      <p className="text-xs text-themed-muted">{a.boostedFacebookCrosspost === true && a.swelloFacebookLinked === true
-                        ? "Cross-posted from Instagram"
-                        : a.boostedFacebookCrosspost === false ? "Cross-posting is off"
-                        : a.boostedFacebookCrosspost !== true ? "Cross-posting is not enabled"
-                        : "Facebook linkage needs setup"}</p>
+                      <p data-testid="boosted-facebook-status" className="text-xs text-themed-muted">{facebookStatusLine(facebookCrosspost, a.swelloFacebookLinked)}</p>
                     </div>
                   ))}
-                  {!accounts.some(a => a.platform.toUpperCase() === "INSTAGRAM") && (
+                  {instagram.length === 0 && (
                     <p data-testid="boosted-account-empty-facebook" className="border border-dashed border-themed px-3 py-2 text-body-sm text-themed-muted">Instagram setup is needed. A Ripple partner can set up Facebook cross-posting on your call.</p>
                   )}
                   {attached.map(a => <p key={a.username} className="text-xs text-themed-muted break-words">Legacy Facebook handle: {formatHandle(a.username)}. This is not a separate Boosted connection.</p>)}

@@ -7,8 +7,8 @@ vi.mock("@/lib/oauth-popup", () => ({ launchOAuthWithPopupFallback: vi.fn() }));
 import { DriveAutoPostSettings } from "../DriveAutoPostSettings";
 const account = { id: "mapped", platform: "INSTAGRAM", username: "synthetic", provider: "PARTNER", tokenExpiresAt: null, swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: true };
 const config = { id: "watch", campaignId: "campaign", folderId: "synthetic-folder", folderName: "Synthetic videos", rawFolderId: null, readyFolderId: null, driveConnected: true, isActive: true, premiumRail: true, postToAccountIds: ["mapped"], timezone: "UTC", autoApprove: true, igTrialReelType: "manual" };
-async function open(options: { marker?: boolean | null; capable?: boolean; facebook?: boolean; mixed?: boolean; fail?: boolean; extra?: boolean; ready?: boolean; raw?: boolean } = {}) {
-  const accounts = [{ ...account, swelloInstagramAvailable: options.capable !== false, swelloFacebookCrosspostAvailable: options.facebook !== false }, ...(options.extra ? [{ ...account, id: "second" }] : []), ...(options.mixed ? [{ ...account, id: "legacy", swelloInstagramAvailable: false }] : []), { ...account, id: "native", provider: "POST_FOR_ME", swelloInstagramAvailable: false }];
+async function open(options: { marker?: boolean | null; capable?: boolean; facebook?: boolean; mixed?: boolean; fail?: boolean; extra?: boolean; ready?: boolean; raw?: boolean; deal?: boolean } = {}) {
+  const accounts = [{ ...account, boostedFacebookCrosspost: options.deal, swelloInstagramAvailable: options.capable !== false, swelloFacebookCrosspostAvailable: options.facebook !== false }, ...(options.extra ? [{ ...account, id: "second" }] : []), ...(options.mixed ? [{ ...account, id: "legacy", swelloInstagramAvailable: false }] : []), { ...account, id: "native", provider: "POST_FOR_ME", swelloInstagramAvailable: false }];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); let body: unknown = {};
     if (url === "/api/campaigns") body = [{ id: "campaign", name: "Synthetic campaign", fulfilment: "BOOSTED", connectedAccounts: accounts }, { id: "other", name: "Other campaign", fulfilment: "BOOSTED", connectedAccounts: [{ ...account, id: "other-account" }] }];
@@ -42,6 +42,18 @@ it.each([false, true])("has no Standard Reel box and sends the Swello standard R
   save(); await waitFor(() => expect(f.bodies).toHaveLength(1));
   expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: facebook });
   expect(f.bodies[0]).not.toHaveProperty("igTrialReelType");
+});
+// The deal's Facebook setting seeds a folder with no saved choice, but only when
+// Facebook is actually available for the selected accounts.
+it.each([
+  { deal: true, facebook: true, checked: true },
+  { deal: false, facebook: true, checked: false },
+  { deal: true, facebook: false, checked: false },
+])("seeds the Facebook box from the deal ($deal, Facebook capable $facebook)", async ({ deal, facebook, checked }) => {
+  await open({ deal, facebook });
+  await waitFor(() => expect(fb()).toHaveAttribute("aria-checked", String(checked)));
+  save(); await waitFor(() => expect(f.bodies).toHaveLength(1));
+  expect(f.bodies[0].instagramSettings).toEqual({ mode: "SWELLO", facebookCrosspost: checked });
 });
 it.each([false, true])("retains saved %s after refusal", async marker => {
   await open({ marker, fail: true }); expect(fb()).toHaveAttribute("aria-checked", String(marker)); save();

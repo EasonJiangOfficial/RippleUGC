@@ -53,6 +53,7 @@ vi.mock("framer-motion", () => {
 
 const BOOKING_URL = "https://calendly.com/swello-ai/onboarding";
 const campaign = { id: "new1", name: "Study" } as WizardCampaign;
+const FB = { facebookCrosspost: true, onFacebookCrosspostChange: vi.fn() };
 
 function gatedPreview() {
   return {
@@ -122,7 +123,7 @@ describe("StepPartnerCall", () => {
   it("shows the booking CTA and no creator-side way to tick the call off", async () => {
     const onNext = vi.fn();
     render(
-      <StepPartnerCall campaign={campaign} onNext={onNext} onBack={vi.fn()} />,
+      <StepPartnerCall {...FB} campaign={campaign} onNext={onNext} onBack={vi.fn()} />,
     );
 
     expect(await screen.findByTestId("create-step-partner-call")).toBeTruthy();
@@ -154,7 +155,7 @@ describe("StepPartnerCall", () => {
   it("Continue is NEVER blocked, in any state", async () => {
     const onNext = vi.fn();
     render(
-      <StepPartnerCall campaign={campaign} onNext={onNext} onBack={vi.fn()} />,
+      <StepPartnerCall {...FB} campaign={campaign} onNext={onNext} onBack={vi.fn()} />,
     );
 
     // The call is UNMARKED — blockedReason is PARTNER_CALL_REQUIRED — and the
@@ -173,7 +174,7 @@ describe("StepPartnerCall", () => {
     );
     const onNext = vi.fn();
     render(
-      <StepPartnerCall campaign={campaign} onNext={onNext} onBack={vi.fn()} />,
+      <StepPartnerCall {...FB} campaign={campaign} onNext={onNext} onBack={vi.fn()} />,
     );
     await screen.findByText(/couldn't check your partner call/i);
     const continueButton = screen.getByRole("button", { name: /^continue$/i });
@@ -184,7 +185,7 @@ describe("StepPartnerCall", () => {
 
   it("reads as a what-happens-next note, not a refusal", async () => {
     render(
-      <StepPartnerCall campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />,
+      <StepPartnerCall {...FB} campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />,
     );
     const step = await screen.findByTestId("create-step-partner-call");
     // No danger treatment anywhere on the step: the red is what made this
@@ -198,7 +199,7 @@ describe("StepPartnerCall", () => {
 
   it("does not treat opening the calendar as an attestation", async () => {
     render(
-      <StepPartnerCall campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />,
+      <StepPartnerCall {...FB} campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />,
     );
     await screen.findByTestId("create-step-partner-call-book");
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
@@ -207,11 +208,69 @@ describe("StepPartnerCall", () => {
   it("Continue is already enabled when GET /boost is no longer PARTNER_CALL_REQUIRED", async () => {
     attested = true;
     render(
-      <StepPartnerCall campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />,
+      <StepPartnerCall {...FB} campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />,
     );
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^continue$/i })).toBeEnabled(),
     );
     expect(screen.getByTestId("create-step-partner-call-attested")).toBeTruthy();
+  });
+
+  describe("Facebook cross-post switch", () => {
+    it("renders one switch, ON by default, and reports OFF on click", async () => {
+      const onChange = vi.fn();
+      render(
+        <StepPartnerCall
+          campaign={campaign}
+          facebookCrosspost
+          onFacebookCrosspostChange={onChange}
+          onNext={vi.fn()}
+          onBack={vi.fn()}
+        />,
+      );
+      const sw = screen.getByRole("switch", {
+        name: "Cross-post boosted Instagram posts to Facebook",
+      });
+      expect(screen.getAllByRole("switch")).toHaveLength(1);
+      expect(sw.getAttribute("aria-checked")).toBe("true");
+      expect(sw).toBeEnabled();
+      expect(screen.getByText("Cross-post to Facebook")).toBeTruthy();
+      expect(screen.getByText(/charged as 2 platforms/i)).toBeTruthy();
+      await userEvent.click(sw);
+      expect(onChange).toHaveBeenCalledWith(false);
+      // The step itself never writes: the wizard owns the save.
+      expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
+    });
+
+    it("is not locked by linking in the join wizard (no deal yet)", () => {
+      render(
+        <StepPartnerCall
+          campaign={null}
+          facebookCrosspost={false}
+          onFacebookCrosspostChange={vi.fn()}
+          onNext={vi.fn()}
+          onBack={vi.fn()}
+        />,
+      );
+      const sw = screen.getByRole("switch");
+      expect(sw.getAttribute("aria-checked")).toBe("false");
+      expect(sw).toBeEnabled();
+    });
+
+    it("locks while saving and shows a refused save", () => {
+      render(
+        <StepPartnerCall
+          campaign={campaign}
+          facebookCrosspost
+          onFacebookCrosspostChange={vi.fn()}
+          savingFacebookCrosspost
+          facebookCrosspostError="Couldn't save that. Try again."
+          onNext={vi.fn()}
+          onBack={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole("switch")).toBeDisabled();
+      expect(screen.getByRole("alert").textContent).toBe("Couldn't save that. Try again.");
+    });
   });
 });

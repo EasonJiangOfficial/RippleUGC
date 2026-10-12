@@ -16,17 +16,18 @@
  * would hide itself on this still-NORMAL draft.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { motion } from "framer-motion";
 import { CalendarClock } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Switch } from "@/components/shadcn/switch";
 import {
   stepListVariants,
   stepItemVariants,
   StepHeading,
   StepActions,
-
+  StepError,
 } from "@/components/onboarding/WizardChrome";
 import {
   BOOSTED_EMPTY_ACCOUNTS_COPY,
@@ -51,6 +52,18 @@ export interface StepPartnerCallProps {
   readonly onNext: () => void;
   readonly onBack: () => void;
   readonly stepNumber?: number;
+  /**
+   * The deal's Facebook cross-post setting (Campaign.boostedFacebookCrosspost,
+   * ON by default). The wizard owns the write: CREATE PATCHes the row, JOIN
+   * buffers it into the Finish body. Never locked by Facebook link state; the
+   * Page is linked by a partner on the call.
+   */
+  readonly facebookCrosspost: boolean;
+  readonly onFacebookCrosspostChange: (next: boolean) => void;
+  /** A refused save. The switch keeps showing the saved value. */
+  readonly facebookCrosspostError?: string | null;
+  /** True while a save is in flight: the switch locks, it never flips early. */
+  readonly savingFacebookCrosspost?: boolean;
 }
 
 interface BoostPreviewSlice {
@@ -76,7 +89,12 @@ export function StepPartnerCall({
   onNext,
   onBack,
   stepNumber = 6,
+  facebookCrosspost,
+  onFacebookCrosspostChange,
+  facebookCrosspostError = null,
+  savingFacebookCrosspost = false,
 }: StepPartnerCallProps) {
+  const facebookHelpId = useId();
   const [preview, setPreview] = useState<BoostPreviewSlice | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -212,6 +230,30 @@ export function StepPartnerCall({
         )}
       </motion.div>
 
+      <motion.div
+        variants={stepItemVariants}
+        className="surface-card mt-4 space-y-2 p-5"
+        data-testid="create-step-partner-call-facebook"
+      >
+        <label className="flex items-center justify-between gap-3 text-body-sm font-medium text-themed">
+          <span>Cross-post to Facebook</span>
+          <Switch
+            aria-label="Cross-post boosted Instagram posts to Facebook"
+            aria-describedby={facebookHelpId}
+            checked={facebookCrosspost}
+            disabled={savingFacebookCrosspost}
+            onCheckedChange={(next) => onFacebookCrosspostChange(next === true)}
+            className="shrink-0"
+          />
+        </label>
+        <p id={facebookHelpId} className="text-body-sm text-themed-muted">
+          Your boosted Instagram posts also go to the Facebook Page linked to
+          that Instagram account. A Ripple partner links the Page on your call.
+          A cross-posted post is charged as 2 platforms. You can change this
+          later on the UGC Deal page.
+        </p>
+        <StepError message={facebookCrosspostError} />
+      </motion.div>
 
       <StepActions
         primaryLabel="Continue"

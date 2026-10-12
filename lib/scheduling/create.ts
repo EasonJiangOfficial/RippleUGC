@@ -69,20 +69,26 @@ export async function createScheduledPostRow<R extends { id: string }>(
 ): Promise<R> {
   await assertSchedulingAllowed(intent);
   const row = await create();
-  if (intent.tx && intent.hasTargets) {
-    await inheritBoostedFacebookCrosspostForNewTargets(intent.tx, { scheduledPostId: row.id, userId: intent.userId, createdPost: true });
-  }
+  const inherit = () => intent.tx && intent.hasTargets
+    ? inheritBoostedFacebookCrosspostForNewTargets(intent.tx, { scheduledPostId: row.id, userId: intent.userId, createdPost: true })
+    : undefined;
   // New Boosted posts select Swello before charging. Immutable authorization
   // owns the debit; disabled sending or missing mappings cannot charge here.
   // Held rows select on release. Native rows keep their existing behavior.
+  // Selection never reads the cross-post value and inherit accepts a
+  // SWELLO_PENDING owner, so inherit may run after a successful selection.
   if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
-    if (await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) return row;
-    const explicitDefaults = await intent.tx.postTarget.findFirst({ where: { scheduledPostId: row.id, ...explicitSwelloIntentWhere }, select: { id: true } });
-    if (explicitDefaults) {
-      if (!await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) throw new Error("Explicit Swello consent could not retain its publishing transport.");
+    if (await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) {
+      await inherit();
       return row;
     }
+    // Selection failed. "Explicit" means what the CALLER wrote, so read it
+    // BEFORE inherit stamps the deal default into mapped Boosted Instagram
+    // targets: an inherited default is not consent and must not throw here.
+    const callerExplicit = await intent.tx.postTarget.findFirst({ where: { scheduledPostId: row.id, ...explicitSwelloIntentWhere }, select: { id: true } });
+    if (callerExplicit) throw new Error("Explicit Swello consent could not retain its publishing transport.");
   }
+  await inherit();
   await recordScheduledPostsCreated(intent, [row.id]);
   return row;
 }

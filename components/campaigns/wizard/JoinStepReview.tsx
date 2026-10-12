@@ -32,6 +32,7 @@ import {
   NotebookPen,
   Rocket,
 } from "lucide-react";
+import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import {
   BOOSTED_EMPTY_ACCOUNTS_COPY,
@@ -94,6 +95,8 @@ export interface JoinStepReviewProps {
    *  finish-commit's edit accumulator, which `onSaveNotes` writes at Finish,
    *  makes them durable server-side). */
   readonly onNotesChange?: (value: string) => void;
+  /** Boosted only: the Step 6 Facebook cross-post choice (ON by default). */
+  readonly facebookCrosspost?: boolean;
 }
 
 interface ReviewRowProps {
@@ -128,6 +131,7 @@ export function JoinStepReview({
   boostError,
   onSkipBoost,
   onNotesChange,
+  facebookCrosspost = true,
 }: JoinStepReviewProps) {
   const boost = useBoostQuote(fulfilment === "BOOSTED", committedCampaignId, boostError);
   const hashtags = summarizeHashtags(campaign);
@@ -213,6 +217,7 @@ export function JoinStepReview({
           </ReviewRow>
 
           {fulfilment === "BOOSTED" && (
+            <>
             <ReviewRow
               icon={<Rocket className="h-4 w-4" />}
               label="Fulfilment"
@@ -221,6 +226,10 @@ export function JoinStepReview({
                 <BoostedMark className="self-start" />
               </span>
             </ReviewRow>
+            <ReviewRow icon={<FacebookIcon className="h-4 w-4" />} label="Facebook">
+              {facebookCrosspost ? "Cross-posting on" : "Cross-posting off"}
+            </ReviewRow>
+            </>
           )}
 
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">

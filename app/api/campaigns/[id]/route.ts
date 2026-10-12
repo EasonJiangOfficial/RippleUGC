@@ -33,6 +33,7 @@ import {
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
+import { partnerInstagramFacebookDefault } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import {
@@ -169,6 +170,10 @@ const patchSchema = z.object({
     { message: "Maximum 5 hashtags allowed" }
   ),
   notes: z.string().max(10_000).nullable().optional(),
+  // Deal-level Facebook cross-post default for boosted Instagram targets. The
+  // creator's own cost, so NOT stripped on brand-sponsored replicas, and no
+  // fulfilment gate: the create wizard saves it while the row is still NORMAL.
+  boostedFacebookCrosspost: z.boolean().optional(),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -233,7 +238,6 @@ export async function GET(_req: NextRequest, { params }: Params) {
           username: true,
           platformUserId: true,
           provider: true,
-          boostedFacebookCrosspost: true,
           providerAccountId: true,
           swelloAccountMapping: { select: facebookCapabilitySelect },
           // Which PFM connection type the row holds — drives
@@ -532,6 +536,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       return {
         ...rest,
         partnerManaged,
+        boostedFacebookCrosspost: partnerInstagramFacebookDefault(a, campaign.boostedFacebookCrosspost),
         swelloFacebookLinked: facebookCapability(a, campaign),
         // TikTok access tokens expire every 24h. Normally the worker refreshes
         // them via the refresh token; if it can't (refresh token revoked, app
@@ -746,7 +751,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             username: true,
             platformUserId: true,
             provider: true,
-            boostedFacebookCrosspost: true,
             providerAccountId: true,
             swelloAccountMapping: { select: facebookCapabilitySelect },
             tokenExpiresAt: true,
@@ -777,6 +781,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       ...updatedWithoutBudgetCap,
       connectedAccounts: updated.connectedAccounts.map(({ swelloAccountMapping, providerAccountId, ...account }) => ({
         ...account,
+        boostedFacebookCrosspost: partnerInstagramFacebookDefault(account, updated.boostedFacebookCrosspost),
         swelloFacebookLinked: facebookCapability({ ...account, swelloAccountMapping, providerAccountId }, updated),
       })),
       paymentPerVideo: toNumOrNull(updated.paymentPerVideo),

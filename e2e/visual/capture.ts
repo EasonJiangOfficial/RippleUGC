@@ -74,6 +74,40 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
+  // Four states of the real BoostedAccountCards Facebook card. ON is a saved
+  // choice even before the page is linked, so the status line (not a locked
+  // switch) says where posts actually go.
+  ...(["on-linked", "on-unlinked", "on-unknown", "off"] as const).map((state) => ({
+    slug: `boosted-facebook-crosspost-${state}`,
+    path: `/review/harness/boosted-facebook-crosspost-card?state=${state}`,
+    settleMs: 400,
+  })),
+  // ═══ Wizard Step 6 (boosted): the Facebook cross-post switch ═════════════
+  // ON is the default render; OFF is produced by clicking the REAL switch.
+  {
+    slug: "boosted-facebook-crosspost-wizard-on",
+    path: "/review/harness/boosted-facebook-crosspost-wizard",
+    settleMs: 600,
+  },
+  {
+    slug: "boosted-facebook-crosspost-wizard-off",
+    path: "/review/harness/boosted-facebook-crosspost-wizard",
+    settleMs: 600,
+    action: async (page) => {
+      const sw = page.getByRole("switch", {
+        name: "Cross-post boosted Instagram posts to Facebook",
+      });
+      await sw.click();
+      await page.waitForFunction(
+        () => document.querySelector('[role="switch"]')?.getAttribute("aria-checked") === "false",
+      );
+      // Let the track's colour transition finish, or the capture shows a
+      // half-blue OFF state. Mouse off the switch so no hover tint remains.
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(500);
+    },
+  },
   // ═══ The boosted mark replaces the "Managed by the Ripple team" pill ══════
   // Owner, 2026-08-31: *"instead of managed by ripple team put the boosted tag
   // graphic on the card instead on your accounts popup"*. Both surfaces that

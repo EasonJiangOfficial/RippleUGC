@@ -50,6 +50,13 @@ it.each([false, undefined])("charges three units when Facebook choice is %s", as
   f.source.targets[0].facebookCrosspost = choice;
   await run(); expect(f.stamp.credit.required).toBe(1.5);
 });
+it("sends facebook_crosspost false and bills Instagram as one platform for a link-drop downgrade", async () => {
+  Object.assign(f.source.targets[0], { facebookCrosspost: false, facebookDowngraded: true });
+  await run();
+  expect(f.operations[0].requestBody).toMatchObject({ accounts: [1], facebook_crosspost: false });
+  expect(f.stamp.credit).toMatchObject({ required: 1.5, billing: { targetCredits: { ig: 0.5, tt: 0.5, yt: 0.5 } } });
+  expect(parseSwelloScheduleAuthorization(f.stamp)?.source.targets[0]).toMatchObject({ facebookDowngraded: true });
+});
 it("does not retroactively debit an already funded legacy post with Facebook on", async () => {
   f.funding = f.charged = 1.5;
   await run(); expect(f.debit).not.toHaveBeenCalled();

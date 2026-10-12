@@ -238,6 +238,7 @@ import {
   seedBatchPostSettings,
   resolveBatchPostSettings,
   serializeBatchPostSettings,
+  previewsFacebookCrosspost,
   type BatchPostSettings,
   type BatchPostSettingsByRef,
 } from "@/components/posts/composer/batch-post-settings";
@@ -1066,7 +1067,7 @@ export function NewVideoComposer({
    * (app/api/posts/route.ts:453). A pending deal therefore gets the note and
    * the note tells it that nothing is charged yet.
    */
-  const billablePlatforms = accountIds.length + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && (facebookByAccount[a.id] ?? a.boostedFacebookCrosspost) === true).length : 0);
+  const billablePlatforms = accountIds.length + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(facebookByAccount[a.id], a)).length : 0);
   const postCostNote = (
     <PremiumPostCostNote
       /* FOLLOWS THE TOGGLE once the boost is live: a normal pick is free, so a
@@ -1468,7 +1469,7 @@ export function NewVideoComposer({
     rail: premiumRail ? "BOOSTED" as const : "NORMAL" as const,
     selectedAccountIds: accountIds, accounts: selectedAccounts,
     tiktokByAccount, youtubeByAccount: Object.fromEntries(youtubeSelected.map(account => [account.id, resolveYouTube(account.id)])), instagramByAccount,
-    facebookByAccount: Object.fromEntries(instagramSelected.map(account => [account.id, account.id in facebookByAccount ? facebookByAccount[account.id] : account.boostedFacebookCrosspost ?? null])),
+    facebookByAccount: Object.fromEntries(instagramSelected.map(account => [account.id, account.id in facebookByAccount ? facebookByAccount[account.id] : null])),
     swelloDefaultsByAccount, swelloSoundByAccount,
   }), [premiumRail, accountIds, selectedAccounts, tiktokByAccount, youtubeSelected, resolveYouTube, instagramByAccount, instagramSelected, facebookByAccount, swelloDefaultsByAccount, swelloSoundByAccount]);
 
