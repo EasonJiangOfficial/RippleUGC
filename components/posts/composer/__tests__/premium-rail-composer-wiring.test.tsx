@@ -285,8 +285,8 @@ describe("the per-post rail toggle is gone", () => {
     expect(screen.queryByTestId("tiktok-settings")).toBeNull();
     expect(screen.queryByTestId("youtube-settings")).toBeNull();
     expect(screen.getByLabelText("Use this account’s posting defaults")).toBeChecked();
-    await user.clear(screen.getByLabelText("Title *"));
-    await user.type(screen.getByLabelText("Title *"), "My public video");
+    await user.clear(screen.getByLabelText("Title"));
+    await user.type(screen.getByLabelText("Title"), "My public video");
     expect(screen.getByLabelText("Not made for kids")).toBeChecked();
     await user.click(screen.getByLabelText("Also post to Facebook"));
     expect(continueButton()).not.toBeDisabled();
@@ -356,5 +356,91 @@ describe("the per-post rail toggle is gone", () => {
     await user.upload(fileInput(view), new File(["x"], "second.mp4", { type: "video/mp4" }));
     await advanceTo(user, "Where should it post?");
     expect(screen.getByRole("radio", { name: "Boosted" })).toBeChecked();
+  });
+});
+
+// Owner, 2026-10-12: boosted Facebook follows the UGC deal, with a per-post
+// switch; the boosted YouTube title follows the caption.
+describe("boosted Facebook follows the deal; the YouTube title follows the caption", () => {
+  const dealOn: ComposerCampaign = { ...CAMPAIGN, connectedAccounts: CAMPAIGN.connectedAccounts.map(a => ({ ...a, boostedFacebookCrosspost: true })) };
+  const fbSwitch = () => screen.getByRole("switch", { name: "Also post to Facebook" });
+  const fbCard = () => screen.getByRole("button", { name: /Facebook cross-post via @glow\.skin\.partner/ });
+  async function toPlatforms(user: ReturnType<typeof userEvent.setup>, campaign: ComposerCampaign) {
+    const view = renderComposer(campaign);
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /^Just one/ }));
+    await advanceTo(user, "Add your video");
+    await user.upload(fileInput(view), new File(["video"], "final.mp4", { type: "video/mp4" }));
+    return view;
+  }
+  async function openAdvanced(user: ReturnType<typeof userEvent.setup>) {
+    await advanceTo(user, "Where should it post?");
+    await user.click(screen.getByRole("button", { name: /Advanced settings/ }));
+  }
+  async function schedule(user: ReturnType<typeof userEvent.setup>) {
+    await advanceTo(user, "When should it go out?");
+    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
+    return patchBodies[patchBodies.length - 1];
+  }
+
+  it("deal ON: the switch and the picker card are both ON, and an untouched post sends no Instagram choice", async () => {
+    setupFetch(gate());
+    const user = userEvent.setup();
+    await toPlatforms(user, dealOn);
+    await openAdvanced(user);
+    expect(fbSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(fbCard()).toHaveAttribute("aria-pressed", "true");
+    const finalize = await schedule(user);
+    expect(finalize.instagramSettings).toBeUndefined();
+  });
+  it("deal ON: the switch and the card share one value; OFF sends false", async () => {
+    setupFetch(gate());
+    const user = userEvent.setup();
+    await toPlatforms(user, dealOn);
+    await openAdvanced(user);
+    await user.click(fbSwitch());
+    expect(fbSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(fbCard()).toHaveAttribute("aria-pressed", "false");
+    await user.click(fbCard());
+    expect(fbSwitch()).toHaveAttribute("aria-checked", "true");
+    await user.click(fbCard());
+    expect(fbSwitch()).toHaveAttribute("aria-checked", "false");
+    const finalize = await schedule(user);
+    expect(finalize.instagramSettings).toEqual({ "acc-ig-partner": { mode: "SWELLO", facebookCrosspost: false } });
+  });
+  it("deal OFF: the switch is OFF, and turning it ON sends true", async () => {
+    setupFetch(gate());
+    const user = userEvent.setup();
+    await toPlatforms(user, CAMPAIGN);
+    await openAdvanced(user);
+    expect(fbSwitch()).toHaveAttribute("aria-checked", "false");
+    await user.click(fbSwitch());
+    expect(fbCard()).toHaveAttribute("aria-pressed", "true");
+    const finalize = await schedule(user);
+    expect(finalize.instagramSettings).toEqual({ "acc-ig-partner": { mode: "SWELLO", facebookCrosspost: true } });
+  });
+  it("the YouTube title is the caption until typed over; consent never freezes it", async () => {
+    setupFetch(gate());
+    const user = userEvent.setup();
+    const campaign: ComposerCampaign = { ...CAMPAIGN, connectedAccounts: [...CAMPAIGN.connectedAccounts,
+      { id: "yt-partner", platform: "YOUTUBE", username: "ytpartner", tokenExpiresAt: null, provider: "PARTNER", swelloYouTubeDefaultsAvailable: true },
+    ] };
+    await toPlatforms(user, campaign);
+    await advanceTo(user, "Choose a caption and hashtags");
+    await user.clear(screen.getByLabelText("Caption"));
+    await user.type(screen.getByLabelText("Caption"), "Glow routine tonight");
+    await advanceTo(user, "Where should it post?");
+    expect(screen.getByLabelText("Title")).toHaveValue("Glow routine tonight");
+    expect(screen.getByText("Uses your caption. Type to change it.")).toBeTruthy();
+    expect(screen.getByLabelText("Title")).not.toBeRequired();
+    await user.click(screen.getByLabelText("Not made for kids"));
+    await user.click(screen.getByLabelText("Not made for kids"));
+    // Editing the caption afterwards still moves the title: nothing froze it.
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.type(screen.getByLabelText("Caption"), " now");
+    await advanceTo(user, "Where should it post?");
+    expect(screen.getByLabelText("Title")).toHaveValue("Glow routine tonight now");
+    const finalize = await schedule(user);
+    expect(finalize.youtubeSettings).toEqual({ "yt-partner": { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Glow routine tonight now", madeForKids: false } });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { previewsFacebookCrosspost, batchPostCost, batchPostLeadTime, batchPlatformGaps, seedBatchPostSettings, resolveBatchPostSettings, serializeBatchPostSettings, type BatchPostSettingsByRef } from "../batch-post-settings";
+import { facebookChoice, previewsFacebookCrosspost, batchPostCost, batchPostLeadTime, batchPlatformGaps, seedBatchPostSettings, resolveBatchPostSettings, serializeBatchPostSettings, type BatchPostSettingsByRef } from "../batch-post-settings";
 
 const accounts = [
   { id: "normal-ig", platform: "INSTAGRAM", provider: "META" },
@@ -77,7 +77,7 @@ describe("batch post settings", () => {
     expect(batchPostLeadTime(normal, { campaign: { ...brand, approvalMode: "NONE" }, creatorRequireApproval: true }).label).toBe("30 seconds");
   });
 
-  it("defaults fresh eligible Instagram to standard Reel while respecting explicit Facebook on", () => {
+  it("seeds every Instagram account null so it follows the UGC deal, whatever the deal says", () => {
     const instagram = (boostedFacebookCrosspost?: boolean | null) => ({
       id: `ig-${String(boostedFacebookCrosspost)}`,
       platform: "INSTAGRAM",
@@ -88,11 +88,16 @@ describe("batch post settings", () => {
     });
     const seeded = seedBatchPostSettings("BOOSTED", [instagram(undefined), instagram(null), instagram(false), instagram(true)]);
     expect(seeded.facebookByAccount).toEqual({
-      "ig-undefined": false,
-      "ig-null": false,
-      "ig-false": false,
-      "ig-true": true,
+      "ig-undefined": null,
+      "ig-null": null,
+      "ig-false": null,
+      "ig-true": null,
     });
+    // A deal ON with the Page linked still prices and previews the extra platform.
+    const resolved = resolveBatchPostSettings({ ref: "row", settingsByRef: { row: seeded }, campaignAccounts: [instagram(true), instagram(false)] });
+    expect(batchPostCost(resolved)).toEqual({ destinations: 3, credits: 1.5 });
+    expect(serializeBatchPostSettings(resolved)).not.toHaveProperty("instagramSettings");
+    expect(batchPlatformGaps(resolved)).toEqual([]);
   });
 
   it("seeds every eligible Boosted platform after a Normal to Boosted rail switch", () => {
@@ -102,7 +107,17 @@ describe("batch post settings", () => {
       { id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: true, boostedFacebookCrosspost: null },
     ]);
     expect(seeded.swelloDefaultsByAccount).toEqual({ tt: true, yt: true });
-    expect(seeded.facebookByAccount).toEqual({ ig: false });
+    expect(seeded.facebookByAccount).toEqual({ ig: null });
+  });
+  it("stores a Facebook choice only when it differs from what the post would follow", () => {
+    const on = { boostedFacebookCrosspost: true, swelloFacebookCrosspostAvailable: true };
+    const off = { boostedFacebookCrosspost: false, swelloFacebookCrosspostAvailable: true };
+    const unlinked = { boostedFacebookCrosspost: true, swelloFacebookCrosspostAvailable: false };
+    expect(facebookChoice(true, on)).toBeNull();
+    expect(facebookChoice(false, on)).toBe(false);
+    expect(facebookChoice(false, off)).toBeNull();
+    expect(facebookChoice(true, off)).toBe(true);
+    expect(facebookChoice(false, unlinked)).toBeNull();
   });
   it("previews the extra Facebook platform only for an explicit choice or a deal ON with the Page linked", () => {
     expect(previewsFacebookCrosspost(undefined, { boostedFacebookCrosspost: true, swelloFacebookCrosspostAvailable: false })).toBe(false);
@@ -121,9 +136,24 @@ describe("batch post settings", () => {
   });
   it("does not carry a saved Facebook-on preference through lost eligibility", () => {
     const seeded = seedBatchPostSettings("BOOSTED", [{ id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: false, boostedFacebookCrosspost: true }]);
-    expect(seeded.facebookByAccount).toEqual({ ig: false });
+    expect(seeded.facebookByAccount).toEqual({ ig: null });
     const resolved = resolveBatchPostSettings({ ref: "row", settingsByRef: { row: seeded }, campaignAccounts: [{ id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: false }] });
     expect(batchPlatformGaps(resolved)).toEqual([]);
     expect(batchPostCost(resolved)).toEqual({ destinations: 1, credits: 0.5 });
+  });
+  it("flags an explicit Facebook ON without a linked Page, never a null", () => {
+    const account = { id: "ig", platform: "INSTAGRAM", provider: "PARTNER", username: "ig", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: false };
+    const row = (facebook: boolean | null) => ({ ...seedBatchPostSettings("BOOSTED", [account]), facebookByAccount: { ig: facebook }, accounts: [account] });
+    expect(batchPlatformGaps(row(null))).toEqual([]);
+    expect(batchPlatformGaps(row(true))).toEqual([{ username: "ig", reason: "swello-facebook" }]);
+  });
+  it("gates a boosted YouTube title only when it is over 100 characters, and omits a blank one", () => {
+    const account = { id: "yt", platform: "YOUTUBE", provider: "PARTNER", username: "yt", swelloYouTubeDefaultsAvailable: true };
+    const row = (title: string) => ({ ...seedBatchPostSettings("BOOSTED", [account]), youtubeByAccount: { yt: { title, madeForKids: false } as never }, swelloDefaultsByAccount: { yt: true }, accounts: [account] });
+    expect(batchPlatformGaps(row(""))).toEqual([]);
+    expect(batchPlatformGaps(row("x".repeat(100)))).toEqual([]);
+    expect(batchPlatformGaps(row("x".repeat(101)))).toEqual([{ username: "yt", reason: "youtube-title" }]);
+    expect(serializeBatchPostSettings(row("   ")).youtubeSettings).toEqual({ yt: { mode: "SWELLO_ACCOUNT_DEFAULTS", madeForKids: false } });
+    expect(serializeBatchPostSettings(row(" Hello ")).youtubeSettings).toEqual({ yt: { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Hello", madeForKids: false } });
   });
 });
