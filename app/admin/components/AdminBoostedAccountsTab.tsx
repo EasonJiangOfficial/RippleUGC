@@ -234,6 +234,29 @@ export default function AdminBoostedAccountsTab() {
   );
   const selectedCampaign = campaigns.find(c => c.id === selectedCampaignId);
 
+  // Owner 2026-10-12: "make this grouped by creator becuase this is kinda
+  // messy". One group per owner (keyed on email, then label), groups A-Z by
+  // name; inside a group the API's order (boosted, needs review, archived)
+  // is kept untouched — Array.prototype.sort is stable, and only groups sort.
+  const ownerGroups = useMemo(() => {
+    const groups = new Map<string, { key: string; label: string; email: string; deals: BoostedCampaignListItem[] }>();
+    for (const c of campaigns) {
+      const key = c.ownerEmail || c.ownerLabel || "unknown-owner";
+      let group = groups.get(key);
+      if (!group) {
+        group = { key, label: c.ownerLabel || c.ownerEmail || "Unknown owner", email: c.ownerEmail, deals: [] };
+        groups.set(key, group);
+      }
+      group.deals.push(c);
+    }
+    // Email breaks a name tie, so two same-name creators never swap on refresh.
+    return [...groups.values()].sort(
+      (a, b) =>
+        a.label.localeCompare(b.label, undefined, { sensitivity: "base" }) ||
+        (a.email ?? "").localeCompare(b.email ?? ""),
+    );
+  }, [campaigns]);
+
   // ⚠️ 2026-08-29, owner ruling (*"I shouldnt have to enter the handle 2x"*):
   // the confirm field is GONE. The typo it guarded against (a partner posting
   // to the wrong person's account) is now caught by showing the admin the
@@ -568,82 +591,110 @@ export default function AdminBoostedAccountsTab() {
             </p>
           )
         ) : (
-          <div className="flex flex-wrap gap-2">
-            {campaigns.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setSelectedCampaignId(c.id)}
-                className={`inline-flex w-full sm:w-auto max-w-full min-w-0 flex-wrap sm:flex-nowrap items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-sm transition-colors ${
-                  selectedCampaignId === c.id
-                    ? c.boosted
-                      ? "glass-button-primary border-transparent"
-                      : "border-[color-mix(in_srgb,var(--color-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,var(--surface))] text-themed"
-                    : "border-themed bg-[var(--surface)] text-themed hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
-                }`}
+          <div>
+            {ownerGroups.map((group, groupIndex) => (
+              <div
+                key={group.key}
+                role="group"
+                aria-labelledby={`boosted-owner-${groupIndex}`}
+                data-testid="boosted-campaign-owner-group"
+                className="border-t border-themed py-3 first:border-t-0 first:pt-0 last:pb-0"
               >
-                <span className="min-w-0 truncate max-w-[160px]">{c.name}</span>
-                {!c.boosted && (
-                  <span className="rounded border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-1.5 py-0.5 text-micro text-[var(--color-warning)] whitespace-normal text-left">
-                    Not boosted / needs review{!c.hasLivePartnerAccount && c.hasAdminBinding ? " · audit record" : ""}
-                  </span>
-                )}
-                {/* ⛳ ARCHIVED, SAID OUT LOUD (owner ruling 2026-09-06). An
-                    archived boosted UGC deal is no longer charged and no longer
-                    eats a plan-included slot, but its partner-run accounts are
-                    still attached until staff detach them — so it stays on this
-                    list, badged, sorted last, and never counted as live. */}
-                {c.archived && (
-                  <span
-                    data-testid="boosted-campaign-archived"
-                    title="Archived. No longer charged, but its partner-run accounts are still attached."
-                    className="shrink-0 rounded border border-themed px-1.5 py-0.5 text-micro uppercase tracking-wide text-themed-dim"
-                  >
-                    Archived
-                  </span>
-                )}
                 {/* WHO OWNS IT. The name alone is not enough to act on — two
                     creators can share a display name and neither is reachable
                     from one — so the email always rides with it. */}
-                <span
-                  data-testid="boosted-campaign-owner"
-                  className="flex min-w-0 flex-col items-start leading-tight text-themed-dim"
-                >
-                  <span className="text-micro truncate max-w-[160px]">{c.ownerLabel}</span>
-                  {c.ownerEmail !== c.ownerLabel && (
-                    <span className="text-micro truncate max-w-[160px] opacity-70">
-                      {c.ownerEmail}
-                    </span>
+                {/* One line at every width: the email gives way first (truncates), so
+                    a separator can never be left dangling at a line end. */}
+                <div className="mb-2 flex min-w-0 items-center gap-x-1.5 text-xs leading-tight">
+                  <span id={`boosted-owner-${groupIndex}`} data-testid="boosted-campaign-owner" className="min-w-0 truncate font-medium text-themed">
+                    {group.label}
+                  </span>
+                  {group.email && group.email !== group.label && (
+                    <>
+                      <span aria-hidden className="shrink-0 text-themed-dim">·</span>
+                      <span className="min-w-0 shrink-[999] truncate text-themed-dim">{group.email}</span>
+                    </>
                   )}
-                </span>
-                {/* ⛔ NOT ON AN ARCHIVED ROW. "Needs an account attached" is an
-                    instruction to go and attach one; on a torn-down deal that is
-                    the opposite of what staff should do. Absence of accounts on
-                    an archived deal is the finished state, not a backlog item. */}
-                {c.swelloSetup && (
-                  <span
-                    data-testid="boosted-campaign-swello-setup"
-                    title={SWELLO_SETUP_COPY[c.swelloSetup]}
-                    className={`shrink-0 rounded border px-1.5 py-0.5 text-micro ${selectedCampaignId === c.id && c.boosted ? "border-current text-current" : "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] text-[var(--color-warning)]"}`}
-                  >
-                    Can&apos;t post yet
+                  <span aria-hidden className="shrink-0 text-themed-dim">·</span>
+                  <span data-testid="boosted-campaign-owner-count" className="shrink-0 text-themed-dim">
+                    {group.deals.length} {group.deals.length === 1 ? "deal" : "deals"}
                   </span>
-                )}
-                {c.boosted && c.needsAttach === true && !c.archived && (
-                  <span
-                    title="Boosted with no account attached yet"
-                    className="w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] shrink-0"
-                  />
-                )}
-                {c.boosted && c.needsAttach === null && (
-                  <span
-                    title="Can't tell if an account is attached (attach state unreadable)"
-                    className="text-micro text-themed-dim shrink-0"
-                  >
-                    ?
-                  </span>
-                )}
-              </button>
+                  {group.deals.some((d) => d.swelloSetup) && (
+                    <AlertTriangle
+                      data-testid="boosted-campaign-owner-swello-setup"
+                      role="img"
+                      aria-label="Has a deal that can't post yet"
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--color-warning)]"
+                    >
+                      <title>Has a deal that can&apos;t post yet</title>
+                    </AlertTriangle>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {group.deals.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelectedCampaignId(c.id)}
+                      className={`inline-flex w-full sm:w-auto max-w-full min-w-0 flex-wrap sm:flex-nowrap items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-sm transition-colors ${
+                        selectedCampaignId === c.id
+                          ? c.boosted
+                            ? "glass-button-primary border-transparent"
+                            : "border-[color-mix(in_srgb,var(--color-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,var(--surface))] text-themed"
+                          : "border-themed bg-[var(--surface)] text-themed hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
+                      }`}
+                    >
+                      <span className="min-w-0 truncate max-w-[160px]">{c.name}</span>
+                      {!c.boosted && (
+                        <span className="rounded border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-1.5 py-0.5 text-micro text-[var(--color-warning)] whitespace-normal text-left">
+                          Not boosted / needs review{!c.hasLivePartnerAccount && c.hasAdminBinding ? " · audit record" : ""}
+                        </span>
+                      )}
+                      {/* ⛳ ARCHIVED, SAID OUT LOUD (owner ruling 2026-09-06). An
+                          archived boosted UGC deal is no longer charged and no longer
+                          eats a plan-included slot, but its partner-run accounts are
+                          still attached until staff detach them — so it stays on this
+                          list, badged, sorted last, and never counted as live. */}
+                      {c.archived && (
+                        <span
+                          data-testid="boosted-campaign-archived"
+                          title="Archived. No longer charged, but its partner-run accounts are still attached."
+                          className="shrink-0 rounded border border-themed px-1.5 py-0.5 text-micro uppercase tracking-wide text-themed-dim"
+                        >
+                          Archived
+                        </span>
+                      )}
+                      {/* ⛔ NOT ON AN ARCHIVED ROW. "Needs an account attached" is an
+                          instruction to go and attach one; on a torn-down deal that is
+                          the opposite of what staff should do. Absence of accounts on
+                          an archived deal is the finished state, not a backlog item. */}
+                      {c.swelloSetup && (
+                        <span
+                          data-testid="boosted-campaign-swello-setup"
+                          title={SWELLO_SETUP_COPY[c.swelloSetup]}
+                          className={`shrink-0 rounded border px-1.5 py-0.5 text-micro ${selectedCampaignId === c.id && c.boosted ? "border-current text-current" : "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] text-[var(--color-warning)]"}`}
+                        >
+                          Can&apos;t post yet
+                        </span>
+                      )}
+                      {c.boosted && c.needsAttach === true && !c.archived && (
+                        <span
+                          title="Boosted with no account attached yet"
+                          className="w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] shrink-0"
+                        />
+                      )}
+                      {c.boosted && c.needsAttach === null && (
+                        <span
+                          title="Can't tell if an account is attached (attach state unreadable)"
+                          className="text-micro text-themed-dim shrink-0"
+                        >
+                          ?
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         )}
