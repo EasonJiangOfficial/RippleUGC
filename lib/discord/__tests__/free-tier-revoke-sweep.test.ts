@@ -96,7 +96,7 @@ vi.mock("@/lib/discord/create-owned-channel", () => ({ createOwnedChannel: async
 } }));
 
 import { runDiscordMemberProvisioning } from "../provisioning";
-import { MAX_REVOCATIONS_PER_TICK } from "../free-tier-access";
+import { MAX_REVOCATIONS_PER_TICK, resetFreeTierRevokeMemory } from "../free-tier-access";
 import { setRetryDeadline } from "@/lib/cron-lock";
 
 const NOW = new Date("2026-10-11T12:00:00.000Z");
@@ -136,6 +136,7 @@ const kicked = () => restMock.removeGuildMember.mock.calls.map((c) => c[2]);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetFreeTierRevokeMemory();
   store.rows = []; store.users = []; store.seq = 0; store.channelSeq = 0; cronLock.deadline = 0; listed = [];
   for (const [k, v] of Object.entries(ENV)) { saved[k] = process.env[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no network in tests"); }));
@@ -291,8 +292,38 @@ describe("unknown means keep", () => {
 
     await runDiscordMemberProvisioning(NOW);
 
+    // Protection is unknown, so a linked free member may be in the remove set:
+    // no room, no creator role (sweep rule 3). They are not removed either.
     expect(restMock.removeGuildMember).not.toHaveBeenCalled();
-    expect(rowOf(free)?.supportChannelId).toBeTruthy();
+    expect(rowOf(free)).toBeUndefined();
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+  });
+
+  it("a failed live member read is unknown: not removed, and gets no room or role this tick", async () => {
+    const [free, paid] = [1, 2].map(id);
+    listed = [member(free), member(paid)];
+    store.users = [linked(free), linked(paid, PAID)];
+    restMock.fetchGuildMember.mockImplementation(async (_t: string, _g: string, d: string) =>
+      d === free ? { ok: false, failure: { kind: "unavailable", message: "5xx" } } : { ok: true, value: listed.find((x) => x.user.id === d) });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
+    expect(rowOf(free)).toBeUndefined();
+    expect(restMock.addGuildMemberRole.mock.calls.map((c) => c[2])).toEqual([paid]);
+  });
+
+  it("a member who left between the listing and the kick (404) is kept, not an error", async () => {
+    const free = id(1);
+    listed = [member(free)];
+    store.users = [linked(free)];
+    restMock.fetchGuildMember.mockResolvedValue({ ok: false, failure: { kind: "not_found", message: "gone" } });
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.removeGuildMember).not.toHaveBeenCalled();
   });
 });
 
@@ -311,7 +342,7 @@ describe("bounded, and a failure never takes provisioning down with it", () => {
     expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
   });
 
-  it("a 403 on removal stops REMOVALS only; other members are still provisioned", async () => {
+  it("a 403 on removal skips that member only; other members are still provisioned", async () => {
     const [a, b, paid] = [1, 2, 3].map(id);
     listed = [member(a), member(b), member(paid)];
     store.users = [linked(a), linked(b), linked(paid, PAID)];
@@ -320,14 +351,54 @@ describe("bounded, and a failure never takes provisioning down with it", () => {
 
     const summary = await runDiscordMemberProvisioning(NOW);
 
-    expect(restMock.removeGuildMember).toHaveBeenCalledTimes(1);
-    expect(error.mock.calls.filter((c) => String(c[0]).includes("Kick Members"))).toHaveLength(1);
+    expect(kicked()).toEqual([a, b]);
+    expect(error.mock.calls.filter((c) => String(c[0]).includes("Kick Members"))).toHaveLength(2);
     expect(rowOf(paid)?.supportChannelId).toBeTruthy();
     expect(rowOf(a)).toBeUndefined();
     expect(rowOf(b)).toBeUndefined();
     expect(summary.membersRemoved).toBe(0);
     expect(summary.stoppedReason).toBeUndefined();
     expect(summary.freeTierRevokeBlocked).toBe("forbidden");
+  });
+
+  it("one un-kickable member does not starve the members behind it, on any tick", async () => {
+    const [stuck, b, c] = [1, 2, 3].map(id);
+    listed = [member(stuck), member(b), member(c)];
+    store.users = [linked(stuck), linked(b), linked(c)];
+    restMock.removeGuildMember.mockImplementation(async (_t: string, _g: string, d: string) =>
+      d === stuck ? { ok: false, failure: { kind: "forbidden", message: "Missing Permissions" } } : { ok: true, value: null });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const first = await runDiscordMemberProvisioning(NOW);
+
+    expect(kicked()).toEqual([stuck, b, c]);
+    expect(first.membersRemoved).toBe(2);
+    expect(first.freeTierRevokeBlocked).toBe("forbidden");
+    expect(rowOf(stuck)).toBeUndefined();
+
+    // Next tick the stuck member goes to the back of the queue.
+    restMock.removeGuildMember.mockClear();
+    const d = id(4);
+    listed = [member(stuck), member(d)];
+    store.users.push(linked(d));
+    await runDiscordMemberProvisioning(NOW);
+    expect(kicked()).toEqual([d, stuck]);
+  });
+
+  it("members behind many un-kickable ones are reached the next tick", async () => {
+    const stuck = Array.from({ length: MAX_REVOCATIONS_PER_TICK }, (_, i) => id(i + 1));
+    const last = id(50);
+    listed = [...stuck, last].map((d) => member(d));
+    store.users = [...stuck, last].map((d) => linked(d));
+    restMock.removeGuildMember.mockImplementation(async (_t: string, _g: string, d: string) =>
+      d === last ? { ok: true, value: null } : { ok: false, failure: { kind: "forbidden", message: "Missing Permissions" } });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runDiscordMemberProvisioning(NOW);
+    expect(kicked()).not.toContain(last);
+
+    await runDiscordMemberProvisioning(NOW);
+    expect(kicked()).toContain(last);
   });
 
   it("a 401 on removal sets freeTierRevokeBlocked to unauthorized, still without stoppedReason", async () => {
