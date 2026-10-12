@@ -734,10 +734,8 @@ export function DriveAutoPostSettings({
   const driveInstagramAvailable = driveRail === "BOOSTED" && selectedInstagramAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => selectableDriveAccountIds.has(id)) && selectedInstagramAccounts.every(account => account.provider === "PARTNER" && account.swelloInstagramAvailable === true);
   const driveFacebookAvailable = driveInstagramAvailable && selectedInstagramAccounts.every(account => account.swelloFacebookCrosspostAvailable === true);
   const resetInstagramConsent = () => {
-    if (driveInstagramIntent) {
-      setDriveSwelloInstagram(null);
-      setDriveInstagramReconfirmationRequired(true);
-    }
+    // null now means "follow the deal", so a reset has nothing to reconfirm.
+    if (driveInstagramIntent) setDriveSwelloInstagram(null);
   };
 
   // Fallback mirrors the Campaign.dailyVideos column default (1), so an
@@ -1421,8 +1419,8 @@ export function DriveAutoPostSettings({
       // settings so the existing Swello choice cannot authorize a new source.
       setReadyFolderInput("");
       if (driveInstagramIntent || typeof driveWatch.igFacebookCrosspost === "boolean") {
+        // null now means "follow the deal", so there is nothing to reconfirm.
         setDriveSwelloInstagram(null);
-        setDriveInstagramReconfirmationRequired(true);
       }
       resetTikTokConsent();
       toast.info("READY clearing is pending. Confirm posting settings and save to import from the linked folder.");
@@ -2378,7 +2376,8 @@ export function DriveAutoPostSettings({
                             {ytAccounts.length > 1
                               ? ` (shared across all ${ytAccounts.length} selected YouTube accounts).`
                               : "."}{" "}
-                            Each video&apos;s title comes from its filename.
+                            Each video&apos;s title comes from its{" "}
+                            {driveRail === "BOOSTED" ? "caption" : "filename"}.
                           </p>
                           <YouTubePostSettings
                             key={rep.id}
