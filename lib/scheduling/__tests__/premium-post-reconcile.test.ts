@@ -33,6 +33,8 @@ const led = vi.hoisted(() => ({
   /** Set to refuse the next debit, as an out-of-credits account would. */
   insufficient: false,
   hasAccount: true,
+  /** Set to answer as `debitCreditsInTx` does for a FULL admin (check 0a). */
+  exempt: false,
 }));
 
 const db = vi.hoisted(() => ({
@@ -49,6 +51,9 @@ vi.mock("@/lib/credits/debit", () => ({
       _tx: unknown,
       input: { unitCount?: number; idempotencyKey: string },
     ) => {
+      if (led.exempt) {
+        return { ok: true as const, metered: false as const, reason: "NOT_CREDIT_METERED" as const };
+      }
       if (led.insufficient) {
         return {
           ok: false as const,
@@ -148,6 +153,7 @@ beforeEach(() => {
   led.entries = [];
   led.insufficient = false;
   led.hasAccount = true;
+  led.exempt = false;
 });
 
 describe("the per-target price is real", () => {
@@ -183,6 +189,27 @@ describe("REMOVING a platform gives exactly its price back, once", () => {
     const r = await reconcile(0);
     expect(r.refunded).toBe(1.5);
     expect(net()).toBe(0);
+  });
+});
+
+describe("a FULL admin (2026-10-12) adding a platform to a post charged BEFORE the exemption", () => {
+  it("is a no-op debit, so the receipt reports nothing charged and the old net", async () => {
+    seedOriginalCharge(2);
+    led.exempt = true;
+
+    const r = await reconcile(3);
+
+    expect(r).toEqual({ charged: 0, refunded: 0, netCredits: 1 });
+    expect(net()).toBe(1);
+  });
+
+  it("removing one still refunds the real pre-exemption charge (the ledger is the authority)", async () => {
+    seedOriginalCharge(2);
+    led.exempt = true;
+
+    const r = await reconcile(1);
+
+    expect(r).toEqual({ charged: 0, refunded: 0.5, netCredits: 0.5 });
   });
 });
 

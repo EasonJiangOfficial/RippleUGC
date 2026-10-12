@@ -69,7 +69,7 @@ import {
   postCreditEntryInTx,
   type PostCreditEntryResult,
 } from "./ledger";
-import { isCreditMeteredUser } from "./plans";
+import { isCreditExemptUser, isCreditMeteredUser } from "./plans";
 import { isHalfCreditMultiple } from "./rates";
 import {
   acquireCreditAccountLock,
@@ -241,7 +241,11 @@ export async function resolveCreditHoldability(
 
   // THE predicate — the same one `debitCreditsInTx` gates on. See the refusal
   // type's docblock for why a plan-name check was not enough.
-  if (isCreditMeteredUser({ ...user, plan }, now)) {
+  // ⚠️ A FULL ADMIN CAN HOLD credits although it is not metered (2026-10-12):
+  // admins may still buy a pack (owner 2026-08-31, app/api/credits/packs), and
+  // refusing here would strand that payment at the top-up webhook. The credits
+  // simply sit unspent — `debitCreditsInTx` never charges an admin.
+  if (isCreditMeteredUser({ ...user, plan }, now) || isCreditExemptUser(user)) {
     return { canHold: true, plan };
   }
 

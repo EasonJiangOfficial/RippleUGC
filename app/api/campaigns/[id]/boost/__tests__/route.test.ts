@@ -53,6 +53,11 @@ vi.mock("@/lib/plan/boosted-campaign-billing", () => ({
   previewCampaignBoost: (...a: unknown[]) => previewCampaignBoostMock(...a),
 }));
 
+const isCreditExemptMock = vi.fn(async (_userId: string) => false);
+vi.mock("@/lib/credits/debit", () => ({
+  isCreditExempt: (userId: string) => isCreditExemptMock(userId),
+}));
+
 import { DELETE, GET, POST } from "../route";
 
 const params = { params: Promise.resolve({ id: "c1" }) };
@@ -101,6 +106,26 @@ describe("GET — the quote the creator sees before confirming", () => {
     expect(previewCampaignBoostMock).toHaveBeenCalledWith(
       expect.objectContaining({ plan: "FREE" }),
     );
+  });
+
+  it("a FULL admin is never debited, so the preview carries no shortfall to block Boost", async () => {
+    // lib/credits/debit.ts check (0a): `boostCampaign`'s debit is a no-op for
+    // them, so a 0-balance shortfall would disable a button whose POST succeeds.
+    previewCampaignBoostMock.mockResolvedValue({ chargeCredits: 30, shortfallCredits: 30 });
+    isCreditExemptMock.mockResolvedValueOnce(true);
+
+    const body = await (await GET(req, params)).json();
+
+    expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 0 });
+    expect(isCreditExemptMock).toHaveBeenCalledWith("u1");
+  });
+
+  it("PROVES THE ABOVE IS NOT VACUOUS: a creator's shortfall is passed through", async () => {
+    previewCampaignBoostMock.mockResolvedValue({ chargeCredits: 30, shortfallCredits: 30 });
+
+    const body = await (await GET(req, params)).json();
+
+    expect(body).toMatchObject({ chargeCredits: 30, shortfallCredits: 30 });
   });
 
   it("an unauthenticated caller gets the session helper's own error response", async () => {

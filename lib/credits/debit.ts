@@ -45,7 +45,7 @@
 import type { Plan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCreditBalance } from "./account";
-import { isCreditMeteredPlan } from "./plans";
+import { isCreditExemptUser, isCreditMeteredPlan } from "./plans";
 // The same single `@/lib/trial-gate` exception `plans.ts`, `effective-plan.ts`
 // and `cycle-driver.ts` take — the module is pure (zero imports), so it carries
 // nothing across the Railway worker boundary. See __tests__/boundary.test.ts.
@@ -112,7 +112,8 @@ export type DebitRefusalReason =
 export type DebitCreditsResult =
   /**
    * The plan is NOT credit-metered (LITE, FREE, ADMIN, ULTRA — see
-   * lib/credits/plans.ts). Nothing was charged and nothing was read.
+   * lib/credits/plans.ts), or the user is a FULL admin (check 0a; `plan` is
+   * then their MAX). Nothing was charged and no balance was read.
    *
    * ⚠️ `ok: true` IS LOAD-BEARING AND MUST NOT BE "CORRECTED" TO false.
    * The overwhelmingly common call-site shape is:
@@ -189,7 +190,16 @@ export async function debitCreditsInTx(
   // of a zero balance: "LITE has 0 credits" and "LITE is not metered" look the
   // same in a table and behave in opposite ways.
   // ══════════════════════════════════════════════════════════════════════════
-  if (!isCreditMeteredPlan(input.plan)) {
+  // (0a) A FULL ADMIN IS NEVER DEBITED (owner 2026-10-12: *"make it so admin
+  // accounts get unlimited credits"*). They resolve to MAX for features, so
+  // the plan check alone lets them through; this is the ONE place the charge
+  // is waived for them, for every caller at once, read in the caller's own
+  // transaction. Same position and same no-op shape as (0): before the replay
+  // ack, the kill switch and any write. No ledger row, no account
+  // materialised, balance untouched; refunds then find no debit and no-op on
+  // their own. Scoped admins and REVIEWERs are NOT exempt — see
+  // `isCreditExemptUser` (./plans.ts).
+  if (!isCreditMeteredPlan(input.plan) || (await isCreditExempt(input.userId, tx))) {
     return {
       ok: true,
       metered: false,
@@ -447,6 +457,19 @@ export async function debitCreditsInTx(
   };
 }
 
+/**
+ * Is this user exempt from every debit? The DB half of `isCreditExemptUser`
+ * (./plans.ts), for callers that hold only a `userId` — the debit itself,
+ * `quoteCredits` and the /api/credits routes. A missing row is NOT exempt.
+ */
+export async function isCreditExempt(
+  userId: string,
+  client: Pick<PrismaTx, "user"> = prisma,
+): Promise<boolean> {
+  const user = await client.user.findUnique({ where: { id: userId }, select: { adminRole: true } });
+  return user !== null && isCreditExemptUser(user);
+}
+
 /** Stand-alone entrypoint: opens its own interactive transaction. */
 export async function debitCredits(input: DebitCreditsInput): Promise<DebitCreditsResult> {
   return prisma.$transaction(async (tx) => debitCreditsInTx(tx, input), CREDIT_TX_OPTIONS);
@@ -467,6 +490,8 @@ export async function quoteCredits(
   unitCount = 1,
 ): Promise<
   | { metered: false; requiredCredits: 0; balanceCredits: 0; affordable: true; shortfallCredits: 0 }
+  /** A full admin: the cost is real and COVERED — never charged (check 0a). */
+  | { metered: false; unlimited: true; requiredCredits: number; balanceCredits: 0; affordable: true; shortfallCredits: 0 }
   | { metered: true; requiredCredits: number; balanceCredits: number; affordable: boolean; shortfallCredits: number }
 > {
   // Same LITE-first rule as debitCreditsInTx: a non-metered plan is ALWAYS
@@ -489,6 +514,17 @@ export async function quoteCredits(
     };
   }
   const requiredCredits = priceCredits(action, unitCount);
+  // Must agree with debit check (0a), or an admin is blocked by presentation.
+  if (await isCreditExempt(userId)) {
+    return {
+      metered: false,
+      unlimited: true,
+      requiredCredits,
+      balanceCredits: 0,
+      affordable: true,
+      shortfallCredits: 0,
+    };
+  }
   const { balanceCredits } = await getCreditBalance(userId);
   return {
     metered: true,

@@ -354,6 +354,34 @@ describe("OWNER SPEC Q8 — a LITE creator is outside the credit system", () => 
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+// A FULL admin is never debited (2026-10-12). They resolve to MAX, so the
+// plan check here lets them through; `premiumPostChargeState` then reads them
+// as net-paid (`isCreditMeteredUser`) and the debit itself waives them too
+// (lib/credits/debit.ts check 0a). This proves the schedule path inherits it.
+describe("a FULL admin on MAX schedules a premium post at ZERO balance", () => {
+  it("is not refused, writes no ledger row and materialises no account", async () => {
+    fp.seedUser({ id: "admin", plan: "MAX", adminRole: "ADMIN" });
+
+    await createScheduledPostRow(intent({ userId: "admin", plan: "MAX" }), insert());
+
+    expect(fp.ledgerEntries.size).toBe(0);
+    expect(fp.accounts.size).toBe(0);
+  });
+
+  it("a SCOPED admin on the same plan IS refused (the waiver is not a bypass)", async () => {
+    fp.seedUser({ id: "scoped", plan: "MAX", adminRole: "USER", adminCapabilities: ["BOOSTED_CAMPAIGNS"] });
+
+    const err = await createScheduledPostRow(
+      intent({ userId: "scoped", plan: "MAX" }),
+      insert(),
+    ).catch((e) => e);
+
+    expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
+    expect(err.reason).toBe("INSUFFICIENT_CREDITS");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
 describe("OWNER SPEC Q6 — insufficient balance BLOCKS, with the upsell numbers", () => {
   it("refuses with a typed error carrying required / balance / shortfall", async () => {
     // No grant: the creator has no account at all, the commonest real shape.

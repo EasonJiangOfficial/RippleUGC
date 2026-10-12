@@ -88,6 +88,8 @@ export interface FakeUserRow {
   trialDecisionMade: boolean;
   createdAt: Date;
   adminRole?: string | null;
+  /** A SCOPED admin keeps `adminRole` USER and lists capabilities here. */
+  adminCapabilities?: string[];
 }
 
 export interface FakeCreditCycleEventRow {

@@ -45,6 +45,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
+import { isCreditExempt } from "@/lib/credits/debit";
 import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { prisma } from "@/lib/prisma";
@@ -195,8 +196,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   // Trial-aware — see lib/editor/creator-session.ts. ADMIN is admitted on
-  // purpose (see the docblock); LITE/FREE and a funded trial are not.
-  if (!creditMetered && plan !== "ADMIN") {
+  // purpose (see the docblock); LITE/FREE and a funded trial are not. A FULL
+  // admin resolves to MAX and is unmetered (2026-10-12) — admitted by name,
+  // matching GET /api/credits/packs so list and purchase cannot drift.
+  if (!creditMetered && plan !== "ADMIN" && !(await isCreditExempt(userId))) {
     return NextResponse.json(
       { error: "Your plan doesn't use credits." },
       { status: 403 },
