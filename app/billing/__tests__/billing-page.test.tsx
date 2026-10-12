@@ -312,6 +312,32 @@ describe("credits at a downgrade — the disclosure", () => {
   });
 });
 
+describe("credits row — admin vs creator", () => {
+  it("a full admin on MAX reads 'Unlimited', with no figure and neither credit disclosure", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "MAX", adminRole: "ADMIN", stripePriceId: "price_max_month" }),
+    );
+    mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300, planBalanceCredits: 90 });
+    await renderPage();
+
+    const row = screen.getByTestId("billing-credits-unlimited");
+    expect(row).toHaveTextContent("Unlimited");
+    expect(row).toHaveTextContent("Included for admins");
+    expect(row).toHaveTextContent(/get more/i);
+    expect(row.textContent ?? "").not.toMatch(/\d/);
+    expect(screen.queryByTestId("billing-downgrade-credit-warning")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("billing-stranded-credits")).not.toBeInTheDocument();
+  });
+
+  it("a creator on the same plan still sees their figure and no admin row", async () => {
+    mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300, planBalanceCredits: 90 });
+    await renderPage();
+
+    expect(screen.queryByTestId("billing-credits-unlimited")).not.toBeInTheDocument();
+    expect(screen.getByText("300")).toBeInTheDocument();
+  });
+});
+
 describe("access", () => {
   it("sends a signed-out visitor to /login", async () => {
     mockGetServerSession.mockResolvedValue(null);

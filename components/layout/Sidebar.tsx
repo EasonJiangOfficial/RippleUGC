@@ -514,6 +514,12 @@ interface PlanData {
    * `hasInspirationAccess` below.
    */
   inspirationAvailable?: boolean;
+  /**
+   * ADMIN — never charged (`GET /api/user/plan`). A full admin can resolve to a
+   * tier the `hasProAccess` test below does not name, so this is the second
+   * door into the credit readout, which then says "Unlimited".
+   */
+  creditUnlimited?: boolean;
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
@@ -761,6 +767,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     planData.plan === "MAX" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
+  const showCredits = hasProAccess || planData.creditUnlimited === true;
   // ⚠️ SEPARATE FROM `hasProAccess` ABOVE, ON PURPOSE (owner, 2026-08-15:
   // "give LITE everything except boosted"). `hasProAccess` is a TIER test;
   // the SOFTWARE feature set — Drive batch import, AI Video Feedback,
@@ -1762,8 +1769,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           /api/credits/balance request. SidebarCredits ALSO returns null on a
           non-metered payload, which is the enforcement that matters (owner spec
           Q8); this gate only saves the fetch. */}
-      {hasCreatorIdentity && hasProAccess && (
-        <SidebarCredits collapsed={collapsed} onError={(m) => toast.error(m)} />
+      {hasCreatorIdentity && showCredits && (
+        <SidebarCredits
+          collapsed={collapsed}
+          unlimited={planData.creditUnlimited === true}
+          onError={(m) => toast.error(m)} />
       )}
 
       {/* Plan CTAs — hidden in the icon rail (no room for the promo cards). */}

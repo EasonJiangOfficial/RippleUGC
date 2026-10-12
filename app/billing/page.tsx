@@ -56,7 +56,7 @@ import {
 } from "@/lib/plan";
 import { PLANS, type SellablePlan } from "@/lib/stripe";
 import { readAdminCreditView } from "@/lib/credits/adjust";
-import { isCreditMeteredPlan } from "@/lib/credits/plans";
+import { isCreditExemptUser, isCreditMeteredPlan } from "@/lib/credits/plans";
 import { BillingView } from "./BillingView";
 
 // Reads the creator's plan and Stripe state from Postgres per request
@@ -113,6 +113,7 @@ export default async function BillingPage() {
     where: { id: userId },
     select: {
       ...EFFECTIVE_PLAN_SELECT,
+      adminRole: true,
       stripePriceId: true,
       stripePriceAmountCents: true,
       stripePriceInterval: true,
@@ -134,12 +135,15 @@ export default async function BillingPage() {
   // balance endpoint refuses to report one. A pure read — it never creates a
   // CreditAccount, which matters because a LITE row must never acquire one.
   const creditView = await readAdminCreditView(userId);
+  // ADMIN is never charged: the Credits row reads "Unlimited" and neither
+  // credit disclosure below applies to them.
+  const creditUnlimited = plan === "ADMIN" || isCreditExemptUser(user);
   const strandedCredits =
-    !isCreditMeteredPlan(plan) && creditView.balanceCredits > 0
+    !creditUnlimited && !isCreditMeteredPlan(plan) && creditView.balanceCredits > 0
       ? creditView.balanceCredits
       : 0;
   const spendableCredits =
-    isCreditMeteredPlan(plan) && creditView.hasAccount
+    !creditUnlimited && isCreditMeteredPlan(plan) && creditView.hasAccount
       ? creditView.balanceCredits
       : null;
   const knownPlanCredits = creditView.planBalanceCredits ?? 0;
@@ -171,6 +175,7 @@ export default async function BillingPage() {
       billed={billed}
       expiry={expiry}
       spendableCredits={spendableCredits}
+      creditUnlimited={creditUnlimited}
       knownPlanCredits={knownPlanCredits}
       strandedCredits={strandedCredits}
       upgrades={upgrades}

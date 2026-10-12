@@ -46,6 +46,25 @@ export function credits(n: number): string {
   return `${n} ${n === 1 ? "credit" : "credits"}`;
 }
 
+/**
+ * Is this account never charged (ADMIN)? The ONE predicate every credit
+ * surface reads, so "Unlimited" cannot disagree between the sidebar pill, the
+ * balance card, the credits page and the cost notes.
+ *
+ * `planFlag` is `creditUnlimited` off `GET /api/user/plan` — the surfaces that
+ * only hold the plan payload (the sidebar's mount gate) pass it; the wire
+ * balance's own `unlimited: true` is the other, equal source. Either is enough.
+ */
+export function isUnlimitedCredits(
+  balance: CreditBalanceView | null | undefined,
+  planFlag?: boolean,
+): boolean {
+  if (planFlag === true) return true;
+  return !!balance && !balance.metered && "unlimited" in balance && balance.unlimited === true;
+}
+
+export { INCLUDED_FOR_ADMINS } from "./admin-copy";
+
 export interface CreditBalanceState {
   balance: CreditBalanceView | null;
   loading: boolean;

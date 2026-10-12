@@ -287,6 +287,29 @@ describe("balance visibility", () => {
     expect(screen.queryByTestId("credits-page-balance")).toBeNull();
     expect(screen.queryByTestId("credits-page-not-metered")).toBeNull();
   });
+
+  it("ADMIN reads 'Unlimited' + 'Included for admins', with no figure and no shortfall copy", async () => {
+    stubFetch({ balance: { metered: false, unlimited: true, plan: "ADMIN" } });
+    render(<CreditsPage />);
+
+    const strip = await screen.findByTestId("credits-page-unlimited");
+    expect(strip.textContent).toContain("Unlimited");
+    expect(strip.textContent).toContain("Included for admins");
+    expect(strip.textContent ?? "").not.toMatch(/\d/);
+    expect(screen.queryByText(/not enough for another premium post/i)).toBeNull();
+    expect(screen.queryByText(/running low|out of credits/i)).toBeNull();
+    // 'Get more credits' is the packs section: still there for an admin.
+    await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
+  });
+
+  it("a CREATOR never sees the admin strip", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+
+    await waitFor(() => expect(screen.getByTestId("credits-page-balance")).toBeTruthy());
+    expect(screen.queryByTestId("credits-page-unlimited")).toBeNull();
+    expect(screen.queryByText("Included for admins", { exact: false })).toBeNull();
+  });
 });
 
 describe("buying", () => {
