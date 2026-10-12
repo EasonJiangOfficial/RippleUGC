@@ -2507,6 +2507,8 @@ const SURFACES: Surface[] = [
   // the REAL comparator/filter, so each ordering below is the shipped logic.
   // The states are reached through the URL (which is also how they survive a
   // refresh) except the last two, which drive the real controls.
+  // Admin → Boosted accounts: deal picker grouped by creator (owner 2026-10-12).
+  { slug: "admin-boosted-by-creator", path: "/review/harness/admin-boosted-by-creator" },
   {
     slug: "admin-costs-default",
     path: "/review/harness/admin-costs-sorting",

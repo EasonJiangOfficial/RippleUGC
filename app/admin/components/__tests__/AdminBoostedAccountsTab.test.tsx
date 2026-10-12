@@ -71,6 +71,56 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("the campaign picker, grouped by creator", () => {
+  const deal = (id: string, name: string, ownerLabel: string, ownerEmail: string, extra: Record<string, unknown> = {}) =>
+    ({ id, name, ownerLabel, ownerEmail, boosted: true, archived: false, needsAttach: false, swelloSetup: null, ...extra });
+  function serve(campaigns: unknown[]) {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns });
+      const m = url.match(/^\/api\/admin\/campaigns\/([^/]+)\/connected-accounts$/);
+      if (m) return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, campaignId: m[1], campaignName: `Detail ${m[1]}`, connections: [], creatorAccounts: [] });
+      if (url.endsWith("/swello-mapping")) return jsonResponse({ available: true, reason: null, creatorUserId: "c", mapping: null });
+      return jsonResponse({});
+    });
+  }
+
+  it("puts two deals of one owner under one header with the count, and no owner on the chips", async () => {
+    serve([deal("a", "Alpha", "Eason", "eason@x.com"), deal("b", "Beta", "Eason", "eason@x.com", { boosted: false })]);
+    render(<AdminBoostedAccountsTab />);
+    const groups = await screen.findAllByTestId("boosted-campaign-owner-group");
+    expect(groups).toHaveLength(1);
+    expect(groups[0].textContent).toMatch(/Eason·eason@x\.com·2 deals/);
+    expect(screen.getAllByTestId("boosted-campaign-owner")).toHaveLength(1);
+    const chip = screen.getByRole("button", { name: /Alpha/ });
+    expect(chip.textContent).not.toMatch(/eason/i);
+    // API order inside the group is kept (boosted first, needs review after).
+    expect(groups[0].querySelectorAll("button")[1].textContent).toMatch(/Beta.*Not boosted \/ needs review/);
+  });
+
+  it("sorts groups A-Z by creator name, case-insensitively", async () => {
+    serve([deal("z", "Z1", "zed", "zed@x.com"), deal("m", "M1", "Mia", "mia@x.com"), deal("a", "A1", "anna", "anna@x.com")]);
+    render(<AdminBoostedAccountsTab />);
+    await screen.findAllByTestId("boosted-campaign-owner-group");
+    expect(screen.getAllByTestId("boosted-campaign-owner").map(el => el.textContent)).toEqual(["anna", "Mia", "zed"]);
+  });
+
+  it("marks the header of an owner with a deal that can't post yet, and only that owner", async () => {
+    serve([deal("a", "A1", "Ana", "ana@x.com", { swelloSetup: "needs_creator_link" }), deal("b", "B1", "Bo", "bo@x.com")]);
+    render(<AdminBoostedAccountsTab />);
+    const groups = await screen.findAllByTestId("boosted-campaign-owner-group");
+    expect(groups[0].querySelector('[data-testid="boosted-campaign-owner-swello-setup"]')).not.toBeNull();
+    expect(groups[1].querySelector('[data-testid="boosted-campaign-owner-swello-setup"]')).toBeNull();
+  });
+
+  it("still selects the clicked deal from inside a group", async () => {
+    serve([deal("a", "A1", "Ana", "ana@x.com"), deal("b", "B1", "Ana", "ana@x.com")]);
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /B1/ }));
+    expect(await screen.findByText("Detail b")).toBeTruthy();
+  });
+});
+
 describe("the campaign picker", () => {
   it("counts every live Boosted deal that cannot post yet and marks each one", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
