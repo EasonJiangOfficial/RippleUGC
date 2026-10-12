@@ -110,7 +110,7 @@ export function StepReview({
             <span className="font-medium">{campaign.name}</span>
           </ReviewRow>
 
-          <ReviewRow icon={<Hash className="h-4 w-4" />} label="Default hashtags">
+          <ReviewRow icon={<Hash className="h-4 w-4" />} label="Default hashtags & @mentions">
             {hashtags.length > 0 ? (
               <span className="flex flex-wrap gap-1.5">
                 {hashtags.map((t, i) => (

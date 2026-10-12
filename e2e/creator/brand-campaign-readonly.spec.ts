@@ -57,7 +57,7 @@ test.describe("Creator: brand campaign is read-only", () => {
     page,
   }) => {
     await expect(
-      page.getByText("Default Hashtags", { exact: true }).first(),
+      page.getByText("Default Hashtags & @Mentions", { exact: true }).first(),
     ).toBeVisible({ timeout: 15_000 });
 
     // Was `/Daily Video Target|Daily target|Video target/i` then a silent

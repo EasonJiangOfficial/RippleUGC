@@ -101,7 +101,7 @@ export function StepHashtags({
       <StepHeading
         icon={Hash}
         kicker={`Step ${stepNumber}`}
-        title="Default hashtags"
+        title="Default hashtags & @mentions"
         sub={
           readOnly
             ? "These default hashtags are set by the brand and auto-append to every post's caption in this UGC deal. They aren't editable from your side."

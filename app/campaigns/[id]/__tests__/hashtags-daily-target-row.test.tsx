@@ -196,7 +196,7 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
     // Both cards render, in order, as direct children of the row. The card
     // is ALWAYS "Posting Target" now — "Budget & Target" no longer exists
     // on this page for any ownership case.
-    expect(within(wrapper as HTMLElement).getByText("Default Hashtags")).toBeInTheDocument();
+    expect(within(wrapper as HTMLElement).getByText("Default Hashtags & @Mentions")).toBeInTheDocument();
     expect(within(wrapper as HTMLElement).getByText("Posting Target")).toBeInTheDocument();
     expect(within(wrapper as HTMLElement).queryByText("Budget & Target")).not.toBeInTheDocument();
 
@@ -236,7 +236,7 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
 
     const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]');
     expect(wrapper).toBeTruthy();
-    expect(within(wrapper as HTMLElement).getByText("Default Hashtags")).toBeInTheDocument();
+    expect(within(wrapper as HTMLElement).getByText("Default Hashtags & @Mentions")).toBeInTheDocument();
     expect(within(wrapper as HTMLElement).getByText("Posting Target")).toBeInTheDocument();
     const card = within(wrapper as HTMLElement).getByTestId("budget-target-card");
     expect(within(card).queryByText("Budget cap")).not.toBeInTheDocument();
@@ -346,7 +346,7 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
     expect(within(card).getByText("videos per day")).toBeInTheDocument();
     expect(within(card).queryByLabelText("Budget cap")).not.toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
-    expect(within(wrapper).getByText("Default Hashtags")).toBeInTheDocument();
+    expect(within(wrapper).getByText("Default Hashtags & @Mentions")).toBeInTheDocument();
     expect(wrapper.className).toContain("md:grid-cols-2");
   });
 
@@ -355,7 +355,7 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
     await renderPage();
 
     const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]') as HTMLElement;
-    expect(within(wrapper).getByText("No default hashtags set")).toBeInTheDocument();
+    expect(within(wrapper).getByText("No default hashtags or @mentions set")).toBeInTheDocument();
     const card = within(wrapper).getByTestId("budget-target-card");
     expect(within(card).getByText("1 video per day")).toBeInTheDocument();
     expect(within(card).queryByText("No cap set")).not.toBeInTheDocument();
