@@ -19,6 +19,7 @@ import {
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import { formatCompactCount } from "@/lib/format-views";
+import { tagTokens } from "@/lib/hashtags";
 import { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 import { PARTNER_CALL_STEP_TITLE } from "@/lib/creator/partner-call";
 
@@ -145,11 +146,12 @@ export function fmtViews(n: number): string {
   return formatCompactCount(n).replace(/\.0(?=[KMB]$)/, "");
 }
 
-/** The `#word` tokens saved on the campaign (empty when none/null). */
+/** The `#word` and `@mention` tokens saved on the campaign, in typed order
+ *  (empty when none/null). */
 export function summarizeHashtags(
   campaign: Pick<WizardCampaign, "defaultHashtags">,
 ): readonly string[] {
-  return campaign.defaultHashtags?.match(/#\S+/g) ?? [];
+  return tagTokens(campaign.defaultHashtags);
 }
 
 /**

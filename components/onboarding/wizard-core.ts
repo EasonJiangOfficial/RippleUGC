@@ -233,10 +233,9 @@ export const CAMPAIGN_COLORS: readonly string[] = [
 
 export const MAX_DEFAULT_HASHTAGS = 5;
 
-/** Count `#word` tokens the same way the campaigns API validates them. */
-export function countHashtags(value: string): number {
-  return (value.match(/#\S+/g) ?? []).length;
-}
+/** `#word` tokens, the same rule the campaigns API validates with; @mentions
+ *  never count (lib/hashtags.ts). */
+export { countHashtags } from "@/lib/hashtags";
 
 // ─── Step 3: daily limit ────────────────────────────────────────────────────
 

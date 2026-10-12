@@ -9,6 +9,7 @@
  */
 
 import React, { useMemo, useState } from "react";
+import { tagTokens } from "@/lib/hashtags";
 import { motion } from "framer-motion";
 import { Hash } from "lucide-react";
 import {
@@ -68,7 +69,7 @@ export function StepHashtags({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const tags = useMemo(() => value.match(/#\S+/g) ?? [], [value]);
+  const tags = useMemo(() => tagTokens(value), [value]);
   const tooMany = countHashtags(value) > MAX_DEFAULT_HASHTAGS;
 
   const handleContinue = async () => {
@@ -135,13 +136,13 @@ export function StepHashtags({
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleContinue();
               }}
-              placeholder="#fyp #studytok #productivity"
+              placeholder="#fyp #studytok #productivity @yourbrand"
               className="glass-input w-full px-4 py-3 font-mono text-body-sm focus:outline-none disabled:opacity-70 disabled:cursor-not-allowed"
               autoFocus={!readOnly}
             />
             {!readOnly && (
               <p className="mt-2 text-body-sm text-themed-muted">
-                Separate with spaces and start each with #
+                Separate with spaces. Start hashtags with # and accounts with @; @mentions don&apos;t count toward the {MAX_DEFAULT_HASHTAGS}.
               </p>
             )}
           </div>

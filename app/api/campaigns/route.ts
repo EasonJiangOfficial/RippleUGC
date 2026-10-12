@@ -3,6 +3,7 @@
  * POST /api/campaigns — create a new campaign
  */
 import { NextRequest, NextResponse } from "next/server";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
@@ -32,7 +33,7 @@ const createSchema = z.object({
     .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
     .optional(),
   defaultHashtags: z.string().max(2200).optional().refine(
-    (val) => !val || (val.match(/#\S+/g) ?? []).length <= 5,
+    (val) => !val || countHashtags(val) <= MAX_HASHTAGS,
     { message: "Maximum 5 hashtags allowed" }
   ),
 });

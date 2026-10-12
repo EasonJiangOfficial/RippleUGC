@@ -3,6 +3,7 @@
  * GET  /api/posts  — list all scheduled posts for the user
  */
 import { NextRequest, NextResponse } from "next/server";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
 import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
 import { youtubeCreateSettingsSchema, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
@@ -137,7 +138,7 @@ const createSchema = z.object({
   accountIds: z.array(z.string()).min(1, "Select at least one account"),
   campaignId: z.string().optional(),
   hashtags: z.string().max(2200).optional().refine(
-    (val) => !val || (val.match(/#\S+/g) ?? []).length <= 5,
+    (val) => !val || countHashtags(val) <= MAX_HASHTAGS,
     { message: "Maximum 5 hashtags allowed" }
   ),
   firstComment: z.string().max(2200).optional(),

@@ -23,16 +23,12 @@
  */
 
 import { useState } from "react";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { Hash } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 
-// Mirrors the composer's hashtag cap (PlannerSlideout MAX_HASHTAGS) and the
-// campaign PATCH schema's "Maximum 5 hashtags allowed" refine.
-const MAX_HASHTAGS = 5;
-
-function countHashtags(value: string): number {
-  return (value.match(/#\S+/g) ?? []).length;
-}
+// The composer's hashtag cap and the campaign PATCH refine share one rule:
+// lib/hashtags.ts (5 #hashtags; @mentions never count).
 
 interface Props {
   campaignId: string;
@@ -148,7 +144,7 @@ export function SetDefaultHashtagsPrompt({
           }
         }}
         maxLength={2200}
-        placeholder="#brand #marketing #ugc"
+        placeholder="#brand #marketing #ugc @yourbrand"
         aria-label="Default hashtags for this UGC deal"
         className="w-full glass-input p-2.5 text-sm"
         data-testid="set-default-hashtags-input"
@@ -161,7 +157,7 @@ export function SetDefaultHashtagsPrompt({
               : "text-themed-dim"
           }`}
         >
-          {countHashtags(value)} / {MAX_HASHTAGS}
+          {countHashtags(value)} / {MAX_HASHTAGS} · @mentions don&apos;t count
         </span>
         <div className="flex items-center gap-2">
           {/* Door 2 has nothing to collapse back to — it IS the section. */}

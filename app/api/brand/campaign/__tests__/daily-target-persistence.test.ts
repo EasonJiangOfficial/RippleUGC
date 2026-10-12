@@ -189,3 +189,38 @@ describe("Daily Video Target: save then reload must not revert", () => {
     expect(getBody.dailyVideos).toBe(3);
   });
 });
+
+describe("Default hashtags: @mentions are kept and never count toward the 5", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: "brand-1", role: "BRAND" },
+    });
+    mocks.prisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
+  });
+
+  it("stores @mentions as typed, #-prefixes bare words and caps only the hashtags", async () => {
+    const row: FakeCampaignRow = {
+      id: "camp-a",
+      brandId: "brand-1",
+      userId: "brand-1",
+      name: "Acme",
+      color: "#111111",
+      description: null,
+      defaultHashtags: null,
+      dailyVideos: 1,
+      createdAt: new Date("2026-07-01T00:00:00.000Z"),
+    };
+    const store = makeFakeCampaignStore([row]);
+    mocks.prisma.campaign.findFirst.mockImplementation(store.findFirst);
+    mocks.prisma.campaign.findUnique.mockImplementation(store.findUnique);
+    mocks.prisma.campaign.update.mockImplementation(store.update);
+
+    const res = await PATCH(
+      req("PATCH", { defaultHashtags: "#a @nike b #c #d #e #f @adidas" }),
+    );
+    expect(res.status).toBe(200);
+    // Before: "@nike" became "#@nike", counted toward 5, and pushed "#e" out.
+    expect(row.defaultHashtags).toBe("#a @nike #b #c #d #e @adidas");
+  });
+});
