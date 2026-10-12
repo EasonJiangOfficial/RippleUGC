@@ -129,8 +129,10 @@ export async function requireCreatorWithPlan(): Promise<CreatorPlanSession> {
     userId: userId!,
     plan,
     creditMetered: isCreditMeteredUser({ ...user, plan }),
-    // Admin actions use the ordinary MAX ledger; an old trial marker must not
-    // turn the boost/credit paths into the trial-subsidised no-charge branch.
+    // A full admin is never debited (`creditMetered` is false; the debit's
+    // check 0a waives the charge). An old trial marker must still not put
+    // the boost paths on the trial branch (the trial cap: one included
+    // boosted campaign). The admin's waiver is the debit's job, not this flag.
     trialFunded: user.adminRole === "ADMIN" ? false : isTrialFunded({ ...user, plan }),
     error: null,
   };

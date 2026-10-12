@@ -1693,7 +1693,9 @@ async function sweepOneUser(
       }
       continue;
     }
-    if (debit.ok) continue; // not metered — cannot happen for a premium-rail plan
+    // Not metered: a full admin (the debit's check 0a, never charged). The
+    // deal stays boosted with no charge and no suspension.
+    if (debit.ok) continue;
 
     // ⚠️ AN OPERATOR STATE IS NOT AN INABILITY TO PAY. The kill switch is an
     // incident and a freeze is a deliberate act; neither says the creator cannot

@@ -86,16 +86,34 @@ describe("getPlanStatus — creditMetered", () => {
     expect(status?.creditMetered).toBe(false);
   });
 
-  it("gives a real ADMIN role the MAX ledger and no decide redirect", async () => {
+  // A FULL admin keeps MAX features but is never debited (2026-10-12, the
+  // debit's check 0a): unmetered AND unlimited, so the create page still
+  // mounts the credit card and shows it as unlimited.
+  it("gives a real ADMIN role MAX features, unlimited credits and no decide redirect", async () => {
     mockUser("FREE", { adminRole: "ADMIN", trialDecisionMade: false });
     const status = await getPlanStatus("u1");
     expect(status).toMatchObject({
       plan: "MAX",
       isAdmin: true,
-      creditMetered: true,
-      creditUnlimited: false,
+      creditMetered: false,
+      creditUnlimited: true,
       needsDecision: false,
       creatorTrialOfferAvailable: false,
     });
+  });
+
+  it("a MAX creator is metered and not unlimited", async () => {
+    mockUser("MAX");
+    const status = await getPlanStatus("u1");
+    expect(status).toMatchObject({ creditMetered: true, creditUnlimited: false });
+  });
+
+  it.each([
+    ["a SCOPED admin", { adminRole: "USER", adminCapabilities: ["BOOSTED_CAMPAIGNS"] }],
+    ["a REVIEWER", { adminRole: "REVIEWER" }],
+  ])("%s on MAX is charged like a creator: metered, not unlimited", async (_label, over) => {
+    mockUser("MAX", over);
+    const status = await getPlanStatus("u1");
+    expect(status).toMatchObject({ plan: "MAX", isAdmin: false, creditMetered: true, creditUnlimited: false });
   });
 });

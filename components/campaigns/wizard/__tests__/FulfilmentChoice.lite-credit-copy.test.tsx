@@ -16,7 +16,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 const mockUseCreditBalance = vi.fn();
-vi.mock("@/components/credits/use-credit-balance", () => ({
+vi.mock("@/components/credits/use-credit-balance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/credits/use-credit-balance")>()),
   useCreditBalance: () => mockUseCreditBalance(),
   credits: (n: number) => `${n} credits`,
 }));

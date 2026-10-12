@@ -93,7 +93,12 @@ import {
   type CreditPack,
   type PublicCreditPack,
 } from "@/lib/credits/packs";
-import { useCreditBalance, credits } from "@/components/credits/use-credit-balance";
+import {
+  INCLUDED_FOR_ADMINS,
+  credits,
+  isUnlimitedCredits,
+  useCreditBalance,
+} from "@/components/credits/use-credit-balance";
 import { premiumPostTotalCredits } from "@/components/credits/ActionCostNote";
 import { CreditStatement } from "@/components/credits/CreditStatement";
 import { rememberTopup } from "@/components/credits/topup-return";
@@ -474,11 +479,11 @@ function CreditsPageInner() {
     [balance, busyPack, searchParams, toast],
   );
 
-  const unlimited = balance !== null && !balance.metered && "unlimited" in balance;
+  const unlimited = isUnlimitedCredits(balance);
   const metered = balance !== null && balance.metered;
   /** LITE/FREE — outside the credit system, spec Q8. Not "short of credits". */
   const outsideCreditSystem =
-    balance !== null && !balance.metered && !("unlimited" in balance);
+    balance !== null && !balance.metered && !unlimited;
 
   /**
    * WHAT ONE PREMIUM POST COSTS — the total, at this page's own platform
@@ -607,14 +612,28 @@ function CreditsPageInner() {
         </section>
       )}
 
+      {/* ADMIN — the same frame as the metered strip, with a word where the
+          figure would be. No number is invented (the wire sends none), no
+          "That buys" arithmetic, and no low-balance or shortfall copy: this
+          account is never charged. Its own test id on purpose, so
+          `credits-page-balance` still means "a figure is on screen". */}
       {unlimited && (
-        <div className="surface-card p-4 shadow-[inset_2px_0_0_var(--color-primary)]">
-          <p className="text-body-sm text-themed">
-            Your admin account is never charged, so you don&apos;t need credits to
-            post or edit here. Packs are still yours to buy, and the credits land
-            on this account.
-          </p>
-        </div>
+        <section
+          className="surface-card overflow-hidden"
+          data-testid="credits-page-unlimited"
+          aria-label="Your credit balance"
+        >
+          <Stat label="Your balance">
+            <p className="font-mono text-[32px] leading-none text-themed">
+              Unlimited
+            </p>
+            <p className="mt-2 text-label text-themed-muted">
+              {INCLUDED_FOR_ADMINS}. You don&apos;t need credits to post or edit
+              here. Packs are still yours to buy, and the credits land on this
+              account.
+            </p>
+          </Stat>
+        </section>
       )}
 
       {outsideCreditSystem && (

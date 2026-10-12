@@ -317,10 +317,10 @@ export async function loadEffectivePlan(
     },
   });
   if (!user) return null;
-  // A real full admin exercises the same MAX creator rail and ledger as the
-  // request-time resolver. Returning the legacy ADMIN plan here would bypass
-  // debits; returning FREE/LITE would reject or downgrade after the UI had
-  // already admitted the action.
+  // A real full admin exercises the same MAX creator rail as the request-time
+  // resolver. Returning FREE/LITE would reject or downgrade after the UI had
+  // already admitted the action. Their CHARGE is waived by `debitCreditsInTx`
+  // check (0a) on `adminRole`, never by returning a non-metered plan here.
   if (user.adminRole === "ADMIN") return "MAX";
   const plan = resolveEffectivePlan(user, now);
   // ⛳⛳ THE CREDIT ENGINE IS WHERE THE WIND-DOWN HAS TO LAND, NOT THE UI.

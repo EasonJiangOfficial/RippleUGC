@@ -220,7 +220,8 @@ export function isCreditMeteredPlan(plan: Plan): plan is CreditMeteredPlan {
  *   · LITE / FREE / ULTRA are still NOT metered. `{ metered: false }` with NO
  *     numbers is the design, so no `?? 0` anywhere can leak a figure — see the
  *     file header's "LITE has 0 credits" argument.
- *   · ADMIN is still NOT metered. It is never charged.
+ *   · ADMIN is still NOT metered. It is never charged — neither the legacy
+ *     ADMIN plan nor a full admin on MAX (see the 2026-10-12 note below).
  *   · The NIGHTLY CRON still grants a trial NOTHING. `rollUserCycle`
  *     (./cycle-driver.ts) keeps its own `isTrialFunded` early return, and that
  *     return is load-bearing: a trialing creator resolves to MAX, so falling
@@ -231,17 +232,39 @@ export function isCreditMeteredPlan(plan: Plan): plan is CreditMeteredPlan {
  * ⚠️ ENTITLEMENT IS STILL DELIBERATELY UNTOUCHED. This does not change what
  * plan a trialing user resolves to; they keep MAX everywhere MAX means
  * features. It only decides whether money is counted.
+ *
+ * ═══ A FULL ADMIN IS NOT METERED (2026-10-12) ═════════════════════════════
+ * A full admin (`adminRole === "ADMIN"`) resolves to MAX for FEATURES
+ * (`effectiveCreatorPlan`, `loadEffectivePlan`) and is never charged. This is
+ * the user-level carve-out the paragraph above reserved room for, so every
+ * pre-check keyed on it (premium-rail gate, edit gate, `premiumPostChargeState`)
+ * agrees with the debit, which refuses on the same {@link isCreditExemptUser}.
+ * A caller whose `user` omits `adminRole` reads as NOT exempt — fail-closed.
  */
 export interface CreditMeteredUser extends TrialFundedUser {
   /** The user's EFFECTIVE plan — never the raw `User.plan` column. */
   plan: Plan;
+  /** `User.adminRole`. Absent reads as NOT exempt — see {@link isCreditExemptUser}. */
+  adminRole?: string | null;
+}
+
+/**
+ * A FULL admin (`adminRole === "ADMIN"`) is never debited. Plan-independent:
+ * their features stay MAX.
+ *
+ * ⚠️ ONLY the full admin. A SCOPED admin (`adminRole` USER with a non-empty
+ * `adminCapabilities`) and a REVIEWER are ordinary creators to the credit
+ * engine and are charged like anyone else on their plan.
+ */
+export function isCreditExemptUser(user: { adminRole?: string | null }): boolean {
+  return user.adminRole === "ADMIN";
 }
 
 export function isCreditMeteredUser(
   user: CreditMeteredUser,
   _now: Date = new Date(),
 ): boolean {
-  return isCreditMeteredPlan(user.plan);
+  return isCreditMeteredPlan(user.plan) && !isCreditExemptUser(user);
 }
 
 /**

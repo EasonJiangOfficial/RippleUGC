@@ -17,6 +17,8 @@
 import Link from "next/link";
 import { CreditCard } from "lucide-react";
 
+import { INCLUDED_FOR_ADMINS } from "@/components/credits/admin-copy";
+
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { PlanTier } from "@/lib/plan-tiers";
 import { planUpgradeOffer } from "@/lib/plan/upgrade-offer";
@@ -43,6 +45,8 @@ export interface BillingViewProps {
   readonly expiry: string | null;
   /** Spendable balance on a credit-metered plan; null when not metered. */
   readonly spendableCredits: number | null;
+  /** ADMIN — never charged. Shows "Unlimited" in place of a figure. */
+  readonly creditUnlimited?: boolean;
   readonly knownPlanCredits?: number;
   /** Balance stranded on a plan that cannot spend it. 0 when there is none. */
   readonly strandedCredits: number;
@@ -68,6 +72,7 @@ export function BillingView({
   billed,
   expiry,
   spendableCredits,
+  creditUnlimited = false,
   knownPlanCredits = 0,
   strandedCredits,
   upgrades,
@@ -114,6 +119,22 @@ export function BillingView({
               value={
                 <span data-testid="billing-expiry">
                   {expiry}. It will not renew
+                </span>
+              }
+            />
+          )}
+          {creditUnlimited && (
+            <Fact
+              label="Credits"
+              value={
+                <span data-testid="billing-credits-unlimited">
+                  Unlimited. {INCLUDED_FOR_ADMINS}.{" "}
+                  <Link
+                    href="/credits"
+                    className="text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+                  >
+                    Get more
+                  </Link>
                 </span>
               }
             />

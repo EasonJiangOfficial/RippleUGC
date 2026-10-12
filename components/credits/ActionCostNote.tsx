@@ -32,9 +32,10 @@
  *
  * ═══ SPEC Q8 IS STRUCTURAL HERE, NOT A CONDITION ANYBODY REMEMBERS ═════════
  * A creator outside the credit system (LITE/FREE) must never be shown a credit
- * figure, not even a zero, and ADMIN is never charged. Both fall out of the
- * `balance.metered` narrowing below: this component renders `null` for them,
- * so a caller cannot mount it wrong. It also renders `null` while the fetch is
+ * figure, not even a zero, and ADMIN is never charged. LITE/FREE fall out of
+ * the `balance.metered` narrowing below and render `null`; ADMIN (2026-10-12)
+ * renders "Included for admins" with no figure, so the cost slot is not
+ * silently blank on the one account that walks the whole funnel. It also renders `null` while the fetch is
  * in flight and on a failed one, for the same reason `SidebarCredits` does —
  * a price that flashes in late under a button somebody is already pressing is
  * worse than one that was never promised.
@@ -57,7 +58,12 @@
  */
 import { cn } from "@/lib/utils";
 import { premiumPostTotalCredits } from "@/lib/credits/premium-post-cost";
-import { credits, useCreditBalance } from "@/components/credits/use-credit-balance";
+import {
+  INCLUDED_FOR_ADMINS,
+  credits,
+  isUnlimitedCredits,
+  useCreditBalance,
+} from "@/components/credits/use-credit-balance";
 import { EDITOR_CLAIM_WINDOW_NOTE } from "@/lib/editor/windows";
 
 const NOTE = "text-control text-themed-dim";
@@ -90,6 +96,14 @@ export function EditCostNote({
   readonly videoCount?: number;
 }) {
   const { balance } = useCreditBalance();
+  // ADMIN is never charged: say so instead of going silent, with NO figure.
+  if (isUnlimitedCredits(balance)) {
+    return (
+      <p className={cn(NOTE, className)} data-testid={testId}>
+        {INCLUDED_FOR_ADMINS}.
+      </p>
+    );
+  }
   if (!balance?.metered) return null;
 
   return (
@@ -168,6 +182,13 @@ export function PremiumPostCostSuffix({
   readonly testId?: string;
 }) {
   const { balance } = useCreditBalance();
+  if (partnerRail && boostLive && isUnlimitedCredits(balance)) {
+    return (
+      <span data-testid={testId} title={INCLUDED_FOR_ADMINS} className="ml-1">
+        {"\u00b7 Included"}
+      </span>
+    );
+  }
   if (!partnerRail || !boostLive || !balance?.metered) return null;
   const total = premiumPostTotalCredits(balance.postCostCredits, platformCount);
   if (total === null) return null;
@@ -207,6 +228,13 @@ export function PremiumPostCostNote({
   readonly testId?: string;
 }) {
   const { balance } = useCreditBalance();
+  if (partnerRail && isUnlimitedCredits(balance)) {
+    return (
+      <p className={cn(NOTE, className)} data-testid={testId}>
+        Posting and auto-warmup. {INCLUDED_FOR_ADMINS}.
+      </p>
+    );
+  }
   if (!partnerRail || !balance?.metered) return null;
 
   const unit = balance.postCostCredits;

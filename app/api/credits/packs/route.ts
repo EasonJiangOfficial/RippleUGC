@@ -53,6 +53,7 @@ import { NextResponse } from "next/server";
 import { sellablePacks, toPublicPack, type PublicCreditPack } from "@/lib/credits/packs";
 import { packPriceCents } from "@/lib/stripe/pack-prices";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { isCreditExempt } from "@/lib/credits/debit";
 
 /**
  * WHY THE REFUSAL IS NOW NAMED, NOT JUST FLAGGED.
@@ -97,7 +98,7 @@ export interface CreditPacksResponse {
 }
 
 export async function GET(): Promise<NextResponse> {
-  const { plan, creditMetered, trialFunded, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   // A trialing creator is never sold credits. Owner, 2026-08-31: *"don't allow
@@ -113,8 +114,11 @@ export async function GET(): Promise<NextResponse> {
   // exactly this order, so the list and the purchase cannot drift apart —
   // which is the invariant the ADMIN reversal above was about.
   //
-  // ADMIN is the one unmetered plan that MAY buy — see the docblock.
-  const purchasable = !trialFunded && (creditMetered || plan === "ADMIN");
+  // ADMIN is the one unmetered plan that MAY buy — see the docblock. A FULL
+  // admin resolves to MAX and is unmetered too (2026-10-12), so it is asked
+  // for by name, not by plan; the read only runs when `creditMetered` is false.
+  const purchasable =
+    !trialFunded && (creditMetered || plan === "ADMIN" || (await isCreditExempt(userId)));
 
   // Not merely hidden by the client: a non-metered creator is never SENT the
   // list, so no future render path can surface it. Q8 also means the Stripe

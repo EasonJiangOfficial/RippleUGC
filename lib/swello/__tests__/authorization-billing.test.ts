@@ -14,7 +14,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: async () => "https://example.invalid/video.mp4" }));
 vi.mock("@/lib/credits/tx", () => ({ CREDIT_TX_OPTIONS: {}, acquireCreditAccountLock: vi.fn() }));
 vi.mock("@/lib/credits/refund", () => ({ refundableCredits: async () => ({ chargedCredits: f.charged, alreadyRefundedCredits: f.charged - f.funding, refundableCredits: f.funding }) }));
-vi.mock("@/lib/credits/debit", () => ({ debitCreditsInTx: (...args: unknown[]) => f.debit(...args) }));
+vi.mock("@/lib/credits/debit", () => ({ debitCreditsInTx: (...args: unknown[]) => f.debit(...args), isCreditExempt: async () => false }));
 vi.mock("@/lib/credits/kill-switch", () => ({ creditSpendRefusal: async () => ({ refused: false }) }));
 vi.mock("@/lib/scheduling/hooks", () => ({ PREMIUM_POST_CREDITS: 0.5, SCHEDULED_POST_REF_TYPE: "SCHEDULED_POST", premiumPostChargeState: async () => ({ idempotencyKey: "stable-charge" }) }));
 vi.mock("../config", () => ({ swelloScheduleDispatchConfig: () => ({}) }));
@@ -71,6 +71,11 @@ it("refuses inconsistent legacy funding rather than topping up or refunding", as
 });
 it("refuses a debit failure before preparing any remote operation", async () => {
   f.debit.mockResolvedValue({ ok: false });
+  await expect(run()).rejects.toMatchObject({ reason: "CREDIT_REFUSED" });
+  expect(f.operations).toHaveLength(0);
+});
+it("refuses a non-exempt user whose debit is not metered", async () => {
+  f.debit.mockResolvedValue({ ok: true, metered: false, reason: "NOT_CREDIT_METERED" });
   await expect(run()).rejects.toMatchObject({ reason: "CREDIT_REFUSED" });
   expect(f.operations).toHaveLength(0);
 });

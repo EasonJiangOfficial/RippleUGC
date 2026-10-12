@@ -5,8 +5,9 @@ import { buildFinalCaption } from "@/lib/posts/final-caption";
 import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { refundableCredits } from "@/lib/credits/refund";
 import { creditSpendRefusal } from "@/lib/credits/kill-switch";
+import { isCreditExempt } from "@/lib/credits/debit";
 import { SCHEDULED_POST_REF_TYPE } from "@/lib/scheduling/hooks";
-import { buildAuthorizedSwelloScheduleBody, parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
+import { buildAuthorizedSwelloScheduleBody, NO_SWELLO_FUNDING, parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
 import { buildSwelloScheduleSnapshotInTx, SwelloScheduleRefusal } from "./schedule-snapshot";
 import { canonicalSwelloRequest, claimSwelloOperationInTx, SwelloJournalRefusal, type SwelloExpectedClaim } from "./operation-journal";
 import { validateSwelloScheduleInput } from "./client";
@@ -63,8 +64,12 @@ export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClie
       const stamp = parseSwelloScheduleAuthorization(current.authorizationSnapshot);
       if (!stamp || group.length !== stamp.expectedOperationCount || group.some(op => !stamp.operationIds.includes(op.id))) return refuse("INVALID_AUTHORIZATION");
       const account = await tx.creditAccount.findUnique({ where: { userId } });
-      if (!account || account.id !== stamp.credit.accountId) return refuse("FUNDING_CHANGED");
-      await acquireCreditAccountLock(tx, account.id);
+      // An exempt stamp binds no account. It binds the exemption, re-read here
+      // with the debit's own predicate: a user demoted since authorization (or
+      // a forged marker) must never dispatch an unfunded group.
+      // A partly funded exempt stamp also binds the account that holds it.
+      if (stamp.credit.exempt ? !(await isCreditExempt(userId, tx)) || (stamp.credit.accountId !== undefined && account?.id !== stamp.credit.accountId) : !account || account.id !== stamp.credit.accountId) return refuse("FUNDING_CHANGED");
+      if (account) await acquireCreditAccountLock(tx, account.id);
 
       // A credit or source lock wait may cross a trial/edit deadline. Rebuild
       // after all waits rather than passing a stale pre-lock wall clock to gates.
@@ -88,12 +93,13 @@ export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClie
           if (canonicalSwelloRequest(body) !== canonicalSwelloRequest(buildAuthorizedSwelloScheduleBody(fullSource, target, wire.video_url))) return refuse("INVALID_AUTHORIZATION");
         } catch { return refuse("INVALID_AUTHORIZATION"); }
       }
-      const freshAccount = await tx.creditAccount.findUniqueOrThrow({ where: { id: account.id } });
-      const funding = await refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, source.scheduledPostId);
+      const freshAccount = account && await tx.creditAccount.findUniqueOrThrow({ where: { id: account.id } });
+      const funding = account ? await refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, source.scheduledPostId) : NO_SWELLO_FUNDING;
       // The parser validated the immutable allocation against this source;
       // preserve legacy charges instead of repricing at dispatch/retry time.
+      // An exempt stamp requires 0, so its funding must still net 0 here.
       const required = stamp.credit.required;
-      if (freshAccount.status === "FROZEN" || (await creditSpendRefusal(tx)).refused || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.chargedCredits - funding.alreadyRefundedCredits !== required) return refuse("FUNDING_CHANGED");
+      if (freshAccount?.status === "FROZEN" || (await creditSpendRefusal(tx)).refused || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.chargedCredits - funding.alreadyRefundedCredits !== required) return refuse("FUNDING_CHANGED");
       const beforeLease = clock();
       if (!Number.isFinite(beforeLease.getTime())) return refuse("INVALID_AUTHORIZATION");
       const lead = Date.parse(source.scheduledAt) - beforeLease.getTime();

@@ -30,7 +30,8 @@ import {
 } from "@/lib/plan/boosted-campaigns";
 
 const mockUseCreditBalance = vi.fn();
-vi.mock("@/components/credits/use-credit-balance", () => ({
+vi.mock("@/components/credits/use-credit-balance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/credits/use-credit-balance")>()),
   useCreditBalance: () => mockUseCreditBalance(),
 }));
 
