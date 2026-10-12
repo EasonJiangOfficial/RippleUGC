@@ -20,6 +20,7 @@ import {
 } from "@/lib/discord/community-config";
 import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
 import {
+  SUPPORT_SIGN_IN_PATH,
   discordChannelUrl,
   resolveSupportDestination,
 } from "@/lib/discord/support-link";
@@ -130,5 +131,73 @@ describe("resolveSupportDestination — linked vs not-linked", () => {
       expect(d.primary.href).not.toMatch(/null/);
       expect(d.primary.href).toBe(discordCommunityInviteUrl());
     }
+  });
+});
+
+describe("resolveSupportDestination — no public invite for creators (inviteUrl = null)", () => {
+  it("LINKED with no channel yet: re-runs the Connect flow instead of a bare invite", () => {
+    const d = resolveSupportDestination(
+      { linked: true, guildId: null, supportChannelId: null },
+      null,
+    );
+    expect(d.primary.kind).toBe("link");
+    expect(d.primary.href).toBe(DISCORD_LINK_START_PATH);
+    expect(d.primary.external).toBe(false);
+    expect(d.secondary).toBeNull();
+    expect(JSON.stringify(d)).not.toMatch(/discord\.gg/);
+  });
+
+  it("NOT LINKED: still Connect Discord, and no state carries an invite", () => {
+    const d = resolveSupportDestination(
+      { linked: false, guildId: null, supportChannelId: null },
+      null,
+    );
+    expect(d.primary.label).toBe("Connect Discord");
+    expect(d.primary.href).toBe(DISCORD_LINK_START_PATH);
+    expect(JSON.stringify(d)).not.toMatch(/discord\.gg/);
+  });
+
+  it("LINKED with a channel: unchanged deep link", () => {
+    const d = resolveSupportDestination(
+      { linked: true, guildId: "1", supportChannelId: "2" },
+      null,
+    );
+    expect(d.primary.href).toBe(discordChannelUrl("1", "2"));
+  });
+
+  it("an explicit invite (the editor audience) is still honoured", () => {
+    const d = resolveSupportDestination(
+      { linked: true, guildId: null, supportChannelId: null },
+      "https://discord.gg/editor-invite",
+    );
+    expect(d.primary.kind).toBe("server");
+    expect(d.primary.href).toBe("https://discord.gg/editor-invite");
+  });
+});
+
+describe("resolveSupportDestination — signed-out visitor", () => {
+  it("is asked to sign in, returning to /support, with no invite", () => {
+    for (const inviteUrl of [undefined, null]) {
+      const d = resolveSupportDestination(
+        { linked: false, guildId: null, supportChannelId: null, signedIn: false },
+        inviteUrl,
+      );
+      expect(d.primary.kind).toBe("signin");
+      expect(d.primary.label).toBe("Sign in to join the Ripple Discord");
+      expect(d.primary.href).toBe(SUPPORT_SIGN_IN_PATH);
+      expect(d.primary.external).toBe(false);
+      expect(d.secondary).toBeNull();
+      expect(JSON.stringify(d)).not.toMatch(/discord\.gg/);
+    }
+  });
+
+  it("signedIn: true or omitted behaves as before", () => {
+    const d = resolveSupportDestination({
+      linked: false,
+      guildId: null,
+      supportChannelId: null,
+      signedIn: true,
+    });
+    expect(d.primary.kind).toBe("link");
   });
 });

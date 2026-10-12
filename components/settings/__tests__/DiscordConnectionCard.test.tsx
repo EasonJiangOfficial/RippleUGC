@@ -27,6 +27,7 @@ vi.mock("@/lib/toast-context", () => ({
 
 import {
   DiscordConnectionCard,
+  DISCORD_INVITE_URL,
   DiscordConnectionCardView,
   type LinkStatus,
 } from "../DiscordConnectionCard";
@@ -34,7 +35,6 @@ import {
   DISCORD_LINK_STATUSES,
   describeDiscordLinkStatus,
 } from "@/lib/discord/link-status";
-import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
 
 function expectJoinInvite(container: HTMLElement) {
   const links = screen.getAllByTestId("discord-join-server-link");
@@ -125,7 +125,7 @@ describe("DiscordConnectionCardView states", () => {
   it("names joining the Ripple server in the header after connect too", () => {
     render(<DiscordConnectionCardView {...viewProps} status={LINKED} />);
     expectJoinInvite(screen.getByTestId("discord-connection-card"));
-    // The invite is not only on the not-connected panel. JoinDiscordCard is
+    // The invite is not only on the not-connected panel. the sidebar Connect Discord card is
     // permanently dismissible, so this card is the remaining route.
     expect(screen.queryByTestId("discord-not-connected")).toBeNull();
     expect(screen.getAllByTestId("discord-join-server-link").length).toBe(1);
