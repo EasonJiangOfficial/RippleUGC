@@ -34,6 +34,7 @@ import { CommunityFundingBanner } from "@/components/CommunityFundingBanner";
 import { PlatformDegradedBanner } from "@/components/PlatformDegradedBanner";
 import { V2LaunchBanner } from "@/components/V2LaunchBanner";
 import { DiscordLinkDeadlineBanner } from "@/components/DiscordLinkDeadlineBanner";
+import { DiscordRejoinBanner } from "@/components/DiscordRejoinBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
@@ -662,6 +663,11 @@ export const AppLayout = ({
             session carries their grants. */}
         {showAnnouncements && !hasAnyAdminGrant(adminCapabilities) && (
           <DiscordLinkDeadlineBanner />
+        )}
+        {/* Removed Discord members: reconnect to rejoin. Never together with the
+            deadline row above (its predicate enforces that). Same gates. */}
+        {showAnnouncements && !hasAnyAdminGrant(adminCapabilities) && (
+          <DiscordRejoinBanner />
         )}
         {/* THE WELCOME POPUP. Owner, 2026-09-16: *"when they get into ripple
             for the first time, there should be a popup that has this video ...

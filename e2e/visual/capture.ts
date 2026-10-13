@@ -2893,6 +2893,12 @@ const SURFACES: Surface[] = [
     path: "/review/harness/editor-handoff-notes?state=editor-board",
     settleMs: 600,
   },
+  // ═══ Discord rejoin announcement: variants A-D, member (empty), stacked ═══
+  ...(["a", "b", "c", "d", "member", "stacked"] as const).map((state) => ({
+    slug: `discord-rejoin-banner-${state}`,
+    path: `/review/harness/discord-rejoin-banner?state=${state}`,
+    settleMs: 500,
+  })),
 ];
 
 const HANDOFF_NOTE =

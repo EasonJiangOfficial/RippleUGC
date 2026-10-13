@@ -110,6 +110,7 @@ const updateSchema = z
     tiktokBusinessBannerDismissed: z.boolean().optional(),
     v2LaunchBannerDismissed: z.boolean().optional(),
     discordLinkDeadlineBannerDismissed: z.boolean().optional(),
+    discordRejoinBannerDismissed: z.boolean().optional(),
     /**
      * The first-visit welcome video popup was closed (owner, 2026-09-16).
      * `literal(true)` and SERVER-stamped, like `v1NoticeDismissed`, but written
@@ -142,6 +143,7 @@ const updateSchema = z
       v.tiktokBusinessBannerDismissed !== undefined ||
       v.v2LaunchBannerDismissed !== undefined ||
       v.discordLinkDeadlineBannerDismissed !== undefined ||
+      v.discordRejoinBannerDismissed !== undefined ||
       v.welcomeVideoSeen !== undefined,
     { message: "No fields to update" },
   );
@@ -191,6 +193,7 @@ export async function PATCH(req: NextRequest) {
     tiktokBusinessBannerDismissed?: boolean;
     v2LaunchBannerDismissed?: boolean;
     discordLinkDeadlineBannerDismissed?: boolean;
+    discordRejoinBannerDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -244,6 +247,8 @@ export async function PATCH(req: NextRequest) {
   if (parsed.data.discordLinkDeadlineBannerDismissed !== undefined)
     data.discordLinkDeadlineBannerDismissed =
       parsed.data.discordLinkDeadlineBannerDismissed;
+  if (parsed.data.discordRejoinBannerDismissed !== undefined)
+    data.discordRejoinBannerDismissed = parsed.data.discordRejoinBannerDismissed;
 
   // ⚠️ THE WELCOME POPUP IS ADDRESSED TO THE ACCOUNT HOLDER. Under admin
   // "Log in as", `userId` is the TARGET creator, and stamping here would spend
@@ -292,6 +297,7 @@ export async function PATCH(req: NextRequest) {
       tiktokBusinessBannerDismissed: true,
       v2LaunchBannerDismissed: true,
       discordLinkDeadlineBannerDismissed: true,
+      discordRejoinBannerDismissed: true,
       welcomeVideoSeenAt: true,
     },
   });
@@ -381,6 +387,7 @@ export async function GET() {
       tiktokBusinessBannerDismissed: true,
       v2LaunchBannerDismissed: true,
       discordLinkDeadlineBannerDismissed: true,
+      discordRejoinBannerDismissed: true,
       // Selected only to answer `discordLinked` below; the snowflake itself is
       // stripped before the response.
       discordUserId: true,
