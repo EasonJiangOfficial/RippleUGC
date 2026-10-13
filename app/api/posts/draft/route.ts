@@ -45,7 +45,6 @@ import {
   isCreatorScopedCampaign,
   plannableCampaignWhere,
 } from "@/lib/campaigns/creator-scope";
-import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import {
   findBatchOperation,
@@ -225,16 +224,10 @@ export async function POST(req: NextRequest) {
       status: "SCHEDULED" as const,
       // creativePhase is the canonical planner-section column on
       // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
-      // NOT_STARTED is the spec'd default for fresh drafts.
-      // A BRAND NEW row cannot already be at an editor, so "EDITING" here
-      // would mint a post the publish worker holds forever and `/editing`
-      // lists as sent to somebody (lib/posts/editor-hold.ts). Coerced rather
-      // than refused: creating a planner row must never fail on a stale
-      // localStorage stage. The hand-off is what sets that phase.
-      creativePhase:
-        creativePhase === EDITOR_HOLD_PHASE
-          ? "FILMING"
-          : (creativePhase ?? "NOT_STARTED"),
+      // NOT_STARTED is the spec'd default for fresh drafts. Any column is
+      // stored as asked, Editing included: the column is a label, and the
+      // editor hold reads job state only (lib/posts/editor-hold.ts).
+      creativePhase: creativePhase ?? "NOT_STARTED",
       // ─── Approval defaults ON for a brand-new row (owner directive) ──
       // THE reason the planner slide-out's toggle used to render OFF: with
       // PLANNER_OPTIMISTIC_DRAFTS on (it is, by default) this endpoint mints

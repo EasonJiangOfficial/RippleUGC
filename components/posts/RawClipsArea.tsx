@@ -69,9 +69,11 @@ import {
   useAwaitingEditor,
 } from "@/components/posts/use-awaiting-editor";
 
-/** The three ScheduledPost columns that decide whether editing is finished. */
+/** The ScheduledPost columns that decide whether editing is finished. */
 export interface FinalVideoRow {
   readonly creativePhase?: string | null;
+  readonly editClaimDueAt?: Date | string | null;
+  readonly editDeliveryDueAt?: Date | string | null;
   readonly videoId?: string | null;
   readonly editedVideoId?: string | null;
 }
@@ -84,7 +86,8 @@ export interface FinalVideoRow {
  * `lib/posts/editor-hold.ts`, which is the authority on whether a post is held
  * and is imported rather than restated:
  *
- *   - `isOutAtEditor` — the post is AT an editor (`creativePhase === "EDITING"`).
+ *   - `isOutAtEditor` — the post is AT an editor (a named job clock is set;
+ *     the Editing column alone is only a label).
  *     Raw clips are the whole point of that state, so the block must stay even
  *     if some earlier cut is attached.
  *   - `hasUnacceptedEdit` — the editor delivered a cut the creator has not
@@ -148,8 +151,8 @@ export function RawClipsArea({
   /**
    * ⚠️ ONE READ OF THE ROW, NOT TWO. This used to hold its own
    * `/api/posts/[id]` fetch for `hasFinalVideo`; `useAwaitingEditor` reads the
-   * same row for the same reason (the named-editor rail lives in
-   * `creativePhase`), so the row comes back from the hook and the second
+   * same row for the same reason (the named-editor rail lives in the job
+   * clocks on that row), so the row comes back from the hook and the second
    * request is gone.
    *
    * `null` = not known yet, and the card renders NOTHING then. Showing the

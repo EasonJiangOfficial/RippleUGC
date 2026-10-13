@@ -67,7 +67,9 @@ function stateLabel(job: AdminEditJobDto): string {
   if (job.editorState === "DELIVERED") return "Delivered";
   if (job.editorState === "IN_PROGRESS") return "Editing";
   if (job.editorState === "DONE") return "Delivered";
-  if (job.creativePhase === "EDITING") return "Waiting for an editor";
+  // A NOT_STARTED row is in this lane only because a named job's claim clock
+  // is running (app/api/admin/edit-jobs), wherever the creator put the card.
+  if (job.heldReason) return "Waiting for an editor";
   return "Not started";
 }
 

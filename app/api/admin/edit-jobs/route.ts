@@ -53,10 +53,7 @@ const MAX_JOBS = 200;
 
 /** SQL mirror of OUT_AT_EDITOR_WHERE plus the touched-editor arm. */
 const OUT_AT_EDITOR_SQL = Prisma.sql`(
-  p."editClaimDueAt" IS NOT NULL OR p."editDeliveryDueAt" IS NOT NULL OR
-  (p."creativePhase" = 'EDITING' AND p."batchEditRequestId" IS NULL AND NOT EXISTS (
-    SELECT 1 FROM "EditRequest" linked WHERE linked."scheduledPostId" = p."id"
-  ))
+  p."editClaimDueAt" IS NOT NULL OR p."editDeliveryDueAt" IS NOT NULL
 )`;
 const LANE_SQL = Prisma.sql`(${OUT_AT_EDITOR_SQL} OR p."editorState" <> 'NOT_STARTED')`;
 

@@ -121,13 +121,22 @@ describe("the query itself — rules the database enforces", () => {
 
 describe("the editor hold — rule 4, on the removal path", () => {
   it("⛔ drops a row that is OUT AT AN EDITOR", async () => {
-    const held = row({ id: "held", creativePhase: "EDITING" });
+    // Held = a named job clock (2026-10-13), never the Editing column alone.
+    const held = row({ id: "held", creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z") });
     // The imported predicate agrees this row is held — the test is not carrying
     // its own copy of the rule.
     expect(editorHoldReason(held)).not.toBeNull();
     findManyMock.mockResolvedValue([held, row({ id: "free" })]);
     const rows = await listRemovableRows("u1", MAX_ASK_PROPOSAL_ROWS, NOW);
     expect(rows.map((r) => r.id)).toEqual(["free"]);
+  });
+
+  it("keeps a row the creator only dragged into Editing (no job)", async () => {
+    const label = row({ id: "label", creativePhase: "EDITING" });
+    expect(editorHoldReason(label)).toBeNull();
+    findManyMock.mockResolvedValue([label]);
+    const rows = await listRemovableRows("u1", MAX_ASK_PROPOSAL_ROWS, NOW);
+    expect(rows.map((r) => r.id)).toEqual(["label"]);
   });
 
   it("⛔ drops a row with an UNACCEPTED editor cut waiting on it", async () => {

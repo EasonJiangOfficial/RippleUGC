@@ -72,7 +72,6 @@ const post = (over: Record<string, unknown>) => ({
   // The jobs-list columns. Present on every fixture because they are present
   // on every real read: a fixture that omits a selected relation is the reason
   // this file stopped modelling the query it is meant to pin.
-  editClaimDueAt: null,
   editDeliveryDueAt: null,
   editAssets: [],
   editBreaks: [],
@@ -80,6 +79,13 @@ const post = (over: Record<string, unknown>) => ({
   // every real read, so present on every fixture — see the note above. Empty
   // is "no pool job out", which is what every pre-existing case here models.
   plannedEditRequests: [],
+  // The default fixture is a NAMED hand-off, and since 2026-10-13 that is the
+  // claim clock, not the Editing column. A fixture moved to another column is
+  // not handed off unless it says so.
+  editClaimDueAt:
+    over.creativePhase === undefined || over.creativePhase === "EDITING"
+      ? new Date("2099-01-01T00:00:00Z")
+      : null,
   ...over,
 });
 

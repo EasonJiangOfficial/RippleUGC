@@ -45,12 +45,18 @@ const post = (over: Record<string, unknown> = {}) => ({
   editRevisionCount: 0,
   editStartedAt: null,
   editorDeliveredAt: null,
-  editClaimDueAt: null,
   editDeliveryDueAt: null,
   user: { id: "c1", name: "Casey Reed", email: "casey@example.com", image: null },
   _count: { editAssets: 0 },
   editAssets: [],
   editBreaks: [],
+  // The default fixture is a NAMED hand-off: since 2026-10-13 that is the
+  // claim clock, not the Editing column. Another column is not handed off
+  // unless the fixture says so.
+  editClaimDueAt:
+    over.creativePhase === undefined || over.creativePhase === "EDITING"
+      ? new Date("2099-01-01T00:00:00Z")
+      : null,
   ...over,
 });
 

@@ -150,8 +150,10 @@ describe("#1392 final-video hide is untouched", () => {
     expect(hasFinalVideo({ creativePhase: "SCHEDULED", videoId: "v1" })).toBe(
       true,
     );
+    // "At an editor" is the named job's clock, not the Editing column
+    // (owner, 2026-10-13).
     expect(
-      hasFinalVideo({ creativePhase: "EDITING", videoId: "v1" }),
+      hasFinalVideo({ creativePhase: "EDITING", videoId: "v1", editClaimDueAt: "2099-01-01T00:00:00.000Z" }),
     ).toBe(false);
     expect(
       hasFinalVideo({

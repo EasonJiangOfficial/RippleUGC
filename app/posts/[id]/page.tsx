@@ -249,6 +249,13 @@ interface PostData {
    */
   readonly campaignId?: string | null;
   readonly creativePhase?: string;
+  /** The named editor job's clocks (lib/posts/editor-hold.ts). The column is
+   *  only a label; these say whether the clips are with an editor. */
+  readonly editClaimDueAt?: string | null;
+  readonly editDeliveryDueAt?: string | null;
+  readonly editorState?: string;
+  /** GET /api/posts/[id]: a paid pool request is AVAILABLE or CLAIMED. */
+  readonly openPaidEditRequest?: boolean;
   readonly ultraScriptDroppedAt?: string | null;
   readonly referenceVideoId?: string | null;
 }
@@ -977,6 +984,8 @@ export default function PostDetailPage() {
       videoId: post.video?.id ?? post.videoId,
       creativePhase: post.creativePhase,
       editedVideoId: post.editedVideo?.id,
+      editClaimDueAt: post.editClaimDueAt,
+      editDeliveryDueAt: post.editDeliveryDueAt,
     });
   // ⛳ Boosted change freeze — see `boostedFreezeLockReason`. Null on a normal
   // post and on a boosted one still more than 3 hours out.
@@ -1153,12 +1162,27 @@ export default function PostDetailPage() {
               postId={post.id}
               status={post.status}
               creativePhase={post.creativePhase}
+              job={{
+                editClaimDueAt: post.editClaimDueAt,
+                editDeliveryDueAt: post.editDeliveryDueAt,
+                videoId: post.video?.id ?? post.videoId,
+                editedVideoId: post.editedVideo?.id ?? null,
+                editorState: post.editorState,
+                openPaidEditRequest: post.openPaidEditRequest,
+              }}
               hasVideo={Boolean(post.video)}
               brandId={post.campaign?.brandId ?? null}
               size="panel"
               onUpdated={(patch) =>
                 setPost((prev) =>
-                  prev ? { ...prev, creativePhase: patch.creativePhase } : prev,
+                  prev
+                    ? {
+                        ...prev,
+                        creativePhase: patch.creativePhase,
+                        editClaimDueAt: patch.editClaimDueAt ?? prev.editClaimDueAt,
+                        openPaidEditRequest: patch.openPaidEditRequest ?? prev.openPaidEditRequest,
+                      }
+                    : prev,
                 )
               }
             />
@@ -1187,11 +1211,14 @@ export default function PostDetailPage() {
                 prev ? { ...prev, editedVideo: null, editedVideoUrl: null } : prev,
               )
             }
-            onRevisionRequested={() =>
+            onRevisionRequested={() => {
               setPost((prev) =>
                 prev ? { ...prev, creativePhase: "EDITING" } : prev,
-              )
-            }
+              );
+              // The revision stamps a delivery clock; re-read it so the send
+              // control knows the clips are back with the editor.
+              void fetchPost();
+            }}
           />
           {/* Caption & Script */}
           <Card className="p-5">

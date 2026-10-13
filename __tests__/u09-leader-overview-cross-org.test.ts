@@ -188,6 +188,10 @@ function editingPost(id: string, userId: string, opts: Row): Row {
     id,
     userId,
     creativePhase: "EDITING",
+    // A handed-off post carries the claim clock; since 2026-10-13 that, not the
+    // column, is what puts it in an editor's queue.
+    editClaimDueAt: new Date("2099-01-01T00:00:00Z"),
+    editDeliveryDueAt: null,
     editorState: "NOT_STARTED",
     editedByUserId: null,
     editStartedAt: null,

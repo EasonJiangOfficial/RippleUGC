@@ -69,6 +69,9 @@ beforeAll(async () => {
       // does not match it) and with no open paid EditRequest (so
       // NO_OPEN_PAID_EDIT_REQUEST_WHERE does not match it either).
       creativePhase: "EDITING",
+      // The hand-off's claim clock: since 2026-10-13 this, not the column,
+      // is what holds the row.
+      editClaimDueAt: new Date(Date.now() + 24 * 60 * 60_000),
       editedVideoId: null,
       scheduledAt: new Date(Date.now() - 60 * 60_000), // an hour overdue
       targets: { create: [{ connectedAccountId: accountId, status: "SCHEDULED" }] },

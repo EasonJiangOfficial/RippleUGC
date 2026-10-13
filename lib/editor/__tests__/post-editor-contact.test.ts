@@ -80,7 +80,8 @@ describe("assigned editor contact privacy and rail selection", () => {
     });
   });
   it("does not guess among multiple named assignments before a job has an owner", async () => {
-    db.scheduledPost.findMany.mockResolvedValue([row()]);
+    // A named hand-off nobody has claimed: the claim clock is the job.
+    db.scheduledPost.findMany.mockResolvedValue([row({ editClaimDueAt: new Date() })]);
     db.editorAssignment.findMany.mockResolvedValue([
       { editor: named },
       { editor: pool },

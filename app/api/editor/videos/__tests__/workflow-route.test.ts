@@ -80,6 +80,9 @@ function post(over: Record<string, unknown> = {}) {
     userId: "creator-a", // assigned
     publishTransport: null,
     creativePhase: "EDITING",
+    // A named hand-off carries its claim clock; that clock, not the Editing
+    // column, says the job is out (lib/posts/editor-hold.ts, 2026-10-13).
+    editClaimDueAt: new Date("2099-01-01T00:00:00Z"),
     editorState: "NOT_STARTED",
     editStartedAt: null,
     editDoneAt: null,
@@ -463,13 +466,12 @@ describe("editor work after a creator moves the board card", () => {
       OR: [
         { editClaimDueAt: { not: null } },
         { editDeliveryDueAt: { not: null } },
-        { creativePhase: "EDITING", plannedEditRequests: { none: {} }, batchEditRequest: null },
       ],
     }]);
   });
 
   it("cannot start a cancelled pool job merely because its card remains Editing", async () => {
-    mockPrisma.scheduledPost.findUnique.mockResolvedValue(post({ plannedEditRequests: [{ status: "CANCELLED" }] }));
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(post({ editClaimDueAt: null, plannedEditRequests: [{ status: "CANCELLED" }] }));
     const res = await PATCH(req({ action: "START" }), params);
     expect(res.status).toBe(409);
     expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();

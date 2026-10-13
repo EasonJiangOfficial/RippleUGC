@@ -332,6 +332,11 @@ interface ExistingPost {
   creativePhase?: string;
   editorState?: string;
   footageApprovedAt?: string | null;
+  /** Named editor job clocks (lib/posts/editor-hold.ts); the column is a label. */
+  editClaimDueAt?: string | null;
+  editDeliveryDueAt?: string | null;
+  /** GET /api/posts/[id]: a paid pool request is AVAILABLE or CLAIMED. */
+  openPaidEditRequest?: boolean;
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
   videoUrl: string | null;
   /** The editor's delivered cut (ScheduledPost.editedVideoId) — never `video`. */
@@ -3118,6 +3123,14 @@ export function PlannerSlideout({
             postId={existingPost.id}
             status={existingPost.status}
             creativePhase={existingPost.creativePhase}
+            job={{
+              editClaimDueAt: existingPost.editClaimDueAt,
+              editDeliveryDueAt: existingPost.editDeliveryDueAt,
+              videoId: existingPost.video?.id ?? existingPost.videoId,
+              editedVideoId: existingPost.editedVideo?.id ?? null,
+              editorState: existingPost.editorState,
+              openPaidEditRequest: existingPost.openPaidEditRequest,
+            }}
             hasVideo={Boolean(existingPost.video)}
             brandId={existingPost.campaign?.brandId ?? null}
             size="panel"
@@ -3130,6 +3143,8 @@ export function PlannerSlideout({
                       editorState: patch.editorState ?? prev.editorState,
                       footageApprovedAt:
                         patch.footageApprovedAt ?? prev.footageApprovedAt,
+                      editClaimDueAt: patch.editClaimDueAt ?? prev.editClaimDueAt,
+                      openPaidEditRequest: patch.openPaidEditRequest ?? prev.openPaidEditRequest,
                     }
                   : prev,
               );
@@ -4918,6 +4933,14 @@ export function PlannerSlideout({
             postId={existingPost?.id ?? existingPostId ?? null}
             status={existingPost?.status ?? null}
             creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
+            job={existingPost ? {
+              editClaimDueAt: existingPost.editClaimDueAt,
+              editDeliveryDueAt: existingPost.editDeliveryDueAt,
+              videoId: existingPost.video?.id ?? existingPost.videoId,
+              editedVideoId: existingPost.editedVideo?.id ?? null,
+              editorState: existingPost.editorState,
+              openPaidEditRequest: existingPost.openPaidEditRequest,
+            } : undefined}
             hasVideo={Boolean(persistedVideoId)}
             brandId={existingPost?.campaign?.brandId ?? null}
             size="panel"

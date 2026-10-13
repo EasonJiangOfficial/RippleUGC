@@ -22,9 +22,9 @@
  * ═══ ⚠️ WHY TWO READS, AND WHY `creativePhase` ALONE CANNOT ANSWER IT ══════
  * The two destinations are two different RAILS (lib/editor/send-clips-copy.ts):
  *
- *   · a NAMED org editor is `footageAction: "HAND_OFF"`, which flips the row to
- *     `EDITING` — visible on `GET /api/posts/[id]`, and `isOutAtEditor` already
- *     owns that predicate;
+ *   · a NAMED org editor is `footageAction: "HAND_OFF"`, which stamps the job
+ *     clocks (and moves the card to Editing) — visible on `GET /api/posts/[id]`,
+ *     and `isOutAtEditor` already owns that predicate;
  *   · RIPPLE'S POOL raises an `EditRequest` and DELIBERATELY leaves the row's
  *     phase alone (`PATCH /api/posts/[id]` returns early on the pool branch, so
  *     the planner never claims a hand-off nobody is holding).
@@ -55,6 +55,8 @@ import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 /** The row columns this hook reads. Same shape `RawClipsArea` already parses. */
 export interface AwaitingPostRow {
   readonly creativePhase?: string | null;
+  readonly editClaimDueAt?: string | null;
+  readonly editDeliveryDueAt?: string | null;
   readonly videoId?: string | null;
   readonly editedVideoId?: string | null;
 }

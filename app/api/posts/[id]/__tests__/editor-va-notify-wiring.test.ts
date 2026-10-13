@@ -35,6 +35,9 @@ const {
     campaign: { findUnique: vi.fn() },
     user: { findUnique: vi.fn() },
     editorAssignment: { findMany: vi.fn(), findUnique: vi.fn() },
+    // HAND_OFF re-reads its job under the post's row lock in a transaction.
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prismaMock)),
+    $queryRaw: vi.fn(async () => []),
   },
   publishPostEventMock: vi.fn(),
   notifyEditorsMock: vi.fn(),

@@ -56,19 +56,21 @@ beforeEach(() => {
       // anyway" — the case the second assertion below is about. Without
       // `creativePhase` it was not a held row at all, and no in-loop guard
       // could have recognised it.
-      return [{ id: "held", publishJobId: "job-held", scheduledAt: new Date(NOW - 5 * 60_000), userId: "u1", videoId: "raw-clips", premiumRail: false, campaignId: "c1", creativePhase: EDITOR_HOLD_PHASE }];
+      // Held = the named job's claim clock (2026-10-13), not the column.
+      return [{ id: "held", publishJobId: "job-held", scheduledAt: new Date(NOW - 5 * 60_000), userId: "u1", videoId: "raw-clips", premiumRail: false, campaignId: "c1", creativePhase: EDITOR_HOLD_PHASE, editClaimDueAt: new Date(NOW + 60 * 60_000) }];
     }
     return [];
   });
 });
 
 describe("publishing-06: the sweep must skip rows the worker will only hold", () => {
-  it("the recoverable-window WHERE excludes creativePhase EDITING", async () => {
+  it("the recoverable-window WHERE excludes rows out at an editor (job clocks)", async () => {
     await recoverOverdueScheduledPosts(NOW);
     const windowRead = mocks.findMany.mock.calls.map((c) => c[0]).find((a: any) => a?.where?.scheduledAt?.lte && a?.where?.scheduledAt?.gte);
     expect(windowRead).toBeTruthy();
     const where = JSON.stringify(windowRead.where);
-    expect(where).toContain(EDITOR_HOLD_PHASE);
+    expect(where).toContain("editClaimDueAt");
+    expect(where).toContain("editDeliveryDueAt");
   });
 
   it("does not re-enqueue a row that is out at the editor", async () => {

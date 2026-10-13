@@ -154,7 +154,7 @@ export async function GET() {
   const visible = pageAccess.visible && user.autoEditingEnabled !== false;
 
   // Prefilter is a strict SUPERSET of the two hold predicates: reason 1 is
-  // `creativePhase === EDITING`, reason 2 always needs a non-null
+  // a named job clock (OUT_AT_EDITOR_WHERE), reason 2 always needs a non-null
   // `editedVideoId`, plus the hard editor stamps that outlive both. The
   // predicates below do the real deciding.
   //
@@ -184,10 +184,10 @@ export async function GET() {
         { editRevisionCount: { gt: 0 } },
         // ⛳ A LIVE EditRequest ON THIS ROW — editing-intake-09.
         //
-        // The pool rail writes NOTHING to `ScheduledPost`: the HAND_OFF arm
-        // returns early and leaves the row FILMING, and `batch-plan` leaves it
-        // NOT_STARTED with the material on `EditRequestAsset` rather than
-        // `PostEditAsset`. Every arm above reads a post column, so the five
+        // The pool rail writes no job marker to `ScheduledPost`: its intake
+        // only moves the card to Editing (a label), and `batch-plan` rows carry
+        // their material on `EditRequestAsset` rather than `PostEditAsset`.
+        // Every arm above reads a post job column, so the five
         // rows a batch planned with `autoEdit` (20 credits) were not on this
         // page at all. This arm is what fetches them; `resolveEditingState`
         // below is what names them.

@@ -65,9 +65,10 @@ const {
         updateMany: vi.fn(),
       },
       // The plain (non-managed, non-retarget) write branch wraps the CAS +
-      // event create in ONE transaction ONLY for footageAction
-      // REQUEST_REVISION. Every other PATCH path in this file never calls it.
+      // event create in ONE transaction for footageAction REQUEST_REVISION,
+      // and HAND_OFF takes one for its row lock + fresh job re-read.
       $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prismaMock)),
+      $queryRaw: vi.fn(async () => []),
     },
     publishPostEventMock: vi.fn(),
     notifyEditorsMock: vi.fn(),
@@ -372,7 +373,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
 
   it("HAND_OFF never writes a PostRevisionEvent (only REQUEST_REVISION bumps editRevisionCount)", async () => {
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED", editedVideoId: null }),
     );
     prismaMock.scheduledPost.findUnique.mockResolvedValue({
       id: POST_ID,
@@ -389,7 +390,9 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
 
     expect(res.status).toBe(200);
-    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    // MOVED (2026-10-13): HAND_OFF now runs in ONE transaction for its row
+    // lock + fresh job re-read; it still writes no revision event.
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
   });
 
@@ -422,7 +425,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       poolEligible: false,
     });
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED", editedVideoId: null }),
     );
 
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
@@ -461,7 +464,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       duplicate: false,
     });
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED", editedVideoId: null }),
     );
 
     const res = await PATCH(
@@ -501,6 +504,9 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       feedbackPost({
         creativePhase: "FILMING",
         editorState: "NOT_STARTED",
+        // No delivered cut is waiting: HAND_OFF refuses that job state
+        // (owner, 2026-10-13 — the job, not the column, gates a send).
+        editedVideoId: null,
         editedByUserId: "ed-riley",
         editorHandOffNote: "X",
       }),
@@ -552,7 +558,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       poolEligible: false,
     });
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED", editedVideoId: null }),
     );
 
     const res = await PATCH(
@@ -626,6 +632,7 @@ describe("PATCH /api/posts/[id] — HAND_OFF names the editor", () => {
       creativePhase: "FILMING",
       editorState: "NOT_STARTED",
       editRevisionCount: 0,
+      editedVideoId: null,
     });
   }
 

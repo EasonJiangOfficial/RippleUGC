@@ -48,7 +48,8 @@ function deliveredRow() {
   };
 
   const finish = planEditorTransition(
-    { editorState: "IN_PROGRESS", creativePhase: handedOff.creativePhase },
+    // The hand-off's clock rides along: it, not the column, says the job is out.
+    { ...handedOff, editorState: "IN_PROGRESS" },
     "FINISH",
     { now: new Date(), editorUserId: "editor-1" },
   );
@@ -64,7 +65,7 @@ function deliveredRow() {
 }
 
 describe("the exact reported sequence: hand off, editor delivers, creator does nothing", () => {
-  it("RED-BEFORE: the phase-only hold does NOT cover a delivered-but-unaccepted row", () => {
+  it("RED-BEFORE: the out-at-editor hold does NOT cover a delivered-but-unaccepted row", () => {
     const row = deliveredRow();
     expect(row.creativePhase).toBe("FEEDBACK");
     expect(row.videoId).toBe(RAW);
@@ -119,7 +120,7 @@ describe("no post is stranded: every way IN has a way OUT", () => {
     expect(editorHoldReason(kept)).toBeNull();
   });
 
-  it("REQUEST_REVISION moves it back to the phase hold, which the editor's FINISH clears", () => {
+  it("REQUEST_REVISION moves it back out to the editor (delivery clock), which the editor's FINISH clears", () => {
     const revision = planFootageTransition(
       { creativePhase: "FEEDBACK", editorState: "DONE", hasVideo: true },
       "REQUEST_REVISION",

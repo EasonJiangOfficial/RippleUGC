@@ -12,11 +12,14 @@ import { describe, it, expect } from "vitest";
 import { planEditorTransition } from "@/lib/editor/workflow";
 
 const CTX = { now: new Date("2026-07-03T12:00:00Z"), editorUserId: "editor-1" };
+/** A named job's clock. Since 2026-10-13 it, not the Editing column, is what
+ * says the post is with an editor (lib/posts/editor-hold.ts). */
+const OUT = new Date("2099-01-01T00:00:00Z");
 
 describe("planEditorTransition · START", () => {
   it("NOT_STARTED (EDITING) → IN_PROGRESS with editStartedAt + editedByUserId", () => {
     const plan = planEditorTransition(
-      { editorState: "NOT_STARTED", creativePhase: "EDITING" },
+      { editorState: "NOT_STARTED", creativePhase: "EDITING", editClaimDueAt: OUT },
       "START",
       CTX,
     );
@@ -33,7 +36,7 @@ describe("planEditorTransition · START", () => {
 
   it("double-Start (already IN_PROGRESS) is an idempotent no-op (empty patch)", () => {
     const plan = planEditorTransition(
-      { editorState: "IN_PROGRESS", creativePhase: "EDITING" },
+      { editorState: "IN_PROGRESS", creativePhase: "EDITING", editDeliveryDueAt: OUT },
       "START",
       CTX,
     );
@@ -50,7 +53,7 @@ describe("planEditorTransition · START", () => {
     if (!plan.ok) expect(plan.status).toBe(409);
   });
 
-  it("cannot Start a row that is not in the EDITING phase (409)", () => {
+  it("cannot Start a row with no job clock out (409)", () => {
     const plan = planEditorTransition(
       { editorState: "NOT_STARTED", creativePhase: "FILMING" },
       "START",
@@ -64,7 +67,7 @@ describe("planEditorTransition · START", () => {
 describe("planEditorTransition · FINISH", () => {
   it("IN_PROGRESS (EDITING) → DONE: stamps editDoneAt AND flips phase to FEEDBACK", () => {
     const plan = planEditorTransition(
-      { editorState: "IN_PROGRESS", creativePhase: "EDITING" },
+      { editorState: "IN_PROGRESS", creativePhase: "EDITING", editDeliveryDueAt: OUT },
       "FINISH",
       CTX,
     );
@@ -89,6 +92,7 @@ describe("planEditorTransition · FINISH", () => {
       {
         editorState: "IN_PROGRESS",
         creativePhase: "EDITING",
+        editDeliveryDueAt: OUT,
         editStartedAt: start,
         editNetMs: 5 * 60_000, // prior round already banked 5 min
         editBreakCount: 1,
@@ -110,7 +114,7 @@ describe("planEditorTransition · FINISH", () => {
 
   it("cannot Finish before Start (NOT_STARTED → 409, no phase flip)", () => {
     const plan = planEditorTransition(
-      { editorState: "NOT_STARTED", creativePhase: "EDITING" },
+      { editorState: "NOT_STARTED", creativePhase: "EDITING", editClaimDueAt: OUT },
       "FINISH",
       CTX,
     );
@@ -127,7 +131,7 @@ describe("planEditorTransition · FINISH", () => {
     expect(plan).toEqual({ ok: true, idempotent: true, patch: {} });
   });
 
-  it("cannot Finish an IN_PROGRESS row that somehow left EDITING (409)", () => {
+  it("cannot Finish an IN_PROGRESS row whose job is no longer out (409)", () => {
     const plan = planEditorTransition(
       { editorState: "IN_PROGRESS", creativePhase: "POSTED" },
       "FINISH",
@@ -142,12 +146,12 @@ describe("planEditorTransition · money-free", () => {
   it("no patch ever carries a pay/earnings key", () => {
     const plans = [
       planEditorTransition(
-        { editorState: "NOT_STARTED", creativePhase: "EDITING" },
+        { editorState: "NOT_STARTED", creativePhase: "EDITING", editClaimDueAt: OUT },
         "START",
         CTX,
       ),
       planEditorTransition(
-        { editorState: "IN_PROGRESS", creativePhase: "EDITING" },
+        { editorState: "IN_PROGRESS", creativePhase: "EDITING", editDeliveryDueAt: OUT },
         "FINISH",
         CTX,
       ),

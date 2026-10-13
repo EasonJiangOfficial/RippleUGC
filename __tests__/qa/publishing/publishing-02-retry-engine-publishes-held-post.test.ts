@@ -74,7 +74,9 @@ beforeEach(() => {
   store.account = { id: "acc_1", platform: "INSTAGRAM", username: "alice", provider: "POST_FOR_ME", providerAccountId: "sa_1", disconnectedAt: null, needsReauthAt: null };
   store.post = {
     id: "sp_1", userId: "user-1", campaignId: null, hashtags: null, description: "raw clips",
-    creativePhase: "EDITING", videoId: "raw-clips", editedVideoId: null, publishHandoff: null,
+    // Out at the editor = the named job's claim clock (2026-10-13); the
+    // Editing column alone is a planner label.
+    creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z"), videoId: "raw-clips", editedVideoId: null, publishHandoff: null,
     video: { storagePath: "v/raw-clips.mov", thumbnailPath: null, coverImagePath: null, coverFrameMs: null },
   };
   store.target = { id: "pt_1", scheduledPostId: "sp_1", status: "FAILED", providerPostId: null, platformPostId: null, autoRetryCount: 1, autoRetryAt: null, igTrialReelType: null, youtubeCategoryId: null, youtubePrivacy: "public", youtubeMadeForKids: false, youtubeTitle: "t", tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" };
@@ -82,7 +84,7 @@ beforeEach(() => {
 });
 
 describe("publishing-02: retryPublishTarget must honour the editor hold the worker honours", () => {
-  it("refuses a FAILED target on a post that is out at the editor (creativePhase EDITING)", async () => {
+  it("refuses a FAILED target on a post that is out at the editor (claim clock set)", async () => {
     expect(editorHoldReason(store.post)).not.toBeNull(); // the worker would hold this row
     const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
     expect(mockPublishForAccount).not.toHaveBeenCalled();
@@ -91,7 +93,7 @@ describe("publishing-02: retryPublishTarget must honour the editor hold the work
   });
 
   it("refuses when the editor delivered a cut the creator has not chosen yet", async () => {
-    store.post = { ...store.post, creativePhase: "FEEDBACK", editedVideoId: "the-cut", videoId: "raw-clips" };
+    store.post = { ...store.post, creativePhase: "FEEDBACK", editClaimDueAt: null, editedVideoId: "the-cut", videoId: "raw-clips" };
     expect(editorHoldReason(store.post)).not.toBeNull();
     const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
     expect(mockPublishForAccount).not.toHaveBeenCalled();
@@ -99,7 +101,7 @@ describe("publishing-02: retryPublishTarget must honour the editor hold the work
   });
 
   it("F17: a legacy YouTube target with no category retries in the same category the worker uses", async () => {
-    store.post = { ...store.post, creativePhase: "FILMED" };
+    store.post = { ...store.post, creativePhase: "FILMED", editClaimDueAt: null };
     store.account = { ...store.account, platform: "YOUTUBE", username: "tube" };
     await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
     expect(mockPublishForAccount).toHaveBeenCalledTimes(1);

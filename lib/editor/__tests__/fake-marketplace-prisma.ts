@@ -146,6 +146,9 @@ export interface FakeScheduledPostRow {
   editorState?: string | null;
   editorHandOffNote?: string | null;
   description?: string | null;
+  /** The named job's clocks (lib/posts/editor-hold.ts). */
+  editClaimDueAt?: Date | null;
+  editDeliveryDueAt?: Date | null;
   id: string;
   scheduledAt: Date | null;
   /**
@@ -1163,11 +1166,16 @@ export function createFakeMarketplacePrisma() {
       }
       return out;
     },
-    async updateMany({ where, data }: { where: { id: string; userId: string }; data: { creativePhase: string } }) {
-      const row = scheduledPosts.get(where.id);
-      if (!row || row.userId !== where.userId) return { count: 0 };
-      Object.assign(row, data);
-      return { count: 1 };
+    // PROPERTY (1) for posts too: EVERY key in `where` must match, so a guard
+    // such as `editClaimDueAt: null` is really applied (and `id: { in }` works).
+    async updateMany({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) {
+      let count = 0;
+      for (const row of scheduledPosts.values()) {
+        if (!matches(row as unknown as Record<string, unknown>, where)) continue;
+        Object.assign(row, data);
+        count++;
+      }
+      return { count };
     },
     async findUnique({ where }: { where: { id: string } }) {
       const row = scheduledPosts.get(where.id);

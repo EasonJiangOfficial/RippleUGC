@@ -270,6 +270,70 @@ describe("new pool intake defaults its linked post to Editing once", () => {
     expect(post.editorHandOffNote).toBeNull();
   });
 
+  // ── F4: ONE POST, ONE EDITOR JOB (named HAND_OFF vs pool send) ──────────
+  // The named door's write, exactly as app/api/posts/[id]/route.ts guards it:
+  // only a row with no job clock may take the claim clock.
+  const namedHandOff = (postId: string) =>
+    db.scheduledPost.updateMany({
+      where: { id: postId, editClaimDueAt: null, editDeliveryDueAt: null },
+      data: { creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z") },
+    });
+
+  it("F4: a named HAND_OFF and a pool send at once: exactly one wins, and the pool charges nothing", async () => {
+    fake.seedUser({ id: CREATOR, plan: "PRO" });
+    await fake.seedCredits(CREATOR, 20);
+    const post = fake.seedScheduledPost("post_named_vs_pool", new Date());
+    post.userId = CREATOR;
+    post.creativePhase = "EDITING";
+
+    const [named, pool] = await Promise.all([namedHandOff(post.id), submit({ scheduledPostId: post.id })]);
+
+    expect(named.count).toBe(1);
+    expect(pool.ok).toBe(false);
+    expect(!pool.ok && pool.status).toBe(409);
+    expect(!pool.ok && pool.reason).toBe("POST_WITH_NAMED_EDITOR");
+    expect(!pool.ok && pool.message).toBe("This post is already with your editor.");
+    expect(fake.editRequests.size).toBe(0);
+    expect(
+      (await db.creditAccount.findUnique({ where: { userId: CREATOR } }))?.balanceCredits.toNumber(),
+    ).toBe(20);
+  });
+
+  it("F4: a named job landing between the pool's read and its post write THROWS (rolls the debit back) and answers 409", async () => {
+    fake.seedUser({ id: CREATOR, plan: "PRO" });
+    await fake.seedCredits(CREATOR, 20);
+    const post = fake.seedScheduledPost("post_named_mid_tx", new Date());
+    post.userId = CREATOR;
+    // The named commit lands after the debit, right before the post write
+    // (Postgres' row lock makes this order unreachable; the guard must hold
+    // anyway). The fake does not model rollback, so the assertion is that the
+    // transaction THREW: in Postgres a throw is what rolls the debit back.
+    // Contained cast, as the fake's own docblock prescribes for stubbing.
+    const c = fake.client as unknown as {
+      editRequest: { create: (args: unknown) => Promise<unknown> };
+      $transaction: (fn: (tx: unknown) => Promise<unknown>, opts?: unknown) => Promise<unknown>;
+    };
+    const realCreate = c.editRequest.create;
+    c.editRequest.create = async (args) => {
+      const created = await realCreate(args);
+      await namedHandOff(post.id);
+      return created;
+    };
+    const realTx = c.$transaction;
+    let threw = false;
+    c.$transaction = async (fn, opts) => {
+      try { return await realTx(fn, opts); } catch (err) { threw = true; throw err; }
+    };
+    try {
+      const pool = await submit({ scheduledPostId: post.id });
+      expect(threw).toBe(true);
+      expect(pool).toMatchObject({ ok: false, status: 409, reason: "POST_WITH_NAMED_EDITOR" });
+    } finally {
+      c.editRequest.create = realCreate;
+      c.$transaction = realTx;
+    }
+  });
+
   it("a refused send leaves the stale note untouched (refusal changes nothing)", async () => {
     fake.seedUser({ id: CREATOR, plan: "PRO" });
     await fake.seedCredits(CREATOR, 20);

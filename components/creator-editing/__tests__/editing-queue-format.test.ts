@@ -43,16 +43,20 @@ describe("rowLabel", () => {
   });
 });
 
+/** A named job's clock. Since 2026-10-13 it, not the Editing column, says
+ * the clips are with an editor (lib/posts/editor-hold.ts). */
+const OUT = new Date("2099-01-01T00:00:00Z");
+
 describe("resolveEditingState — V2's states mapped onto main's columns", () => {
   it("EDITING + NOT_STARTED is the sent-but-not-opened job (V2 AVAILABLE)", () => {
     expect(
-      resolveEditingState({ creativePhase: "EDITING", editorState: "NOT_STARTED" }),
+      resolveEditingState({ creativePhase: "EDITING", editorState: "NOT_STARTED", editClaimDueAt: OUT }),
     ).toBe("AWAITING_EDITOR");
   });
 
   it("EDITING + IN_PROGRESS is the editor working (V2 CLAIMED)", () => {
     expect(
-      resolveEditingState({ creativePhase: "EDITING", editorState: "IN_PROGRESS" }),
+      resolveEditingState({ creativePhase: "EDITING", editorState: "IN_PROGRESS", editDeliveryDueAt: OUT }),
     ).toBe("EDITOR_WORKING");
   });
 
@@ -62,6 +66,7 @@ describe("resolveEditingState — V2's states mapped onto main's columns", () =>
         creativePhase: "EDITING",
         editorState: "NOT_STARTED",
         editRevisionCount: 2,
+        editDeliveryDueAt: OUT,
       }),
     ).toBe("REVISING");
   });
@@ -102,8 +107,10 @@ describe("resolveEditingState — V2's states mapped onto main's columns", () =>
   it("drops a post that has nothing to do with an editor", () => {
     expect(resolveEditingState({ creativePhase: "FILMING" })).toBeNull();
     expect(resolveEditingState({ creativePhase: "POSTED" })).toBeNull();
+    // MOVED (F1, 2026-10-13): a Feedback card WITH staged clips is now
+    // READY_TO_SEND (the column is a label); without clips it is nothing.
     expect(
-      resolveEditingState({ creativePhase: "FEEDBACK", editAssetCount: 2 }),
+      resolveEditingState({ creativePhase: "FEEDBACK", editAssetCount: 0 }),
     ).toBeNull();
   });
 });
@@ -188,6 +195,7 @@ describe("canWithdraw", () => {
     const state = resolveEditingState({
       creativePhase: "EDITING",
       editorState: "NOT_STARTED",
+      editClaimDueAt: OUT,
     });
     expect(canWithdraw(state)).toBe(true);
   });
@@ -256,12 +264,28 @@ describe("resolveEditingState — only real editing jobs", () => {
       resolveEditingState({
         status: "SCHEDULED",
         creativePhase: "EDITING",
+        editClaimDueAt: OUT,
         videoId: "raw",
         editedVideoId: null,
         editorState: "NOT_STARTED",
         editAssetCount: 0,
       }),
     ).toBe("AWAITING_EDITOR");
+  });
+
+  it("drops a LIVE post the creator only dragged into Editing (no job clock)", () => {
+    // Owner, 2026-10-13: Editing is "just a stage". A card in that column with
+    // no hand-off is not an editing job, live or not.
+    expect(
+      resolveEditingState({
+        status: "SCHEDULED",
+        creativePhase: "EDITING",
+        videoId: "own-cut",
+        editedVideoId: null,
+        editorState: "NOT_STARTED",
+        editAssetCount: 0,
+      }),
+    ).toBeNull();
   });
 
   it("keeps a post an editor really is working on, even after it published", () => {
@@ -535,5 +559,36 @@ describe("editing-intake-09 - a live pool request outranks 'Not sent yet'", () =
         hasLivePoolRequest: true,
       }),
     ).toBeNull();
+  });
+});
+
+describe("READY_TO_SEND is column-free (F1, owner 2026-10-13: Editing is just a stage)", () => {
+  it.each(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK"])(
+    "a %s card with staged clips and no job is READY_TO_SEND",
+    (creativePhase) => {
+      expect(
+        resolveEditingState({
+          status: "SCHEDULED",
+          creativePhase,
+          editorState: "NOT_STARTED",
+          editAssetCount: 2,
+          videoId: null,
+          editedVideoId: null,
+        }),
+      ).toBe("READY_TO_SEND");
+    },
+  );
+
+  it("a round the editor already FINISHED is not ready to send, whatever its clips", () => {
+    // HAND_OFF refuses DONE, so offering a send here would be a lie.
+    expect(
+      resolveEditingState({
+        status: "SCHEDULED",
+        creativePhase: "FEEDBACK",
+        editorState: "DONE",
+        editAssetCount: 2,
+        editedVideoId: null,
+      }),
+    ).toBe("EDITOR_FINISHED");
   });
 });

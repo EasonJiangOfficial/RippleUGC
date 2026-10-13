@@ -173,9 +173,10 @@ describe("postBlocksClipDeletion — what counts as posted", () => {
     ).toBe("edit-in-flight");
   });
 
-  it("a revision round back at the editor (creativePhase EDITING) → KEPT", () => {
+  it("a revision round back at the editor (delivery clock running) → KEPT", () => {
+    // Out at the editor = a job clock (2026-10-13), not the Editing column.
     expect(
-      postBlocksClipDeletion(post({ creativePhase: "EDITING" }), NOW),
+      postBlocksClipDeletion(post({ creativePhase: "EDITING", editDeliveryDueAt: new Date(NOW.getTime() + 86_400_000) }), NOW),
     ).toBe("out-at-editor");
   });
 

@@ -116,6 +116,13 @@ function makeReq(body: unknown): NextRequest {
   });
 }
 
+/**
+ * A handed-off row carries the named job's claim clock. Since 2026-10-13 the
+ * Editing column alone is a planner label and holds nothing, so the "handed
+ * off" fixtures say so with the clock HAND_OFF stamps.
+ */
+const CLAIM_DUE = new Date("2099-01-01T00:00:00Z");
+
 function makePost(overrides: Record<string, unknown> = {}) {
   return {
     id: POST_ID,
@@ -127,6 +134,7 @@ function makePost(overrides: Record<string, unknown> = {}) {
     publishJobId: OLD_JOB,
     scheduledAt: FUTURE_AT,
     creativePhase: "EDITING",
+    editClaimDueAt: CLAIM_DUE,
     editorState: "NOT_STARTED",
     editedVideoId: null,
     footageApprovedAt: null,
@@ -151,6 +159,7 @@ function makeUpdated(overrides: Record<string, unknown> = {}) {
     campaignId: null,
     warmupScheduled: false,
     creativePhase: "EDITING",
+    editClaimDueAt: CLAIM_DUE,
     sortOrder: 0,
     footageApprovedAt: null,
     description: "a real post",
@@ -237,9 +246,9 @@ describe("PATCH /api/posts/[id] — a row out at an editor never gets a publish 
 
   it("INVERSE: a normal planned post with a real video and no editor still enqueues exactly one job", async () => {
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      makePost({ creativePhase: "FILMING", videoId: "vid-1" }),
+      makePost({ creativePhase: "FILMING", videoId: "vid-1", editClaimDueAt: null }),
     );
-    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1" });
+    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1", editClaimDueAt: null });
     prismaMock.scheduledPost.update.mockResolvedValue(updated);
     prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
     txUpdateMock.mockResolvedValue(updated);
@@ -257,9 +266,10 @@ describe("PATCH /api/posts/[id] — a row out at an editor never gets a publish 
         editorState: "DONE",
         editedVideoId: EDITED_CUT,
         videoId: EDITED_CUT,
+        editClaimDueAt: null,
       }),
     );
-    const updated = makeUpdated({ creativePhase: "FEEDBACK", videoId: EDITED_CUT });
+    const updated = makeUpdated({ creativePhase: "FEEDBACK", videoId: EDITED_CUT, editClaimDueAt: null });
     prismaMock.scheduledPost.update.mockResolvedValue(updated);
     prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
     txUpdateMock.mockResolvedValue(updated);
@@ -290,11 +300,12 @@ describe("PATCH /api/posts/[id] — a row out at an editor never gets a publish 
       makePost({
         creativePhase: "FILMING",
         videoId: "vid-1",
+        editClaimDueAt: null,
         // The relation the handler's own read carries; the hold rides on this.
         plannedEditRequests: [{ id: "er_1", status: "CLAIMED" }],
       }),
     );
-    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1" });
+    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1", editClaimDueAt: null });
     prismaMock.scheduledPost.update.mockResolvedValue(updated);
     prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
     txUpdateMock.mockResolvedValue(updated);
@@ -309,10 +320,11 @@ describe("PATCH /api/posts/[id] — a row out at an editor never gets a publish 
       makePost({
         creativePhase: "FILMING",
         videoId: "vid-1",
+        editClaimDueAt: null,
         plannedEditRequests: [{ id: "er_2", status: "AVAILABLE" }],
       }),
     );
-    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1" });
+    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1", editClaimDueAt: null });
     prismaMock.scheduledPost.update.mockResolvedValue(updated);
     prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
     txUpdateMock.mockResolvedValue(updated);
