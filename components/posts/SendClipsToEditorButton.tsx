@@ -19,7 +19,7 @@ import {
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { EDITOR_DELIVERY_PROMISE } from "@/lib/editor/windows";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
-import { canSendClipsToEditor, type EditorHoldRow } from "@/lib/posts/editor-hold";
+import { canSendClipsToEditor, type SendClipsRow } from "@/lib/posts/editor-hold";
 import { useAwaitingEditorRefresh } from "@/components/posts/use-awaiting-editor";
 
 import {
@@ -55,10 +55,11 @@ export function SendClipsToEditorButton({
   readonly creativePhase?: string | null;
   /**
    * The post's JOB state (`editClaimDueAt`, `editDeliveryDueAt`, `videoId`,
-   * `editedVideoId`). A job already out, or a cut awaiting the creator's
-   * choice, hides the control. Omit only where no row exists yet.
+   * `editedVideoId`, `editorState`, `openPaidEditRequest`). A job already out,
+   * a cut awaiting the creator's choice, or a finished round hides the
+   * control. Omit only where no row exists yet.
    */
-  readonly job?: EditorHoldRow;
+  readonly job?: Omit<SendClipsRow, "status">;
   readonly hasVideo: boolean;
   /**
    * The post's campaign org (`campaign.brandId`). Scopes the gate to the SAME
@@ -106,6 +107,8 @@ export function SendClipsToEditorButton({
     footageApprovedAt?: string | null;
     /** The named job's claim clock, so the caller stops offering a re-send. */
     editClaimDueAt?: string | null;
+    /** True after a pool send: a paid request is now open on this post. */
+    openPaidEditRequest?: boolean;
   }) => void;
 }) {
   const access = useSendClipsAccess(brandId);
@@ -325,6 +328,7 @@ export function SendClipsToEditorButton({
         editorState: data.editorState,
         footageApprovedAt: data.footageApprovedAt ?? null,
         editClaimDueAt: data.editClaimDueAt ?? null,
+        ...(toPool ? { openPaidEditRequest: true } : {}),
       });
       const sentTo = toPool
         ? RIPPLE_POOL_LABEL

@@ -1283,13 +1283,13 @@ export async function GET(req: NextRequest) {
      *
      * The Plan flow sends the clips off from the CLIPS step — before caption,
      * platforms and schedule are answered — and a hand-off to Ripple's editor
-     * pool deliberately leaves `creativePhase` alone (the pool has no worker
-     * that reads `ScheduledPost`, see the HAND_OFF branch of
-     * `PATCH /api/posts/[id]`). So a creator who abandons the flow there had a
-     * row that said nothing at all about the 4 EDIT credits it had just cost.
-     * A named-editor hand-off says it through `creativePhase: EDITING`; this
-     * is the same sentence for the pool rail, and it is a READ, so no
-     * lifecycle, no hold, and nothing to unwind on a cancel.
+     * pool stamps no job marker on the post (its intake only moves the card to
+     * Editing, which is a label; the pool has no worker that reads
+     * `ScheduledPost`). So a creator who abandons the flow there had a row that
+     * said nothing at all about the 4 EDIT credits it had just cost. A
+     * named-editor hand-off says it through its claim clock; this is the same
+     * sentence for the pool rail, and it is a READ, so no lifecycle, no hold,
+     * and nothing to unwind on a cancel.
      *
      * Status literals rather than the `EDIT_REQUEST_STATUS` map for the same
      * reason `lib/editor/videos.ts` uses one: this file must not pull the

@@ -459,15 +459,16 @@ export async function recoverOverdueScheduledPosts(
     // AVAILABLE/CLAIMED, so the row re-enters this sweep on the next tick.
     //
     // AND THE THIRD ONE, 2026-09-06 (publishing-06 / workers-crons-C1): editor-hold
-    // REASON 1, `creativePhase = EDITING` — the ordinary state of the
+    // REASON 1, a named job out (a claim or delivery clock; since 2026-10-13
+    // the Editing column alone is a label) — the ordinary state of the
     // ASSIGNED-editor rail. It is not matched by either fragment above
     // (`NOT_EDIT_GATED_WHERE` only ever matches `autoEdit: true`; the pool arm
-    // creates neither an autoEdit request nor this phase), so this sweep
+    // creates neither an autoEdit request nor a clock), so this sweep
     // re-enqueued a post sitting with an editor once a MINUTE for the whole
     // turnaround, the worker refused it every time, and the creator's Activity
     // list grew ~2,880 WARN lines a day — one of them ("Publishing now.") false.
-    // Same non-stranding argument as the pool arm: EDITING is left by the
-    // editor's FINISH, so the row re-enters this sweep on the next tick.
+    // Same non-stranding argument as the pool arm: the editor's FINISH (or a
+    // withdrawal) clears the clocks, so the row re-enters this sweep next tick.
     //
     // AND THE FOURTH, 2026-09-06 (owner: *"the posts that are leftover when the
     // trial ends shuoldnt go up and should be paused"*): the row's OWNER is a

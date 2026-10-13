@@ -117,15 +117,15 @@ export interface EditingStateRow extends EditorHoldRow {
    * editing-intake-09.
    *
    * TRUE when this post has an `EditRequest` still out with the editors
-   * (AVAILABLE or CLAIMED). The pool HAND_OFF arm of `PATCH /api/posts/[id]`
-   * returns EARLY and deliberately leaves the row at `creativePhase: FILMING`
-   * with no marker, because the pool's rail is `EditRequest` and not the
+   * (AVAILABLE or CLAIMED). The pool rail stamps no job clock on the post
+   * (its intake only moves the card to Editing, lib/editor/requests.ts), and
+   * the column is a label, because the pool's job is `EditRequest` and not the
    * post's columns. Reading the row alone therefore made the board say
    * "Not sent yet — Send clips to Ripple editors · 4 credits", with a live
    * send button, over a job the creator had already paid for and a pool editor
    * had already claimed.
    *
-   * Rather than teach the pool arm to write planner columns it does not own,
+   * Rather than teach the pool arm to stamp a job marker on the post,
    * the READ joins the request: `app/api/creator/editing-queue/route.ts`
    * selects the open requests and passes this flag in. Omitted/undefined keeps
    * every existing caller (the planner slideout, the tests) on exactly the
@@ -214,8 +214,8 @@ export function resolveEditingState(
   // send, and a withdrawal would make a post vanish off the page entirely.
   // ⛳ A LIVE POOL REQUEST OUTRANKS "Not sent yet" — editing-intake-09.
   //
-  // BEFORE the staged branch, and that ORDER is the fix: the pool arm leaves
-  // the row FILMING with its clips still in the tray, so both conditions hold
+  // BEFORE the staged branch, and that ORDER is the fix: a pool send leaves
+  // the row's clips in the tray, so both conditions hold
   // at once and whichever is read first decides what the creator is told. The
   // paid, claimed job is the true one. AWAITING_EDITOR is the honest name for
   // it (nobody has started; the card renders "with the editors") and it is a
@@ -228,9 +228,14 @@ export function resolveEditingState(
   // that names them.
   if (open && row.hasLivePoolRequest === true) return "AWAITING_EDITOR";
 
-  const staged =
-    row.creativePhase === "NOT_STARTED" || row.creativePhase === "FILMING";
-  if (open && staged && (row.editAssetCount ?? 0) > 0) return "READY_TO_SEND";
+  // Column-free (owner, 2026-10-13: Editing is "just a stage"): a card dragged
+  // into Editing or Feedback with clips on it is still waiting to be sent.
+  // Not-out-at-an-editor and no-live-pool-request are settled above. A round
+  // an editor already FINISHED (or is working) is not "ready to send" — HAND_OFF
+  // refuses DONE — so it falls to the editorTouched branch below. NOT_STARTED
+  // with a bumped revision count (a re-staged revision) stays here.
+  const unworked = (row.editorState ?? "NOT_STARTED") === "NOT_STARTED";
+  if (open && unworked && (row.editAssetCount ?? 0) > 0) return "READY_TO_SEND";
 
   /**
    * LAST, and strictly additive: every row reaching here would otherwise be

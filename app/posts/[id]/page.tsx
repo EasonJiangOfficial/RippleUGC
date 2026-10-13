@@ -253,6 +253,9 @@ interface PostData {
    *  only a label; these say whether the clips are with an editor. */
   readonly editClaimDueAt?: string | null;
   readonly editDeliveryDueAt?: string | null;
+  readonly editorState?: string;
+  /** GET /api/posts/[id]: a paid pool request is AVAILABLE or CLAIMED. */
+  readonly openPaidEditRequest?: boolean;
   readonly ultraScriptDroppedAt?: string | null;
   readonly referenceVideoId?: string | null;
 }
@@ -1164,6 +1167,8 @@ export default function PostDetailPage() {
                 editDeliveryDueAt: post.editDeliveryDueAt,
                 videoId: post.video?.id ?? post.videoId,
                 editedVideoId: post.editedVideo?.id ?? null,
+                editorState: post.editorState,
+                openPaidEditRequest: post.openPaidEditRequest,
               }}
               hasVideo={Boolean(post.video)}
               brandId={post.campaign?.brandId ?? null}
@@ -1175,6 +1180,7 @@ export default function PostDetailPage() {
                         ...prev,
                         creativePhase: patch.creativePhase,
                         editClaimDueAt: patch.editClaimDueAt ?? prev.editClaimDueAt,
+                        openPaidEditRequest: patch.openPaidEditRequest ?? prev.openPaidEditRequest,
                       }
                     : prev,
                 )

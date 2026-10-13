@@ -659,12 +659,31 @@ export type CreateEditRequestResult =
         | "TRIAL_EDIT_LIMIT"
         | "INSUFFICIENT_CREDITS"
         | "CREDITS_HALTED"
-        | "ACCOUNT_FROZEN";
+        | "ACCOUNT_FROZEN"
+        /** A named editor already holds this post (a job clock is set). */
+        | "POST_WITH_NAMED_EDITOR";
       message: string;
       requiredCredits?: number;
       balanceCredits?: number;
       shortfallCredits?: number;
     };
+
+/**
+ * ⛔ ONE POST, ONE EDITOR JOB. A named HAND_OFF stamps `editClaimDueAt` on the
+ * post; a pool send on top of it would be a second, PAID job. The intake
+ * refuses it after the row lock (no debit yet, so a return is safe), and its
+ * post write is guarded on "no clock" as well: a miss THROWS so the debit four
+ * statements up rolls back, and the throw is turned into this refusal OUTSIDE
+ * the transaction.
+ */
+const NAMED_JOB_FREE = Object.freeze({ editClaimDueAt: null, editDeliveryDueAt: null });
+const POST_WITH_NAMED_EDITOR_MESSAGE = "This post is already with your editor.";
+class PostWithNamedEditorError extends Error {
+  constructor() { super(POST_WITH_NAMED_EDITOR_MESSAGE); }
+}
+function postWithNamedEditorRefusal(): CreateEditRequestResult {
+  return { ok: false, status: 409, reason: "POST_WITH_NAMED_EDITOR", message: POST_WITH_NAMED_EDITOR_MESSAGE };
+}
 
 /**
  * Submit one edit request: charge 4 credits and create the request + its
@@ -978,7 +997,9 @@ export async function createEditRequest(
     if (collision) return attachIngredientsOnDuplicate(collision, input);
   }
 
-  const outcome = await prisma.$transaction<CreateEditRequestResult>(
+  let outcome: CreateEditRequestResult;
+  try {
+  outcome = await prisma.$transaction<CreateEditRequestResult>(
     async (tx) => {
       // Post precedes the creator advisory/credit locks and every child write.
       if (input.plannedPostIds) {
@@ -993,6 +1014,7 @@ export async function createEditRequest(
         const ownedPosts = await tx.scheduledPost.findMany({
           where: { id: { in: [...input.plannedPostIds] }, userId: input.creatorUserId },
           select: { id: true, referenceVideoId: true, videoId: true, publishJobId: true, batchEditRequestId: true,
+            editClaimDueAt: true, editDeliveryDueAt: true,
             _count: { select: { targets: true } },
             editAssets: { where: { uploadedAt: { not: null } }, select: { id: true }, take: 1 } },
         });
@@ -1001,6 +1023,11 @@ export async function createEditRequest(
               post.videoId !== null || post.publishJobId !== null || post._count.targets !== 0)) {
           return { ok: false, status: 409, reason: "INVALID_VIDEO_COUNT",
             message: "Each source post must have its reference and clips, with no scheduled video or publish job, before editing starts." };
+        }
+        // Read after the row locks above: a named hand-off that committed
+        // first is visible here, and nothing has been charged yet.
+        if (ownedPosts.some((post) => post.editClaimDueAt || post.editDeliveryDueAt)) {
+          return postWithNamedEditorRefusal();
         }
         const priorIds = [...new Set(ownedPosts.map((post) => post.batchEditRequestId).filter((id): id is string => id !== null))];
         if (priorIds.length) {
@@ -1015,8 +1042,17 @@ export async function createEditRequest(
               message: "A source post is still linked to an editing job. Finish or refund that job before retrying." };
           }
         }
-      } else if (input.scheduledPostId && !await lockLegacyEditorPost(tx, input.scheduledPostId, input.creatorUserId)) {
-        return { ok: false, status: 409, reason: "PUBLISHING_TRANSPORT_OWNED", message: EDIT_TRANSPORT_REFUSAL };
+      } else if (input.scheduledPostId) {
+        if (!await lockLegacyEditorPost(tx, input.scheduledPostId, input.creatorUserId)) {
+          return { ok: false, status: 409, reason: "PUBLISHING_TRANSPORT_OWNED", message: EDIT_TRANSPORT_REFUSAL };
+        }
+        // Read after the row lock: a named hand-off that committed first is
+        // visible here, and nothing has been charged yet, so returning is safe.
+        const clocks = await tx.scheduledPost.findUnique({
+          where: { id: input.scheduledPostId },
+          select: { editClaimDueAt: true, editDeliveryDueAt: true },
+        });
+        if (clocks?.editClaimDueAt || clocks?.editDeliveryDueAt) return postWithNamedEditorRefusal();
       }
       // ── (3) THE FREE TRIAL'S SUBSIDISED-EDIT CAP. ───────────────────────
       //
@@ -1264,7 +1300,7 @@ export async function createEditRequest(
       // Duplicate submissions return above and preserve the creator's later move.
       if (input.plannedPostIds) {
         const linked = await tx.scheduledPost.updateMany({
-          where: { id: { in: [...input.plannedPostIds] }, userId: input.creatorUserId },
+          where: { id: { in: [...input.plannedPostIds] }, userId: input.creatorUserId, ...NAMED_JOB_FREE },
           data: { creativePhase: "EDITING", batchEditRequestId: editRequestId },
         });
         if (linked.count !== input.plannedPostIds.length) {
@@ -1278,16 +1314,23 @@ export async function createEditRequest(
         // send then changes nothing, and the route's pool branch performs no
         // ScheduledPost write before its promotion charge
         // (lib/scheduling/__tests__/promotion-seam-call-site.test.ts).
-        await tx.scheduledPost.updateMany({
-          where: { id: input.scheduledPostId, userId: input.creatorUserId },
+        const linked = await tx.scheduledPost.updateMany({
+          where: { id: input.scheduledPostId, userId: input.creatorUserId, ...NAMED_JOB_FREE },
           data: { creativePhase: "EDITING", editorHandOffNote: null },
         });
+        // A THROW, never a return: a return COMMITS the debit above.
+        if (linked.count !== 1) throw new PostWithNamedEditorError();
       }
 
       return { ok: true as const, editRequestId, creditsCharged, duplicate: false };
     },
     CREDIT_TX_OPTIONS,
   );
+  } catch (err) {
+    // The transaction rolled back (debit included); answer the refusal.
+    if (err instanceof PostWithNamedEditorError) return postWithNamedEditorRefusal();
+    throw err;
+  }
 
   // Fan out to every editor in scope (Q12.4).
   //
@@ -1849,8 +1892,9 @@ async function attachDeliveredCutInTx(
       // ⚠️ THE TWO RAILS SHARE ONE POST, AND ONLY ONE OF THEM WAS STOPPING THE
       // TIMER. `editClaimDueAt` / `editDeliveryDueAt` are NAMED-rail columns
       // (lib/editor/deadlines.ts), armed by the composer's named HAND_OFF. A
-      // post can carry both: a pool request raised first (which leaves the row
-      // FILMING) and a named hand-off after it. When the POOL editor then
+      // post could carry both: a pool request raised first and a named
+      // hand-off after it (both doors now refuse the other while it is open,
+      // but rows from before that guard exist). When the POOL editor then
       // delivered, this write moved the row to FEEDBACK/DONE with the cut
       // attached and left `editClaimDueAt` running — so 24h later
       // `runEditDeadlineSweep` wrote a CLAIM_TIMEOUT escalation against an

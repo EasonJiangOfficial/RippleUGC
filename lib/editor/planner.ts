@@ -54,7 +54,9 @@ export async function getEditorPlanner(
       // FEEDBACK only when an editor actually finished it (FINISH and the pool
       // delivery both stamp DONE). The column alone is a creator's label: a card
       // they dragged into Feedback was never sent, so its editor must not see it.
-      OR: [OUT_AT_EDITOR_WHERE, { creativePhase: "FEEDBACK", editorState: "DONE", plannedEditRequests: { none: {} } }],
+      // No pool request of either kind (single or batch): a pool delivery also
+      // stamps DONE, and that cut belongs to the pool editor, not this board.
+      OR: [OUT_AT_EDITOR_WHERE, { creativePhase: "FEEDBACK", editorState: "DONE", plannedEditRequests: { none: {} }, batchEditRequest: null }],
     },
     select: VIEWER_POST_SELECT,
     orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],

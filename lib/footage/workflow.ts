@@ -109,6 +109,16 @@ export function planFootageTransition(
         message: "Your editor sent a finished video back. Use it, keep your original, or ask for a revision first.",
       };
     }
+    // A finished round goes back through REQUEST_REVISION. A fresh send would
+    // reset editRevisionCount to 0 and the next revision would reuse round 1's
+    // PostRevisionEvent / PostEditDelivery keys (P2002 → "already sent").
+    if (editorState === "DONE") {
+      return {
+        ok: false,
+        status: 409,
+        message: "Your editor already finished this video. Ask them for changes instead.",
+      };
+    }
     if (!hasVideo) {
       return {
         ok: false,

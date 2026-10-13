@@ -844,6 +844,9 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     // column mirroring them is a second source of one truth. See
     // lib/posts/edit-gates.ts for the status-vs-derived argument in full.
     editGate: editGateSurface(post, post.plannedEditRequests ?? []),
+    // The relation is stripped below, so the send control gets the one fact it
+    // needs: a paid pool job is still out (reason 3 of the editor hold).
+    openPaidEditRequest: hasOpenPaidEditRequest(post),
     approvalReady: isApprovalVideoReady(post),
     // The raw relation was selected only to compute the surface above. It is an
     // internal marketplace record, not something a post-detail payload should

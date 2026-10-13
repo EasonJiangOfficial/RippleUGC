@@ -107,8 +107,10 @@ describe("resolveEditingState — V2's states mapped onto main's columns", () =>
   it("drops a post that has nothing to do with an editor", () => {
     expect(resolveEditingState({ creativePhase: "FILMING" })).toBeNull();
     expect(resolveEditingState({ creativePhase: "POSTED" })).toBeNull();
+    // MOVED (F1, 2026-10-13): a Feedback card WITH staged clips is now
+    // READY_TO_SEND (the column is a label); without clips it is nothing.
     expect(
-      resolveEditingState({ creativePhase: "FEEDBACK", editAssetCount: 2 }),
+      resolveEditingState({ creativePhase: "FEEDBACK", editAssetCount: 0 }),
     ).toBeNull();
   });
 });
@@ -557,5 +559,36 @@ describe("editing-intake-09 - a live pool request outranks 'Not sent yet'", () =
         hasLivePoolRequest: true,
       }),
     ).toBeNull();
+  });
+});
+
+describe("READY_TO_SEND is column-free (F1, owner 2026-10-13: Editing is just a stage)", () => {
+  it.each(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK"])(
+    "a %s card with staged clips and no job is READY_TO_SEND",
+    (creativePhase) => {
+      expect(
+        resolveEditingState({
+          status: "SCHEDULED",
+          creativePhase,
+          editorState: "NOT_STARTED",
+          editAssetCount: 2,
+          videoId: null,
+          editedVideoId: null,
+        }),
+      ).toBe("READY_TO_SEND");
+    },
+  );
+
+  it("a round the editor already FINISHED is not ready to send, whatever its clips", () => {
+    // HAND_OFF refuses DONE, so offering a send here would be a lie.
+    expect(
+      resolveEditingState({
+        status: "SCHEDULED",
+        creativePhase: "FEEDBACK",
+        editorState: "DONE",
+        editAssetCount: 2,
+        editedVideoId: null,
+      }),
+    ).toBe("EDITOR_FINISHED");
   });
 });

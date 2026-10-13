@@ -411,14 +411,20 @@ export const SEND_CLIPS_STATUSES = [
 /**
  * The JOB half. The column is NOT read (owner, 2026-10-13): a card the creator
  * dragged into Editing with no job must still offer "Send clips". Only a job
- * that is already out, or a delivered cut still awaiting the creator's choice,
- * makes a second send meaningless; the server refuses exactly those
- * (`planFootageTransition` HAND_OFF). A caller that does not know the job
+ * that is already out, a delivered cut still awaiting the creator's choice, or
+ * an editor who already finished the post makes a send wrong; the server
+ * refuses exactly those (`planFootageTransition` HAND_OFF). A caller that does not know the job
  * fields fails open, and the server's refusal is the backstop.
  */
 export interface SendClipsRow extends EditorHoldRow {
   /** `ScheduledPost.status`. Absent means "no row yet" — see above. */
   readonly status?: string | null;
+  /** `DONE` = an editor already finished this post; the way back is a
+   *  revision, never a fresh send (HAND_OFF refuses it). */
+  readonly editorState?: string | null;
+  /** Server-derived `hasOpenPaidEditRequest` for clients that do not ship the
+   *  request relation (GET /api/posts/[id] strips it). */
+  readonly openPaidEditRequest?: boolean | null;
 }
 
 /**
@@ -434,5 +440,6 @@ export function canSendClipsToEditor(row: SendClipsRow): boolean {
   ) {
     return false;
   }
-  return !isOutAtEditor(row) && !hasUnacceptedEdit(row) && !hasOpenPaidEditRequest(row);
+  return row.editorState !== "DONE" && !row.openPaidEditRequest &&
+    !isOutAtEditor(row) && !hasUnacceptedEdit(row) && !hasOpenPaidEditRequest(row);
 }

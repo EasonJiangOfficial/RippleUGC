@@ -79,6 +79,21 @@ describe("canSendClipsToEditor", () => {
     }
   });
 
+  it("F2: hides on a round the editor already FINISHED (editorState DONE)", () => {
+    expect(
+      canSendClipsToEditor({ status: "SCHEDULED", creativePhase: "FEEDBACK", editorState: "DONE" }),
+    ).toBe(false);
+    expect(
+      canSendClipsToEditor({ status: "SCHEDULED", creativePhase: "FILMING", editorState: "DONE" }),
+    ).toBe(false);
+  });
+
+  it("F3: hides while the server says a paid pool request is open", () => {
+    expect(
+      canSendClipsToEditor({ status: "SCHEDULED", creativePhase: EDITOR_HOLD_PHASE, openPaidEditRequest: true }),
+    ).toBe(false);
+  });
+
   it("OFFERS on a SCHEDULED card the creator dragged into Editing with no job", () => {
     // Owner, 2026-10-13: *"it's just a stage doesnt mean I need to send clips
     // to editor to do it"*. The column never gates the send.

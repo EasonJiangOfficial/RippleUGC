@@ -268,6 +268,9 @@ describe("PATCH /api/posts/[id] — HAND_OFF is gated on the job, never the colu
     ["the delivery clock is running", { editDeliveryDueAt: new Date() }],
     ["a paid pool request is open", { plannedEditRequests: [{ id: "er-1", status: "AVAILABLE" }] }],
     ["a delivered cut awaits the creator's choice", { editedVideoId: "cut-1" }],
+    // F2: an editor already finished a round (the cut was accepted). A fresh
+    // send would restart the round numbering and collide on revision keys.
+    ["the editor already finished the round (DONE)", { editorState: "DONE", videoId: "cut-1", editedVideoId: "cut-1" }],
   ])("REFUSES with 409 when %s, and writes and tells nothing", async (_label, job) => {
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
       selfEditedPost({ creativePhase: "EDITING", ...job }),
