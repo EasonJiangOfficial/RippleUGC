@@ -96,7 +96,7 @@ const IG_ACCOUNT = {
   id: "acc-ig-1",
   platform: "INSTAGRAM",
   username: "iggy",
-  tokenExpiresAt: null,
+  boostedFacebookCrosspost: null, tokenExpiresAt: null,
   provider: "POST_FOR_ME",
 };
 
@@ -113,7 +113,7 @@ const PARTNER_ACCOUNT = {
   id: "acc-partner-1",
   platform: "INSTAGRAM",
   username: "iggy.partner",
-  tokenExpiresAt: null,
+  boostedFacebookCrosspost: null, tokenExpiresAt: null,
   provider: "PARTNER",
 };
 

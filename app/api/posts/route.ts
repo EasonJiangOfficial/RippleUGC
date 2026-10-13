@@ -754,7 +754,7 @@ export async function POST(req: NextRequest) {
               ? tikTokTargetFields(tiktok)
               : {}),
             ...(youtube
-              ? youtubeTargetFields(youtube)
+              ? youtubeTargetFields(youtube, { caption: description, videoName: video.filename })
               : {}),
             ...(instagram ? instagramTargetFields(instagram, { boosted: stampedPremiumRail }) : {}),
           };

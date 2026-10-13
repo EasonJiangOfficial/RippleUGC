@@ -1484,8 +1484,7 @@ model Campaign {
   // no rows. Boosting is only ever an explicit, purchased act.
   fulfilment       CampaignFulfilment @default(NORMAL)
 
-  /// Deal-level default for boosted Instagram targets: also post to the linked Facebook Page.
-  /// Applied only when Swello reports facebook_linked. Copied onto each NEW target; never rewrites existing posts.
+  /// Deal default for boosted Instagram targets. A post not yet sent to Swello follows it unless the post has its own choice.
   boostedFacebookCrosspost Boolean @default(true)
 
   // WHEN boosting was turned on. Null for every NORMAL campaign, and null is
@@ -2821,7 +2820,7 @@ model PlannerRowValues {
 }
 
 model PostTarget {
-  /// Explicit Instagram-to-Facebook cross-post choice. Null is not consent.
+  /// Null = follow the UGC deal (resolved at Swello authorization). A boolean is this post's own choice.
   igFacebookCrosspost Boolean?
   /// Explicit creator consent to Swello account defaults. Null is not consent.
   swelloUseAccountDefaults Boolean?

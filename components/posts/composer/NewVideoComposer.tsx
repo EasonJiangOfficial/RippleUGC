@@ -1418,9 +1418,11 @@ export function NewVideoComposer({
         // paragraph — newline and all — into the title field. resolveYouTubeTitle
         // takes the caption's FIRST LINE, which is what YouTubePostSettings'
         // docblock always claimed this did, and falls back to the filename.
-        title: resolveYouTubeTitle({ caption }),
+        // The picked video's filename is the fallback, as on the server, so
+        // what is displayed is what the snapshot would derive.
+        title: resolveYouTubeTitle({ caption, videoName }),
       },
-    [youtubeByAccount, caption],
+    [youtubeByAccount, caption, videoName],
   );
 
   /**
@@ -2130,18 +2132,7 @@ export function NewVideoComposer({
       }
       return changed ? next : previous;
     });
-    setFacebookByAccount(previous => {
-      const next = { ...previous };
-      let changed = false;
-      for (const account of instagramSelected) {
-        if (account.swelloInstagramAvailable === true && !(account.id in next)) {
-          next[account.id] = account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true;
-          changed = true;
-        }
-      }
-      return changed ? next : previous;
-    });
-  }, [batch, premiumRail, selectedAccounts, instagramSelected]);
+  }, [batch, premiumRail, selectedAccounts]);
 
   // ─── Pre-flight errors ────────────────────────────────────────────────────
 

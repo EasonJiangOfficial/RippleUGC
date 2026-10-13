@@ -6,6 +6,7 @@ vi.mock("@/lib/credits/tx", () => ({ CREDIT_TX_OPTIONS: {}, acquireCreditAccount
 vi.mock("@/lib/credits/refund", () => ({ refundableCredits: async () => ({ chargedCredits: f.charged, alreadyRefundedCredits: 0 }) }));
 vi.mock("@/lib/credits/kill-switch", () => ({ creditSpendRefusal: async () => ({ refused: false }) }));
 vi.mock("@/lib/scheduling/hooks", () => ({ PREMIUM_POST_CREDITS: 0.5, SCHEDULED_POST_REF_TYPE: "POST" }));
+vi.mock("@/lib/connected-account/boosted-facebook-crosspost", () => ({ inheritBoostedFacebookCrosspostForNewTargets: async () => 0 }));
 import { validateSwelloScheduleClaimInTx } from "../authorized-claim";
 import { canonicalSwelloRequest } from "../operation-journal";
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");

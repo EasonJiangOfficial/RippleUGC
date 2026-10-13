@@ -93,6 +93,34 @@ describe("buildDriveTargetSeeds", () => {
     });
   });
 
+  it("boosted, public and not for kids → a Swello YouTube seed with no title, category or privacy (it follows the caption)", () => {
+    const seeds = buildDriveTargetSeeds({ ...folder, premiumRail: true }, [{ id: "yt", platform: "YOUTUBE", username: "yt" }], "SCHEDULED", "Title Here", "[test]");
+    expect(seeds).toEqual([{ connectedAccountId: "yt", status: "SCHEDULED", swelloUseAccountDefaults: true, youtubeMadeForKids: false }]);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { youtubePrivacy: "unlisted", youtubeMadeForKids: false },
+    { youtubePrivacy: "private", youtubeMadeForKids: false },
+    { youtubePrivacy: null, youtubeMadeForKids: false },
+    { youtubePrivacy: "public", youtubeMadeForKids: null },
+    { youtubePrivacy: "public", youtubeMadeForKids: true },
+  ])("boosted YouTube with %j is skipped with a warning", (settings) => {
+    const seeds = buildDriveTargetSeeds({ ...folder, ...settings, premiumRail: true }, [
+      { id: "yt", platform: "YOUTUBE", username: "creator" },
+      { id: "ig", platform: "INSTAGRAM", username: "ig" },
+    ], "SCHEDULED", "Title", "[test]");
+    expect(seeds).toEqual([{ connectedAccountId: "ig", status: "SCHEDULED" }]);
+    expect(console.warn).toHaveBeenCalledWith("[test] Skipping YouTube @creator: boosted posting is public and not made for kids. Set that in the Drive folder settings.");
+  });
+
+  it("the normal rail still stamps the native YouTube title, privacy and category", () => {
+    expect(buildDriveTargetSeeds({ ...folder, youtubeCategoryId: null, premiumRail: false }, [{ id: "yt", platform: "YOUTUBE", username: "yt" }], "SCHEDULED", "Title Here", "[test]")).toEqual([
+      { connectedAccountId: "yt", status: "SCHEDULED", youtubeTitle: "Title Here", youtubePrivacy: "public", youtubeCategoryId: "24", youtubeMadeForKids: false },
+    ]);
+    expect(buildDriveTargetSeeds({ ...folder, youtubePrivacy: "unlisted", premiumRail: false }, [{ id: "yt", platform: "YOUTUBE", username: "yt" }], "SCHEDULED", "T", "[test]")[0]).toMatchObject({ youtubePrivacy: "unlisted" });
+  });
+
   it("skips YouTube/TikTok accounts when required folder defaults are missing", () => {
     const seeds = buildDriveTargetSeeds(
       { ...folder, youtubePrivacy: null, tiktokPrivacyLevel: null },

@@ -20,6 +20,7 @@ vi.mock("../config", () => ({ swelloScheduleDispatchConfig: () => ({}) }));
 vi.mock("../client", () => ({ validateSwelloScheduleInput: fixture.validate }));
 vi.mock("../operation-journal", () => ({ canonicalSwelloRequest: JSON.stringify, prepareSwelloOperationInTx: vi.fn() }));
 vi.mock("../schedule-snapshot", () => ({ SWELLO_SOURCE_KIND: "ripple-swello-source-v2", buildSwelloScheduleSnapshotInTx: vi.fn() }));
+vi.mock("@/lib/connected-account/boosted-facebook-crosspost", () => ({ inheritBoostedFacebookCrosspostForNewTargets: async () => 0 }));
 import { buildSwelloScheduleSnapshotInTx } from "../schedule-snapshot";
 import { authorizeSwelloSchedule } from "../authorization";
 

@@ -49,7 +49,7 @@ const IG_ACCOUNT = {
   id: "acct-1",
   platform: "INSTAGRAM",
   username: "harness_creator",
-  tokenExpiresAt: null,
+  boostedFacebookCrosspost: null, tokenExpiresAt: null,
   provider: "POST_FOR_ME",
 };
 

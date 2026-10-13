@@ -209,7 +209,6 @@ import { runCreditCycle } from "@/lib/credits/cycle-driver";
 import { runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { logDrivePublishOutcome } from "./drive-publish-outcome";
-import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
 import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
 import {
@@ -6231,10 +6230,6 @@ async function fillPlannedSlot(args: {
             scheduledPostId: claimed.id,
           })),
         });
-        if (row.premiumRail) {
-          const newTargets = await tx.postTarget.findMany({ where: { scheduledPostId: claimed.id }, select: { id: true } });
-          await inheritBoostedFacebookCrosspostForNewTargets(tx, { scheduledPostId: claimed.id, userId: row.userId, newTargetIds: newTargets.map(target => target.id) });
-        }
       }
       const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(hasExplicitSwelloIntent);
       // Held rows normally retain intent on their targets. When none carries

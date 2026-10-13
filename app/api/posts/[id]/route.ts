@@ -12,7 +12,6 @@ import { z } from "zod";
 import { isPlannerOnlyPostMutation, isSwelloRemoteEdit, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
 import { editRemoteSwelloPost, SwelloEditRefusal } from "@/lib/swello/remote-edit";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
-import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
 import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
@@ -2479,6 +2478,15 @@ async function patchHandler(
   // request that replaces the video and resubmits in one shot is judged on what
   // it is actually asking for, not on what the row used to hold.
   const effectiveVideoId = videoId !== undefined ? videoId : post.videoId;
+  // What a boosted YouTube title follows (youtubeTargetFields): the caption this
+  // write leaves, else the filename of the video it leaves. The video is read
+  // only when a Swello YouTube entry needs it. Call it before a transaction opens.
+  const youtubeTitleSources = async (settings: typeof youtubeSettings) => ({
+    caption: description ?? post.description,
+    videoName: effectiveVideoId && Object.values(settings ?? {}).some(usesSwelloYouTubeDefaults)
+      ? (await prisma.video.findFirst({ where: { id: effectiveVideoId, userId: post.userId }, select: { filename: true } }))?.filename ?? null
+      : null,
+  });
 
   // ─── RESUBMIT: refuse unless the video genuinely changed ──────────────────
   //
@@ -4089,6 +4097,7 @@ async function patchHandler(
       }
     } else if (tiktokSettings || youtubeSettings || instagramSettings) {
       if (Object.values(tiktokSettings ?? {}).some(settings => !usesSwelloTikTokDefaults(settings) && settings.isBrandedContent && settings.privacyLevel === "SELF_ONLY")) return NextResponse.json({ error: "TikTok branded content cannot use the private (Only Me) privacy level." }, { status: 400 });
+      const youtubeSources = await youtubeTitleSources(youtubeSettings);
       cas = await prisma.$transaction(async tx => {
         if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
         const defaultsIds = swelloTikTokDefaultsAccountIds(tiktokSettings, Object.keys(tiktokSettings ?? {}));
@@ -4108,7 +4117,7 @@ async function patchHandler(
           const settings = tiktokSettings?.[target.connectedAccountId];
           if (settings && target.connectedAccount.platform === "TIKTOK") await tx.postTarget.update({ where: { id: target.id }, data: tikTokTargetFields(settings) });
           const yt = youtubeSettings?.[target.connectedAccountId];
-          if (yt && target.connectedAccount.platform === "YOUTUBE") await tx.postTarget.update({ where: { id: target.id }, data: youtubeTargetFields(yt) });
+          if (yt && target.connectedAccount.platform === "YOUTUBE") await tx.postTarget.update({ where: { id: target.id }, data: youtubeTargetFields(yt, youtubeSources) });
           const ig = instagramSettings?.[target.connectedAccountId];
           if (ig && target.connectedAccount.platform === "INSTAGRAM") await tx.postTarget.update({ where: { id: target.id }, data: instagramTargetFields(ig, { boosted: effectivePremiumRail }) });
         }
@@ -4285,8 +4294,9 @@ async function patchHandler(
         if (prior?.swelloUseAccountDefaults === true) {
           // Carry a real prior choice only for this same account. Malformed
           // consent is not repaired by inventing a new kids confirmation.
-          if (!prior.youtubeTitle || prior.youtubeMadeForKids !== false) throw new SwelloTikTokSettingsRefusal();
-          youtubeSettingsMap[a.id] = { mode: "SWELLO_ACCOUNT_DEFAULTS", title: prior.youtubeTitle, madeForKids: false };
+          // A NULL title follows the caption, so it carries as no title.
+          if (prior.youtubeMadeForKids !== false) throw new SwelloTikTokSettingsRefusal();
+          youtubeSettingsMap[a.id] = { mode: "SWELLO_ACCOUNT_DEFAULTS", ...(prior.youtubeTitle ? { title: prior.youtubeTitle } : {}), madeForKids: false };
           continue;
         }
         youtubeSettingsMap[a.id] = {
@@ -4296,6 +4306,7 @@ async function patchHandler(
         };
       }
     }
+    const youtubeSources = await youtubeTitleSources(youtubeSettingsMap);
 
     // HARDENING (HIGH — transactional re-create): the replacement of the
     // target set MUST be all-or-nothing. Previously this ran a committed
@@ -4375,7 +4386,7 @@ async function patchHandler(
         ...(youtube
           ? {
               ...(usesSwelloYouTubeDefaults(youtube) ? (() => { const prior = existingYouTubeTargets.find(t => t.connectedAccountId === account.id); return prior ? { youtubePrivacy: prior.youtubePrivacy, youtubeCategoryId: prior.youtubeCategoryId } : {}; })() : {}),
-              ...youtubeTargetFields(youtube),
+              ...youtubeTargetFields(youtube, youtubeSources),
             }
           : {}),
         ...(igTrialReelType ? { igTrialReelType } : {}),
@@ -4507,13 +4518,8 @@ async function patchHandler(
           },
         });
       }
-      const creatingFirstTargets = (await tx.postTarget.count({ where: { scheduledPostId: id } })) === 0;
       await tx.postTarget.deleteMany({ where: { scheduledPostId: id, scheduledPost: { publishTransport: null } } });
       await tx.postTarget.createMany({ data: targetRows });
-      if (creatingFirstTargets) {
-        const newTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id }, select: { id: true } });
-        await inheritBoostedFacebookCrosspostForNewTargets(tx, { scheduledPostId: id, userId: post.userId, newTargetIds: newTargets.map(target => target.id) });
-      }
 
       // ⛳ THE PLATFORM SET IS THE PRICE (owner, 2026-08-15). `PREMIUM_POST` is
       // 0.5 credits PER TARGET and the charge falls at schedule time, so the
@@ -4694,6 +4700,7 @@ async function patchHandler(
     !postToAccountIds &&
     !tikTokSettingsApplied && (tiktokSettings || youtubeSettings || instagramSettings)
   ) {
+    const youtubeSources = await youtubeTitleSources(youtubeSettings);
     const settingsResult = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const owner = await tx.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
@@ -4731,7 +4738,7 @@ async function patchHandler(
         if (t.connectedAccount.platform === "YOUTUBE" && yt) {
           await tx.postTarget.update({
             where: { id: t.id, scheduledPost: { publishTransport: null } },
-            data: youtubeTargetFields(yt),
+            data: youtubeTargetFields(yt, youtubeSources),
           });
         }
 

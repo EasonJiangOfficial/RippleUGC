@@ -53,19 +53,27 @@ const EMPTY_SETTINGS: BatchPostSettings = {
   facebookByAccount: {},
 };
 
-/** Cost previews count the extra Facebook platform for an explicit choice, or
- * else only where the deal is ON and the Page is linked, like the seeds. */
+/** The effective Facebook value, for display and price: an explicit choice, or
+ * else the UGC deal where its Page is linked. null follows the deal. */
 export const previewsFacebookCrosspost = (
   choice: boolean | null | undefined,
   account: Pick<BatchSettingsAccount, "boostedFacebookCrosspost" | "swelloFacebookCrosspostAvailable">,
 ) => typeof choice === "boolean" ? choice : account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true;
 
-/** Facebook seeds true only where the deal is ON and the Page is linked. An
- * unavailable account seeds no choice: the deal value is not link-gated. */
+/** The value to store for a Facebook switch position. An OFF is ALWAYS false,
+ * so a later Page relink or deal-ON cannot re-enable (and bill) it. An ON is
+ * null (follow the deal) only when the deal itself is ON, else true. */
+export const facebookChoice = (
+  next: boolean,
+  account: Pick<BatchSettingsAccount, "boostedFacebookCrosspost">,
+): boolean | null => next ? (account.boostedFacebookCrosspost === true ? null : true) : false;
+
+/** Facebook seeds null (follow the UGC deal); the server resolves it once, at
+ * authorization. A stored choice exists only where the creator differs. */
 export function seedBatchPostSettings(rail: PostRail, accounts: ReadonlyArray<BatchSettingsAccount>): BatchPostSettings {
   const selected = accounts.filter(account => accountMatchesRail(account, rail));
   return { ...EMPTY_SETTINGS, rail, selectedAccountIds: selected.map(account => account.id),
-    facebookByAccount: Object.fromEntries(selected.filter(account => account.platform === "INSTAGRAM").map(account => [account.id, rail === "BOOSTED" && account.swelloInstagramAvailable === true ? account.boostedFacebookCrosspost === true && account.swelloFacebookCrosspostAvailable === true : null])),
+    facebookByAccount: Object.fromEntries(selected.filter(account => account.platform === "INSTAGRAM").map(account => [account.id, null])),
     swelloDefaultsByAccount: Object.fromEntries(selected.filter(account => rail === "BOOSTED" && ((account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable) || (account.platform === "YOUTUBE" && account.swelloYouTubeDefaultsAvailable))).map(account => [account.id, true])),
   };
 }
@@ -77,14 +85,14 @@ export function batchPlatformGaps(settings: ResolvedBatchPostSettings): Platform
     if (settings.rail === "BOOSTED") {
       const available = platform === "TIKTOK" ? account.swelloTikTokDefaultsAvailable : platform === "YOUTUBE" ? account.swelloYouTubeDefaultsAvailable : account.swelloInstagramAvailable;
       if (!available) return [{ username, reason: "swello-unavailable" as const }];
-      if (platform === "INSTAGRAM") return settings.facebookByAccount[account.id] === null ? [{ username, reason: "swello-consent" as const }] : settings.facebookByAccount[account.id] === true && !account.swelloFacebookCrosspostAvailable ? [{ username, reason: "swello-facebook" as const }] : [];
+      if (platform === "INSTAGRAM") return settings.facebookByAccount[account.id] === true && !account.swelloFacebookCrosspostAvailable ? [{ username, reason: "swello-facebook" as const }] : [];
       if (!settings.swelloDefaultsByAccount?.[account.id]) return [{ username, reason: "swello-consent" as const }];
       if (platform === "TIKTOK") {
         const sound = settings.swelloSoundByAccount?.[account.id];
         return sound && !tikTokSoundUrlSchema.safeParse(sound).success ? [{ username, reason: "swello-sound" as const }] : [];
       }
       const title = settings.youtubeByAccount[account.id]?.title?.trim();
-      return !title || title.length > 100 ? [{ username, reason: "youtube-title" as const }] : [];
+      return title && title.length > 100 ? [{ username, reason: "youtube-title" as const }] : [];
     }
     if (platform === "TIKTOK") {
       const value = settings.tiktokByAccount[account.id] ?? DEFAULT_TIKTOK_SETTINGS;
@@ -134,7 +142,7 @@ export function serializeBatchPostSettings(
   };
   const tiktok = settings.rail === "BOOSTED" ? Object.fromEntries(settings.accounts.filter(account => account.platform === "TIKTOK" && settings.swelloDefaultsByAccount?.[account.id] === true).map(account => [account.id, { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: settings.swelloSoundByAccount?.[account.id] || null }])) : selectedMap(settings, "TIKTOK", settings.tiktokByAccount);
   if (Object.keys(tiktok).length) body.tiktokSettings = tiktok;
-  const youtube = settings.rail === "BOOSTED" ? Object.fromEntries(settings.accounts.filter(account => account.platform === "YOUTUBE" && settings.swelloDefaultsByAccount?.[account.id] === true).map(account => [account.id, { mode: "SWELLO_ACCOUNT_DEFAULTS", title: settings.youtubeByAccount[account.id]?.title ?? "", madeForKids: false }])) : selectedMap(settings, "YOUTUBE", settings.youtubeByAccount);
+  const youtube = settings.rail === "BOOSTED" ? Object.fromEntries(settings.accounts.filter(account => account.platform === "YOUTUBE" && settings.swelloDefaultsByAccount?.[account.id] === true).map(account => { const title = settings.youtubeByAccount[account.id]?.title?.trim(); return [account.id, { mode: "SWELLO_ACCOUNT_DEFAULTS", ...(title ? { title } : {}), madeForKids: false }]; })) : selectedMap(settings, "YOUTUBE", settings.youtubeByAccount);
   if (Object.keys(youtube).length) body.youtubeSettings = youtube;
 
   const instagram =
@@ -165,7 +173,8 @@ export function batchPostCost(settings: ResolvedBatchPostSettings): {
       ? settings.accounts.filter(
           (account) =>
             account.platform.toUpperCase() === "INSTAGRAM" &&
-            settings.facebookByAccount[account.id] === true,
+            account.swelloInstagramAvailable !== false &&
+            previewsFacebookCrosspost(settings.facebookByAccount[account.id], account),
         ).length
       : 0;
   const destinations = settings.selectedAccountIds.length + facebookDestinations;

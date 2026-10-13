@@ -69,9 +69,9 @@ const EXTRA_BOOSTED_ACCOUNTS = [
   // Deliberately all INSTAGRAM: TikTok and YouTube targets pull their own
   // per-platform settings payloads this stub does not serve, and the capture
   // is about the COUNT, not the platform mix.
-  { id: "acc-boosted-2", platform: "INSTAGRAM", username: "sleepgummies.uk", tokenExpiresAt: null, provider: "POST_FOR_ME" },
-  { id: "acc-boosted-3", platform: "INSTAGRAM", username: "sleepgummies.us", tokenExpiresAt: null, provider: "POST_FOR_ME" },
-  { id: "acc-boosted-4", platform: "INSTAGRAM", username: "sleepgummies.ca", tokenExpiresAt: null, provider: "POST_FOR_ME" },
+  { id: "acc-boosted-2", platform: "INSTAGRAM", username: "sleepgummies.uk", boostedFacebookCrosspost: null, tokenExpiresAt: null, provider: "POST_FOR_ME" },
+  { id: "acc-boosted-3", platform: "INSTAGRAM", username: "sleepgummies.us", boostedFacebookCrosspost: null, tokenExpiresAt: null, provider: "POST_FOR_ME" },
+  { id: "acc-boosted-4", platform: "INSTAGRAM", username: "sleepgummies.ca", boostedFacebookCrosspost: null, tokenExpiresAt: null, provider: "POST_FOR_ME" },
 ];
 
 function slideoutCampaign(boosted: boolean, state = "") {
@@ -246,7 +246,7 @@ export function BoostedSlideoutStates({ state }: { state: string }) {
             campaignId={campaign.id}
             campaignName={campaign.name}
             campaignColor={campaign.color}
-            campaignAccounts={campaign.connectedAccounts}
+            campaignAccounts={campaign.connectedAccounts.map(a => ({ ...a, boostedFacebookCrosspost: null }))}
             campaigns={
               // "solo" = exactly ONE postable deal, so `PlannerSlideout` takes
               // its fixed-deal branch instead of rendering the switcher.

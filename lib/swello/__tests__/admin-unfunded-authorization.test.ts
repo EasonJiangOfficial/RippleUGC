@@ -39,6 +39,8 @@ vi.mock("../schedule-snapshot", () => ({
   SwelloScheduleRefusal: class extends Error {},
   buildSwelloScheduleSnapshotInTx: async () => s.source,
 }));
+// The deal stamp is covered by authorization-facebook-follow.test.ts; these sources carry their own choice.
+vi.mock("@/lib/connected-account/boosted-facebook-crosspost", () => ({ inheritBoostedFacebookCrosspostForNewTargets: async () => 0 }));
 vi.mock("@/lib/scheduling/hooks", () => ({
   PREMIUM_POST_CREDITS: 0.5,
   SCHEDULED_POST_REF_TYPE: "SCHEDULED_POST",

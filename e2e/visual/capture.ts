@@ -83,6 +83,48 @@ const SURFACES: Surface[] = [
     path: `/review/harness/boosted-facebook-crosspost-card?state=${state}`,
     settleMs: 400,
   })),
+  // ═══ Composer (boosted): Facebook switch follows the UGC deal ════════════
+  // U2's real PlatformsStep. on = deal ON + Page linked, no choice of its own;
+  // off = this post turned it off; youtube = the title follows the caption.
+  ...(["on", "off", "deal-off", "youtube"] as const).map((state) => ({
+    slug: `boosted-crosspost-toggle-${state}`,
+    path: `/review/harness/boosted-crosspost-toggle?state=${state}`,
+    settleMs: 400,
+  })),
+  // ═══ Planner slideout (boosted, deal ON, Page linked) ════════════════════
+  // new = switch ON untouched; blank-draft = IG + TikTok + YouTube on a
+  // target-less draft (title = filename); edit = a NULL target reads
+  // "Facebook on · UGC deal setting"; edit-open = its Edit card, switch ON.
+  // The settings cards sit below the fold of the slideout's own scrollport,
+  // so each capture scrolls the REAL control into view first.
+  ...([
+    ["new", "switch", "Also post to Facebook"],
+    ["blank-draft", "switch", "Also post to Facebook"],
+    ["blank-draft-youtube", "textbox", "Title"],
+    ["edit", "button", "Edit"],
+  ] as const).map(([state, role, name]) => ({
+    slug: `planner-slideout-crosspost-${state}`,
+    path: `/review/harness/planner-slideout-crosspost?state=${state.replace("-youtube", "")}`,
+    settleMs: 1200,
+    action: async (page: Page) => {
+      const target = role === "button" ? page.getByTestId("instagram-settings-edit") : page.getByRole(role, { name, exact: true });
+      await target.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  })),
+  {
+    slug: "planner-slideout-crosspost-edit-open",
+    path: "/review/harness/planner-slideout-crosspost?state=edit",
+    settleMs: 1200,
+    action: async (page) => {
+      await page.getByTestId("instagram-settings-edit").click();
+      const sw = page.getByRole("switch", { name: "Also post to Facebook" });
+      await sw.waitFor();
+      await sw.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(400);
+    },
+  },
   // ═══ Wizard Step 6 (boosted): the Facebook cross-post switch ═════════════
   // ON is the default render; OFF is produced by clicking the REAL switch.
   {
