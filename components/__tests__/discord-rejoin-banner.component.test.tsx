@@ -82,6 +82,8 @@ describe("variants", () => {
     // Honest about who the Discord is for: a trial counts.
     expect(message.textContent).toContain("paid plan or an active trial");
     expect(screen.getByRole("link", { name: "See plans" }).getAttribute("href")).toBe("/pricing");
+    // A free account that linked was never let in, so never "you were removed".
+    expect(message.textContent).not.toContain("You were removed");
   });
 });
 

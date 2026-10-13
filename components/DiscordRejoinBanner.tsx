@@ -66,8 +66,9 @@ const COPY: Record<
     href: CONNECT_HREF,
   },
   C: {
-    lead: "You were removed from the Ripple Discord.",
-    rest: "The Ripple Discord is for members on a paid plan or an active trial. Upgrade, then reconnect your Discord to rejoin.",
+    // Not "you were removed": a free account that linked was never let in.
+    lead: "You're not in the Ripple Discord.",
+    rest: "It is now for members on a paid plan or an active trial, so free accounts were removed. Upgrade, then reconnect your Discord to join.",
     cta: "See plans",
     href: "/pricing",
   },
@@ -112,7 +113,7 @@ export function DiscordRejoinBanner() {
       if (!profileRes.ok) return;
       const profile = (await profileRes.json()) as DiscordRejoinProfile | null;
       if (!isRejoinCandidate(profile)) return;
-      const statusRes = await fetch("/api/discord/link");
+      const statusRes = await fetch("/api/discord/link?fields=membership");
       if (!statusRes.ok) return;
       const status = (await statusRes.json()) as DiscordRejoinStatus | null;
       if (cancelled) return;
