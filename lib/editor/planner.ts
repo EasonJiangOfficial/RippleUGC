@@ -51,7 +51,10 @@ export async function getEditorPlanner(
     // POSTED stay excluded. String literals to avoid depending on the enum type.
     where: {
       userId: { in: creatorUserIds },
-      OR: [OUT_AT_EDITOR_WHERE, { creativePhase: "FEEDBACK", plannedEditRequests: { none: {} } }],
+      // FEEDBACK only when an editor actually finished it (FINISH and the pool
+      // delivery both stamp DONE). The column alone is a creator's label: a card
+      // they dragged into Feedback was never sent, so its editor must not see it.
+      OR: [OUT_AT_EDITOR_WHERE, { creativePhase: "FEEDBACK", editorState: "DONE", plannedEditRequests: { none: {} } }],
     },
     select: VIEWER_POST_SELECT,
     orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],

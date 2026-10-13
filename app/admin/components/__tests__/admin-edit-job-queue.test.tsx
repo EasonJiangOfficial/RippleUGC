@@ -95,10 +95,19 @@ describe("AdminEditJobQueue", () => {
     });
   });
 
-  it("labels a handed-off row nobody has started as waiting", async () => {
+  it("labels a handed-off row nobody has started as waiting, whatever its column", async () => {
+    // The job is the claim clock, which the route reports as heldReason; the
+    // creator may have moved the card to any column (Editing is a label).
     fetchMock.mockResolvedValue(
       jsonResponse({
-        jobs: [job({ editorState: "NOT_STARTED", editor: null })],
+        jobs: [
+          job({
+            editorState: "NOT_STARTED",
+            editor: null,
+            creativePhase: "FILMING",
+            heldReason: "Held: this post is with your editor, so Ripple did not publish the raw clips. It will publish once the edited video is back.",
+          }),
+        ],
         total: 1,
       }),
     );
