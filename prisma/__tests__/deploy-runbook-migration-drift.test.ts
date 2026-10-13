@@ -462,12 +462,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // 187 -> 188 on 2026-10-12: 20261012210000_boosted_facebook_crosspost_default_on
 // (data only: existing BOOSTED deals cross-post by default). Read-only
 // preflight at 21:47:52 UTC: 186 applied, these two pending, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 188;
+// 188 -> 189 on 2026-10-12: 20261012230000_repair_boosted_drive_youtube_consent
+// (data only). Read-only preflight at 23:08:39 UTC: 188 applied (#1772's two
+// landed at 22:00:26), this one pending, zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 189;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261012200000_scheduled_post_editor_handoff_note",
-  "20261012210000_boosted_facebook_crosspost_default_on",
+  "20261012230000_repair_boosted_drive_youtube_consent",
 ];
 
 function migrationDirs(): string[] {
