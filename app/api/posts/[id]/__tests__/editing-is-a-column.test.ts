@@ -44,6 +44,8 @@ const {
     campaign: { findUnique: vi.fn() },
     user: { findUnique: vi.fn() },
     editorAssignment: { findMany: vi.fn(), findUnique: vi.fn() },
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
   },
   notifyEditorsMock: vi.fn(),
   notifyVaMock: vi.fn(),
@@ -142,6 +144,9 @@ beforeEach(() => {
     creativePhase: "EDITING",
     sortOrder: 0,
   });
+  // One client: a transaction callback runs against the same mocks.
+  prismaMock.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(prismaMock));
+  prismaMock.$queryRaw.mockResolvedValue([]);
   prismaMock.user.findUnique.mockResolvedValue({
     // PRO: editing is a Pro/Max feature (owner, 2026-09-04), so a HAND_OFF
     // from a FREE fixture would 403 before reaching its subject.
@@ -282,6 +287,41 @@ describe("PATCH /api/posts/[id] — HAND_OFF is gated on the job, never the colu
     expect(res.status).toBe(409);
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(notifyEditorsMock).not.toHaveBeenCalled();
+  });
+
+  it("a pool request committed while the send waited for the row lock: the post-lock re-read refuses it (409, no clock, no notify)", async () => {
+    // The pre-read (findFirst) saw no job. Then a pool intake committed. The
+    // guarded UPDATE alone would still match in Postgres (EvalPlanQual runs
+    // its NOT EXISTS subquery on the old snapshot) — this mock models exactly
+    // that by accepting the write. Only the fresh read AFTER the row lock,
+    // a new statement and so a new snapshot, sees the committed request.
+    const lockOrder: string[] = [];
+    prismaMock.$queryRaw.mockImplementation(async () => { lockOrder.push("lock"); return []; });
+    prismaMock.scheduledPost.findUnique.mockImplementation(async (args: { select?: Record<string, unknown> }) => {
+      if (args?.select?.plannedEditRequests) {
+        lockOrder.push("re-read");
+        return { ...selfEditedPost({ creativePhase: "EDITING" }), plannedEditRequests: [{ id: "er-pool", status: "AVAILABLE" }] };
+      }
+      return prismaMock.scheduledPost.update(args);
+    });
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(selfEditedPost({ creativePhase: "EDITING" }));
+
+    const res = await PATCH(
+      makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: SAM }),
+      { params },
+    );
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("These clips are already with Ripple editors.");
+    expect(lockOrder).toEqual(["lock", "re-read"]);
+    for (const write of writes()) expect(write.data).not.toHaveProperty("editClaimDueAt");
+    expect(notifyEditorsMock).not.toHaveBeenCalled();
+  });
+
+  it("only a HAND_OFF takes the row lock — a plain column move does not", async () => {
+    const res = await PATCH(makeReq({ creativePhase: "EDITING" }), { params });
+    expect(res.status).toBe(200);
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
   });
 
   it("TWO AT ONCE on one Editing card: exactly one send wins, exactly one notification", async () => {

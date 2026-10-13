@@ -65,9 +65,10 @@ const {
         updateMany: vi.fn(),
       },
       // The plain (non-managed, non-retarget) write branch wraps the CAS +
-      // event create in ONE transaction ONLY for footageAction
-      // REQUEST_REVISION. Every other PATCH path in this file never calls it.
+      // event create in ONE transaction for footageAction REQUEST_REVISION,
+      // and HAND_OFF takes one for its row lock + fresh job re-read.
       $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prismaMock)),
+      $queryRaw: vi.fn(async () => []),
     },
     publishPostEventMock: vi.fn(),
     notifyEditorsMock: vi.fn(),
@@ -389,7 +390,9 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
 
     expect(res.status).toBe(200);
-    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    // MOVED (2026-10-13): HAND_OFF now runs in ONE transaction for its row
+    // lock + fresh job re-read; it still writes no revision event.
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
   });
 

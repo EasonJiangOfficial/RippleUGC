@@ -1635,6 +1635,44 @@ function postTransportConflictResponse(): NextResponse {
   return NextResponse.json({ error: new PostTransportOwnedError().message, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
 }
 
+/** A HAND_OFF lost to a job that committed while it waited for the row lock. */
+class HandOffJobTakenError extends Error {}
+
+/**
+ * ⚠️ THE HAND_OFF CAS ALONE CANNOT SEE A POOL SEND THAT COMMITS UNDER IT.
+ * `handOffJobWhere` compiles to ONE UPDATE with scalar clock terms plus
+ * `NOT EXISTS (… "EditRequest" …)`. If a pool intake (which holds this row
+ * FOR UPDATE, lib/editor/requests.ts) commits while the UPDATE waits on that
+ * lock, READ COMMITTED's EvalPlanQual recheck re-reads the ROW but runs the
+ * subquery on the statement's OLD snapshot: the new request is invisible and
+ * both sends win (a paid pool job AND a named hand-off).
+ *
+ * So: take the row lock, then re-read the job with a FRESH statement (a new
+ * snapshot, which sees the committed request), and refuse through the same
+ * `planFootageTransition` rules the pre-read used. Call it right before the
+ * guarded write, after any User/Campaign locks the transaction takes, to keep
+ * this file's lock order (User → Campaign → ScheduledPost).
+ */
+async function recheckHandOffUnderLock(tx: Prisma.TransactionClient, id: string): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+  const job = await tx.scheduledPost.findUnique({
+    where: { id },
+    select: {
+      editorState: true,
+      editClaimDueAt: true,
+      editDeliveryDueAt: true,
+      videoId: true,
+      editedVideoId: true,
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
+    },
+  });
+  // A vanished row is reported by the guarded write's zero count.
+  if (!job) return;
+  const plan = planFootageTransition({ ...job, creativePhase: "", hasVideo: true }, "HAND_OFF");
+  if (!plan.ok) throw new HandOffJobTakenError(plan.message);
+}
+
 async function legacyPostMutationConflict(id: string): Promise<NextResponse> {
   const owner = await prisma.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
   if (owner && owner.publishTransport !== null) throw new PostTransportOwnedError();
@@ -4090,6 +4128,7 @@ async function patchHandler(
         await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: defaultsIds, scheduledPostId: id });
         await lockSwelloYouTubeDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: youtubeDefaultsIds, scheduledPostId: id });
         await lockSwelloInstagramInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: instagramIds, scheduledPostId: id, settings: instagramSettings ?? {} });
+        if (footageAction === "HAND_OFF") await recheckHandOffUnderLock(tx, id);
         const result = await tx.scheduledPost.updateMany({ where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null }, data: { ...casData, updatedAt: new Date() } });
         if (result.count !== 1) return result;
         const targets = await tx.postTarget.findMany({ where: { scheduledPostId: id }, include: { connectedAccount: true } });
@@ -4112,6 +4151,17 @@ async function patchHandler(
     } else if (boostedSlot) {
       cas = await prisma.$transaction(async (tx) => {
         await assertBoostedSlotInTx(tx, boostedSlot);
+        if (footageAction === "HAND_OFF") await recheckHandOffUnderLock(tx, id);
+        return tx.scheduledPost.updateMany({
+          where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null },
+          data: casData,
+        });
+      });
+    } else if (footageAction === "HAND_OFF") {
+      // Only a hand-off pays for the lock; every other plain PATCH stays a
+      // single guarded UPDATE.
+      cas = await prisma.$transaction(async (tx) => {
+        await recheckHandOffUnderLock(tx, id);
         return tx.scheduledPost.updateMany({
           where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null },
           data: casData,
@@ -4471,9 +4521,8 @@ async function patchHandler(
       if (locked.publishJobId !== post.publishJobId) {
         return { ok: false as const, reason: "job" as const };
       }
-      if (footageAction === "HAND_OFF" && !(await tx.scheduledPost.count({
-        where: { id, ...handOffJobWhere },
-      }))) return { ok: false as const, reason: "job" as const };
+      // Same fresh re-read under the lock this transaction already holds.
+      if (footageAction === "HAND_OFF") await recheckHandOffUnderLock(tx, id);
       const liveTargets = await tx.postTarget.findMany({
         where: {
           scheduledPostId: id,
@@ -6344,6 +6393,9 @@ export const PATCH = routeHandler(
       if (err instanceof PostTransportOwnedError) return postTransportConflictResponse();
       if (err instanceof SwelloTikTokSettingsRefusal) return NextResponse.json({ error: err.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
       if (err instanceof BoostedSlotRefusal) return NextResponse.json(err.body(), { status: err.status });
+      // A HAND_OFF lost to a job committed under the row lock: rolled back,
+      // nothing written, nobody notified.
+      if (err instanceof HandOffJobTakenError) return NextResponse.json({ error: err.message }, { status: 409 });
       throw err;
     }
   },
