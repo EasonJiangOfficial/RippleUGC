@@ -39,20 +39,26 @@ beforeEach(() => {
 });
 
 describe("withdrawRefusal", () => {
-  it("allows a pull-back only from EDITING + NOT_STARTED + nothing delivered", () => {
+  it("allows a pull-back only from a named job out (clock) + NOT_STARTED + nothing delivered", () => {
     expect(
       withdrawRefusal({
         creativePhase: "EDITING",
+        editClaimDueAt: new Date("2099-01-01T00:00:00Z"),
         editorState: "NOT_STARTED",
         editedVideoId: null,
       }),
     ).toBeNull();
+    // A card only DRAGGED into Editing has nothing to pull back (2026-10-13).
+    expect(
+      withdrawRefusal({ creativePhase: "EDITING", editorState: "NOT_STARTED", editedVideoId: null }),
+    ).toMatch(/not with your editor/);
   });
 
   it("refuses once the editor has started", () => {
     expect(
       withdrawRefusal({
         creativePhase: "EDITING",
+        editDeliveryDueAt: new Date("2099-01-01T00:00:00Z"),
         editorState: "IN_PROGRESS",
         editedVideoId: null,
       }),

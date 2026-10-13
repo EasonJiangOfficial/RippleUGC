@@ -35,6 +35,35 @@ describe("planFootageTransition", () => {
     expect(plan.ok).toBe(false);
   });
 
+  // Owner, 2026-10-13: Editing is "just a stage". The column never gates a
+  // send; only a job that is already out (or a cut awaiting a choice) does.
+  it.each(["EDITING", "FEEDBACK", "POSTED"])("HAND_OFF from a plain %s card moves it to EDITING and starts the clock", (column) => {
+    const plan = planFootageTransition(
+      { creativePhase: column, editorState: "NOT_STARTED", hasVideo: true },
+      "HAND_OFF",
+    );
+    expect(plan.ok).toBe(true);
+    if (plan.ok) {
+      expect(plan.patch.creativePhase).toBe("EDITING");
+      expect(plan.patch.editClaimDueAt).toBeInstanceOf(Date);
+      expect(plan.notifyEditors).toBe(true);
+    }
+  });
+
+  it.each([
+    ["a named job is out", { editClaimDueAt: new Date() }],
+    ["a revision round is out", { editDeliveryDueAt: new Date() }],
+    ["a paid pool request is open", { plannedEditRequests: [{ status: "CLAIMED" }] }],
+    ["a batch pool request is open", { batchEditRequest: { status: "AVAILABLE" } }],
+    ["a delivered cut awaits a choice", { videoId: "raw", editedVideoId: "cut" }],
+  ])("HAND_OFF refuses with 409 when %s", (_label, job) => {
+    const plan = planFootageTransition(
+      { creativePhase: "EDITING", editorState: "NOT_STARTED", hasVideo: true, ...job },
+      "HAND_OFF",
+    );
+    expect(plan).toMatchObject({ ok: false, status: 409 });
+  });
+
   it("APPROVE keeps FEEDBACK and stamps approval", () => {
     const plan = planFootageTransition(
       { creativePhase: "FEEDBACK", editorState: "DONE", hasVideo: true },

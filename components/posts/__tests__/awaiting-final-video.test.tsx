@@ -52,6 +52,8 @@ const deletes: string[] = [];
 function stubServer(opts: {
   request: Record<string, unknown> | null;
   creativePhase?: string;
+  /** The named job's claim clock — what says a NAMED hand-off is out. */
+  editClaimDueAt?: string | null;
   /** Hold the DELETE open, so the second press lands mid-flight. */
   holdDelete?: boolean;
 }) {
@@ -94,6 +96,7 @@ function stubServer(opts: {
         ok: true,
         json: async () => ({
           creativePhase: opts.creativePhase ?? "FILMING",
+          editClaimDueAt: opts.editClaimDueAt ?? null,
           videoId: null,
           editedVideoId: null,
         }),
@@ -158,8 +161,13 @@ describe("isAwaitingEditor — one rule for two rails", () => {
     ).toBe(true);
   });
 
-  it("a NAMED hand-off counts through the phase, with no request at all", () => {
-    expect(isAwaitingEditor({ creativePhase: "EDITING" }, null)).toBe(true);
+  it("a NAMED hand-off counts through its clock, with no request at all", () => {
+    expect(
+      isAwaitingEditor({ creativePhase: "EDITING", editClaimDueAt: "2099-01-01T00:00:00.000Z" }, null),
+    ).toBe(true);
+    // The column alone is a label (owner, 2026-10-13): a card dragged into
+    // Editing has not gone anywhere, so the uploader stays.
+    expect(isAwaitingEditor({ creativePhase: "EDITING" }, null)).toBe(false);
   });
 
   it("a finished job is not awaiting, so the section comes back", () => {
@@ -216,7 +224,7 @@ describe("the raw-clips section transforms once the clips are gone", () => {
   });
 
   it("still transforms on the NAMED rail, where there is no request", async () => {
-    stubServer({ request: null, creativePhase: "EDITING" });
+    stubServer({ request: null, creativePhase: "EDITING", editClaimDueAt: "2099-01-01T00:00:00.000Z" });
     await mountArea();
 
     const card = await screen.findByTestId("awaiting-final-video");

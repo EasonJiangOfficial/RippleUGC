@@ -171,7 +171,7 @@ describe("GET /api/admin/edit-jobs", () => {
     }
   });
 
-  it("recognizes batch history in the legacy Editing arm but retains a later named job", async () => {
+  it("retains a later named job on a row with batch history (the clock is the job)", async () => {
     const deliveredAt = new Date("2026-09-24T12:00:00Z");
     const laterNamed = row({
       id: "later-named", creativePhase: "EDITING", editorState: "IN_PROGRESS",
@@ -185,13 +185,12 @@ describe("GET /api/admin/edit-jobs", () => {
     const body = await (await GET(makeReq())).json();
     expect(body.jobs.map((job: { id: string }) => job.id)).toEqual(["later-named"]);
     expect(body.total).toBe(1);
-    const [countSql, listSql] = namedQueries();
-    expect(countSql).toContain('p."batchEditRequestId" IS NULL');
-    expect(listSql).toContain('p."batchEditRequestId" IS NULL');
+    const [countSql] = namedQueries();
+    // No Editing-column arm any more (owner, 2026-10-13): the SQL mirror is
+    // the clocks, exactly like OUT_AT_EDITOR_WHERE.
+    expect(countSql).not.toContain('p."creativePhase" = \'EDITING\'');
     expect(countSql).toContain('p."editClaimDueAt" IS NOT NULL');
     expect(countSql).toContain('p."editorState" <> \'NOT_STARTED\'');
-    await GET(makeReq("?status=UNCLAIMED"));
-    expect(namedQueries()[2]).toContain('p."batchEditRequestId" IS NULL');
   });
 
   it("uses the shared post hold for linked active and unaccepted delivered pool work", async () => {
@@ -291,7 +290,8 @@ describe("GET /api/admin/edit-jobs", () => {
     const sql = namedQueries()[0];
     expect(sql).toContain('p."editClaimDueAt" IS NOT NULL');
     expect(sql).toContain('p."editDeliveryDueAt" IS NOT NULL');
-    expect(sql).toContain('p."creativePhase" = \'EDITING\'');
+    // The Editing column is a label, never a lane arm (2026-10-13).
+    expect(sql).not.toContain('p."creativePhase" = \'EDITING\'');
     expect(sql).toContain('p."editorState" <> \'NOT_STARTED\'');
   });
 

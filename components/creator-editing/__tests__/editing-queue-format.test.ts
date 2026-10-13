@@ -43,16 +43,20 @@ describe("rowLabel", () => {
   });
 });
 
+/** A named job's clock. Since 2026-10-13 it, not the Editing column, says
+ * the clips are with an editor (lib/posts/editor-hold.ts). */
+const OUT = new Date("2099-01-01T00:00:00Z");
+
 describe("resolveEditingState — V2's states mapped onto main's columns", () => {
   it("EDITING + NOT_STARTED is the sent-but-not-opened job (V2 AVAILABLE)", () => {
     expect(
-      resolveEditingState({ creativePhase: "EDITING", editorState: "NOT_STARTED" }),
+      resolveEditingState({ creativePhase: "EDITING", editorState: "NOT_STARTED", editClaimDueAt: OUT }),
     ).toBe("AWAITING_EDITOR");
   });
 
   it("EDITING + IN_PROGRESS is the editor working (V2 CLAIMED)", () => {
     expect(
-      resolveEditingState({ creativePhase: "EDITING", editorState: "IN_PROGRESS" }),
+      resolveEditingState({ creativePhase: "EDITING", editorState: "IN_PROGRESS", editDeliveryDueAt: OUT }),
     ).toBe("EDITOR_WORKING");
   });
 
@@ -62,6 +66,7 @@ describe("resolveEditingState — V2's states mapped onto main's columns", () =>
         creativePhase: "EDITING",
         editorState: "NOT_STARTED",
         editRevisionCount: 2,
+        editDeliveryDueAt: OUT,
       }),
     ).toBe("REVISING");
   });
@@ -188,6 +193,7 @@ describe("canWithdraw", () => {
     const state = resolveEditingState({
       creativePhase: "EDITING",
       editorState: "NOT_STARTED",
+      editClaimDueAt: OUT,
     });
     expect(canWithdraw(state)).toBe(true);
   });
@@ -256,12 +262,28 @@ describe("resolveEditingState — only real editing jobs", () => {
       resolveEditingState({
         status: "SCHEDULED",
         creativePhase: "EDITING",
+        editClaimDueAt: OUT,
         videoId: "raw",
         editedVideoId: null,
         editorState: "NOT_STARTED",
         editAssetCount: 0,
       }),
     ).toBe("AWAITING_EDITOR");
+  });
+
+  it("drops a LIVE post the creator only dragged into Editing (no job clock)", () => {
+    // Owner, 2026-10-13: Editing is "just a stage". A card in that column with
+    // no hand-off is not an editing job, live or not.
+    expect(
+      resolveEditingState({
+        status: "SCHEDULED",
+        creativePhase: "EDITING",
+        videoId: "own-cut",
+        editedVideoId: null,
+        editorState: "NOT_STARTED",
+        editAssetCount: 0,
+      }),
+    ).toBeNull();
   });
 
   it("keeps a post an editor really is working on, even after it published", () => {

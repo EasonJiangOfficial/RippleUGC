@@ -76,7 +76,7 @@ import {
 } from "@/lib/trial-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { safeFacebookPostUrl } from "@/lib/swello/facebook-crosspost-link";
-import { finishDeadlinePatch, handOffDeadlinePatch, startDeadlinePatch } from "@/lib/editor/deadlines";
+import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 import { isApprovalVideoReady } from "@/lib/posts/approval-ready";
 import {
   isPostingPaused,
@@ -94,13 +94,11 @@ import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   editorHoldReason,
   isOutAtEditor,
-  entersEditorHoldWithoutHandOff,
   hasOpenPaidEditRequest,
   EDIT_HOLD_REQUEST_SELECT,
   EDIT_REQUEST_OPEN_STATUSES,
   NOT_OUT_AT_EDITOR_WHERE,
   NO_OPEN_PAID_EDIT_REQUEST_WHERE,
-  EDITOR_PHASE_IS_NOT_SELF_SERVE,
 } from "@/lib/posts/editor-hold";
 import {
   revisionEventCreateData,
@@ -2027,6 +2025,9 @@ async function patchHandler(
   let footageWorkflowPatch: Record<string, unknown> | null = null;
   /** The editor a HAND_OFF named, once verified. Only this one is notified. */
   let handOffEditorChoice: string | null = null;
+  /** True only when a footage action handed work to an editor. A plain column
+   * change into Editing notifies nobody (owner, 2026-10-13). */
+  let footageNotifyEditors = false;
   if (footageAction) {
     // "Has footage to hand over" is a VIDEO **or** staged clips. The clips
     // tray (PostEditAsset, #1368) is the whole point of the multi-file
@@ -2049,6 +2050,13 @@ async function patchHandler(
         hasVideo: hasStagedClips,
         footageApprovedAt: post.footageApprovedAt,
         editRevisionCount: post.editRevisionCount,
+        // The job state HAND_OFF refuses on. The column is not one of them.
+        editClaimDueAt: post.editClaimDueAt,
+        editDeliveryDueAt: post.editDeliveryDueAt,
+        videoId: post.videoId,
+        editedVideoId: post.editedVideoId,
+        plannedEditRequests: post.plannedEditRequests,
+        batchEditRequest: post.batchEditRequest,
       },
       footageAction,
     );
@@ -2260,6 +2268,7 @@ async function patchHandler(
       handOffEditorChoice = handOffEditorUserId ?? null;
     }
     footageWorkflowPatch = { ...(footagePlan.patch as Record<string, unknown>) };
+    footageNotifyEditors = footagePlan.notifyEditors;
     if (footageAction === "HAND_OFF" && handOffEditorChoice) {
       footageWorkflowPatch.editedByUserId = handOffEditorChoice;
     }
@@ -2305,44 +2314,17 @@ async function patchHandler(
     }
   }
 
-  // ── A PLANNER LABEL MAY NOT FAKE A HAND-OFF ───────────────────────────────
-  // `EDITING` is both an ordinary planner phase AND the editor hold
-  // (lib/posts/editor-hold.ts). A phase-only PATCH into it produced a post that
-  // `/editing` listed as "Sent to your editor", that the org's editor saw in
-  // their queue, and that the publish worker held FOREVER — nobody had sent
-  // anything anywhere. The hold predicate is unchanged and still holds every
-  // real hand-off; only the way IN is narrowed to `footageAction`.
+  // ── EDITING IS A COLUMN; A HAND-OFF IS A JOB ──────────────────────────────
+  // Owner, 2026-10-13: *"I should be able to drag whatever I want to editing,
+  // it's just a stage"*. A phase-only PATCH writes the column and nothing else:
+  // no clock, no notification, no hold (lib/posts/editor-hold.ts).
   //
-  // Re-asserting EDITING on a row that is already EDITING stays allowed: that
-  // is what a planner reorder inside the Editing group sends.
-  if (
-    footageAction === undefined &&
-    entersEditorHoldWithoutHandOff(creativePhase, post.creativePhase as string) &&
-    !isOutAtEditor(post) &&
-    !hasOpenPaidEditRequest(post)
-  ) {
-    return NextResponse.json(
-      { error: EDITOR_PHASE_IS_NOT_SELF_SERVE },
-      { status: 409 },
-    );
-  }
-
-  // Preserve old named jobs when the creator changes their board column.
-  // New jobs already carry clocks; cancelled pool history is not a named job.
-  const preserveLegacyEditorJob = footageAction === undefined &&
-    creativePhase !== undefined && creativePhase !== "EDITING" &&
-    post.creativePhase === "EDITING" && !post.editClaimDueAt &&
-    !post.editDeliveryDueAt && !post.plannedEditRequests?.length &&
-    !post.batchEditRequest;
-  const legacyEditorJobPatch = preserveLegacyEditorJob
-    ? (post.editorState === "IN_PROGRESS"
-        ? startDeadlinePatch(new Date())
-        : handOffDeadlinePatch(new Date()))
-    : {};
-  const legacyEditorJobWhere: Prisma.ScheduledPostWhereInput = preserveLegacyEditorJob
-    ? { creativePhase: "EDITING", editorState: post.editorState,
-        editClaimDueAt: null, editDeliveryDueAt: null,
-        plannedEditRequests: { none: {} }, batchEditRequest: null }
+  // ⚠️ TWO SENDS AT ONCE. From an Editing card HAND_OFF does not change the
+  // column, so the write must be conditional on the job state the plan read:
+  // no clock and no open paid request. The second of two simultaneous sends
+  // matches zero rows, answers 409, and notifies nobody.
+  const handOffJobWhere: Prisma.ScheduledPostWhereInput = footageAction === "HAND_OFF"
+    ? { editClaimDueAt: null, editDeliveryDueAt: null, ...NO_OPEN_PAID_EDIT_REQUEST_WHERE }
     : {};
 
   // Durable "iterations per brand" ledger (owner directive 2026-07-10): only
@@ -3887,7 +3869,6 @@ async function patchHandler(
     // content-creation workflow tag. No transition matrix; any value
     // accepted (zod restricts the literal set). The worker auto-syncs
     // `POSTED` on full publish and `ERROR` on partial publish.
-    ...legacyEditorJobPatch,
     ...(footageWorkflowPatch ?? {}),
     ...(creativePhase !== undefined && footageAction === undefined
       ? {
@@ -4028,7 +4009,7 @@ async function patchHandler(
             if (requests.count !== availableEditRequestIds.length) throw new ConcurrentPublishConflictError();
           }
           const result = await tx.scheduledPost.updateMany({
-            where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, ...cancelWithoutEditorWhere, publishTransport: null },
+            where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, ...cancelWithoutEditorWhere, publishTransport: null },
             data: { ...casData, ...cancelNamedEditorPatch },
           });
           // Throwing is what rolls the request withdrawal above back.
@@ -4106,7 +4087,7 @@ async function patchHandler(
         await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: defaultsIds, scheduledPostId: id });
         await lockSwelloYouTubeDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: youtubeDefaultsIds, scheduledPostId: id });
         await lockSwelloInstagramInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: instagramIds, scheduledPostId: id, settings: instagramSettings ?? {} });
-        const result = await tx.scheduledPost.updateMany({ where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null }, data: { ...casData, updatedAt: new Date() } });
+        const result = await tx.scheduledPost.updateMany({ where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null }, data: { ...casData, updatedAt: new Date() } });
         if (result.count !== 1) return result;
         const targets = await tx.postTarget.findMany({ where: { scheduledPostId: id }, include: { connectedAccount: true } });
         swelloTikTokDefaultsAccountIds(tiktokSettings, targets.filter(t => t.connectedAccount.platform === "TIKTOK" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
@@ -4129,13 +4110,13 @@ async function patchHandler(
       cas = await prisma.$transaction(async (tx) => {
         await assertBoostedSlotInTx(tx, boostedSlot);
         return tx.scheduledPost.updateMany({
-          where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null },
+          where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null },
           data: casData,
         });
       });
     } else {
       cas = await prisma.scheduledPost.updateMany({
-        where: { id, status: post.status, publishJobId: post.publishJobId, ...legacyEditorJobWhere, publishTransport: null },
+        where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null },
         data: casData,
       });
     }
@@ -4487,8 +4468,8 @@ async function patchHandler(
       if (locked.publishJobId !== post.publishJobId) {
         return { ok: false as const, reason: "job" as const };
       }
-      if (preserveLegacyEditorJob && !(await tx.scheduledPost.count({
-        where: { id, ...legacyEditorJobWhere },
+      if (footageAction === "HAND_OFF" && !(await tx.scheduledPost.count({
+        where: { id, ...handOffJobWhere },
       }))) return { ok: false as const, reason: "job" as const };
       const liveTargets = await tx.postTarget.findMany({
         where: {
@@ -6076,7 +6057,7 @@ async function patchHandler(
   // Editor/VA team-staff notifications (best-effort, money-free).
   const videoLabel =
     (updated.description?.trim() || updated.script?.trim() || "") as string;
-  if (updated.creativePhase === "EDITING" && post.creativePhase !== "EDITING") {
+  if (footageNotifyEditors) {
     // The creator's own revision note reaches the editor the same way the VA's
     // does (lib/va/brand-decision.ts) — in the notification body, keyed on the
     // NEW editRevisionCount so a second round is not deduped away as the first.

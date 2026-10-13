@@ -174,7 +174,8 @@ beforeEach(() => {
 describe("unfinished footage cannot be approved through any decision caller", () => {
   it.each([
     { videoId: null },
-    { creativePhase: "EDITING" },
+    // Out at an editor = the named job's claim clock (2026-10-13).
+    { creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z") },
     { videoId: "raw", editedVideoId: "finished" },
     { plannedEditRequests: [{ status: "AVAILABLE" }] },
     { creativePhase: "FILMING", plannedEditRequests: [{ status: "CLAIMED" }] },

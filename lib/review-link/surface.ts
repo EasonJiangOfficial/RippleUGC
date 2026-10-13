@@ -60,8 +60,9 @@ export interface ReviewLinkSurfaceInput {
    * post whose only footage is raw clips. The compiler is the enforcement.
    */
   readonly creativePhase: string | null;
-  readonly editClaimDueAt?: Date | string | null;
-  readonly editDeliveryDueAt?: Date | string | null;
+  /** Required: the job clocks, not the column, say the clips are at an editor. */
+  readonly editClaimDueAt: Date | string | null;
+  readonly editDeliveryDueAt: Date | string | null;
   readonly editedVideoId: string | null;
   /**
    * Third gate input, REQUIRED for the reason the two above are. Reason 3 of

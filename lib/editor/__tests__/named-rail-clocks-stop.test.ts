@@ -60,6 +60,10 @@ vi.mock("@/lib/prisma", () => {
         creativePhase: "EDITING",
         editorState: "NOT_STARTED",
         editedVideoId: null,
+        // The running claim clock IS the named job (2026-10-13); the column
+        // alone would be a plain label with nothing to pull back.
+        editClaimDueAt: new Date("2099-01-01T00:00:00Z"),
+        editDeliveryDueAt: null,
         // This fixture is the named-editor rail. An AVAILABLE pool request is
         // routed through cancelEditRequestByCreator instead (covered by the
         // withdraw route tests), while no linked pool request must fall

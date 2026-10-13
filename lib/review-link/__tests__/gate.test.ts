@@ -41,6 +41,10 @@ const base = {
   // A post that never involved an editor: no phase, no delivered cut. So
   // `videoId` IS the finished video, which is what makes `base` eligible.
   creativePhase: "NOT_STARTED",
+  // No named job out: since 2026-10-13 the clocks are REQUIRED inputs, because
+  // they, not the column, say the clips are at an editor.
+  editClaimDueAt: null,
+  editDeliveryDueAt: null,
   editedVideoId: null,
   // MOVED, 2026-09-05: `plannedEditRequests` became a REQUIRED gate input when
   // reason 3 of the editor hold (a paid Ripple-pool edit still AVAILABLE or
@@ -159,6 +163,8 @@ describe("publicReviewLinkAllowed — the two kill switches", () => {
         autoFeedbackOverride: false,
         ownerLinksDisabled: true,
         creativePhase: "NOT_STARTED",
+        editClaimDueAt: null,
+        editDeliveryDueAt: null,
         editedVideoId: null,
         plannedEditRequests: [],
       }),

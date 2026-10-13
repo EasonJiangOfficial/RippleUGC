@@ -39,7 +39,7 @@ vi.mock("@/lib/prisma", () => {
         scheduledPostWrites.push(args.data);
         return { count: 1 };
       }),
-      findFirst: vi.fn(async () => ({ id: "p1", creativePhase: "EDITING", editorState: "NOT_STARTED", editedVideoId: null })),
+      findFirst: vi.fn(async () => ({ id: "p1", creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z"), editorState: "NOT_STARTED", editedVideoId: null })),
     },
     editorEarning: {
       createMany: vi.fn(async () => ({ count: 0 })),

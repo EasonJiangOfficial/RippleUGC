@@ -94,8 +94,10 @@ describe("post detail assigned editor contact", () => {
   const video = { id: "video-1", filename: "Final.mp4", storagePath: "final.mp4", mimeType: "video/mp4", sizeBytes: "100" };
   const targets = [{ id: "target-1", status: "SCHEDULED", connectedAccount: { id: "account-1", platform: "INSTAGRAM", username: "creator" }, metrics: null }];
 
-  it("hides editor handoff after a final video is scheduled", async () => {
-    stubFetch(makePayload({ video, targets, creativePhase: "FILMING" }), null);
+  // A plain Editing card is a label (owner, 2026-10-13): with no job clock its
+  // scheduled video is final exactly like a Filming card's.
+  it.each(["FILMING", "EDITING"])("hides editor handoff after a final video is scheduled (%s column)", async (creativePhase) => {
+    stubFetch(makePayload({ video, targets, creativePhase }), null);
     render(<PostDetailPage />);
     await screen.findByText("Final.mp4");
     expect(screen.queryByRole("button", { name: "Send clips to editor" })).toBeNull();
@@ -105,7 +107,8 @@ describe("post detail assigned editor contact", () => {
     { status: "PENDING_APPROVAL", video, targets },
     { video: null, targets },
     { video, targets: [] },
-    { video, targets, creativePhase: "EDITING" },
+    // A real named hand-off: the claim clock is the job, not the column.
+    { video, targets, creativePhase: "EDITING", editClaimDueAt: "2099-01-01T00:00:00.000Z" },
     { video, targets, creativePhase: "FEEDBACK", editedVideo: { id: "returned-cut", filename: "Returned cut.mp4" } },
   ])("preserves unfinished editing workflows: %j", async (overrides) => {
     stubFetch(makePayload(overrides), { state: "WAITING", name: null, discordUsername: null, discordMention: null });

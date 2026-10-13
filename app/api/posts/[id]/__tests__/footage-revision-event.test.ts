@@ -372,7 +372,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
 
   it("HAND_OFF never writes a PostRevisionEvent (only REQUEST_REVISION bumps editRevisionCount)", async () => {
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED", editedVideoId: null }),
     );
     prismaMock.scheduledPost.findUnique.mockResolvedValue({
       id: POST_ID,
@@ -422,7 +422,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       poolEligible: false,
     });
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED", editedVideoId: null }),
     );
 
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
@@ -461,7 +461,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       duplicate: false,
     });
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED", editedVideoId: null }),
     );
 
     const res = await PATCH(
@@ -501,6 +501,9 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       feedbackPost({
         creativePhase: "FILMING",
         editorState: "NOT_STARTED",
+        // No delivered cut is waiting: HAND_OFF refuses that job state
+        // (owner, 2026-10-13 — the job, not the column, gates a send).
+        editedVideoId: null,
         editedByUserId: "ed-riley",
         editorHandOffNote: "X",
       }),
@@ -552,7 +555,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       poolEligible: false,
     });
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED", editedVideoId: null }),
     );
 
     const res = await PATCH(
@@ -626,6 +629,7 @@ describe("PATCH /api/posts/[id] — HAND_OFF names the editor", () => {
       creativePhase: "FILMING",
       editorState: "NOT_STARTED",
       editRevisionCount: 0,
+      editedVideoId: null,
     });
   }
 

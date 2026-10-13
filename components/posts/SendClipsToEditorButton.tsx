@@ -19,7 +19,7 @@ import {
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { EDITOR_DELIVERY_PROMISE } from "@/lib/editor/windows";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
-import { canSendClipsToEditor } from "@/lib/posts/editor-hold";
+import { canSendClipsToEditor, type EditorHoldRow } from "@/lib/posts/editor-hold";
 import { useAwaitingEditorRefresh } from "@/components/posts/use-awaiting-editor";
 
 import {
@@ -35,6 +35,7 @@ export function SendClipsToEditorButton({
   ensurePostId,
   status,
   creativePhase,
+  job,
   hasVideo,
   brandId,
   size = "row",
@@ -50,7 +51,14 @@ export function SendClipsToEditorButton({
    * composer, the /editing submit panel) — see `canSendClipsToEditor`.
    */
   readonly status?: string | null;
+  /** Not a gate: Editing is a column anyone may use (owner, 2026-10-13). */
   readonly creativePhase?: string | null;
+  /**
+   * The post's JOB state (`editClaimDueAt`, `editDeliveryDueAt`, `videoId`,
+   * `editedVideoId`). A job already out, or a cut awaiting the creator's
+   * choice, hides the control. Omit only where no row exists yet.
+   */
+  readonly job?: EditorHoldRow;
   readonly hasVideo: boolean;
   /**
    * The post's campaign org (`campaign.brandId`). Scopes the gate to the SAME
@@ -96,6 +104,8 @@ export function SendClipsToEditorButton({
     creativePhase: string;
     editorState?: string;
     footageApprovedAt?: string | null;
+    /** The named job's claim clock, so the caller stops offering a re-send. */
+    editClaimDueAt?: string | null;
   }) => void;
 }) {
   const access = useSendClipsAccess(brandId);
@@ -281,6 +291,7 @@ export function SendClipsToEditorButton({
         creativePhase?: string;
         editorState?: string;
         footageApprovedAt?: string | null;
+        editClaimDueAt?: string | null;
         /**
          * The pool rail's answer: this press reused an EXISTING live request
          * rather than raising one (the deterministic `clientKey` collapsing a
@@ -313,6 +324,7 @@ export function SendClipsToEditorButton({
         creativePhase: data.creativePhase ?? (toPool ? "NOT_STARTED" : "EDITING"),
         editorState: data.editorState,
         footageApprovedAt: data.footageApprovedAt ?? null,
+        editClaimDueAt: data.editClaimDueAt ?? null,
       });
       const sentTo = toPool
         ? RIPPLE_POOL_LABEL
@@ -378,7 +390,8 @@ export function SendClipsToEditorButton({
   // ── WHAT RENDERS, AND WHAT DOES NOT ───────────────────────────────────────
   //
   // Returns null for:
-  //   · the post is PAST hand-off (already EDITING/FEEDBACK/DONE), OR its
+  //   · a job is already out or its cut awaits the creator's choice (the
+  //     column is never read — Editing is just a stage), OR its
   //     status means what it publishes can no longer change (PUBLISHED,
   //     PUBLISHING, PARTIALLY_PUBLISHED, CANCELLED) — offering it again would
   //     be a lie about where the post is, not a refusal. Both halves are ONE
@@ -395,7 +408,7 @@ export function SendClipsToEditorButton({
   // (lib/planner/composer-steps.ts), so a planned row has NO video and every
   // surface returned null. A creator WITH an editor and no clips yet still gets
   // a DISABLED control that says what to do next.
-  if (!canSendClipsToEditor({ status, creativePhase })) return null;
+  if (!canSendClipsToEditor({ ...job, status, creativePhase })) return null;
   if (access.status === "loading") return null;
 
   // ⚠️ NO DESTINATION RENDERS NOTHING. Owner, 2026-08-21: *"make sure if

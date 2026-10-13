@@ -130,8 +130,9 @@ beforeEach(() => {
 
 describe("a post OUT AT AN EDITOR never exposes the raw clips", () => {
   it("mints no link while the row is out at the editor", async () => {
-    // HAND_OFF: raw clips in `videoId`, phase EDITING, nothing back yet.
-    h.state.rows = [row({ videoId: RAW, creativePhase: "EDITING" })];
+    // HAND_OFF: raw clips in `videoId`, the claim clock running, nothing back
+    // yet. The clock, not the Editing column, is the job (2026-10-13).
+    h.state.rows = [row({ videoId: RAW, creativePhase: "EDITING", editClaimDueAt: NOW })];
 
     const result = await syncReviewLinkForPost("post_1", NOW);
 
@@ -145,7 +146,7 @@ describe("a post OUT AT AN EDITOR never exposes the raw clips", () => {
     // creator handed the row to an editor. The gate is re-evaluated per
     // request, so no revocation sweep is needed for the link to go dark.
     h.state.rows = [
-      withLiveToken({ videoId: RAW, creativePhase: "EDITING" }),
+      withLiveToken({ videoId: RAW, creativePhase: "EDITING", editClaimDueAt: NOW }),
     ];
 
     const resolved = await resolveReviewLink("b".repeat(32), NOW);

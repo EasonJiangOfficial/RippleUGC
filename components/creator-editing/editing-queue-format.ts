@@ -195,9 +195,8 @@ function editorTouched(row: EditingStateRow): boolean {
  * populated instead of emptying itself the moment a post publishes.
  *
  * ⚠️ It does NOT narrow "out at the editor". `lib/editor/videos.ts` keys the
- * editor's own dashboard on `creativePhase: "EDITING"` and nothing else, so
- * every row this still admits is a row an editor is really looking at. Dropping
- * live phase-EDITING rows would make the two pages disagree about the same job.
+ * editor's own dashboard on the same `isOutAtEditor` job clocks, so every row
+ * this still admits is a row an editor is really looking at.
  */
 export function resolveEditingState(
   row: EditingStateRow,

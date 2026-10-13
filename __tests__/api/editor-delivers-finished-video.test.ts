@@ -73,6 +73,8 @@ const IN_PROGRESS_ROW = {
   creativePhase: "EDITING",
   editorState: "IN_PROGRESS",
   editStartedAt: new Date("2026-08-18T09:00:00Z"),
+  // START's delivery clock: it, not the column, says the job is out (2026-10-13).
+  editDeliveryDueAt: new Date("2099-01-01T00:00:00Z"),
   editDoneAt: null,
   editedByUserId: "editor-1",
   editNetMs: 0,

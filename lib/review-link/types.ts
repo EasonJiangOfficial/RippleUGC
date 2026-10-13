@@ -24,14 +24,18 @@ export interface ReviewLinkEligibilityInput {
   /** ACCOUNT-WIDE kill switch (`User.reviewLinksDisabled` on the post owner). */
   readonly ownerLinksDisabled: boolean;
   /**
-   * `ScheduledPost.creativePhase`. "EDITING" means the row is out at an editor
-   * and `videoId` is the creator's RAW CLIPS, not a finished cut. Required, not
-   * optional: a caller that cannot supply it would silently re-open the defect
-   * this field exists to close (see `lib/posts/editor-hold.ts`).
+   * `ScheduledPost.creativePhase`. A planner label only: whether the row is
+   * out at an editor (so `videoId` is RAW CLIPS) is the job state below —
+   * the clocks and requests `lib/posts/editor-hold.ts` reads.
    */
   readonly creativePhase: string | null;
-  readonly editClaimDueAt?: Date | string | null;
-  readonly editDeliveryDueAt?: Date | string | null;
+  /**
+   * The named job's clocks — what says `videoId` is RAW CLIPS at an editor.
+   * REQUIRED: since the column stopped being the signal (2026-10-13), a caller
+   * that omitted these would hand a brand the raw clips of a handed-off post.
+   */
+  readonly editClaimDueAt: Date | string | null;
+  readonly editDeliveryDueAt: Date | string | null;
   /**
    * `ScheduledPost.editedVideoId` — the editor's delivered cut. Set and NOT
    * equal to `videoId` means the delivery has not been accepted yet, so

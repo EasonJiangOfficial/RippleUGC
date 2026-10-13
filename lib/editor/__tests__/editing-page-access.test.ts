@@ -178,7 +178,8 @@ describe("resolveEditingPageAccess — a destination is required", () => {
 describe("resolveEditingPageAccess — the in-flight exception", () => {
   it("keeps the page open when a post is still AT the editor and the assignment is gone", async () => {
     postFindMany.mockResolvedValue([
-      { creativePhase: "EDITING", videoId: "v1", editedVideoId: null },
+      // At the editor = the named job's clock (2026-10-13), not the column.
+      { creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z"), videoId: "v1", editedVideoId: null },
     ]);
     const access = await resolveEditingPageAccess("c1");
     expect(access.hasAssignedEditor).toBe(false);

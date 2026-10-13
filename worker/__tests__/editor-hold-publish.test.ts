@@ -21,6 +21,7 @@ import { describe, it, expect } from "vitest";
 import { isOutAtEditor } from "@/lib/posts/editor-hold";
 import { planFootageTransition } from "@/lib/footage/workflow";
 import { planEditorTransition } from "@/lib/editor/workflow";
+import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 
 describe("isOutAtEditor — driven by the real footage/editor state machines", () => {
   it("HAND_OFF of raw clips puts the row out at the editor (held)", () => {
@@ -35,13 +36,17 @@ describe("isOutAtEditor — driven by the real footage/editor state machines", (
   });
 
   it("the editor's FINISH releases the hold (EDITING → FEEDBACK)", () => {
+    // An in-progress named job carries START's delivery clock; the clock, not
+    // the column, is what says it is out (2026-10-13).
+    const started = { editorState: "IN_PROGRESS", creativePhase: "EDITING", editDeliveryDueAt: new Date() };
     const plan = planEditorTransition(
-      { editorState: "IN_PROGRESS", creativePhase: "EDITING" },
+      started,
       "FINISH",
       { now: new Date(), editorUserId: "editor-1" },
     );
     expect(plan.ok).toBe(true);
-    const row = { creativePhase: "EDITING", ...(plan.ok ? plan.patch : {}) };
+    // app/api/editor/videos/[id]/route.ts writes the plan AND clears the clocks.
+    const row = { ...started, ...(plan.ok ? plan.patch : {}), ...finishDeadlinePatch() };
     expect(row.creativePhase).toBe("FEEDBACK");
     expect(isOutAtEditor(row)).toBe(false);
   });

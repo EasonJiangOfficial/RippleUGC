@@ -33,8 +33,9 @@ describe("board columns are independent of real editor jobs", () => {
   it.each(["CANCELLED", "DELIVERED"])("does not strand pool history %s in Editing", (status) => {
     expect(editorHoldReason({ creativePhase: "EDITING", videoId: "raw", plannedEditRequests: [{ status }] })).toBeNull();
   });
-  it("preserves legacy named jobs only when there is no pool history", () => {
-    expect(isOutAtEditor({ creativePhase: "EDITING", plannedEditRequests: [] })).toBe(true);
+  it("the column alone is never a job; the clock is (owner, 2026-10-13)", () => {
+    expect(isOutAtEditor({ creativePhase: "EDITING", plannedEditRequests: [] })).toBe(false);
+    expect(editorHoldReason({ creativePhase: "EDITING", videoId: "own-cut", plannedEditRequests: [] })).toBeNull();
     expect(isOutAtEditor({ ...assigned, plannedEditRequests: [{ status: "CANCELLED" }] })).toBe(true);
     expect(isOutAtEditor({ ...assigned, editClaimDueAt: null })).toBe(false);
   });

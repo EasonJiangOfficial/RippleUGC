@@ -2,11 +2,18 @@
  * "Do not publish this row yet" — the reasons a SCHEDULED post that has a video
  * and targets must still NOT publish because the editing round trip is unfinished.
  *
- * Current contract: the creator may move the board card without ending an
- * editing job. Named jobs carry editClaimDueAt/editDeliveryDueAt until finish
- * or withdrawal; the deadline being overdue does not release the hold. An
- * EDITING-only fallback covers older named handoffs with no request history.
- * Pool jobs use request status and never become named jobs from their column.
+ * Current contract (owner, 2026-10-13: *"it's just a stage doesnt mean I need
+ * to send clips to editor to do it, if I send clips to editor it should drag
+ * to editing"*): `creativePhase` is a planner COLUMN and nothing else. A
+ * creator may put any post in any column, Editing included. Whether a post is
+ * WITH AN EDITOR is job state, never the column:
+ *   - named job: `editClaimDueAt` / `editDeliveryDueAt` set (HAND_OFF, START,
+ *     REQUEST_REVISION) until finish or withdrawal; an overdue deadline does
+ *     not release the hold;
+ *   - pool job: an open `EditRequest` (reason 3);
+ *   - delivered, not accepted: reason 2.
+ * Sending clips moves the card INTO Editing; dragging a card there sends
+ * nothing, holds nothing and notifies nobody.
  *
  * Historical origin (regression from PR #1349): the auto-editing hand-off puts the creator's
  * RAW clips in `ScheduledPost.videoId` (that IS the design — the editor's cut
@@ -17,11 +24,10 @@
  * published to the creator's real accounts at the scheduled time whether or not
  * the editor ever delivered.
  *
- * ── Reason 1: OUT AT THE EDITOR (`creativePhase === "EDITING"`, PR #1351) ────
- *   - originally entered by HAND_OFF and REQUEST_REVISION (lib/footage/workflow.ts),
+ * ── Reason 1: OUT AT THE EDITOR (a job clock is set, PR #1351) ─────────────
+ *   - entered only by HAND_OFF and REQUEST_REVISION (lib/footage/workflow.ts),
  *     i.e. exactly "the editor has it, nothing has come back";
- *   - FINISH now clears the job clocks and moves only the default EDITING
- *     column to FEEDBACK, preserving a creator-selected different column.
+ *   - FINISH and withdrawal clear the clocks; the column is never read.
  *
  * ── Reason 2: DELIVERED BUT NOT ACCEPTED (this file's second half) ───────────
  * Reason 1 alone left the SAME bug one step later. The editor's FINISH writes
@@ -46,8 +52,8 @@
  *   2. "Keep my original"      → editedVideoId := null (PATCH)     → publishes the raw cut.
  *   3. REQUEST_REVISION        → back to reason 1, then the editor delivers again.
  *   4. The delivered Video is deleted → FK `onDelete: SetNull` clears editedVideoId.
- * A post that never involved an editor has a null `editedVideoId` and a phase
- * that was never EDITING, so it is untouched by both reasons.
+ * A post that never involved an editor has a null `editedVideoId` and no job
+ * clock, whatever column it sits in, so it is untouched by both reasons.
  *
  * A held row is left SCHEDULED (never FAILED): the overdue-SCHEDULED recovery
  * cron re-enqueues it, so it publishes by itself once the hold clears. NOT
@@ -61,6 +67,7 @@
 // lib/editor/use-awaiting-editor.ts as well as from the Railway worker.
 import type { Prisma } from "@prisma/client";
 
+/** The column HAND_OFF moves a card into. A label: it holds nothing by itself. */
 export const EDITOR_HOLD_PHASE = "EDITING";
 
 export interface EditorHoldRow {
@@ -95,19 +102,17 @@ export interface EditorHoldRow {
   batchEditRequest?: { id?: string | null; status?: string | null } | null;
 }
 
-/** Named jobs survive board moves. Pool history prevents a cancelled pool job
- * from being mistaken for a legacy named handoff merely because it is Editing. */
+/** Reason 1 — a named job is out: its clocks, never the column. Named jobs
+ * survive board moves; a card dragged into Editing is not a job. */
 export function isOutAtEditor(row: EditorHoldRow): boolean {
-  return Boolean(row.editClaimDueAt || row.editDeliveryDueAt) ||
-    (row.creativePhase === EDITOR_HOLD_PHASE && !row.plannedEditRequests?.length && !row.batchEditRequest);
+  return Boolean(row.editClaimDueAt || row.editDeliveryDueAt);
 }
 
-/** Prisma mirror for named editor queues and publish recovery. */
+/** Prisma mirror of {@link isOutAtEditor} for editor queues and publish recovery. */
 export const OUT_AT_EDITOR_WHERE = Object.freeze({
   OR: [
     { editClaimDueAt: { not: null } },
     { editDeliveryDueAt: { not: null } },
-    { creativePhase: EDITOR_HOLD_PHASE as "EDITING", plannedEditRequests: { none: {} }, batchEditRequest: null },
   ],
 }) satisfies Prisma.ScheduledPostWhereInput;
 
@@ -344,39 +349,6 @@ export function editorHoldReason(row: EditorHoldRow): string | null {
 }
 
 /**
- * ── THE PRECONDITION REASON 1 ALWAYS ASSUMED, NOW ENFORCED ─────────────────
- *
- * Reason 1 above says EDITING "is entered ONLY by HAND_OFF and
- * REQUEST_REVISION". That was never true: `EDITING` is ALSO an ordinary
- * planner phase (lib/planner/creative-phase.ts), and `PATCH /api/posts/[id]`
- * accepted a phase-only change into it. So a creator who dragged a post they
- * were cutting THEMSELVES into the Editing column got, silently:
- *
- *   - `/editing` listing it as "Sent to your editor", with a "Pull it back"
- *     button for a hand-off that never happened;
- *   - the org's editor seeing it in their queue (lib/editor/videos.ts keys on
- *     this same column) and a "Video ready for editing" notification;
- *   - and worst, `editorHoldReason` holding it from publishing FOREVER — the
- *     worker returns without publishing, the row stays SCHEDULED, the
- *     overdue-SCHEDULED cron re-enqueues it, and it hits the same hold again.
- *
- * The fix is to make the sentence true rather than to weaken the predicate:
- * a plain phase change may not ENTER the hold. Every genuine hand-off still
- * goes through `footageAction`, so nothing about the protection #1351 added
- * changes. Re-asserting EDITING on a row that is ALREADY there is allowed —
- * that is what a planner reorder inside the Editing group sends.
- */
-export const EDITOR_PHASE_IS_NOT_SELF_SERVE =
-  "Send your clips to your editor to move a post into Editing. Ripple sets that phase itself when the hand-off happens.";
-
-export function entersEditorHoldWithoutHandOff(
-  nextPhase: string | null | undefined,
-  currentPhase: string | null | undefined,
-): boolean {
-  return nextPhase === EDITOR_HOLD_PHASE && currentPhase !== EDITOR_HOLD_PHASE;
-}
-
-/**
  * ── WHEN IS "SEND CLIPS TO YOUR EDITOR" WORTH OFFERING AT ALL? ─────────────
  *
  * Owner, 2026-08-23, verbatim: *"on teh post page why is there a send post to
@@ -437,22 +409,16 @@ export const SEND_CLIPS_STATUSES = [
 ] as const;
 
 /**
- * The CREATIVE-PHASE half, unchanged in meaning and moved here so it sits with
- * the status half instead of inside a component.
- *
- * `EDITOR_HOLD_PHASE` is this module's own constant, not a copy of one, and
- * callers import it from here rather than spelling "EDITING" out. It is
- * absent from this allowlist for the reason reason 1 at the top of the file
- * gives: a row in that phase is already AT the editor. FEEDBACK and DONE are out for
- * the mirror reason — the cut already came back. Only a post nobody has handed
- * off yet (or one with no phase recorded at all) can be handed off.
+ * The JOB half. The column is NOT read (owner, 2026-10-13): a card the creator
+ * dragged into Editing with no job must still offer "Send clips". Only a job
+ * that is already out, or a delivered cut still awaiting the creator's choice,
+ * makes a second send meaningless; the server refuses exactly those
+ * (`planFootageTransition` HAND_OFF). A caller that does not know the job
+ * fields fails open, and the server's refusal is the backstop.
  */
-const HAND_OFF_PHASES = ["FILMING", "NOT_STARTED"] as const;
-
-export interface SendClipsRow {
+export interface SendClipsRow extends EditorHoldRow {
   /** `ScheduledPost.status`. Absent means "no row yet" — see above. */
   readonly status?: string | null;
-  readonly creativePhase?: string | null;
 }
 
 /**
@@ -468,6 +434,5 @@ export function canSendClipsToEditor(row: SendClipsRow): boolean {
   ) {
     return false;
   }
-  if (!row.creativePhase) return true;
-  return (HAND_OFF_PHASES as readonly string[]).includes(row.creativePhase);
+  return !isOutAtEditor(row) && !hasUnacceptedEdit(row) && !hasOpenPaidEditRequest(row);
 }
