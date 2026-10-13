@@ -2941,6 +2941,34 @@ const SURFACES: Surface[] = [
     path: `/review/harness/discord-rejoin-banner?state=${state}`,
     settleMs: 500,
   })),
+  // ═══ Every other BannerRow surface that had a harness page but no capture ═══
+  // The two sibling `centered` rows, the deal-window row, and the identity rows
+  // (three stacked in the shell chrome, plus the preview-role row on its own).
+  ...(["unlinked", "stacked"] as const).map((state) => ({
+    slug: `discord-link-deadline-banner-${state}`,
+    path: `/review/harness/discord-link-deadline-banner?state=${state}`,
+    settleMs: 500,
+  })),
+  ...(["no-channel", "channel", "stacked"] as const).map((state) => ({
+    slug: `v2-launch-banner-${state}`,
+    path: `/review/harness/v2-launch-banner?state=${state}`,
+    settleMs: 500,
+  })),
+  {
+    slug: "deal-view-window-banner",
+    path: "/review/harness/deal-view-window-banner?state=shown",
+    settleMs: 400,
+  },
+  ...(["three-danger", "three-warning"] as const).map((banners) => ({
+    slug: `app-chrome-banners-${banners}`,
+    path: `/review/harness/app-chrome?banners=${banners}`,
+    settleMs: 400,
+  })),
+  {
+    slug: "view-as-leftovers",
+    path: "/review/harness/view-as-leftovers",
+    settleMs: 600,
+  },
 ];
 
 const HANDOFF_NOTE =

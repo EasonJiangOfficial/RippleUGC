@@ -134,12 +134,24 @@ export function BannerRow({
         boxShadow: `inset 2px 0 0 ${token}`,
       }}
     >
-      {/* pr-14 reserves the width of GlobalNotificationBell, which is
-          `fixed top-2.5 right-3 z-40` and therefore floats over whichever row
-          happens to be at the top of the stack. Reserved on EVERY row (not just
-          the first) so the rows can appear in any combination without one of
-          them sliding under the bell. If the bell moves, move this with it. */}
-      <div className={cn("relative mx-auto flex max-w-[1600px] items-start gap-2.5", centered ? "px-4 pb-3 pt-12 sm:px-24 sm:py-2" : "py-2 pl-4 pr-14")}>
+      {/* sm:pr-14 keeps the right end of every row clear of the workspace
+          shell's bell, which is `fixed right-3 top-2.5 z-40 hidden lg:block`
+          (components/layout/WorkspaceShell.tsx, /editor and /va) and so floats
+          over whichever row is at the top of the stack. Reserved on EVERY row
+          (not just the first) so the rows can appear in any combination
+          without one of them sliding under it. If that bell moves, move this
+          with it. AppLayout's own bell is in flow BELOW the stack
+          (GlobalNotificationBell.tsx), so it needs nothing here.
+
+          Below `sm` nothing is pinned over the rows (that bell is lg-only), so
+          a phone gets the 48px back: pr-2, and the X sits at the edge.
+
+          `centered` below `sm`: the X is absolute in the top-right corner, in
+          the same column as every sibling row's X, and pr-14 keeps the text out
+          from under it. py-3 puts its 44px target's centre on the first line.
+          It used to sit in a 48px band of its own above the message, an empty
+          strip on every phone. */}
+      <div className={cn("relative mx-auto flex max-w-[1600px] items-start gap-2.5", centered ? "py-3 pl-4 pr-14 sm:px-24 sm:py-2" : "py-2 pl-4 pr-2 sm:pr-14")}>
         <div className={centered ? "flex min-w-0 flex-1 items-start justify-center gap-2.5" : "contents"}>
         <Icon
           className="mt-[3px] h-3.5 w-3.5 shrink-0"
@@ -154,7 +166,9 @@ export function BannerRow({
           data-testid={testId ? `${testId}-message` : undefined}
           className={cn(
             "min-w-0 text-caption leading-snug text-themed-body",
-            centered ? "text-center" : "flex-1",
+            // Balanced lines on a phone, where a centred message wraps to
+            // three or four and would otherwise end on one orphaned word.
+            centered ? "text-center max-sm:text-balance" : "flex-1",
             collapsible && !expanded && "line-clamp-2 sm:line-clamp-none",
           )}
         >
@@ -176,7 +190,7 @@ export function BannerRow({
             type="button"
             onClick={onDismiss}
             aria-label={dismissLabel}
-            className={cn("inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:h-6 sm:w-6", centered && "absolute right-14 top-0 sm:top-1/2 sm:-translate-y-1/2")}
+            className={cn("inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:h-6 sm:w-6", centered && "absolute right-2 top-0 sm:right-14 sm:top-1/2 sm:-translate-y-1/2")}
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
