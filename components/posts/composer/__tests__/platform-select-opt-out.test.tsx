@@ -121,14 +121,14 @@ const CAMPAIGN: ComposerCampaign = {
       id: "acc-live",
       platform: "INSTAGRAM",
       username: "glow.skin",
-      tokenExpiresAt: null,
+      boostedFacebookCrosspost: null, tokenExpiresAt: null,
     },
     {
       id: "acc-expired",
       platform: "TIKTOK",
       username: "stale.tok",
       // Well in the past — ineligible.
-      tokenExpiresAt: "2020-01-01T00:00:00.000Z",
+      boostedFacebookCrosspost: null, tokenExpiresAt: "2020-01-01T00:00:00.000Z",
     },
   ],
 };
@@ -143,8 +143,8 @@ const CAMPAIGN_TWO: ComposerCampaign = {
   name: "Peak Supplements",
   defaultHashtags: null,
   connectedAccounts: [
-    { id: "acc-two-a", platform: "INSTAGRAM", username: "peak.ig", tokenExpiresAt: null },
-    { id: "acc-two-b", platform: "INSTAGRAM", username: "peak.two", tokenExpiresAt: null },
+    { id: "acc-two-a", platform: "INSTAGRAM", username: "peak.ig", boostedFacebookCrosspost: null, tokenExpiresAt: null },
+    { id: "acc-two-b", platform: "INSTAGRAM", username: "peak.two", boostedFacebookCrosspost: null, tokenExpiresAt: null },
   ],
 };
 
@@ -155,7 +155,7 @@ const CAMPAIGN_MULTI: ComposerCampaign = {
     ...CAMPAIGN.connectedAccounts,
     // Instagram, not YouTube: YouTube pulls in a settings-validity module this
     // file does not mock, and these cases are about selection persistence.
-    { id: "acc-live-2", platform: "INSTAGRAM", username: "glow.two", tokenExpiresAt: null },
+    { id: "acc-live-2", platform: "INSTAGRAM", username: "glow.two", boostedFacebookCrosspost: null, tokenExpiresAt: null },
   ],
 };
 
@@ -420,14 +420,14 @@ const SLIDEOUT_ACCOUNTS = [
     id: "acc-ig",
     platform: "INSTAGRAM",
     username: "iggy",
-    tokenExpiresAt: null,
+    boostedFacebookCrosspost: null, tokenExpiresAt: null,
     provider: "POST_FOR_ME",
   },
   {
     id: "acc-tok",
     platform: "TIKTOK",
     username: "tok.tok",
-    tokenExpiresAt: null,
+    boostedFacebookCrosspost: null, tokenExpiresAt: null,
     provider: "POST_FOR_ME",
   },
 ];

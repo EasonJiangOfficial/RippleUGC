@@ -23,6 +23,7 @@ const { requireSessionMock, prismaMock, createManyMock } = vi.hoisted(() => ({
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     postTarget: { findMany: vi.fn(), count: vi.fn() },
+    video: { findFirst: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -44,6 +45,12 @@ vi.mock("@/lib/storage", () => ({
   getPublicUrl: vi.fn(),
 }));
 vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn() }));
+// The Swello YouTube lock reads mapping rows this fake does not model; the
+// carry-over under test happens before it, and youtubeTargetFields stays real.
+vi.mock("@/lib/swello/youtube-settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/swello/youtube-settings")>()),
+  lockSwelloYouTubeDefaultsInTx: vi.fn(async () => undefined),
+}));
 
 import { PATCH } from "@/app/api/posts/[id]/route";
 
@@ -204,5 +211,42 @@ describe("PATCH /api/posts/[id] — TikTok settings carry-over on an accounts-on
     }>;
     const ttRow = rows.find((r) => r.connectedAccountId === TT_ID);
     expect(ttRow?.tiktokPrivacyLevel).toBe("SELF_ONLY");
+  });
+});
+
+describe("PATCH /api/posts/[id] — a boosted YouTube target's NULL title carries over (it follows the caption)", () => {
+  const priorYouTube = (youtubeTitle: string | null) => ({ connectedAccountId: YT_ID, swelloUseAccountDefaults: true, youtubeTitle, youtubePrivacy: null, youtubeCategoryId: null, youtubeMadeForKids: false, tiktokSoundUrl: null });
+  const withPriorYouTube = (prior: ReturnType<typeof priorYouTube>) => prismaMock.postTarget.findMany.mockImplementation(
+    async ({ where }: { where: { connectedAccount?: { platform?: string | { in: string[] } } } }) => {
+      const platform = where?.connectedAccount?.platform;
+      const wanted = typeof platform === "string" ? [platform] : platform?.in ?? [];
+      return [...(wanted.includes("TIKTOK") ? [SAVED_TIKTOK_TARGET] : []), ...(wanted.includes("YOUTUBE") ? [prior] : [])];
+    },
+  );
+  const youtubeRow = () => (createManyMock.mock.calls[0][0].data as Array<Record<string, unknown>>).find(r => r.connectedAccountId === YT_ID);
+
+  it("an accounts-only edit keeps consent with a NULL title instead of refusing", async () => {
+    withPriorYouTube(priorYouTube(null));
+    prismaMock.video.findFirst.mockResolvedValue({ filename: "clip-3.mp4" });
+    const res = await PATCH(makeReq({ postToAccountIds: [TT_ID, YT_ID] }), { params });
+    expect(res.status).toBe(200);
+    expect(youtubeRow()).toMatchObject({ swelloUseAccountDefaults: true, youtubeTitle: null, youtubeMadeForKids: false });
+  });
+
+  it("a stored title of its own is still carried", async () => {
+    withPriorYouTube(priorYouTube("My own title"));
+    prismaMock.video.findFirst.mockResolvedValue({ filename: "clip-3.mp4" });
+    const res = await PATCH(makeReq({ postToAccountIds: [TT_ID, YT_ID] }), { params });
+    expect(res.status).toBe(200);
+    expect(youtubeRow()).toMatchObject({ swelloUseAccountDefaults: true, youtubeTitle: "My own title" });
+  });
+
+  it("a carried title equal to the caption-derived one is stored NULL, so it follows again", async () => {
+    withPriorYouTube(priorYouTube("a real post"));
+    prismaMock.video.findFirst.mockResolvedValue({ filename: "clip-3.mp4" });
+    expect((await PATCH(makeReq({ postToAccountIds: [TT_ID, YT_ID] }), { params })).status).toBe(200);
+    expect(youtubeRow()).toMatchObject({ youtubeTitle: null });
+    // The derivation read the post's own video, scoped to its owner.
+    expect(prismaMock.video.findFirst).toHaveBeenCalledWith({ where: { id: "vid-1", userId: USER_ID }, select: { filename: true } });
   });
 });

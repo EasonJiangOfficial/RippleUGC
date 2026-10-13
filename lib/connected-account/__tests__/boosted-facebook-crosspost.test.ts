@@ -16,6 +16,7 @@ beforeEach(() => {
   db.connectedAccount.findFirst.mockResolvedValue({ id: "ig1" });
   db.scheduledPost.findUnique.mockResolvedValue(POST);
   db.postTarget.findMany.mockResolvedValue([]);
+  db.postTarget.updateMany.mockResolvedValue({ count: 1 });
 });
 
 describe("saveBoostedFacebookCrosspost (admin writer)", () => {
@@ -58,10 +59,29 @@ describe("inheritBoostedFacebookCrosspostForNewTargets (the one choke point)", (
   ])("deal $deal + facebookLinked $linked writes $expected", async ({ deal, linked, expected }) => {
     db.scheduledPost.findUnique.mockResolvedValue({ ...POST, campaign: { boostedFacebookCrosspost: deal } });
     db.postTarget.findMany.mockResolvedValue([{ id: "t1", connectedAccount: mapped(linked) }]);
-    await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", newTargetIds: ["t1"] });
+    expect(await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", newTargetIds: ["t1"] })).toBe(1);
     expect(db.postTarget.updateMany.mock.calls).toEqual([
       [{ where: { id: "t1", scheduledPostId: "p1", igFacebookCrosspost: null }, data: { igFacebookCrosspost: expected } }],
     ]);
+  });
+  it("returns how many targets it stamped: the sum of the updateMany counts", async () => {
+    db.postTarget.findMany.mockResolvedValue([
+      { id: "t1", connectedAccount: mapped(true) }, { id: "t2", connectedAccount: mapped(false) },
+      { id: "t3", connectedAccount: mapped(true) }, { id: "t4", connectedAccount: { swelloAccountMapping: null } },
+    ]);
+    // t3 was filled by a concurrent writer between the read and the stamp: count 0.
+    db.postTarget.updateMany.mockImplementation(async ({ where }) => ({ count: where.id === "t3" ? 0 : 1 }));
+    expect(await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", createdPost: true })).toBe(2);
+    expect(db.postTarget.updateMany).toHaveBeenCalledTimes(3);
+  });
+  it("returns 0 when nothing is stamped", async () => {
+    expect(await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", createdPost: true })).toBe(0);
+    db.postTarget.findMany.mockResolvedValue([{ id: "t1", connectedAccount: { swelloAccountMapping: null } }]);
+    expect(await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", createdPost: true })).toBe(0);
+    db.scheduledPost.findUnique.mockResolvedValue({ ...POST, publishTransport: "SWELLO" });
+    expect(await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", createdPost: true })).toBe(0);
+    expect(await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", newTargetIds: [] })).toBe(0);
+    expect(db.postTarget.updateMany).not.toHaveBeenCalled();
   });
   it("reads the deal default from the post's campaign and the link from the Swello mapping", async () => {
     await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", newTargetIds: ["t1"] });
@@ -91,7 +111,7 @@ describe("inheritBoostedFacebookCrosspostForNewTargets (the one choke point)", (
       if (target) target.igFacebookCrosspost = data.igFacebookCrosspost;
       return { count: target ? 1 : 0 };
     });
-    await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", createdPost: true });
+    expect(await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", createdPost: true })).toBe(1);
     expect(targets).toEqual([
       { id: "new", igFacebookCrosspost: false },
       { id: "explicit-on", igFacebookCrosspost: true },
@@ -103,11 +123,11 @@ describe("inheritBoostedFacebookCrosspostForNewTargets (the one choke point)", (
   ])("never changes native, owned, handed-off or wrong-user posts: %j", async overrides => {
     db.scheduledPost.findUnique.mockResolvedValue({ ...POST, ...overrides });
     db.postTarget.findMany.mockResolvedValue([{ id: "t1", connectedAccount: mapped(true) }]);
-    await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", newTargetIds: ["t1"] });
+    expect(await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", newTargetIds: ["t1"] })).toBe(0);
     expect(db.postTarget.findMany).not.toHaveBeenCalled();
     expect(db.postTarget.updateMany).not.toHaveBeenCalled();
   });
-  it("inherits on a freshly created SWELLO_PENDING Drive post", async () => {
+  it("stamps a SWELLO_PENDING post (the owner authorization releases)", async () => {
     db.scheduledPost.findUnique.mockResolvedValue({ ...POST, publishTransport: "SWELLO_PENDING" });
     db.postTarget.findMany.mockResolvedValue([{ id: "t1", connectedAccount: mapped(true) }]);
     await inheritBoostedFacebookCrosspostForNewTargets(db as never, { scheduledPostId: "p1", userId: "u1", createdPost: true });

@@ -14,7 +14,8 @@ it("defers the debit when the inserted Boosted post selects Swello", async () =>
   expect(insert).toHaveBeenCalledOnce();
   expect(mocks.select).toHaveBeenCalledWith(tx, { scheduledPostId: "p1", userId: "u1" });
   expect(mocks.charge).not.toHaveBeenCalled();
-  expect(mocks.inherit).toHaveBeenCalledWith(tx, { scheduledPostId: "p1", userId: "u1", createdPost: true });
+  // Creation never stamps the cross-post: Swello authorization resolves NULL.
+  expect(mocks.inherit).not.toHaveBeenCalled();
 });
 it("preserves the normal creation hook when no Swello transport is selected", async () => {
   mocks.select.mockResolvedValue(false);

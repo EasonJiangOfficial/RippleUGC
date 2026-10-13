@@ -46,6 +46,7 @@ import {
 } from "@/components/ui/PlatformIcon";
 import type { ComposerAccount } from "@/components/posts/composer/NewVideoComposer";
 import { boostedUnavailableCopy } from "@/lib/swello/unavailable-copy";
+import { facebookChoice, previewsFacebookCrosspost } from "@/components/posts/composer/batch-post-settings";
 import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
 import { SwelloYouTubeSettings } from "@/components/posts/SwelloYouTubeSettings";
 import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
@@ -289,11 +290,11 @@ export function PlatformsStep({
             );
               })}
               {boosted && group.accounts.filter(a => a.platform.toUpperCase() === "INSTAGRAM" && accountIds.includes(a.id) && a.swelloInstagramAvailable === true && a.swelloFacebookCrosspostAvailable === true).map(a => {
-                const selected = facebookByAccount[a.id] === true;
+                const selected = previewsFacebookCrosspost(facebookByAccount[a.id], a);
                 return <button
                   key={`facebook-via-${a.id}`}
                   type="button"
-                  onClick={() => onFacebook?.(a.id, !selected)}
+                  onClick={() => onFacebook?.(a.id, facebookChoice(!selected, a))}
                   aria-pressed={selected}
                   aria-label={`Facebook cross-post via ${formatHandle(a.username)}`}
                   className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${selected ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]" : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"}`}
@@ -406,7 +407,7 @@ export function PlatformsStep({
                 />
               ))}
               {youtubeSelected.map((a) => (
-                boosted ? <div key={a.id}><SwelloYouTubeSettings accountId={a.id} username={a.username} title={resolveYouTube(a.id).title} checked={swelloDefaultsByAccount[a.id] === true} onTitleChange={title => setYoutubeByAccount(prev => ({ ...prev, [a.id]: { ...resolveYouTube(a.id), title } }))} onChange={checked => { setYoutubeByAccount(prev => ({ ...prev, [a.id]: resolveYouTube(a.id) })); onSwelloConsent?.(a.id, checked); }} disabled={!a.swelloYouTubeDefaultsAvailable} />{!a.swelloYouTubeDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">{boostedUnavailableCopy(a.swelloLinkState)}</p>}</div> :
+                boosted ? <div key={a.id}><SwelloYouTubeSettings accountId={a.id} username={a.username} title={resolveYouTube(a.id).title} checked={swelloDefaultsByAccount[a.id] === true} onTitleChange={title => setYoutubeByAccount(prev => ({ ...prev, [a.id]: { ...resolveYouTube(a.id), title } }))} onChange={checked => onSwelloConsent?.(a.id, checked)} disabled={!a.swelloYouTubeDefaultsAvailable} />{!a.swelloYouTubeDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">{boostedUnavailableCopy(a.swelloLinkState)}</p>}</div> :
                 <YouTubePostSettings
                   key={a.id}
                   accountId={a.id}
@@ -419,7 +420,7 @@ export function PlatformsStep({
               ))}
               {instagramSelected
                 .filter(() => boosted)
-                .map(a => <SwelloInstagramSettings key={a.id} accountId={a.id} username={a.username} value={a.id in facebookByAccount ? facebookByAccount[a.id] : a.boostedFacebookCrosspost ?? false} onChange={value => onFacebook?.(a.id, value)} available={a.swelloInstagramAvailable === true} facebookAvailable={a.swelloFacebookCrosspostAvailable === true} linkState={a.swelloLinkState} />)}
+                .map(a => <SwelloInstagramSettings key={a.id} accountId={a.id} username={a.username} value={facebookByAccount[a.id] ?? null} defaultFacebook={a.boostedFacebookCrosspost === true} onChange={value => onFacebook?.(a.id, value)} available={a.swelloInstagramAvailable === true} facebookAvailable={a.swelloFacebookCrosspostAvailable === true} linkState={a.swelloLinkState} />)}
               {instagramSelected
                 .filter((a) =>
                   shouldShowInstagramSettings(a.platform, { boosted }),

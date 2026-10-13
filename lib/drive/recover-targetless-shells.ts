@@ -91,7 +91,6 @@ import {
 } from "@/lib/posts/recover-scheduled";
 import { hasEditingWorkMarker } from "@/lib/posts/active-production-marker";
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
-import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { lockDriveImportSettingsInTx } from "@/lib/swello/drive-settings";
 import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { recordAlert } from "@/lib/alerts/record";
@@ -380,13 +379,33 @@ export async function recoverDriveTargetlessShells(
     const youtubeTitle = (post.description || post.video.filename || "video")
       .replace(/\.[^/.]+$/, "")
       .slice(0, 100);
+    // Boosted YouTube seeds stamp swelloUseAccountDefaults: true from the
+    // folder's CURRENT settings. Same rule as above: that is not evidence of
+    // this old shell's consent, so recovery never creates it.
+    const skippedBoostedYouTube = post.premiumRail === true && accounts.some((account) => account.platform === "YOUTUBE");
+    if (skippedBoostedYouTube) {
+      console.warn(`[drive-targetless-recovery] post ${post.id}: skipping boosted YouTube; the current folder settings are not this shell's consent.`);
+    }
     const seeds = buildDriveTargetSeeds(
       { ...folder, premiumRail: post.premiumRail },
-      accounts,
+      skippedBoostedYouTube ? accounts.filter((account) => account.platform !== "YOUTUBE") : accounts,
       status,
       youtubeTitle,
       `[drive-targetless-recovery] post=${post.id}`,
     );
+
+    if (seeds.length === 0 && skippedBoostedYouTube) {
+      // Preserve the imported content: unknown consent is manual review, not deletion.
+      await recordAlert({
+        severity: "WARN", source: ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY,
+        code: ALERT_CODES.DRIVE_TARGETLESS_IDENTITY_UNKNOWN,
+        message: "Target-less boosted Drive post targets YouTube only. Current folder settings cannot establish its Swello consent; manual review required.",
+        entityType: "scheduledPost", entityId: post.id,
+      });
+      result.skippedIdentityUnknown += 1;
+      result.skippedIdentityUnknownIds.push(post.id);
+      continue;
+    }
 
     if (seeds.length === 0) {
       console.warn(
@@ -421,10 +440,6 @@ export async function recoverDriveTargetlessShells(
         data: seeds.map((seed) => ({ ...seed, scheduledPostId: post.id })),
         skipDuplicates: true,
       });
-      if (post.premiumRail) {
-        const newTargets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, select: { id: true } });
-        await inheritBoostedFacebookCrosspostForNewTargets(tx, { scheduledPostId: post.id, userId: post.userId, newTargetIds: newTargets.map(target => target.id) });
-      }
       return created.count;
     }, TARGET_INSERT_TX_OPTIONS);
 

@@ -25,6 +25,8 @@ vi.mock("../operation-journal", () => ({ canonicalSwelloRequest: JSON.stringify,
   f.operations.push(op); return op;
 } }));
 vi.mock("../schedule-snapshot", () => ({ SWELLO_SOURCE_KIND: "ripple-swello-source-v2", buildSwelloScheduleSnapshotInTx: async () => f.source }));
+// These fixtures carry their own facebookCrosspost; the deal stamp is covered by authorization-facebook-follow.test.ts.
+vi.mock("@/lib/connected-account/boosted-facebook-crosspost", () => ({ inheritBoostedFacebookCrosspostForNewTargets: async () => 0 }));
 import { authorizeSwelloSchedule, parseSwelloScheduleAuthorization } from "../authorization";
 const run = () => authorizeSwelloSchedule({ userId: "user", scheduledPostId: "post", revision: 1, transport: "SWELLO" });
 beforeEach(() => {

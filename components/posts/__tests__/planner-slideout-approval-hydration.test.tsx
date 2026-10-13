@@ -81,7 +81,7 @@ const IG_ACCOUNT = {
   id: "acc-ig-1",
   platform: "INSTAGRAM",
   username: "iggy",
-  tokenExpiresAt: null,
+  boostedFacebookCrosspost: null, tokenExpiresAt: null,
   provider: "POST_FOR_ME",
 };
 

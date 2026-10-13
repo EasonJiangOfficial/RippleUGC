@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 const trialGate = vi.hoisted(() => ({ unpaidTrialOverAt: vi.fn(() => false) }));
 vi.mock("@/lib/credits/effective-plan", () => ({ CREDIT_EFFECTIVE_PLAN_SELECT: {}, loadEffectivePlan: async () => "PRO" }));
 vi.mock("@/lib/trial-gate", () => ({ unpaidTrialOverAt: trialGate.unpaidTrialOverAt }));
@@ -10,6 +10,7 @@ import { lockSwelloOperationScopeInTx } from "../operation-journal";
 import { buildSwelloScheduleSnapshotInTx } from "../schedule-snapshot";
 import { buildSwelloBillingAllocation } from "../billing-allocation";
 import { priceCredits } from "@/lib/credits/rates";
+import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
 
 const now = new Date("2026-09-10T12:00:00Z");
 function fixture(platform: string, settings = {}, user = {}, batch?: { status: string; autoEdit: boolean }, postOverrides = {}) {
@@ -115,6 +116,44 @@ it("explicit YouTube consent supersedes retained privacy/category but requires a
   await expect(f.read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
   Object.assign(f.target, { youtubeMadeForKids: true });
   await expect(f.read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+});
+describe("a boosted YouTube title follows the caption", () => {
+  const swelloYouTube = { swelloUseAccountDefaults: true, youtubeMadeForKids: false };
+  const withVideoName = (f: ReturnType<typeof fixture>, filename: string) => {
+    const original = f.tx.video.findUnique;
+    f.tx.video.findUnique = async () => ({ ...(await original()), filename } as never);
+    return f;
+  };
+  it("a NULL title becomes the flattened caption, with no hashtags", async () => {
+    const f = withVideoName(fixture("YOUTUBE", swelloYouTube, {}, undefined, { description: "Hello world\n\ncaption  here", hashtags: "#tag" }), "clip-3.mp4");
+    expect((await f.read()).targets[0]).toMatchObject({ swelloUseAccountDefaults: true, title: "Hello world caption here" });
+  });
+  it.each([null, "   "])("an empty caption falls back to the filename without its extension (title %j)", async youtubeTitle => {
+    const f = withVideoName(fixture("YOUTUBE", { ...swelloYouTube, youtubeTitle }, {}, undefined, { description: "" }), "clip-3.mp4");
+    expect((await f.read()).targets[0]).toMatchObject({ title: "clip-3" });
+  });
+  it("nothing to title it with gives 'Untitled'", async () => {
+    const f = withVideoName(fixture("YOUTUBE", swelloYouTube, {}, undefined, { description: "" }), "");
+    expect((await f.read()).targets[0]).toMatchObject({ title: "Untitled" });
+  });
+  it("a stored title is kept, in the exact shape (and hash) it had before", async () => {
+    const f = withVideoName(fixture("YOUTUBE", { ...swelloYouTube, youtubeTitle: "My own title" }, {}, undefined, { description: "Hello world" }), "clip-3.mp4");
+    expect(JSON.stringify((await f.read()).targets[0])).toBe(JSON.stringify({ targetId: "target", connectedAccountId: "account", accountMappingId: "mapping", remoteAccountId: 287, platform: "YOUTUBE", swelloUseAccountDefaults: true, title: "My own title" }));
+  });
+  it("a stored title over 100 characters is still refused", async () => {
+    const f = fixture("YOUTUBE", { ...swelloYouTube, youtubeTitle: "x".repeat(101) }, {}, undefined, { description: "Hello world" });
+    await expect(f.read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+  });
+  it("a native YouTube target with no title still sends none", async () => {
+    const f = fixture("YOUTUBE", {}, {}, undefined, { description: "Hello world" });
+    expect((await f.read()).targets[0]).not.toHaveProperty("title");
+  });
+  it("a boosted Drive seed passes the snapshot and follows the caption", async () => {
+    const [seed] = buildDriveTargetSeeds({ youtubePrivacy: "public", youtubeCategoryId: "24", youtubeMadeForKids: false, tiktokPrivacyLevel: null, tiktokAllowComment: false, tiktokAllowDuet: false, tiktokAllowStitch: false, tiktokIsBrandOrganic: false, tiktokIsBrandedContent: false, igTrialReelType: null, premiumRail: true }, [{ id: "account", platform: "YOUTUBE", username: "creator" }], "SCHEDULED", "drive-file", "[test]");
+    // The row Prisma writes from the seed: every column the seed omits is NULL.
+    const f = withVideoName(fixture("YOUTUBE", { ...seed, youtubeTitle: null, youtubePrivacy: null, youtubeCategoryId: null }, {}, undefined, { description: "Drive caption" }), "drive-file.mp4");
+    expect((await f.read()).targets[0]).toMatchObject({ swelloUseAccountDefaults: true, title: "Drive caption" });
+  });
 });
 it("retains the YouTube title in immutable publishing facts", async () => {
   const f = fixture("YOUTUBE", { youtubeTitle: "A title", youtubePrivacy: "public", youtubeMadeForKids: false });
