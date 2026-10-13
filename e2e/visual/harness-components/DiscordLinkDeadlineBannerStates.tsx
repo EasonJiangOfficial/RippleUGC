@@ -45,7 +45,7 @@ function useProfileStub(payload: Record<string, unknown>, storageKeys: string[])
   return ready;
 }
 
-const UNLINKED = { discordLinked: false, adminRole: "USER", role: "USER" };
+const UNLINKED = { discordLinked: false, adminRole: "USER", role: "CREATOR" };
 
 /** The state every unlinked creator sees. */
 export function DiscordDeadlineUnlinked() {
