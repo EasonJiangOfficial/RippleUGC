@@ -1,9 +1,9 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-12 23:08:39 UTC read-only refresh:**
-the candidate has 189 migration directories. All 188 older local names are
-applied in production (including `20261012200000_scheduled_post_editor_handoff_note` and `20261012210000_boosted_facebook_crosspost_default_on`, applied by the #1772
-production build at 22:00:26 UTC); only `20261012230000_repair_boosted_drive_youtube_consent` is pending, with zero unresolved
+**Latest verified snapshot — 2026-10-13 02:19:37 UTC read-only refresh:**
+the candidate has 190 migration directories. All 189 older local names are
+applied in production (including `20261012230000_repair_boosted_drive_youtube_consent`, applied by the #1774
+production build at 02:15:15 UTC); only `20261013000000_user_discord_rejoin_banner_dismissed` is pending, with zero unresolved
 rows. No production write was performed. This
 supersedes historical pending counts below. Repeat §6 before applying any migration.
 
@@ -144,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 189 migration
-   directories and 1 pending** against the 2026-10-12 23:08:39 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 190 migration
+   directories and 1 pending** against the 2026-10-13 02:19:37 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -443,23 +443,22 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-12 23:08:39 UTC read-only refresh
+### Current production snapshot — 2026-10-13 02:19:37 UTC read-only refresh
 
-`prisma/migrations/` has **189** migration directories in this branch. A fresh
-read-only production query verified all 188 older local names applied and zero
+`prisma/migrations/` has **190** migration directories in this branch. A fresh
+read-only production query verified all 189 older local names applied and zero
 unresolved migrations.
 **1 is pending** in the local candidate:
 
 ```text
-20261012230000_repair_boosted_drive_youtube_consent
+20261013000000_user_discord_rejoin_banner_dismissed
 ```
 
-`20261012230000_repair_boosted_drive_youtube_consent` is data only. It gives already-imported boosted Drive posts the Swello
-YouTube consent their seed should have carried (16 targets on 16 posts, first at
-2026-10-14 14:00 UTC, measured read-only at 23:07 UTC). Ship it only after the
-authorization-time Facebook stamp is live on the Railway worker.
+`20261013000000_user_discord_rejoin_banner_dismissed` is one additive boolean (`User.discordRejoinBannerDismissed`,
+default false, no backfill) for the dismissable Discord rejoin announcement bar.
 
-The now-applied `20261012200000_scheduled_post_editor_handoff_note` and `20261012210000_boosted_facebook_crosspost_default_on` came with #1772.
+The now-applied `20261012230000_repair_boosted_drive_youtube_consent` came with #1774. It matched zero rows: the 16 posts it
+targeted were cancelled through the per-post API at 23:49 UTC, before it ran.
 
 `20261012210000_boosted_facebook_crosspost_default_on` is data only: it turns Facebook cross-posting ON for every existing
 BOOSTED deal (owner 2026-10-12: "it should be enabled be defulat and be opt

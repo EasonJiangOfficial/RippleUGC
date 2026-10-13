@@ -22,9 +22,24 @@ export type DiscordLinkDeadlineProfile = {
 };
 
 /**
+ * Creator-capable, non-admin: the audience of every Discord banner. A brand/org
+ * seat, editor staff and a coaching-only account (a coach who opted in to a
+ * creator account counts) are not guild members, and admins/REVIEWERs never see
+ * these rows. A missing field reads as "not in the audience".
+ */
+export function isDiscordCreatorAudience(profile: DiscordLinkDeadlineProfile): boolean {
+  // Full admins and app-review (REVIEWER) accounts never see it.
+  if (profile.adminRole === "ADMIN" || profile.adminRole === "REVIEWER") return false;
+  // Only creator accounts: role CREATOR, or a non-creator role that opted in
+  // to a creator account. BRAND and VA seats are org-side, not members.
+  if (profile.role !== "CREATOR" && profile.isCreatorEnabled !== true) return false;
+  if (profile.isEditorStaff) return false;
+  if (profile.isCoachingAccount && profile.isCreatorEnabled !== true) return false;
+  return true;
+}
+
+/**
  * Unlinked, creator-capable, non-admin, before the deadline, not dismissed.
- * Creator-capable = not a brand/org seat, not editor staff, and not a
- * coaching-only account (a coach who opted in to a creator account counts).
  * A missing field reads as "do not show": this row threatens removal, so it
  * must never guess its way onto someone's screen.
  */
@@ -36,12 +51,5 @@ export function shouldShowDiscordLinkDeadline(
   if (now.getTime() >= Date.parse(DISCORD_LINK_DEADLINE_ISO)) return false;
   if (profile.discordLinked !== false) return false;
   if (profile.discordLinkDeadlineBannerDismissed) return false;
-  // Full admins and app-review (REVIEWER) accounts never see it.
-  if (profile.adminRole === "ADMIN" || profile.adminRole === "REVIEWER") return false;
-  // Only creator accounts: role CREATOR, or a non-creator role that opted in
-  // to a creator account. BRAND and VA seats are org-side, not members.
-  if (profile.role !== "CREATOR" && profile.isCreatorEnabled !== true) return false;
-  if (profile.isEditorStaff) return false;
-  if (profile.isCoachingAccount && profile.isCreatorEnabled !== true) return false;
-  return true;
+  return isDiscordCreatorAudience(profile);
 }

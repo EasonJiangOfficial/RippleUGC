@@ -340,6 +340,19 @@ describe("/api/discord/link", () => {
       expect(provisionFindUnique).not.toHaveBeenCalled();
     });
 
+    it("?fields=membership skips the uncached username lookup (the app-shell rejoin row)", async () => {
+      guildConfigured();
+      linkedRow();
+      httpRequest.mockRejectedValueOnce(new MockMessagingApiError("404", 404, {})); // guild member only
+      const body = await jsonOf(
+        await GET(new NextRequest("http://localhost/api/discord/link?fields=membership")),
+      );
+      expect(httpRequest).toHaveBeenCalledTimes(1);
+      expect(String(httpRequest.mock.calls[0][0])).not.toContain("/users/");
+      expect(body.discordUsername).toBeNull();
+      expect(body.membershipReason).toBe("not_in_guild");
+    });
+
     it("says NOT IN THE SERVER, and that the person can fix it", async () => {
       guildConfigured();
       linkedRow();

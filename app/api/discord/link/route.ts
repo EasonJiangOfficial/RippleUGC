@@ -266,6 +266,7 @@ async function provisionedState(
 async function payload(
   row: { discordUserId: string | null; discordLinkedAt: Date | null } | null,
   userId: string,
+  membershipOnly = false,
 ): Promise<DiscordLinkStatusPayload> {
   const missingConfig = missingLinkConfig();
   // ⚠️ ORDER IS DELIBERATE: the username lookup runs BEFORE the membership
@@ -273,9 +274,12 @@ async function payload(
   // in the other order silently swaps which Discord response answers which
   // question. (It also swaps them for the route's tests, which sequence the
   // two calls — that is a symptom of the real coupling, not the reason.)
-  const discordUsername = row?.discordUserId
-    ? await resolveDiscordUsername(row.discordUserId)
-    : null;
+  // `?fields=membership` (the app-shell rejoin row) never shows a name, so it
+  // skips the one Discord call here that has no memo.
+  const discordUsername =
+    row?.discordUserId && !membershipOnly
+      ? await resolveDiscordUsername(row.discordUserId)
+      : null;
   const seen = await membership(row?.discordUserId ?? null);
   return {
     linked: !!row?.discordUserId,
@@ -293,7 +297,7 @@ async function payload(
   };
 }
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(req?: Request): Promise<NextResponse> {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -321,7 +325,10 @@ export async function GET(): Promise<NextResponse> {
     );
   }
 
-  return NextResponse.json(await payload(row, userId as string), {
+  const membershipOnly = req
+    ? new URL(req.url).searchParams.get("fields") === "membership"
+    : false;
+  return NextResponse.json(await payload(row, userId as string, membershipOnly), {
     status: 200,
     headers: { "Cache-Control": "no-store" },
   });
