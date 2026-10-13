@@ -465,11 +465,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // 188 -> 189 on 2026-10-12: 20261012230000_repair_boosted_drive_youtube_consent
 // (data only). Read-only preflight at 23:08:39 UTC: 188 applied (#1772's two
 // landed at 22:00:26), this one pending, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 189;
+// 189 -> 190 on 2026-10-13: 20261013000000_user_discord_rejoin_banner_dismissed
+// (one additive boolean, no backfill). Read-only preflight at 02:19:37 UTC: 189
+// applied (the consent repair landed with #1774 at 02:15:15), this one pending,
+// zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 190;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261012230000_repair_boosted_drive_youtube_consent",
+  "20261013000000_user_discord_rejoin_banner_dismissed",
 ];
 
 function migrationDirs(): string[] {
