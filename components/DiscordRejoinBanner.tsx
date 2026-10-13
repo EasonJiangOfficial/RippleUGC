@@ -50,27 +50,30 @@ const COPY: Record<
   DiscordRejoinVariant,
   { lead: string; rest: string; cta: string; href: string }
 > = {
+  // Owner 2026-10-13: "i forgot to warn people from Discord that they would be
+  // kicked ... allow them to reconnect their Discord on the announcement bar.
+  // Tell them about it." Say what happened, then the one step that fixes it.
   A: {
-    lead: "Reconnect your Discord to rejoin.",
-    rest: "The Ripple Discord now keeps only members with a connected account. If you were removed, reconnecting adds you back.",
+    lead: "You're not in the Ripple Discord.",
+    rest: "Reconnect your Discord to be added back. It takes one click.",
     cta: "Reconnect Discord",
     href: CONNECT_HREF,
   },
   B: {
-    lead: "Connect your Discord to rejoin.",
-    rest: "The Ripple Discord now keeps only members with a connected account. If you were removed, connecting adds you back.",
+    lead: "Connect your Discord.",
+    rest: "Connect your Ripple account to join, or rejoin, the Ripple Discord. It takes one click.",
     cta: "Connect Discord",
     href: CONNECT_HREF,
   },
   C: {
-    lead: "The Ripple Discord is for members on a paid plan.",
-    rest: "If you were removed, upgrade, then reconnect your Discord to be added back.",
+    lead: "You were removed from the Ripple Discord.",
+    rest: "The Ripple Discord is for members on a paid plan or an active trial. Upgrade, then reconnect your Discord to rejoin.",
     cta: "See plans",
     href: "/pricing",
   },
   D: {
-    lead: "The Ripple Discord is for members on a paid plan.",
-    rest: "If you were removed, upgrade, then connect your Discord to be added back.",
+    lead: "The Ripple Discord is for members on a paid plan or an active trial.",
+    rest: "Upgrade, then connect your Discord to join.",
     cta: "See plans",
     href: "/pricing",
   },

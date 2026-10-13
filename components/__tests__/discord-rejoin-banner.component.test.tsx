@@ -54,7 +54,8 @@ describe("variants", () => {
     stub({ ...CREATOR, discordLinked: true });
     render(<DiscordRejoinBanner />);
     const message = await screen.findByTestId(`${ROW}-message`);
-    expect(message.textContent).toContain("Reconnect your Discord to rejoin.");
+    expect(message.textContent).toContain("You're not in the Ripple Discord.");
+    expect(message.textContent).toContain("Reconnect your Discord to be added back.");
     expect(message.textContent).not.toContain("—");
     expect(screen.getByRole("link", { name: "Reconnect Discord" }).getAttribute("href")).toBe(
       "/api/oauth/discord/link?returnTo=%2Fsettings",
@@ -78,6 +79,8 @@ describe("variants", () => {
     render(<DiscordRejoinBanner />);
     const message = await screen.findByTestId(`${ROW}-message`);
     expect(message.textContent).toContain(phrase);
+    // Honest about who the Discord is for: a trial counts.
+    expect(message.textContent).toContain("paid plan or an active trial");
     expect(screen.getByRole("link", { name: "See plans" }).getAttribute("href")).toBe("/pricing");
   });
 });
