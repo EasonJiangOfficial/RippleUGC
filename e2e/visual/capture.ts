@@ -2311,6 +2311,23 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(2000);
     },
   },
+  // ═══ Editing is just a stage (owner, 2026-10-13) ══════════════════════════
+  // Owner: *"I should be able to drag whatever I want to editing, it's just a
+  // stage"*. The phase menu once greyed Editing out ("send your clips to your
+  // editor"). Pick Editing in the REAL picker on a row: the row must move with
+  // no refusal. The open menu is `planner-phase-picker-open` below. The
+  // harness's stubbed fetch answers the PATCH.
+  {
+    slug: "planner-phase-picker-moved-to-editing",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.locator('[aria-label^="Change creative phase, currently"]').first().click();
+      await page.getByRole("menuitem", { name: /Editing/ }).click();
+      await page.waitForTimeout(800);
+    },
+  },
   // Same interaction under `prefers-reduced-motion: reduce` — the ring must
   // still show a genuine (stepped) countdown, never a spinning animation.
   // Desktop only: the reduced-motion branch is about the ring's own motion,
