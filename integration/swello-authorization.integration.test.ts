@@ -36,12 +36,33 @@ it.each(["consent", "linked", "mapping"])("Facebook crosspost authorization bloc
   const operation = await db.swelloOperation.findFirstOrThrow({ where: { id: { in: authorized.operationIds }, accountMappingId: `${accountId}-map` } });
   expect(operation.requestBody).toMatchObject({ facebook_crosspost: true, accounts: [8878] });
   const other = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, id: { not: operation.id } } });
-  expect(other.requestBody).not.toHaveProperty("facebook_crosspost");
+  // The other target was NULL: it followed the deal (ON) at authorization, but its Page is not linked.
+  expect(other.requestBody).toMatchObject({ facebook_crosspost: false });
   if (changed === "consent") await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { igFacebookCrosspost: false } });
   else if (changed === "linked") await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { facebookLinked: false } });
   else await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: new Date() } });
   await expect(claimAuthorizedSwelloSchedule(operation.id, uid)).rejects.toBeTruthy();
   expect(await db.swelloOperation.findUnique({ where: { id: operation.id } })).toMatchObject({ state: "INTENT", firstAttemptAt: null });
+});
+it("a NULL Instagram target follows the deal: stamped at authorization, billed as sent, and a later deal toggle leaves the claim valid", async () => {
+  const linked = "swello-atomic-8878", unlinked = "swello-atomic-8879";
+  await db.campaign.update({ where: { id: cid }, data: { boostedFacebookCrosspost: true } });
+  await db.swelloAccountMapping.update({ where: { id: `${linked}-map` }, data: { facebookLinked: true } });
+  expect(await db.postTarget.count({ where: { scheduledPostId: postId, igFacebookCrosspost: { not: null } } })).toBe(0);
+  const authorized = await prepare();
+  const crosspost = async (connectedAccountId: string) => (await db.postTarget.findFirstOrThrow({ where: { scheduledPostId: postId, connectedAccountId } })).igFacebookCrosspost;
+  expect(await crosspost(linked)).toBe(true);
+  expect(await crosspost(unlinked)).toBe(false);
+  const operation = await db.swelloOperation.findFirstOrThrow({ where: { id: { in: authorized.operationIds }, accountMappingId: `${linked}-map` } });
+  expect(operation.requestBody).toMatchObject({ accounts: [8878], facebook_crosspost: true });
+  // Instagram + Facebook (2 platforms) + Instagram only (1 platform) = 1.5 credits.
+  expect(await balance()).toBe(8.5);
+  // The deal flips after the money moved: the stamped boolean is the post's, so nothing re-reads the deal.
+  await db.campaign.update({ where: { id: cid }, data: { boostedFacebookCrosspost: false } });
+  expect((await prepare()).replayed).toBe(true);
+  expect(await claimAuthorizedSwelloSchedule(operation.id, uid)).toBeTruthy();
+  expect(await crosspost(linked)).toBe(true);
+  expect(await balance()).toBe(8.5);
 });
 async function clear() {
   await db.swelloOperation.deleteMany({ where: { scheduledPostId: postId } });

@@ -8,7 +8,7 @@ vi.mock("@/lib/toast-context", () => ({ useToast: () => f.toast }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/components/campaigns/InspirationSection", () => ({ InspirationSection: () => null }));
 import { PlannerSlideout, parsePlannerYouTubeDraft } from "../PlannerSlideout";
-const account = { id: "mapped", platform: "YOUTUBE", username: "synthetic", tokenExpiresAt: null, provider: "PARTNER", swelloYouTubeDefaultsAvailable: true };
+const account = { id: "mapped", platform: "YOUTUBE", username: "synthetic", boostedFacebookCrosspost: null, tokenExpiresAt: null, provider: "PARTNER", swelloYouTubeDefaultsAvailable: true };
 const props = { open: true, onClose: vi.fn(), campaignId: "campaign", campaignName: "Synthetic", campaignColor: "#123456", campaignAccounts: [account], campaigns: [{ id: "campaign", name: "Synthetic", color: "#123456", fulfilment: "BOOSTED" as const, connectedAccounts: [account] }], prefillDate: "2026-10-01", onPostCreated: vi.fn() };
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); vi.stubGlobal("EventSource", class { close() {} }); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }))); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -23,7 +23,7 @@ it("shows the safe YouTube audience default and restores title plus choice from 
 });
 it("does not infer consent from native false or malformed draft entries", () => {
   const native = { title: "Native", privacy: "public", categoryId: "24", madeForKids: false };
-  expect(parsePlannerYouTubeDraft(JSON.stringify({ native, yes: { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Saved", madeForKids: false }, malformed: { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Saved", madeForKids: false, categoryId: "22" }, kids: { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Kids", madeForKids: true } }))).toEqual({ native: { native, yes: { ...native, title: "Saved" } }, swello: { yes: true } });
+  expect(parsePlannerYouTubeDraft(JSON.stringify({ native, yes: { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Saved", madeForKids: false }, malformed: { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Saved", madeForKids: false, categoryId: "22" }, kids: { mode: "SWELLO_ACCOUNT_DEFAULTS", title: "Kids", madeForKids: true }, follows: { mode: "SWELLO_ACCOUNT_DEFAULTS", madeForKids: false } }))).toEqual({ native: { native, yes: { ...native, title: "Saved" } }, swello: { yes: true, follows: true } });
 });
 it.each([true, false, null])("hydrates held consent only from true (%s), preserves title/consent after refused PATCH", async marker => {
   const post = { id: "post", status: "PENDING_APPROVAL", creatorRequireApproval: true, approvalReady: true, publishTransport: null, premiumRail: true, description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Synthetic", color: "#123456" }, targets: [{ id: "target", status: "PENDING_APPROVAL", swelloUseAccountDefaults: marker, youtubeTitle: "Saved title", connectedAccount: account, metrics: null }], totalViews: 0, logs: [] };

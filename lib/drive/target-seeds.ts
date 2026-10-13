@@ -63,6 +63,16 @@ export function buildDriveTargetSeeds(
   const seeds: DriveTargetSeed[] = [];
   for (const account of accounts) {
     if (account.platform === "YOUTUBE") {
+      if (folder.premiumRail) {
+        // Boosted posting is always public and not made for kids. The title
+        // follows the caption, so no title, privacy or category is stamped.
+        if (folder.youtubePrivacy === "public" && folder.youtubeMadeForKids === false) {
+          seeds.push({ connectedAccountId: account.id, status, swelloUseAccountDefaults: true, youtubeMadeForKids: false });
+        } else {
+          console.warn(`${label} Skipping YouTube @${account.username}: boosted posting is public and not made for kids. Set that in the Drive folder settings.`);
+        }
+        continue;
+      }
       if (
         !folder.youtubePrivacy ||
         folder.youtubeMadeForKids === null ||

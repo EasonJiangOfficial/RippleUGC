@@ -207,7 +207,7 @@ export function BoostedAccountCards({
                       />
                     </label>
                   )}
-                  <p id="boosted-facebook-help" className="text-body-sm text-themed-muted">Boosted Instagram posts also go to the linked Facebook Page. A cross-posted post is charged as 2 platforms. Changes apply to posts scheduled after you change this. Drive folders keep their own setting.</p>
+                  <p id="boosted-facebook-help" className="text-body-sm text-themed-muted">Boosted Instagram posts also go to the linked Facebook Page. A cross-posted post is charged as 2 platforms. Posts not sent yet use this setting, unless you changed it on the post.</p>
                   {instagram.map(a => (
                     <div key={a.username} className="border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-body-sm text-themed break-words">
                       <p>{formatHandle(a.username)}</p>

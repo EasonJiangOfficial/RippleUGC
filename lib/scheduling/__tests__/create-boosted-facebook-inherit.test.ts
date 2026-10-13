@@ -1,12 +1,12 @@
 /**
  * createScheduledPostRow with NO per-post Instagram settings on a boosted deal:
- * the REAL inherit choke point and the REAL Swello transport selection run on a
- * stateful fake tx. Deal ON + Facebook linked writes true; deal ON + unlinked
- * writes false. Either way the post lands SWELLO_PENDING and nothing throws —
- * the explicit-intent backstop in create.ts never fires, because selection
- * succeeds first. A post whose selection FAILS (not SCHEDULED, or a job already
- * set) must not throw either: the inherited default is not caller consent. Only
- * a value the caller wrote before inherit makes a failed selection throw.
+ * the REAL Swello transport selection runs on a stateful fake tx. Creation no
+ * longer stamps the deal default: the boosted Instagram target stays NULL
+ * ("follow the UGC deal") until Swello authorization resolves it
+ * (lib/swello/authorization.ts). Whatever the deal and the Page link say, the
+ * post lands SWELLO_PENDING and nothing throws. A post whose selection FAILS
+ * must not throw either: NULL is not caller consent. Only a value the CALLER
+ * wrote makes a failed selection throw.
  */
 import { beforeEach, expect, it, vi } from "vitest";
 const hooks = vi.hoisted(() => ({ check: vi.fn(), charge: vi.fn() }));
@@ -34,6 +34,7 @@ function fakeTx(facebookLinked: boolean | null, deal = true, opts: { status?: st
         .filter(t => t.scheduledPostId === where.scheduledPostId && (!("igFacebookCrosspost" in where) || t.igFacebookCrosspost === where.igFacebookCrosspost))
         .filter(() => !where.connectedAccount || Object.entries(where.connectedAccount).every(([k, v]) => (account as Record<string, unknown>)[k] === v))
         .map(t => ({ ...t, connectedAccount: { swelloAccountMapping: account.swelloAccountMapping } }))),
+      // Any cross-post write at creation lands here, so the test sees it.
       updateMany: vi.fn(async ({ where, data }: { where: { id: string; igFacebookCrosspost: null }; data: { igFacebookCrosspost: boolean } }) => {
         const t = targets.find(x => x.id === where.id && x.igFacebookCrosspost === where.igFacebookCrosspost);
         if (t) t.igFacebookCrosspost = data.igFacebookCrosspost;
@@ -49,29 +50,32 @@ const intent = (tx: unknown) => ({ origin: "CREATOR_API" as const, userId: "u1",
 beforeEach(() => vi.clearAllMocks());
 
 it.each([
-  { linked: true, deal: true, expected: true },
-  { linked: false, deal: true, expected: false },
-  { linked: null, deal: true, expected: false },
-  { linked: true, deal: false, expected: false },
-])("deal $deal + facebookLinked $linked → target $expected, SWELLO_PENDING, no throw", async ({ linked, deal, expected }) => {
+  { linked: true, deal: true },
+  { linked: false, deal: true },
+  { linked: null, deal: true },
+  { linked: true, deal: false },
+])("deal $deal + facebookLinked $linked → target stays NULL (follows the deal), SWELLO_PENDING, no throw", async ({ linked, deal }) => {
   const { tx, post, targets } = fakeTx(linked, deal);
   await expect(createScheduledPostRow(intent(tx), async () => ({ id: "p1" }))).resolves.toEqual({ id: "p1" });
-  expect(targets[0].igFacebookCrosspost).toBe(expected);
+  expect(targets[0].igFacebookCrosspost).toBeNull();
+  expect(tx.postTarget.updateMany).not.toHaveBeenCalled();
   expect(post.publishTransport).toBe("SWELLO_PENDING");
   // Swello authorization owns the debit, so the creation charge is deferred.
   expect(hooks.charge).not.toHaveBeenCalled();
 });
 
-it("a failed selection with only the INHERITED default does not throw, and charges normally", async () => {
+it("a failed selection with a NULL (follow-the-deal) target does not throw, and charges normally", async () => {
   const { tx, post, targets } = fakeTx(true, true, { status: "PENDING_APPROVAL" });
   await expect(createScheduledPostRow(intent(tx), async () => ({ id: "p1" }))).resolves.toEqual({ id: "p1" });
-  expect(targets[0].igFacebookCrosspost).toBe(true); // inherit still ran
+  expect(targets[0].igFacebookCrosspost).toBeNull();
+  expect(tx.postTarget.updateMany).not.toHaveBeenCalled();
   expect(post.publishTransport).toBeNull();
   expect(hooks.charge).toHaveBeenCalledOnce();
 });
 
-it("a failed selection still throws when the CALLER chose cross-post", async () => {
-  const { tx } = fakeTx(true, true, { status: "PENDING_APPROVAL", callerCrosspost: false });
+it.each([false, true])("a failed selection still throws when the CALLER chose cross-post %s", async callerCrosspost => {
+  const { tx, targets } = fakeTx(true, true, { status: "PENDING_APPROVAL", callerCrosspost });
   await expect(createScheduledPostRow(intent(tx), async () => ({ id: "p1" }))).rejects.toThrow("Explicit Swello consent could not retain its publishing transport.");
+  expect(targets[0].igFacebookCrosspost).toBe(callerCrosspost);
   expect(hooks.charge).not.toHaveBeenCalled();
 });

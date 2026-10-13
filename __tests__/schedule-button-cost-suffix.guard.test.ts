@@ -74,7 +74,11 @@ describe("the price is on the control that spends it", () => {
           expect(derived).toContain("existingPost?.premiumRail");
           expect(derived).toContain("existingPost.targets.filter");
           expect(derived).toContain('t.connectedAccount.platform === "INSTAGRAM"');
-          expect(derived).toContain("t.igFacebookCrosspost === true");
+          // A pre-send NULL target follows the UGC deal (fbOn), a stored value is
+          // the post's own choice; a sent target counts only what it stored.
+          expect(derived).toContain("fbOn(t)");
+          expect(src).toMatch(/const fbOn = \(t[^)]*\)[^=]*=>[\s\S]{0,400}previewsFacebookCrosspost\(t\.igFacebookCrosspost/);
+          expect(src).toMatch(/const fbOn = [\s\S]{0,400}t\.igFacebookCrosspost === true/);
         } else {
           expect(count).toBe("scheduleBillablePlatforms");
           expect(derived).toMatch(/^selectedAccounts\.size \+ \(premiumRail \?/);

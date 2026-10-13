@@ -7,6 +7,7 @@ import { evaluateEditGates, editGateRequestsForPost, EDIT_GATE_REQUEST_SELECT } 
 import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { lockSwelloOperationScopeInTx } from "./operation-journal";
 import { tikTokSoundUrlSchema } from "./tiktok-sound-settings";
+import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
 
 export class SwelloScheduleRefusal extends Error {
   constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "POST_NOT_READY" | "PLAN_INELIGIBLE" | "BOOSTED_BEYOND_TRIAL" | "VIDEO_NOT_READY" | "TARGET_NOT_READY" | "UNSUPPORTED_FACEBOOK" | "UNSUPPORTED_SETTINGS") {
@@ -72,7 +73,12 @@ export async function buildSwelloScheduleSnapshotInTx(
     const swelloYouTube = platform === "YOUTUBE" && target.swelloUseAccountDefaults === true;
     const swelloInstagram = platform === "INSTAGRAM" && typeof target.igFacebookCrosspost === "boolean";
     if (typeof target.igFacebookCrosspost === "boolean" && !swelloInstagram) return refuse("UNSUPPORTED_SETTINGS");
-    if (swelloYouTube && (!target.youtubeTitle?.trim() || target.youtubeTitle.length > 100)) return refuse("UNSUPPORTED_SETTINGS");
+    if (swelloYouTube && target.youtubeTitle != null && target.youtubeTitle.length > 100) return refuse("UNSUPPORTED_SETTINGS");
+    // A blank boosted title follows the caption (else the filename). This case
+    // was refused before, so no existing stamp contains it and every hash holds.
+    const title = swelloYouTube
+      ? (target.youtubeTitle?.trim() ? target.youtubeTitle : resolveYouTubeTitle({ caption: post.description, videoName: video.filename }) || "Untitled")
+      : platform === "YOUTUBE" && target.youtubeTitle !== null ? target.youtubeTitle : undefined;
     // Only explicit consent supersedes saved native interaction/privacy choices.
     // Commercial disclosure requirements are never discarded by this mode.
     if ((!swelloTikTok && !["INSTAGRAM", "YOUTUBE"].includes(platform)) || (target.swelloUseAccountDefaults === true && !swelloTikTok && !swelloYouTube) || (!swelloTikTok && (target.tiktokAllowComment || target.tiktokAllowDuet || target.tiktokAllowStitch)) || target.tiktokIsBrandOrganic || target.tiktokIsBrandedContent || (!swelloYouTube && target.youtubeCategoryId)) return refuse("UNSUPPORTED_SETTINGS");
@@ -90,7 +96,7 @@ export async function buildSwelloScheduleSnapshotInTx(
     // to Instagram-only. Derived from locked reads only, so a claim-time rebuild
     // reaches the same hash; the wire and billing both read facebookCrosspost.
     const facebookDowngraded = swelloInstagram && target.igFacebookCrosspost === true && current.facebookLinked !== true;
-    snapshots.push(Object.freeze({ targetId: target.id, connectedAccountId: target.connectedAccountId, accountMappingId: current.id, remoteAccountId: current.remoteAccountId, platform: current.platform, ...(swelloInstagram ? { facebookCrosspost: target.igFacebookCrosspost! && !facebookDowngraded } : {}), ...(facebookDowngraded ? { facebookDowngraded: true as const } : {}), ...(swelloTikTok || swelloYouTube ? { swelloUseAccountDefaults: true } : {}), ...(swelloTikTok && target.tiktokSoundUrl != null ? { soundUrl: target.tiktokSoundUrl } : {}), ...(platform === "YOUTUBE" && target.youtubeTitle !== null ? { title: target.youtubeTitle } : {}) }));
+    snapshots.push(Object.freeze({ targetId: target.id, connectedAccountId: target.connectedAccountId, accountMappingId: current.id, remoteAccountId: current.remoteAccountId, platform: current.platform, ...(swelloInstagram ? { facebookCrosspost: target.igFacebookCrosspost! && !facebookDowngraded } : {}), ...(facebookDowngraded ? { facebookDowngraded: true as const } : {}), ...(swelloTikTok || swelloYouTube ? { swelloUseAccountDefaults: true } : {}), ...(swelloTikTok && target.tiktokSoundUrl != null ? { soundUrl: target.tiktokSoundUrl } : {}), ...(title !== undefined ? { title } : {}) }));
   }
   return Object.freeze({
     // Canonical publishing facts, not the row's generic edit clock. Link mint/
