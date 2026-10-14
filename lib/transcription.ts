@@ -37,8 +37,10 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import { ReferenceVideoType } from "@prisma/client";
+import { UnrecoverableError } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import {
+  EmptyTranscriptError,
   needsAudioExtraction,
   processedAudioSeconds,
   requestGroqTranscription,
@@ -895,6 +897,21 @@ export async function transcribeFromMedia(
   } finally {
     await rm(spoolDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/**
+ * What the transcribe-video job throws for a failed `transcribeFromMedia`.
+ *
+ * A no-speech result (Groq returned no words, or every segment was invented
+ * text) is FINAL: the same file gives the same answer, so a BullMQ retry
+ * (`attempts: 2`) only sent it to Groq a second time and booked its minutes
+ * twice. It becomes an `UnrecoverableError` with the SAME message, so the
+ * job's failedReason still maps to "We couldn't hear any speech in this
+ * video." in /api/transcribe's dead-job branch. Everything else is returned
+ * untouched and retries as before.
+ */
+export function transcribeJobError(err: unknown): unknown {
+  return err instanceof EmptyTranscriptError ? new UnrecoverableError(err.message) : err;
 }
 
 /**

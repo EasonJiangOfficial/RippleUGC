@@ -20,6 +20,7 @@ import {
 import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";
 import {
   transcribeFromMedia,
+  transcribeJobError,
   sweepStaleTranscriptionTempDirs,
 } from "@/lib/transcription";
 import { publishTranscriptEvent } from "@/lib/redis-pubsub";
@@ -341,9 +342,10 @@ const transcribeWorker = new Worker<TranscribeJobData>(
         // the route's real verdict (502, or the 429 a budget denial deserves)
         // instead of polling out its whole window against a dead job. The
         // publish must not change how the job itself fails, so the original
-        // error is rethrown untouched for withWorkerAlerts / BullMQ retry.
+        // error is rethrown for withWorkerAlerts / BullMQ retry — except a
+        // no-speech result, which is final (see transcribeJobError).
         publishTranscriptEvent(videoId, typeLabel, { status: "failed" });
-        throw err;
+        throw transcribeJobError(err);
       }
       console.log(`[transcribe] Video ${videoId} transcribed (${typeLabel})`);
       // Replaces the client's WAIT with a PUSH — see lib/redis-pubsub.ts's

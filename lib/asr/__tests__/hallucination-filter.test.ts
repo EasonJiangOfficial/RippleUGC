@@ -46,8 +46,16 @@ describe("real speech is never dropped (verifier's hf.mts cases)", () => {
     });
   }
 
-  it("a stock phrase that is thin but has no second signal is kept (segment 0 is never isolated)", () => {
-    const out = filterHallucinatedSegments([seg(0, 30, " Thank you.", -0.36)], "x");
+  it("a stock phrase thin but under 10 s with no second signal is kept (segment 0 is never isolated)", () => {
+    const out = filterHallucinatedSegments([seg(0, 9, " Thank you.", -0.36), seg(9, 12, " Real words here.")], "x");
+    expect(out.dropped).toEqual([]);
+  });
+
+  it("rule (b) needs BOTH a >= 10 s gap and low confidence: a confident 'Thank you.' after 12 s of music is kept", () => {
+    const out = filterHallucinatedSegments(
+      [seg(0, 4, " That's the recipe."), seg(16, 16.8, " Thank you.", -0.2)],
+      "x",
+    );
     expect(out.dropped).toEqual([]);
   });
 
@@ -112,10 +120,15 @@ describe("real Groq outputs (fixtures)", () => {
     expect(out.dropped.map((d) => d.reason)).toEqual(["stock", "stock", "stock", "empty"]);
   });
 
-  it("200 s tone, mp3: six repeats dropped; the FIRST 'Thank you.' (avg_logprob -0.36, segment 0) has no second signal and is kept", () => {
+  it("200 s tone, mp3: all seven dropped; segment 0 (avg_logprob -0.36, 2 words over 30 s) by rule (c)", () => {
     const out = run(fixtures.tone200s_mp3 as Fixture);
-    expect(out.dropped).toHaveLength(6);
-    expect(out.text).toBe("Thank you.");
+    expect(out.dropped).toHaveLength(7);
+    expect(out.text).toBe("");
+  });
+
+  it("rule (c): a stock phrase over >= 10 s at < 0.2 words/s, even as segment 0 with good confidence", () => {
+    const out = filterHallucinatedSegments([seg(0, 30, " Thank you.", -0.2), seg(30, 33, " Real words.")], "x");
+    expect(out.dropped.map((d) => d.reason)).toEqual(["stock"]);
   });
 
   it("drops the 'Thank you.' invented over the 10.9 s music tail of a 7.9-minute talk", () => {
@@ -124,18 +137,21 @@ describe("real Groq outputs (fixtures)", () => {
     expect(out.text.endsWith("it gives me my whole week back.")).toBe(true);
   });
 
-  it("59 s clip: the short invented tail ' you' is KEPT under the ruling (0.5 s, not stretched thin); Groq text verbatim", () => {
+  it("59 s clip: drops the ' you' invented over the music tail (15.8 s gap, avg_logprob -0.81: rule b)", () => {
     const f = fixtures.speechMusicTail_ogg as Fixture;
+    expect(f.text.trim().endsWith("costs nothing. you")).toBe(true);
     const out = run(f);
-    expect(out.dropped).toEqual([]);
-    expect(out.text).toBe(f.text);
+    expect(out.dropped).toEqual([expect.objectContaining({ text: " you", reason: "stock" })]);
+    expect(out.text.endsWith("and it costs nothing.")).toBe(true);
   });
 
-  it("the real spoken 'Thank you.' is kept, ogg and mp3", () => {
+  it("keeps the REAL spoken 'Thank you.' and drops only the invented second one, ogg and mp3", () => {
     for (const f of [fixtures.speechThankYouMusicTail_ogg, fixtures.speechThankYouMusicTail_mp3] as Fixture[]) {
+      expect(f.text.trim().endsWith("Thank you. Thank you.")).toBe(true);
       const out = run(f);
-      expect(out.dropped).toEqual([]);
-      expect(out.text).toContain("it costs nothing. Thank you.");
+      expect(out.dropped).toHaveLength(1);
+      expect(out.dropped[0].start).toBeGreaterThan(58);
+      expect(out.text.endsWith("it costs nothing. Thank you.")).toBe(true);
     }
   });
 

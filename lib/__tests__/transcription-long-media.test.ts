@@ -71,7 +71,10 @@ import {
   resolveTranscriptionBytes,
   sweepStaleTranscriptionTempDirs,
   STALE_TRANSCRIBE_TEMP_DIR_MS,
+  transcribeJobError,
 } from "@/lib/transcription";
+import { UnrecoverableError } from "bullmq";
+import { transcribeFailureCopy } from "@/lib/inspiration/transcribe-failure-copy";
 import { ASR_DIRECT_UPLOAD_MAX_BYTES, EmptyTranscriptError } from "@/lib/groq-transcription";
 
 const MB = 1024 * 1024;
@@ -375,5 +378,27 @@ describe("sweepStaleTranscriptionTempDirs — worker boot cleanup", () => {
     const { deps } = fakeFs({ "rt-asr-a": { ageMs: 2 * STALE_TRANSCRIBE_TEMP_DIR_MS }, "rt-asr-b": { ageMs: 2 * STALE_TRANSCRIBE_TEMP_DIR_MS } });
     deps.rm.mockRejectedValueOnce(new Error("EBUSY"));
     await expect(sweepStaleTranscriptionTempDirs(deps)).resolves.toBe(1);
+  });
+});
+
+describe("transcribeJobError — a no-speech result does not retry", () => {
+  it("turns EmptyTranscriptError into an UnrecoverableError with the SAME message (the dead-job copy still says no speech)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => videoResponse(25 * MB)));
+    h.transcribeLargeMediaFile.mockRejectedValue(new EmptyTranscriptError(200.02));
+    const thrown = await transcribeFromMedia("v-silent").catch((e: unknown) => e);
+
+    const jobErr = transcribeJobError(thrown);
+    expect(jobErr).toBeInstanceOf(UnrecoverableError);
+    expect((jobErr as Error).message).toBe("No transcript could be extracted from the audio");
+    // What BullMQ stores as failedReason, read back by /api/transcribe:
+    expect(transcribeFailureCopy((jobErr as Error).message)).toBe(
+      "We couldn't hear any speech in this video.",
+    );
+  });
+
+  it("leaves every other failure retryable, untouched", () => {
+    const groq500 = new Error("Transcription service error (500)");
+    expect(transcribeJobError(groq500)).toBe(groq500);
+    expect(transcribeJobError(groq500)).not.toBeInstanceOf(UnrecoverableError);
   });
 });
