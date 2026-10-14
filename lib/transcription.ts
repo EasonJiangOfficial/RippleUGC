@@ -91,6 +91,71 @@ export const MEDIA_TOO_LARGE_MESSAGE =
   "The video is too large to transcribe (over 1 GB).";
 
 /**
+ * Temp-dir prefixes the worker's transcription creates: the per-job spool dir
+ * (`transcribeFromMedia`) and yt-dlp's download dir (`downloadViaYtDlp`).
+ * Both can hold up to {@link WORKER_MAX_MEDIA_BYTES} if a job is killed.
+ */
+export const TRANSCRIBE_TEMP_DIR_PREFIXES = ["rt-asr-", "rt-transcribe-"] as const;
+
+/** A transcription temp dir untouched this long belongs to a dead job. */
+export const STALE_TRANSCRIBE_TEMP_DIR_MS = 60 * 60 * 1000;
+
+/** Injectable for tests; defaults are the real fs, os.tmpdir() and clock. */
+export interface TempDirSweepDeps {
+  dir: string;
+  now: () => number;
+  readdir: (dir: string) => Promise<string[]>;
+  stat: (path: string) => Promise<{ mtimeMs: number; isDirectory(): boolean }>;
+  rm: (path: string) => Promise<void>;
+}
+
+/**
+ * Remove transcription temp dirs older than an hour (worker boot). A job's
+ * own `finally` removes its dir; this catches the ones a killed process
+ * left. Age is the dir's mtime, which moves whenever a file is added to it,
+ * and no job runs near an hour (yt-dlp times out at 2 min, ffmpeg at 10).
+ * Never throws; logs and returns the count removed.
+ */
+export async function sweepStaleTranscriptionTempDirs(
+  deps: Partial<TempDirSweepDeps> = {},
+): Promise<number> {
+  const d: TempDirSweepDeps = {
+    dir: tmpdir(),
+    now: Date.now,
+    readdir: (dir) => readdir(dir),
+    stat: (path) => stat(path),
+    rm: (path) => rm(path, { recursive: true, force: true }),
+    ...deps,
+  };
+  let removed = 0;
+  try {
+    const names = await d.readdir(d.dir);
+    for (const name of names) {
+      if (!TRANSCRIBE_TEMP_DIR_PREFIXES.some((p) => name.startsWith(p))) continue;
+      const path = join(d.dir, name);
+      try {
+        const st = await d.stat(path);
+        if (!st.isDirectory()) continue;
+        if (d.now() - st.mtimeMs < STALE_TRANSCRIBE_TEMP_DIR_MS) continue;
+        await d.rm(path);
+        removed++;
+      } catch {
+        // Gone already, or not ours to remove: skip it.
+      }
+    }
+  } catch (err) {
+    console.warn(
+      `[transcribe] temp-dir sweep could not read ${d.dir}: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return removed;
+  }
+  console.log(`[transcribe] temp-dir sweep removed ${removed} stale dir(s) from ${d.dir}`);
+  return removed;
+}
+
+/**
  * Media found by the byte ladder: in memory when it can be uploaded to Groq
  * as-is, or spilled to a file (worker only) when it needs its audio extracted.
  */
@@ -401,6 +466,29 @@ export async function persistTranscript(
   await prisma.publicCreatorVideo.update({ where: { id: videoId }, data: { transcript } });
 }
 
+/**
+ * Store a freshly-resolved direct media URL on the row (the column's
+ * documented purpose: "direct video CDN URL (for transcription)"), with the
+ * same table switch as {@link persistTranscript}. The route calls this before
+ * handing an oversize video to the worker, so the worker's FIRST rung (the
+ * stored mediaUrl) reuses the resolve the route already paid for. If it has
+ * expired by then, the worker falls through to its paid rungs as before.
+ *
+ * Safe for playback: lib/inspiration/media-proxy.ts never plays a TikTok
+ * row's stored mediaUrl, and reuses an Instagram one only after a live probe.
+ */
+export async function persistMediaUrl(
+  videoId: string,
+  referenceType: ReferenceVideoType,
+  mediaUrl: string,
+): Promise<void> {
+  if (referenceType === ReferenceVideoType.TREND_VIDEO) {
+    await prisma.trendVideo.update({ where: { id: videoId }, data: { mediaUrl } });
+    return;
+  }
+  await prisma.publicCreatorVideo.update({ where: { id: videoId }, data: { mediaUrl } });
+}
+
 /** What {@link resolveTranscriptionBytes} found, and where. */
 export interface ResolvedTranscriptionBytes {
   readonly bytes: ArrayBuffer | null;
@@ -410,6 +498,14 @@ export interface ResolvedTranscriptionBytes {
   readonly quotaRefusal: string | null;
   /** True when the ladder stopped because the video is over `maxBytes`. */
   readonly oversize: boolean;
+  /**
+   * The direct media URL the media (or the oversize answer) came from: the
+   * stored `mediaUrl`, or a FRESH one a paid rung resolved (TikTok RapidAPI,
+   * Instagram RapidAPI). Null for yt-dlp (no URL) and when nothing was found.
+   * The route stores a fresh one on the row before handing an oversize video
+   * to the worker, so the worker does not pay for the same resolve again.
+   */
+  readonly sourceUrl: string | null;
 }
 
 /** What {@link resolveTranscriptionMedia} found: bytes OR a spilled file. */
@@ -481,22 +577,30 @@ export async function resolveTranscriptionMedia(
   let rung = "none";
   let quotaRefusal: string | null = null;
   let oversize = false;
-  const take = (result: DownloadResult, name: string) => {
-    if (result === "oversize") oversize = true;
-    else if (result) {
+  let sourceUrl: string | null = null;
+  const take = (result: DownloadResult, name: string, url: string | null) => {
+    if (result === "oversize") {
+      oversize = true;
+      sourceUrl = url;
+    } else if (result) {
       media = result;
       rung = name;
+      sourceUrl = url;
     }
   };
   const searching = () => !media && !oversize;
 
   if (video.mediaUrl) {
-    take(await downloadMedia(video.mediaUrl, maxBytes, spoolDir), "mediaUrl");
+    take(
+      await downloadMedia(video.mediaUrl, maxBytes, spoolDir),
+      "mediaUrl",
+      video.mediaUrl,
+    );
   }
 
   if (searching() && video.postUrl && isMirrorableTikTokPageUrl(video.postUrl)) {
     const attempt = await downloadTikTokViaRapidApi(video.postUrl, maxBytes, spoolDir);
-    take(attempt.media, "rapidapi");
+    take(attempt.media, "rapidapi", attempt.url);
     quotaRefusal = attempt.quotaRefusal;
   }
 
@@ -506,15 +610,17 @@ export async function resolveTranscriptionMedia(
   // certainly fail here too (datacenter IP), but it costs nothing then and
   // still covers local/dev runs on a residential network.
   if (searching() && allowYtDlp && video.postUrl) {
-    take(await downloadViaYtDlp(video.postUrl, maxBytes, spoolDir), "yt-dlp");
+    take(await downloadViaYtDlp(video.postUrl, maxBytes, spoolDir), "yt-dlp", null);
   }
 
   if (searching() && video.postUrl && isInstagramPostUrl(video.postUrl)) {
     const fresh = await resolveInstagramMediaUrl(video.postUrl);
-    if (fresh) take(await downloadMedia(fresh, maxBytes, spoolDir), "ig-rapidapi");
+    if (fresh) {
+      take(await downloadMedia(fresh, maxBytes, spoolDir), "ig-rapidapi", fresh);
+    }
   }
 
-  return { media, rung, quotaRefusal, oversize };
+  return { media, rung, quotaRefusal, oversize, sourceUrl };
 }
 
 /** A public instagram.com post / reel / IGTV permalink. */
@@ -781,6 +887,14 @@ export const TIKTOK_DOWNLOAD_QUOTA_MESSAGE =
 /** Outcome of the RapidAPI rung: media, or the reason there is none. */
 interface TikTokRapidApiDownload {
   media: DownloadResult;
+  /**
+   * The resolved `play` URL the bytes came from. Reusable by a later fetch:
+   * tiktok-api23 serves it on v16m.tiktokcdn-us.com, fetchable with no
+   * special headers (lib/scrape/tiktok-inspiration.ts#resolveTikTokPlayableUrl),
+   * and both Vercel and the Railway worker already download it with a plain
+   * fetch. It is signed, so it expires; its lifetime is not measured.
+   */
+  url: string | null;
   /** Set only when the download-endpoint quota refused this tier. */
   quotaRefusal: string | null;
 }
@@ -846,7 +960,7 @@ async function downloadTikTokViaRapidApi(
     console.warn(
       "[transcription] no RAPIDAPI_KEY configured — cannot resolve TikTok media",
     );
-    return { media: null, quotaRefusal: null };
+    return { media: null, quotaRefusal: null, url: null };
   }
 
   // Checked BEFORE the loop purely so the refusal can be reported as itself.
@@ -859,7 +973,7 @@ async function downloadTikTokViaRapidApi(
       `[transcription] TikTok download quota ceiling reached ` +
         `(${quota.spent}/${quota.limit}) — skipping resolve for ${postUrl}`,
     );
-    return { media: null, quotaRefusal: TIKTOK_DOWNLOAD_QUOTA_MESSAGE };
+    return { media: null, quotaRefusal: TIKTOK_DOWNLOAD_QUOTA_MESSAGE, url: null };
   }
 
   for (let attempt = 1; attempt <= TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS; attempt++) {
@@ -873,6 +987,7 @@ async function downloadTikTokViaRapidApi(
       return {
         media: await downloadMedia(resolved.url, maxBytes, spoolDir),
         quotaRefusal: null,
+        url: resolved.url,
       };
     }
     if (attempt < TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS) {
@@ -886,7 +1001,7 @@ async function downloadTikTokViaRapidApi(
     `[transcription] RapidAPI resolve failed for ${postUrl} after ` +
       `${TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS} attempts`,
   );
-  return { media: null, quotaRefusal: null };
+  return { media: null, quotaRefusal: null, url: null };
 }
 
 /**

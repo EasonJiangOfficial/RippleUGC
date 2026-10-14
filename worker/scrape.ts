@@ -18,7 +18,10 @@ import {
   Looter2PaymentRequiredError,
 } from "@/lib/scrape/looter2";
 import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";
-import { transcribeFromMedia } from "@/lib/transcription";
+import {
+  transcribeFromMedia,
+  sweepStaleTranscriptionTempDirs,
+} from "@/lib/transcription";
 import { publishTranscriptEvent } from "@/lib/redis-pubsub";
 import type { ScrapeJobData, TranscribeJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
@@ -375,5 +378,11 @@ transcribeWorker.on("completed", (job) => {
 });
 
 console.log("[transcribe-worker] Ready — listening for transcribe-video jobs");
+
+// A job killed mid-run (deploy, OOM, crash) never reaches its `finally`, so
+// its temp dir (a spilled download of up to 1 GiB) would sit in /tmp until
+// the container is replaced. Sweep dirs older than an hour at boot.
+// Best-effort and never throws; it logs how many it removed.
+void sweepStaleTranscriptionTempDirs();
 
 export { transcribeWorker };

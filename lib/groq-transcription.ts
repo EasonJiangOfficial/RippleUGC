@@ -165,12 +165,11 @@ export async function requestGroqTranscription(
   formData.append("response_format", "verbose_json");
   // Greedy decoding: no sampled guesses over music or silence.
   formData.append("temperature", "0");
-  // Segments feed the invented-text filter below. Words are requested too
-  // (accepted on both the file and the url path, measured 2026-10-13), but
-  // the filter does not read them: on the measured invented text their
-  // timings ranged from 0.02 s to 21.8 s per word, so they separated nothing.
-  formData.append("timestamp_granularities[]", "word");
-  formData.append("timestamp_granularities[]", "segment");
+  // No `timestamp_granularities[]`: verbose_json already returns the
+  // segments the invented-text filter below reads (measured 2026-10-13 with
+  // no granularity sent). Word timestamps were tried and dropped: on the
+  // measured invented text they ran 0.02 s to 21.8 s per word, so they
+  // separated nothing, and they add ~200 KB per 15 minutes of audio.
 
   const groqResponse = await fetch(GROQ_TRANSCRIPTIONS_URL, {
     method: "POST",

@@ -121,8 +121,10 @@ describe("resolveTranscriptionBytes", () => {
       bytes: null,
       rung: "none",
       quotaRefusal: null,
-      // Added 2026-10-13: the ladder now also says when it stopped on size.
+      // Added 2026-10-13: the ladder now also says when it stopped on size,
+      // and which direct URL the media came from.
       oversize: false,
+      sourceUrl: null,
     });
   });
 
@@ -140,7 +142,13 @@ describe("resolveTranscriptionBytes", () => {
       { mediaUrl: "https://cdn.example/long.mp4", postUrl: IG_POST },
       { allowYtDlp: false, maxBytes: limit },
     );
-    expect(out).toEqual({ bytes: null, rung: "none", quotaRefusal: null, oversize: true });
+    expect(out).toEqual({
+      bytes: null,
+      rung: "none",
+      quotaRefusal: null,
+      oversize: true,
+      sourceUrl: "https://cdn.example/long.mp4",
+    });
     // The Instagram rung would fetch the SAME video again — never tried.
     expect(fetchInstagramPostViaRapidApiDetailedMock).not.toHaveBeenCalled();
     expect(global.fetch).toHaveBeenCalledTimes(1);

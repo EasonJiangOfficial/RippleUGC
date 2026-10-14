@@ -128,7 +128,7 @@ describe("transcribeBufferWithGroqDetailed — F5: carries the REAL duration for
  * route inline upload, URL path) goes through. Fixtures are real responses.
  */
 describe("requestGroqTranscription — no freestyle", () => {
-  it("asks Groq for temperature 0 and word + segment timestamps on verbose_json", async () => {
+  it("asks Groq for temperature 0 on verbose_json, and no word timestamps (the filter reads segments only)", async () => {
     const spy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response(JSON.stringify({ text: "hi", duration: 2 })));
@@ -136,7 +136,9 @@ describe("requestGroqTranscription — no freestyle", () => {
     const form = spy.mock.calls[0][1]!.body as FormData;
     expect(form.get("response_format")).toBe("verbose_json");
     expect(form.get("temperature")).toBe("0");
-    expect(form.getAll("timestamp_granularities[]")).toEqual(["word", "segment"]);
+    // Moved 2026-10-13 (same day): word + segment granularities were sent;
+    // the filter never read the words, so they are no longer requested.
+    expect(form.getAll("timestamp_granularities[]")).toEqual([]);
   });
 
   it("returns the script without the ' you' invented over the music tail", async () => {

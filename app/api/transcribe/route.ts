@@ -68,6 +68,7 @@ import {
   attributionReasonForReferenceType,
   loadReferenceVideoMedia,
   persistTranscript,
+  persistMediaUrl,
 } from "@/lib/transcription";
 import { fetchNativeCaptionTranscript } from "@/lib/inspiration/native-captions";
 import { ASR_DIRECT_UPLOAD_MAX_BYTES } from "@/lib/groq-transcription";
@@ -334,14 +335,31 @@ export async function POST(req: NextRequest) {
   // at the Content-Length check (or mid-stream) and the job goes to the
   // worker, which extracts the audio with ffmpeg (absent here).
   {
-    const { bytes: videoBuffer, oversize } = await resolveTranscriptionBytes(
-      video,
-      { allowYtDlp: false, maxBytes: ASR_DIRECT_UPLOAD_MAX_BYTES },
-    );
+    const {
+      bytes: videoBuffer,
+      oversize,
+      sourceUrl,
+    } = await resolveTranscriptionBytes(video, {
+      allowYtDlp: false,
+      maxBytes: ASR_DIRECT_UPLOAD_MAX_BYTES,
+    });
     if (oversize) {
       console.log(
         `[transcribe] media over the ${ASR_DIRECT_UPLOAD_MAX_BYTES}-byte direct-upload limit; handing to the worker videoId=${videoId}`,
       );
+      // A paid rung (TikTok/Instagram RapidAPI) resolved a FRESH url to find
+      // that out. Store it so the worker's first rung (the stored mediaUrl)
+      // reuses it instead of spending the scarce TikTok download quota again.
+      // Best-effort: on a failed write the worker simply resolves again.
+      if (sourceUrl && sourceUrl !== video.mediaUrl) {
+        await persistMediaUrl(videoId, referenceType, sourceUrl).catch((err) => {
+          console.warn(
+            `[transcribe] could not store the resolved mediaUrl videoId=${videoId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        });
+      }
     }
     if (videoBuffer) {
       try {
