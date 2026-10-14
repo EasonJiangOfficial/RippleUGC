@@ -18,7 +18,11 @@ import {
   Looter2PaymentRequiredError,
 } from "@/lib/scrape/looter2";
 import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";
-import { transcribeFromMedia } from "@/lib/transcription";
+import {
+  transcribeFromMedia,
+  transcribeJobError,
+  sweepStaleTranscriptionTempDirs,
+} from "@/lib/transcription";
 import { publishTranscriptEvent } from "@/lib/redis-pubsub";
 import type { ScrapeJobData, TranscribeJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
@@ -323,7 +327,7 @@ const transcribeWorker = new Worker<TranscribeJobData>(
       }),
     },
     async (job: Job<TranscribeJobData>) => {
-      const { videoId, referenceType } = job.data;
+      const { videoId, referenceType, hintMediaUrl } = job.data;
       // referenceType is optional on TranscribeJobData (absent on jobs
       // enqueued before this field existed) — transcribeFromMedia defaults a
       // missing value to PUBLIC_CREATOR_VIDEO, so an in-flight legacy job
@@ -332,15 +336,16 @@ const transcribeWorker = new Worker<TranscribeJobData>(
       const typeLabel = referenceType ?? "PUBLIC_CREATOR_VIDEO";
       console.log(`[transcribe] Processing video ${videoId} (${typeLabel})`);
       try {
-        await transcribeFromMedia(videoId, referenceType);
+        await transcribeFromMedia(videoId, referenceType, { hintMediaUrl });
       } catch (err) {
         // Push the FAILURE too, so a waiting client re-POSTs at once and gets
         // the route's real verdict (502, or the 429 a budget denial deserves)
         // instead of polling out its whole window against a dead job. The
         // publish must not change how the job itself fails, so the original
-        // error is rethrown untouched for withWorkerAlerts / BullMQ retry.
+        // error is rethrown for withWorkerAlerts / BullMQ retry — except a
+        // no-speech result, which is final (see transcribeJobError).
         publishTranscriptEvent(videoId, typeLabel, { status: "failed" });
-        throw err;
+        throw transcribeJobError(err);
       }
       console.log(`[transcribe] Video ${videoId} transcribed (${typeLabel})`);
       // Replaces the client's WAIT with a PUSH — see lib/redis-pubsub.ts's
@@ -375,5 +380,11 @@ transcribeWorker.on("completed", (job) => {
 });
 
 console.log("[transcribe-worker] Ready — listening for transcribe-video jobs");
+
+// A job killed mid-run (deploy, OOM, crash) never reaches its `finally`, so
+// its temp dir (a spilled download of up to 500 MB) would sit in /tmp until
+// the container is replaced. Sweep dirs older than an hour at boot.
+// Best-effort and never throws; it logs how many it removed.
+void sweepStaleTranscriptionTempDirs();
 
 export { transcribeWorker };

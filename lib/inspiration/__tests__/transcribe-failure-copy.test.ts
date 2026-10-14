@@ -16,7 +16,11 @@ import {
   TRANSCRIBE_FAILURE_UNREACHABLE,
   TRANSCRIBE_FAILURE_QUOTA,
   TRANSCRIBE_FAILURE_NO_AUDIO,
+  TRANSCRIBE_FAILURE_TOO_LARGE,
+  TRANSCRIBE_FAILURE_NO_SPEECH,
 } from "@/lib/inspiration/transcribe-failure-copy";
+import { MEDIA_TOO_LARGE_MESSAGE } from "@/lib/transcription";
+import { EmptyTranscriptError } from "@/lib/groq-transcription";
 
 /** Every real reason string this path is known to carry. */
 const REAL_REASONS = [
@@ -34,6 +38,10 @@ const REAL_REASONS = [
   // Groq's answer to a video-only file — what the owner's carousel really hit
   // once the environment mix-up was out of the way.
   'Transcription service error (400): {"error":{"message":"no audio track found in file","type":"invalid_request_error"}}',
+  // The worker's long-media path (2026-10-13).
+  "The video is too large to transcribe (over 500 MB).",
+  "No transcript could be extracted from the audio",
+  "Audio extraction failed: /tmp/rt-asr-x/download-1: Invalid data found when processing input",
 ];
 
 describe("transcribeFailureCopy", () => {
@@ -110,6 +118,31 @@ describe("transcribeFailureCopy", () => {
     // No false promise that waiting or retrying changes anything.
     expect(copy).not.toMatch(/try again|later|few minutes/i);
     expect(copy).toMatch(/no sound/i);
+  });
+
+  /**
+   * The verifier's copy.mts repro (2026-10-13): these two reached the creator
+   * as "Please try again", a retry that can never succeed.
+   */
+  it("says an over-cap video is too LARGE (the cap is file size, not length), without inviting a retry", () => {
+    expect(transcribeFailureCopy(MEDIA_TOO_LARGE_MESSAGE)).toBe(TRANSCRIBE_FAILURE_TOO_LARGE);
+    expect(TRANSCRIBE_FAILURE_TOO_LARGE).toBe("This video is too large to transcribe.");
+    expect(TRANSCRIBE_FAILURE_TOO_LARGE).not.toMatch(/try again|later/i);
+  });
+
+  it("says no speech was heard when Groq returned nothing (or everything was invented text)", () => {
+    expect(transcribeFailureCopy(new EmptyTranscriptError(125).message)).toBe(
+      TRANSCRIBE_FAILURE_NO_SPEECH,
+    );
+    expect(TRANSCRIBE_FAILURE_NO_SPEECH).not.toMatch(/try again|later/i);
+  });
+
+  it("keeps an audio-extraction failure on the generic line", () => {
+    expect(
+      transcribeFailureCopy(
+        "Audio extraction failed: /tmp/rt-asr-x/download-1: Invalid data found when processing input",
+      ),
+    ).toBe(TRANSCRIBE_FAILURE_GENERIC);
   });
 
   it("falls back to the generic line for an unrecognised reason", () => {

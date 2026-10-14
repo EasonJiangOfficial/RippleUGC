@@ -127,6 +127,9 @@ const fsMock = vi.hoisted(() => ({
   readdir: vi.fn(),
   readFile: vi.fn(),
   rm: vi.fn(),
+  // Added 2026-10-13: on the worker, downloadViaYtDlp stats the produced file
+  // to decide memory (<= 24 MB) vs spill-to-file. Sized from `ytDlpFile`.
+  stat: vi.fn(),
 }));
 vi.mock("fs/promises", () => fsMock);
 
@@ -268,6 +271,9 @@ beforeEach(() => {
   fsMock.readFile.mockImplementation(async () =>
     ytDlpFile ? ytDlpFile.bytes : Buffer.alloc(0),
   );
+  fsMock.stat.mockImplementation(async () => ({
+    size: ytDlpFile ? ytDlpFile.bytes.length : 0,
+  }));
 });
 
 describe("transcribeFromMedia", () => {

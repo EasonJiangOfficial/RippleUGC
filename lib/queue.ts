@@ -290,6 +290,13 @@ export interface TranscribeJobData {
    * keeps transcribing correctly instead of throwing on an undefined type.
    */
   referenceType?: ReferenceVideoType;
+  /**
+   * Optional: a direct media URL the route already resolved (and paid for)
+   * before handing an oversize video to the worker. The worker tries it
+   * first and falls through to its normal rungs if it has expired. Absent on
+   * every other enqueue, so their payload is byte-identical to before.
+   */
+  hintMediaUrl?: string;
 }
 
 /**
@@ -325,6 +332,7 @@ export function transcribeJobId(
 export async function enqueueTranscription(
   videoId: string,
   referenceType?: ReferenceVideoType,
+  { hintMediaUrl }: { hintMediaUrl?: string } = {},
 ): Promise<void> {
   // ⛳ NOT a bare `add()` — see `addWithoutCorpse`. `attempts: 2` +
   // `removeOnFail: { count: 200 }` means a job that exhausts its retries (a
@@ -336,7 +344,8 @@ export async function enqueueTranscription(
   await addWithoutCorpse(
     transcribeQueue,
     "transcribe-video",
-    { videoId, referenceType } satisfies TranscribeJobData,
+    // The jobId stays deterministic: the hint never changes which job it is.
+    { videoId, referenceType, hintMediaUrl } satisfies TranscribeJobData,
     { jobId: transcribeJobId(videoId, referenceType) },
     ["failed"],
   );

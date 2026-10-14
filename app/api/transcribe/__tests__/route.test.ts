@@ -95,6 +95,7 @@ vi.mock("@/lib/transcribe-budget", async () => {
 
 import { POST } from "@/app/api/transcribe/route";
 import { AsrBudgetExhaustedError } from "@/lib/transcribe-budget";
+import { EmptyTranscriptError } from "@/lib/groq-transcription";
 import {
   TRANSCRIBE_FAILURE_UNREACHABLE,
   TRANSCRIBE_FAILURE_NOT_FOUND,
@@ -279,6 +280,22 @@ describe("POST /api/transcribe — inline success reconciles + caches", () => {
     expect(saveCachedTranscriptMock).not.toHaveBeenCalled();
     expect(persistTranscriptMock).not.toHaveBeenCalled();
   });
+
+  it("books the minutes Groq processed when it found no speech (or the filter left nothing), instead of refunding them", async () => {
+    transcribeBufferWithGroqDetailedMock.mockRejectedValue(new EmptyTranscriptError(125.02));
+    const res = await POST(makeReq({ videoId: "v1" }));
+    expect(res.status).toBe(502);
+    expect(reconcileMock).toHaveBeenCalledWith(125.02);
+    expect(releaseMock).not.toHaveBeenCalled();
+    expect((await res.json()).error).toBe("We couldn't hear any speech in this video.");
+  });
+
+  it("still refunds when Groq processed but reported no duration", async () => {
+    transcribeBufferWithGroqDetailedMock.mockRejectedValue(new EmptyTranscriptError(null));
+    await POST(makeReq({ videoId: "v1" }));
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+    expect(reconcileMock).not.toHaveBeenCalled();
+  });
 });
 
 /**
@@ -335,12 +352,77 @@ describe("POST /api/transcribe — native captions rung", () => {
 });
 
 describe("POST /api/transcribe — inline resolve without yt-dlp", () => {
-  it("asks the shared ladder for bytes with yt-dlp DISABLED (no binary on Vercel)", async () => {
+  it("asks the shared ladder for bytes with yt-dlp DISABLED (no binary on Vercel), capped at Groq's 24 MB direct-upload limit", async () => {
     await POST(makeReq({ videoId: "v1" }));
+    // Moved 2026-10-13: the call used to pass `{ allowYtDlp: false }` only, so
+    // the inline path downloaded up to MAX_MEDIA_BYTES (100 MB) and uploaded
+    // all of it; Groq resets anything over 25 MB.
     expect(resolveTranscriptionBytesMock).toHaveBeenCalledWith(
       expect.objectContaining({ postUrl: VIDEO.postUrl }),
-      { allowYtDlp: false },
+      { allowYtDlp: false, maxBytes: 24 * 1024 * 1024 },
     );
+  });
+
+  it("hands media over the 24 MB limit to the worker (202 + enqueue) instead of uploading it", async () => {
+    // What the ladder returns when Content-Length (or the streamed total) is
+    // over the cap: no bytes, oversize. Measured: a 31.9 MB / 92 MB mp4
+    // upload is reset by Groq (ERR_HTTP2_STREAM_ERROR), which used to reach
+    // the creator as a 502.
+    resolveTranscriptionBytesMock.mockResolvedValue({
+      bytes: null,
+      rung: "none",
+      quotaRefusal: null,
+      oversize: true,
+    });
+    const res = await POST(makeReq({ videoId: "v1" }));
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ status: "processing" });
+    expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
+    expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "PUBLIC_CREATOR_VIDEO");
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+    expect(reconcileMock).not.toHaveBeenCalled();
+    // No fresh url was resolved: no hint, the payload is the plain one.
+    expect(enqueueTranscriptionMock.mock.calls[0]).toHaveLength(2);
+  });
+
+  it("hands the FRESH url a paid rung resolved to the worker in the JOB DATA, never onto the row", async () => {
+    const play = "https://v16m.tiktokcdn-us.com/abc123/video.mp4";
+    loadReferenceVideoMediaMock.mockResolvedValue({
+      ...VIDEO,
+      mediaUrl: null,
+      postUrl: "https://www.tiktok.com/@a/video/7536363030020361527",
+    });
+    resolveTranscriptionBytesMock.mockResolvedValue({
+      bytes: null,
+      rung: "none",
+      quotaRefusal: null,
+      oversize: true,
+      sourceUrl: play,
+    });
+
+    const res = await POST(makeReq({ videoId: "v1", referenceType: "TREND_VIDEO" }));
+
+    expect(res.status).toBe(202);
+    expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "TREND_VIDEO", {
+      hintMediaUrl: play,
+    });
+    // The row is never written: no expiring CDN url leaks into videos-list,
+    // reference snapshots, or URL-path enrichment, and a good stored
+    // mediaUrl is never overwritten.
+    expect(persistTranscriptMock).not.toHaveBeenCalled();
+  });
+
+  it("sends no hint when the oversize answer came from the row's own stored mediaUrl", async () => {
+    resolveTranscriptionBytesMock.mockResolvedValue({
+      bytes: null,
+      rung: "none",
+      quotaRefusal: null,
+      oversize: true,
+      sourceUrl: VIDEO.mediaUrl,
+    });
+    await POST(makeReq({ videoId: "v1" }));
+    expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "PUBLIC_CREATOR_VIDEO");
+    expect(enqueueTranscriptionMock.mock.calls[0]).toHaveLength(2);
   });
 
   it("finishes a pasted Instagram reel on the FIRST request when a fresh URL yields bytes", async () => {
