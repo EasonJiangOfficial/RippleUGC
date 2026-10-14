@@ -117,7 +117,53 @@ describe("resolveTranscriptionBytes", () => {
         { mediaUrl: null, postUrl: IG_POST },
         { allowYtDlp: false },
       ),
-    ).resolves.toEqual({ bytes: null, rung: "none", quotaRefusal: null });
+    ).resolves.toEqual({
+      bytes: null,
+      rung: "none",
+      quotaRefusal: null,
+      // Added 2026-10-13: the ladder now also says when it stopped on size.
+      oversize: false,
+    });
+  });
+
+  it("stops at the first rung that finds the video over maxBytes, without downloading it or paying for later rungs", async () => {
+    const limit = 24 * 1024 * 1024;
+    // A real-shaped Response: Content-Length declares 30 MB. The body is
+    // never read — the pre-check bails first.
+    const big = new Response(new Uint8Array(16), {
+      status: 200,
+      headers: { "content-type": "video/mp4", "content-length": String(30 * 1024 * 1024) },
+    });
+    global.fetch = vi.fn().mockResolvedValue(big) as unknown as typeof fetch;
+
+    const out = await resolveTranscriptionBytes(
+      { mediaUrl: "https://cdn.example/long.mp4", postUrl: IG_POST },
+      { allowYtDlp: false, maxBytes: limit },
+    );
+    expect(out).toEqual({ bytes: null, rung: "none", quotaRefusal: null, oversize: true });
+    // The Instagram rung would fetch the SAME video again — never tried.
+    expect(fetchInstagramPostViaRapidApiDetailedMock).not.toHaveBeenCalled();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("catches an oversize body with no Content-Length mid-stream", async () => {
+    // No content-length header: the running total trips the cap.
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < 3; i++) c.enqueue(new Uint8Array(1024 * 1024));
+        c.close();
+      },
+    });
+    global.fetch = vi.fn().mockResolvedValue(
+      new Response(body, { status: 200, headers: { "content-type": "video/mp4" } }),
+    ) as unknown as typeof fetch;
+
+    const out = await resolveTranscriptionBytes(
+      { mediaUrl: "https://cdn.example/long.mp4", postUrl: "https://www.youtube.com/shorts/abc" },
+      { allowYtDlp: false, maxBytes: 2 * 1024 * 1024 },
+    );
+    expect(out.oversize).toBe(true);
+    expect(out.bytes).toBeNull();
   });
 
   it("does not try the Instagram rung for a non-Instagram url", async () => {

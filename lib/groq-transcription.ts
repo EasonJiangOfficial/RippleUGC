@@ -28,6 +28,10 @@
  */
 import { meterUsage } from "@/lib/usage/meter";
 import { systemAttributionKey, userAttributionKey } from "@/lib/usage/attribution";
+import {
+  filterHallucinatedSegments,
+  type AsrSegment,
+} from "@/lib/asr/hallucination-filter";
 
 /** Groq Whisper model used for transcription (fast tier, $0.04/audio-hour). */
 export const GROQ_WHISPER_MODEL = "whisper-large-v3-turbo";
@@ -35,6 +39,22 @@ export const GROQ_WHISPER_MODEL = "whisper-large-v3-turbo";
 /** Groq's OpenAI-compatible transcriptions endpoint. */
 export const GROQ_TRANSCRIPTIONS_URL =
   "https://api.groq.com/openai/v1/audio/transcriptions";
+
+/**
+ * Largest media we upload to Groq as-is. Groq's file-upload cap on this
+ * account is 25 MB: measured 2026-10-13, a 31.9 MB mp4 was reset mid-upload
+ * (`ERR_HTTP2_STREAM_ERROR`, NGHTTP2_ENHANCE_YOUR_CALM) and a 92 MB one the
+ * same way, while 19.9 MB returned 200. A reset also poisons the HTTP/2
+ * session: the NEXT upload on it failed the same way even at 19.9 MB. 1 MB
+ * under the cap leaves room for the multipart envelope. Anything bigger has
+ * its audio extracted first (worker only, lib/asr/extract-audio.ts).
+ */
+export const ASR_DIRECT_UPLOAD_MAX_BYTES = 24 * 1024 * 1024;
+
+/** True when media of this size must have its audio extracted before upload. */
+export function needsAudioExtraction(sizeBytes: number): boolean {
+  return sizeBytes > ASR_DIRECT_UPLOAD_MAX_BYTES;
+}
 
 /** True when a Groq API key is configured. */
 export function hasGroqKey(): boolean {
@@ -143,6 +163,14 @@ export async function requestGroqTranscription(
   }
   formData.append("model", GROQ_WHISPER_MODEL);
   formData.append("response_format", "verbose_json");
+  // Greedy decoding: no sampled guesses over music or silence.
+  formData.append("temperature", "0");
+  // Segments feed the invented-text filter below. Words are requested too
+  // (accepted on both the file and the url path, measured 2026-10-13), but
+  // the filter does not read them: on the measured invented text their
+  // timings ranged from 0.02 s to 21.8 s per word, so they separated nothing.
+  formData.append("timestamp_granularities[]", "word");
+  formData.append("timestamp_granularities[]", "segment");
 
   const groqResponse = await fetch(GROQ_TRANSCRIPTIONS_URL, {
     method: "POST",
@@ -170,6 +198,7 @@ export async function requestGroqTranscription(
   const groqData = (await groqResponse.json()) as {
     text?: string;
     duration?: unknown;
+    segments?: AsrSegment[];
   };
   const durationSec = coerceDurationSec(groqData?.duration);
 
@@ -195,8 +224,24 @@ export async function requestGroqTranscription(
     });
   }
 
-  const transcript: string = groqData?.text ?? "";
-  if (!transcript) {
+  // Drop text Whisper invented over music/silence (see
+  // lib/asr/hallucination-filter.ts for the measurements). Every Groq caller
+  // goes through here, so this is the one place the rule lives. A response
+  // without segments keeps its text untouched.
+  const filtered = filterHallucinatedSegments(
+    groqData?.segments,
+    groqData?.text ?? "",
+  );
+  if (filtered.dropped.length > 0) {
+    console.log(
+      `[asr] dropped ${filtered.dropped.length} of ${filtered.segmentCount} ` +
+        `segments as not spoken: ${JSON.stringify(
+          filtered.dropped.map((d) => `${d.reason}@${d.start.toFixed(1)}s`),
+        )}`,
+    );
+  }
+  const transcript = filtered.text;
+  if (!transcript.trim()) {
     // Groq PROCESSED the audio (verbose_json returned a duration) but found no
     // speech — carry that real duration on the throw (F3) so the URL caller can
     // book the minutes instead of refunding them. Same message as before, so
@@ -204,4 +249,28 @@ export async function requestGroqTranscription(
     throw new EmptyTranscriptError(durationSec);
   }
   return { text: transcript, durationSec };
+}
+
+/**
+ * Join per-chunk transcripts of one long recording, in order. Durations add
+ * up so the budget is reconciled ONCE with the real total; a chunk whose
+ * duration Groq omitted contributes nothing, and all-unknown stays `null`
+ * (never a fabricated figure). An empty chunk (`text: ""`, e.g. a music
+ * break) is skipped, not an error; all-empty is the caller's
+ * EmptyTranscriptError.
+ */
+export function joinChunkTranscripts(
+  chunks: readonly GroqTranscriptionResult[],
+): GroqTranscriptionResult {
+  const text = chunks
+    .map((c) => c.text.trim())
+    .filter(Boolean)
+    .join(" ");
+  const known = chunks
+    .map((c) => c.durationSec)
+    .filter((d): d is number => typeof d === "number");
+  return {
+    text,
+    durationSec: known.length ? known.reduce((a, b) => a + b, 0) : null,
+  };
 }

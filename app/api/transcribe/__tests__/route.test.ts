@@ -335,12 +335,35 @@ describe("POST /api/transcribe — native captions rung", () => {
 });
 
 describe("POST /api/transcribe — inline resolve without yt-dlp", () => {
-  it("asks the shared ladder for bytes with yt-dlp DISABLED (no binary on Vercel)", async () => {
+  it("asks the shared ladder for bytes with yt-dlp DISABLED (no binary on Vercel), capped at Groq's 24 MB direct-upload limit", async () => {
     await POST(makeReq({ videoId: "v1" }));
+    // Moved 2026-10-13: the call used to pass `{ allowYtDlp: false }` only, so
+    // the inline path downloaded up to MAX_MEDIA_BYTES (100 MB) and uploaded
+    // all of it; Groq resets anything over 25 MB.
     expect(resolveTranscriptionBytesMock).toHaveBeenCalledWith(
       expect.objectContaining({ postUrl: VIDEO.postUrl }),
-      { allowYtDlp: false },
+      { allowYtDlp: false, maxBytes: 24 * 1024 * 1024 },
     );
+  });
+
+  it("hands media over the 24 MB limit to the worker (202 + enqueue) instead of uploading it", async () => {
+    // What the ladder returns when Content-Length (or the streamed total) is
+    // over the cap: no bytes, oversize. Measured: a 31.9 MB / 92 MB mp4
+    // upload is reset by Groq (ERR_HTTP2_STREAM_ERROR), which used to reach
+    // the creator as a 502.
+    resolveTranscriptionBytesMock.mockResolvedValue({
+      bytes: null,
+      rung: "none",
+      quotaRefusal: null,
+      oversize: true,
+    });
+    const res = await POST(makeReq({ videoId: "v1" }));
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ status: "processing" });
+    expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
+    expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "PUBLIC_CREATOR_VIDEO");
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+    expect(reconcileMock).not.toHaveBeenCalled();
   });
 
   it("finishes a pasted Instagram reel on the FIRST request when a fresh URL yields bytes", async () => {

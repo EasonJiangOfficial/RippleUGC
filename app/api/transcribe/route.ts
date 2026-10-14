@@ -70,6 +70,7 @@ import {
   persistTranscript,
 } from "@/lib/transcription";
 import { fetchNativeCaptionTranscript } from "@/lib/inspiration/native-captions";
+import { ASR_DIRECT_UPLOAD_MAX_BYTES } from "@/lib/groq-transcription";
 import {
   enqueueTranscription,
   transcribeQueue,
@@ -326,10 +327,22 @@ export async function POST(req: NextRequest) {
   // resolves a FRESH media URL over HTTP instead. YouTube (yt-dlp only) and
   // any rung that yields nothing still fall through to the 202 + enqueue
   // below, unchanged.
+  //
+  // Capped at Groq's direct-upload limit, NOT MAX_MEDIA_BYTES: a longer video
+  // (2-3 minutes of 720p is already past 25 MB) was uploaded whole, Groq reset
+  // the upload, and the creator got a 502. Over the limit, the download stops
+  // at the Content-Length check (or mid-stream) and the job goes to the
+  // worker, which extracts the audio with ffmpeg (absent here).
   {
-    const { bytes: videoBuffer } = await resolveTranscriptionBytes(video, {
-      allowYtDlp: false,
-    });
+    const { bytes: videoBuffer, oversize } = await resolveTranscriptionBytes(
+      video,
+      { allowYtDlp: false, maxBytes: ASR_DIRECT_UPLOAD_MAX_BYTES },
+    );
+    if (oversize) {
+      console.log(
+        `[transcribe] media over the ${ASR_DIRECT_UPLOAD_MAX_BYTES}-byte direct-upload limit; handing to the worker videoId=${videoId}`,
+      );
+    }
     if (videoBuffer) {
       try {
         const { text: transcript, durationSec } =

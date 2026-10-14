@@ -22,12 +22,27 @@
  * calls transcribeFromMedia(videoId, referenceType) here.
  */
 import { execFile } from "child_process";
-import { mkdtemp, readdir, readFile, rm } from "fs/promises";
+import { randomUUID } from "crypto";
+import {
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+  type FileHandle,
+} from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { ReferenceVideoType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requestGroqTranscription } from "@/lib/groq-transcription";
+import {
+  needsAudioExtraction,
+  requestGroqTranscription,
+  type GroqTranscriptionResult,
+} from "@/lib/groq-transcription";
 import { normalizeStoredMediaUrl } from "@/lib/storage-url";
 import {
   findCachedTranscript,
@@ -59,6 +74,32 @@ const BROWSER_USER_AGENT =
  * video while bounding the worst case. Overridable per-call for testing.
  */
 export const MAX_MEDIA_BYTES = 100 * 1024 * 1024; // 100 MB
+
+/**
+ * The WORKER's download cap. Above lib/groq-transcription.ts's
+ * ASR_DIRECT_UPLOAD_MAX_BYTES (24 MB) the worker spills the download to a temp
+ * FILE instead of memory (see {@link downloadMedia}), so this bounds disk, not
+ * RAM: at most 24 MB of any job is ever held in memory. A 15-minute 720p reel
+ * is ~150 MB (measured: 147.8 MB at 1.2 Mbps), a 1080p one at 4 Mbps ~450 MB;
+ * 1 GiB covers both with room. The Vercel inline path never spills and keeps
+ * its own, smaller cap.
+ */
+export const WORKER_MAX_MEDIA_BYTES = 1024 * 1024 * 1024; // 1 GiB
+
+/** The worker's honest reason when a video is over {@link WORKER_MAX_MEDIA_BYTES}. */
+export const MEDIA_TOO_LARGE_MESSAGE =
+  "The video is too large to transcribe (over 1 GB).";
+
+/**
+ * Media found by the byte ladder: in memory when it can be uploaded to Groq
+ * as-is, or spilled to a file (worker only) when it needs its audio extracted.
+ */
+export type TranscriptionMedia =
+  | { readonly bytes: ArrayBuffer }
+  | { readonly path: string; readonly size: number };
+
+/** One download attempt: media, "the file is over the cap", or nothing usable. */
+type DownloadResult = TranscriptionMedia | "oversize" | null;
 
 /**
  * Resolve the direct video download URL from a post URL via the `yt-dlp`
@@ -118,6 +159,28 @@ export async function downloadMediaBytes(
   url: string,
   maxBytes: number = MAX_MEDIA_BYTES,
 ): Promise<ArrayBuffer | null> {
+  const result = await downloadMedia(url, maxBytes);
+  return result && result !== "oversize" && "bytes" in result
+    ? result.bytes
+    : null;
+}
+
+/**
+ * The download behind {@link downloadMediaBytes}, which also says WHY there
+ * are no bytes when the file is over `maxBytes` ("oversize"), so the ladder
+ * can stop instead of paying for more rungs that would fetch the same video.
+ *
+ * With `spoolDir` (worker only), a download that grows past the Groq
+ * direct-upload limit is written to a file in that directory instead of
+ * memory: the bytes read so far are flushed and the rest streams to disk.
+ * The caller owns `spoolDir` and removes it.
+ */
+async function downloadMedia(
+  url: string,
+  maxBytes: number,
+  spoolDir?: string,
+): Promise<DownloadResult> {
+  let file: FileHandle | null = null;
   try {
     // Host-swap a bare-bucket S3 URL onto the CDN. Callers pass a PERSISTED
     // media URL (e.g. an inspiration row's mirrored `mediaUrl`), and this is an
@@ -141,7 +204,7 @@ export async function downloadMediaBytes(
       console.warn(
         `[transcription] media content-length ${declared} exceeds ${maxBytes}-byte cap; skipping`,
       );
-      return null;
+      return "oversize";
     }
 
     // Stream with a running-total backstop for responses that omit or
@@ -151,6 +214,7 @@ export async function downloadMediaBytes(
       const reader = body.getReader();
       const chunks: Uint8Array[] = [];
       let received = 0;
+      let path: string | null = null;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -161,9 +225,21 @@ export async function downloadMediaBytes(
           console.warn(
             `[transcription] media exceeded ${maxBytes}-byte cap mid-stream; aborting`,
           );
-          return null;
+          return "oversize";
+        }
+        if (file) {
+          await file.write(value);
+          continue;
         }
         chunks.push(value);
+        if (spoolDir && needsAudioExtraction(received)) {
+          // Past the direct-upload limit: this one needs ffmpeg anyway, which
+          // reads a file. Flush what we hold and stream the rest to disk.
+          path = join(spoolDir, `download-${randomUUID()}`);
+          file = await open(path, "w");
+          for (const chunk of chunks) await file.write(chunk);
+          chunks.length = 0;
+        }
       }
       // An EMPTY 200 is not usable media. It is what an expired Instagram CDN
       // link actually returns (measured: 0 bytes in 0.7 s, every time), and a
@@ -172,6 +248,7 @@ export async function downloadMediaBytes(
       // empty file to Groq. The yt-dlp rung has always had this check
       // (`buf.byteLength > 0`); this makes the HTTP rung agree with it.
       if (received === 0) return null;
+      if (path) return { path, size: received };
 
       const out = new Uint8Array(received);
       let offset = 0;
@@ -179,7 +256,7 @@ export async function downloadMediaBytes(
         out.set(chunk, offset);
         offset += chunk.byteLength;
       }
-      return out.buffer;
+      return { bytes: out.buffer };
     }
 
     // No readable stream (e.g. a mocked Response) — buffer fully, then enforce
@@ -190,12 +267,19 @@ export async function downloadMediaBytes(
       console.warn(
         `[transcription] media ${buffer.byteLength} bytes exceeds ${maxBytes}-byte cap; discarding`,
       );
-      return null;
+      return "oversize";
     }
-    return buffer;
+    if (spoolDir && needsAudioExtraction(buffer.byteLength)) {
+      const path = join(spoolDir, `download-${randomUUID()}`);
+      await writeFile(path, new Uint8Array(buffer));
+      return { path, size: buffer.byteLength };
+    }
+    return { bytes: buffer };
   } catch {
     // Network error / DNS failure / expired URL — treat as "no bytes".
     return null;
+  } finally {
+    await file?.close().catch(() => {});
   }
 }
 
@@ -324,6 +408,14 @@ export interface ResolvedTranscriptionBytes {
   readonly rung: string;
   /** Set only when the TikTok download-endpoint quota refused this tier. */
   readonly quotaRefusal: string | null;
+  /** True when the ladder stopped because the video is over `maxBytes`. */
+  readonly oversize: boolean;
+}
+
+/** What {@link resolveTranscriptionMedia} found: bytes OR a spilled file. */
+export interface ResolvedTranscriptionMedia
+  extends Omit<ResolvedTranscriptionBytes, "bytes"> {
+  readonly media: TranscriptionMedia | null;
 }
 
 /**
@@ -357,21 +449,54 @@ export interface ResolvedTranscriptionBytes {
  */
 export async function resolveTranscriptionBytes(
   video: { readonly mediaUrl: string | null; readonly postUrl: string },
-  { allowYtDlp }: { allowYtDlp: boolean },
+  {
+    allowYtDlp,
+    maxBytes = MAX_MEDIA_BYTES,
+  }: { allowYtDlp: boolean; maxBytes?: number },
 ): Promise<ResolvedTranscriptionBytes> {
-  let bytes: ArrayBuffer | null = null;
+  const { media, ...rest } = await resolveTranscriptionMedia(video, {
+    allowYtDlp,
+    maxBytes,
+  });
+  // No spoolDir, so the ladder never returns a file here.
+  return { bytes: media && "bytes" in media ? media.bytes : null, ...rest };
+}
+
+/**
+ * The ladder itself (see {@link resolveTranscriptionBytes} for the rungs).
+ * `maxBytes` caps every rung's download; a rung that finds the video is over
+ * it STOPS the ladder with `oversize: true` (every later rung would fetch the
+ * same video). With `spoolDir` (worker only) media past the Groq direct-upload
+ * limit comes back as a file in that directory, never as a giant buffer.
+ */
+export async function resolveTranscriptionMedia(
+  video: { readonly mediaUrl: string | null; readonly postUrl: string },
+  {
+    allowYtDlp,
+    maxBytes = MAX_MEDIA_BYTES,
+    spoolDir,
+  }: { allowYtDlp: boolean; maxBytes?: number; spoolDir?: string },
+): Promise<ResolvedTranscriptionMedia> {
+  let media: TranscriptionMedia | null = null;
   let rung = "none";
   let quotaRefusal: string | null = null;
+  let oversize = false;
+  const take = (result: DownloadResult, name: string) => {
+    if (result === "oversize") oversize = true;
+    else if (result) {
+      media = result;
+      rung = name;
+    }
+  };
+  const searching = () => !media && !oversize;
 
   if (video.mediaUrl) {
-    bytes = await downloadMediaBytes(video.mediaUrl);
-    if (bytes) rung = "mediaUrl";
+    take(await downloadMedia(video.mediaUrl, maxBytes, spoolDir), "mediaUrl");
   }
 
-  if (!bytes && video.postUrl && isMirrorableTikTokPageUrl(video.postUrl)) {
-    const attempt = await downloadTikTokViaRapidApi(video.postUrl);
-    bytes = attempt.bytes;
-    if (bytes) rung = "rapidapi";
+  if (searching() && video.postUrl && isMirrorableTikTokPageUrl(video.postUrl)) {
+    const attempt = await downloadTikTokViaRapidApi(video.postUrl, maxBytes, spoolDir);
+    take(attempt.media, "rapidapi");
     quotaRefusal = attempt.quotaRefusal;
   }
 
@@ -380,20 +505,16 @@ export async function resolveTranscriptionBytes(
   // reaches this rung only after the one above failed and will almost
   // certainly fail here too (datacenter IP), but it costs nothing then and
   // still covers local/dev runs on a residential network.
-  if (!bytes && allowYtDlp && video.postUrl) {
-    bytes = await downloadViaYtDlp(video.postUrl);
-    if (bytes) rung = "yt-dlp";
+  if (searching() && allowYtDlp && video.postUrl) {
+    take(await downloadViaYtDlp(video.postUrl, maxBytes, spoolDir), "yt-dlp");
   }
 
-  if (!bytes && video.postUrl && isInstagramPostUrl(video.postUrl)) {
+  if (searching() && video.postUrl && isInstagramPostUrl(video.postUrl)) {
     const fresh = await resolveInstagramMediaUrl(video.postUrl);
-    if (fresh) {
-      bytes = await downloadMediaBytes(fresh);
-      if (bytes) rung = "ig-rapidapi";
-    }
+    if (fresh) take(await downloadMedia(fresh, maxBytes, spoolDir), "ig-rapidapi");
   }
 
-  return { bytes, rung, quotaRefusal };
+  return { media, rung, quotaRefusal, oversize };
 }
 
 /** A public instagram.com post / reel / IGTV permalink. */
@@ -442,8 +563,11 @@ async function resolveInstagramMediaUrl(postUrl: string): Promise<string | null>
  *     `AsrBudgetExhaustedError` propagates UNCAUGHT — it is a distinct,
  *     retryable throw, never treated as a transcription failure, and (since
  *     it fires before any Groq call or persist) poisons no row state.
- * 4. Send bytes to Groq Whisper. Reconcile the reservation on success, or
- *    release() it on a genuine ASR failure.
+ * 4. Send bytes to Groq Whisper. Media over Groq's 24 MB upload limit was
+ *    spilled to a temp file in step 3; its audio is extracted with ffmpeg
+ *    (split into 20-minute pieces only if still over the limit) and the
+ *    pieces' durations are summed. Reconcile the reservation ONCE on success,
+ *    or release() it on a genuine ASR failure. The temp dir is always removed.
  * 5. Persist the transcript on the SAME row it was loaded from, then
  *    write-through the cross-table cache (best-effort) for future requests.
  *
@@ -513,91 +637,136 @@ export async function transcribeFromMedia(
     return captions;
   }
 
-  const {
-    bytes: videoBuffer,
-    rung: downloadRung,
-    quotaRefusal: downloadQuotaRefusal,
-  } = await resolveTranscriptionBytes(video, { allowYtDlp: true });
-
-  const downloadMs = Date.now() - startedAt;
-
-  if (!videoBuffer) {
-    // A download-quota refusal is reported as ITSELF rather than as a generic
-    // download error: it is temporary, it is nobody's broken link, and the
-    // Ask surface renders this string verbatim as a per-link note (see
-    // lib/inspiration/ask-links.ts#buildLinkNote). Only used when the yt-dlp
-    // rung below also produced nothing, so a run that still worked stays quiet.
-    throw new Error(
-      downloadQuotaRefusal ??
-        "Could not download the video for transcription. The video URL may be expired or inaccessible.",
-    );
-  }
-
-  // Shared daily ASR budget gate (lib/transcribe-budget.ts) — reserved
-  // immediately before the real Groq call, the layer that actually meters ASR
-  // spend for this (majority) worker path. `AsrBudgetExhaustedError` is
-  // DELIBERATELY let through uncaught: it must reach the BullMQ processor as
-  // a distinct, retryable throw — NEVER treated as a download/transcription
-  // failure. It writes nothing (no TranscriptCache row, no persistTranscript
-  // call) before this point, so a budget denial here poisons no row state;
-  // BullMQ's normal retry (attempts: 2, fixed 5s backoff — see
-  // lib/queue.ts's transcribeQueue) picks the job back up rather than any
-  // special-cased "permanently failed" handling.
-  const reservation = await reserveTranscriptionBudget();
-
-  const asrStartedAt = Date.now();
-  let transcript: string;
-  let durationSec: number | null;
+  // Downloads past the Groq direct-upload limit spill into this directory
+  // (see downloadMedia), and ffmpeg writes its audio here. Removed in
+  // `finally` whatever happens, so a crash mid-job leaves nothing behind but
+  // the OS temp dir's own cleanup.
+  const spoolDir = await mkdtemp(join(tmpdir(), "rt-asr-"));
   try {
-    ({ text: transcript, durationSec } = await transcribeBufferWithGroqDetailed(
-      videoBuffer,
-      attributionReasonForReferenceType(referenceType),
-    ));
-  } catch (err) {
-    // Genuine ASR failure (not a budget denial — that throw happens above,
-    // before this try block) — refund the reservation, nothing was
-    // transcribed.
-    await reservation.release();
-    throw err;
+    const {
+      media,
+      rung: downloadRung,
+      quotaRefusal: downloadQuotaRefusal,
+      oversize,
+    } = await resolveTranscriptionMedia(video, {
+      allowYtDlp: true,
+      maxBytes: WORKER_MAX_MEDIA_BYTES,
+      spoolDir,
+    });
+
+    const downloadMs = Date.now() - startedAt;
+
+    if (!media) {
+      // A download-quota refusal is reported as ITSELF rather than as a generic
+      // download error: it is temporary, it is nobody's broken link, and the
+      // Ask surface renders this string verbatim as a per-link note (see
+      // lib/inspiration/ask-links.ts#buildLinkNote). Only used when the yt-dlp
+      // rung below also produced nothing, so a run that still worked stays quiet.
+      throw new Error(
+        oversize
+          ? MEDIA_TOO_LARGE_MESSAGE
+          : (downloadQuotaRefusal ??
+              "Could not download the video for transcription. The video URL may be expired or inaccessible."),
+      );
+    }
+
+    // Shared daily ASR budget gate (lib/transcribe-budget.ts) — reserved
+    // immediately before the real Groq call, the layer that actually meters ASR
+    // spend for this (majority) worker path. `AsrBudgetExhaustedError` is
+    // DELIBERATELY let through uncaught: it must reach the BullMQ processor as
+    // a distinct, retryable throw — NEVER treated as a download/transcription
+    // failure. It writes nothing (no TranscriptCache row, no persistTranscript
+    // call) before this point, so a budget denial here poisons no row state;
+    // BullMQ's normal retry (attempts: 2, fixed 5s backoff — see
+    // lib/queue.ts's transcribeQueue) picks the job back up rather than any
+    // special-cased "permanently failed" handling.
+    const reservation = await reserveTranscriptionBudget();
+
+    const asrStartedAt = Date.now();
+    const attributionReason = attributionReasonForReferenceType(referenceType);
+    let transcript: string;
+    let durationSec: number | null;
+    try {
+      // Small media goes to Groq as-is (no ffmpeg, today's fast path). Media
+      // past the 24 MB upload limit was spilled to a file: extract its audio
+      // (and split it if still too big), and get ONE result back whose
+      // duration is the sum of the pieces.
+      ({ text: transcript, durationSec } =
+        "bytes" in media
+          ? await transcribeBufferWithGroqDetailed(media.bytes, attributionReason)
+          : await transcribeLargeMedia(media.path, spoolDir, attributionReason));
+    } catch (err) {
+      // Genuine ASR failure (not a budget denial — that throw happens above,
+      // before this try block) — refund the reservation, nothing was
+      // transcribed.
+      await reservation.release();
+      throw err;
+    }
+    const asrMs = Date.now() - asrStartedAt;
+
+    // Reconcile to Groq's REAL reported duration (F5) — the whole point of the
+    // reserve→reconcile lifecycle is metering ACTUAL minutes, not a flat
+    // nominal figure per call. A missing/non-positive duration (Groq omitted
+    // it) falls back to the reserved nominal seconds rather than fabricating a
+    // "real" duration we don't have (mirrors asr-budget.ts's own documented
+    // fallback for an unknown duration).
+    const actualSec =
+      typeof durationSec === "number" && durationSec > 0
+        ? durationSec
+        : NOMINAL_ASR_SEC;
+    await reservation.reconcile(actualSec);
+
+    // Persist the transcript so future polls short-circuit. This is NOT
+    // best-effort: the polling client only ever reads the transcript back from
+    // the DB, so a transcript that fails to persist is invisible to it. Letting
+    // the write throw fails the BullMQ job (retry + alert) instead of silently
+    // producing a transcript no one can see. The transcript is returned only
+    // after a successful write.
+    await persistTranscript(videoId, referenceType, transcript);
+
+    // Write-through the cross-table cache so the next request for the same
+    // underlying media (any table, any row) is a free hit. Best-effort
+    // internally — never throws.
+    await saveCachedTranscript(video.postUrl, transcript, referenceType, videoId);
+
+    // The measurement that sizes TRANSCRIBE_POLL_SCHEDULE_MS in
+    // components/posts/useReferenceTranscript.ts. Keep the shape stable — it is
+    // grep-able as `[transcribe] timing`.
+    console.log(
+      `[transcribe] timing videoId=${videoId} rung=${downloadRung} ` +
+        `bytes=${"bytes" in media ? media.bytes.byteLength : media.size} downloadMs=${downloadMs} ` +
+        `asrMs=${asrMs} totalMs=${Date.now() - startedAt} ` +
+        `mediaSec=${durationSec ?? "?"}`,
+    );
+
+    return transcript;
+  } finally {
+    await rm(spoolDir, { recursive: true, force: true }).catch(() => {});
   }
-  const asrMs = Date.now() - asrStartedAt;
+}
 
-  // Reconcile to Groq's REAL reported duration (F5) — the whole point of the
-  // reserve→reconcile lifecycle is metering ACTUAL minutes, not a flat
-  // nominal figure per call. A missing/non-positive duration (Groq omitted
-  // it) falls back to the reserved nominal seconds rather than fabricating a
-  // "real" duration we don't have (mirrors asr-budget.ts's own documented
-  // fallback for an unknown duration).
-  const actualSec =
-    typeof durationSec === "number" && durationSec > 0
-      ? durationSec
-      : NOMINAL_ASR_SEC;
-  await reservation.reconcile(actualSec);
-
-  // Persist the transcript so future polls short-circuit. This is NOT
-  // best-effort: the polling client only ever reads the transcript back from
-  // the DB, so a transcript that fails to persist is invisible to it. Letting
-  // the write throw fails the BullMQ job (retry + alert) instead of silently
-  // producing a transcript no one can see. The transcript is returned only
-  // after a successful write.
-  await persistTranscript(videoId, referenceType, transcript);
-
-  // Write-through the cross-table cache so the next request for the same
-  // underlying media (any table, any row) is a free hit. Best-effort
-  // internally — never throws.
-  await saveCachedTranscript(video.postUrl, transcript, referenceType, videoId);
-
-  // The measurement that sizes TRANSCRIBE_POLL_SCHEDULE_MS in
-  // components/posts/useReferenceTranscript.ts. Keep the shape stable — it is
-  // grep-able as `[transcribe] timing`.
-  console.log(
-    `[transcribe] timing videoId=${videoId} rung=${downloadRung} ` +
-      `bytes=${videoBuffer.byteLength} downloadMs=${downloadMs} ` +
-      `asrMs=${asrMs} totalMs=${Date.now() - startedAt} ` +
-      `mediaSec=${durationSec ?? "?"}`,
+/**
+ * Worker-only: transcribe a spilled media file through ffmpeg
+ * (lib/asr/extract-audio.ts). The import is dynamic AND bundler-ignored on
+ * purpose: this module is also loaded by the Vercel route, which must never
+ * bundle or spawn ffmpeg. The route cannot reach this function (it never
+ * passes a spool directory, so it never gets a file back); the worker runs
+ * under tsx, which resolves the alias at runtime.
+ */
+async function transcribeLargeMedia(
+  path: string,
+  workDir: string,
+  attributionReason: string,
+): Promise<GroqTranscriptionResult> {
+  const { transcribeLargeMediaFile } = await import(
+    /* webpackIgnore: true */ /* turbopackIgnore: true */ "@/lib/asr/extract-audio"
   );
-
-  return transcript;
+  return transcribeLargeMediaFile(path, workDir, (audio, filename) =>
+    requestGroqTranscription(
+      { file: new Blob([audio], { type: "audio/ogg" }), filename },
+      { attributionReason },
+    ),
+  );
 }
 
 /**
@@ -609,9 +778,9 @@ export async function transcribeFromMedia(
 export const TIKTOK_DOWNLOAD_QUOTA_MESSAGE =
   "TikTok download quota is used up for now, so transcripts are paused to keep video playback working. Try this link again later.";
 
-/** Outcome of the RapidAPI rung: bytes, or the reason there are none. */
+/** Outcome of the RapidAPI rung: media, or the reason there is none. */
 interface TikTokRapidApiDownload {
-  bytes: ArrayBuffer | null;
+  media: DownloadResult;
   /** Set only when the download-endpoint quota refused this tier. */
   quotaRefusal: string | null;
 }
@@ -670,13 +839,14 @@ interface TikTokRapidApiDownload {
 async function downloadTikTokViaRapidApi(
   postUrl: string,
   maxBytes: number = MAX_MEDIA_BYTES,
+  spoolDir?: string,
 ): Promise<TikTokRapidApiDownload> {
   const apiKey = process.env.RAPIDAPI_KEY;
   if (!apiKey) {
     console.warn(
       "[transcription] no RAPIDAPI_KEY configured — cannot resolve TikTok media",
     );
-    return { bytes: null, quotaRefusal: null };
+    return { media: null, quotaRefusal: null };
   }
 
   // Checked BEFORE the loop purely so the refusal can be reported as itself.
@@ -689,7 +859,7 @@ async function downloadTikTokViaRapidApi(
       `[transcription] TikTok download quota ceiling reached ` +
         `(${quota.spent}/${quota.limit}) — skipping resolve for ${postUrl}`,
     );
-    return { bytes: null, quotaRefusal: TIKTOK_DOWNLOAD_QUOTA_MESSAGE };
+    return { media: null, quotaRefusal: TIKTOK_DOWNLOAD_QUOTA_MESSAGE };
   }
 
   for (let attempt = 1; attempt <= TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS; attempt++) {
@@ -700,7 +870,10 @@ async function downloadTikTokViaRapidApi(
       "bulk",
     );
     if (resolved) {
-      return { bytes: await downloadMediaBytes(resolved.url, maxBytes), quotaRefusal: null };
+      return {
+        media: await downloadMedia(resolved.url, maxBytes, spoolDir),
+        quotaRefusal: null,
+      };
     }
     if (attempt < TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS) {
       await new Promise((r) =>
@@ -713,7 +886,7 @@ async function downloadTikTokViaRapidApi(
     `[transcription] RapidAPI resolve failed for ${postUrl} after ` +
       `${TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS} attempts`,
   );
-  return { bytes: null, quotaRefusal: null };
+  return { media: null, quotaRefusal: null };
 }
 
 /**
@@ -763,14 +936,19 @@ export const YT_DLP_TRANSCRIBE_FORMAT = "bestaudio/best";
  * does NOT, which is why TikTok CDN links 403'd and broke transcription.
  * Pulls the AUDIO track only (see {@link YT_DLP_TRANSCRIBE_FORMAT}).
  * Downloads to a temp dir, reads the single output file, then cleans up.
- * Honors the {@link MAX_MEDIA_BYTES} cap (yt-dlp `--max-filesize`). Returns
+ * Honors the `maxBytes` cap (yt-dlp `--max-filesize`). Returns
  * null on any failure (treated as "no bytes" by the caller). Tries the bare
  * `yt-dlp` then the `/tmp/yt-dlp` fallback, mirroring resolveVideoUrl.
+ *
+ * With `spoolDir` (worker only), a file past the Groq direct-upload limit is
+ * MOVED into `spoolDir` and returned as a path instead of being read into
+ * memory; the caller removes it with the rest of `spoolDir`.
  */
 async function downloadViaYtDlp(
   postUrl: string,
   maxBytes: number = MAX_MEDIA_BYTES,
-): Promise<ArrayBuffer | null> {
+  spoolDir?: string,
+): Promise<TranscriptionMedia | null> {
   const candidates = ["yt-dlp", "/tmp/yt-dlp"];
 
   for (const binary of candidates) {
@@ -803,15 +981,27 @@ async function downloadViaYtDlp(
         const files = await readdir(dir);
         const media = files.find((f) => f.startsWith("media."));
         if (media) {
-          const buf = await readFile(join(dir, media));
+          const produced = join(dir, media);
+          if (spoolDir) {
+            const { size } = await stat(produced);
+            if (size > maxBytes || size === 0) continue;
+            if (needsAudioExtraction(size)) {
+              const path = join(spoolDir, `ytdlp-${media}`);
+              await rename(produced, path);
+              return { path, size };
+            }
+          }
+          const buf = await readFile(produced);
           if (buf.byteLength > 0 && buf.byteLength <= maxBytes) {
             // Copy into a standalone ArrayBuffer — the Node Buffer may be a
             // view into a larger shared pool, which Blob/FormData would
             // mis-slice.
-            return buf.buffer.slice(
-              buf.byteOffset,
-              buf.byteOffset + buf.byteLength,
-            );
+            return {
+              bytes: buf.buffer.slice(
+                buf.byteOffset,
+                buf.byteOffset + buf.byteLength,
+              ) as ArrayBuffer,
+            };
           }
         }
       }
