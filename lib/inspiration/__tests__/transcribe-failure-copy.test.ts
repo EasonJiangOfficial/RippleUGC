@@ -16,7 +16,7 @@ import {
   TRANSCRIBE_FAILURE_UNREACHABLE,
   TRANSCRIBE_FAILURE_QUOTA,
   TRANSCRIBE_FAILURE_NO_AUDIO,
-  TRANSCRIBE_FAILURE_TOO_LONG,
+  TRANSCRIBE_FAILURE_TOO_LARGE,
   TRANSCRIBE_FAILURE_NO_SPEECH,
 } from "@/lib/inspiration/transcribe-failure-copy";
 import { MEDIA_TOO_LARGE_MESSAGE } from "@/lib/transcription";
@@ -124,9 +124,10 @@ describe("transcribeFailureCopy", () => {
    * The verifier's copy.mts repro (2026-10-13): these two reached the creator
    * as "Please try again", a retry that can never succeed.
    */
-  it("says a too-long video is too long, without inviting a retry", () => {
-    expect(transcribeFailureCopy(MEDIA_TOO_LARGE_MESSAGE)).toBe(TRANSCRIBE_FAILURE_TOO_LONG);
-    expect(TRANSCRIBE_FAILURE_TOO_LONG).not.toMatch(/try again|later/i);
+  it("says an over-cap video is too LARGE (the cap is file size, not length), without inviting a retry", () => {
+    expect(transcribeFailureCopy(MEDIA_TOO_LARGE_MESSAGE)).toBe(TRANSCRIBE_FAILURE_TOO_LARGE);
+    expect(TRANSCRIBE_FAILURE_TOO_LARGE).toBe("This video is too large to transcribe.");
+    expect(TRANSCRIBE_FAILURE_TOO_LARGE).not.toMatch(/try again|later/i);
   });
 
   it("says no speech was heard when Groq returned nothing (or everything was invented text)", () => {

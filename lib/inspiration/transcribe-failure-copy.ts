@@ -58,7 +58,7 @@ const NO_AUDIO = /no audio track|no audio stream|does not contain audio/i;
  * Over the worker's download cap (lib/transcription.ts MEDIA_TOO_LARGE_MESSAGE).
  * Retrying cannot change the size, so the copy must not invite a retry.
  */
-const TOO_LONG = /too large to transcribe|too long to transcribe/i;
+const TOO_LARGE = /too large to transcribe/i;
 
 /**
  * Groq ran the whole clip and returned no words, or every segment was text
@@ -111,7 +111,8 @@ export const TRANSCRIBE_FAILURE_QUOTA =
 export const TRANSCRIBE_FAILURE_NO_AUDIO =
   "That post has no sound, so there is no script to write out. Try a video with talking in it.";
 
-export const TRANSCRIBE_FAILURE_TOO_LONG = "This video is too long to transcribe.";
+/** Fires on file SIZE (the worker's download cap), not on length. */
+export const TRANSCRIBE_FAILURE_TOO_LARGE = "This video is too large to transcribe.";
 
 export const TRANSCRIBE_FAILURE_NO_SPEECH = "We couldn't hear any speech in this video.";
 
@@ -129,7 +130,7 @@ export function transcribeFailureCopy(reason: string | null | undefined): string
   // Before UNREACHABLE: a silent file downloaded perfectly, so "check the link
   // is public" would be a lie the creator cannot act on.
   if (NO_AUDIO.test(reason)) return TRANSCRIBE_FAILURE_NO_AUDIO;
-  if (TOO_LONG.test(reason)) return TRANSCRIBE_FAILURE_TOO_LONG;
+  if (TOO_LARGE.test(reason)) return TRANSCRIBE_FAILURE_TOO_LARGE;
   if (NO_SPEECH.test(reason)) return TRANSCRIBE_FAILURE_NO_SPEECH;
   if (QUOTA.test(reason)) return TRANSCRIBE_FAILURE_QUOTA;
   if (UNREACHABLE.test(reason)) return TRANSCRIBE_FAILURE_UNREACHABLE;

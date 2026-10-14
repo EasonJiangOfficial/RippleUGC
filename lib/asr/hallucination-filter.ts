@@ -15,27 +15,28 @@
  * A segment is dropped ONLY when:
  *   - it has no letters or digits at all ("." / "..." / "♪" — Whisper's music
  *     marker, not script text), or
- *   - (a) ALL of:
- *     1. its whole normalised text is a stock Whisper filler phrase (exact
- *        match, see {@link STOCK_PHRASES}) OR an exact repeat of the previous
- *        KEPT segment (a loop);
- *     2. it is stretched thin: >= 3 s holding < 0.5 words/s;
- *     3. at least one of: isolated (starts >= 2 s after the previous
- *        segment ended; segment 0 never is), an exact repeat of the previous
- *        segment (kept or not), or avg_logprob < -0.4; or
- *   - it is STOCK-ONLY text and
+ *   - its whole normalised text is a stock Whisper filler phrase (exact
+ *     match, see {@link STOCK_PHRASES}) AND one of:
+ *     (a) ALL THREE: stretched thin (>= 3 s holding < 0.5 words/s), isolated
+ *         (starts >= 2 s after the previous segment ended; segment 0 never
+ *         is) and low confidence (avg_logprob < -0.4);
  *     (b) isolated by >= 10 s AND avg_logprob < -0.4 (a filler invented over
- *         a long music tail: measured gaps 14.8-15.8 s, logprob -0.47..-0.81;
- *         the largest gap in any real-speech case is 2.5 s), or
+ *         a long music tail: measured gaps 14.8-15.8 s, logprob -0.47..-0.81);
  *     (c) very thin: >= 10 s holding < 0.2 words/s (2 words over ~30 s of
  *         tone; real speech never below 2.12 words/s).
- * Non-stock text is never dropped except by the loop rule in (a).
+ * Non-stock text is never dropped. Repetition is not a signal: a real line
+ * said twice ("Yes." "Yes.", "Go!" "Go!", two people's "Thank you.") is kept.
+ *
+ * Accepted trade-off (coordinator, 2026-10-13): a quiet stock sign-off after
+ * >= 10 s of non-speech (rule b), or a stock phrase stamped over >= 10 s of
+ * intro music (rule c), is treated as invented even if someone said it.
+ * Those are the shapes of the owner's reported freestyle.
  *
  * ## Measured (2026-10-13, Groq whisper-large-v3-turbo, verbose_json,
  * temperature 0), what this drops and keeps
  *
- *   - Tone (no speech): "Thank you." segments of 7-57 s at 0.03-0.14 words/s,
- *     repeating each other: all dropped (segment 0 by rule c).
+ *   - Tone (no speech): "Thank you." segments of 7-57 s at 0.03-0.14 words/s:
+ *     all dropped (rule c).
  *   - The music tail of a 7.9 / 15.5 minute talk: "Thank you." over 10.9 s,
  *     4.9 s after the last line: dropped.
  *   - The music tail of a 59 s clip: " you" (0.5 s) and a second
@@ -108,7 +109,7 @@ function isStock(normalized: string): boolean {
   );
 }
 
-export type DropReason = "empty" | "stock" | "loop";
+export type DropReason = "empty" | "stock";
 
 export interface FilteredTranscript {
   /** Groq's text verbatim when nothing was dropped; else the kept segments. */
@@ -133,7 +134,6 @@ export function filterHallucinatedSegments(
   }
   const kept: string[] = [];
   const dropped: FilteredTranscript["dropped"] = [];
-  let prevKeptNorm: string | null = null;
 
   segments.forEach((seg, i) => {
     const norm = normalize(seg.text);
@@ -143,8 +143,6 @@ export function filterHallucinatedSegments(
     if (words === 0) {
       reason = "empty";
     } else {
-      const loop = prevKeptNorm !== null && norm === prevKeptNorm;
-      const repeat = i > 0 && norm === normalize(segments[i - 1].text);
       const stock = isStock(norm);
       const dur = Math.max(0, seg.end - seg.start);
       const thin = dur >= MIN_THIN_SEGMENT_SEC && words / dur < MIN_WORDS_PER_SEC;
@@ -152,20 +150,16 @@ export function filterHallucinatedSegments(
       const isolated = gap >= ISOLATED_GAP_SEC;
       const lowConfidence =
         typeof seg.avg_logprob === "number" && seg.avg_logprob < LOW_CONFIDENCE_LOGPROB;
-      const ruleA = (stock || loop) && thin && (isolated || repeat || lowConfidence);
-      const ruleB = stock && gap >= FAR_ISOLATED_GAP_SEC && lowConfidence;
-      const ruleC =
-        stock && dur >= VERY_THIN_SEGMENT_SEC && words / dur < VERY_THIN_WORDS_PER_SEC;
-      if (ruleA || ruleB || ruleC) {
-        reason = stock ? "stock" : "loop";
-      }
+      const ruleA = thin && isolated && lowConfidence;
+      const ruleB = gap >= FAR_ISOLATED_GAP_SEC && lowConfidence;
+      const ruleC = dur >= VERY_THIN_SEGMENT_SEC && words / dur < VERY_THIN_WORDS_PER_SEC;
+      if (stock && (ruleA || ruleB || ruleC)) reason = "stock";
     }
 
     if (reason) {
       dropped.push({ start: seg.start, end: seg.end, text: seg.text, reason });
     } else {
       kept.push(seg.text);
-      prevKeptNorm = norm;
     }
   });
 

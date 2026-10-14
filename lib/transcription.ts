@@ -130,7 +130,10 @@ async function spoolWrite<T>(write: () => Promise<T>): Promise<T> {
  * (`transcribeFromMedia`) and yt-dlp's download dir (`downloadViaYtDlp`).
  * Both can hold up to {@link WORKER_MAX_MEDIA_BYTES} if a job is killed.
  */
-export const TRANSCRIBE_TEMP_DIR_PREFIXES = ["rt-asr-", "rt-transcribe-"] as const;
+export const TRANSCRIBE_TEMP_DIR_PREFIXES = [
+  "rt-asr-",
+  "rt-transcribe-",
+] as const;
 
 /** A transcription temp dir untouched this long belongs to a dead job. */
 export const STALE_TRANSCRIBE_TEMP_DIR_MS = 60 * 60 * 1000;
@@ -166,7 +169,8 @@ export async function sweepStaleTranscriptionTempDirs(
   try {
     const names = await d.readdir(d.dir);
     for (const name of names) {
-      if (!TRANSCRIBE_TEMP_DIR_PREFIXES.some((p) => name.startsWith(p))) continue;
+      if (!TRANSCRIBE_TEMP_DIR_PREFIXES.some((p) => name.startsWith(p)))
+        continue;
       const path = join(d.dir, name);
       try {
         const st = await d.stat(path);
@@ -186,7 +190,9 @@ export async function sweepStaleTranscriptionTempDirs(
     );
     return removed;
   }
-  console.log(`[transcribe] temp-dir sweep removed ${removed} stale dir(s) from ${d.dir}`);
+  console.log(
+    `[transcribe] temp-dir sweep removed ${removed} stale dir(s) from ${d.dir}`,
+  );
   return removed;
 }
 
@@ -293,10 +299,14 @@ async function downloadMedia(
       redirect: "follow",
       // Worker spool path only: a stalled download gives the slot back. An
       // abort mid-body surfaces as a read error below → "no bytes".
-      ...(spoolDir ? { signal: AbortSignal.timeout(WORKER_DOWNLOAD_TIMEOUT_MS) } : {}),
+      ...(spoolDir
+        ? { signal: AbortSignal.timeout(WORKER_DOWNLOAD_TIMEOUT_MS) }
+        : {}),
     });
     const contentType = response.headers.get("content-type") || "";
     if (!response.ok || contentType.includes("text/html")) {
+      // Release the connection now rather than leaving the body to GC.
+      await response.body?.cancel().catch(() => {});
       return null;
     }
 
@@ -320,34 +330,45 @@ async function downloadMedia(
       const chunks: Uint8Array[] = [];
       let received = 0;
       let path: string | null = null;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        received += value.byteLength;
-        if (received > maxBytes) {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          received += value.byteLength;
+          if (received > maxBytes) {
+            await reader.cancel().catch(() => {});
+            console.warn(
+              `[transcription] media exceeded ${maxBytes}-byte cap mid-stream; aborting`,
+            );
+            return "oversize";
+          }
+          if (file) {
+            const handle: FileHandle = file;
+            await spoolWrite(() => handle.write(value));
+            continue;
+          }
+          chunks.push(value);
+          if (spoolDir && needsAudioExtraction(received)) {
+            // Past the direct-upload limit: this one needs ffmpeg anyway, which
+            // reads a file. Flush what we hold and stream the rest to disk.
+            const target = join(spoolDir, `download-${randomUUID()}`);
+            path = target;
+            const handle: FileHandle = await spoolWrite(() =>
+              open(target, "w"),
+            );
+            file = handle;
+            for (const chunk of chunks)
+              await spoolWrite(() => handle.write(chunk));
+            chunks.length = 0;
+          }
+        }
+      } catch (err) {
+        // A disk error mid-stream fails the job; stop the download first so
+        // the connection is not left open behind it.
+        if (err instanceof SpoolWriteError)
           await reader.cancel().catch(() => {});
-          console.warn(
-            `[transcription] media exceeded ${maxBytes}-byte cap mid-stream; aborting`,
-          );
-          return "oversize";
-        }
-        if (file) {
-          const handle: FileHandle = file;
-          await spoolWrite(() => handle.write(value));
-          continue;
-        }
-        chunks.push(value);
-        if (spoolDir && needsAudioExtraction(received)) {
-          // Past the direct-upload limit: this one needs ffmpeg anyway, which
-          // reads a file. Flush what we hold and stream the rest to disk.
-          const target = join(spoolDir, `download-${randomUUID()}`);
-          path = target;
-          const handle: FileHandle = await spoolWrite(() => open(target, "w"));
-          file = handle;
-          for (const chunk of chunks) await spoolWrite(() => handle.write(chunk));
-          chunks.length = 0;
-        }
+        throw err;
       }
       // An EMPTY 200 is not usable media. It is what an expired Instagram CDN
       // link actually returns (measured: 0 bytes in 0.7 s, every time), and a
@@ -491,7 +512,10 @@ export async function loadReferenceVideoMedia(
   if (referenceType === ReferenceVideoType.TREND_VIDEO) {
     return prisma.trendVideo.findUnique({ where: { id: videoId }, select });
   }
-  return prisma.publicCreatorVideo.findUnique({ where: { id: videoId }, select });
+  return prisma.publicCreatorVideo.findUnique({
+    where: { id: videoId },
+    select,
+  });
 }
 
 /**
@@ -505,10 +529,16 @@ export async function persistTranscript(
   transcript: string,
 ): Promise<void> {
   if (referenceType === ReferenceVideoType.TREND_VIDEO) {
-    await prisma.trendVideo.update({ where: { id: videoId }, data: { transcript } });
+    await prisma.trendVideo.update({
+      where: { id: videoId },
+      data: { transcript },
+    });
     return;
   }
-  await prisma.publicCreatorVideo.update({ where: { id: videoId }, data: { transcript } });
+  await prisma.publicCreatorVideo.update({
+    where: { id: videoId },
+    data: { transcript },
+  });
 }
 
 /** What {@link resolveTranscriptionBytes} found, and where. */
@@ -532,8 +562,10 @@ export interface ResolvedTranscriptionBytes {
 }
 
 /** What {@link resolveTranscriptionMedia} found: bytes OR a spilled file. */
-export interface ResolvedTranscriptionMedia
-  extends Omit<ResolvedTranscriptionBytes, "bytes"> {
+export interface ResolvedTranscriptionMedia extends Omit<
+  ResolvedTranscriptionBytes,
+  "bytes"
+> {
   readonly media: TranscriptionMedia | null;
 }
 
@@ -624,7 +656,11 @@ export async function resolveTranscriptionMedia(
   const searching = () => !media && !oversize;
 
   if (hintMediaUrl && /^https:\/\//i.test(hintMediaUrl)) {
-    take(await downloadMedia(hintMediaUrl, maxBytes, spoolDir), "hint", hintMediaUrl);
+    take(
+      await downloadMedia(hintMediaUrl, maxBytes, spoolDir),
+      "hint",
+      hintMediaUrl,
+    );
   }
 
   if (searching() && video.mediaUrl) {
@@ -635,8 +671,16 @@ export async function resolveTranscriptionMedia(
     );
   }
 
-  if (searching() && video.postUrl && isMirrorableTikTokPageUrl(video.postUrl)) {
-    const attempt = await downloadTikTokViaRapidApi(video.postUrl, maxBytes, spoolDir);
+  if (
+    searching() &&
+    video.postUrl &&
+    isMirrorableTikTokPageUrl(video.postUrl)
+  ) {
+    const attempt = await downloadTikTokViaRapidApi(
+      video.postUrl,
+      maxBytes,
+      spoolDir,
+    );
     take(attempt.media, "rapidapi", attempt.url);
     quotaRefusal = attempt.quotaRefusal;
   }
@@ -647,13 +691,21 @@ export async function resolveTranscriptionMedia(
   // certainly fail here too (datacenter IP), but it costs nothing then and
   // still covers local/dev runs on a residential network.
   if (searching() && allowYtDlp && video.postUrl) {
-    take(await downloadViaYtDlp(video.postUrl, maxBytes, spoolDir), "yt-dlp", null);
+    take(
+      await downloadViaYtDlp(video.postUrl, maxBytes, spoolDir),
+      "yt-dlp",
+      null,
+    );
   }
 
   if (searching() && video.postUrl && isInstagramPostUrl(video.postUrl)) {
     const fresh = await resolveInstagramMediaUrl(video.postUrl);
     if (fresh) {
-      take(await downloadMedia(fresh, maxBytes, spoolDir), "ig-rapidapi", fresh);
+      take(
+        await downloadMedia(fresh, maxBytes, spoolDir),
+        "ig-rapidapi",
+        fresh,
+      );
     }
   }
 
@@ -673,7 +725,9 @@ function isInstagramPostUrl(url: string): boolean {
  *
  * "interactive" tier: someone is waiting on this transcript.
  */
-async function resolveInstagramMediaUrl(postUrl: string): Promise<string | null> {
+async function resolveInstagramMediaUrl(
+  postUrl: string,
+): Promise<string | null> {
   if (!process.env.RAPIDAPI_KEY) return null;
   try {
     const outcome = await fetchInstagramPostViaRapidApiDetailed(postUrl, {
@@ -843,8 +897,15 @@ export async function transcribeFromMedia(
       // duration is the sum of the pieces.
       ({ text: transcript, durationSec } =
         "bytes" in media
-          ? await transcribeBufferWithGroqDetailed(media.bytes, attributionReason)
-          : await transcribeLargeMedia(media.path, spoolDir, attributionReason));
+          ? await transcribeBufferWithGroqDetailed(
+              media.bytes,
+              attributionReason,
+            )
+          : await transcribeLargeMedia(
+              media.path,
+              spoolDir,
+              attributionReason,
+            ));
     } catch (err) {
       // Genuine ASR failure (not a budget denial — that throw happens above,
       // before this try block). Book the seconds Groq actually processed (a
@@ -881,7 +942,12 @@ export async function transcribeFromMedia(
     // Write-through the cross-table cache so the next request for the same
     // underlying media (any table, any row) is a free hit. Best-effort
     // internally — never throws.
-    await saveCachedTranscript(video.postUrl, transcript, referenceType, videoId);
+    await saveCachedTranscript(
+      video.postUrl,
+      transcript,
+      referenceType,
+      videoId,
+    );
 
     // The measurement that sizes TRANSCRIBE_POLL_SCHEDULE_MS in
     // components/posts/useReferenceTranscript.ts. Keep the shape stable — it is
@@ -911,7 +977,9 @@ export async function transcribeFromMedia(
  * untouched and retries as before.
  */
 export function transcribeJobError(err: unknown): unknown {
-  return err instanceof EmptyTranscriptError ? new UnrecoverableError(err.message) : err;
+  return err instanceof EmptyTranscriptError
+    ? new UnrecoverableError(err.message)
+    : err;
 }
 
 /**
@@ -1036,10 +1104,18 @@ async function downloadTikTokViaRapidApi(
       `[transcription] TikTok download quota ceiling reached ` +
         `(${quota.spent}/${quota.limit}) — skipping resolve for ${postUrl}`,
     );
-    return { media: null, quotaRefusal: TIKTOK_DOWNLOAD_QUOTA_MESSAGE, url: null };
+    return {
+      media: null,
+      quotaRefusal: TIKTOK_DOWNLOAD_QUOTA_MESSAGE,
+      url: null,
+    };
   }
 
-  for (let attempt = 1; attempt <= TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS; attempt++) {
+  for (
+    let attempt = 1;
+    attempt <= TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS;
+    attempt++
+  ) {
     const resolved = await resolveTikTokPlayableUrl(
       postUrl,
       apiKey,
@@ -1054,9 +1130,7 @@ async function downloadTikTokViaRapidApi(
       };
     }
     if (attempt < TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS) {
-      await new Promise((r) =>
-        setTimeout(r, TIKTOK_RESOLVE_RETRY_DELAY_MS),
-      );
+      await new Promise((r) => setTimeout(r, TIKTOK_RESOLVE_RETRY_DELAY_MS));
     }
   }
 

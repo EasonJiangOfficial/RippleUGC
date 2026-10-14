@@ -402,3 +402,54 @@ describe("transcribeJobError — a no-speech result does not retry", () => {
     expect(transcribeJobError(groq500)).not.toBeInstanceOf(UnrecoverableError);
   });
 });
+
+describe("downloadMedia releases the connection on every early exit", () => {
+  function fakeResponse(init: { ok: boolean; status: number; contentType: string; reader?: unknown }) {
+    const cancel = vi.fn(async () => {});
+    return {
+      cancel,
+      response: {
+        ok: init.ok,
+        status: init.status,
+        headers: { get: (k: string) => (k === "content-type" ? init.contentType : null) },
+        body: { cancel, getReader: () => init.reader },
+      } as unknown as Response,
+    };
+  }
+
+  it("cancels the body on a non-ok status and on an HTML page", async () => {
+    for (const init of [
+      { ok: false, status: 403, contentType: "video/mp4" },
+      { ok: true, status: 200, contentType: "text/html; charset=utf-8" },
+    ]) {
+      const { response, cancel } = fakeResponse(init);
+      vi.stubGlobal("fetch", vi.fn(async () => response));
+      const out = await resolveTranscriptionBytes(
+        { mediaUrl: MEDIA_URL, postUrl: "https://www.youtube.com/shorts/x" },
+        { allowYtDlp: false },
+      );
+      expect(out.bytes).toBeNull();
+      expect(cancel).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("cancels the reader before a mid-stream spool write error fails the job", async () => {
+    const readerCancel = vi.fn(async () => {});
+    let reads = 0;
+    const reader = {
+      read: async () =>
+        reads++ < 2 ? { done: false, value: new Uint8Array(13 * MB) } : { done: true, value: undefined },
+      cancel: readerCancel,
+    };
+    const { response } = fakeResponse({ ok: true, status: 200, contentType: "video/mp4", reader });
+    vi.stubGlobal("fetch", vi.fn(async () => response));
+    h.openFail = Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+    try {
+      await expect(transcribeFromMedia("v-full")).rejects.toThrow(/Could not write the download to disk/);
+    } finally {
+      h.openFail = null;
+    }
+    expect(readerCancel).toHaveBeenCalledTimes(1);
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+});

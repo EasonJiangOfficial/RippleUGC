@@ -86,9 +86,9 @@ describe("what is dropped", () => {
     expect(out.text).toBe("real words here now");
   });
 
-  it("a thin stock phrase isolated by >= 2 s", () => {
+  it("rule (a): a stock phrase that is thin AND isolated >= 2 s AND low-confidence", () => {
     const out = filterHallucinatedSegments(
-      [seg(0, 4, " Here is the recipe."), seg(9, 40, " Thanks for watching!", -0.2)],
+      [seg(0, 4, " Here is the recipe."), seg(7, 14, " Thanks for watching!", -0.5)],
       "x",
     );
     expect(out.dropped.map((d) => d.reason)).toEqual(["stock"]);
@@ -102,12 +102,98 @@ describe("what is dropped", () => {
     expect(out.dropped.map((d) => d.reason)).toEqual(["stock"]);
   });
 
-  it("a thin exact loop of the previous kept line at low confidence", () => {
+  it("non-stock text is never dropped, even repeated, thin and low-confidence", () => {
     const out = filterHallucinatedSegments(
       [seg(0, 3, " I am going home."), seg(3, 30, " I am going home.", -0.7)],
       "x",
     );
-    expect(out.dropped.map((d) => d.reason)).toEqual(["loop"]);
+    expect(out.dropped).toEqual([]);
+  });
+});
+
+/**
+ * Second verifier (scratchpad f.ts / g.ts, 2026-10-13). Real lines that an
+ * earlier rule set dropped; each must be kept now.
+ */
+describe("real lines kept (second verifier)", () => {
+  const cases: Record<string, AsrSegment[]> = {
+    "F2: quiet sign-off with NO gap (4.2 s, -0.45)": [
+      seg(0, 5, " Go grab yours today.", -0.2),
+      seg(5, 9.2, " Thank you.", -0.45),
+    ],
+    "F3: a confident 'You.' answer after a 2 s pause": [
+      seg(0, 3, " Who is the best creator?", -0.2),
+      seg(5, 8, " You.", -0.3),
+    ],
+    "F5: two people both say 'Thank you.'": [
+      seg(0, 3, " Here, this is for you.", -0.2),
+      seg(3, 5, " Thank you.", -0.2),
+      seg(5, 9.1, " Thank you.", -0.2),
+    ],
+    "F5: 'Yes.' said twice at low confidence": [
+      seg(0, 2, " Did you like the gift?", -0.2),
+      seg(4.5, 8, " Thank you very much.", -0.5),
+      seg(8, 11, " Yes.", -0.5),
+      seg(11, 14.5, " Yes.", -0.5),
+    ],
+    "F5: a chant 'Go!' 'Go!'": [seg(0, 3.5, " Go!", -0.3), seg(3.5, 7, " Go!", -0.3)],
+    "a slow chorus repeated three times": [
+      seg(0, 4, " Baby I love you so", -0.3),
+      seg(4, 13, " Baby I love you so", -0.3),
+      seg(13, 22, " Baby I love you so", -0.3),
+    ],
+    "'Thank you.' 3.5 s, 3 s after the last line, confident": [
+      seg(0, 4, " Link is in my bio.", -0.2),
+      seg(7, 10.5, " Thank you.", -0.3),
+    ],
+    "'Thanks for watching.' 4 s, 2.5 s gap, confident": [
+      seg(0, 4, " That's my routine.", -0.2),
+      seg(6.5, 10.5, " Thanks for watching.", -0.2),
+    ],
+  };
+  for (const [name, segments] of Object.entries(cases)) {
+    it(`${name}: kept`, () => {
+      expect(filterHallucinatedSegments(segments, "GROQ").dropped).toEqual([]);
+    });
+  }
+
+  it("a 'Thank you.' after a music-intro marker is kept; only the '♪' goes", () => {
+    const out = filterHallucinatedSegments(
+      [seg(0, 10, " ♪", -0.6), seg(10, 13.5, " Thank you.", -0.45), seg(13.5, 17, " for having me on the show.", -0.2)],
+      "x",
+    );
+    expect(out.dropped.map((d) => d.text)).toEqual([" ♪"]);
+    expect(out.text).toBe("Thank you. for having me on the show.");
+  });
+});
+
+describe("accepted trade-offs (coordinator ruling: these shapes are the owner's freestyle)", () => {
+  it("accepted: a quiet isolated sign-off after >= 10 s of non-speech is treated as invented (F1: 12 s gap, -0.5)", () => {
+    const out = filterHallucinatedSegments(
+      [
+        seg(0, 4, " This serum changed my skin.", -0.2),
+        seg(4, 8, " Link is in my bio.", -0.2),
+        seg(20, 21.2, " Thank you.", -0.5),
+      ],
+      "x",
+    );
+    expect(out.dropped.map((d) => d.text)).toEqual([" Thank you."]);
+  });
+
+  it("accepted: the same rule drops a quiet 'You.' after an 11 s pause (-0.6)", () => {
+    const out = filterHallucinatedSegments(
+      [seg(0, 3, " Guess who I am talking to?", -0.2), seg(14, 14.5, " You.", -0.6)],
+      "x",
+    );
+    expect(out.dropped.map((d) => d.text)).toEqual([" You."]);
+  });
+
+  it("accepted: a stock phrase stamped over >= 10 s of intro music as segment 0 is treated as invented (F4)", () => {
+    const out = filterHallucinatedSegments(
+      [seg(0, 12, " Thank you.", -0.3), seg(12, 16, " So today I am trying this.", -0.2)],
+      "x",
+    );
+    expect(out.dropped.map((d) => d.text)).toEqual([" Thank you."]);
   });
 });
 
