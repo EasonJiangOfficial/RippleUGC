@@ -68,10 +68,12 @@ import {
   attributionReasonForReferenceType,
   loadReferenceVideoMedia,
   persistTranscript,
-  persistMediaUrl,
 } from "@/lib/transcription";
 import { fetchNativeCaptionTranscript } from "@/lib/inspiration/native-captions";
-import { ASR_DIRECT_UPLOAD_MAX_BYTES } from "@/lib/groq-transcription";
+import {
+  ASR_DIRECT_UPLOAD_MAX_BYTES,
+  processedAudioSeconds,
+} from "@/lib/groq-transcription";
 import {
   enqueueTranscription,
   transcribeQueue,
@@ -334,6 +336,13 @@ export async function POST(req: NextRequest) {
   // the upload, and the creator got a 502. Over the limit, the download stops
   // at the Content-Length check (or mid-stream) and the job goes to the
   // worker, which extracts the audio with ffmpeg (absent here).
+  //
+  // A paid rung (TikTok / Instagram RapidAPI) may have resolved a FRESH url
+  // to find that out. It rides to the worker in the job data, never onto the
+  // row, so the worker tries it first instead of paying for the same
+  // resolve again (the scarce TikTok download quota). Expired by then: the
+  // worker falls through to its normal rungs.
+  let hintMediaUrl: string | null = null;
   {
     const {
       bytes: videoBuffer,
@@ -347,19 +356,7 @@ export async function POST(req: NextRequest) {
       console.log(
         `[transcribe] media over the ${ASR_DIRECT_UPLOAD_MAX_BYTES}-byte direct-upload limit; handing to the worker videoId=${videoId}`,
       );
-      // A paid rung (TikTok/Instagram RapidAPI) resolved a FRESH url to find
-      // that out. Store it so the worker's first rung (the stored mediaUrl)
-      // reuses it instead of spending the scarce TikTok download quota again.
-      // Best-effort: on a failed write the worker simply resolves again.
-      if (sourceUrl && sourceUrl !== video.mediaUrl) {
-        await persistMediaUrl(videoId, referenceType, sourceUrl).catch((err) => {
-          console.warn(
-            `[transcribe] could not store the resolved mediaUrl videoId=${videoId}: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          );
-        });
-      }
+      if (sourceUrl && sourceUrl !== video.mediaUrl) hintMediaUrl = sourceUrl;
     }
     if (videoBuffer) {
       try {
@@ -400,9 +397,12 @@ export async function POST(req: NextRequest) {
 
         return NextResponse.json({ transcript });
       } catch (err: unknown) {
-        // Genuine ASR failure — refund the reservation (nothing was
-        // transcribed) and keep today's 502 shape UNCHANGED.
-        await reservation.release();
+        // Book what Groq actually processed (a clip whose text was all
+        // filtered out, or had no speech, still used its minutes); refund
+        // only when Groq processed nothing. The 502 shape is UNCHANGED.
+        const processedSec = processedAudioSeconds(err);
+        if (processedSec > 0) await reservation.reconcile(processedSec);
+        else await reservation.release();
         const message =
           err instanceof Error ? err.message : "Unknown transcription error";
         // Same rule as the dead-job branch above: a Groq/vendor error string
@@ -436,7 +436,11 @@ export async function POST(req: NextRequest) {
   // enqueueing is not itself ASR spend, and the worker re-checks the budget
   // at execution time.
   try {
-    await enqueueTranscription(videoId, referenceType);
+    if (hintMediaUrl) {
+      await enqueueTranscription(videoId, referenceType, { hintMediaUrl });
+    } else {
+      await enqueueTranscription(videoId, referenceType);
+    }
   } catch (err) {
     // The job never got queued — refund so this attempt doesn't leak a hold.
     await reservation.release();

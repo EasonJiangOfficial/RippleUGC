@@ -29,7 +29,6 @@ const {
   enqueueTranscriptionMock,
   loadReferenceVideoMediaMock,
   persistTranscriptMock,
-  persistMediaUrlMock,
   resolveTranscriptionBytesMock,
   fetchNativeCaptionTranscriptMock,
   transcribeBufferWithGroqDetailedMock,
@@ -45,7 +44,6 @@ const {
   enqueueTranscriptionMock: vi.fn(),
   loadReferenceVideoMediaMock: vi.fn(),
   persistTranscriptMock: vi.fn(),
-  persistMediaUrlMock: vi.fn(),
   resolveTranscriptionBytesMock: vi.fn(),
   fetchNativeCaptionTranscriptMock: vi.fn(),
   transcribeBufferWithGroqDetailedMock: vi.fn(),
@@ -74,7 +72,6 @@ vi.mock("@/lib/transcription", async () => {
     ...actual,
     loadReferenceVideoMedia: loadReferenceVideoMediaMock,
     persistTranscript: persistTranscriptMock,
-    persistMediaUrl: persistMediaUrlMock,
     resolveTranscriptionBytes: resolveTranscriptionBytesMock,
     transcribeBufferWithGroqDetailed: transcribeBufferWithGroqDetailedMock,
   };
@@ -98,6 +95,7 @@ vi.mock("@/lib/transcribe-budget", async () => {
 
 import { POST } from "@/app/api/transcribe/route";
 import { AsrBudgetExhaustedError } from "@/lib/transcribe-budget";
+import { EmptyTranscriptError } from "@/lib/groq-transcription";
 import {
   TRANSCRIBE_FAILURE_UNREACHABLE,
   TRANSCRIBE_FAILURE_NOT_FOUND,
@@ -138,7 +136,6 @@ beforeEach(() => {
     durationSec: 30,
   });
   persistTranscriptMock.mockResolvedValue(undefined);
-  persistMediaUrlMock.mockResolvedValue(undefined);
   releaseMock.mockResolvedValue(undefined);
   reconcileMock.mockResolvedValue(undefined);
   reserveTranscriptionBudgetMock.mockResolvedValue({
@@ -283,6 +280,22 @@ describe("POST /api/transcribe — inline success reconciles + caches", () => {
     expect(saveCachedTranscriptMock).not.toHaveBeenCalled();
     expect(persistTranscriptMock).not.toHaveBeenCalled();
   });
+
+  it("books the minutes Groq processed when it found no speech (or the filter left nothing), instead of refunding them", async () => {
+    transcribeBufferWithGroqDetailedMock.mockRejectedValue(new EmptyTranscriptError(125.02));
+    const res = await POST(makeReq({ videoId: "v1" }));
+    expect(res.status).toBe(502);
+    expect(reconcileMock).toHaveBeenCalledWith(125.02);
+    expect(releaseMock).not.toHaveBeenCalled();
+    expect((await res.json()).error).toBe("We couldn't hear any speech in this video.");
+  });
+
+  it("still refunds when Groq processed but reported no duration", async () => {
+    transcribeBufferWithGroqDetailedMock.mockRejectedValue(new EmptyTranscriptError(null));
+    await POST(makeReq({ videoId: "v1" }));
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+    expect(reconcileMock).not.toHaveBeenCalled();
+  });
 });
 
 /**
@@ -368,11 +381,11 @@ describe("POST /api/transcribe — inline resolve without yt-dlp", () => {
     expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "PUBLIC_CREATOR_VIDEO");
     expect(releaseMock).toHaveBeenCalledTimes(1);
     expect(reconcileMock).not.toHaveBeenCalled();
-    // No fresh url was resolved: nothing to store.
-    expect(persistMediaUrlMock).not.toHaveBeenCalled();
+    // No fresh url was resolved: no hint, the payload is the plain one.
+    expect(enqueueTranscriptionMock.mock.calls[0]).toHaveLength(2);
   });
 
-  it("stores the FRESH url a paid rung resolved on the row BEFORE enqueueing, so the worker does not resolve it again", async () => {
+  it("hands the FRESH url a paid rung resolved to the worker in the JOB DATA, never onto the row", async () => {
     const play = "https://v16m.tiktokcdn-us.com/abc123/video.mp4";
     loadReferenceVideoMediaMock.mockResolvedValue({
       ...VIDEO,
@@ -390,14 +403,16 @@ describe("POST /api/transcribe — inline resolve without yt-dlp", () => {
     const res = await POST(makeReq({ videoId: "v1", referenceType: "TREND_VIDEO" }));
 
     expect(res.status).toBe(202);
-    expect(persistMediaUrlMock).toHaveBeenCalledWith("v1", "TREND_VIDEO", play);
-    expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "TREND_VIDEO");
-    expect(persistMediaUrlMock.mock.invocationCallOrder[0]).toBeLessThan(
-      enqueueTranscriptionMock.mock.invocationCallOrder[0],
-    );
+    expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "TREND_VIDEO", {
+      hintMediaUrl: play,
+    });
+    // The row is never written: no expiring CDN url leaks into videos-list,
+    // reference snapshots, or URL-path enrichment, and a good stored
+    // mediaUrl is never overwritten.
+    expect(persistTranscriptMock).not.toHaveBeenCalled();
   });
 
-  it("does not rewrite the row when the oversize answer came from its own stored mediaUrl", async () => {
+  it("sends no hint when the oversize answer came from the row's own stored mediaUrl", async () => {
     resolveTranscriptionBytesMock.mockResolvedValue({
       bytes: null,
       rung: "none",
@@ -406,22 +421,8 @@ describe("POST /api/transcribe — inline resolve without yt-dlp", () => {
       sourceUrl: VIDEO.mediaUrl,
     });
     await POST(makeReq({ videoId: "v1" }));
-    expect(persistMediaUrlMock).not.toHaveBeenCalled();
-    expect(enqueueTranscriptionMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("still enqueues when storing the resolved url fails (the worker just resolves again)", async () => {
-    resolveTranscriptionBytesMock.mockResolvedValue({
-      bytes: null,
-      rung: "none",
-      quotaRefusal: null,
-      oversize: true,
-      sourceUrl: "https://v16m.tiktokcdn-us.com/abc123/video.mp4",
-    });
-    persistMediaUrlMock.mockRejectedValue(new Error("db down"));
-    const res = await POST(makeReq({ videoId: "v1" }));
-    expect(res.status).toBe(202);
-    expect(enqueueTranscriptionMock).toHaveBeenCalledTimes(1);
+    expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "PUBLIC_CREATOR_VIDEO");
+    expect(enqueueTranscriptionMock.mock.calls[0]).toHaveLength(2);
   });
 
   it("finishes a pasted Instagram reel on the FIRST request when a fresh URL yields bytes", async () => {

@@ -26,7 +26,19 @@ const h = vi.hoisted(() => ({
   execFile: vi.fn(),
   resolveTikTokPlayableUrl: vi.fn(),
   checkTikTokDownloadBudget: vi.fn(),
+  /** Set to make the spool `open` fail (a full disk). */
+  openFail: null as Error | null,
 }));
+vi.mock("fs/promises", async () => {
+  const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises");
+  return {
+    ...actual,
+    open: (async (...args: Parameters<typeof actual.open>) => {
+      if (h.openFail) throw h.openFail;
+      return actual.open(...args);
+    }) as typeof actual.open,
+  };
+});
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/inspiration/transcript-lookup", () => ({
   findCachedTranscript: vi.fn().mockResolvedValue(null),
@@ -55,12 +67,12 @@ import { ReferenceVideoType } from "@prisma/client";
 import {
   transcribeFromMedia,
   MEDIA_TOO_LARGE_MESSAGE,
-  persistMediaUrl,
+  WORKER_MAX_MEDIA_BYTES,
   resolveTranscriptionBytes,
   sweepStaleTranscriptionTempDirs,
   STALE_TRANSCRIBE_TEMP_DIR_MS,
 } from "@/lib/transcription";
-import { ASR_DIRECT_UPLOAD_MAX_BYTES } from "@/lib/groq-transcription";
+import { ASR_DIRECT_UPLOAD_MAX_BYTES, EmptyTranscriptError } from "@/lib/groq-transcription";
 
 const MB = 1024 * 1024;
 const GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
@@ -162,27 +174,25 @@ describe("transcribeFromMedia — media over the 24 MB direct-upload limit", () 
     expect(h.reconcile).toHaveBeenCalledWith(40);
   });
 
-  it("says the video is too large (not 'could not download') when it is over the worker's 1 GiB cap", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        new Response(new Uint8Array(8), {
-          status: 200,
-          headers: { "content-type": "video/mp4", "content-length": String(2 * 1024 * MB) },
-        }),
-      ),
-    );
+  it("says the video is too large (not 'could not download') when it is over the worker's 500 MB cap, and releases the connection", async () => {
+    expect(WORKER_MAX_MEDIA_BYTES).toBe(500 * MB);
+    const huge = new Response(new Uint8Array(8), {
+      status: 200,
+      headers: { "content-type": "video/mp4", "content-length": String(501 * MB) },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => huge));
     await expect(transcribeFromMedia("v-huge")).rejects.toThrow(MEDIA_TOO_LARGE_MESSAGE);
+    // The body was cancelled, not left open for GC.
+    expect(huge.bodyUsed).toBe(true);
     expect(h.reserve).not.toHaveBeenCalled();
     expect(h.execFile).not.toHaveBeenCalled();
   });
 });
 
-describe("an oversize TikTok: the route's paid resolve is reused by the worker", () => {
-  it("route stores the resolved url on the row; the worker's ladder uses the mediaUrl rung and makes NO RapidAPI call", async () => {
+describe("an oversize TikTok: the route's paid resolve reaches the worker in the job data", () => {
+  it("exactly ONE RapidAPI resolve: the worker tries the job's hint first and makes none; the row is never written", async () => {
     process.env.RAPIDAPI_KEY = "rapid-test";
     const PLAY = "https://v16m.tiktokcdn-us.com/abc123/video.mp4";
-    // One TrendVideo row, held in memory, as the route and worker see it.
     const row = {
       mediaUrl: null as string | null,
       postUrl: "https://www.tiktok.com/@hubermanlab/video/7536363030020361527",
@@ -203,29 +213,116 @@ describe("an oversize TikTok: the route's paid resolve is reused by the worker",
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    // ── The route's inline ladder (the exact call app/api/transcribe makes),
-    // then the write it makes before enqueueing (wiring: route.test.ts).
+    // ── The route's inline ladder (the exact call app/api/transcribe makes).
+    // Its job-data wiring is pinned in route.test.ts.
     const inline = await resolveTranscriptionBytes(row, {
       allowYtDlp: false,
       maxBytes: ASR_DIRECT_UPLOAD_MAX_BYTES,
     });
     expect(inline).toMatchObject({ bytes: null, oversize: true, sourceUrl: PLAY });
-    expect(h.resolveTikTokPlayableUrl).toHaveBeenCalledTimes(1);
-    await persistMediaUrl("v-tt", ReferenceVideoType.TREND_VIDEO, inline.sourceUrl!);
-    expect(row.mediaUrl).toBe(PLAY);
+    const jobData = { videoId: "v-tt", referenceType: ReferenceVideoType.TREND_VIDEO, hintMediaUrl: inline.sourceUrl! };
 
-    // ── The worker job.
-    h.resolveTikTokPlayableUrl.mockClear();
-    h.checkTikTokDownloadBudget.mockClear();
+    // ── The worker job, from that job data.
     h.transcribeLargeMediaFile.mockResolvedValue({ text: "creatine talk", durationSec: 316 });
+    await expect(
+      transcribeFromMedia(jobData.videoId, jobData.referenceType, { hintMediaUrl: jobData.hintMediaUrl }),
+    ).resolves.toBe("creatine talk");
 
-    await expect(transcribeFromMedia("v-tt", ReferenceVideoType.TREND_VIDEO)).resolves.toBe(
-      "creatine talk",
-    );
-    expect(h.resolveTikTokPlayableUrl).not.toHaveBeenCalled();
-    expect(h.checkTikTokDownloadBudget).not.toHaveBeenCalled();
+    expect(h.resolveTikTokPlayableUrl).toHaveBeenCalledTimes(1); // the route's, only
+    expect(h.checkTikTokDownloadBudget).toHaveBeenCalledTimes(1); // the route's, only
     expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([PLAY, PLAY]);
-    expect(row.transcript).toBe("creatine talk");
+    // The row got its transcript and NOTHING else: no CDN url stored.
+    expect(row).toEqual({ ...row, mediaUrl: null, transcript: "creatine talk" });
+    for (const call of h.prisma.trendVideo.update.mock.calls) {
+      expect(call[0].data).not.toHaveProperty("mediaUrl");
+    }
+  });
+
+  it("an expired hint falls through to the normal rungs (one more resolve, as before the hint existed)", async () => {
+    process.env.RAPIDAPI_KEY = "rapid-test";
+    const FRESH = "https://v16m.tiktokcdn-us.com/fresh/video.mp4";
+    h.prisma.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: null,
+      postUrl: "https://www.tiktok.com/@a/video/1",
+      transcript: null,
+    });
+    h.resolveTikTokPlayableUrl.mockResolvedValue({ url: FRESH, contentType: "video/mp4" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === GROQ_URL) return new Response(JSON.stringify({ text: "ok", duration: 9 }));
+        if (url === FRESH) return videoResponse(MB);
+        return new Response("gone", { status: 403 }); // the expired hint
+      }),
+    );
+    await expect(
+      transcribeFromMedia("v1", undefined, { hintMediaUrl: "https://v16m.tiktokcdn-us.com/old.mp4" }),
+    ).resolves.toBe("ok");
+    expect(h.resolveTikTokPlayableUrl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("metering a failed transcription (F8)", () => {
+  it("books the seconds of the pieces Groq processed before piece N failed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => videoResponse(25 * MB)));
+    h.transcribeLargeMediaFile.mockRejectedValue(
+      Object.assign(new Error("Transcription service error (500)"), { processedSec: 2400 }),
+    );
+    await expect(transcribeFromMedia("v-long")).rejects.toThrow("(500)");
+    expect(h.reconcile).toHaveBeenCalledWith(2400);
+    expect(h.release).not.toHaveBeenCalled();
+  });
+
+  it("books Groq's duration when it processed the clip but found (or kept) no speech", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => videoResponse(25 * MB)));
+    h.transcribeLargeMediaFile.mockRejectedValue(new EmptyTranscriptError(200.02));
+    await expect(transcribeFromMedia("v-long")).rejects.toThrow(/No transcript/);
+    expect(h.reconcile).toHaveBeenCalledWith(200.02);
+    expect(h.release).not.toHaveBeenCalled();
+  });
+
+  it("still releases when Groq processed nothing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => videoResponse(25 * MB)));
+    h.transcribeLargeMediaFile.mockRejectedValue(new Error("Audio extraction failed: x"));
+    await expect(transcribeFromMedia("v-long")).rejects.toThrow("Audio extraction failed");
+    expect(h.release).toHaveBeenCalledTimes(1);
+    expect(h.reconcile).not.toHaveBeenCalled();
+  });
+});
+
+describe("downloadMedia on the worker spool path (F9)", () => {
+  it("a spool write error (ENOSPC) FAILS the job instead of falling through to a paid rung", async () => {
+    process.env.RAPIDAPI_KEY = "rapid-test";
+    h.prisma.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: MEDIA_URL,
+      postUrl: "https://www.tiktok.com/@a/video/1",
+      transcript: null,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => videoResponse(25 * MB)));
+    h.openFail = Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+    try {
+      await expect(transcribeFromMedia("v-full")).rejects.toThrow(/Could not write the download to disk: ENOSPC/);
+    } finally {
+      h.openFail = null;
+    }
+    expect(h.resolveTikTokPlayableUrl).not.toHaveBeenCalled();
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it("gives the worker download a timeout signal; the inline route's download has none", async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url === GROQ_URL ? new Response(JSON.stringify({ text: "x", duration: 1 })) : videoResponse(MB),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await transcribeFromMedia("v-short");
+    expect((fetchMock.mock.calls[0] as unknown[])[1]).toHaveProperty("signal");
+
+    fetchMock.mockClear();
+    await resolveTranscriptionBytes(
+      { mediaUrl: MEDIA_URL, postUrl: "https://www.youtube.com/shorts/x" },
+      { allowYtDlp: false, maxBytes: ASR_DIRECT_UPLOAD_MAX_BYTES },
+    );
+    expect((fetchMock.mock.calls[0] as unknown[])[1]).not.toHaveProperty("signal");
   });
 });
 

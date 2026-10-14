@@ -141,11 +141,20 @@ describe("requestGroqTranscription — no freestyle", () => {
     expect(form.getAll("timestamp_granularities[]")).toEqual([]);
   });
 
-  it("returns the script without the ' you' invented over the music tail", async () => {
-    mockFetch(fixtures.speechMusicTail_ogg);
+  it("drops the 'Thank you.' invented over a talk's 10.9 s music tail", async () => {
+    // Moved (same day): this used the 59 s clip's short trailing " you",
+    // which the precision-first ruling now keeps (0.5 s, not stretched thin).
+    mockFetch({ text: "unused", duration: 471.26, segments: fixtures.long7min_mp3_tail.segments });
     const { text, durationSec } = await requestGroqTranscription({ url: "https://cdn/clip.mp4" });
-    expect(text.endsWith("and it costs nothing.")).toBe(true);
-    expect(durationSec).toBe(fixtures.speechMusicTail_ogg.duration);
+    expect(text.endsWith("it gives me my whole week back.")).toBe(true);
+    expect(text).not.toMatch(/Thank you\.$/);
+    expect(durationSec).toBe(471.26);
+  });
+
+  it("returns Groq's text verbatim when nothing is dropped", async () => {
+    mockFetch(fixtures.speechThankYouMusicTail_ogg);
+    const { text } = await requestGroqTranscription({ url: "https://cdn/clip.mp4" });
+    expect(text).toBe(fixtures.speechThankYouMusicTail_ogg.text);
   });
 
   it("a clip that is ALL invented text (125 s tone) is an EmptyTranscriptError carrying the real duration", async () => {

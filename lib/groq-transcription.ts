@@ -107,6 +107,23 @@ export class EmptyTranscriptError extends Error {
 }
 
 /**
+ * Audio seconds Groq PROCESSED before a transcription failed, so the daily
+ * budget books real minutes instead of refunding them:
+ *   - {@link EmptyTranscriptError}: Groq ran the whole clip and found no
+ *     speech, or the invented-text filter left nothing — its duration;
+ *   - a long-media failure on piece N: the summed duration of the pieces
+ *     before it (`processedSec`, set by lib/asr/extract-audio.ts).
+ * 0 when Groq processed nothing (or did not say how much): release instead.
+ */
+export function processedAudioSeconds(err: unknown): number {
+  const sec =
+    err instanceof EmptyTranscriptError
+      ? err.durationSec
+      : (err as { processedSec?: unknown } | null | undefined)?.processedSec;
+  return typeof sec === "number" && Number.isFinite(sec) && sec > 0 ? sec : 0;
+}
+
+/**
  * Coerce Groq's top-level `duration` to a finite, non-negative number of
  * seconds, or `null` for anything unusable (missing / null / NaN / negative /
  * non-numeric). Defensive: the budget must never book a bogus figure.

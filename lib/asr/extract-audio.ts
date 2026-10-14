@@ -13,9 +13,13 @@
  *   | 15.5 min, 720p         | 147.8 MB     | 3.8 MB                         | 200 in 2.7 s  |
  *
  * Both returned every scripted word. mp3 at the same settings was also
- * accepted; opus is kept because it is the better codec at 32 kbps. At 32 kbps
- * the audio passes the 24 MB direct-upload limit only after ~100 minutes, so
- * splitting is the rare path; it splits on 20-minute boundaries.
+ * accepted; opus is kept because it is the better codec at 32 kbps.
+ *
+ * The bitrate is PINNED (`-vbr off`, constant 32 kbps). With opus's default
+ * VBR, speech averaged 32.5 kb/s but a pure tone ran ~45 kb/s, so the point
+ * where splitting starts moved with the content (~73 min for the tone). At a
+ * constant 32 kbps, 24 MB is ~104 minutes of audio, so splitting is the rare
+ * path; it splits on 20-minute boundaries with timestamps reset per piece.
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -45,6 +49,7 @@ export const ASR_AUDIO_ARGS = [
   "-ar", "16000",
   "-c:a", "libopus",
   "-b:a", "32k",
+  "-vbr", "off",
   "-f", "ogg",
 ] as const;
 
@@ -77,7 +82,9 @@ export async function splitAudio(
     await getFfmpegBin(),
     [
       "-nostdin", "-y", "-v", "error", "-i", input,
-      "-f", "segment", "-segment_time", String(chunkSec), "-c", "copy",
+      // -reset_timestamps 1: each piece starts at 0. Without it piece 2 of a
+      // 50-minute file carried start 1200 and reported Duration 00:40:00.
+      "-f", "segment", "-segment_time", String(chunkSec), "-reset_timestamps", "1", "-c", "copy",
       join(dir, "asr-chunk-%03d.ogg"),
     ],
     { timeout: FFMPEG_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
@@ -145,7 +152,14 @@ export async function transcribeLargeMediaFile(
     try {
       results.push(await transcribe(await deps.read(piece), `audio-${i}.ogg`));
     } catch (err) {
-      if (!(err instanceof EmptyTranscriptError)) throw err;
+      if (!(err instanceof EmptyTranscriptError)) {
+        // Pieces before this one were processed (and metered by Groq). Carry
+        // their seconds so the caller books them instead of refunding all.
+        const processedSec = joinChunkTranscripts(results).durationSec ?? 0;
+        throw Object.assign(err instanceof Error ? err : new Error(String(err)), {
+          processedSec,
+        });
+      }
       results.push({ text: "", durationSec: err.durationSec });
     }
   }

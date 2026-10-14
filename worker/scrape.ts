@@ -326,7 +326,7 @@ const transcribeWorker = new Worker<TranscribeJobData>(
       }),
     },
     async (job: Job<TranscribeJobData>) => {
-      const { videoId, referenceType } = job.data;
+      const { videoId, referenceType, hintMediaUrl } = job.data;
       // referenceType is optional on TranscribeJobData (absent on jobs
       // enqueued before this field existed) — transcribeFromMedia defaults a
       // missing value to PUBLIC_CREATOR_VIDEO, so an in-flight legacy job
@@ -335,7 +335,7 @@ const transcribeWorker = new Worker<TranscribeJobData>(
       const typeLabel = referenceType ?? "PUBLIC_CREATOR_VIDEO";
       console.log(`[transcribe] Processing video ${videoId} (${typeLabel})`);
       try {
-        await transcribeFromMedia(videoId, referenceType);
+        await transcribeFromMedia(videoId, referenceType, { hintMediaUrl });
       } catch (err) {
         // Push the FAILURE too, so a waiting client re-POSTs at once and gets
         // the route's real verdict (502, or the 429 a budget denial deserves)
@@ -380,7 +380,7 @@ transcribeWorker.on("completed", (job) => {
 console.log("[transcribe-worker] Ready — listening for transcribe-video jobs");
 
 // A job killed mid-run (deploy, OOM, crash) never reaches its `finally`, so
-// its temp dir (a spilled download of up to 1 GiB) would sit in /tmp until
+// its temp dir (a spilled download of up to 500 MB) would sit in /tmp until
 // the container is replaced. Sweep dirs older than an hour at boot.
 // Best-effort and never throws; it logs how many it removed.
 void sweepStaleTranscriptionTempDirs();

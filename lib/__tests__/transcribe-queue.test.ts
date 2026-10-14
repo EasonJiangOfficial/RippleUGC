@@ -89,6 +89,21 @@ describe("enqueueTranscription", () => {
     expect(JSON.stringify(payload)).toBe(JSON.stringify({ videoId: "vid1" }));
   });
 
+  it("carries the route's resolved url as hintMediaUrl in the payload; the jobId stays deterministic", async () => {
+    await enqueueTranscription("vid3", ReferenceVideoType.TREND_VIDEO, {
+      hintMediaUrl: "https://v16m.tiktokcdn-us.com/abc123/video.mp4",
+    });
+    expect(addMock).toHaveBeenCalledWith(
+      "transcribe-video",
+      {
+        videoId: "vid3",
+        referenceType: ReferenceVideoType.TREND_VIDEO,
+        hintMediaUrl: "https://v16m.tiktokcdn-us.com/abc123/video.mp4",
+      },
+      { jobId: "transcribe-TREND_VIDEO-vid3" },
+    );
+  });
+
   it("enqueues with the namespaced jobId and referenceType for TREND_VIDEO", async () => {
     await enqueueTranscription("vid2", ReferenceVideoType.TREND_VIDEO);
 

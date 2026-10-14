@@ -40,6 +40,7 @@ import { ReferenceVideoType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   needsAudioExtraction,
+  processedAudioSeconds,
   requestGroqTranscription,
   type GroqTranscriptionResult,
 } from "@/lib/groq-transcription";
@@ -80,15 +81,47 @@ export const MAX_MEDIA_BYTES = 100 * 1024 * 1024; // 100 MB
  * ASR_DIRECT_UPLOAD_MAX_BYTES (24 MB) the worker spills the download to a temp
  * FILE instead of memory (see {@link downloadMedia}), so this bounds disk, not
  * RAM: at most 24 MB of any job is ever held in memory. A 15-minute 720p reel
- * is ~150 MB (measured: 147.8 MB at 1.2 Mbps), a 1080p one at 4 Mbps ~450 MB;
- * 1 GiB covers both with room. The Vercel inline path never spills and keeps
- * its own, smaller cap.
+ * is ~150 MB (measured: 147.8 MB at 1.2 Mbps). 500 MB because the transcribe
+ * worker runs 2 jobs at once and the Railway disk size is unverified: two
+ * jobs peak at ~1 GB plus their small audio files. The Vercel inline path
+ * never spills and keeps its own, smaller cap.
  */
-export const WORKER_MAX_MEDIA_BYTES = 1024 * 1024 * 1024; // 1 GiB
+export const WORKER_MAX_MEDIA_BYTES = 500 * 1024 * 1024; // 500 MB
+
+/**
+ * How long one worker spool download may take. 500 MB at a slow 1 MB/s is
+ * ~8 minutes; a stalled CDN must give the job slot back, not hold it.
+ */
+export const WORKER_DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** The worker's honest reason when a video is over {@link WORKER_MAX_MEDIA_BYTES}. */
 export const MEDIA_TOO_LARGE_MESSAGE =
-  "The video is too large to transcribe (over 1 GB).";
+  "The video is too large to transcribe (over 500 MB).";
+
+/**
+ * A failed write to the spool directory (ENOSPC, EACCES...). It FAILS the job:
+ * returning "no bytes" instead would fall through to a paid rung (a RapidAPI
+ * resolve) that hits the same full disk.
+ */
+class SpoolWriteError extends Error {
+  constructor(cause: unknown) {
+    super(
+      `Could not write the download to disk: ${
+        cause instanceof Error ? cause.message : String(cause)
+      }`,
+    );
+    this.name = "SpoolWriteError";
+  }
+}
+
+/** Run a spool-directory write; any failure becomes a {@link SpoolWriteError}. */
+async function spoolWrite<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (err) {
+    throw new SpoolWriteError(err);
+  }
+}
 
 /**
  * Temp-dir prefixes the worker's transcription creates: the per-job spool dir
@@ -256,6 +289,9 @@ async function downloadMedia(
     const response = await fetch(normalizeStoredMediaUrl(url) ?? url, {
       headers: { "User-Agent": BROWSER_USER_AGENT },
       redirect: "follow",
+      // Worker spool path only: a stalled download gives the slot back. An
+      // abort mid-body surfaces as a read error below → "no bytes".
+      ...(spoolDir ? { signal: AbortSignal.timeout(WORKER_DOWNLOAD_TIMEOUT_MS) } : {}),
     });
     const contentType = response.headers.get("content-type") || "";
     if (!response.ok || contentType.includes("text/html")) {
@@ -269,6 +305,8 @@ async function downloadMedia(
       console.warn(
         `[transcription] media content-length ${declared} exceeds ${maxBytes}-byte cap; skipping`,
       );
+      // Release the connection now rather than leaving the body to GC.
+      await response.body?.cancel().catch(() => {});
       return "oversize";
     }
 
@@ -293,16 +331,19 @@ async function downloadMedia(
           return "oversize";
         }
         if (file) {
-          await file.write(value);
+          const handle: FileHandle = file;
+          await spoolWrite(() => handle.write(value));
           continue;
         }
         chunks.push(value);
         if (spoolDir && needsAudioExtraction(received)) {
           // Past the direct-upload limit: this one needs ffmpeg anyway, which
           // reads a file. Flush what we hold and stream the rest to disk.
-          path = join(spoolDir, `download-${randomUUID()}`);
-          file = await open(path, "w");
-          for (const chunk of chunks) await file.write(chunk);
+          const target = join(spoolDir, `download-${randomUUID()}`);
+          path = target;
+          const handle: FileHandle = await spoolWrite(() => open(target, "w"));
+          file = handle;
+          for (const chunk of chunks) await spoolWrite(() => handle.write(chunk));
           chunks.length = 0;
         }
       }
@@ -336,12 +377,14 @@ async function downloadMedia(
     }
     if (spoolDir && needsAudioExtraction(buffer.byteLength)) {
       const path = join(spoolDir, `download-${randomUUID()}`);
-      await writeFile(path, new Uint8Array(buffer));
+      await spoolWrite(() => writeFile(path, new Uint8Array(buffer)));
       return { path, size: buffer.byteLength };
     }
     return { bytes: buffer };
-  } catch {
-    // Network error / DNS failure / expired URL — treat as "no bytes".
+  } catch (err) {
+    // A full / unwritable disk fails the job (see SpoolWriteError).
+    if (err instanceof SpoolWriteError) throw err;
+    // Network error / DNS failure / expired URL / timeout — "no bytes".
     return null;
   } finally {
     await file?.close().catch(() => {});
@@ -466,29 +509,6 @@ export async function persistTranscript(
   await prisma.publicCreatorVideo.update({ where: { id: videoId }, data: { transcript } });
 }
 
-/**
- * Store a freshly-resolved direct media URL on the row (the column's
- * documented purpose: "direct video CDN URL (for transcription)"), with the
- * same table switch as {@link persistTranscript}. The route calls this before
- * handing an oversize video to the worker, so the worker's FIRST rung (the
- * stored mediaUrl) reuses the resolve the route already paid for. If it has
- * expired by then, the worker falls through to its paid rungs as before.
- *
- * Safe for playback: lib/inspiration/media-proxy.ts never plays a TikTok
- * row's stored mediaUrl, and reuses an Instagram one only after a live probe.
- */
-export async function persistMediaUrl(
-  videoId: string,
-  referenceType: ReferenceVideoType,
-  mediaUrl: string,
-): Promise<void> {
-  if (referenceType === ReferenceVideoType.TREND_VIDEO) {
-    await prisma.trendVideo.update({ where: { id: videoId }, data: { mediaUrl } });
-    return;
-  }
-  await prisma.publicCreatorVideo.update({ where: { id: videoId }, data: { mediaUrl } });
-}
-
 /** What {@link resolveTranscriptionBytes} found, and where. */
 export interface ResolvedTranscriptionBytes {
   readonly bytes: ArrayBuffer | null;
@@ -502,8 +522,9 @@ export interface ResolvedTranscriptionBytes {
    * The direct media URL the media (or the oversize answer) came from: the
    * stored `mediaUrl`, or a FRESH one a paid rung resolved (TikTok RapidAPI,
    * Instagram RapidAPI). Null for yt-dlp (no URL) and when nothing was found.
-   * The route stores a fresh one on the row before handing an oversize video
-   * to the worker, so the worker does not pay for the same resolve again.
+   * The route passes a fresh one to the worker in the job data
+   * (`hintMediaUrl`) when it hands over an oversize video, so the worker does
+   * not pay for the same resolve again. It is never written to the row.
    */
   readonly sourceUrl: string | null;
 }
@@ -571,7 +592,17 @@ export async function resolveTranscriptionMedia(
     allowYtDlp,
     maxBytes = MAX_MEDIA_BYTES,
     spoolDir,
-  }: { allowYtDlp: boolean; maxBytes?: number; spoolDir?: string },
+    hintMediaUrl,
+  }: {
+    allowYtDlp: boolean;
+    maxBytes?: number;
+    spoolDir?: string;
+    /**
+     * A direct media URL the route already resolved (paid) for this job, from
+     * the job data. Tried FIRST; if it has expired, the normal rungs run.
+     */
+    hintMediaUrl?: string | null;
+  },
 ): Promise<ResolvedTranscriptionMedia> {
   let media: TranscriptionMedia | null = null;
   let rung = "none";
@@ -590,7 +621,11 @@ export async function resolveTranscriptionMedia(
   };
   const searching = () => !media && !oversize;
 
-  if (video.mediaUrl) {
+  if (hintMediaUrl && /^https:\/\//i.test(hintMediaUrl)) {
+    take(await downloadMedia(hintMediaUrl, maxBytes, spoolDir), "hint", hintMediaUrl);
+  }
+
+  if (searching() && video.mediaUrl) {
     take(
       await downloadMedia(video.mediaUrl, maxBytes, spoolDir),
       "mediaUrl",
@@ -693,6 +728,12 @@ async function resolveInstagramMediaUrl(postUrl: string): Promise<string | null>
 export async function transcribeFromMedia(
   videoId: string,
   referenceType: ReferenceVideoType = ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+  {
+    hintMediaUrl,
+  }: {
+    /** From the job data: a URL the route already resolved; see resolveTranscriptionMedia. */
+    hintMediaUrl?: string | null;
+  } = {},
 ): Promise<string> {
   const video = await loadReferenceVideoMedia(videoId, referenceType);
 
@@ -758,6 +799,7 @@ export async function transcribeFromMedia(
       allowYtDlp: true,
       maxBytes: WORKER_MAX_MEDIA_BYTES,
       spoolDir,
+      hintMediaUrl,
     });
 
     const downloadMs = Date.now() - startedAt;
@@ -803,9 +845,13 @@ export async function transcribeFromMedia(
           : await transcribeLargeMedia(media.path, spoolDir, attributionReason));
     } catch (err) {
       // Genuine ASR failure (not a budget denial — that throw happens above,
-      // before this try block) — refund the reservation, nothing was
-      // transcribed.
-      await reservation.release();
+      // before this try block). Book the seconds Groq actually processed (a
+      // clip with no speech, everything filtered out, or the pieces of a long
+      // video before the one that failed); refund only when it processed
+      // nothing.
+      const processedSec = processedAudioSeconds(err);
+      if (processedSec > 0) await reservation.reconcile(processedSec);
+      else await reservation.release();
       throw err;
     }
     const asrMs = Date.now() - asrStartedAt;
@@ -1102,7 +1148,7 @@ async function downloadViaYtDlp(
             if (size > maxBytes || size === 0) continue;
             if (needsAudioExtraction(size)) {
               const path = join(spoolDir, `ytdlp-${media}`);
-              await rename(produced, path);
+              await spoolWrite(() => rename(produced, path));
               return { path, size };
             }
           }
@@ -1120,7 +1166,9 @@ async function downloadViaYtDlp(
           }
         }
       }
-    } catch {
+    } catch (err) {
+      // A full / unwritable disk fails the job, as in downloadMedia.
+      if (err instanceof SpoolWriteError) throw err;
       // try the next candidate / give up
     } finally {
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});

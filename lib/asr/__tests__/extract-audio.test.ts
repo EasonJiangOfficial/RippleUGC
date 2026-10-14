@@ -147,6 +147,19 @@ describe("transcribeLargeMediaFile — extract, split only when needed, join", (
     ).rejects.toMatchObject({ name: "EmptyTranscriptError", durationSec: 1500 });
   });
 
+  it("a failure on piece N carries the seconds of the pieces before it (the caller books them)", async () => {
+    const deps = fakeDeps(30 * MB, ["/w/a", "/w/b", "/w/c"]);
+    const transcribe = vi
+      .fn()
+      .mockResolvedValueOnce({ text: "one", durationSec: 1200 })
+      .mockResolvedValueOnce({ text: "two", durationSec: 1200 })
+      .mockRejectedValueOnce(new Error("Transcription service error (500)"));
+    await expect(transcribeLargeMediaFile("/w/in", "/w", transcribe, deps)).rejects.toMatchObject({
+      message: "Transcription service error (500)",
+      processedSec: 2400,
+    });
+  });
+
   it("any other Groq failure propagates (the caller releases its reservation)", async () => {
     const transcribe = vi.fn().mockRejectedValue(new Error("Transcription service error (500)"));
     await expect(
@@ -170,7 +183,7 @@ describe("extractAudio / splitAudio — ffmpeg argv and errors", () => {
     expect(args).toEqual([
       "-nostdin", "-y", "-v", "error", "-i", "/w/in.mp4",
       "-vn", "-sn", "-dn", "-map", "0:a:0", "-ac", "1", "-ar", "16000",
-      "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "/w/asr-audio.ogg",
+      "-c:a", "libopus", "-b:a", "32k", "-vbr", "off", "-f", "ogg", "/w/asr-audio.ogg",
     ]);
   });
 
@@ -192,7 +205,8 @@ describe("extractAudio / splitAudio — ffmpeg argv and errors", () => {
     const pieces = await splitAudio("/w/asr-audio.ogg", "/w");
     const args = h.execFile.mock.calls.at(-1)![1] as string[];
     expect(args.slice(args.indexOf("-f"))).toEqual([
-      "-f", "segment", "-segment_time", String(ASR_CHUNK_SEC), "-c", "copy", "/w/asr-chunk-%03d.ogg",
+      "-f", "segment", "-segment_time", String(ASR_CHUNK_SEC), "-reset_timestamps", "1",
+      "-c", "copy", "/w/asr-chunk-%03d.ogg",
     ]);
     expect(ASR_CHUNK_SEC).toBe(1200);
     expect(pieces).toEqual(["/w/asr-chunk-000.ogg", "/w/asr-chunk-001.ogg"]);
