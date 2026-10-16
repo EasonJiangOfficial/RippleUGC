@@ -1249,6 +1249,21 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(500);
     },
   })),
+  // The batch POST results (B8 on the batch path): every row of a Boosted batch
+  // says what the posting partner did with it, and the summary never says
+  // "All N scheduled" while one is held, refused or not sent. The panel is
+  // DRIVEN (files staged, deal picked, Schedule pressed) against a stub.
+  ...([["results", false], ["boostedResults", false], ["boostedResults", true]] as const).map(([world, end]) => ({
+    slug: `batch-post-${world}${end ? "-end" : ""}`,
+    path: `/review/harness/batch-post?world=${world}`,
+    settleMs: 2500,
+    action: async (page: Page) => {
+      await page.getByTestId("batch-summary").filter({ hasNotText: / of \d+ done\./ }).waitFor({ timeout: 15_000 });
+      // `-end`: the list scrolls inside its own box; show the last rows too.
+      if (end) await page.locator('[data-testid^="batch-row-"]').last().scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+    },
+  })),
   // Planner phase pills — the six-state style map, on both bases, both themes.
   // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
   // ═══ System Health tab badge — the four states an operator must tell apart ═══

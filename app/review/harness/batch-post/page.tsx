@@ -14,12 +14,13 @@ import {
  * Gated out of production builds exactly as that one is: this route only
  * renders under `next dev`.
  *
- * `?world=schedule|brandManaged|results`.
+ * `?world=schedule|brandManaged|results|boostedResults`.
  */
 const WORLDS: readonly BatchPostHarnessWorld[] = [
   "schedule",
   "brandManaged",
   "results",
+  "boostedResults",
 ];
 
 export default async function BatchPostHarnessPage({

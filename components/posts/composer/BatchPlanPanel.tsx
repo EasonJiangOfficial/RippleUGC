@@ -92,6 +92,7 @@ import {
 import { BatchMaterialScreen } from "@/components/posts/composer/BatchMaterialScreen";
 import { BatchOrganiseScreen } from "@/components/posts/composer/BatchOrganiseScreen";
 import { BatchResultsScreen } from "@/components/posts/composer/BatchResultsScreen";
+import { boostedBatchSummaryLine, tapBoostedSaveNotices, type BoostedSaveNotice } from "@/components/posts/SwelloSubmissionStatus";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import {
@@ -284,6 +285,10 @@ export function BatchPlanPanel({
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<Record<string, BatchRunProgress>>({});
   const [outcomes, setOutcomes] = useState<readonly BatchOutcome[]>([]);
+  // post id → the posting partner's answer for that saved row (spec §2.7).
+  const [noticesByPost, setNoticesByPost] = useState<Readonly<Record<string, BoostedSaveNotice>>>({});
+  const recordNotice = useCallback((postId: string, notice: BoostedSaveNotice) => setNoticesByPost(prev => ({ ...prev, [postId]: notice })), []);
+  const notices = useMemo(() => Object.fromEntries(outcomes.flatMap(o => o.status === "planned" && noticesByPost[o.postId] ? [[o.ref, noticesByPost[o.postId]]] : [])), [outcomes, noticesByPost]);
   const abortRef = useRef<AbortController | null>(null);
   /**
    * ⛳ THE RUN'S LOGICAL OPERATION ID — the plan-flow half of the same
@@ -700,9 +705,10 @@ export function BatchPlanPanel({
         deps: {
           uploadVideo: (file, onProgress, signal) =>
             uploadVideoFile(file, { onProgress, signal }),
-          fetch: (...a: Parameters<typeof fetch>) => fetch(...a),
           isCancelled: isUploadCancelled,
           ...runDeps,
+          // B8: keep what the posting partner did with each saved row.
+          fetch: tapBoostedSaveNotices(runDeps?.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a)), recordNotice),
         },
         onProgress: (p) => setProgress((prev) => ({ ...prev, [p.ref]: p })),
         signal: controller.signal,
@@ -723,7 +729,7 @@ export function BatchPlanPanel({
       setRunning(false);
       abortRef.current = null;
     },
-    [campaignId, notes, onPlanned, referenceUrl, runDeps],
+    [campaignId, notes, onPlanned, recordNotice, referenceUrl, runDeps],
   );
 
   /**
@@ -965,7 +971,8 @@ export function BatchPlanPanel({
             running={running}
             runningTitle="Planning your batch…"
             doneTitle="Batch finished"
-            summaryLine={batchSummaryLine(summary)}
+            summaryLine={boostedBatchSummaryLine(outcomes.flatMap(o => o.status === "planned" ? [notices[o.ref]] : []), summary.failed, "planned") ?? batchSummaryLine(summary)}
+            notices={notices}
             retryable={summary.retryable}
             onRetry={retry}
             onStop={stop}

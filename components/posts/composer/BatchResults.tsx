@@ -14,10 +14,11 @@
  * Re-running it would mint a SECOND post for the same clips. `retryableHandoffRefs`
  * owns that rule; this component only renders its answer.
  */
-import { AlertTriangle, Check, RotateCcw } from "lucide-react";
+import { AlertTriangle, Check, Clock, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import type { BoostedSaveNotice } from "@/components/posts/SwelloSubmissionStatus";
 import {
   batchHandoffSummaryLine,
   retryableHandoffRefs,
@@ -57,6 +58,10 @@ export interface BatchResultsProps {
   readonly retryDisabled?: boolean;
   readonly onDone: () => void;
   readonly retrying: boolean;
+  /** ref → what the posting partner did with this row (held, refused, ...). */
+  readonly notices?: Readonly<Record<string, BoostedSaveNotice>>;
+  /** Replaces the computed line, e.g. "3 scheduled, 1 waiting for approval." */
+  readonly summaryLine?: string | null;
 }
 
 export function BatchResults({
@@ -69,6 +74,8 @@ export function BatchResults({
   retryDisabled = false,
   onDone,
   retrying,
+  notices,
+  summaryLine,
 }: BatchResultsProps) {
   const summary = summarizeBatchHandoff(outcomes);
   const retryable = retryableHandoffRefs(outcomes);
@@ -76,7 +83,7 @@ export function BatchResults({
     destinationName?.trim()
       ? text.replace("your editor", destinationName.trim())
       : text;
-  const line = handsOff
+  const line = summaryLine ? summaryLine : handsOff
     ? named(batchHandoffSummaryLine(summary))
     : summary.total === 0
       ? "Nothing to send."
@@ -100,6 +107,8 @@ export function BatchResults({
           // failure row: the row exists and re-running it would duplicate it.
           // It is reported where it belongs, on its own line, with the
           // server's own sentence.
+          // A landed row the posting partner did not (yet) schedule is never a green check.
+          const notice = o.status === "created" && notices?.[o.ref]?.kind !== "success" ? notices?.[o.ref] : undefined;
           const note =
             o.status === "created" ? (o.handoffFailure ?? null) : o.message;
           return (
@@ -113,6 +122,10 @@ export function BatchResults({
                   className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-danger)]"
                   aria-hidden
                 />
+              ) : notice ? (
+                notice.kind === "held" || notice.kind === "sent"
+                  ? <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-warning)]" aria-hidden />
+                  : <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-warning)]" aria-hidden />
               ) : (
                 <Check
                   className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-success)]"
@@ -128,6 +141,14 @@ export function BatchResults({
                     }`}
                   >
                     {note}
+                  </span>
+                )}
+                {notice && (
+                  <span
+                    data-testid={`batch-boosted-${o.ref}`}
+                    className={`block text-xs ${notice.tone === "warning" ? "text-[var(--color-warning)]" : "text-themed-dim"}`}
+                  >
+                    {notice.message}
                   </span>
                 )}
               </span>
