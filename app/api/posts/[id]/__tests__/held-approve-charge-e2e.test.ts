@@ -346,6 +346,10 @@ Object.assign(routeDelegates, {
     updateMany: vi.fn(async () => ({ count: 0 })),
   },
   postLog: { create: vi.fn(async () => ({})) },
+  // A held or never-sent Boosted post is Swello-owned now (spec §2.1); its
+  // never-sent paths count the (empty) journal under the post lock.
+  swelloOperation: { count: vi.fn(async () => 0), findMany: vi.fn(async () => []) },
+  editRequest: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
   engagementSession: {
     findMany: vi.fn(async () => []),
     updateMany: vi.fn(async () => ({ count: 0 })),

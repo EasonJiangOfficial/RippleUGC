@@ -23,7 +23,7 @@ it.each(["true", "false"])("owns an unmapped Boosted post with dispatch=%s befor
   expect(db.scheduledPost.update).toHaveBeenCalledWith({ where: { id: "p1", publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" } });
 });
 it.each([
-  { premiumRail: false }, { status: "DRAFT" }, { status: "PENDING_APPROVAL" },
+  { premiumRail: false }, { status: "DRAFT" }, { status: "FAILED" },
   { publishHandoff: "SHEET_PENDING" }, { publishHandoff: "SHEET_WRITTEN" },
   { publishJobId: "existing-job" }, { userId: "other" }, { publishTransport: "UNKNOWN" },
 ])("does not steal existing ownership or native/draft posts: %j", async overrides => {
@@ -35,4 +35,15 @@ it.each(["SWELLO", "SWELLO_PENDING"])("retains %s idempotently", async publishTr
   db.scheduledPost.findUnique.mockResolvedValue({ ...post, publishTransport });
   expect(await select()).toBe(true);
   expect(db.scheduledPost.update).not.toHaveBeenCalled();
+});
+// Owner, 2026-10-16: "Even without approval, it should still schedule it with
+// Swello". A held Boosted post is selected at save, never at approval.
+it("selects a held (PENDING_APPROVAL) Boosted post so it is scheduled with Swello at once", async () => {
+  db.scheduledPost.findUnique.mockResolvedValue({ ...post, status: "PENDING_APPROVAL" });
+  expect(await select()).toBe(true);
+  expect(db.scheduledPost.update).toHaveBeenCalledWith({ where: { id: "p1", publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" } });
+});
+it("still refuses a held post that is not on the Boosted rail", async () => {
+  db.scheduledPost.findUnique.mockResolvedValue({ ...post, status: "PENDING_APPROVAL", premiumRail: false });
+  expect(await select()).toBe(false);
 });

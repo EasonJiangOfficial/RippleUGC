@@ -65,7 +65,9 @@ it.each([
 });
 
 it("a failed selection with a NULL (follow-the-deal) target does not throw, and charges normally", async () => {
-  const { tx, post, targets } = fakeTx(true, true, { status: "PENDING_APPROVAL" });
+  // FAILED makes the real selection refuse (PENDING_APPROVAL used to; a held
+  // Boosted post now IS selected, spec §2.1).
+  const { tx, post, targets } = fakeTx(true, true, { status: "FAILED" });
   await expect(createScheduledPostRow(intent(tx), async () => ({ id: "p1" }))).resolves.toEqual({ id: "p1" });
   expect(targets[0].igFacebookCrosspost).toBeNull();
   expect(tx.postTarget.updateMany).not.toHaveBeenCalled();
@@ -74,7 +76,7 @@ it("a failed selection with a NULL (follow-the-deal) target does not throw, and 
 });
 
 it.each([false, true])("a failed selection still throws when the CALLER chose cross-post %s", async callerCrosspost => {
-  const { tx, targets } = fakeTx(true, true, { status: "PENDING_APPROVAL", callerCrosspost });
+  const { tx, targets } = fakeTx(true, true, { status: "FAILED", callerCrosspost });
   await expect(createScheduledPostRow(intent(tx), async () => ({ id: "p1" }))).rejects.toThrow("Explicit Swello consent could not retain its publishing transport.");
   expect(targets[0].igFacebookCrosspost).toBe(callerCrosspost);
   expect(hooks.charge).not.toHaveBeenCalled();

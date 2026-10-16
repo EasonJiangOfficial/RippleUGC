@@ -41,6 +41,31 @@ it.each([
   f.edit.mockResolvedValue({ status: "RESULTS", results });
   const response = await run(); expect(response.status).toBe(status);
   const body = await response.json(); expect(body.swelloEdit.results).toEqual(results);
-  if (status === 423) expect(body).toMatchObject({ code: "LOCKED", error: expect.stringContaining("Contact support") });
+  // B12: the LOCKED sentence from the one reason-to-copy map.
+  if (status === 423) expect(body).toMatchObject({ code: "LOCKED", error: expect.stringContaining("locked it") });
+  // B8: never a plain success unless every change is confirmed.
+  expect(body.held).toBe(false);
+  if (status === 202) expect(typeof body.scheduleWarning).toBe("string");
+  if (status === 200) expect(body).not.toHaveProperty("scheduleWarning");
   for (const call of [f.write, f.debit, f.refund, f.queue]) expect(call).not.toHaveBeenCalled();
+});
+
+// B12 (owner, 2026-10-16: "Swello edit refused: GROUP_NOT_CONFIRMED"): every
+// refusal reaching the route is a sentence; the code stays a machine field.
+it.each(["GROUP_NOT_CONFIRMED", "INVALID_GROUP", "MUTATION_PENDING", "LOCKED"])("answers %s in words, never the raw code", async reason => {
+  const { SwelloEditRefusal } = await import("@/lib/swello/remote-edit");
+  f.edit.mockRejectedValue(new SwelloEditRefusal(reason));
+  const response = await run();
+  expect(response.status).toBe(reason === "LOCKED" ? 423 : 409);
+  const body = await response.json();
+  expect(body.code).toBe(reason);
+  expect(body.error).not.toMatch(/[A-Z]+_[A-Z_]+/);
+  expect(body.error).not.toMatch(/Swello edit refused/);
+});
+it("a held post at Swello whose edit is refused TERMINAL is told to approve first", async () => {
+  const { SwelloEditRefusal } = await import("@/lib/swello/remote-edit");
+  f.find.mockResolvedValue({ id: "local", userId: "owner", publishTransport: "SWELLO", status: "PENDING_APPROVAL", description: "old" });
+  f.edit.mockRejectedValue(new SwelloEditRefusal("TERMINAL"));
+  const body = await (await run()).json();
+  expect(body).toMatchObject({ code: "TERMINAL", error: expect.stringContaining("Approve it first") });
 });

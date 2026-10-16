@@ -1,8 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findMany: vi.fn(), updateMany: vi.fn(), submit: vi.fn(), postLogCreate: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { scheduledPost: { findMany: mocks.findMany, updateMany: mocks.updateMany }, postLog: { create: mocks.postLogCreate } } }));
-vi.mock("../ready-post", () => ({ submitReadySwelloPost: mocks.submit }));
+const mocks = vi.hoisted(() => ({ findMany: vi.fn(), updateMany: vi.fn(), submit: vi.fn(), postLogCreate: vi.fn(), targetUpdateMany: vi.fn(), lastBlock: vi.fn(), deadlineSweep: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: { scheduledPost: { findMany: mocks.findMany, updateMany: mocks.updateMany }, postTarget: { updateMany: mocks.targetUpdateMany }, postLog: { create: mocks.postLogCreate } } }));
+vi.mock("../ready-post", () => ({ submitReadySwelloPost: mocks.submit, lastSwelloBlockReason: mocks.lastBlock, isLastingSwelloBlock: (reason: string) => !["SOURCE_CHANGED", "DISABLED"].includes(reason) }));
+vi.mock("../approval-deadline", () => ({ cancelHeldBoostedPastDeadline: mocks.deadlineSweep }));
 const notify = vi.fn();
 vi.mock("@/lib/notification-service", () => ({ createNotification: (...args: unknown[]) => notify(...args) }));
 
@@ -14,6 +15,9 @@ beforeEach(() => {
   mocks.postLogCreate.mockReset().mockResolvedValue({});
   mocks.updateMany.mockReset().mockResolvedValue({ count: 1 });
   notify.mockReset().mockResolvedValue({});
+  mocks.targetUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+  mocks.lastBlock.mockReset().mockResolvedValue(null);
+  mocks.deadlineSweep.mockReset().mockResolvedValue([]);
 });
 
 it("records an actionable state when a retry is now inside the three-hour window", async () => {
@@ -47,7 +51,7 @@ it("selects exact pending Drive ownership, or a row never authorized, and retrie
   // source is now retried too (owner: "nothing was sent to swello").
   expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
     where: expect.objectContaining({
-      userId: "creator", status: "SCHEDULED", publishTransport: "SWELLO_PENDING",
+      userId: "creator", status: { in: ["SCHEDULED", "PENDING_APPROVAL"] }, publishTransport: "SWELLO_PENDING",
       publishJobId: null, publishHandoff: null,
       OR: [
         { video: { is: { driveFileId: { not: null } } } },
@@ -90,7 +94,7 @@ it("also retries any pending Boosted row that never reached authorization", asyn
   await retryPendingDriveSwelloPosts();
   expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
     where: expect.objectContaining({
-      status: "SCHEDULED",
+      status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
       publishTransport: "SWELLO_PENDING",
       OR: expect.arrayContaining([{ swelloOperations: { none: {} } }]),
     }),
@@ -103,4 +107,38 @@ it("submits, not fails, a row just under three hours out (inside the pipeline gr
   await retryPendingDriveSwelloPosts();
   expect(mocks.submit).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "edge" });
   expect(mocks.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
+});
+
+// Spec §2.1 (owner, 2026-10-16): a held Boosted post is scheduled with Swello
+// too, so the sweep retries a held row that never reached Swello.
+it("retries a HELD pending row as well as a scheduled one", async () => {
+  await retryPendingDriveSwelloPosts();
+  expect(mocks.findMany.mock.calls[0][0].where.status).toEqual({ in: ["SCHEDULED", "PENDING_APPROVAL"] });
+});
+
+// B7: blocked for credits, then the slot ran out. The notice must say credits,
+// not "needs 3 hours of lead time".
+it("fails a too-late row with the persisted block reason, never the false lead-time copy", async () => {
+  mocks.findMany.mockResolvedValue([{ id: "broke", userId: "creator", scheduledAt: new Date(Date.now() + 60_000) }]);
+  mocks.lastBlock.mockResolvedValue("CREDIT_REFUSED");
+  await retryPendingDriveSwelloPosts();
+  const notice = notify.mock.calls[0][0];
+  expect(notice.body).toMatch(/credits/);
+  expect(notice.body).not.toMatch(/needs at least 3 hours of lead time/);
+  expect(mocks.postLogCreate.mock.calls[0][0].data.message).toMatch(/credits/);
+  // Nothing was sent, so the targets fail with the post (and can be cancelled).
+  expect(mocks.targetUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
+});
+it("keeps the lead-time copy when no lasting reason was persisted", async () => {
+  mocks.findMany.mockResolvedValue([{ id: "late", userId: "creator", scheduledAt: new Date(Date.now() + 60_000) }]);
+  mocks.lastBlock.mockResolvedValue("SOURCE_CHANGED");
+  await retryPendingDriveSwelloPosts();
+  expect(notify.mock.calls[0][0].body).toMatch(/3 hours of lead time/);
+});
+
+it("runs the approval-deadline sweep on the same tick", async () => {
+  await retryPendingDriveSwelloPosts({ limit: 10 });
+  expect(mocks.deadlineSweep).toHaveBeenCalledWith({ limit: 10 });
+  mocks.deadlineSweep.mockRejectedValueOnce(new Error("db"));
+  await expect(retryPendingDriveSwelloPosts()).resolves.toHaveLength(1);
 });

@@ -90,10 +90,16 @@ async function postHandler(
 
   if (!result.success) {
     const isConflict =
-      typeof result.error === "string" &&
-      result.error.startsWith("Post is already");
+      (typeof result.error === "string" &&
+        result.error.startsWith("Post is already")) ||
+      result.code === "BOOSTED_APPROVAL_TOO_LATE";
     return NextResponse.json(
-      { error: result.error },
+      {
+        error: result.error,
+        // B8: BOOSTED_APPROVAL_TOO_LATE / BOOSTED_MIN_LEAD_TIME (+ earliestAt).
+        ...(result.code ? { code: result.code } : {}),
+        ...(result.earliestAt ? { earliestAt: result.earliestAt } : {}),
+      },
       { status: isConflict ? 409 : 400 },
     );
   }
@@ -107,7 +113,14 @@ async function postHandler(
     linkUrl: `/posts/${id}`,
   }).catch(() => {});
 
-  return NextResponse.json({ ok: true });
+  // B8: a held Boosted post at Swello is taken off its schedule and refunded
+  // (swello "CANCELLED"), or the cancellation is sent but not all proven yet
+  // ("CANCEL_PENDING", with scheduleWarning).
+  return NextResponse.json({
+    ok: true,
+    ...(result.swello ? { swello: result.swello } : {}),
+    ...(result.scheduleWarning ? { scheduleWarning: result.scheduleWarning } : {}),
+  });
 }
 
 export const POST = routeHandler("posts/[id]/reject POST", postHandler);

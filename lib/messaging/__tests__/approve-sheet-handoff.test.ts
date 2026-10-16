@@ -170,7 +170,10 @@ function seedHeldPost(id: string, extra: Record<string, unknown> = {}): void {
     id,
     userId: CREATOR,
     status: "PENDING_APPROVAL",
-    scheduledAt: new Date(Date.now() + 60 * 60_000),
+    // ⬅️ 2026-10-16 (B1): 4h, not 1h. A boosted release under the 3-hour lead
+    // is now refused before the claim (see the B1 block at the end); these
+    // cases are about the rail and the charge, so they use a time Swello takes.
+    scheduledAt: new Date(Date.now() + 4 * 60 * 60_000),
     campaignId: "camp-1",
     videoId: "vid-1",
     publishJobId: null,
@@ -509,5 +512,45 @@ describe("brand approve — everything Q4 does NOT name is byte-identical", () =
     await expect(txResult.value).rejects.toThrow(/approval claim lost/i);
 
     (prisma.scheduledPost.updateMany as any) = realUpdateMany;
+  });
+});
+
+// ═══ B1 (owner, 2026-10-16: "I already approved it but it went back into this
+// state") ═══════════════════════════════════════════════════════════════════
+// A boosted approval under the 3-hour lead reported success, then Swello
+// authorization refused LEAD_TIME and the sweep FAILED the post. It is now
+// refused BEFORE the claim and the post stays held.
+describe("B1: a boosted approval that cannot reach Swello in time is refused before the claim", () => {
+  beforeEach(configureSheet);
+  it.each([
+    ["past its slot (would be re-timed to now + 5 min)", -60 * 60_000],
+    ["under 3 hours away", 60 * 60_000],
+  ])("refuses a premium held post %s", async (_label, offset) => {
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("b1", { scheduledAt: new Date(Date.now() + offset) });
+    const res = await handleApprovalDecision("b1", null, "APPROVED", "brand-1", "Acme");
+    expect(res).toMatchObject({ success: false, code: "BOOSTED_MIN_LEAD_TIME", earliestAt: expect.any(String) });
+    expect(res.error).toMatch(/3 hours/);
+    const row = store.posts.get("b1")!;
+    expect(row.status).toBe("PENDING_APPROVAL");
+    expect(row.publishTransport).toBeNull();
+    expect(selectSwello).not.toHaveBeenCalled();
+    expect(submitSwello).not.toHaveBeenCalled();
+    expect(chargeMock).not.toHaveBeenCalled();
+  });
+  it("the review link's 30-minute floor is judged the same way", async () => {
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("b1-link", { scheduledAt: new Date(Date.now() + 10 * 60_000) });
+    expect(await handleApprovalDecision("b1-link", null, "APPROVED", "PUBLIC_LINK", "Reviewer", undefined, { viaPublicLink: true })).toMatchObject({ success: false, code: "BOOSTED_MIN_LEAD_TIME" });
+  });
+  it("still approves a free (API-rail) post due soon: the rule is the boosted one", async () => {
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("b1-free", { premiumRail: false, scheduledAt: new Date(Date.now() + 60 * 60_000) });
+    expect((await handleApprovalDecision("b1-free", null, "APPROVED", "brand-1", "Acme")).success).toBe(true);
+  });
+  it("returns the Swello submit outcome to the door (B8)", async () => {
+    store.users.set(CREATOR, PAID); seedHeldPost("b8");
+    submitSwello.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
+    expect(await handleApprovalDecision("b8", null, "APPROVED", "brand-1", "Acme")).toMatchObject({ success: true, swello: "RECEIPT_PENDING" });
   });
 });

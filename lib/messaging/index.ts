@@ -1,6 +1,10 @@
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 import { selectSwelloTransportInTx } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
+import { cancelSwelloGroupAndRefund, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
+import { APPROVAL_DEADLINE_OP_SELECT, BOOSTED_APPROVAL_TOO_LATE, BOOSTED_APPROVAL_TOO_LATE_COPY, isApprovalTooLate } from "@/lib/swello/approval-deadline";
+import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
+import { BOOSTED_PIPELINE_MIN_LEAD_MS, earliestScheduleMs, leadTimeRefusal, scheduleLeadTime } from "@/lib/scheduling/lead-time";
 /**
  * Provider-agnostic messaging dispatcher for Auto Feedback (pre-publish brand
  * approval).
@@ -337,11 +341,38 @@ export async function notifyApprovalRequest(
 }
 
 const TRANSPORT_DECISION_REFUSAL = "This post cannot be changed through this approval action.";
+/** lib/swello/transport-selection.ts's marker, spelled here so a test that
+ * mocks that module still loads this one. */
+const SWELLO_PENDING_TRANSPORT = "SWELLO_PENDING";
 class ApprovalTransportRefusal extends Error {}
 
+/**
+ * What a decision did. `success`/`error` are unchanged for every caller.
+ *
+ * B8 (boosted outcome, for every approval door's response):
+ *   code        a refusal the UI branches on: BOOSTED_APPROVAL_TOO_LATE (the
+ *               approval deadline passed and the post was, or is about to be,
+ *               taken off Swello's schedule), BOOSTED_MIN_LEAD_TIME (a post not
+ *               yet at Swello is under 3 hours from its slot; `earliestAt`
+ *               says when), or a Swello cancellation reason on a denial.
+ *   swello      the boosted posting outcome:
+ *                 AT_SWELLO       already scheduled there; approval sent nothing
+ *                 RECEIPT_PENDING / PENDING_CONFIRMATION / REFUSED / BLOCKED /
+ *                 DISABLED / ERROR   the submit this approval made (a post that
+ *                                    was not at Swello yet)
+ *                 CANCELLED       a denial took it off Swello and refunded it
+ *                 CANCEL_PENDING  a denial sent the cancellation; not all proven
+ *                 NOT_SENT        a denial of a post that never reached Swello
+ *   scheduleWarning  a sentence for the creator when the outcome is not a
+ *               plain success (never a raw code).
+ */
 export interface DecisionResult {
   success: boolean;
   error?: string;
+  code?: string;
+  earliestAt?: string;
+  swello?: string;
+  scheduleWarning?: string;
 }
 
 /**
@@ -533,7 +564,11 @@ export async function handleApprovalDecision(
   });
 
   if (!post) return { success: false, error: "Post not found" };
-  if (!isLegacyPublishTransport(post)) return { success: false, error: TRANSPORT_DECISION_REFUSAL };
+  // Spec §2.2 (owner, 2026-10-16): a held Boosted post is ALREADY scheduled
+  // with Swello (or about to be: SWELLO_PENDING). Its approval is only the
+  // posting gate, so it is decided here, never refused for its transport.
+  const heldAtSwello = post.publishTransport === "SWELLO" || post.publishTransport === SWELLO_PENDING_TRANSPORT;
+  if (!isLegacyPublishTransport(post) && !heldAtSwello) return { success: false, error: TRANSPORT_DECISION_REFUSAL };
   if (post.status !== "PENDING_APPROVAL") {
     return { success: false, error: `Post is already ${post.status}` };
   }
@@ -582,7 +617,13 @@ export async function handleApprovalDecision(
   // whether a human publishes the post.
 
   let swelloSelected = false;
-  if (decision === "APPROVED") {
+  let boostedOutcome: Pick<DecisionResult, "swello" | "scheduleWarning"> = {};
+  if (heldAtSwello) {
+    const held = await decideHeldSwelloPost(post, decision, reason);
+    if (!held.success) return held;
+    boostedOutcome = { ...(held.swello ? { swello: held.swello } : {}), ...(held.scheduleWarning ? { scheduleWarning: held.scheduleWarning } : {}) };
+    publishPostEvent(postId, { status: decision === "APPROVED" ? "SCHEDULED" : "REJECTED" });
+  } else if (decision === "APPROVED") {
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
     const jobId = `post-${postId}-${Date.now()}`;
     const scheduledTimePassed = timeUntilScheduled <= 0;
@@ -661,6 +702,16 @@ export async function handleApprovalDecision(
     // query (and, below, the whole credit path) on every approval in the product
     // to re-derive a constant.
     const railMatters = Boolean(post.videoId) && post.premiumRail === true;
+    // ⛳ B1 (owner, 2026-10-16: "I already approved it but it went back into
+    // this state"). A boosted post released here is sent to Swello now, and
+    // Swello needs the 3-hour lead. A past slot (re-timed to now + 5 or 30 min)
+    // or a slot under 2h55m used to report success, then authorization refused
+    // LEAD_TIME and the sweep FAILED it. Refuse BEFORE the claim instead: the
+    // post stays PENDING_APPROVAL and the answer names the earliest time.
+    if (railMatters) {
+      const publishAt = newScheduledAt ?? post.scheduledAt;
+      if (publishAt.getTime() - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS) return boostedLeadRefusal();
+    }
     const approvalPlan = railMatters ? await loadEffectivePlan(post.userId) : null;
     const railIntent = {
       origin: "BRAND_APPROVAL",
@@ -892,13 +943,9 @@ export async function handleApprovalDecision(
     if (swelloSelected) {
       // Approval is committed, but provider confirmation is a separate state.
       // No legacy rollback, refund, or fallback after selected ownership.
-      try {
-        const swello = await submitReadySwelloPost({ userId: post.userId, scheduledPostId: postId });
-        // A refused slot already FAILED the destination and notified the creator.
-        if (swello.status === "REFUSED") console.warn(`[messaging] Swello refused approved post ${postId}: ${swello.reason}`);
-      } catch (err) {
-        console.error(`[messaging] Swello confirmation pending for approved post ${postId}`, err);
-      }
+      // B1: the result rides back to the door. A BLOCKED reason was persisted
+      // and announced by the submit itself (lib/swello/ready-post.ts, B7).
+      boostedOutcome = await submitApprovedToSwello(post.userId, postId);
     } else if (handOffToSheet) {
       // The row is already marked and jobless; put it in front of staff.
       //
@@ -952,6 +999,7 @@ export async function handleApprovalDecision(
 
     publishPostEvent(postId, { status: "SCHEDULED" });
   } else {
+    // (A held Boosted post at Swello was decided above; this is the legacy row.)
     // Reason rides INSIDE the atomic claim: only the winner writes it, and a
     // losing concurrent rejecter (claim count 0) can never overwrite it. A
     // reasonless reject explicitly nulls it so a stale reason from a previous
@@ -1014,7 +1062,7 @@ export async function handleApprovalDecision(
   await prisma.approvalRecord.updateMany({
     where: {
       scheduledPostId: postId,
-      scheduledPost: { publishTransport: swelloSelected ? { in: ["SWELLO_PENDING", "SWELLO"] } : null },
+      scheduledPost: { publishTransport: swelloSelected || heldAtSwello ? { in: ["SWELLO_PENDING", "SWELLO"] } : null },
       status: "PENDING",
       ...(platform ? { platform } : {}),
     },
@@ -1056,7 +1104,192 @@ export async function handleApprovalDecision(
     await postSharedRejectionFeedback(postId, reason);
   }
 
-  return { success: true };
+  return { success: true, ...boostedOutcome };
+}
+
+/** B1: the refusal for a boosted release that cannot reach Swello in time. */
+function boostedLeadRefusal(): DecisionResult {
+  const nowMs = Date.now();
+  const lead = scheduleLeadTime({ boosted: true });
+  return {
+    success: false,
+    error: `This boosted post is due too soon to be sent to the posting partner. ${leadTimeRefusal(lead, nowMs)} Move it to a later time, then approve it.`,
+    code: "BOOSTED_MIN_LEAD_TIME",
+    earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
+  };
+}
+
+/** Submit a post that was not at Swello yet, and say what happened (B8). */
+async function submitApprovedToSwello(userId: string, postId: string): Promise<Pick<DecisionResult, "swello" | "scheduleWarning">> {
+  try {
+    const result = await submitReadySwelloPost({ userId, scheduledPostId: postId });
+    if (result.status === "RECEIPT_PENDING") return { swello: result.status };
+    if (result.status === "REFUSED") {
+      // The dispatcher already FAILED the destination and notified the creator.
+      console.warn(`[messaging] Swello refused approved post ${postId}: ${result.reason}`);
+      return { swello: result.status, scheduleWarning: result.message };
+    }
+    if (result.status === "DISABLED") {
+      await prisma.postLog.create({ data: { scheduledPostId: postId, level: "WARN", message: "Approved. Sending to the posting partner is switched off right now, so it was not sent yet. Ripple sends it when sending is back on." } }).catch(() => undefined);
+      return { swello: result.status, scheduleWarning: swelloRefusalCopy("DISABLED") };
+    }
+    if (result.status === "BLOCKED") {
+      console.warn(`[messaging] Swello blocked approved post ${postId}: ${result.reason}`);
+      return { swello: result.status, scheduleWarning: swelloRefusalCopy(result.reason) };
+    }
+    return { swello: result.status, scheduleWarning: "Approved and sent to the posting partner. Waiting for them to confirm." };
+  } catch (err) {
+    console.error(`[messaging] Swello confirmation pending for approved post ${postId}`, err);
+    return { swello: "ERROR", scheduleWarning: "Approved, but it could not be sent to the posting partner yet. Ripple tries again in a few minutes." };
+  }
+}
+
+/**
+ * Spec §2.2/§2.4/§2.5: decide a HELD Boosted post that is scheduled with
+ * Swello (SWELLO) or selected for it (SWELLO_PENDING).
+ *
+ *   APPROVE  sends NOTHING new to a post at Swello: one CAS moves the row and
+ *            its targets PENDING_APPROVAL -> SCHEDULED and keeps Swello's
+ *            schedule. After the approval deadline it is refused with
+ *            BOOSTED_APPROVAL_TOO_LATE (the deadline sweep takes it off, or
+ *            already did). A selected post not at Swello yet keeps the 3-hour
+ *            rule (B1) and is submitted now.
+ *   DENY     takes it off Swello's schedule FIRST (the cancellation needs the
+ *            held status), refunding its credits, then records the denial.
+ *
+ * Exactly one decider wins: a deny takes an `updatedAt` ticket before the
+ * cancel; an approve claims under the post lock.
+ */
+async function decideHeldSwelloPost(
+  post: { id: string; userId: string; campaignId: string | null; videoId: string | null; creativePhase: string; editedVideoId: string | null; editClaimDueAt: Date | null; editDeliveryDueAt: Date | null },
+  decision: "APPROVED" | "REJECTED",
+  reason: string | null,
+): Promise<DecisionResult> {
+  const postId = post.id;
+  const already = async (): Promise<DecisionResult> => {
+    const fresh = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { status: true } });
+    return { success: false, error: `Post is already ${fresh?.status ?? "not pending approval"}` };
+  };
+
+  if (decision === "APPROVED") {
+    if (isPostingPaused()) return { success: false, error: POSTING_PAUSED_MESSAGE };
+    // The default interactive timeout (5 s) is far below the deadline sweep's
+    // grace, so an approval that passes the deadline check always commits
+    // before the sweep re-reads the row (lib/swello/approval-deadline.ts).
+    const claim = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
+      if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
+      const fresh = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { status: true, publishTransport: true, scheduledAt: true } });
+      if (!fresh || fresh.status !== "PENDING_APPROVAL" || (fresh.publishTransport !== "SWELLO" && fresh.publishTransport !== SWELLO_PENDING_TRANSPORT)) return { kind: "lost" as const };
+      if (fresh.publishTransport === "SWELLO") {
+        const ops = await tx.swelloOperation.findMany({ where: { scheduledPostId: postId }, select: APPROVAL_DEADLINE_OP_SELECT, orderBy: { id: "asc" } });
+        if (isApprovalTooLate(fresh, ops)) return { kind: "tooLate" as const };
+      } else if (fresh.scheduledAt.getTime() - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS) {
+        return { kind: "lead" as const };
+      }
+      const claimed = await tx.scheduledPost.updateMany({
+        // The cut and every editor clock are pinned exactly like the legacy
+        // claim: a swap since the read refuses rather than approving it.
+        where: {
+          id: postId, status: "PENDING_APPROVAL", publishTransport: fresh.publishTransport, videoId: post.videoId,
+          creativePhase: post.creativePhase as never,
+          editedVideoId: post.editedVideoId,
+          editClaimDueAt: post.editClaimDueAt,
+          editDeliveryDueAt: post.editDeliveryDueAt,
+          ...NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+        },
+        // Never re-timed: Swello already holds the time (and its jitter).
+        data: { status: "SCHEDULED", rejectionReason: null, reviewDecidedVideoId: post.videoId },
+      });
+      if (claimed.count !== 1) return { kind: "lost" as const };
+      await tx.postTarget.updateMany({ where: { scheduledPostId: postId, status: "PENDING_APPROVAL" }, data: { status: "SCHEDULED" } });
+      return { kind: "approved" as const, transport: fresh.publishTransport };
+    });
+    if (claim.kind === "tooLate") return { success: false, error: BOOSTED_APPROVAL_TOO_LATE_COPY, code: BOOSTED_APPROVAL_TOO_LATE };
+    if (claim.kind === "lead") return boostedLeadRefusal();
+    if (claim.kind === "lost") return already();
+    if (claim.transport === "SWELLO") return { success: true, swello: "AT_SWELLO" };
+    return { success: true, ...(await submitApprovedToSwello(post.userId, postId)) };
+  }
+
+  // DENY a post that never reached Swello (no operation): there is nothing to
+  // cancel there and nothing was charged (Swello authorization owns the
+  // debit). One CAS under the post lock records the denial and hands back the
+  // unused selection marker, so "Resubmit for review" re-holds it and the save
+  // schedules it with Swello again, exactly as before this model.
+  const selected = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true } });
+  if (selected?.publishTransport === SWELLO_PENDING_TRANSPORT) {
+    const denied = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
+      if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
+      if ((await tx.swelloOperation.count({ where: { scheduledPostId: postId } })) > 0) return "sent" as const;
+      const claimed = await tx.scheduledPost.updateMany({
+        where: { id: postId, status: "PENDING_APPROVAL", publishTransport: SWELLO_PENDING_TRANSPORT, videoId: post.videoId },
+        data: { status: "REJECTED", rejectionReason: reason, reviewDecidedVideoId: post.videoId, publishTransport: null },
+      });
+      if (claimed.count !== 1) return "lost" as const;
+      await tx.postTarget.updateMany({ where: { scheduledPostId: postId, status: "PENDING_APPROVAL" }, data: { status: "REJECTED" } });
+      return "denied" as const;
+    });
+    if (denied === "denied") return { success: true, swello: "NOT_SENT" };
+    if (denied === "lost") return already();
+    // "sent": it reached Swello meanwhile, so it is cancelled there below.
+  }
+
+  // DENY a post at Swello. The ticket makes exactly one concurrent denier run
+  // the cancel.
+  const before = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { updatedAt: true, rejectionReason: true, publishTransport: true } });
+  if (!before || (before.publishTransport !== "SWELLO" && before.publishTransport !== SWELLO_PENDING_TRANSPORT)) return already();
+  const ticket = await prisma.scheduledPost.updateMany({
+    where: { id: postId, status: "PENDING_APPROVAL", publishTransport: before.publishTransport, updatedAt: before.updatedAt },
+    data: { rejectionReason: reason },
+  });
+  if (ticket.count !== 1) return already();
+  const off = await takeHeldPostOffSwello(post.userId, postId);
+  if (!off.ok) {
+    // Nothing was denied: give the ticket back so the brand can retry.
+    await prisma.scheduledPost.updateMany({ where: { id: postId, status: "PENDING_APPROVAL" }, data: { rejectionReason: before.rejectionReason } });
+    return { success: false, error: off.error, code: off.code };
+  }
+  // The cancel leaves the post held (partly cancelled) or CANCELLED (all
+  // targets off Swello); either way it becomes the denial, on that exact row.
+  const after = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { status: true, publishTransport: true } });
+  if (after && (after.status === "PENDING_APPROVAL" || after.status === "CANCELLED")) {
+    await prisma.scheduledPost.updateMany({
+      where: { id: postId, status: after.status, publishTransport: after.publishTransport },
+      data: { status: "REJECTED", rejectionReason: reason, reviewDecidedVideoId: post.videoId },
+    });
+  }
+  await prisma.postTarget.updateMany({
+    where: { scheduledPostId: postId, status: { in: ["PENDING_APPROVAL", "CANCELLED"] }, providerPostId: null, publishedAt: null },
+    data: { status: "REJECTED" },
+  });
+  const credits = off.refundedCredits > 0 ? ` ${off.refundedCredits} credits were returned.` : "";
+  await prisma.postLog.create({ data: {
+    scheduledPostId: postId,
+    level: off.swello === "CANCELLED" ? "INFO" : "WARN",
+    message: off.swello === "CANCELLED"
+      ? `Boosted posting: denied, so it was taken off the posting partner's schedule.${credits}`
+      : "Boosted posting: denied. The cancellation was sent to the posting partner but is not confirmed for every account yet.",
+  } }).catch(() => undefined);
+  return { success: true, swello: off.swello, ...(off.swello === "CANCEL_PENDING" ? { scheduleWarning: "Denied. The posting partner has not confirmed the cancellation for every account yet." } : {}) };
+}
+
+/** Cancel a held post at Swello and refund it. */
+async function takeHeldPostOffSwello(userId: string, postId: string): Promise<
+  | { ok: true; swello: "CANCELLED" | "CANCEL_PENDING"; refundedCredits: number }
+  | { ok: false; error: string; code: string }> {
+  try {
+    const cancelled = await cancelSwelloGroupAndRefund({ userId, scheduledPostId: postId });
+    if (cancelled.status === "CANCELLED") return { ok: true, swello: "CANCELLED", refundedCredits: cancelled.refundedCredits };
+    if (cancelled.status === "PENDING") return { ok: true, swello: "CANCEL_PENDING", refundedCredits: 0 };
+    return { ok: false, error: "Sending to the posting partner is switched off right now, so this post could not be taken off its schedule. Try again later.", code: "SWELLO_CANCEL_DISABLED" };
+  } catch (err) {
+    if (err instanceof SwelloCancellationRefusal) return { ok: false, error: swelloRefusalCopy(err.reason), code: err.reason };
+    throw err;
+  }
 }
 
 /**

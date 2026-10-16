@@ -364,6 +364,10 @@ Object.assign(routeDelegates, {
     count: vi.fn(async () => 1),
   },
   postLog: { create: vi.fn(async () => ({})) },
+  // A held or never-sent Boosted post is Swello-owned now (spec §2.1); its
+  // never-sent paths count the (empty) journal under the post lock.
+  swelloOperation: { count: vi.fn(async () => 0), findMany: vi.fn(async () => []) },
+  editRequest: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
   engagementSession: {
     findMany: vi.fn(async () => []),
     updateMany: vi.fn(async () => ({ count: 0 })),
@@ -737,7 +741,11 @@ describe("the recorded defect — a gains-video promotion succeeds (200) but rea
     const res2 = await PATCH(makeReq({ description: "tweaked caption" }), {
       params,
     });
-    expect(res2.status).toBe(409);
+    // ⬅️ 2026-10-16 (B5): 200, not 409. The row is Swello-selected but never
+    // sent (no operation), so its caption is still Ripple's to change; the
+    // next submit sends the new caption. Still no second charge.
+    expect(res2.status).toBe(200);
+    expect(currentRow.description).toBe("tweaked caption");
     expect(entriesFor("DEBIT")).toHaveLength(0);
     expect(netCharged()).toBe(0);
   });
@@ -1104,6 +1112,11 @@ describe("defect 2 — an approval-gated premium finalize is not billed before t
     expect(currentRow.status).toBe("PENDING_APPROVAL");
     expect(currentRow.publishJobId).toBeNull();
     expect(currentRow.publishHandoff).toBeNull();
+    // ⬅️ 2026-10-16 (spec §2.1): held, AND selected for Swello at save, so it
+    // is scheduled there now; approval only flips the row later. Swello
+    // authorization (not this PATCH) owns the debit.
+    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
+    expect(await res.clone().json()).toMatchObject({ held: true });
     // ⛳ RED PRE-FIX: one DEBIT, zero REFUND, netCharged === PREMIUM_PER_PLATFORM
     // — money taken for a rail that had not been chosen and might never be.
     expect(entriesFor("DEBIT")).toHaveLength(0);
