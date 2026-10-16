@@ -1203,6 +1203,7 @@ export default function PostDetailPage() {
             editedVideo={post.editedVideo}
             editedVideoUrl={post.editedVideoUrl}
             currentVideoId={post.video?.id ?? post.videoId ?? null}
+            hostPlaysVideo={Boolean(post.videoUrl)}
             onUsed={(videoId) => {
               setPost((prev) => (prev ? { ...prev, videoId } : prev));
               // `currentVideoId` reads `post.video?.id` first, so without the

@@ -117,6 +117,7 @@ export function EditorDeliveryCard({
   onUsed,
   onDismissed,
   onRevisionRequested,
+  hostPlaysVideo = false,
 }: {
   readonly postId: string;
   readonly editedVideo: { id: string; filename: string } | null | undefined;
@@ -128,6 +129,14 @@ export function EditorDeliveryCard({
   readonly onDismissed?: () => void;
   /** Fired after "Request changes" moves the post back to EDITING. */
   readonly onRevisionRequested?: () => void;
+  /**
+   * The host already plays the post's own video. Once the cut IS that video
+   * the card drops its player and is just the "in use" line. Owner,
+   * 2026-10-16: *"this formatting is kinda weird"*, the same cut twice, one
+   * above the other. Hosts with no player of their own (the blank-draft form,
+   * the editing queue) leave it off so the cut can still be watched.
+   */
+  readonly hostPlaysVideo?: boolean;
 }) {
   const toast = useToast();
   const [saving, setSaving] = useState<"use" | "keep" | "revise" | null>(null);
@@ -302,7 +311,7 @@ export function EditorDeliveryCard({
         <p className="mt-0.5 text-xs text-themed-dim">{editedVideo.filename}</p>
       ) : null}
 
-      {editedVideoUrl && (
+      {editedVideoUrl && !(inUse && hostPlaysVideo) && (
         <video
           data-testid="editor-delivery-preview"
           src={editedVideoUrl}

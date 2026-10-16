@@ -21,7 +21,19 @@ function jsonResponse(body: unknown, status = 200): Response {
   return { ok: status < 400, status, json: async () => body } as unknown as Response;
 }
 
-function fixture(accepted: boolean) {
+/** `?state=scheduled`: a post WITH targets (the existing-post branch) whose
+ * cut is already accepted, so the slideout's own player plays it. */
+function isScheduled(): boolean {
+  return typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("state") === "scheduled";
+}
+
+// A real local mp4 so the players have a frame and a size.
+const LOCAL_MP4 = "/landing/devices/phone-screen.mp4";
+
+function fixture(acceptedNow: boolean) {
+  const scheduled = isScheduled();
+  const accepted = acceptedNow || scheduled;
   return {
     id: POST_ID,
     description: "Higgsfield in 30 seconds",
@@ -29,7 +41,7 @@ function fixture(accepted: boolean) {
     hashtags: null,
     status: "SCHEDULED",
     rejectionReason: null,
-    scheduledAt: null,
+    scheduledAt: isScheduled() ? new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString() : null,
     createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
     warmupScheduled: false,
     creativePhase: "EDITED",
@@ -37,13 +49,25 @@ function fixture(accepted: boolean) {
     video: accepted
       ? { id: CUT.id, filename: CUT.filename, sizeBytes: "1048576", mimeType: "video/mp4" }
       : null,
-    videoUrl: null,
+    videoUrl: scheduled ? LOCAL_MP4 : null,
     editedVideo: CUT,
-    editedVideoUrl: null,
+    editedVideoUrl: scheduled ? LOCAL_MP4 : null,
     campaign: { id: "camp-1", name: "Main Program", color: "#3b82f6", brandId: null },
     creatorRequireApproval: false,
     // Empty -> the create form (blank-draft mode), the branch the bug lived in.
-    targets: [],
+    targets: scheduled
+      ? [
+          {
+            id: "t-1",
+            status: "SCHEDULED",
+            publishedAt: null,
+            viewCount: null,
+            platformPostId: null,
+            connectedAccount: { id: "acct-1", platform: "INSTAGRAM", username: "harness_creator" },
+            metrics: null,
+          },
+        ]
+      : [],
     totalViews: 0,
     revenue: null,
     logs: [],

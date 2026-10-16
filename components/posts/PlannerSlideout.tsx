@@ -3173,6 +3173,7 @@ export function PlannerSlideout({
           editedVideo={existingPost.editedVideo}
           editedVideoUrl={existingPost.editedVideoUrl}
           currentVideoId={existingPost.video?.id ?? existingPost.videoId ?? null}
+          hostPlaysVideo={Boolean(existingPost.video)}
           onRevisionRequested={() =>
             setExistingPost((prev) =>
               prev
@@ -3224,7 +3225,10 @@ export function PlannerSlideout({
         {/* Video preview */}
         {existingPost.video && (
           <div className="rounded-xl overflow-hidden bg-[var(--surface-secondary)]">
-            <div className="aspect-video relative">
+            {/* Sized by the video, capped at 480px tall. A full-width 16:9 box
+                turned a vertical cut into a giant letterboxed slab (owner,
+                2026-10-16: "this formatting is kinda weird"). */}
+            <div className="flex justify-center">
               {/* ⚠️ `videoUrl` FIRST, `/stream` ONLY AS THE FALLBACK.
                   `/api/videos/[id]/stream` is scoped to the SIGNED-IN OWNER of
                   the `Video` row. Once the creator accepts an editor's cut,
@@ -3246,7 +3250,7 @@ export function PlannerSlideout({
                   existingPost.videoUrl ??
                   `/api/videos/${existingPost.video.id}/stream`
                 }
-                className="w-full h-full object-contain"
+                className="block max-h-[480px] w-auto max-w-full"
                 controls
                 playsInline
                 preload="metadata"
