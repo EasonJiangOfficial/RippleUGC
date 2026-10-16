@@ -3181,7 +3181,23 @@ export function PlannerSlideout({
             )
           }
           onUsed={(videoId) => {
-            setExistingPost((prev) => (prev ? { ...prev, videoId } : prev));
+            setExistingPost((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    videoId,
+                    // The card reads `video?.id` first, so patch the row the
+                    // way an upload's attach does or it offers Use again
+                    // until the refetch lands.
+                    video: {
+                      id: videoId,
+                      filename: prev.editedVideo?.filename ?? prev.video?.filename ?? "Video",
+                      sizeBytes: prev.video?.sizeBytes ?? "0",
+                      mimeType: prev.video?.mimeType ?? "video/mp4",
+                    },
+                  }
+                : prev,
+            );
             // PR #1371 mints the public review link automatically and ROTATES
             // the token whenever `videoId` changes, so accepting the cut has
             // already produced the right link server-side. Refetch to read it,
@@ -3193,6 +3209,7 @@ export function PlannerSlideout({
             void (async () => {
               const updated = await refetchExistingPost(existingPost.id);
               if (updated) setExistingPost(updated);
+              (onPostUpdated ?? onPostCreated)();
             })();
           }}
           onDismissed={() =>
@@ -5241,7 +5258,26 @@ export function PlannerSlideout({
                 setPersistedVideoFilename(existingPost.editedVideo?.filename ?? null);
                 setSwelloSoundByAccount({});
                 setNeedsReattachVideo(false);
-                setExistingPost((prev) => (prev ? { ...prev, videoId } : prev));
+                // The length TikTok checks belongs to a file picked earlier,
+                // not this cut: unknown again, like a reopen.
+                setVideoDurationSec(null);
+                setExistingPost((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        videoId,
+                        // The card reads `video?.id` first, so patch the row the
+                        // way an upload's attach does or it offers Use again
+                        // until the refetch lands.
+                        video: {
+                          id: videoId,
+                          filename: prev.editedVideo?.filename ?? prev.video?.filename ?? "Video",
+                          sizeBytes: prev.video?.sizeBytes ?? "0",
+                          mimeType: prev.video?.mimeType ?? "video/mp4",
+                        },
+                      }
+                    : prev,
+                );
                 // ⚠️ THE REFETCH IS NOT OPTIONAL HERE EITHER. Accepting the cut
                 // rotates the review link SERVER-SIDE (PR #1371 mints it on
                 // every `videoId` change), and the share block ~30 lines above
@@ -5253,6 +5289,7 @@ export function PlannerSlideout({
                 void (async () => {
                   const updated = await refetchExistingPost(existingPost.id);
                   if (updated) setExistingPost(updated);
+                  (onPostUpdated ?? onPostCreated)();
                 })();
               }}
               onDismissed={() =>

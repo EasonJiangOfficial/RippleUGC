@@ -12,6 +12,7 @@ import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE, premiumPostChargeState }
 import { buildSwelloBillingAllocation, readSwelloBillingAllocation, swelloBillingSchema, type SwelloBillingAllocation } from "./billing-allocation";
 import { canonicalSwelloRequest, prepareSwelloOperationInTx } from "./operation-journal";
 import { buildSwelloScheduleSnapshotInTx, SWELLO_SOURCE_KIND } from "./schedule-snapshot";
+import { isPostVideoOwner } from "./post-video-owner";
 import { swelloScheduleDispatchConfig } from "./config";
 import { validateSwelloScheduleInput } from "./client";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
@@ -113,8 +114,11 @@ export async function authorizeSwelloSchedule(input: {
   // Signing uses a server-read, owner-bound storage object, never a caller URL.
   // The signature is prepared outside database locks, then all source identity
   // is reread inside the transaction. It permits ingestion now, not at post time.
-  const initial = await prisma.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { userId: true, video: { select: { id: true, userId: true, storagePath: true, sizeBytes: true, mimeType: true } } } });
-  if (!initial || initial.userId !== input.userId || !initial.video || initial.video.userId !== input.userId) return refuse("SOURCE_CHANGED");
+  const initial = await prisma.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { userId: true, editedVideoId: true, video: { select: { id: true, userId: true, storagePath: true, sizeBytes: true, mimeType: true } } } });
+  // A named editor's delivered cut is a Video row the EDITOR owns; once the
+  // creator accepts it (videoId === editedVideoId) it is this post's video.
+  // Same exception as the accept PATCH; only delivery routes write editedVideoId.
+  if (!initial || initial.userId !== input.userId || !initial.video || !isPostVideoOwner(initial.video, initial, input.userId)) return refuse("SOURCE_CHANGED");
   const initialMedia = { id: initial.video.id, storagePath: initial.video.storagePath, sizeBytes: initial.video.sizeBytes.toString(), mimeType: initial.video.mimeType };
   const issuedAt = new Date();
   const expiresAt = new Date(+issuedAt + MEDIA_LIFETIME_SECONDS * 1_000);
