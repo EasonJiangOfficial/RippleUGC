@@ -868,6 +868,34 @@ describe("a held post's Change Time reaches Swello and moves its approval deadli
     expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 0 });
   });
 
+  it("a Change Time lost in transit (outcome unknown, never lands) never blocks the deadline cancel: the post cannot go out unapproved", async () => {
+    const w = await useWorld();
+    const { pid } = await heldAtSwello(w, boostedSlot(6 * H));
+    const oldEarliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
+    for (let i = 0; i < 3; i++) sim.once("PATCH", () => { throw new TypeError("synthetic socket hang up"); });
+    const res = await read(await patch(pid, { scheduledAt: boostedSlot(28 * H).toISOString() }));
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(500);
+    expect(String(res.body.scheduleWarning ?? "")).not.toMatch(/swello/i);
+    expect(edits((await row(pid)).swelloOperations).map(op => op.state)).toEqual(["UNKNOWN", "UNKNOWN", "UNKNOWN"]);
+    // Swello still holds the old time, so the old deadline decides.
+    expect(await deadlineOf(pid)).toBe(new Date(oldEarliest - APPROVAL_DEADLINE_LEAD_MS).toISOString());
+    travel(oldEarliest - APPROVAL_DEADLINE_LEAD_MS - Date.now() + 2 * M);
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    // The unknown edits are not on the wire: the DELETEs go out, before Swello's lock.
+    expect(sim.deleteCalls).toHaveLength(3);
+    expect(Date.now()).toBeLessThan(oldEarliest - 2 * H);
+    expect(sim.posts.every(post => post.status === "cancelled")).toBe(true);
+    const after = await row(pid);
+    expect(after).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO" });
+    expect(targetStatuses(after)).toEqual(["CANCELLED"]);
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 3 * UNIT });
+    expect((await notices(w.uid)).filter(n => n.title === "Your Boosted post was not approved in time")).toHaveLength(1);
+    expect(sim.patchCalls).toHaveLength(3);
+    expect(sim.scheduleCalls).toHaveLength(3);
+    const late = await read(await approve(pid));
+    expect(late.body).toMatchObject({ code: "BOOSTED_APPROVAL_TOO_LATE" });
+  });
+
   it("two Change Times at once (Promise.all): one live edit per account, and Swello holds the time Ripple shows", async () => {
     const w = await useWorld();
     const at = boostedSlot(5 * H);

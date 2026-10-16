@@ -159,7 +159,7 @@ describe("Swello reschedule receipt", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Change Time" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Update" })));
     if (status === 200) { expect(toastSuccessMock).toHaveBeenCalledWith("Post rescheduled!"); expect(screen.queryByRole("button", { name: "Update" })).toBeNull(); }
-    else { expect(toastSuccessMock).not.toHaveBeenCalled(); expect(toastErrorMock).toHaveBeenCalledWith(status === 423 ? "This post is locked by Swello. Contact support to change it." : "Synthetic refusal"); expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument(); }
+    else { expect(toastSuccessMock).not.toHaveBeenCalled(); expect(toastErrorMock).toHaveBeenCalledWith(status === 423 ? "This post is locked by the posting partner. Contact support to change it." : "Synthetic refusal"); expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument(); }
   });
   it("refreshes returned times without replacing an unsaved caption", async () => {
     const post = makeExistingPost();

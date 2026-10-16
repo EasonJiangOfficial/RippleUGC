@@ -127,7 +127,13 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   const cancelsOf = (op: SwelloOperation) => tied.filter(row => row.action === "CANCEL" && isTiedToSwelloSchedule(row, op.id));
   // Nothing to cancel or already cancelled: every sibling is still in flight.
   if (!pristineOnly && !confirmed.length && !group.some(op => isNotLiveSwelloSchedule(op) || cancelsOf(op).length)) return refuse("GROUP_NOT_CONFIRMED");
-  if (tied.some(op => op.action !== "CANCEL" && !isSettledSwelloEdit(op))) return refuse("MUTATION_PENDING");
+  // Only an edit on the wire (claimed, lease live) blocks a cancel. A DELETE
+  // cancels the post whatever time it holds, so an edit whose outcome is
+  // unknown, whose receipt is pending, or that was journalled but never sent
+  // must not keep a post on the schedule: the approval-deadline sweep cancels
+  // through here, and a stuck edit would let an unapproved post go out.
+  const now = new Date();
+  if (tied.some(op => op.action === "PATCH" && !isSettledSwelloEdit(op) && op.state === "ATTEMPTING" && op.leaseExpiresAt && op.leaseExpiresAt > now)) return refuse("MUTATION_PENDING");
   const stamp = parseSwelloScheduleAuthorization(group[0].authorizationSnapshot);
   const identified = group.filter(op => op.remoteContentId !== null);
   if (!stamp || stamp.source.userId !== input.userId || stamp.source.scheduledPostId !== post.id || stamp.source.campaignId !== post.campaignId || group.length !== stamp.expectedOperationCount || group.length !== stamp.operationIds.length || new Set(group.map(op => op.accountMappingId)).size !== group.length || new Set(identified.map(op => op.remoteContentId)).size !== identified.length) return refuse("INVALID_GROUP");
