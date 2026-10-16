@@ -3181,7 +3181,23 @@ export function PlannerSlideout({
             )
           }
           onUsed={(videoId) => {
-            setExistingPost((prev) => (prev ? { ...prev, videoId } : prev));
+            setExistingPost((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    videoId,
+                    // The card reads `video?.id` first, so patch the row the
+                    // way an upload's attach does or it offers Use again
+                    // until the refetch lands.
+                    video: {
+                      id: videoId,
+                      filename: prev.editedVideo?.filename ?? prev.video?.filename ?? "Video",
+                      sizeBytes: prev.video?.sizeBytes ?? "0",
+                      mimeType: prev.video?.mimeType ?? "video/mp4",
+                    },
+                  }
+                : prev,
+            );
             // PR #1371 mints the public review link automatically and ROTATES
             // the token whenever `videoId` changes, so accepting the cut has
             // already produced the right link server-side. Refetch to read it,
@@ -3193,6 +3209,7 @@ export function PlannerSlideout({
             void (async () => {
               const updated = await refetchExistingPost(existingPost.id);
               if (updated) setExistingPost(updated);
+              (onPostUpdated ?? onPostCreated)();
             })();
           }}
           onDismissed={() =>
@@ -5015,7 +5032,9 @@ export function PlannerSlideout({
                       {persistedVideoFilename ?? "Uploaded video"}
                     </p>
                     <p className="text-xs text-themed-dim">
-                      Uploaded earlier, ready to schedule
+                      {persistedVideoId === existingPost?.editedVideo?.id
+                        ? "Your editor's cut, ready to schedule"
+                        : "Uploaded earlier, ready to schedule"}
                     </p>
                   </div>
                   <button
@@ -5226,7 +5245,39 @@ export function PlannerSlideout({
                 existingPost.video?.id ?? existingPost.videoId ?? null
               }
               onUsed={(videoId) => {
-                setExistingPost((prev) => (prev ? { ...prev, videoId } : prev));
+                // The accepted cut IS this form's final video. Owner,
+                // 2026-10-15: *"if I hit use video that si the final video
+                // file"*. The submit guard and the Final video box read
+                // `persistedVideoId`, which only the load hydration and the
+                // upload paths set, so accepting left both empty and Schedule
+                // said "Please select a video file." until a reopen. Same
+                // state writes as an upload's attach (patchBlankDraftVideoId).
+                if (uploadMode !== "file") setSwelloInstagramByAccount({});
+                setUploadMode("file");
+                setPersistedVideoId(videoId);
+                setPersistedVideoFilename(existingPost.editedVideo?.filename ?? null);
+                setSwelloSoundByAccount({});
+                setNeedsReattachVideo(false);
+                // The length TikTok checks belongs to a file picked earlier,
+                // not this cut: unknown again, like a reopen.
+                setVideoDurationSec(null);
+                setExistingPost((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        videoId,
+                        // The card reads `video?.id` first, so patch the row the
+                        // way an upload's attach does or it offers Use again
+                        // until the refetch lands.
+                        video: {
+                          id: videoId,
+                          filename: prev.editedVideo?.filename ?? prev.video?.filename ?? "Video",
+                          sizeBytes: prev.video?.sizeBytes ?? "0",
+                          mimeType: prev.video?.mimeType ?? "video/mp4",
+                        },
+                      }
+                    : prev,
+                );
                 // ⚠️ THE REFETCH IS NOT OPTIONAL HERE EITHER. Accepting the cut
                 // rotates the review link SERVER-SIDE (PR #1371 mints it on
                 // every `videoId` change), and the share block ~30 lines above
@@ -5238,6 +5289,7 @@ export function PlannerSlideout({
                 void (async () => {
                   const updated = await refetchExistingPost(existingPost.id);
                   if (updated) setExistingPost(updated);
+                  (onPostUpdated ?? onPostCreated)();
                 })();
               }}
               onDismissed={() =>

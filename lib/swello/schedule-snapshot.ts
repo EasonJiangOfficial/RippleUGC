@@ -8,6 +8,7 @@ import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { lockSwelloOperationScopeInTx } from "./operation-journal";
 import { tikTokSoundUrlSchema } from "./tiktok-sound-settings";
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
+import { isPostVideoOwner } from "./post-video-owner";
 
 export class SwelloScheduleRefusal extends Error {
   constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "POST_NOT_READY" | "PLAN_INELIGIBLE" | "BOOSTED_BEYOND_TRIAL" | "VIDEO_NOT_READY" | "TARGET_NOT_READY" | "UNSUPPORTED_FACEBOOK" | "UNSUPPORTED_SETTINGS") {
@@ -56,7 +57,7 @@ export async function buildSwelloScheduleSnapshotInTx(
       !evaluateEditGates(post, editGateRequestsForPost({ plannedEditRequests: requests, batchEditRequest }), { now: now.getTime() }).mayPublish) return refuse("VIDEO_NOT_READY");
   await tx.$queryRaw`SELECT id FROM "Video" WHERE id=${post.videoId!} FOR UPDATE`;
   const video = await tx.video.findUnique({ where: { id: post.videoId! } });
-  if (!video || video.userId !== input.userId || video.clipsDeletedAt || !video.storagePath || video.sizeBytes <= BigInt(0) || !video.mimeType.startsWith("video/")) return refuse("VIDEO_NOT_READY");
+  if (!video || !isPostVideoOwner(video, post, input.userId) || video.clipsDeletedAt || !video.storagePath || video.sizeBytes <= BigInt(0) || !video.mimeType.startsWith("video/")) return refuse("VIDEO_NOT_READY");
   // Covers and Trial Reels are disabled for Boosted; ignore retained native
   // preferences. Still refuse other requested features Swello cannot honor.
   if (post.firstComment) return refuse("UNSUPPORTED_SETTINGS");

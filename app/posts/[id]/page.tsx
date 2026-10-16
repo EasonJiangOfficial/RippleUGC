@@ -1203,9 +1203,12 @@ export default function PostDetailPage() {
             editedVideo={post.editedVideo}
             editedVideoUrl={post.editedVideoUrl}
             currentVideoId={post.video?.id ?? post.videoId ?? null}
-            onUsed={(videoId) =>
-              setPost((prev) => (prev ? { ...prev, videoId } : prev))
-            }
+            onUsed={(videoId) => {
+              setPost((prev) => (prev ? { ...prev, videoId } : prev));
+              // `currentVideoId` reads `post.video?.id` first, so without the
+              // refetch the card kept offering Use / Keep my original.
+              void fetchPost();
+            }}
             onDismissed={() =>
               setPost((prev) =>
                 prev ? { ...prev, editedVideo: null, editedVideoUrl: null } : prev,
