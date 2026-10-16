@@ -113,6 +113,26 @@ export const swelloPostSchema = z
   .transform((post) => post.posted_at_source === "scheduled"
     ? { ...post, posted_at: null }
     : post);
+/** The same rule as the account list, for GET /v1/posts. Production
+ * 2026-10-16: the feed returned six `snapchat` posts and the strict enum
+ * rejected the WHOLE page, so no edit readback, receipt or status page could
+ * be read ("Last change request was not confirmed" while Swello had already
+ * moved the post). Ripple never posts to an unsupported platform, so those
+ * rows are skipped; a malformed row on a SUPPORTED platform still fails. */
+const swelloPostListSchema = z
+  .array(z.unknown())
+  .transform((posts) =>
+    posts.filter(
+      (post) =>
+        !(
+          typeof post === "object" &&
+          post !== null &&
+          typeof (post as { platform?: unknown }).platform === "string" &&
+          !SUPPORTED_PLATFORMS.has((post as { platform: string }).platform)
+        ),
+    ),
+  )
+  .pipe(z.array(swelloPostSchema));
 export const swelloPostsPageSchema = z
   .object({
     data: z
@@ -122,7 +142,7 @@ export const swelloPostsPageSchema = z
         has_more: z.boolean(),
         next_cursor: z.string().nullable(),
         metrics_as_of: iso.nullable(),
-        posts: z.array(swelloPostSchema),
+        posts: swelloPostListSchema,
       })
       .passthrough(),
   })
