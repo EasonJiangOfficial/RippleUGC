@@ -3980,6 +3980,16 @@ async function patchHandler(
     // nor an uncertain persistence result grants permission to fall back.
     try {
       const result = await submitReadySwelloPost({ userId: updated.userId, scheduledPostId: id });
+      // A BLOCKED submit used to leave no trace at all (owner, 2026-10-16:
+      // "nothing was sent to swello"). The pending sweep retries it; this
+      // says so on the post.
+      if (result.status === "BLOCKED") {
+        await prisma.postLog.create({ data: {
+          scheduledPostId: id,
+          level: "WARN",
+          message: `Not sent to the posting partner yet (${result.reason}). Ripple retries it automatically.`,
+        } }).catch(() => undefined);
+      }
       scheduleWarning = result.status === "REFUSED" ? result.message : result.status === "RECEIPT_PENDING"
         ? "Swello received the schedule; publishing is pending confirmation."
         : "Your change was saved, but Swello scheduling is not confirmed. This post will not be sent through another publisher.";

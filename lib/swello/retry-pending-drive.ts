@@ -2,7 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { submitReadySwelloPost, type SwelloReadyPostResult } from "./ready-post";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
 import { createNotification } from "@/lib/notification-service";
-import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import type { Prisma } from "@prisma/client";
+import { BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 
 export interface PendingDriveRetryResult {
   postId: string;
@@ -10,7 +11,25 @@ export interface PendingDriveRetryResult {
 }
 
 /**
- * Re-attempt only durable Drive-owned Boosted rows after credits arrive.
+ * Which pending Boosted rows this sweep may retry: Drive-owned rows (credits
+ * may have arrived), and ANY row that never reached authorization (no
+ * SwelloOperation). Owner, 2026-10-16: *"nothing was sent to swello"*. A
+ * save whose submit came back BLOCKED left a non-Drive post SCHEDULED and
+ * SWELLO_PENDING with nothing retrying it and nothing telling anyone.
+ */
+const RETRYABLE_PENDING = {
+  status: "SCHEDULED",
+  publishTransport: SWELLO_PENDING_TRANSPORT,
+  publishJobId: null,
+  publishHandoff: null,
+  OR: [
+    { video: { is: { driveFileId: { not: null } } } },
+    { swelloOperations: { none: {} } },
+  ],
+} satisfies Prisma.ScheduledPostWhereInput;
+
+/**
+ * Re-attempt durable pending Boosted rows (see RETRYABLE_PENDING).
  * The authorizer owns locking, the stable per-post debit key, source/default
  * revalidation, and operation idempotency. No legacy job or provider identity
  * is invented here.
@@ -22,11 +41,7 @@ export async function retryPendingDriveSwelloPosts(
   const rows = await prisma.scheduledPost.findMany({
     where: {
       ...(options.userId ? { userId: options.userId } : {}),
-      status: "SCHEDULED",
-      publishTransport: SWELLO_PENDING_TRANSPORT,
-      publishJobId: null,
-      publishHandoff: null,
-      video: { is: { driveFileId: { not: null } } },
+      ...RETRYABLE_PENDING,
     },
     select: { id: true, userId: true, scheduledAt: true },
     orderBy: [{ updatedAt: "asc" }, { scheduledAt: "asc" }],
@@ -37,12 +52,7 @@ export async function retryPendingDriveSwelloPosts(
   for (const row of rows) {
     const failLeadTime = async () => {
       const failed = await prisma.scheduledPost.updateMany({
-        where: {
-          id: row.id, userId: row.userId, status: "SCHEDULED",
-          publishTransport: SWELLO_PENDING_TRANSPORT, scheduledAt: row.scheduledAt,
-          publishJobId: null, publishHandoff: null,
-          video: { is: { driveFileId: { not: null } } },
-        },
+        where: { id: row.id, userId: row.userId, scheduledAt: row.scheduledAt, ...RETRYABLE_PENDING },
         data: { status: "FAILED" },
       });
       if (failed.count !== 1) return;
@@ -60,7 +70,7 @@ export async function retryPendingDriveSwelloPosts(
         dedupeKey: `swello-drive-lead-time:${row.id}`,
       }).catch(() => undefined);
     };
-    if (row.scheduledAt.getTime() - Date.now() < BOOSTED_MIN_LEAD_MS) {
+    if (row.scheduledAt.getTime() - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS) {
       try {
         await failLeadTime();
         results.push({ postId: row.id, result: { status: "BLOCKED", reason: "LEAD_TIME" } });

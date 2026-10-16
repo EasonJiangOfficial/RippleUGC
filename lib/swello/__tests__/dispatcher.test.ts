@@ -107,6 +107,9 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
  it.each([new Date(+now+7_199_999).toISOString(),new Date(+now+120*86_400_000+1).toISOString(),"bad"])("rejects lead outside known bounds %s",async scheduled_for=>{
   mocks.find.mockResolvedValue(make({...body,scheduled_for}));expect(await run()).toEqual({status:"SKIPPED",reason:"LEAD_TIME"});expect(mocks.claim).not.toHaveBeenCalled();
  });
+ it("a send just under three hours (the door's earliest slot, seconds later) is not refused for lead",async()=>{
+  mocks.find.mockResolvedValue(make({...body,scheduled_for:new Date(+now+3*3_600_000-30_000).toISOString()}));expect(await run()).not.toEqual({status:"SKIPPED",reason:"LEAD_TIME"});
+ });
  it("lead consumed waiting for claim creates no POST and remains UNKNOWN",async()=>{
   const clock=vi.fn().mockReturnValueOnce(now).mockReturnValue(new Date(+now+23*3_600_000));
   expect(await run(clock)).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"UNKNOWN"}),expect.any(Date));

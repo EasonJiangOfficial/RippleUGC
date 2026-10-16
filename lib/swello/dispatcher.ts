@@ -8,7 +8,7 @@ import type { SwelloScheduleInput } from "./types";
 import { claimAuthorizedSwelloSchedule, SwelloAuthorizedClaimRefusal } from "./authorized-claim";
 import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
 import { isConfirmationWarningCode, normalizeConfirmationWarningCodes } from "./confirmation-warning-codes";
-import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import { formatBoostedInstant, type BoostedLimits, type BoostedSlotCode } from "@/lib/scheduling/boosted-window";
 import { getBoostedLimits } from "./capabilities";
 import { boostedSlotRefusalNow, sendTimeRefusalLog } from "./boosted-slot-guard";
@@ -49,7 +49,8 @@ export function uncertainAttemptTelemetry(error: unknown): string {
   return `kind=${error.kind} status=${error.status ?? "none"} code=${code} keys=${keys(envelope)} errorKeys=${keys(detail)} warnings=${warningCodes} warningKeys=${[...new Set(warnings.map(keys))].join("|") || "none"}`;
 }
 
-const MIN_LEAD_MS = BOOSTED_MIN_LEAD_MS;
+// Past the door: allows the time a saved post takes to get here.
+const MIN_LEAD_MS = BOOSTED_PIPELINE_MIN_LEAD_MS;
 const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
 /** One committed intent, one bounded attempt. No sweep, routes or workers call
