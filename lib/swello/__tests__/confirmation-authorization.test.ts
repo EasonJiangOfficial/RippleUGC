@@ -37,6 +37,10 @@ it.each(["evidence", "source", "funding", "frozen", "cancel", "body"])("confirma
   if (change === "body") test.op.requestBody.caption = "changed";
   await expect(test.read()).rejects.toThrow();
 });
-it("expired media refuses confirmation without reminting", async () => {
-  await expect(fixture().read(true, () => new Date(+now + 3_600_000))).rejects.toMatchObject({ reason: "MEDIA_EXPIRED" });
+it("B11: an aged media signature no longer blocks an explicit confirmation (the sender re-signs); a dispatch claim still refuses it", async () => {
+  const later = () => new Date(+now + 3_600_000);
+  expect((await fixture().read(true, later))?.current.id).toBe("op");
+  const intent = fixture();
+  Object.assign(intent.op, { state: "INTENT", firstAttemptAt: null, attemptToken: null, refusalCode: null, confirmationWarningEvidence: null });
+  await expect(intent.read(false, later)).rejects.toMatchObject({ reason: "MEDIA_EXPIRED" });
 });

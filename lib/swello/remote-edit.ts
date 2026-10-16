@@ -3,17 +3,21 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { buildFinalCaption } from "@/lib/posts/final-caption";
-import { canonicalSwelloRequest, lockSwelloOperationScopeInTx, prepareSwelloOperationInTx, claimSwelloOperationInTx } from "./operation-journal";
-import { parseSwelloScheduleAuthorization } from "./authorization";
+import { canonicalSwelloRequest, lockSwelloOperationScopeInTx, prepareSwelloOperationInTx, claimSwelloOperationInTx, SwelloJournalRefusal } from "./operation-journal";
+import { authorizeSwelloSchedule, parseSwelloScheduleAuthorization, SwelloAuthorizationRefusal } from "./authorization";
 import { swelloScheduleDispatchConfig } from "./config";
 import { SwelloClient } from "./client";
-import { SwelloError } from "./errors";
+import { classifySwelloMutationError, currentSwelloScheduleGroup, hasSwelloScheduleReceipt, isDeadSwelloSchedule, isSettledSwelloEdit } from "./errors";
 import { CREDIT_EFFECTIVE_PLAN_SELECT, loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { unpaidTrialOverAt } from "@/lib/trial-gate";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import { getBoostedLimits } from "./capabilities";
 import { assertBoostedSlotInTx } from "./boosted-slot-guard";
+import { retireDeadSwelloGroupInTx } from "./remote-cancellation";
+import { SwelloScheduleRefusal } from "./schedule-snapshot";
+import { dispatchSwelloSchedule } from "./dispatcher";
+import { swelloRefusalCopy } from "./refusal-copy";
 
 const TX = { maxWait: 5_000, timeout: 10_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
@@ -21,6 +25,8 @@ const patchSchema = z.object({ caption: z.string().optional(), scheduled_for: z.
 type Patch = z.infer<typeof patchSchema>;
 type Scope = { userId: string; scheduledPostId: string };
 type Edit = { description?: string; hashtags?: string | null; scheduledAt?: string };
+/** `reason` is a machine code; its creator copy is swelloRefusalCopy(reason)
+ * (lib/swello/refusal-copy.ts). The message never reaches a creator. */
 export class SwelloEditRefusal extends Error {
   constructor(readonly reason: string) { super(`Swello edit refused: ${reason}`); }
 }
@@ -41,9 +47,7 @@ export function validateSwelloEdit(value: unknown, now = new Date()): Patch {
   }
   return patch;
 }
-export function isSettledSwelloEdit(op: { action: string; state: string }) {
-  return op.action === "PATCH" && ["REFUSED", "RECEIPT_CONFIRMED"].includes(op.state);
-}
+export { isSettledSwelloEdit };
 type Intent = { remotePostId: string; remoteContentId: number; remoteAccountId: number; platform: string; patch: Patch; priorScheduledTimes: string[]; priorCaptions?: string[] };
 const easternDate = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 /** A desired-window match alone is not proof: every previously observed time
@@ -62,6 +66,9 @@ export function evaluateSwelloEditReadback(intent: Intent, row: Record<string, u
   return "CONFIRMED";
 }
 
+/** The live (newest-revision) group. A group whose every sibling is dead
+ * (refused with nothing at Swello, or cancelled there) has no remote post to
+ * PATCH: it comes back with `dead` for the reschedule path (B2). */
 async function groupInTx(tx: Prisma.TransactionClient, scope: Scope, sending: boolean) {
   const initial = await tx.scheduledPost.findUnique({ where: { id: scope.scheduledPostId } });
   if (!initial || initial.userId !== scope.userId || !initial.campaignId) return refuse("NOT_FOUND");
@@ -73,12 +80,25 @@ async function groupInTx(tx: Prisma.TransactionClient, scope: Scope, sending: bo
   if (post.userId !== scope.userId || post.campaignId !== initial.campaignId || campaign?.userId !== scope.userId) return refuse("NOT_FOUND");
   if (post.publishTransport !== "SWELLO" || post.publishJobId || post.publishHandoff) return refuse("NOT_SWELLO");
   const all = await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id }, orderBy: { id: "asc" } });
-  const schedules = all.filter(op => op.action === "SCHEDULE");
+  const { revision, group: schedules, tied } = currentSwelloScheduleGroup(all);
+  const dead = schedules.length > 0 && schedules.every(op => isDeadSwelloSchedule(op, all));
   const stamp = parseSwelloScheduleAuthorization(schedules[0]?.authorizationSnapshot);
-  if (!stamp || stamp.source.userId !== scope.userId || stamp.source.campaignId !== post.campaignId || stamp.source.scheduledPostId !== post.id || schedules.length !== stamp.expectedOperationCount || schedules.length !== stamp.operationIds.length || new Set(schedules.map(op => op.remoteContentId)).size !== schedules.length) return refuse("INVALID_GROUP");
+  if (!stamp || stamp.source.userId !== scope.userId || stamp.source.campaignId !== post.campaignId || stamp.source.scheduledPostId !== post.id || schedules.length !== stamp.expectedOperationCount || schedules.length !== stamp.operationIds.length || (!dead && new Set(schedules.map(op => op.remoteContentId)).size !== schedules.length)) return refuse("INVALID_GROUP");
   for (const op of schedules) {
     const source = stamp.source.targets.find(target => target.accountMappingId === op.accountMappingId);
-    if (!source || op.state !== "RECEIPT_CONFIRMED" || !op.remoteContentId || !op.remotePostId || !op.receiptConfirmedAt || !stamp.operationIds.includes(op.id) || stamp.operationHashes[op.id] !== op.requestHash || digest(op.requestBody) !== op.requestHash || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp)) return refuse("GROUP_NOT_CONFIRMED");
+    if (!source || !stamp.operationIds.includes(op.id) || stamp.operationHashes[op.id] !== op.requestHash || digest(op.requestBody) !== op.requestHash || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp)) return refuse(dead ? "INVALID_GROUP" : "GROUP_NOT_CONFIRMED");
+    if (dead) {
+      // Same rows, same place in the order as the live path below (before the
+      // slot lock), without its entitlement checks: retirement re-validates.
+      const identity = await tx.swelloAccountMapping.findUnique({ where: { id: op.accountMappingId }, select: { creatorMappingId: true, connectedAccountId: true } });
+      if (!identity) return refuse("INVALID_GROUP");
+      await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE id=${identity.creatorMappingId} FOR UPDATE`;
+      if (identity.connectedAccountId) await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${identity.connectedAccountId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "SwelloAccountMapping" WHERE id=${op.accountMappingId} FOR UPDATE`;
+      continue;
+    }
+    // A validated POST receipt with remote IDs is editable (B4).
+    if (!hasSwelloScheduleReceipt(op)) return refuse("GROUP_NOT_CONFIRMED");
     const mapping = await lockSwelloOperationScopeInTx(tx, post.id, op.accountMappingId, scope.userId);
     if (mapping.remoteAccountId !== op.remoteAccountId || mapping.connectedAccountId !== source.connectedAccountId || mapping.platform !== source.platform) return refuse("TARGET_CHANGED");
   }
@@ -86,12 +106,19 @@ async function groupInTx(tx: Prisma.TransactionClient, scope: Scope, sending: bo
   await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
   const targets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id } });
   if (targets.length !== schedules.length || targets.some(target => !stamp.source.targets.some(source => source.targetId === target.id && source.connectedAccountId === target.connectedAccountId))) return refuse("TARGET_CHANGED");
+  if (dead) {
+    if (["PUBLISHED", "PARTIALLY_PUBLISHED", "PUBLISHING"].includes(post.status) || targets.some(target => target.status === "PUBLISHED" || target.publishedAt || target.providerPostId || target.platformPostId)) return refuse("TERMINAL");
+    return { post, campaign, all, schedules, tied, stamp, targets, revision, dead };
+  }
   if (sending && (post.status !== "SCHEDULED" || targets.some(target => target.status !== "SCHEDULED" || target.publishedAt || target.providerPostId || target.platformPostId) || schedules.some(op => op.remoteStatus && !["scheduled", "queued", "assigned"].includes(op.remoteStatus)))) return refuse("TERMINAL");
-  if (all.some(op => op.action === "CANCEL")) return refuse("CANCELLATION_REQUESTED");
-  return { post, campaign, all, schedules, stamp, targets };
+  if (tied.some(op => op.action === "CANCEL")) return refuse("CANCELLATION_REQUESTED");
+  return { post, campaign, all, schedules, tied, stamp, targets, revision, dead };
 }
 
-/** No provider I/O in a transaction. No replay, replacement, charge or refund. */
+/** No provider I/O in a transaction. No replay or replacement of a live
+ * group. A dead group (B2) is rescheduled instead: its credits are refunded,
+ * the post re-opened at the new time, and a NEW authorization revision is
+ * charged and sent (refund-then-recharge). */
 export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencies: { fetch?: typeof fetch } = {}) {
   const config = swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED", results: [] };
@@ -99,7 +126,7 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
   // before the transaction; BOOSTED_SLOT_LOCK is taken inside it once the
   // group is locked and the reschedule is otherwise allowed.
   const slotLimits = edit.scheduledAt !== undefined ? await getBoostedLimits() : null;
-  const ids = await prisma.$transaction(async tx => {
+  const prepared = await prisma.$transaction(async tx => {
     const group = await groupInTx(tx, scope, true);
     const patch = validateSwelloEdit({
       ...(edit.description !== undefined || edit.hashtags !== undefined ? { caption: buildFinalCaption(edit.description !== undefined ? edit.description : group.post.description, edit.hashtags !== undefined ? edit.hashtags : group.post.hashtags, group.campaign!.defaultHashtags) } : {}),
@@ -107,10 +134,15 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
     });
     await assertRescheduleEntitlement(tx, scope.userId, patch);
     if (slotLimits && patch.scheduled_for) await assertBoostedSlotInTx(tx, { connectedAccountIds: group.targets.map(target => target.connectedAccountId), scheduledAt: new Date(patch.scheduled_for), excludePostId: group.post.id, limits: slotLimits });
-    const previous = group.all.filter(op => op.action === "PATCH").sort((a, b) => a.revision - b.revision);
-    const revision = Math.max(0, ...previous.map(op => op.revision));
+    if (group.dead) return { reschedule: await reopenDeadGroupInTx(tx, scope, group, patch, edit) };
+    const previous = group.tied.filter(op => op.action === "PATCH").sort((a, b) => a.revision - b.revision);
+    // PATCH revisions are unique per account across every schedule revision.
+    const revision = Math.max(0, ...group.all.filter(op => op.action === "PATCH").map(op => op.revision));
     const latest = previous.filter(op => op.revision === revision);
-    if (latest.length && latest.every(op => canonicalSwelloRequest((op.requestBody as Prisma.JsonObject).patch) === canonicalSwelloRequest(patch))) return latest.map(op => op.id);
+    // The same edit replays its intent, unless Swello refused it for a reason
+    // a resend can clear (400/401/404/429/503): then it is a fresh attempt
+    // (B3). LOCKED stays locked for that slot, so it replays.
+    if (latest.length && !latest.some(op => op.state === "REFUSED" && op.refusalCode !== "LOCKED") && latest.every(op => canonicalSwelloRequest((op.requestBody as Prisma.JsonObject).patch) === canonicalSwelloRequest(patch))) return { ids: latest.map(op => op.id) };
     if (previous.some(op => !isSettledSwelloEdit(op))) return refuse("MUTATION_PENDING");
     const result: string[] = [];
     for (const schedule of group.schedules) {
@@ -122,8 +154,10 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
       const op = await prepareSwelloOperationInTx(tx, { ...scope, accountMappingId: schedule.accountMappingId, action: "PATCH", revision: revision + 1, requestBody: { patch, priorScheduledTimes, priorCaptions, platform: source.platform.toLowerCase(), scheduleOperationId: schedule.id, edit: JSON.parse(JSON.stringify(edit)) } });
       result.push(op.id);
     }
-    return result;
+    return { ids: result };
   }, TX);
+  if (prepared.reschedule !== undefined) return resendRescheduledGroup(scope, prepared.reschedule, dependencies);
+  const ids = prepared.ids!;
   const results: Array<{ operationId: string; status: string; reason?: string }> = [];
   for (const id of ids) {
     try {
@@ -145,7 +179,14 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
         await new SwelloClient({ ...sendConfig, timeoutMs: 10_000 }, dependencies).patch(claimed.remoteContentId!, patchSchema.parse((claimed.requestBody as Prisma.JsonObject).patch));
         state = "RECEIPT_PENDING";
       } catch (error) {
-        if (error instanceof SwelloError && error.status === 423 && (error.response as { error?: { code?: unknown } } | undefined)?.error?.code === "locked") { state = "REFUSED"; refusalCode = "LOCKED"; }
+        // Documented outcomes settle the edit so a later edit or cancel is
+        // allowed (B3): 423 locked, a 400/401/404 or needs_confirmation (no
+        // change made), and 429/503 (not processed; the creator may resend).
+        // Only timeouts and transport loss stay UNKNOWN for the readback.
+        const verdict = classifySwelloMutationError(error);
+        if (verdict.kind === "LOCKED") { state = "REFUSED"; refusalCode = "LOCKED"; }
+        else if (verdict.kind === "REFUSED" || verdict.kind === "RETRYABLE") { state = "REFUSED"; refusalCode = verdict.code; }
+        else if (verdict.kind === "CONFIRMATION_REQUIRED") { state = "REFUSED"; refusalCode = "NEEDS_CONFIRMATION"; }
       }
       await prisma.swelloOperation.updateMany({ where: { id, state: "ATTEMPTING", version: claimed.version, attemptToken: claimed.attemptToken, requestHash: claimed.requestHash }, data: { state, refusalCode, version: { increment: 1 } } });
     }
@@ -165,6 +206,48 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
   return { status: "RESULTS", results };
 }
 
+/** Inside the edit transaction (locks held): retire the dead group and refund
+ * it, then re-open the post at the new time. Returns the next revision. */
+async function reopenDeadGroupInTx(tx: Prisma.TransactionClient, scope: Scope, group: Awaited<ReturnType<typeof groupInTx>>, patch: Patch, edit: Edit) {
+  if (!patch.scheduled_for) return refuse("RESCHEDULE_REQUIRED");
+  await retireDeadSwelloGroupInTx(tx, scope);
+  // A held post stays held: approval is the posting gate, not the schedule.
+  const status = group.post.status === "PENDING_APPROVAL" ? "PENDING_APPROVAL" : "SCHEDULED";
+  await tx.scheduledPost.update({ where: { id: scope.scheduledPostId }, data: { scheduledAt: new Date(patch.scheduled_for), status, ...(edit.description !== undefined ? { description: edit.description } : {}), ...(edit.hashtags !== undefined ? { hashtags: edit.hashtags } : {}) } });
+  await tx.postTarget.updateMany({ where: { scheduledPostId: scope.scheduledPostId, providerPostId: null, platformPostId: null, publishedAt: null }, data: { status } });
+  await tx.postLog.create({ data: { scheduledPostId: scope.scheduledPostId, level: "INFO", message: "Boosted posting: rescheduled after Swello did not take it. Credits were returned and it is being sent to Swello again at the new time." } });
+  return group.revision + 1;
+}
+
+/** Recharge and send the new revision (B2). If it cannot be authorized,
+ * nothing was charged or sent: the post goes back to FAILED and says why. */
+async function resendRescheduledGroup(scope: Scope, revision: number, dependencies: { fetch?: typeof fetch }) {
+  let authorized;
+  try {
+    authorized = await authorizeSwelloSchedule({ ...scope, revision, transport: "SWELLO" });
+  } catch (error) {
+    if (!(error instanceof SwelloAuthorizationRefusal || error instanceof SwelloScheduleRefusal || error instanceof SwelloJournalRefusal)) throw error;
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${scope.scheduledPostId} FOR UPDATE`;
+      await tx.scheduledPost.updateMany({ where: { id: scope.scheduledPostId, publishTransport: "SWELLO", status: { in: ["SCHEDULED", "PENDING_APPROVAL"] } }, data: { status: "FAILED" } });
+      await tx.postTarget.updateMany({ where: { scheduledPostId: scope.scheduledPostId, status: { in: ["SCHEDULED", "PENDING_APPROVAL"] }, providerPostId: null }, data: { status: "FAILED" } });
+      await tx.postLog.create({ data: { scheduledPostId: scope.scheduledPostId, level: "WARN", message: `Boosted posting: the new time is saved, but it could not be sent to Swello (${error.reason}). ${swelloRefusalCopy(error.reason)}` } });
+    }, TX);
+    return refuse(error.reason);
+  }
+  const results: Array<{ operationId: string; status: string; reason?: string }> = [];
+  for (const operationId of authorized.operationIds) {
+    try {
+      await dispatchSwelloSchedule({ operationId, userId: scope.userId }, { fetch: dependencies.fetch });
+    } catch {
+      // The durable attempt may have committed: never retry this target here.
+    }
+    const op = await prisma.swelloOperation.findUnique({ where: { id: operationId }, select: { state: true, refusalCode: true } });
+    results.push({ operationId, status: op?.state ?? "UNKNOWN", ...(op?.state === "REFUSED" && op.refusalCode ? { reason: op.refusalCode } : {}) });
+  }
+  return { status: "RESULTS", rescheduled: true, groupId: authorized.groupId, results };
+}
+
 /** Bounded known-ID GET only. Calling this again never invokes PATCH. */
 export async function reconcileRemoteSwelloEdit(scope: Scope, id: string, dependencies: { fetch?: typeof fetch; shouldContinue?: () => boolean } = {}) {
   const active = () => dependencies.shouldContinue?.() !== false;
@@ -173,9 +256,14 @@ export async function reconcileRemoteSwelloEdit(scope: Scope, id: string, depend
     const group = await groupInTx(tx, scope, false);
     const op = group.all.find(row => row.id === id && row.action === "PATCH");
     if (!op || digest(op.requestBody) !== op.requestHash) return refuse("INVALID_INTENT");
+    // An edit of a superseded revision can no longer change anything live.
+    if (!group.tied.some(row => row.id === id) && !isSettledSwelloEdit(op)) {
+      await tx.swelloOperation.update({ where: { id }, data: { state: "REFUSED", refusalCode: "SUPERSEDED", version: { increment: 1 } } });
+      return { ...op, state: "REFUSED", refusalCode: "SUPERSEDED" };
+    }
     return op;
   }, TX);
-  if (isSettledSwelloEdit(candidate) || !candidate.firstAttemptAt || (candidate.state === "ATTEMPTING" && candidate.leaseExpiresAt && candidate.leaseExpiresAt > new Date())) return { operationId: id, status: candidate.state, ...(candidate.refusalCode === "LOCKED" ? { reason: "LOCKED" } : {}) };
+  if (isSettledSwelloEdit(candidate) || !candidate.firstAttemptAt || (candidate.state === "ATTEMPTING" && candidate.leaseExpiresAt && candidate.leaseExpiresAt > new Date())) return { operationId: id, status: candidate.state, ...(candidate.state === "REFUSED" && candidate.refusalCode ? { reason: candidate.refusalCode } : {}) };
   const config = swelloScheduleDispatchConfig();
   if (!config) return { operationId: id, status: candidate.state };
   const intent = { ...(candidate.requestBody as object), remoteContentId: candidate.remoteContentId!, remotePostId: candidate.remotePostId!, remoteAccountId: candidate.remoteAccountId } as Intent;

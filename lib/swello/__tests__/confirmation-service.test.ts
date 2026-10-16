@@ -67,3 +67,15 @@ it.each(["UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED"])("preserves concurre
   expect(f.operation.state).toBe(state);
   expect(f.attempt.state).toBe("RECEIPT_PENDING");
 });
+it("B4: a validated forced receipt is confirmed at once, so edit, cancel and status sync can use it", async () => {
+  const scheduledFor = new Date("2026-09-12T00:17:00Z");
+  f.send.mockResolvedValue({ status: "RECEIPT_PENDING", remoteContentId: 77, remotePostId: "instagram_77", remoteScheduledFor: scheduledFor });
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "RECEIPT_PENDING" });
+  expect(f.operation).toMatchObject({ state: "RECEIPT_CONFIRMED", remoteContentId: 77, remotePostId: "instagram_77", remoteScheduledFor: scheduledFor, receiptConfirmedAt: expect.any(Date), receiptObservedAt: expect.any(Date) });
+  expect(f.attempt.state).toBe("RECEIPT_PENDING");
+});
+it("an uncertain forced send is never confirmed", async () => {
+  f.send.mockResolvedValue({ status: "UNKNOWN" });
+  await confirmSwelloWarnings(input);
+  expect(f.operation.state).toBe("UNKNOWN"); expect(f.operation.receiptConfirmedAt).toBeUndefined();
+});

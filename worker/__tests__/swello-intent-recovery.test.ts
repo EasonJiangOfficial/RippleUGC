@@ -1,16 +1,25 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ get: vi.fn(), eval: vi.fn(), connect: vi.fn(), lock: vi.fn(), recover: vi.fn(), config: vi.fn() }));
+const m = vi.hoisted(() => ({ get: vi.fn(), eval: vi.fn(), connect: vi.fn(), lock: vi.fn(), recover: vi.fn(), config: vi.fn(), retry: vi.fn(), expire: vi.fn() }));
 vi.mock("ioredis", () => ({ default: class { constructor() { m.connect(); } get = m.get; eval = m.eval; } }));
 vi.mock("@/lib/cron-lock", () => ({ withCronLock: m.lock }));
 vi.mock("@/lib/redis-connection", () => ({ getRedisConnection: () => ({ host: "127.0.0.1" }) }));
 vi.mock("@/lib/redis-namespace", () => ({ getKeyPrefix: () => "test:" }));
 vi.mock("@/lib/swello/config", () => ({ swelloScheduleDispatchConfig: m.config }));
-vi.mock("@/lib/swello/recover-intents", () => ({ recoverSwelloIntents: m.recover }));
+vi.mock("@/lib/swello/recover-intents", () => ({ recoverSwelloIntents: m.recover, retryParkedSwelloSchedules: m.retry, settleUnconfirmableSwelloWarnings: m.expire }));
 import { runSwelloIntentRecovery } from "../swello-intent-recovery";
 beforeEach(() => {
   vi.clearAllMocks(); m.config.mockReturnValue({ apiKey: "synthetic" }); m.get.mockResolvedValue(null); m.eval.mockResolvedValue(1);
   m.lock.mockImplementation(async (_name, _ttl, fn) => ({ ran: true, result: await fn() }));
   m.recover.mockResolvedValue({ results: [], nextAfterId: null });
+  m.retry.mockResolvedValue({ results: [] }); m.expire.mockResolvedValue({ settled: [] });
+});
+it("B3/B11: the same leased tick runs the parked-retry and unconfirmable-warning passes; a failing pass never blocks the cursor", async () => {
+  m.retry.mockResolvedValue({ results: [{}, {}] }); m.expire.mockRejectedValue(new Error("db"));
+  expect(await runSwelloIntentRecovery()).toMatchObject({ result: { status: "ADVANCED", retried: 2, expiredConfirmations: 0 } });
+  expect(m.retry).toHaveBeenCalledWith({ limit: 5 }); expect(m.expire).toHaveBeenCalledWith({ limit: 25 });
+  expect(m.eval).toHaveBeenCalledTimes(1);
+  m.config.mockReturnValue(null); vi.clearAllMocks(); await runSwelloIntentRecovery();
+  expect(m.retry).not.toHaveBeenCalled(); expect(m.expire).not.toHaveBeenCalled();
 });
 it("disabled or missing key makes zero lock, Redis, DB or provider calls", async () => {
   m.config.mockReturnValue(null); expect(await runSwelloIntentRecovery()).toEqual({ ran: false });

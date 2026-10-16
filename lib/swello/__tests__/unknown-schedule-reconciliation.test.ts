@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ posts: vi.fn(), candidates: vi.fn(), opRow: vi.fn(), current: vi.fn(), opUpdate: vi.fn(), target: vi.fn(), targetUpdate: vi.fn(), targets: vi.fn(), post: vi.fn(), postUpdate: vi.fn(), log: vi.fn(), raw: vi.fn(), schedule: vi.fn() }));
+const f = vi.hoisted(() => ({ posts: vi.fn(), candidates: vi.fn(), known: vi.fn(), opRow: vi.fn(), current: vi.fn(), opUpdate: vi.fn(), target: vi.fn(), targetUpdate: vi.fn(), targets: vi.fn(), post: vi.fn(), postUpdate: vi.fn(), log: vi.fn(), raw: vi.fn(), schedule: vi.fn(), refund: vi.fn(), notify: vi.fn() }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
     $queryRaw: f.raw,
@@ -8,51 +8,66 @@ vi.mock("@/lib/prisma", () => {
     scheduledPost: { findUnique: f.post, update: f.postUpdate },
     postLog: { create: f.log },
   };
-  return { prisma: { swelloOperation: { findMany: f.candidates }, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
+  return { prisma: { swelloOperation: { findMany: (args: { where: Record<string, unknown> }) => "action" in args.where ? f.candidates(args) : f.known(args) }, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
 });
-vi.mock("../client", () => ({ SwelloClient: class { posts = f.posts; schedule = f.schedule; patch = f.schedule; cancel = f.schedule; } }));
+vi.mock("../client", () => ({ SwelloClient: class { postsPage = f.posts; posts = f.schedule; schedule = f.schedule; patch = f.schedule; cancel = f.schedule; } }));
 vi.mock("../authorization", () => ({ parseSwelloScheduleAuthorization: (v: unknown) => v }));
-import { reconcileUnknownSwelloSchedules, SWELLO_UNKNOWN_SETTLE_MS } from "../unknown-schedule-reconciliation";
+vi.mock("../remote-cancellation", () => ({ refundUnpostedSwelloGroupInTx: f.refund }));
+vi.mock("@/lib/notification-service", () => ({ createNotification: f.notify }));
+import { reconcileUnknownSwelloSchedules, SWELLO_UNKNOWN_SETTLE_MS, swelloFeedSince, swelloScheduleEvidence } from "../unknown-schedule-reconciliation";
 
 const NOW = new Date("2026-10-05T12:00:00Z");
-const op = { id: "op1", version: 2, state: "UNKNOWN", clientReference: "ripple-ref", remoteAccountId: 718, accountMapping: { platform: "INSTAGRAM" } };
+const ATTEMPT = new Date("2026-10-05T11:00:00Z");
+const SLOT = "2026-10-06T18:00:00.000Z";
+const op = { id: "op1", version: 2, state: "UNKNOWN", clientReference: "ripple-ref", remoteAccountId: 718, firstAttemptAt: ATTEMPT, requestBody: { accounts: [718], caption: "c", scheduled_for: SLOT }, accountMapping: { platform: "INSTAGRAM" } };
 const full = { ...op, scheduledPostId: "post1", accountMappingId: "map1", remoteContentId: null, remotePostId: null, authorizationSnapshot: { source: { targets: [{ accountMappingId: "map1", targetId: "t1" }] } } };
-const page = (posts: unknown[], has_more = false) => ({ data: { posts, has_more, next_cursor: has_more ? "c" : null } });
-const remote = { id: "instagram_9", account_id: 718, content_id: 77, platform: "instagram", status: "queued" };
+const page = (rows: unknown[], hasMore = false) => ({ rows, hasMore, nextCursor: hasMore ? "c" : null, skipped: 0 });
+// Swello jittered this account by +17 minutes; requested_for is the exact ask.
+const remote = { object: "post", id: "instagram_9", account: "fixture", account_id: 718, content_id: 77, platform: "instagram", status: "queued", url: null, posted_at: null, stats: null, scheduled_for: "2026-10-06T18:17:00Z", requested_for: SLOT };
 const run = (extra = {}) => reconcileUnknownSwelloSchedules({ apiKey: "synthetic" }, { now: () => NOW, ...extra });
 
 beforeEach(() => {
   vi.clearAllMocks();
-  f.candidates.mockResolvedValue([op]); f.opRow.mockResolvedValue({ scheduledPostId: "post1" }); f.current.mockResolvedValue(full);
+  f.candidates.mockResolvedValue([op]); f.known.mockResolvedValue([]); f.opRow.mockResolvedValue({ scheduledPostId: "post1" }); f.current.mockResolvedValue(full);
   f.target.mockResolvedValue({ id: "t1", status: "SCHEDULED", scheduledPostId: "post1" });
   f.targets.mockResolvedValue([{ status: "FAILED" }, { status: "FAILED" }, { status: "FAILED" }]);
-  f.post.mockResolvedValue({ status: "SCHEDULED" });
+  f.post.mockResolvedValue({ status: "SCHEDULED", userId: "owner" });
+  f.refund.mockResolvedValue(1.5); f.notify.mockResolvedValue({ ok: true });
 });
 
-it("selects only settled, ID-less uncertain SCHEDULE attempts", async () => {
+it("selects only settled, ID-less uncertain SCHEDULE attempts and leaves parked 429/503 retries to their own pass", async () => {
   f.candidates.mockResolvedValue([]); await run();
   const settled = new Date(NOW.getTime() - SWELLO_UNKNOWN_SETTLE_MS);
   expect(f.candidates).toHaveBeenCalledWith(expect.objectContaining({ where: {
     action: "SCHEDULE", remoteContentId: null, remotePostId: null, firstAttemptAt: { lte: settled },
-    OR: [{ state: "UNKNOWN" }, { state: "ATTEMPTING", leaseExpiresAt: { lte: settled } }],
+    AND: [
+      { OR: [{ state: "UNKNOWN" }, { state: "ATTEMPTING", leaseExpiresAt: { lte: settled } }] },
+      { OR: [{ refusalCode: null }, { NOT: { refusalCode: { startsWith: "RETRY:" } } }] },
+    ],
   } }));
   expect(f.posts).not.toHaveBeenCalled();
 });
 
-it("reads the exact client_reference feed and never sends", async () => {
+it("reads one since-bounded feed on documented fields only (no client_reference) and never sends", async () => {
   f.posts.mockResolvedValue(page([]));
   await run();
-  expect(f.posts).toHaveBeenCalledWith({ client_reference: "ripple-ref", status: "all", limit: 500 });
+  expect(f.posts).toHaveBeenCalledWith({ status: "all", since: "2026-10-04", limit: 500 });
+  expect(JSON.stringify(f.posts.mock.calls)).not.toContain("client_reference");
   expect(f.schedule).not.toHaveBeenCalled();
 });
 
-it("marks a never-received attempt REFUSED/NOT_RECEIVED, fails its target and settles the post", async () => {
+it("marks a never-received attempt REFUSED/NOT_RECEIVED, fails its target, settles the post, refunds and tells the creator once", async () => {
   f.posts.mockResolvedValue(page([]));
   expect(await run()).toMatchObject({ notReceived: 1, received: 0 });
   expect(f.opUpdate).toHaveBeenCalledWith({ where: { id: "op1" }, data: { state: "REFUSED", refusalCode: "NOT_RECEIVED", version: { increment: 1 } } });
   expect(f.targetUpdate).toHaveBeenCalledWith({ where: { id: "t1" }, data: { status: "FAILED" } });
   expect(f.postUpdate).toHaveBeenCalledWith({ where: { id: "post1" }, data: { status: "FAILED" } });
   expect(f.log).toHaveBeenCalledWith({ data: expect.objectContaining({ scheduledPostId: "post1", level: "ERROR" }) });
+  expect(f.refund).toHaveBeenCalledWith(expect.anything(), "post1");
+  expect(f.notify).toHaveBeenCalledTimes(1);
+  expect(f.notify.mock.calls[0][0]).toMatchObject({ userId: "owner", type: "POST_FAILED", linkUrl: "/posts/post1", dedupeKey: "swello-refused:op1" });
+  expect(f.notify.mock.calls[0][0].body).toContain("credits were returned");
+  expect(f.notify.mock.calls[0][0].body).not.toContain("NOT_RECEIVED");
 });
 
 it("leaves the post open while a sibling target is still scheduled", async () => {
@@ -62,25 +77,44 @@ it("leaves the post open while a sibling target is still scheduled", async () =>
   expect(f.postUpdate).not.toHaveBeenCalled();
 });
 
-it("records a received post as RECEIPT_PENDING with its remote IDs, without touching the target", async () => {
+it("records a received post (matched by account, platform and requested time) as RECEIPT_PENDING with its IDs and jittered time", async () => {
   f.posts.mockResolvedValue(page([remote]));
   expect(await run()).toMatchObject({ received: 1 });
-  expect(f.opUpdate).toHaveBeenCalledWith({ where: { id: "op1" }, data: expect.objectContaining({ state: "RECEIPT_PENDING", remoteContentId: 77, remotePostId: "instagram_9", receiptObservedAt: NOW }) });
-  expect(f.targetUpdate).not.toHaveBeenCalled();
+  expect(f.opUpdate).toHaveBeenCalledWith({ where: { id: "op1" }, data: expect.objectContaining({ state: "RECEIPT_PENDING", remoteContentId: 77, remotePostId: "instagram_9", receiptObservedAt: NOW, remoteScheduledFor: new Date("2026-10-06T18:17:00Z") }) });
+  expect(f.targetUpdate).not.toHaveBeenCalled(); expect(f.notify).not.toHaveBeenCalled();
+});
+
+it("B3: a feed that ignores client_reference and returns other posts is still evidence: foreign rows are skipped", async () => {
+  const foreign = [
+    { ...remote, id: "instagram_other_account", account_id: 719 },
+    { ...remote, id: "tiktok_same_account", platform: "tiktok" },
+    { ...remote, id: "instagram_other_day", scheduled_for: "2026-10-09T18:00:00Z", requested_for: "2026-10-09T18:00:00Z" },
+    { ...remote, id: "instagram_old_post", status: "posted", posted_at: "2026-10-01T18:00:00Z", requested_for: undefined, scheduled_for: undefined },
+  ];
+  f.posts.mockResolvedValue(page(foreign));
+  expect(await run()).toMatchObject({ notReceived: 1 });
+  vi.clearAllMocks(); f.candidates.mockResolvedValue([op]); f.known.mockResolvedValue([]); f.opRow.mockResolvedValue({ scheduledPostId: "post1" }); f.current.mockResolvedValue(full); f.post.mockResolvedValue({ status: "SCHEDULED", userId: "owner" }); f.targets.mockResolvedValue([]);
+  f.posts.mockResolvedValue(page([...foreign, remote]));
+  expect(await run()).toMatchObject({ received: 1 });
+});
+
+it("a row already owned by another of our operations is never claimed", async () => {
+  f.posts.mockResolvedValue(page([remote]));
+  f.known.mockResolvedValue([{ remotePostId: "instagram_9" }]);
+  expect(await run()).toMatchObject({ notReceived: 1, received: 0 });
 });
 
 it.each([
   ["a read failure", () => f.posts.mockRejectedValue(new Error("timeout"))],
-  ["a paginated feed", () => f.posts.mockResolvedValue(page([], true))],
-  ["two posts", () => f.posts.mockResolvedValue(page([remote, { ...remote, id: "instagram_10" }]))],
-  ["a different account", () => f.posts.mockResolvedValue(page([{ ...remote, account_id: 719 }]))],
-  ["a different platform", () => f.posts.mockResolvedValue(page([{ ...remote, platform: "tiktok" }]))],
-  ["a missing content id", () => f.posts.mockResolvedValue(page([{ ...remote, content_id: undefined }]))],
-  ["a foreign reference", () => f.posts.mockResolvedValue(page([{ ...remote, client_reference: "other" }]))],
+  ["an unfinished feed", () => f.posts.mockResolvedValue(page([], true))],
+  ["two matching posts", () => f.posts.mockResolvedValue(page([remote, { ...remote, id: "instagram_10", content_id: 78 }]))],
+  ["a same-platform row without account_id", () => f.posts.mockResolvedValue(page([{ ...remote, account_id: undefined }]))],
+  ["our row without a content id", () => f.posts.mockResolvedValue(page([{ ...remote, content_id: undefined }]))],
+  ["our account's row with no time to rule it out", () => f.posts.mockResolvedValue(page([{ ...remote, scheduled_for: undefined, requested_for: undefined }]))],
 ])("leaves the row untouched on %s", async (_label, arrange) => {
   arrange();
   expect(await run()).toMatchObject({ unresolved: 1, received: 0, notReceived: 0 });
-  expect(f.opUpdate).not.toHaveBeenCalled(); expect(f.targetUpdate).not.toHaveBeenCalled();
+  expect(f.opUpdate).not.toHaveBeenCalled(); expect(f.targetUpdate).not.toHaveBeenCalled(); expect(f.notify).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -91,14 +125,14 @@ it.each([
   f.posts.mockResolvedValue(page([]));
   f.current.mockResolvedValue({ ...full, ...patch });
   expect(await run()).toMatchObject({ stale: 1, notReceived: 0 });
-  expect(f.opUpdate).not.toHaveBeenCalled(); expect(f.targetUpdate).not.toHaveBeenCalled();
+  expect(f.opUpdate).not.toHaveBeenCalled(); expect(f.targetUpdate).not.toHaveBeenCalled(); expect(f.notify).not.toHaveBeenCalled();
 });
 
 it("dry run reports the plan and writes nothing", async () => {
   f.posts.mockResolvedValue(page([]));
   const result = await run({ dryRun: true });
   expect(result).toMatchObject({ notReceived: 1, plan: [{ operationId: "op1", verdict: "not_received" }] });
-  expect(f.opUpdate).not.toHaveBeenCalled(); expect(f.log).not.toHaveBeenCalled();
+  expect(f.opUpdate).not.toHaveBeenCalled(); expect(f.log).not.toHaveBeenCalled(); expect(f.notify).not.toHaveBeenCalled();
 });
 
 it("stops before writing when switched off during the read", async () => {
@@ -113,4 +147,16 @@ it("does not fail a target that already settled", async () => {
   f.target.mockResolvedValue({ id: "t1", status: "PUBLISHED", scheduledPostId: "post1" });
   await run();
   expect(f.targetUpdate).not.toHaveBeenCalled();
+});
+
+it("since covers a creation- or a slot-dated feed: a day before the earliest attempt", () => {
+  expect(swelloFeedSince([new Date("2026-10-05T01:00:00Z"), null, new Date("2026-10-07T00:00:00Z")], NOW)).toBe("2026-10-04");
+  expect(swelloFeedSince([], NOW)).toBe("2026-10-04");
+});
+
+it("evidence needs the requested time: within Swello's jitter when requested_for is absent", () => {
+  const withoutAsk = { ...remote, requested_for: undefined };
+  expect(swelloScheduleEvidence(op, { rows: [{ ...withoutAsk, scheduled_for: "2026-10-06T18:59:00Z" }] as never, complete: true })).toMatchObject({ verdict: "received" });
+  expect(swelloScheduleEvidence(op, { rows: [{ ...withoutAsk, scheduled_for: "2026-10-06T19:05:00Z" }] as never, complete: true })).toEqual({ verdict: "not_received" });
+  expect(swelloScheduleEvidence(op, { rows: [], complete: false })).toEqual({ verdict: "unresolved" });
 });

@@ -6,10 +6,9 @@ vi.mock("../receipt-reconciliation", () => ({ reconcileObservedSwelloReceipts: f
 vi.mock("../client", () => ({ SwelloClient: class { creators = f.creators; } }));
 vi.mock("../account-mapping", () => ({ syncVerifiedSwelloAccounts: f.sync, completeCreatorSnapshot: (s: unknown) => s }));
 import { runSwelloAccountSync } from "../account-sync";
-beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("SWELLO_ACCOUNT_SYNC_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "fixture"); vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "false"); });
+beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("SWELLO_ACCOUNT_SYNC_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "fixture"); vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "true"); });
 afterEach(() => vi.unstubAllEnvs());
 it("does no HTTP or DB work when disabled or unconfigured", async () => {
-  vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "true");
   vi.stubEnv("SWELLO_ACCOUNT_SYNC_ENABLED", "false"); expect(await runSwelloAccountSync()).toEqual({ skipped: "disabled" });
   vi.stubEnv("SWELLO_ACCOUNT_SYNC_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", ""); expect(await runSwelloAccountSync()).toEqual({ skipped: "missing_configuration" });
   expect(f.creators).not.toHaveBeenCalled(); expect(f.sync).not.toHaveBeenCalled(); expect(f.reconcile).not.toHaveBeenCalled();
@@ -21,22 +20,10 @@ it("imports only the validated creator snapshot and propagates provider failure"
   f.creators.mockRejectedValue(new Error("unavailable")); await expect(runSwelloAccountSync()).rejects.toThrow("unavailable"); expect(f.sync).toHaveBeenCalledOnce();
 });
 
-it("reconciles only when explicitly enabled after account import; never creates a transport mutation", async () => {
-  const remote = { data: { creators: [], unassigned_accounts: [] } };
-  f.creators.mockResolvedValue(remote); f.sync.mockResolvedValue({ counts: {}, capped: false });
-  await runSwelloAccountSync(); expect(f.reconcile).not.toHaveBeenCalled();
-  vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "true"); f.reconcile.mockResolvedValue({ confirmed: 1 });
-  f.unknown.mockResolvedValue({ notReceived: 1 });
-  expect(await runSwelloAccountSync()).toMatchObject({ receipts: { confirmed: 1 }, unknownSchedules: { notReceived: 1 } });
-  expect(f.reconcile.mock.invocationCallOrder[0]).toBeLessThan(f.unknown.mock.invocationCallOrder[0]);
-  expect(f.unknown.mock.calls[0][1].shouldContinue).toBe(f.reconcile.mock.calls[0][2].shouldContinue);
-  const continueScan = f.reconcile.mock.calls[0][2].shouldContinue;
-  expect(continueScan()).toBe(true);
-  vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "false"); expect(continueScan()).toBe(false);
-  vi.stubEnv("SWELLO_RECEIPT_RECONCILIATION_ENABLED", "true");
-  expect(f.sync.mock.invocationCallOrder[1]).toBeLessThan(f.reconcile.mock.invocationCallOrder[0]);
-  f.reconcile.mockRejectedValue(new Error("receipt lookup failed"));
-  await expect(runSwelloAccountSync()).rejects.toThrow("receipt lookup failed");
+it("B4: receipt and uncertain-send reconciliation are no longer behind the creators import (they have their own cron)", async () => {
+  f.creators.mockResolvedValue({ data: { creators: [], unassigned_accounts: [] } }); f.sync.mockResolvedValue({ counts: {}, capped: false });
+  expect(await runSwelloAccountSync()).toEqual({ counts: {}, capped: false });
+  expect(f.reconcile).not.toHaveBeenCalled(); expect(f.unknown).not.toHaveBeenCalled();
 });
 
 it("auto-links Boosted deals from the same snapshot BEFORE importing; a link failure never blocks the import", async () => {
