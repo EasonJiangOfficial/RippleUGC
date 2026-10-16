@@ -10,6 +10,7 @@ import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFie
 import { instagramSettingsSchema, instagramTargetFields, usesSwelloInstagram, swelloInstagramAccountIds, lockSwelloInstagramInTx, explicitSwelloIntentWhere, hasExplicitSwelloIntent, type InstagramPostInput } from "@/lib/swello/instagram-settings";
 import { z } from "zod";
 import { isPlannerOnlyPostMutation, isSwelloRemoteEdit, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { releaseNeverSentPendingTransport } from "@/lib/swello/release-never-sent";
 import { editRemoteSwelloPost, SwelloEditRefusal } from "@/lib/swello/remote-edit";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
@@ -1828,6 +1829,18 @@ async function patchHandler(
   const requestsExplicitSwello = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults) || Object.values(instagramSettings ?? {}).some(usesSwelloInstagram);
   if (footageAction && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
   if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
+
+  // A FAILED Boosted post that never reached Swello is still Ripple's own:
+  // "Reschedule" releases the marker and takes the normal path below (door,
+  // slots, FAILED -> SCHEDULED, Swello select + submit). See the helper.
+  if (
+    post.publishTransport === SWELLO_PENDING_TRANSPORT &&
+    post.status === "FAILED" &&
+    isSwelloRemoteEdit(parsed.data) &&
+    await releaseNeverSentPendingTransport({ scheduledPostId: id, userId: userId! })
+  ) {
+    post.publishTransport = null;
+  }
 
   // Stored ownership, never the rollout flag, decides whether legacy mutation
   // code may run. Harmless board edits have no release/enqueue fallthrough.
