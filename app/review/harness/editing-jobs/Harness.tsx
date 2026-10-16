@@ -213,6 +213,13 @@ const HEADLINES = [
   "Second pass, the fit shots run long",
   "Shelf styling, hold the wide for a beat longer",
 ];
+/** The deals the editor rows are for (planner colours). */
+const BRANDS = [
+  { name: "Higgsfield", color: "#84cc16" },
+  { name: "Invo", color: "#3b82f6" },
+  { name: "Orthagonal", color: "#2563eb" },
+  { name: "Tab", color: "#a855f7" },
+];
 const IN_FLIGHT = ["AWAITING_EDITOR", "EDITOR_WORKING", "REVISING"] as const;
 /** Minutes of runway, cycled: red, amber, green, none. */
 const RUNWAY: Array<number | null> = [25, 45, 150, 220, 400, 1500, null, 8];
@@ -227,6 +234,8 @@ const LONG_ROWS: EditingJobRow[] = Array.from({ length: 40 }, (_, i) => {
     state,
     counterpartName: CLIENTS[i % CLIENTS.length],
     counterpartImage: null,
+    brandName: BRANDS[i % BRANDS.length].name,
+    brandColor: BRANDS[i % BRANDS.length].color,
     headline,
     clipCount: (i % 9) + 1,
     refCount: i % 4,

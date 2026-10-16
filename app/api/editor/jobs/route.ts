@@ -98,6 +98,10 @@ export async function GET() {
       // editor's client list renders. It is NOT a storage path, so it must not
       // go through `getPublicUrl`.
       counterpartImage: p.user.image,
+      // The deal (brand) the job is for, as the creator's planner names it.
+      // `campaign` is already selected by VIEWER_POST_SELECT.
+      brandName: p.campaign?.name?.trim() || null,
+      brandColor: p.campaign?.color ?? null,
       headline: !headline
         ? "Untitled post"
         : headline.length > 90
