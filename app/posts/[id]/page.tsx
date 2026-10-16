@@ -33,7 +33,7 @@ import { isSwelloEditUnconfirmed, SWELLO_EDIT_LOCKED, SWELLO_EDIT_UNCONFIRMED } 
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
-import { SwelloSubmissionStatus, swelloSubmissionLabel } from "@/components/posts/SwelloSubmissionStatus";
+import { boostedSaveNotice, heldApproval, SwelloSubmissionStatus, swelloSubmissionLabel, WaitingForApprovalChip } from "@/components/posts/SwelloSubmissionStatus";
 import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
 import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
@@ -144,6 +144,9 @@ interface MediaInsights {
 
 interface PostData {
   readonly publishTransport?: string | null;
+  /** Held Boosted post at Swello only: when approval stops being possible, and whether it already did. */
+  readonly approvalDeadline?: string | null;
+  readonly approvalTooLate?: boolean;
   readonly approvalReady?: boolean;
   readonly creatorRequireApproval?: boolean | null;
   readonly id: string;
@@ -741,7 +744,9 @@ export default function PostDetailPage() {
     [post, toast, fetchPost],
   );
 
-  const canReschedule = post?.status === "FAILED" || canEdit;
+  // A HELD Boosted post is already at Swello and stays held through a new time
+  // (spec §2.4), so it can be rescheduled.
+  const canReschedule = post?.status === "FAILED" || canEdit || (post ? heldApproval(post) !== null : false);
   // ─── Replacing the VIDEO is broader than editing the post ─────────────────
   // Owner 2026-07-30 ("on this page you should be able to resubmit for feedback
   // and reupload your video"): a denied post must be re-uploadable — replacing
@@ -901,15 +906,22 @@ export default function PostDetailPage() {
       });
       const result = await res.json().catch(() => ({}));
       if (!res.ok) {
+        // A refusal at Swello can still have saved the new time: show the truth.
+        if (typeof result?.swello === "string") await fetchPost().catch(() => {});
         throw new Error(res.status === 423 ? SWELLO_EDIT_LOCKED : result.error ?? "Failed to reschedule");
       }
-      if (isSwelloEditUnconfirmed(res.status, result)) {
+      // A first send of a never-sent post (`swello`, no `swelloEdit`) is not a
+      // remote edit: its time is saved and the notice below says what happened.
+      const neverSentSend = typeof result?.swello === "string" && !("swelloEdit" in result);
+      if (!neverSentSend && isSwelloEditUnconfirmed(res.status, result)) {
         setReschedulePending(true);
         toast.warning(SWELLO_EDIT_UNCONFIRMED);
         return;
       }
       setReschedulePending(false);
-      toast.success("Post rescheduled successfully!");
+      // B8: never "rescheduled successfully" for a held, blocked or refused save.
+      const notice = boostedSaveNotice(res.status, result, "Post rescheduled successfully!");
+      toast[notice.tone](notice.message);
       setShowReschedule(false);
       await fetchPost();
     } catch (err) {
@@ -1020,6 +1032,10 @@ export default function PostDetailPage() {
             </Badge>
           )}
           {post.premiumRail && <BoostedMark className="shrink-0" />}
+          {(() => {
+            const held = heldApproval(post);
+            return held ? <WaitingForApprovalChip held={held} /> : null;
+          })()}
           {/* ⛳ The boosted change freeze — the partner already has this post,
               so the route will refuse. Same predicate, so the button and the
               409 cannot disagree. */}
@@ -1319,7 +1335,7 @@ export default function PostDetailPage() {
                     className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:underline transition-colors ml-auto"
                   >
                     <CalendarDays className="w-3.5 h-3.5" />
-                    {post.status === "FAILED" ? "Reschedule" : "Change Time"}
+                    {post.status === "FAILED" || heldApproval(post)?.kind === "too-late" ? "Reschedule" : "Change Time"}
                   </button>
                 )}
               </div>
@@ -1757,7 +1773,10 @@ export default function PostDetailPage() {
                     this state CAN succeed. What honesty requires here is the
                     plain sentence below — never a promise that the window
                     "resets", which is the false promise this copy replaced. */}
-                {target.status === "FAILED" && (
+                {/* B13: a post the posting partner owns is not retried here (the
+                    worker refuses it as another transport); Reschedule above is
+                    the way forward. */}
+                {target.status === "FAILED" && post.publishTransport == null && (
                   <div className="flex shrink-0 flex-col items-start gap-1">
                     <div className="flex items-center gap-2">
                       {target.autoRetryAt &&

@@ -35,6 +35,7 @@ import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
 import { isSwelloEditUnconfirmed, SWELLO_EDIT_UNCONFIRMED, SWELLO_EDIT_LOCKED } from "@/lib/swello/edit-response";
+import { boostedSaveNotice, heldApproval, WaitingForApprovalChip, type HeldApproval } from "@/components/posts/SwelloSubmissionStatus";
 import { summarizePostLogMessage } from "@/lib/posts/failure-summary";
 import {
   UploadCloud,
@@ -365,6 +366,13 @@ interface ExistingPost {
   approvalReady?: boolean;
   /** True when self-approve will debit boosted credits. */
   premiumRail?: boolean;
+  /**
+   * GET /api/posts/[id], held Boosted post at Swello only (spec §2.3): the
+   * instant approval stops being possible, and whether the post was already
+   * taken off the schedule for want of one.
+   */
+  approvalDeadline?: string | null;
+  approvalTooLate?: boolean;
   targets: Array<{
     swelloUseAccountDefaults?: boolean | null;
     tiktokSoundUrl?: string | null;
@@ -1888,19 +1896,32 @@ export function PlannerSlideout({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scheduledAt: new Date(rescheduleDate).toISOString() }),
       });
+      const result = await safeJson<{ error?: string; swello?: string; swelloEdit?: { status?: string; results?: { status?: string }[] } }>(res);
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(res.status === 423 ? SWELLO_EDIT_LOCKED : err.error ?? "Failed to reschedule");
+        // A refusal can still have saved the new time (held / blocked / refused
+        // at Swello): re-read, so the screen shows what is true.
+        if (result?.swello) {
+          const saved = await refetchExistingPost(existingPost.id);
+          if (saved) setExistingPost(saved);
+          (onPostUpdated ?? onPostCreated)();
+        }
+        throw new Error(res.status === 423 ? SWELLO_EDIT_LOCKED : result?.error ?? "Failed to reschedule");
       }
-      const result = await safeJson<{ swelloEdit?: { status?: string; results?: { status?: string }[] } }>(res);
       if (result?.swelloEdit?.status === "DISABLED" || (result?.swelloEdit?.results?.length && result.swelloEdit.results.every(row => row.status === "REFUSED"))) {
         setReschedulePending(false);
         throw new Error("The scheduling service refused this time change. Check the post status before trying again.");
       }
-      const pending = isSwelloEditUnconfirmed(res.status, existingPost.publishTransport === "SWELLO" && !result?.swelloEdit ? { swelloEdit: null } : result);
+      // A remote edit of a post at Swello is only a request until every result
+      // is a confirmed receipt. A first send of a never-sent post (`swello`) is
+      // not an edit: its time is saved, and the notice below says what happened.
+      const isRemoteEdit = !!result?.swelloEdit || (existingPost.publishTransport === "SWELLO" && !result?.swello);
+      const editBody = isRemoteEdit && !result?.swelloEdit ? { ...result, swelloEdit: null } : result;
+      const pending = isRemoteEdit && isSwelloEditUnconfirmed(res.status, editBody);
       setReschedulePending(pending);
-      if (pending) toast.info("Time change requested. Provider confirmation is still pending.");
-      else { toast.success("Post rescheduled!"); setShowReschedule(false); }
+      // B8: never "rescheduled!" for a held, blocked, refused or unconfirmed save.
+      const notice = boostedSaveNotice(res.status, editBody, "Post rescheduled!");
+      toast[notice.tone](notice.message);
+      if (!pending) setShowReschedule(false);
       // Re-fetch post data
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
@@ -1926,11 +1947,31 @@ export function PlannerSlideout({
       const res = await fetch(`/api/posts/${existingPost.id}/self-approve`, {
         method: "POST",
       });
+      const body = await safeJson<{ error?: string; code?: string; earliestAt?: string; swello?: string; scheduleWarning?: string; held?: boolean }>(res);
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to approve");
+        // Too late (taken off the schedule) or under 3 hours out: the post is
+        // still held. Say so, and open the time picker so the next step is one
+        // click away instead of a dead end.
+        if (body?.code === "BOOSTED_APPROVAL_TOO_LATE" || body?.code === "BOOSTED_MIN_LEAD_TIME") {
+          const earliest = body.earliestAt ? new Date(body.earliestAt) : null;
+          setRescheduleDate(format(earliest && Number.isFinite(earliest.getTime()) ? earliest : new Date(existingPost.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
+          setShowReschedule(true);
+          const reread = await refetchExistingPost(existingPost.id);
+          if (reread) setExistingPost(reread);
+          (onPostUpdated ?? onPostCreated)();
+        }
+        throw new Error(body?.error ?? "Failed to approve");
       }
-      toast.success(hasExplicitSwelloConsent ? "Approved. Scheduling status will update here." : "Approved. This post is scheduled to publish.");
+      // Approving a post already at Swello sends nothing new: it only opens the
+      // posting gate. Anything else the approval sent is reported as it is.
+      const notice = boostedSaveNotice(
+        res.status,
+        body,
+        body?.swello === "AT_SWELLO"
+          ? "Approved. Your post stays scheduled with the posting partner and posts at its scheduled time."
+          : hasExplicitSwelloConsent ? "Approved. Scheduling status will update here." : "Approved. This post is scheduled to publish.",
+      );
+      toast[notice.tone](notice.message);
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
@@ -2022,15 +2063,22 @@ export function PlannerSlideout({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ creatorRequireApproval: next }),
       });
+      const body = await safeJson<{ error?: string; code?: string; swello?: string; scheduleWarning?: string; held?: boolean }>(res);
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to update approval setting");
+        throw new Error(body?.error ?? "Failed to update approval setting");
       }
-      toast.success(
+      // Spec §2.8: the toggle is a Ripple setting. On a post at Swello it only
+      // holds or releases the posting gate; it never touches the schedule.
+      const notice = boostedSaveNotice(
+        res.status,
+        body,
         next
           ? "Approval required. This post is held until you approve it."
+          : body?.swello === "AT_SWELLO"
+          ? "Approval no longer required. Your post stays scheduled with the posting partner and posts at its scheduled time."
           : hasExplicitSwelloConsent ? "Approval no longer required. Scheduling status will update here." : "Approval no longer required. This post is scheduled to publish.",
       );
+      toast[notice.tone](notice.message);
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
@@ -2838,6 +2886,9 @@ export function PlannerSlideout({
         throw new Error(errMsg || "Failed to schedule post");
       }
 
+      // B8: a Boosted save answers with its outcome beside the row.
+      const savedBody = await safeJson<unknown>(postRes);
+      const savedNotice = boostedSaveNotice(postRes.status, savedBody, "");
       setUploadProgress(100);
       submittedRef.current = true;
       // ⛳ THE OWNER'S PATH. Scheduling onto a boosted deal posts a
@@ -2850,7 +2901,11 @@ export function PlannerSlideout({
       // content may take a few minutes to process and become visible. For
       // mixed posts including TikTok, surface this immediately on submit.
       const hasTikTok = tiktokAccountIds.length > 0;
-      if (hasTikTok) {
+      if (savedNotice.tone !== "success") {
+        // Held, blocked, refused or unconfirmed: the honest sentence, never
+        // "Locked in". The post exists either way.
+        toast[savedNotice.tone](savedNotice.message);
+      } else if (hasTikTok) {
         toast.success(
           "Scheduled! Once published, it may take a few minutes for the content to process and be visible on your TikTok profile.",
         );
@@ -2942,6 +2997,9 @@ export function PlannerSlideout({
     // point is that the creator still gets to change things before it goes.
     const canEdit = existingPost.status === "SCHEDULED" || selfHeld;
     const canReschedule = existingPost.status === "FAILED" || canEdit;
+    // A HELD Boosted post is already scheduled with Swello (spec §2.1); approval
+    // is only the posting gate, with a deadline. null for every other post.
+    const heldNow = heldApproval(existingPost);
     // ─── Replacing the VIDEO is broader than editing the post ────────────────
     // Owner 2026-07-30: a denied post must be re-uploadable, because "replace
     // the video" is the whole point of a denial. `canEdit` cannot simply be
@@ -3014,6 +3072,9 @@ export function PlannerSlideout({
             queue can't see the row, there is no timeout and no auto-release
             anywhere, and the user transition matrix blocks
             PENDING_APPROVAL → SCHEDULED on the PATCH route. */}
+        {heldNow && !(selfHeld && existingPost.approvalReady === true) && (
+          <WaitingForApprovalChip held={heldNow} />
+        )}
         {selfHeld && existingPost.approvalReady === true && (
           /* Status is TYPOGRAPHIC in V2.1: a 7px square in the status colour
              plus a micro-caps mono label, on a raised card with a status-tinted
@@ -3023,19 +3084,26 @@ export function PlannerSlideout({
             data-testid="self-held-banner"
           >
             <div className="flex items-center gap-2 mb-1.5">
-              <div className="w-2 h-2 rounded-full bg-[var(--color-warning)]" />
-              <span className="text-xs font-semibold text-[var(--color-warning)]">
-                Waiting for approval
-              </span>
+              <div className={`w-2 h-2 rounded-full ${heldNow?.kind === "too-late" ? "bg-[var(--color-danger)]" : "bg-[var(--color-warning)]"}`} />
+              {heldNow ? (
+                <WaitingForApprovalChip held={heldNow} plain />
+              ) : (
+                <span className="text-xs font-semibold text-[var(--color-warning)]">
+                  Waiting for approval
+                </span>
+              )}
             </div>
             <p className="text-sm text-themed leading-relaxed">
-              You asked for this post to be approved before it publishes. It
-              won&apos;t go out until you approve it here, or until someone
-              approves it through this post&apos;s review link.
+              {heldNow?.kind === "too-late"
+                ? "This post was not approved in time, so it was taken off the schedule and its credits came back. Pick a new time to send it again."
+                : heldNow
+                ? "You asked for this post to be approved before it posts. It is already scheduled with the posting partner, and it won't post until you approve it here, or until someone approves it through this post's review link."
+                : "You asked for this post to be approved before it publishes. It won't go out until you approve it here, or until someone approves it through this post's review link."}
             </p>
             {/* Stacks below ~640px: Button is `whitespace-nowrap` at a fixed
                 height, so at 390px the helper text squeezes the label until it
                 clips ("Approve & schedul"). Verified visually. */}
+            {heldNow?.kind !== "too-late" && (
             <div className="flex flex-col sm:flex-row sm:items-center gap-2 mt-3">
               <Button
                 size="sm"
@@ -3045,19 +3113,23 @@ export function PlannerSlideout({
                 className="shrink-0 self-start"
               >
                 <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                {hasExplicitSwelloConsent ? "Approve" : "Approve & schedule"}
+                {hasExplicitSwelloConsent || heldNow ? "Approve" : "Approve & schedule"}
                 {/* Same metered price for both paths; explicit Swello consent
                     defers the debit until scheduling authorization. The copy
                     below distinguishes that timing from native approval. */}
+                {!heldNow && (
                 <PremiumPostCostSuffix
                   partnerRail={existingPost.premiumRail === true}
                   boostLive={existingPost.premiumRail === true}
                   platformCount={existingBillablePlatforms}
                   testId="self-approve-cost-label"
                 />
+                )}
               </Button>
               <span className="text-xs text-themed-dim">
-                {existingPost.premiumRail
+                {heldNow
+                  ? "Approving doesn’t spend credits. They’re charged when a post is scheduled with the posting partner."
+                  : existingPost.premiumRail
                   ? hasExplicitSwelloConsent
                     ? `Posting costs ${premiumApproveCredits(existingBillablePlatforms)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
                     : approveSpendsCreditsCopy({
@@ -3067,6 +3139,7 @@ export function PlannerSlideout({
                   : "Publishes at the scheduled time once approved."}
               </span>
             </div>
+            )}
           </div>
         )}
 
@@ -3787,7 +3860,7 @@ export function PlannerSlideout({
               }}
               className="text-xs text-[var(--link)] hover:underline transition-colors ml-auto"
             >
-              {existingPost.status === "FAILED" ? "Reschedule" : "Change Time"}
+              {existingPost.status === "FAILED" || heldNow?.kind === "too-late" ? "Reschedule" : "Change Time"}
             </button>
           )}
         </div>
@@ -3804,7 +3877,7 @@ export function PlannerSlideout({
               className="flex-1"
             />
             <Button size="sm" onClick={handleReschedule} isLoading={isRescheduling} disabled={!rescheduleDate}>
-              {existingPost.status === "FAILED" ? "Reschedule" : "Update"}
+              {existingPost.status === "FAILED" || heldNow?.kind === "too-late" ? "Reschedule" : "Update"}
             </Button>
             <button onClick={() => setShowReschedule(false)} className="text-xs text-themed-dim hover:text-themed">
               Cancel
@@ -3981,7 +4054,11 @@ export function PlannerSlideout({
                     >
                       {statusLabel(t.status)}
                     </Badge>
-                    {t.status === "FAILED" && (
+                    {/* B13: a post owned by the posting partner is not retried here.
+                        The worker refuses it as another transport, so the button
+                        only ever toasted "Posting…" and did nothing. The way
+                        forward is Reschedule above. */}
+                    {t.status === "FAILED" && existingPost.publishTransport == null && (
                       <button
                         onClick={() => handleRetryTarget(t.id)}
                         // Retry IS a publish (the route 503s while paused), so

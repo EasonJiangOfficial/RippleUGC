@@ -194,6 +194,7 @@ import {
 } from "@/lib/planner/batch-handoff";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { safeJson } from "@/lib/safe-json";
+import { boostedSaveNotice } from "@/components/posts/SwelloSubmissionStatus";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import { startCreditTopup } from "@/components/credits/start-topup";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
@@ -3691,6 +3692,11 @@ export function NewVideoComposer({
         return;
       }
       setPlanRefusal(null);
+      // ⛳ B8: a Boosted save answers with its outcome beside the row. Read it
+      // before anything below can fail, so a held, blocked, refused or
+      // unconfirmed save is never announced as "Scheduled".
+      const savedBody = await safeJson<unknown>(res);
+      const savedNotice = boostedSaveNotice(res.status, savedBody, "");
       // ⛳ SCHEDULED — AND CHARGED, if this is a boosted deal. The
       // `PREMIUM_POST` debit lands in the same transaction as the targets, so
       // every credit readout is stale from this instant until it is told.
@@ -3722,11 +3728,17 @@ export function NewVideoComposer({
         handoffNote = " Your material is with the editors.";
       }
 
-      toast.success(
-        videoId
-          ? "Scheduled. Ripple will post it for you."
-          : `Added to your planner.${handoffNote}`,
-      );
+      if (videoId && savedNotice.tone !== "success") {
+        // The honest sentence, not "Scheduled": held / sent and unconfirmed /
+        // blocked / refused. The post and its row exist either way.
+        toast[savedNotice.tone](savedNotice.message);
+      } else {
+        toast.success(
+          videoId
+            ? "Scheduled. Ripple will post it for you."
+            : `Added to your planner.${handoffNote}`,
+        );
+      }
       resetAll();
       onCreated();
     } catch (err) {

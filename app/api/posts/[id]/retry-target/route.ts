@@ -28,6 +28,12 @@ import {
 } from "@/lib/posting/maintenance";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { routeHandler } from "@/lib/api/json-boundary";
+import { POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+
+// Spelled here, not imported: lib/posts/retry-publish.ts drags the publishers,
+// storage and redis into the request. The worker path refuses with the same
+// sentence (TRANSPORT_OWNED_RETRY_COPY there); a test pins the two together.
+const TRANSPORT_OWNED_RETRY_COPY = "This Boosted post is handled by the posting partner, so it can't be retried from here. Pick a new time to send it again.";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -57,9 +63,18 @@ async function postHandler(
   // existence of someone else's post.
   const post = await prisma.scheduledPost.findFirst({
     where: { id: postId, userId: userId! },
-    select: { id: true },
+    select: { id: true, publishTransport: true },
   });
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+
+  // B13: a post owned by the posting partner (SWELLO / SWELLO_PENDING) is never
+  // published by this worker path. The worker refuses it as "another
+  // transport", so enqueueing only toasted "Posting…" and did nothing. Say so
+  // here, before anything is queued. A plain `!= null` (not the fail-closed
+  // helper) so a mock row without the column still reads as a legacy post.
+  if (post.publishTransport != null) {
+    return NextResponse.json({ error: TRANSPORT_OWNED_RETRY_COPY, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
+  }
 
   // Light pre-validation for immediate feedback — the worker re-checks every
   // guard authoritatively (atomic claim, campaign-intact, cap, video present).

@@ -342,6 +342,11 @@ export default function HarnessIndex() {
         "PlannerSlideout — defect-2 fix: Remove uploaded video actually detaches + clears the review link",
     },
     {
+      href: "/review/harness/planner-held-boosted?state=board",
+      label:
+        "Boosted posts under the approval model: planner rows + slideout for HELD (Waiting for approval · approve by <ET>), at Swello, refused, taken off the schedule; Change Time toasts (?state=board|held|too-late|at-swello|refused|held-resave|blocked-resave|refused-resave)",
+    },
+    {
       href: "/review/harness/planner-ugc-deal-picker",
       label:
         "PlannerSlideout — UGC Deal dropdown: the portalled menu must paint ABOVE the slide-out panel (click it)",
