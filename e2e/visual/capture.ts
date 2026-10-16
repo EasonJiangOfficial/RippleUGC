@@ -1211,6 +1211,44 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-campaign-reassign?case=locked",
     settleMs: 700,
   },
+  // ═══ Boosted posts under the approval model (spec 2.7, B8, B13) ═══════════
+  // A HELD Boosted post is already scheduled with Swello; approval only opens
+  // the posting gate. `board` = the planner rows (held with Swello's times, held
+  // about to lapse, held but not at Swello yet, at Swello, refused, an ordinary
+  // post). The slideout states are the same posts opened: the "Waiting for
+  // approval · approve by <ET>" chip, Approve with no cost, the per-platform
+  // times, and a FAILED post with no per-target Retry. The `-resave` captures
+  // DRIVE the real Change Time -> Update, so the toast on screen is the one a
+  // held, blocked or refused save really produces.
+  {
+    slug: "planner-held-boosted-board",
+    path: "/review/harness/planner-held-boosted?state=board",
+    settleMs: 900,
+  },
+  ...(["held", "too-late", "at-swello", "refused"] as const).map((state) => ({
+    slug: `planner-held-boosted-${state}`,
+    path: `/review/harness/planner-held-boosted?state=${state}`,
+    settleMs: 1200,
+  })),
+  ...(["held", "at-swello", "refused"] as const).map((state) => ({
+    slug: `planner-held-boosted-${state}-accounts`,
+    path: `/review/harness/planner-held-boosted?state=${state}`,
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.locator("label", { hasText: /^Accounts$/ }).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  })),
+  ...(["held-resave", "blocked-resave", "refused-resave"] as const).map((state) => ({
+    slug: `planner-held-boosted-${state}`,
+    path: `/review/harness/planner-held-boosted?state=${state}`,
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.getByRole("button", { name: "Change Time" }).click();
+      await page.getByRole("button", { name: "Update" }).click();
+      await page.waitForTimeout(500);
+    },
+  })),
   // Planner phase pills — the six-state style map, on both bases, both themes.
   // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
   // ═══ System Health tab badge — the four states an operator must tell apart ═══

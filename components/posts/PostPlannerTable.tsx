@@ -1,5 +1,6 @@
 "use client";
 import { ProviderScheduleTimes, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
+import { boostedSaveNotice, heldApproval, WaitingForApprovalChip } from "@/components/posts/SwelloSubmissionStatus";
 
 /**
  * PostPlannerTable — Notion-style database table for the post planner.
@@ -253,6 +254,8 @@ interface ApiTarget {
 interface ApiPost {
   id: string;
   status: string;
+  /** Raw column (GET /api/posts uses `include`): SWELLO / SWELLO_PENDING = a Boosted post owned by the posting partner. */
+  publishTransport?: string | null;
   /** Server-default NOT_STARTED — see prisma/schema.prisma CreativePhase. */
   creativePhase: string;
   editorState?: string;
@@ -2050,15 +2053,25 @@ export function PostPlannerTable({
           } catch {
             /* ignore */
           }
-          setPosts((prev) =>
-            prev.map((p) =>
-              p.id === postId ? { ...p, scheduledAt: previous } : p,
-            ),
-          );
-          toast.error(toastMessageForError(body));
+          // A Boosted post refused at Swello (or held) still SAVED its new time
+          // (`swello` rides the answer): keep it, and say what happened.
+          const timeSaved = !!body && typeof body === "object" && typeof (body as { swello?: unknown }).swello === "string";
+          if (!timeSaved) {
+            setPosts((prev) =>
+              prev.map((p) =>
+                p.id === postId ? { ...p, scheduledAt: previous } : p,
+              ),
+            );
+          }
+          // toastMessageForError's fallback is the PHASE picker's sentence.
+          const refusal = toastMessageForError(body);
+          toast.error(refusal === "Couldn't change phase" ? "Couldn't reschedule" : refusal);
           return;
         }
-        toast.success("Rescheduled");
+        // B8: never a plain "Rescheduled" for a held, blocked, refused or
+        // unconfirmed Boosted save; the server's sentence says which.
+        const notice = boostedSaveNotice(res.status, await safeJson<unknown>(res), "Rescheduled");
+        toast[notice.tone](notice.message);
       } catch (err) {
         setPosts((prev) =>
           prev.map((p) =>
@@ -3383,6 +3396,9 @@ function Row({
     description: post.description,
   });
   const scheduledLabel = formatScheduled(post.scheduledAt);
+  // A HELD Boosted post is already scheduled with Swello; approval is only the
+  // posting gate, and it has a deadline (spec §2.7). null for every other row.
+  const heldNow = isPlaceholder ? null : heldApproval(post);
   const providerTimes = (post.targets ?? []).flatMap(target => {
     const terminalStatus = target.status && ["FAILED", "CANCELLED"].includes(target.status) ? target.status.toLowerCase() : null;
     const hasTime = !!target.remoteScheduledFor && Number.isFinite(Date.parse(target.remoteScheduledFor));
@@ -3686,6 +3702,7 @@ function Row({
                 With editors
               </span>
             ) : null}
+            {heldNow ? <WaitingForApprovalChip held={heldNow} testId="row-waiting-for-approval-chip" /> : null}
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
               /* Status TAG per spec: 1px current-colour border, 2px radius,
                  transparent fill — never a filled pill. `--color-success` is
