@@ -2510,6 +2510,20 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // ═══ Planner draft with an editor's delivered cut: before / after Use ═══
+  ...(["before", "after"] as const).map((state) => ({
+    slug: `planner-slideout-editor-cut-${state}`,
+    path: "/review/harness/planner-editor-cut",
+    settleMs: 700,
+    action: async (page: Page) => {
+      if (state === "after") {
+        await page.getByTestId("editor-delivery-use").click();
+        await page.getByText("Your editor's cut, ready to schedule").waitFor();
+      }
+      await page.getByText("Final video", { exact: true }).first().scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+    },
+  })),
   {
     // The slide-out state the row link used to be the ONLY way into: a
     // SCHEDULED post with targets and no video. Without the card added in this
