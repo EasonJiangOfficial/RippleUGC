@@ -2,15 +2,17 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { SwelloClient } from "./client";
 import { swelloConfig } from "./config";
-import { SwelloError, type SwelloErrorKind } from "./errors";
+import { isSettledSwelloEdit, isTiedToSwelloSchedule, SwelloError, type SwelloErrorKind } from "./errors";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import type { SwelloPost } from "./types";
 import { createHash } from "node:crypto";
-import { isSettledSwelloEdit } from "./remote-edit";
 import { linkSwelloPlatformPostInTx } from "./platform-post-link";
 import { enqueueSwelloPublicationEmailInTx } from "./publication-email";
 import { linkFacebookCrosspostInTx } from "./facebook-crosspost-link";
+import { createNotification } from "@/lib/notification-service";
+import { swelloRefusalCopy } from "./refusal-copy";
+import { swelloFeedSince } from "./unknown-schedule-reconciliation";
 
 const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const MIN_POLL_MS = 60_000;
@@ -57,7 +59,7 @@ export function safeSwelloPostUrl(raw: string | null, platform: string): string 
 
 const candidateSelect = {
   id: true, version: true, scheduledPostId: true, accountMappingId: true, clientReference: true,
-  remoteAccountId: true, remoteContentId: true, remotePostId: true,
+  remoteAccountId: true, remoteContentId: true, remotePostId: true, firstAttemptAt: true,
   scheduledPost: { select: { userId: true, campaignId: true } },
   accountMapping: { select: { platform: true, creatorMappingId: true, connectedAccountId: true } },
 } as const;
@@ -103,7 +105,10 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     await tx.$queryRaw`SELECT id FROM "SwelloAccountMapping" WHERE id=${op.accountMappingId} FOR UPDATE`;
     const mapping = await tx.swelloAccountMapping.findUnique({ where: { id: op.accountMappingId }, include: { creatorMapping: true, connectedAccount: true } });
     if (!mapping || mapping.creatorMappingId !== candidate.accountMapping.creatorMappingId || mapping.connectedAccountId !== source.connectedAccountId || mapping.remoteAccountId !== op.remoteAccountId || mapping.platform !== source.platform || mapping.creatorMapping.creatorUserId !== uid || mapping.creatorMapping.campaignId !== cid || mapping.connectedAccount?.userId !== uid || mapping.connectedAccount.campaignId !== cid || mapping.connectedAccount.platform !== source.platform || mapping.connectedAccount.provider !== "PARTNER" || mapping.connectedAccount.providerAccountId !== String(op.remoteAccountId) || mapping.connectedAccount.platformUserId !== `partner:swello:${op.remoteAccountId}`) return rotate();
-    const cancels = await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id, accountMappingId: op.accountMappingId, action: { not: "SCHEDULE" } } });
+    // Edits and cancels of THIS schedule (or naming none: fail closed). Rows of
+    // an older revision on the same account are history.
+    const cancels = (await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id, accountMappingId: op.accountMappingId, action: { not: "SCHEDULE" } } }))
+      .filter(row => isTiedToSwelloSchedule(row, op.id) || !(row.requestBody && typeof row.requestBody === "object" && "scheduleOperationId" in row.requestBody));
     if (cancels.some(row => row.action === "PATCH"
       ? !isSettledSwelloEdit(row) && !["posted", "failed", "cancelled"].includes(observation.status)
       : row.action !== "CANCEL" || !["CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(row.state))) return rotate();
@@ -118,17 +123,28 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     const publishedAt = firstPostedAt ?? (observation.posted_at ? new Date(observation.posted_at) : null);
     if (publishedAt && ((!firstPostedAt && publishedAt > observedAt) || (op.remotePostedAt && op.remotePostedAt.getTime() !== publishedAt.getTime()) || (target.publishedAt && target.publishedAt.getTime() !== publishedAt.getTime()))) return rotate();
     const url = safeSwelloPostUrl(observation.url, observation.platform);
+    // Swello's documented failure_reason (or "cancelled" when Swello itself
+    // cancelled it): kept as the operation's code, never free text.
+    const failureCode = observation.status === "failed" || observation.status === "cancelled"
+      ? (typeof observation.failure_reason === "string" && /^[a-z0-9_]{1,64}$/.test(observation.failure_reason) ? observation.failure_reason.toUpperCase() : observation.status === "cancelled" ? "CANCELLED" : null)
+      : null;
     await tx.swelloOperation.update({ where: { id: op.id }, data: {
       remoteStatus: observation.status, ...(url ? { remoteUrl: url } : {}),
       ...(publishedAt ? { remotePostedAt: publishedAt } : {}),
+      ...(failureCode ? { refusalCode: failureCode } : {}),
       // Preserve the first terminal observation to bound missing-link retries.
       remoteObservedAt: op.remoteStatus === "posted" && op.remoteObservedAt ? op.remoteObservedAt : observedAt,
       statusCheckedAt: checkedAt, version: { increment: 1 },
     } });
+    let notice: StatusNotice | undefined;
     if (["SCHEDULED", "PUBLISHING", "FAILED"].includes(target.status) && observation.status === "posted") {
       await tx.postTarget.update({ where: { id: target.id }, data: { status: "PUBLISHED", publishedAt, providerPostId: op.remotePostId } });
-    } else if (["SCHEDULED", "PUBLISHING"].includes(target.status) && observation.status === "failed") {
+      notice = { kind: "posted", userId: uid, postId: post.id, operationId: op.id, platform: source.platform };
+    } else if (["SCHEDULED", "PUBLISHING"].includes(target.status) && (observation.status === "failed" || observation.status === "cancelled")) {
+      // A Swello-side cancel we did not ask for (ours rotates above) or a
+      // failed post: the target will not go out, and the creator is told.
       await tx.postTarget.update({ where: { id: target.id }, data: { status: "FAILED" } });
+      notice = { kind: "failed", userId: uid, postId: post.id, operationId: op.id, platform: source.platform, code: failureCode };
     }
     const freshTargets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, select: { status: true } });
     const terminal = freshTargets.every(row => ["PUBLISHED", "FAILED", "CANCELLED"].includes(row.status));
@@ -147,11 +163,30 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
         await enqueueSwelloPublicationEmailInTx(tx, { operationId: op.id, postId: post.id, targetId: target.id, userId: uid }, safeSwelloPostUrl);
       }
     }
-    return "applied" as const;
+    return { outcome: "applied" as const, notice };
   }, TX);
 }
 
-/** Bounded exact-reference polling; no shared changed-feed watermark needed.
+type StatusNotice = { kind: "posted" | "failed"; userId: string; postId: string; operationId: string; platform: string; code?: string | null };
+const PLATFORM_NAME: Record<string, string> = { INSTAGRAM: "Instagram", TIKTOK: "TikTok", YOUTUBE: "YouTube", FACEBOOK: "Facebook" };
+/** After commit, once per operation and outcome. Best effort. The posted
+ * email stays with the publication outbox, so this one is in-app only. */
+async function sendStatusNotice(notice: StatusNotice) {
+  const platform = PLATFORM_NAME[notice.platform] ?? notice.platform;
+  await createNotification(notice.kind === "posted"
+    ? { userId: notice.userId, type: "POST_PUBLISHED", title: `Your Boosted post is live on ${platform}`, body: `Your Boosted post went out on ${platform}.`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-posted:${notice.operationId}`, skipEmail: true }
+    : { userId: notice.userId, type: "POST_FAILED", title: `Your Boosted post did not go out on ${platform}`, body: swelloRefusalCopy(notice.code ?? "PLATFORM_REJECTED"), linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-failed:${notice.operationId}` },
+  ).catch(() => undefined);
+}
+
+/** A since-bounded feed row is this candidate's when its globally unique id,
+ * content and platform match; account_id is optional but must not contradict.
+ * Foreign rows are skipped, never a reason to distrust the read (B10). */
+export function matchesSwelloCandidate(candidate: { remotePostId: string | null; remoteContentId: number | null; remoteAccountId: number; accountMapping: { platform: string } }, row: SwelloPost): boolean {
+  return row.id === candidate.remotePostId && row.content_id === candidate.remoteContentId && row.platform.toUpperCase() === candidate.accountMapping.platform && (row.account_id === undefined || row.account_id === candidate.remoteAccountId);
+}
+
+/** Bounded since-bounded feed polling; no shared changed-feed watermark needed.
  * No remote writes, credit, metrics or earnings mutation. Confirmed publication
  * queues a per-operation email in the same transaction; it never sends here.
  * Existing PlatformPost identity links may be attached without changing facts. */
@@ -176,53 +211,64 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
       { OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: new Date(Date.now() - MIN_POLL_MS) } }] },
       ...(facebookAccountScope || operationIds ? [] : [{ OR: [
         { remoteStatus: null },
-        { remoteStatus: { notIn: ["posted", "failed"] } },
+        { remoteStatus: { notIn: ["posted", "failed", "cancelled"] } },
         { remoteStatus: "posted", remoteUrl: null, remoteObservedAt: { gte: new Date(Date.now() - 86_400_000) } },
       ] }]),
     ],
     }, select: candidateSelect, orderBy: [{ statusCheckedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }], take: budget.maxOperations + 1 });
   }, TX);
   result.capped = candidates.length > budget.maxOperations;
-  for (const candidate of candidates.slice(0, budget.maxOperations)) {
-    if (Date.now() >= deadline || result.requests >= budget.maxRequests || process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) { result.capped = true; break; }
-    let match: SwelloPost | null = null, complete = false, invalid = false, stop = false, providerCooldown = false;
-    let cursor: string | undefined;
-    const cursors = new Set<string>(), ids = new Set<string>();
-    let checkedAt = new Date();
-    try {
-      while (Date.now() < deadline && result.requests < budget.maxRequests) {
-        const pageConfig = swelloConfig();
-        if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || !pageConfig || dependencies.shouldContinue?.() === false) { stop = true; break; }
-        const client = new SwelloClient({ ...pageConfig, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) }, dependencies);
-        result.requests++;
-        const page = await client.posts({ client_reference: candidate.clientReference, status: "all", limit: 500, ...(cursor ? { cursor } : {}) });
-        for (const row of page.data.posts) {
-          if (ids.has(row.id)) invalid = true;
-          ids.add(row.id);
-          if (row.id !== candidate.remotePostId || row.account_id !== candidate.remoteAccountId || row.content_id !== candidate.remoteContentId || row.platform.toUpperCase() !== candidate.accountMapping.platform || ("client_reference" in row && row.client_reference !== candidate.clientReference)) invalid = true;
-          else match = row;
-        }
-        if (!page.data.has_more) { complete = true; break; }
-        const next = page.data.next_cursor;
-        if (!next || cursors.has(next)) { invalid = true; break; }
-        cursors.add(next); cursor = next;
+  const batch = candidates.slice(0, budget.maxOperations);
+  if (!batch.length) return result;
+  // ONE since-bounded feed serves the whole batch; each row is parsed on its
+  // own and matched by its globally unique id (B10). No client_reference.
+  const found = new Map<string, SwelloPost>(), conflicting = new Set<string>();
+  let checkedAt = new Date(), providerCooldown = false, cursor: string | undefined;
+  const cursors = new Set<string>();
+  const since = swelloFeedSince(batch.map(candidate => candidate.firstAttemptAt), new Date());
+  try {
+    while (Date.now() < deadline && result.requests < budget.maxRequests) {
+      const pageConfig = swelloConfig();
+      if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || !pageConfig || dependencies.shouldContinue?.() === false) { result.capped = true; break; }
+      const client = new SwelloClient({ ...pageConfig, timeoutMs: Math.max(1, Math.min(5_000, deadline - Date.now())) }, dependencies);
+      result.requests++;
+      const page = await client.postsPage({ status: "all", since, limit: 500, ...(cursor ? { cursor } : {}) });
+      for (const row of page.rows) {
+        const candidate = batch.find(op => op.remotePostId === row.id);
+        if (!candidate) continue;
+        if (!matchesSwelloCandidate(candidate, row) || found.has(row.id)) conflicting.add(row.id);
+        else found.set(row.id, row);
       }
-    } catch (error) {
-      invalid = true;
-      const failure = statusReadFailureTelemetry(error);
-      result.readFailures.push(failure);
-      console.warn(`[swello-status-sync] provider read failed: kind=${failure.kind} status=${failure.status ?? "none"}`);
-      if (error instanceof SwelloError && (error.status === 429 || error.retryAfterMs !== null)) {
-        providerCooldown = true;
-        const delay = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) ? Math.max(0, error.retryAfterMs) : 300_000;
-        checkedAt = new Date(Math.min(8_640_000_000_000_000, Date.now() + delay));
-        stop = true;
-      }
+      if (!page.hasMore || batch.every(op => found.has(op.remotePostId!) || conflicting.has(op.remotePostId!))) break;
+      if (!page.nextCursor || cursors.has(page.nextCursor)) break;
+      cursors.add(page.nextCursor); cursor = page.nextCursor;
+      if (result.requests >= budget.maxRequests) result.capped = true;
+    }
+  } catch (error) {
+    const failure = statusReadFailureTelemetry(error);
+    result.readFailures.push(failure);
+    console.warn(`[swello-status-sync] provider read failed: kind=${failure.kind} status=${failure.status ?? "none"}`);
+    result.capped = true;
+    if (error instanceof SwelloError && (error.status === 429 || error.retryAfterMs !== null)) {
+      providerCooldown = true;
+      const delay = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) ? Math.max(0, error.retryAfterMs) : 300_000;
+      checkedAt = new Date(Math.min(8_640_000_000_000_000, Date.now() + delay));
+    }
+  }
+  let cooldownStored = false;
+  for (const candidate of batch) {
+    const id = candidate.remotePostId!;
+    const match = !conflicting.has(id) ? found.get(id) ?? null : null;
+    // A provider-wide cooldown is stored once; the batch query honors it.
+    if (providerCooldown && !match) {
+      if (cooldownStored) continue;
+      cooldownStored = true;
     }
     result.checked++;
-    result[await persistObservation(candidate, complete && !invalid ? match : null, checkedAt, new Date(), providerCooldown)]++;
-    if (!complete && !invalid) result.capped = true;
-    if (stop) { result.capped = true; break; }
+    const persisted = await persistObservation(candidate, match, match ? new Date() : checkedAt, new Date(), providerCooldown && !match);
+    if (typeof persisted === "string") { result[persisted]++; continue; }
+    result.applied++;
+    if (persisted.notice) await sendStatusNotice(persisted.notice);
   }
   return result;
 }

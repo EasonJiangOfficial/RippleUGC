@@ -13,6 +13,7 @@ import { canonicalSwelloRequest, claimSwelloOperationInTx, SwelloJournalRefusal,
 import { validateSwelloScheduleInput } from "./client";
 import { swelloScheduleDispatchConfig } from "./config";
 import { readConfirmationWarningCodes } from "./confirmation-warning-codes";
+import { currentSwelloScheduleGroup, isDeadSwelloSchedule } from "./errors";
 
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const PROGRESS_STATES = new Set(["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED"]);
@@ -55,14 +56,17 @@ export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClie
       const post = await tx.scheduledPost.findUniqueOrThrow({ where: { id: initial.scheduledPostId }, select: { publishTransport: true } });
       if (post.publishTransport !== "SWELLO") return refuse("INVALID_AUTHORIZATION");
       await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${initial.scheduledPostId} ORDER BY id FOR UPDATE`;
-      const group = await tx.swelloOperation.findMany({ where: { scheduledPostId: initial.scheduledPostId }, orderBy: { id: "asc" } });
+      const all = await tx.swelloOperation.findMany({ where: { scheduledPostId: initial.scheduledPostId }, orderBy: { id: "asc" } });
+      const current = all.find(op => op.id === operationId);
+      if (!current || current.action !== "SCHEDULE") return refuse("INVALID_AUTHORIZATION");
+      // Only the newest revision may dispatch; older revisions must be dead.
+      const { revision, group, tied } = currentSwelloScheduleGroup(all);
+      if (current.revision !== revision || all.some(op => op.action === "SCHEDULE" && op.revision !== revision && !isDeadSwelloSchedule(op, all))) return refuse("INVALID_AUTHORIZATION");
       // Cancellation intents are permanent stop markers, including pristine
       // unsent ones. A cancelled target must never start another group sibling.
-      if (group.some(op => op.action === "CANCEL")) return refuse("CANCELLATION_REQUESTED");
-      const current = group.find(op => op.id === operationId);
-      if (!current || current.action !== "SCHEDULE") return refuse("INVALID_AUTHORIZATION");
+      if (tied.some(op => op.action === "CANCEL")) return refuse("CANCELLATION_REQUESTED");
       const stamp = parseSwelloScheduleAuthorization(current.authorizationSnapshot);
-      if (!stamp || group.length !== stamp.expectedOperationCount || group.some(op => !stamp.operationIds.includes(op.id))) return refuse("INVALID_AUTHORIZATION");
+      if (!stamp || tied.length || group.length !== stamp.expectedOperationCount || group.some(op => !stamp.operationIds.includes(op.id))) return refuse("INVALID_AUTHORIZATION");
       const account = await tx.creditAccount.findUnique({ where: { userId } });
       // An exempt stamp binds no account. It binds the exemption, re-read here
       // with the debit's own predicate: a user demoted since authorization (or
@@ -104,6 +108,8 @@ export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClie
       if (!Number.isFinite(beforeLease.getTime())) return refuse("INVALID_AUTHORIZATION");
       const lead = Date.parse(source.scheduledAt) - beforeLease.getTime();
       if (lead < 2 * 3_600_000 || lead > 120 * 86_400_000) return refuse("LEAD_TIME");
-      if (Date.parse(stamp.media.issuedAt) > beforeLease.getTime() || Date.parse(stamp.media.expiresAt) - beforeLease.getTime() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
+      // An explicit confirmation re-signs the media at send time (B11), so an
+      // aged signature is no reason to refuse it; a dispatch cannot re-sign.
+      if (Date.parse(stamp.media.issuedAt) > beforeLease.getTime() || (!allowWarnings && Date.parse(stamp.media.expiresAt) - beforeLease.getTime() <= SWELLO_MEDIA_MIN_REMAINING_MS)) return refuse("MEDIA_EXPIRED");
       return { current, stamp, source, beforeLease };
 }

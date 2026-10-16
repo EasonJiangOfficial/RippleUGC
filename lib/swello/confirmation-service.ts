@@ -70,8 +70,10 @@ async function recordConfirmationResult(input: ConfirmationInput, attemptId: str
       return { status: "RECEIPT_PENDING" as const };
     }
     if (!["ATTEMPTING", "UNKNOWN"].includes(current.state)) return { status: "UNKNOWN" as const };
-    const receipt = outcome.status === "RECEIPT_PENDING" ? { remoteContentId: outcome.remoteContentId, remotePostId: outcome.remotePostId, remoteScheduledFor: outcome.remoteScheduledFor, receiptObservedAt: now } : {};
-    await tx.swelloOperation.update({ where: { id: current.id }, data: { state: outcome.status, ...receipt, version: { increment: 1 } } });
+    // A validated forced receipt carries the remote IDs: confirm from it, so
+    // edit, cancel and status sync work at once (B4).
+    const receipt = outcome.status === "RECEIPT_PENDING" ? { remoteContentId: outcome.remoteContentId, remotePostId: outcome.remotePostId, remoteScheduledFor: outcome.remoteScheduledFor, receiptObservedAt: now, receiptConfirmedAt: now } : {};
+    await tx.swelloOperation.update({ where: { id: current.id }, data: { state: outcome.status === "RECEIPT_PENDING" ? "RECEIPT_CONFIRMED" : outcome.status, ...receipt, version: { increment: 1 } } });
     await tx.swelloConfirmationAttempt.update({ where: { id: attempt.id }, data: { state: outcome.status, completedAt: now } });
     return { status: outcome.status };
   }, CREDIT_TX_OPTIONS);

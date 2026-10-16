@@ -3,6 +3,7 @@ import { Prisma, type SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { normalizeConfirmationWarningCodes } from "./confirmation-warning-codes";
+import { currentSwelloScheduleGroup, hasSwelloScheduleReceipt, isDeadSwelloSchedule, isTiedToSwelloSchedule, SWELLO_RETRY_PREFIX } from "./errors";
 
 // No transport, credits, notifications, or legacy handoff imports. Callers must
 // still enforce final-video/approval/plan/capability gates before any dispatch.
@@ -99,14 +100,22 @@ export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOpe
     if (previous.requestHash !== requestHash || previous.remoteAccountId !== mapping.remoteAccountId) return refuse("PAYLOAD_CHANGED");
     return previous;
   }
-  const pending = await tx.swelloOperation.findFirst({ where: { ...scope, state: { notIn: ["REFUSED", "RECEIPT_CONFIRMED"] } } });
-  if (pending) return refuse("OPERATION_PENDING");
-  // A fresh revision is not permission to create a second remote publication.
-  // Replacement requires a future verified cancellation workflow. Until that
-  // contract exists, a confirmed schedule permanently blocks another schedule.
-  const accepted = await tx.swelloOperation.findFirst({ where: { ...scope, action: "SCHEDULE", state: "RECEIPT_CONFIRMED" } });
-  if ((input.action === "SCHEDULE" && accepted) || (input.action !== "SCHEDULE" && !accepted)) return refuse("OPERATION_PENDING");
-  return tx.swelloOperation.create({ data: { ...scope, action: input.action, revision: input.revision, requestHash, requestBody: JSON.parse(body), remoteAccountId: mapping.remoteAccountId, ...(input.action !== "SCHEDULE" && accepted ? { remoteContentId: accepted.remoteContentId, remotePostId: accepted.remotePostId } : {}), clientReference: `ripple-${randomUUID()}`, idempotencyKey: randomUUID() } });
+  const rows = await tx.swelloOperation.findMany({ where: scope, orderBy: { id: "asc" } });
+  let accepted: SwelloOperation | undefined;
+  if (input.action === "SCHEDULE") {
+    // A fresh revision is not permission to create a second remote
+    // publication: it may replace only DEAD schedules (refused with nothing at
+    // Swello, or cancelled there with proof), never a live or uncertain one.
+    if (rows.some(op => op.action === "SCHEDULE" && (op.revision > input.revision || !isDeadSwelloSchedule(op, rows))) ||
+        rows.some(op => (op.action === "PATCH" && !["REFUSED", "RECEIPT_CONFIRMED"].includes(op.state)) || (op.action === "CANCEL" && op.state !== "CANCEL_CONFIRMED"))) return refuse("OPERATION_PENDING");
+  } else {
+    // An edit acts on the newest schedule's receipt, once nothing else is
+    // pending on it. A validated POST receipt with remote IDs is enough (B4).
+    const { group } = currentSwelloScheduleGroup(rows);
+    accepted = group.find(op => hasSwelloScheduleReceipt(op) && !isDeadSwelloSchedule(op, rows));
+    if (!accepted || rows.some(op => isTiedToSwelloSchedule(op, accepted!.id) && !(op.action === "PATCH" && ["REFUSED", "RECEIPT_CONFIRMED"].includes(op.state)))) return refuse("OPERATION_PENDING");
+  }
+  return tx.swelloOperation.create({ data: { ...scope, action: input.action, revision: input.revision, requestHash, requestBody: JSON.parse(body), remoteAccountId: mapping.remoteAccountId, ...(accepted ? { remoteContentId: accepted.remoteContentId, remotePostId: accepted.remotePostId } : {}), clientReference: `ripple-${randomUUID()}`, idempotencyKey: randomUUID() } });
 }
 
 /** A lease can be acquired only once. An expired lease becomes UNKNOWN, never
@@ -144,8 +153,11 @@ export async function recordSwelloAttempt(input: {
   operationId: string; attemptToken: string; outcome: "UNKNOWN" | "REFUSED" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED";
   remoteContentId?: number; remotePostId?: string; remoteScheduledFor?: Date;
   warningCodes?: string[]; expectedRequestHash?: string; expectedVersion?: number;
+  /** A documented 429/503: park the uncertain attempt until `notBefore`. */
+  retry?: { code: "RATE_LIMITED" | "TEMPORARILY_UNAVAILABLE"; notBefore: Date };
 }, now = new Date()) {
   if (!["UNKNOWN", "REFUSED", "RECEIPT_PENDING", "CONFIRMATION_REQUIRED"].includes(input.outcome) || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
+  if (input.retry && (input.outcome !== "UNKNOWN" || !(input.retry.notBefore instanceof Date) || !Number.isFinite(input.retry.notBefore.getTime()) || !["RATE_LIMITED", "TEMPORARILY_UNAVAILABLE"].includes(input.retry.code))) return refuse("INVALID_INPUT");
   if (input.outcome === "CONFIRMATION_REQUIRED" && (input.remoteContentId !== undefined || input.remotePostId !== undefined)) return refuse("INVALID_INPUT");
   const codes = input.warningCodes === undefined ? null : normalizeConfirmationWarningCodes(input.warningCodes);
   const hasEvidence = input.warningCodes !== undefined || input.expectedRequestHash !== undefined || input.expectedVersion !== undefined;
@@ -163,7 +175,8 @@ export async function recordSwelloAttempt(input: {
     if (input.outcome === "CONFIRMATION_REQUIRED" && (!current.firstAttemptAt || !["ATTEMPTING", "UNKNOWN"].includes(current.state) || current.remoteContentId !== null || current.remotePostId !== null || current.remoteScheduledFor !== null || current.receiptObservedAt !== null || current.receiptConfirmedAt !== null)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteContentId !== null && (input.remoteContentId !== current.remoteContentId || input.remotePostId !== current.remotePostId)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteScheduledFor && input.remoteScheduledFor && current.remoteScheduledFor.getTime() !== input.remoteScheduledFor.getTime()) return refuse("RECEIPT_MISMATCH");
-    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION", ...(codes ? { confirmationWarningEvidence: { codes, requestHash: current.requestHash, attemptToken: current.attemptToken, version: current.version + 1 } } : {}) } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
+    const retry = input.retry && current.state === "ATTEMPTING" && current.remoteContentId === null && current.remotePostId === null ? input.retry : undefined;
+    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(retry ? { refusalCode: `${SWELLO_RETRY_PREFIX}${retry.code}`, leaseExpiresAt: retry.notBefore } : {}), ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION", ...(codes ? { confirmationWarningEvidence: { codes, requestHash: current.requestHash, attemptToken: current.attemptToken, version: current.version + 1 } } : {}) } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
   }, options);
 }
 
@@ -186,4 +199,16 @@ export async function confirmSwelloScheduleReceiptInTx(tx: Tx, input: SwelloSche
   if (current.state === "RECEIPT_CONFIRMED") return current;
   if (!shouldContinue()) return current;
   return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_CONFIRMED", remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptConfirmedAt: now, version: { increment: 1 } } });
+}
+
+/** The one documented exception to "an attempt never becomes INTENT again":
+ * a 429/503 (Swello: not processed) whose Retry-After has passed AND whose
+ * GET /v1/posts?status=scheduled&since check found no such post. Same body and
+ * reference; the dispatcher's full locked claim still runs before any HTTP. */
+export async function releaseSwelloRetryInTx(tx: Tx, operationId: string, expectedVersion: number, now = new Date()) {
+  await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${operationId} FOR UPDATE`;
+  const current = await tx.swelloOperation.findUnique({ where: { id: operationId } });
+  if (!current || current.action !== "SCHEDULE" || current.state !== "UNKNOWN" || current.version !== expectedVersion || !current.refusalCode?.startsWith(SWELLO_RETRY_PREFIX) ||
+      current.remoteContentId !== null || current.remotePostId !== null || current.receiptObservedAt !== null || !current.leaseExpiresAt || current.leaseExpiresAt > now) return null;
+  return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "INTENT", firstAttemptAt: null, attemptToken: null, leaseExpiresAt: null, refusalCode: null, version: { increment: 1 } } });
 }
