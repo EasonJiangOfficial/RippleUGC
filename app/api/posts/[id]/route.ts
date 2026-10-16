@@ -10,7 +10,7 @@ import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFie
 import { instagramSettingsSchema, instagramTargetFields, usesSwelloInstagram, swelloInstagramAccountIds, lockSwelloInstagramInTx, explicitSwelloIntentWhere, hasExplicitSwelloIntent, type InstagramPostInput } from "@/lib/swello/instagram-settings";
 import { z } from "zod";
 import { isPlannerOnlyPostMutation, isSwelloRemoteEdit, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
-import { releaseNeverSentPendingTransport } from "@/lib/swello/release-never-sent";
+import { rescheduleNeverSentPending } from "@/lib/swello/reschedule-never-sent";
 import { editRemoteSwelloPost, SwelloEditRefusal } from "@/lib/swello/remote-edit";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
@@ -1830,16 +1830,24 @@ async function patchHandler(
   if (footageAction && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
   if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
 
-  // A FAILED Boosted post that never reached Swello is still Ripple's own:
-  // "Reschedule" releases the marker and takes the normal path below (door,
-  // slots, FAILED -> SCHEDULED, Swello select + submit). See the helper.
+  // A FAILED Boosted post that never reached Swello: "Reschedule" runs its own
+  // checks and CAS without ever clearing SWELLO_PENDING (see the helper).
   if (
     post.publishTransport === SWELLO_PENDING_TRANSPORT &&
     post.status === "FAILED" &&
-    isSwelloRemoteEdit(parsed.data) &&
-    await releaseNeverSentPendingTransport({ scheduledPostId: id, userId: userId! })
+    scheduledAt &&
+    Object.keys(parsed.data).every((key) => key === "scheduledAt" || parsed.data[key as keyof typeof parsed.data] === undefined)
   ) {
-    post.publishTransport = null;
+    const outcome = await rescheduleNeverSentPending({ scheduledPostId: id, userId: userId!, scheduledAt: new Date(scheduledAt) });
+    if (outcome.status === "REFUSED") return NextResponse.json(outcome.body, { status: outcome.httpStatus });
+    if (outcome.status === "RESCHEDULED") {
+      publishPostEvent(id, { status: "SCHEDULED" });
+      const confirmed = outcome.submit.status === "RECEIPT_PENDING";
+      return NextResponse.json(
+        { success: true, rescheduled: true, swello: outcome.submit.status, ...(confirmed ? {} : { scheduleWarning: "Your new time was saved. Sending it to the posting partner is still pending; Ripple retries it automatically." }) },
+        { status: confirmed ? 200 : 202 },
+      );
+    }
   }
 
   // Stored ownership, never the rollout flag, decides whether legacy mutation

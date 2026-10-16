@@ -1,15 +1,14 @@
 /**
  * Owner, 2026-10-16: "Reschedule" on a FAILED Boosted post that never reached
- * Swello answered 409 "This post is managed by its publishing provider." The
- * gate now releases such a row to the normal schedule path.
+ * Swello answered 409 "This post is managed by its publishing provider."
  */
 import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-const f = vi.hoisted(() => ({ session: vi.fn(), impersonation: vi.fn(), find: vi.fn(), write: vi.fn(), release: vi.fn(), queue: vi.fn() }));
+const f = vi.hoisted(() => ({ session: vi.fn(), impersonation: vi.fn(), find: vi.fn(), write: vi.fn(), resched: vi.fn(), queue: vi.fn() }));
 vi.mock("@/lib/session", () => ({ requireSession: f.session }));
 vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: f.impersonation }));
 vi.mock("@/lib/prisma", () => ({ prisma: { scheduledPost: { findFirst: f.find, update: f.write, updateMany: f.write }, $transaction: f.write } }));
-vi.mock("@/lib/swello/release-never-sent", () => ({ releaseNeverSentPendingTransport: f.release }));
+vi.mock("@/lib/swello/reschedule-never-sent", () => ({ rescheduleNeverSentPending: f.resched }));
 vi.mock("@/lib/queue", () => ({ postQueue: { add: f.queue, getJob: f.queue }, engagementQueue: { add: f.queue, getJob: f.queue }, cancelWarmupJobs: f.queue, cancelPostReminderJob: f.queue, enqueuePostReminder: f.queue }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: vi.fn(async () => ({ allowed: true })) }));
@@ -24,33 +23,39 @@ beforeEach(() => {
   f.find.mockResolvedValue({ id: "p1", userId: "owner", status: "FAILED", publishTransport: "SWELLO_PENDING", premiumRail: true });
 });
 
-async function code(res: Response): Promise<string | undefined> {
-  return ((await res.json().catch(() => ({}))) as { code?: string }).code;
-}
-
-it("a FAILED never-sent pending row is released and leaves the transport gate", async () => {
-  f.release.mockResolvedValue(true);
+it("a FAILED never-sent row is rescheduled and sent: 200, no legacy write", async () => {
+  f.resched.mockResolvedValue({ status: "RESCHEDULED", submit: { status: "RECEIPT_PENDING" } });
   const res = await run({ scheduledAt: LATER });
-  expect(f.release).toHaveBeenCalledWith({ scheduledPostId: "p1", userId: "owner" });
-  expect(await code(res)).not.toBe("POST_TRANSPORT_OWNED");
+  expect(res.status).toBe(200);
+  expect(f.resched).toHaveBeenCalledWith({ scheduledPostId: "p1", userId: "owner", scheduledAt: new Date(LATER) });
+  expect(await res.json()).toMatchObject({ rescheduled: true, swello: "RECEIPT_PENDING" });
+  expect(f.write).not.toHaveBeenCalled();
 });
 
-it("a row Swello has seen (release refused) still gets the 409", async () => {
-  f.release.mockResolvedValue(false);
+it("an unconfirmed send answers 202 so the slideout says it is pending", async () => {
+  f.resched.mockResolvedValue({ status: "RESCHEDULED", submit: { status: "BLOCKED", reason: "X" } });
+  expect((await run({ scheduledAt: LATER })).status).toBe(202);
+});
+
+it("passes a refusal through with its status and code", async () => {
+  f.resched.mockResolvedValue({ status: "REFUSED", httpStatus: 400, body: { error: "too soon", code: "BOOSTED_MIN_LEAD_TIME" } });
+  const res = await run({ scheduledAt: LATER });
+  expect(res.status).toBe(400);
+  expect(await res.json()).toMatchObject({ code: "BOOSTED_MIN_LEAD_TIME" });
+});
+
+it("a row Swello has seen still gets the 409", async () => {
+  f.resched.mockResolvedValue({ status: "NOT_ELIGIBLE" });
   const res = await run({ scheduledAt: LATER });
   expect(res.status).toBe(409);
-  expect(await code(res)).toBe("POST_TRANSPORT_OWNED");
+  expect(await res.json()).toMatchObject({ code: "POST_TRANSPORT_OWNED" });
 });
 
-it("a SCHEDULED pending row is not released (the sweep owns its retry)", async () => {
+it("a SCHEDULED pending row, or any body beyond scheduledAt, never takes this path", async () => {
   f.find.mockResolvedValue({ id: "p1", userId: "owner", status: "SCHEDULED", publishTransport: "SWELLO_PENDING", premiumRail: true });
-  const res = await run({ scheduledAt: LATER });
-  expect(f.release).not.toHaveBeenCalled();
-  expect(res.status).toBe(409);
-});
-
-it("a media or account change is never a release", async () => {
-  const res = await run({ scheduledAt: LATER, videoId: "other" });
-  expect(f.release).not.toHaveBeenCalled();
-  expect(res.status).toBe(409);
+  expect((await run({ scheduledAt: LATER })).status).toBe(409);
+  f.find.mockResolvedValue({ id: "p1", userId: "owner", status: "FAILED", publishTransport: "SWELLO_PENDING", premiumRail: true });
+  expect((await run({ scheduledAt: LATER, description: "x" })).status).toBe(409);
+  expect((await run({ scheduledAt: LATER, videoId: "v" })).status).toBe(409);
+  expect(f.resched).not.toHaveBeenCalled();
 });
