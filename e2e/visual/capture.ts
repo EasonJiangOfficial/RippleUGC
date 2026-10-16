@@ -2520,6 +2520,12 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+  // ═══ Editor jobs list: each job names its deal (brand), owner 2026-10-16 ═══
+  {
+    slug: "editor-jobs-brand",
+    path: "/review/harness/editing-jobs?case=long",
+    settleMs: 700,
+  },
   // ═══ Planner draft with an editor's delivered cut: before / after Use ═══
   ...(["before", "after"] as const).map((state) => ({
     slug: `planner-slideout-editor-cut-${state}`,

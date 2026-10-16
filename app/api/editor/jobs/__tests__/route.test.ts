@@ -194,6 +194,19 @@ describe("GET /api/editor/jobs", () => {
     expect(body.rows[0].counterpartName).toBe("casey@example.com");
   });
 
+  // Owner, 2026-10-16: "for the editors why cant they see the brand for each job".
+  it("names the job's deal (brand) and its planner colour, null without one", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", campaign: { id: "k1", name: " Higgsfield ", color: "#84cc16", brandId: null, brand: null } }),
+      post({ id: "p2", campaign: null }),
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as { rows: { id: string; brandName: string | null; brandColor: string | null }[] };
+    const byId = Object.fromEntries(body.rows.map((r) => [r.id, r]));
+    expect(byId.p1).toMatchObject({ brandName: "Higgsfield", brandColor: "#84cc16" });
+    expect(byId.p2).toMatchObject({ brandName: null, brandColor: null });
+  });
+
   it("threads the latest revision note onto the job detail", async () => {
     mockPostFindMany.mockResolvedValue([
       post({ id: "p1", editorState: "NOT_STARTED", editRevisionCount: 1 }),

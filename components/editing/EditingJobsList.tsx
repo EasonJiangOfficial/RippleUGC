@@ -324,6 +324,22 @@ function JobRow({
                   ? t("list.row.noCampaign")
                   : t("list.row.unknownClient"))}
             </span>
+            {/* The deal (brand) the job is for, in the planner row's own tag:
+                its colour dot and name (PostPlannerTable's campaign tag).
+                Editor rows only; on a creator row the deal is the name. */}
+            {row.brandName ? (
+              <span
+                data-testid="job-brand"
+                className="flex min-w-0 items-center gap-1 text-caption text-themed-muted"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: row.brandColor ?? "var(--text-dim)" }}
+                />
+                <span className="truncate">{row.brandName}</span>
+              </span>
+            ) : null}
             {/* ⛔ NO BADGE ON A NOT-SENT ROW. Owner, 2026-09-01: *"not sent
                 yet and ready to send tell the same message, not sent yet keep
                 that delete the other one"*. "READY TO SEND" here and "Not sent

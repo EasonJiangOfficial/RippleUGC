@@ -135,6 +135,15 @@ export interface EditingJobRow {
    */
   readonly counterpartName: string | null;
   readonly counterpartImage: string | null;
+  /**
+   * EDITOR side only: the UGC deal (brand) the job is for, with its planner
+   * colour. Owner, 2026-10-16, on an editor saying *"i can't see the brand
+   * name here i just based on the format"*: *"for the editors why cant they
+   * see the brand for each job ... it should show"*. On the creator side the
+   * deal already IS `counterpartName`, so it is left unset there.
+   */
+  readonly brandName?: string | null;
+  readonly brandColor?: string | null;
   /** The row headline. Posts carry no title, so the description is it. */
   readonly headline: string;
   /** PostEditAsset rows of kind VIDEO. The mock's "N clips". */
