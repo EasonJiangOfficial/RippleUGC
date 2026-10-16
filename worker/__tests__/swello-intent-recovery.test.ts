@@ -1,17 +1,17 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ get: vi.fn(), eval: vi.fn(), connect: vi.fn(), lock: vi.fn(), recover: vi.fn(), config: vi.fn(), retry: vi.fn(), expire: vi.fn() }));
+const m = vi.hoisted(() => ({ get: vi.fn(), eval: vi.fn(), connect: vi.fn(), lock: vi.fn(), recover: vi.fn(), config: vi.fn(), retry: vi.fn(), edits: vi.fn(), expire: vi.fn() }));
 vi.mock("ioredis", () => ({ default: class { constructor() { m.connect(); } get = m.get; eval = m.eval; } }));
 vi.mock("@/lib/cron-lock", () => ({ withCronLock: m.lock }));
 vi.mock("@/lib/redis-connection", () => ({ getRedisConnection: () => ({ host: "127.0.0.1" }) }));
 vi.mock("@/lib/redis-namespace", () => ({ getKeyPrefix: () => "test:" }));
 vi.mock("@/lib/swello/config", () => ({ swelloScheduleDispatchConfig: m.config }));
-vi.mock("@/lib/swello/recover-intents", () => ({ recoverSwelloIntents: m.recover, retryParkedSwelloSchedules: m.retry, settleUnconfirmableSwelloWarnings: m.expire }));
+vi.mock("@/lib/swello/recover-intents", () => ({ recoverSwelloIntents: m.recover, retryParkedSwelloSchedules: m.retry, retryParkedSwelloEdits: m.edits, settleUnconfirmableSwelloWarnings: m.expire }));
 import { runSwelloIntentRecovery } from "../swello-intent-recovery";
 beforeEach(() => {
   vi.clearAllMocks(); m.config.mockReturnValue({ apiKey: "synthetic" }); m.get.mockResolvedValue(null); m.eval.mockResolvedValue(1);
   m.lock.mockImplementation(async (_name, _ttl, fn) => ({ ran: true, result: await fn() }));
   m.recover.mockResolvedValue({ results: [], nextAfterId: null });
-  m.retry.mockResolvedValue({ results: [] }); m.expire.mockResolvedValue({ settled: [] });
+  m.retry.mockResolvedValue({ results: [] }); m.edits.mockResolvedValue({ results: [] }); m.expire.mockResolvedValue({ settled: [] });
 });
 it("B3/B11: the same leased tick runs the parked-retry and unconfirmable-warning passes; a failing pass never blocks the cursor", async () => {
   m.retry.mockResolvedValue({ results: [{}, {}] }); m.expire.mockRejectedValue(new Error("db"));
@@ -52,4 +52,20 @@ it("crash or malformed cursor never saves progress", async () => {
   expect(m.eval).not.toHaveBeenCalled();
   m.get.mockResolvedValue('{"afterId":45}'); await expect(runSwelloIntentRecovery()).rejects.toThrow("cursor");
   expect(m.eval).not.toHaveBeenCalled();
+});
+
+it("Defect B: the same tick resends parked Change Times; every failing pass is logged, never swallowed, and the tick goes on", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  m.retry.mockRejectedValue(new Error("schedules db")); m.edits.mockResolvedValue({ results: [{}, {}, {}] }); m.expire.mockRejectedValue(new Error("warnings db"));
+  expect(await runSwelloIntentRecovery()).toMatchObject({ result: { status: "ADVANCED", retried: 0, retriedEdits: 3, expiredConfirmations: 0 } });
+  expect(m.edits).toHaveBeenCalledWith({ limit: 5 });
+  expect(errors.mock.calls.map(call => String(call[0]))).toEqual([
+    "[swello.intent_recovery] parked schedule retry failed; the tick continues",
+    "[swello.intent_recovery] unconfirmable warning settle failed; the tick continues",
+  ]);
+  expect(errors.mock.calls.map(call => (call[1] as Error).message)).toEqual(["schedules db", "warnings db"]);
+  m.edits.mockRejectedValue(new Error("edits db")); errors.mockClear(); m.retry.mockResolvedValue({ results: [] }); m.expire.mockResolvedValue({ settled: [] });
+  expect(await runSwelloIntentRecovery()).toMatchObject({ result: { status: "ADVANCED", retriedEdits: 0 } });
+  expect(errors).toHaveBeenCalledWith("[swello.intent_recovery] parked edit retry failed; the tick continues", expect.objectContaining({ message: "edits db" }));
+  errors.mockRestore();
 });

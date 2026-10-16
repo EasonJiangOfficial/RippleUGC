@@ -11,15 +11,14 @@ import { instagramSettingsSchema, instagramTargetFields, usesSwelloInstagram, sw
 import { z } from "zod";
 import { isPlannerOnlyPostMutation, isSwelloRemoteEdit, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
 import { rescheduleNeverSentPending } from "@/lib/swello/reschedule-never-sent";
-import { editRemoteSwelloPost, SwelloEditRefusal } from "@/lib/swello/remote-edit";
+import { editRemoteSwelloPost, SwelloEditRefusal, swelloOffAccountsCopy } from "@/lib/swello/remote-edit";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
 import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
 import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
-import { SWELLO_EDIT_UNCONFIRMED } from "@/lib/swello/edit-response";
 import { currentSwelloScheduleGroup, isDeadSwelloSchedule } from "@/lib/swello/errors";
-import { APPROVAL_DEADLINE_OP_SELECT, approvalDeadlineForPost, BOOSTED_APPROVAL_TOO_LATE, isApprovalTooLate } from "@/lib/swello/approval-deadline";
+import { APPROVAL_DEADLINE_OP_SELECT, approvalDeadlineForPost, BOOSTED_APPROVAL_TOO_LATE, easternLabel, isApprovalTooLate } from "@/lib/swello/approval-deadline";
 import {
   BOOSTED_PIPELINE_MIN_LEAD_MS,
   earliestScheduleMs,
@@ -839,7 +838,8 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   // Spec §2.3/§2.7: a held Boosted post at Swello must be approved by this
   // instant (earliest jittered Swello time - 2h15m), shown as "approve by
-  // <deadline ET>". `approvalTooLate`: it was already taken off the schedule.
+  // <deadline ET>". `approvalTooLate`: an approval is refused now (the
+  // deadline passed, or it was already taken off the schedule), as the list.
   const approval = await approvalDeadlineForPost(post).catch(() => null);
 
   return NextResponse.json({
@@ -1647,6 +1647,22 @@ function postTransportConflictResponse(): NextResponse {
   return NextResponse.json({ error: new PostTransportOwnedError().message, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
 }
 
+/** Creator copy: a remote edit not confirmed yet (sent and not shown back,
+ * uncertain, or stopped part-way), and a schedule whose outcome is unknown.
+ * Never "Swello" to a creator. */
+const EDIT_UNCONFIRMED_COPY = "The posting partner has not confirmed your change yet. Check the post again in a few minutes before changing it again.";
+const SCHEDULE_UNCONFIRMED_COPY = "Your change was saved, but its schedule with the posting partner is not confirmed yet. This post will not be sent through another publisher.";
+
+/** B11: Swello answered 409 needs_confirmation. The creator must confirm, and
+ * the other accounts were not sent behind the warning, so never "sent".
+ * ⚠️ Inline until integration swaps in confirmationRequiredWarning(results)
+ * (lib/swello/confirmation-warning-codes.ts, commit 723971b4c). */
+function confirmationRequiredCopy(operations: ReadonlyArray<{ result: { status: string } }>): string | null {
+  if (!operations.some((op) => op.result.status === "CONFIRMATION_REQUIRED")) return null;
+  const accepted = operations.some((op) => op.result.status === "RECEIPT_PENDING");
+  return `The posting partner asked you to confirm this post first. Open the post in Ripple to review it and confirm, or pick a new time.${accepted ? "" : " Nothing posts until you confirm."}`;
+}
+
 const APPROVAL_CAMPAIGN_SELECT = { id: true, brandId: true, requireApproval: true, approvalMode: true, brand: { select: { orgType: true } } } as const;
 
 /** B8: the toggle's answer, the fresh row plus the boosted outcome. */
@@ -1979,7 +1995,12 @@ async function patchHandler(
     if (submit.status === "REFUSED") return NextResponse.json({ error: submit.message, code: "SWELLO_REFUSED", held, swello: submit.status }, { status: 409 });
     if (submit.status === "DISABLED") return NextResponse.json({ error: "Your new time is saved, but sending to the posting partner is switched off right now.", code: "SWELLO_DISABLED", held, swello: submit.status }, { status: 503 });
     // B7: a BLOCKED reason in its own words; only a real retry says "tries again".
-    const scheduleWarning = submit.status === "PENDING_CONFIRMATION"
+    // B11: a 409 needs_confirmation sent nothing for the other accounts: the
+    // creator must confirm, so never say it was sent.
+    const confirmFirst = submit.status === "PENDING_CONFIRMATION" ? confirmationRequiredCopy(submit.operations) : null;
+    const scheduleWarning = confirmFirst
+      ? `Your new time is saved. ${confirmFirst}`
+      : submit.status === "PENDING_CONFIRMATION"
       ? "Sent to the posting partner. Waiting for them to confirm."
       : submit.status === "BLOCKED"
       ? `Your new time is saved, but it was not sent to the posting partner yet. ${swelloRefusalCopy(submit.reason)}`
@@ -2006,10 +2027,13 @@ async function patchHandler(
         const accepted = rows.length > 0 && rows.every(row => row.status === "RECEIPT_CONFIRMED" || ("rescheduled" in result && row.status === "RECEIPT_PENDING"));
         const responseStatus = rows.length > 0 && rows.every(row => row.reason === "LOCKED") ? 423 : accepted ? 200 : 202;
         const refused = rows.find(row => row.status === "REFUSED" && row.reason);
-        const scheduleWarning = responseStatus === 200 ? undefined
-          : result.status === "DISABLED" ? swelloRefusalCopy("DISABLED")
-          : refused ? swelloRefusalCopy(refused.reason)
-          : SWELLO_EDIT_UNCONFIRMED;
+        // An account Swello refused earlier stays off the post: say which.
+        const off = "offAccounts" in result && result.offAccounts?.length ? swelloOffAccountsCopy(result.offAccounts) : null;
+        const scheduleWarning = responseStatus === 200
+          ? (off ? `${off}; the other accounts ${scheduledAt ? `moved to ${easternLabel(new Date(scheduledAt))}` : "got the change"}.` : undefined)
+          : `${result.status === "DISABLED" ? swelloRefusalCopy("DISABLED")
+            : refused ? swelloRefusalCopy(refused.reason)
+            : EDIT_UNCONFIRMED_COPY}${off ? ` ${off}.` : ""}`;
         return NextResponse.json({
           swelloEdit: result,
           // A held post stays held, and a dead group re-sent for a post that
@@ -2023,10 +2047,9 @@ async function patchHandler(
         if (preHeldFrom) await prisma.scheduledPost.updateMany({ where: { id, status: "PENDING_APPROVAL", publishTransport: "SWELLO" }, data: { status: preHeldFrom } });
         if (error instanceof SwelloEditRefusal) {
           // B12: one reason-to-copy map, never "Swello edit refused: <CODE>".
-          const copy = error.reason === "TERMINAL" && post.status === "PENDING_APPROVAL"
-            ? "This post is waiting for approval and is already scheduled with the posting partner. Approve it first, then make the change."
-            : swelloRefusalCopy(error.reason);
-          return NextResponse.json({ error: copy, code: error.reason }, { status: error.reason === "LOCKED" ? 423 : 409 });
+          // A held post at Swello is edited like a scheduled one (it stays
+          // held), so TERMINAL here means it really went out, failed or ended.
+          return NextResponse.json({ error: swelloRefusalCopy(error.reason), code: error.reason }, { status: error.reason === "LOCKED" ? 423 : 409 });
         }
         throw error;
       }
@@ -4216,14 +4239,19 @@ async function patchHandler(
     try {
       const result = await submitReadySwelloPost({ userId: updated.userId, scheduledPostId: id });
       swelloSubmitStatus = result.status;
+      // Same as POST /api/posts: a plain receipt is a plain success (no
+      // warning), and creator copy names the posting partner, never Swello.
+      const confirmFirst = result.status === "PENDING_CONFIRMATION" ? confirmationRequiredCopy(result.operations) : null;
       scheduleWarning = result.status === "REFUSED" ? result.message : result.status === "RECEIPT_PENDING"
-        ? "Swello received the schedule; publishing is pending confirmation."
+        ? undefined
         : result.status === "BLOCKED"
         ? `Your change was saved, but it is not confirmed with the posting partner yet. ${swelloRefusalCopy(result.reason)}`
-        : "Your change was saved, but Swello scheduling is not confirmed. This post will not be sent through another publisher.";
+        : confirmFirst
+        ? `Your change was saved. ${confirmFirst}`
+        : SCHEDULE_UNCONFIRMED_COPY;
     } catch {
       swelloSubmitStatus = "ERROR";
-      scheduleWarning = "Your change was saved, but Swello scheduling is not confirmed. This post will not be sent through another publisher.";
+      scheduleWarning = SCHEDULE_UNCONFIRMED_COPY;
     }
     updated = await prisma.scheduledPost.findUnique({ where: { id } }) ?? updated;
   };

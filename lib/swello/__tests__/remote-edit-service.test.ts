@@ -131,3 +131,72 @@ it("returns accepted A and unsent refused B when scope changes mid-group", async
   expect(f.patch).toHaveBeenCalledTimes(1);
   expect(f.operations.find(row => row.id === "editB-1")).toMatchObject({ state: "INTENT" });
 });
+
+// ─── Defect A (owner, 2026-10-16): a held post at Swello takes a Change Time ──
+const confirmedCaption = () => f.posts.mockResolvedValue({ data: { posts: [{ id: "post-1", content_id: 11, platform: "instagram", status: "queued", caption: "new" }], has_more: false } });
+it("a held post at Swello is PATCHed, its readback confirms, and it STAYS held", async () => {
+  f.post.status = "PENDING_APPROVAL";
+  f.tx.postTarget.findMany.mockResolvedValue([{ id: "target", connectedAccountId: "account", status: "PENDING_APPROVAL" }]);
+  confirmedCaption();
+  expect(await editRemoteSwelloPost(scope, edit)).toMatchObject({ results: [{ operationId: "edit-1", status: "RECEIPT_CONFIRMED" }] });
+  expect(f.patch).toHaveBeenCalledTimes(1);
+  expect(f.post).toMatchObject({ status: "PENDING_APPROVAL", description: "new" });
+});
+it.each([
+  ["a published post", { status: "PUBLISHED" }, "SCHEDULED", null],
+  ["a cancelled post", { status: "CANCELLED" }, "CANCELLED", null],
+  ["a failed post", { status: "FAILED" }, "FAILED", null],
+  ["a held post whose target was published", { status: "PENDING_APPROVAL" }, "PUBLISHED", null],
+  ["a post Swello reports in progress", { status: "SCHEDULED" }, "SCHEDULED", "in progress"],
+] as const)("still refuses TERMINAL for %s, with no HTTP", async (_label, post, targetStatus, remoteStatus) => {
+  Object.assign(f.post, post);
+  f.operations[0].remoteStatus = remoteStatus;
+  f.tx.postTarget.findMany.mockResolvedValue([{ id: "target", connectedAccountId: "account", status: targetStatus }]);
+  await expect(editRemoteSwelloPost(scope, edit)).rejects.toThrow("TERMINAL");
+  expect(f.patch).not.toHaveBeenCalled();
+});
+
+// ─── Defect B: 429/503 park the PATCH for the resend pass ───────────────────
+it.each([[503, "temporarily_unavailable", "TEMPORARILY_UNAVAILABLE", 30_000], [429, "rate_limited", "RATE_LIMITED", 1_000]] as const)("HTTP %i parks the edit until its Retry-After (REFUSED, settled for later edits and cancels)", async (status, code, refusalCode, retryAfterMs) => {
+  f.patch.mockRejectedValue(new SwelloError("HTTP", "UNKNOWN_COMMIT", status, retryAfterMs, { error: { code, message: "private" } }));
+  const before = Date.now();
+  expect(await editRemoteSwelloPost(scope, edit)).toMatchObject({ results: [{ status: "REFUSED", reason: refusalCode }] });
+  const op = f.operations.find(row => row.id === "edit-1");
+  expect(op).toMatchObject({ state: "REFUSED", refusalCode });
+  expect(op.leaseExpiresAt.getTime()).toBeGreaterThanOrEqual(before + retryAfterMs);
+  expect(op.leaseExpiresAt.getTime()).toBeLessThanOrEqual(Date.now() + retryAfterMs);
+});
+it("a definitive 400 is refused but never parked", async () => {
+  f.patch.mockRejectedValue(new SwelloError("HTTP", "UNKNOWN_COMMIT", 400, null, { error: { code: "scheduled_too_soon", message: "private" } }));
+  await editRemoteSwelloPost(scope, edit);
+  const op = f.operations.find(row => row.id === "edit-1");
+  expect(op).toMatchObject({ state: "REFUSED", refusalCode: "SCHEDULED_TOO_SOON" });
+  const { isParkedSwelloEdit } = await import("../approval-deadline");
+  expect(isParkedSwelloEdit(op)).toBe(false);
+});
+
+// ─── A group with one account refused at save (owner: GROUP_NOT_CONFIRMED) ──
+function twoAccounts(sibling: Record<string, unknown>) {
+  f.stamp.source.targets.push({ ...f.stamp.source.targets[0], targetId: "targetB", accountMappingId: "mappingB", connectedAccountId: "accountB", remoteAccountId: 23, platform: "TIKTOK" });
+  f.stamp.expectedOperationCount = 2; f.stamp.operationIds.push("scheduleB"); f.stamp.operationHashes.scheduleB = f.stamp.operationHashes.schedule;
+  f.operations.push({ ...f.operations[0], id: "scheduleB", accountMappingId: "mappingB", remoteAccountId: 23, ...sibling });
+  f.tx.swelloAccountMapping = { findUnique: vi.fn(async () => ({ creatorMappingId: "creator-map", connectedAccountId: "accountB" })) };
+  f.tx.connectedAccount = { findMany: vi.fn(async () => [{ id: "accountB", platform: "TIKTOK", username: "fixture_tiktok" }]) };
+}
+it("edits the live accounts only; the refused one stays off and is named", async () => {
+  twoAccounts({ state: "REFUSED", refusalCode: "ACCOUNT_UNSCHEDULABLE", remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptConfirmedAt: null });
+  f.tx.postTarget.findMany.mockResolvedValue([{ id: "target", connectedAccountId: "account", status: "SCHEDULED" }, { id: "targetB", connectedAccountId: "accountB", status: "FAILED" }]);
+  confirmedCaption();
+  expect(await editRemoteSwelloPost(scope, edit)).toEqual({ status: "RESULTS", results: [{ operationId: "edit-1", status: "RECEIPT_CONFIRMED" }], offAccounts: [{ platform: "TIKTOK", username: "fixture_tiktok" }] });
+  expect(f.patch).toHaveBeenCalledTimes(1);
+  expect(f.operations.filter(row => row.action === "PATCH").map(row => row.accountMappingId)).toEqual(["mapping"]);
+  const { swelloOffAccountsCopy } = await import("../remote-edit");
+  expect(swelloOffAccountsCopy([{ platform: "TIKTOK", username: "fixture_tiktok" }])).toBe("@fixture_tiktok on TikTok stays off this post");
+  expect(swelloOffAccountsCopy([{ platform: "TIKTOK", username: "a" }, { platform: "YOUTUBE", username: null }])).toBe("@a on TikTok and One account on YouTube stay off this post");
+});
+it.each(["INTENT", "ATTEMPTING", "UNKNOWN", "CONFIRMATION_REQUIRED"])("keeps GROUP_NOT_CONFIRMED while a sibling is %s", async state => {
+  twoAccounts({ state, remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptConfirmedAt: null });
+  f.tx.postTarget.findMany.mockResolvedValue([{ id: "target", connectedAccountId: "account", status: "SCHEDULED" }, { id: "targetB", connectedAccountId: "accountB", status: "SCHEDULED" }]);
+  await expect(editRemoteSwelloPost(scope, edit)).rejects.toThrow("GROUP_NOT_CONFIRMED");
+  expect(f.patch).not.toHaveBeenCalled();
+});

@@ -21,7 +21,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { prisma as db } from "@/lib/prisma";
 import {
   assertQaDatabase, boostedSlot, cleanupWorld, foreignRow, H, logs, M, money, needsConfirmation, notices, params, RAW_CODE, request, row,
-  schedules, seedPost, seedWorld, swelloError, SwelloSim, targetStatuses, UNIT, type World,
+  schedules, seedPost, seedWorld, swelloError, SwelloSim, targetStatuses, UNIT, type SimCall, type World,
 } from "./helpers/boosted-lifecycle";
 
 const fx = vi.hoisted(() => ({ uid: "", brand: "", queue: vi.fn(), sheet: vi.fn() }));
@@ -47,12 +47,12 @@ import { POST as brandReject } from "@/app/api/posts/[id]/reject/route";
 import { POST as reviewApprove } from "@/app/api/public/review/[token]/approve/route";
 import { POST as reviewDeny } from "@/app/api/public/review/[token]/deny/route";
 import { retryPendingDriveSwelloPosts } from "@/lib/swello/retry-pending-drive";
-import { recoverSwelloIntents, retryParkedSwelloSchedules, settleUnconfirmableSwelloWarnings } from "@/lib/swello/recover-intents";
+import { recoverSwelloIntents, retryParkedSwelloEdits, retryParkedSwelloSchedules, settleUnconfirmableSwelloWarnings } from "@/lib/swello/recover-intents";
 import { runSwelloReceiptReconciliation } from "@/lib/swello/receipt-reconciliation";
 import { runSwelloAccountSync } from "@/lib/swello/account-sync";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
-import { APPROVAL_DEADLINE_LEAD_MS, BOOSTED_APPROVAL_TOO_LATE_COPY } from "@/lib/swello/approval-deadline";
+import { APPROVAL_DEADLINE_LEAD_MS, BOOSTED_APPROVAL_TOO_LATE_COPY, easternLabel } from "@/lib/swello/approval-deadline";
 import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
 
 assertQaDatabase();
@@ -505,6 +505,10 @@ describe("reschedule: held, never-sent and refused posts get a new schedule (own
     const res = await read(await patch(pid, { scheduledAt: next.toISOString() }));
     expect(res.body.code).not.toBe("POST_TRANSPORT_OWNED");
     expect(res.status, JSON.stringify(res.body)).toBe(200);
+    // Swello took it: a plain success, as POST /api/posts answers (no warning,
+    // and never "Swello" to a creator).
+    expect(res.body.scheduleWarning).toBeUndefined();
+    expect(res.body.swello).toBe("RECEIPT_PENDING");
     const after = await row(pid);
     expect(after).toMatchObject({ status: "PENDING_APPROVAL", scheduledAt: next, publishTransport: "SWELLO" });
     expect(sim.scheduleCalls).toHaveLength(3);
@@ -695,8 +699,9 @@ describe("Change Time right after send (owner: 'Swello edit refused: GROUP_NOT_C
     let after = await row(pid);
     expect(after.scheduledAt).toEqual(at);
     expect(after.swelloOperations.filter(op => op.action === "PATCH").map(op => [op.state, op.refusalCode])).toEqual([["REFUSED", code], ["REFUSED", code], ["REFUSED", code]]);
-    // Nothing resends a refused edit behind the creator's back, so the
-    // sentence must not promise that Ripple will.
+    // The schedule sweeps never resend an edit, so the sentence must not
+    // promise that they will. (The parked-edit pass does resend 429/503, and
+    // the sentence says so: see "a Change Time Swello answered 429/503".)
     travel(2 * M);
     await runSwelloReceiptReconciliation();
     await recoverSwelloIntents({ userId: w.uid });
@@ -709,6 +714,344 @@ describe("Change Time right after send (owner: 'Swello edit refused: GROUP_NOT_C
     expect(sim.patchCalls).toHaveLength(6);
     after = await row(pid);
     expect(after.scheduledAt).toEqual(next);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+// Owner: "when I changed the time from 10pm to 8pm it showed that message it
+// didnt work" and "even when I try to schedule ahead it gives me this problem".
+// A held post at Swello takes a Change Time and stays held; the approval
+// deadline follows the edit (spec §2.3).
+
+/** An approved (SCHEDULED) post already at Swello. */
+async function scheduledAtSwelloPost(w: World, at: Date) {
+  const { pid } = await seedPost(w, { status: "SCHEDULED", publishTransport: "SWELLO_PENDING", scheduledAt: new Date(Date.now() + 26 * H), creatorRequireApproval: false });
+  await scheduleWithSwello(pid, at);
+  return pid;
+}
+/** Swello caches GET /v1/posts ~5 min: answer the next `n` reads with the feed as it is now. */
+function staleFeed(n: number) {
+  const snapshot = JSON.parse(JSON.stringify([...sim.foreign, ...sim.posts]));
+  for (let i = 0; i < n; i++) {
+    sim.once("GET", () => new Response(JSON.stringify({ data: { object: "list", total: snapshot.length, has_more: false, next_cursor: null, metrics_as_of: null, posts: snapshot } }), { status: 200, headers: { "content-type": "application/json" } }), /^\/v1\/posts$/);
+  }
+}
+const deadlineOf = async (pid: string) => (await read(await getPost(request(`/api/posts/${pid}`, "GET"), params({ id: pid })))).body.approvalDeadline as string | null;
+const edits = <T extends { action: string }>(ops: T[]) => ops.filter(op => op.action === "PATCH");
+const EDIT_NOT_MADE = "Your Boosted post change was not made";
+
+describe("a held post's Change Time reaches Swello and moves its approval deadline (Defect A)", () => {
+  it.each([["held", true], ["approved", false]] as const)("a %s post at Swello: a new time under 3 hours is refused in the same words, and nothing is sent", async (_label, held) => {
+    const w = await useWorld();
+    const pid = held ? (await heldAtSwello(w, boostedSlot(5 * H))).pid : await scheduledAtSwelloPost(w, boostedSlot(5 * H));
+    const res = await read(await patch(pid, { scheduledAt: new Date(Date.now() + 2 * H).toISOString() }));
+    expect(res).toEqual({ status: 409, body: { error: swelloRefusalCopy("INVALID_SCHEDULE"), code: "INVALID_SCHEDULE" } });
+    expect(sim.patchCalls).toEqual([]);
+    expect((await row(pid)).status).toBe(held ? "PENDING_APPROVAL" : "SCHEDULED");
+  });
+
+  it.each([["approved", false], ["held", true]] as const)("one account refused at save (%s): a Change Time PATCHes the two live accounts only, names the account that stays off, and moves no credits", async (_label, held) => {
+    const w = await useWorld();
+    const { pid } = await seedPost(w, { status: held ? "PENDING_APPROVAL" : "SCHEDULED", publishTransport: "SWELLO_PENDING", scheduledAt: new Date(Date.now() + 26 * H), creatorRequireApproval: held });
+    // Swello takes the first two accounts and refuses the third.
+    const accept = (call: SimCall, s: SwelloSim) => {
+      const post = s.commit(call.body!);
+      return new Response(JSON.stringify({ data: { object: "schedule", content_id: post.content_id, video: { url: String(call.body!.video_url), bytes: 1, source_url: null }, warnings: [], posts: [{ id: post.id, platform: post.platform, account: post.account, account_id: post.account_id, status: "queued", scheduled_for: post.scheduled_for, requested_for: post.requested_for, jitter_minutes: s.jitter[post.platform] ?? 0, post_date: post.scheduled_for.slice(0, 10) }] } }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    sim.once("POST", accept, /^\/v1\/schedule$/).once("POST", accept, /^\/v1\/schedule$/).once("POST", () => swelloError(400, "account_unschedulable"), /^\/v1\/schedule$/);
+    const at = boostedSlot(5 * H);
+    await patch(pid, { scheduledAt: at.toISOString() });
+    const before = await row(pid);
+    const refused = schedules(before.swelloOperations).find(op => op.state === "REFUSED")!;
+    expect(refused).toMatchObject({ refusalCode: "ACCOUNT_UNSCHEDULABLE", remoteContentId: null });
+    expect(schedules(before.swelloOperations).filter(op => op.state === "RECEIPT_CONFIRMED")).toHaveLength(2);
+    expect(before.status).toBe(held ? "PENDING_APPROVAL" : "SCHEDULED");
+    const [platform, account] = Object.entries(w.accounts).find(([, a]) => a.remote === refused.remoteAccountId)!;
+    const refusedTarget = before.targets.find(t => t.connectedAccountId === account.id)!;
+    expect(refusedTarget.status).toBe("FAILED");
+    const paid = await money(w, pid);
+
+    // Owner: "then when I try to change the this happens" (GROUP_NOT_CONFIRMED).
+    const next = boostedSlot(H, at.getTime());
+    const res = await read(await patch(pid, { scheduledAt: next.toISOString() }));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(JSON.stringify(res.body)).not.toContain("GROUP_NOT_CONFIRMED");
+    const name = { INSTAGRAM: "Instagram", TIKTOK: "TikTok", YOUTUBE: "YouTube" }[platform as "INSTAGRAM" | "TIKTOK" | "YOUTUBE"];
+    expect(res.body.scheduleWarning).toBe(`@fixture_${platform.toLowerCase()} on ${name} stays off this post; the other accounts moved to ${easternLabel(next)}.`);
+    expect(res.body.held).toBe(held);
+    expect(sim.patchCalls).toHaveLength(2);
+    expect(sim.patchCalls.every(call => call.body!.scheduled_for === next.toISOString())).toBe(true);
+    expect(sim.scheduleCalls).toHaveLength(3);
+    const after = await row(pid);
+    expect(after).toMatchObject({ status: held ? "PENDING_APPROVAL" : "SCHEDULED", scheduledAt: next });
+    expect(after.targets.find(t => t.id === refusedTarget.id)).toEqual(refusedTarget);
+    expect(schedules(after.swelloOperations).find(op => op.id === refused.id)).toMatchObject({ state: "REFUSED", refusalCode: "ACCOUNT_UNSCHEDULABLE" });
+    expect(edits(after.swelloOperations).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    expect(await money(w, pid)).toEqual(paid);
+  });
+
+  it("moved EARLIER while Swello's readback still shows the old time: the deadline follows the new time at once, and the sweep cancels in time for it", async () => {
+    const w = await useWorld();
+    const { pid } = await heldAtSwello(w, boostedSlot(28 * H));
+    const old = await row(pid);
+    const next = boostedSlot(5 * H);
+    staleFeed(3);
+    const res = await read(await patch(pid, { scheduledAt: next.toISOString() }));
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    expect(res.body.held).toBe(true);
+    expect(String(res.body.scheduleWarning)).not.toMatch(RAW_CODE);
+    expect(String(res.body.scheduleWarning)).not.toMatch(/swello/i);
+    let after = await row(pid);
+    expect(after).toMatchObject({ status: "PENDING_APPROVAL", scheduledAt: old.scheduledAt });
+    expect(edits(after.swelloOperations).map(op => op.state)).toEqual(["RECEIPT_PENDING", "RECEIPT_PENDING", "RECEIPT_PENDING"]);
+    // Unconfirmed: the earliest the new time can land (requested - 60 min jitter) decides.
+    const pending = next.getTime() - 60 * M - APPROVAL_DEADLINE_LEAD_MS;
+    expect(await deadlineOf(pid)).toBe(new Date(pending).toISOString());
+    // Inside the sweep grace: nothing.
+    travel(pending - Date.now() + 30_000);
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    expect(sim.deleteCalls).toEqual([]);
+    // Past it, the sweep reads the change back first: confirmed, Swello's new
+    // jittered times decide, and that deadline is not here yet.
+    travel(2 * M);
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    after = await row(pid);
+    expect(edits(after.swelloOperations).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    expect(after).toMatchObject({ status: "PENDING_APPROVAL", scheduledAt: next });
+    expect(sim.deleteCalls).toEqual([]);
+    const earliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
+    expect(await deadlineOf(pid)).toBe(new Date(earliest - APPROVAL_DEADLINE_LEAD_MS).toISOString());
+    // At the new deadline it is taken off Swello, before Swello's lock for the NEW time.
+    travel(earliest - APPROVAL_DEADLINE_LEAD_MS - Date.now() + 2 * M);
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    expect(sim.deleteCalls).toHaveLength(3);
+    expect(Date.now()).toBeLessThan(earliest - 2 * H);
+    expect(sim.posts.every(post => post.status === "cancelled")).toBe(true);
+    after = await row(pid);
+    expect(after).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO" });
+    expect(targetStatuses(after)).toEqual(["CANCELLED"]);
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 3 * UNIT });
+    expect((await notices(w.uid)).filter(n => n.title === "Your Boosted post was not approved in time")).toHaveLength(1);
+    expect(sim.scheduleCalls).toHaveLength(3);
+  });
+
+  it("moved LATER: not cancelled at the old deadline once the new time is confirmed, and Approve still works", async () => {
+    const w = await useWorld();
+    const { pid } = await heldAtSwello(w, boostedSlot(4 * H));
+    const oldEarliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
+    const next = boostedSlot(28 * H);
+    staleFeed(3);
+    const res = await read(await patch(pid, { scheduledAt: next.toISOString() }));
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    expect(res.body.held).toBe(true);
+    // Unconfirmed: the old time is still the earlier one, so it decides.
+    expect(await deadlineOf(pid)).toBe(new Date(oldEarliest - APPROVAL_DEADLINE_LEAD_MS).toISOString());
+    travel(oldEarliest - APPROVAL_DEADLINE_LEAD_MS - Date.now() + 2 * M);
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    // The sweep read the change back before cancelling: confirmed later, nothing cancelled.
+    expect(sim.deleteCalls).toEqual([]);
+    let after = await row(pid);
+    expect(after).toMatchObject({ status: "PENDING_APPROVAL", scheduledAt: next });
+    expect(targetStatuses(after)).toEqual(["PENDING_APPROVAL"]);
+    expect(edits(after.swelloOperations).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    const newEarliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
+    expect(await deadlineOf(pid)).toBe(new Date(newEarliest - APPROVAL_DEADLINE_LEAD_MS).toISOString());
+    travel(2 * M);
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    expect(sim.deleteCalls).toEqual([]);
+    const ok = await read(await approve(pid));
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toEqual({ ok: true, held: false, swello: "AT_SWELLO" });
+    after = await row(pid);
+    expect(after).toMatchObject({ status: "SCHEDULED", scheduledAt: next });
+    expect(sim.writes).toHaveLength(6);
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 0 });
+  });
+
+  it("two Change Times at once (Promise.all): one live edit per account, and Swello holds the time Ripple shows", async () => {
+    const w = await useWorld();
+    const at = boostedSlot(5 * H);
+    const { pid } = await heldAtSwello(w, at);
+    const a = boostedSlot(H, at.getTime()), b = boostedSlot(3 * H, at.getTime());
+    const answers = await Promise.all([patch(pid, { scheduledAt: a.toISOString() }), patch(pid, { scheduledAt: b.toISOString() })].map(async res => read(await res)));
+    for (const answer of answers) {
+      expect([200, 409], JSON.stringify(answer.body)).toContain(answer.status);
+      if (answer.status === 409) expect(answer.body).toEqual({ error: swelloRefusalCopy("MUTATION_PENDING"), code: "MUTATION_PENDING" });
+    }
+    const after = await row(pid);
+    expect(after.status).toBe("PENDING_APPROVAL");
+    expect([a.toISOString(), b.toISOString()]).toContain(after.scheduledAt.toISOString());
+    // Every PATCH Swello got belongs to an answered 200: nothing sent behind a 409.
+    expect(sim.patchCalls).toHaveLength(3 * answers.filter(answer => answer.status === 200).length);
+    for (const account of Object.values(w.accounts)) {
+      const mine = edits(after.swelloOperations).filter(op => op.remoteAccountId === account.remote);
+      expect(mine.filter(op => !["REFUSED", "RECEIPT_CONFIRMED"].includes(op.state))).toEqual([]);
+      expect(sim.liveFor(account.remote).map(post => post.requested_for)).toEqual([after.scheduledAt.toISOString()]);
+    }
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+describe("a Change Time Swello answered 429/503 is sent again by the 2-minute tick (Defect B: 'Ripple sends it again in a few minutes' is true)", () => {
+  const busy = () => swelloError(503, "temporarily_unavailable", { "retry-after": "30" });
+  async function parkedEdit(pid: string, at: Date, accounts = 3) {
+    for (let i = 0; i < accounts; i++) sim.once("PATCH", busy);
+    const next = boostedSlot(H, at.getTime());
+    const res = await read(await patch(pid, { scheduledAt: next.toISOString() }));
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    expect(res.body.scheduleWarning).toBe(swelloRefusalCopy("TEMPORARILY_UNAVAILABLE"));
+    return next;
+  }
+
+  it("held post, 503 on every account: resent exactly once after Retry-After (two ticks at once), each after a GET, and it stays held", async () => {
+    const w = await useWorld();
+    const at = boostedSlot(5 * H);
+    const { pid } = await heldAtSwello(w, at);
+    const next = await parkedEdit(pid, at);
+    const parked = edits((await row(pid)).swelloOperations);
+    expect(parked.map(op => [op.state, op.refusalCode])).toEqual([["REFUSED", "TEMPORARILY_UNAVAILABLE"], ["REFUSED", "TEMPORARILY_UNAVAILABLE"], ["REFUSED", "TEMPORARILY_UNAVAILABLE"]]);
+    expect(parked.every(op => op.leaseExpiresAt && op.leaseExpiresAt.getTime() > Date.now())).toBe(true);
+    // Before Retry-After: nothing at all.
+    await retryParkedSwelloEdits();
+    expect(sim.patchCalls).toHaveLength(3);
+    travel(31_000);
+    const before = sim.calls.length;
+    await Promise.all([retryParkedSwelloEdits(), retryParkedSwelloEdits()]);
+    expect(sim.patchCalls).toHaveLength(6);
+    const tick = sim.calls.slice(before);
+    for (const resend of sim.patchCalls.slice(3)) {
+      const index = tick.indexOf(resend);
+      expect(tick.slice(0, index).some(call => call.method === "GET" && call.path === "/v1/posts"), "a GET check precedes every resend").toBe(true);
+      expect(resend.body!.scheduled_for).toBe(next.toISOString());
+    }
+    const after = await row(pid);
+    expect(after).toMatchObject({ status: "PENDING_APPROVAL", scheduledAt: next });
+    expect(targetStatuses(after)).toEqual(["PENDING_APPROVAL"]);
+    expect(edits(after.swelloOperations).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    for (const account of Object.values(w.accounts)) expect(sim.liveFor(account.remote).map(post => post.requested_for)).toEqual([next.toISOString()]);
+    // A later tick has nothing left; nobody was told it failed.
+    travel(2 * M);
+    await retryParkedSwelloEdits();
+    expect(sim.patchCalls).toHaveLength(6);
+    expect((await notices(w.uid)).filter(n => n.title === EDIT_NOT_MADE)).toEqual([]);
+    expect(sim.scheduleCalls).toHaveLength(3);
+    // The same three journal rows were resent: no second edit was minted.
+    expect(edits((await row(pid)).swelloOperations).map(op => op.id)).toEqual(parked.map(op => op.id));
+  });
+
+  it("only the account Swello was busy for is sent again: the others are not PATCHed twice", async () => {
+    const w = await useWorld();
+    const at = boostedSlot(5 * H);
+    const pid = await scheduledAtSwelloPost(w, at);
+    const next = await parkedEdit(pid, at, 1);
+    const first = edits((await row(pid)).swelloOperations);
+    const busyOne = first.find(op => op.state === "REFUSED")!;
+    expect(first.filter(op => op.state === "RECEIPT_CONFIRMED")).toHaveLength(2);
+    travel(31_000);
+    await retryParkedSwelloEdits();
+    expect(sim.patchCalls).toHaveLength(4);
+    expect(sim.patchCalls[3].path).toBe(`/v1/schedule/${busyOne.remoteContentId}`);
+    const after = await row(pid);
+    expect(after.scheduledAt).toEqual(next);
+    expect(edits(after.swelloOperations).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+  });
+
+  it("an account whose time Swello locks before the resend: never sent, ONE notice naming the kept time in ET; the other accounts still get the change", async () => {
+    const w = await useWorld();
+    // Instagram's jittered time sits 55 min early, so its 2h lock comes first.
+    sim.jitter.instagram = -55;
+    const at = boostedSlot(3 * H + 2 * M);
+    const pid = await scheduledAtSwelloPost(w, at);
+    const instagram = schedules((await row(pid)).swelloOperations).find(op => op.remoteAccountId === w.accounts.INSTAGRAM.remote)!;
+    await parkedEdit(pid, at);
+    const lockAt = instagram.remoteScheduledFor!.getTime() - 2 * H;
+    expect(lockAt - Date.now()).toBeGreaterThan(31_000);
+    travel(lockAt - Date.now() + 30_000);
+    await retryParkedSwelloEdits();
+    expect(sim.patchCalls).toHaveLength(5);
+    expect(sim.patchCalls.slice(3).some(call => call.path === `/v1/schedule/${instagram.remoteContentId}`)).toBe(false);
+    let after = await row(pid);
+    const ig = edits(after.swelloOperations).find(op => op.remoteAccountId === w.accounts.INSTAGRAM.remote)!;
+    expect(ig).toMatchObject({ state: "REFUSED", refusalCode: "TEMPORARILY_UNAVAILABLE", leaseExpiresAt: null });
+    expect(edits(after.swelloOperations).filter(op => op.id !== ig.id).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    // Ripple's time is the creator's: not every account moved, so it stays.
+    expect(after.scheduledAt).toEqual(at);
+    expect(sim.liveFor(w.accounts.INSTAGRAM.remote).map(post => post.requested_for)).toEqual([at.toISOString()]);
+    const told = (await notices(w.uid)).filter(n => n.title === EDIT_NOT_MADE);
+    expect(told).toHaveLength(1);
+    expect(told[0].body).toContain("Instagram");
+    expect(told[0].body).toContain(`keeps its time, ${easternLabel(instagram.remoteScheduledFor!)}`);
+    expect(told[0].body).toMatch(/ ET\./);
+    expect(told[0].body).not.toMatch(RAW_CODE);
+    expect(told[0].body).not.toMatch(/swello/i);
+    // A later tick: no resend, no second notice.
+    travel(2 * M);
+    await retryParkedSwelloEdits();
+    expect(sim.patchCalls).toHaveLength(5);
+    expect((await notices(w.uid)).filter(n => n.title === EDIT_NOT_MADE)).toHaveLength(1);
+    after = await row(pid);
+    expect(edits(after.swelloOperations).find(op => op.id === ig.id)).toMatchObject({ state: "REFUSED", leaseExpiresAt: null });
+  });
+
+  it("a newer edit supersedes a parked one: the stale edit is never sent, and nobody is told it failed", async () => {
+    const w = await useWorld();
+    const at = boostedSlot(5 * H);
+    const pid = await scheduledAtSwelloPost(w, at);
+    const stale = await parkedEdit(pid, at);
+    // Hours from the stale time, beyond Swello's 60-minute jitter: the GET
+    // check cannot mistake the newer edit for the stale one having landed.
+    const newest = boostedSlot(4 * H, at.getTime());
+    const res = await read(await patch(pid, { scheduledAt: newest.toISOString() }));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    travel(31_000);
+    await retryParkedSwelloEdits();
+    expect(sim.patchCalls).toHaveLength(6);
+    expect(sim.patchCalls.filter(call => call.body!.scheduled_for === stale.toISOString())).toHaveLength(3);
+    const after = await row(pid);
+    expect(after.scheduledAt).toEqual(newest);
+    expect(edits(after.swelloOperations).filter(op => op.revision === 1).map(op => [op.state, op.refusalCode, op.leaseExpiresAt])).toEqual([["REFUSED", "SUPERSEDED", null], ["REFUSED", "SUPERSEDED", null], ["REFUSED", "SUPERSEDED", null]]);
+    for (const account of Object.values(w.accounts)) expect(sim.liveFor(account.remote).map(post => post.requested_for)).toEqual([newest.toISOString()]);
+    expect((await notices(w.uid)).filter(n => n.title === EDIT_NOT_MADE)).toEqual([]);
+  });
+
+  it("a newer edit saved while the resend's GET check is in flight wins: the stale edit is not sent", async () => {
+    const w = await useWorld();
+    const at = boostedSlot(5 * H);
+    const pid = await scheduledAtSwelloPost(w, at);
+    const stale = await parkedEdit(pid, at);
+    const newest = boostedSlot(2 * H, at.getTime());
+    travel(31_000);
+    let raced: { status: number; body: Record<string, unknown> } | null = null;
+    // The row changes under the resend: the creator saves between its GET and its claim.
+    sim.once("GET", async (_call, s) => {
+      raced = await read(await patch(pid, { scheduledAt: newest.toISOString() }));
+      return new Response(JSON.stringify({ data: { object: "list", total: s.posts.length, has_more: false, next_cursor: null, metrics_as_of: null, posts: s.posts } }), { status: 200, headers: { "content-type": "application/json" } });
+    }, /^\/v1\/posts$/);
+    await retryParkedSwelloEdits();
+    expect(raced).toMatchObject({ status: 200 });
+    expect(sim.patchCalls.filter(call => call.body!.scheduled_for === stale.toISOString())).toHaveLength(3);
+    expect(sim.patchCalls).toHaveLength(6);
+    const after = await row(pid);
+    expect(after.scheduledAt).toEqual(newest);
+    expect(edits(after.swelloOperations).filter(op => op.revision === 1).every(op => op.refusalCode === "SUPERSEDED" && op.leaseExpiresAt === null)).toBe(true);
+  });
+
+  it("a resend lost in transit stays uncertain and is never sent a third time", async () => {
+    const w = await useWorld();
+    const at = boostedSlot(5 * H);
+    const pid = await scheduledAtSwelloPost(w, at);
+    await parkedEdit(pid, at);
+    travel(31_000);
+    for (let i = 0; i < 3; i++) sim.once("PATCH", () => { throw new TypeError("synthetic socket hang up"); });
+    await retryParkedSwelloEdits();
+    expect(sim.patchCalls).toHaveLength(6);
+    expect(edits((await row(pid)).swelloOperations).map(op => op.state)).toEqual(["UNKNOWN", "UNKNOWN", "UNKNOWN"]);
+    travel(2 * M);
+    await retryParkedSwelloEdits();
+    await retryParkedSwelloSchedules();
+    await recoverSwelloIntents({ userId: w.uid });
+    expect(sim.patchCalls).toHaveLength(6);
+    expect((await row(pid)).scheduledAt).toEqual(at);
   });
 });
 

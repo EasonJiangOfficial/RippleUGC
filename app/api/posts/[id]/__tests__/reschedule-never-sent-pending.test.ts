@@ -103,3 +103,22 @@ it("any body beyond scheduledAt never takes this path", async () => {
   expect((await run({ scheduledAt: LATER, videoId: "v" })).status).toBe(409);
   expect(f.resched).not.toHaveBeenCalled();
 });
+
+// B11: a 409 needs_confirmation sent nothing for the other accounts, so the
+// answer never says "Sent to the posting partner": the creator must confirm.
+it.each([
+  ["no account accepted", [{ operationId: "a", result: { status: "CONFIRMATION_REQUIRED" } }, { operationId: "b", result: { status: "SKIPPED", reason: "NOT_AUTHORIZED" } }], true],
+  ["one account accepted", [{ operationId: "a", result: { status: "RECEIPT_PENDING" } }, { operationId: "b", result: { status: "CONFIRMATION_REQUIRED" } }], false],
+] as const)("a send waiting for the creator's confirmation (%s) asks them to confirm", async (_label, operations, nothingPosts) => {
+  f.resched.mockResolvedValue({ status: "RESCHEDULED", held: false, submit: { status: "PENDING_CONFIRMATION", groupId: "g", operations } });
+  const res = await run({ scheduledAt: LATER });
+  expect(res.status).toBe(202);
+  const warning: string = (await res.json()).scheduleWarning;
+  expect(warning).toContain("The posting partner asked you to confirm this post first. Open the post in Ripple to review it and confirm, or pick a new time.");
+  expect(warning.endsWith("Nothing posts until you confirm.")).toBe(nothingPosts);
+  expect(warning).not.toMatch(/Sent to the posting partner|swello/i);
+});
+it("a send still unconfirmed for another reason keeps the waiting sentence", async () => {
+  f.resched.mockResolvedValue({ status: "RESCHEDULED", held: false, submit: { status: "PENDING_CONFIRMATION", groupId: "g", operations: [{ operationId: "a", result: { status: "UNKNOWN" } }] } });
+  expect((await (await run({ scheduledAt: LATER })).json()).scheduleWarning).toBe("Sent to the posting partner. Waiting for them to confirm.");
+});

@@ -86,8 +86,11 @@ export const SWELLO_REFUSAL_COPY = {
   UNAUTHORIZED: `Ripple could not sign in to the posting partner. Nothing was posted. ${RESCHEDULE} ${SUPPORT}`,
   REMOTE_NOT_FOUND: `The posting partner could not find this post. ${RESCHEDULE}`,
   NEEDS_CONFIRMATION: "The posting partner needs you to confirm this post. Open the post to review and confirm it.",
-  RATE_LIMITED: "The posting partner is busy. Ripple tries again in a few minutes.",
-  TEMPORARILY_UNAVAILABLE: "The posting partner is briefly unavailable. Ripple tries again in a few minutes.",
+  // Both are parked and sent again by the 2-minute recovery tick: a schedule
+  // by retryParkedSwelloSchedules, a Change Time by retryParkedSwelloEdits
+  // (which tells the creator once if it cannot be sent before the lock).
+  RATE_LIMITED: "The posting partner is busy right now. Ripple sends it again in a few minutes.",
+  TEMPORARILY_UNAVAILABLE: "The posting partner is briefly unavailable. Ripple sends it again in a few minutes.",
   BAD_REQUEST: `The posting partner did not accept this post. ${RESCHEDULE} ${SUPPORT}`,
   // ── Our own settlements ─────────────────────────────────────────────────
   NOT_RECEIVED: `The posting partner never received this post. It was not sent again. ${RESCHEDULE}`,
@@ -96,7 +99,8 @@ export const SWELLO_REFUSAL_COPY = {
   SIBLING_REFUSED: `Another account on this post was refused, so this account was not sent either. ${RESCHEDULE}`,
   RESCHEDULE_REQUIRED: `Nothing is scheduled with the posting partner for this post. ${RESCHEDULE}`,
   NOT_LIVE: "This account never reached the posting partner.",
-  SUPERSEDED: "This change was for an earlier schedule of this post, so it no longer applies.",
+  SUPERSEDED: "A newer change to this post replaced this one, so it no longer applies.",
+  NOT_SENT: "This change was never sent to the posting partner.",
   // ── Swello post failure_reason (GET /v1/posts) ──────────────────────────
   MEDIA_REJECTED: "The platform rejected this video. Check the video, then schedule it again.",
   ACCOUNT_UNAVAILABLE: `This account was not available when the post was due. ${SUPPORT}`,
