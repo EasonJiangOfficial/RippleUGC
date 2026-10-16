@@ -3745,6 +3745,9 @@ function Row({
           <DateTimePicker
             value={toLocalDatetimeValue(post.scheduledAt)}
             onChange={onScheduleChange}
+            // This onChange SAVES (a reschedule). Owner, 2026-10-16: "it's
+            // changing and confirming without me clicking done".
+            commitOnDone
             openOnHover
             triggerVariant="bare"
             triggerAriaLabel={`Change date and time, currently ${scheduledLabel}`}
