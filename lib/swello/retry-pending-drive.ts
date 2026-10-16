@@ -67,7 +67,8 @@ export async function retryPendingDriveSwelloPosts(
         title: "Choose a later time for your Boosted post",
         body: "Boosted posting needs at least 3 hours of lead time. Open the post and pick a later time to retry it.",
         linkUrl: `/posts/${row.id}`,
-        dedupeKey: `swello-drive-lead-time:${row.id}`,
+        // Per slot: a later time that also runs out must notify again.
+        dedupeKey: `swello-drive-lead-time:${row.id}:${row.scheduledAt.getTime()}`,
       }).catch(() => undefined);
     };
     if (row.scheduledAt.getTime() - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS) {

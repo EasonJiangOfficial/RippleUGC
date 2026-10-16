@@ -10,6 +10,7 @@ import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFie
 import { instagramSettingsSchema, instagramTargetFields, usesSwelloInstagram, swelloInstagramAccountIds, lockSwelloInstagramInTx, explicitSwelloIntentWhere, hasExplicitSwelloIntent, type InstagramPostInput } from "@/lib/swello/instagram-settings";
 import { z } from "zod";
 import { isPlannerOnlyPostMutation, isSwelloRemoteEdit, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { rescheduleNeverSentPending } from "@/lib/swello/reschedule-never-sent";
 import { editRemoteSwelloPost, SwelloEditRefusal } from "@/lib/swello/remote-edit";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
@@ -1828,6 +1829,34 @@ async function patchHandler(
   const requestsExplicitSwello = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults) || Object.values(instagramSettings ?? {}).some(usesSwelloInstagram);
   if (footageAction && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
   if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
+
+  // A FAILED Boosted post that never reached Swello: "Reschedule" runs its own
+  // checks and CAS without ever clearing SWELLO_PENDING (see the helper).
+  if (
+    post.publishTransport === SWELLO_PENDING_TRANSPORT &&
+    post.status === "FAILED" &&
+    scheduledAt &&
+    Object.keys(parsed.data).every((key) => key === "scheduledAt" || parsed.data[key as keyof typeof parsed.data] === undefined)
+  ) {
+    const outcome = await rescheduleNeverSentPending({ scheduledPostId: id, userId: userId!, scheduledAt: new Date(scheduledAt) });
+    if (outcome.status === "REFUSED") return NextResponse.json(outcome.body, { status: outcome.httpStatus });
+    if (outcome.status === "HELD") {
+      publishPostEvent(id, { status: "PENDING_APPROVAL" });
+      return NextResponse.json({ success: true, rescheduled: true, held: true });
+    }
+    if (outcome.status === "RESCHEDULED") {
+      publishPostEvent(id, { status: "SCHEDULED" });
+      const submit = outcome.submit;
+      if (submit.status === "RECEIPT_PENDING") return NextResponse.json({ success: true, rescheduled: true, swello: submit.status });
+      // Say what happened: the time is saved either way.
+      if (submit.status === "REFUSED") return NextResponse.json({ error: submit.message, code: "SWELLO_REFUSED", swello: submit.status }, { status: 409 });
+      if (submit.status === "DISABLED") return NextResponse.json({ error: "Your new time is saved, but sending to the posting partner is switched off right now.", code: "SWELLO_DISABLED", swello: submit.status }, { status: 503 });
+      const scheduleWarning = submit.status === "PENDING_CONFIRMATION"
+        ? "Sent to the posting partner. Waiting for them to confirm."
+        : `Your new time is saved, but it was not sent yet${submit.status === "BLOCKED" ? ` (${submit.reason})` : ""}. Ripple retries it automatically.`;
+      return NextResponse.json({ success: true, rescheduled: true, swello: submit.status, scheduleWarning }, { status: 202 });
+    }
+  }
 
   // Stored ownership, never the rollout flag, decides whether legacy mutation
   // code may run. Harmless board edits have no release/enqueue fallthrough.
