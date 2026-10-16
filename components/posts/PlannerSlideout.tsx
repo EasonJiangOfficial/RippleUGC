@@ -5015,7 +5015,9 @@ export function PlannerSlideout({
                       {persistedVideoFilename ?? "Uploaded video"}
                     </p>
                     <p className="text-xs text-themed-dim">
-                      Uploaded earlier, ready to schedule
+                      {persistedVideoId === existingPost?.editedVideo?.id
+                        ? "Your editor's cut, ready to schedule"
+                        : "Uploaded earlier, ready to schedule"}
                     </p>
                   </div>
                   <button
@@ -5226,6 +5228,19 @@ export function PlannerSlideout({
                 existingPost.video?.id ?? existingPost.videoId ?? null
               }
               onUsed={(videoId) => {
+                // The accepted cut IS this form's final video. Owner,
+                // 2026-10-15: *"if I hit use video that si the final video
+                // file"*. The submit guard and the Final video box read
+                // `persistedVideoId`, which only the load hydration and the
+                // upload paths set, so accepting left both empty and Schedule
+                // said "Please select a video file." until a reopen. Same
+                // state writes as an upload's attach (patchBlankDraftVideoId).
+                if (uploadMode !== "file") setSwelloInstagramByAccount({});
+                setUploadMode("file");
+                setPersistedVideoId(videoId);
+                setPersistedVideoFilename(existingPost.editedVideo?.filename ?? null);
+                setSwelloSoundByAccount({});
+                setNeedsReattachVideo(false);
                 setExistingPost((prev) => (prev ? { ...prev, videoId } : prev));
                 // ⚠️ THE REFETCH IS NOT OPTIONAL HERE EITHER. Accepting the cut
                 // rotates the review link SERVER-SIDE (PR #1371 mints it on
