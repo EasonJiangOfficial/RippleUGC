@@ -7,6 +7,7 @@ import {
 } from "@/components/posts/composer/batch-post-settings";
 import { editorSubmitRefusal } from "@/lib/editor/submit-refusal";
 import { planRefusalAction } from "@/lib/plan/refusal-action";
+import { boostedSaveNotice } from "@/components/posts/SwelloSubmissionStatus";
 
 // Execute the real callback bodies with their browser dependencies supplied.
 // The legacy staged-file branch cannot be entered by a fresh V2 upload, but
@@ -68,9 +69,9 @@ function fixture(reply: () => Promise<Response>) {
     tiktokSelected: [], youtubeSelected: [], instagramSelected: [], assets: [{ storagePath: "owned/clip" }],
     autoEdit: true, editorVideoCount: 1, editingAvailable: true, reference: { referenceVideoId: "ref" }, editorNotes: "  Original notes  ",
     serializeBatchPostSettings, singleSettings,
-    safeJson: (res: Response) => res.json(), planRefusalAction, editorSubmitRefusal,
+    safeJson: (res: Response) => res.json(), planRefusalAction, editorSubmitRefusal, boostedSaveNotice,
     loadEditGate: vi.fn(), notifyCreditsChanged: vi.fn(), setSubmitting: vi.fn(), setPlanRefusal: vi.fn(), setStep: vi.fn(),
-    resetAll: vi.fn(), onCreated: vi.fn(), toast: { success: vi.fn(), error: vi.fn() },
+    resetAll: vi.fn(), onCreated: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
     fetch: vi.fn(async (url: string) => url.startsWith("/api/posts/") ? new Response("{}") : reply()),
   };
   scope.setPendingEditorPostId = (id: string | null) => { scope.pendingEditorPostId = id; };
