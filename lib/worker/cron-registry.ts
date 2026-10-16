@@ -8,6 +8,8 @@ export const CRON_REGISTRY = {
   // Bounded Drive retries share the fast publish-sweep cadence and grace.
   "swello-drive-pending-retry": { schedule: "*/2 * * * *", role: "publish", maxGapMs: 720000 },
   "swello-account-sync": { schedule: "*/5 * * * *", role: "housekeeping", maxGapMs: 900000 },
+  // B4 (2026-10-16): receipts confirm on their own cadence, independent of the creators import.
+  "swello-receipt-reconciliation": { schedule: "*/5 * * * *", role: "housekeeping", maxGapMs: 900000 },
   "publish-stuck-recovery": {
     "schedule": "* * * * *",
     "role": "publish",

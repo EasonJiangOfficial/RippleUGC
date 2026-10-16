@@ -208,6 +208,7 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // 57 -> 58: bounded authorized-intent recovery under publish role.
     // 58 -> 59: bounded default-off Swello status observer under housekeeping.
     // 59 -> 60: bounded pending Drive retry under publish.
-    expect(sites.length).toBe(60);
+    // 60 -> 61: swello-receipt-reconciliation (B4, 2026-10-16).
+    expect(sites.length).toBe(61);
   });
 });
