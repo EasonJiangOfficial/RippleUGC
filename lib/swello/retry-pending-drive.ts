@@ -125,6 +125,8 @@ export async function retryPendingDriveSwelloPosts(
   }
   // Same 2-minute tick (spec §2.3): a held Boosted post at Swello that was not
   // approved by its deadline is cancelled there, refunded and announced.
-  await cancelHeldBoostedPastDeadline({ ...(options.userId ? { userId: options.userId } : {}), limit }).catch(() => undefined);
+  await cancelHeldBoostedPastDeadline({ ...(options.userId ? { userId: options.userId } : {}), limit }).catch((err) => {
+    console.error("[swello.approval_deadline] sweep failed; next tick retries", err);
+  });
   return results;
 }

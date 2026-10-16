@@ -155,9 +155,10 @@ export async function cancelHeldBoostedPastDeadline(options: { userId?: string; 
         dedupeKey: `swello-approval-deadline:${row.id}:${revision}`,
       }).catch(() => undefined);
       results.push({ postId: row.id, status: "CANCELLED", refundedCredits });
-    } catch {
+    } catch (error) {
       // A refusal (an edit or send still in flight) or a transient failure:
       // the next sweep tries again; the deadline has 15 minutes of safety.
+      console.error("[swello.approval_deadline] cancel failed; next tick retries", JSON.stringify({ postId: row.id, error: error instanceof Error ? error.name : "unknown" }));
       results.push({ postId: row.id, status: "ERROR" });
     }
   }
