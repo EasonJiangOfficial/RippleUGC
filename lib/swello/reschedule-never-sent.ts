@@ -9,32 +9,39 @@ import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
 import { postNeedsApproval } from "@/lib/approval/gate";
 
 /**
- * "Reschedule" for a FAILED Boosted post that never reached Swello.
+ * "Reschedule" for a Boosted post that never reached Swello (SWELLO_PENDING,
+ * zero SwelloOperations): FAILED, still SCHEDULED, or held for approval.
  *
  * Owner, 2026-10-16: Reschedule answered "This post is managed by its
- * publishing provider." The PATCH gate lets a SWELLO_PENDING row take only a
- * cancel or planner-only edits, while the pending sweep FAILs a too-late row
- * with a notice telling the creator to pick a later time.
+ * publishing provider." The PATCH gate let a SWELLO_PENDING row take only a
+ * cancel or planner-only edits (B5: "even when I try to schedule ahead"), while
+ * the pending sweep FAILs a too-late row with a notice telling the creator to
+ * pick a later time.
  *
  * ⚠️ THE MARKER NEVER LEAVES SWELLO_PENDING. Clearing it, even for the length
- * of a request, hands a FAILED premium row to legacy recovery and the
- * per-target Retry (PFM) the moment a later check refuses. So every rule the
- * normal path applies to a boosted time is checked here first (the 3-hour
- * door, the trial, the boosted slots), and the write is one CAS under the
- * post's lock with zero SwelloOperations, then Swello is submitted.
+ * of a request, hands a premium row to legacy recovery and the per-target
+ * Retry (PFM) the moment a later check refuses. So every rule the normal path
+ * applies to a boosted time is checked here first (the 3-hour door, the trial,
+ * the boosted slots), and the write is one CAS under the post's lock with zero
+ * SwelloOperations, then Swello is submitted.
  *
- * ⛳ APPROVAL. A post that needs approval (the creator's own "Require approval
- * before publishing", or a brand gate) is re-held exactly as the normal FAILED
- * reschedule re-holds it: PENDING_APPROVAL, targets PENDING_APPROVAL, and the
- * ordinary held-boosted shape of a null transport (the approval release only
- * claims a null-transport row, then selects and submits Swello). That one CAS
- * runs after every check, so no FAILED row ever loses the marker.
+ * ⛳ APPROVAL IS THE POSTING GATE, NOT THE SEND (spec §2.1, owner 2026-10-16:
+ * "Even without approval, it should still schedule it with Swello"). A held
+ * post stays held, and a FAILED post that needs approval (the creator's own
+ * "Require approval before publishing", or a brand gate) is re-held exactly as
+ * the normal FAILED reschedule re-holds it: PENDING_APPROVAL, targets
+ * PENDING_APPROVAL. Either way it KEEPS SWELLO_PENDING and is submitted to
+ * Swello now; approval later flips the row without sending anything new.
+ * (It used to re-hold to a null transport and wait for approval to send,
+ * which a long approval turned into a missed 3-hour window.)
  */
 export type NeverSentRescheduleResult =
   | { status: "NOT_ELIGIBLE" }
   | { status: "REFUSED"; httpStatus: number; body: Record<string, unknown> }
-  | { status: "HELD" }
-  | { status: "RESCHEDULED"; submit: SwelloReadyPostResult | { status: "ERROR" } };
+  | { status: "RESCHEDULED"; held: boolean; submit: SwelloReadyPostResult | { status: "ERROR" } };
+
+/** Statuses a never-sent selected post may be rescheduled from. */
+const NEVER_SENT_STATUSES = ["SCHEDULED", "PENDING_APPROVAL", "FAILED"] as const;
 
 const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
@@ -78,7 +85,7 @@ export async function rescheduleNeverSentPending(input: {
     return { status: "REFUSED", httpStatus: refusal.status, body: refusal.body() };
   }
 
-  let written: false | "SCHEDULED" | "HELD";
+  let written: false | { held: boolean };
   try {
     written = await prisma.$transaction(async (tx) => {
       // The route's lock order: User -> Campaign -> ScheduledPost.
@@ -91,44 +98,46 @@ export async function rescheduleNeverSentPending(input: {
       await assertBoostedSlotInTx(tx, slot);
       const gate = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { creatorRequireApproval: true, campaign: { select: { id: true, brandId: true, requireApproval: true, approvalMode: true, brand: { select: { orgType: true } } } } },
+        select: { status: true, creatorRequireApproval: true, campaign: { select: { id: true, brandId: true, requireApproval: true, approvalMode: true, brand: { select: { orgType: true } } } } },
       });
-      if (!gate) return false;
-      const hold = postNeedsApproval(gate.campaign, { creatorRequireApproval: gate.creatorRequireApproval });
+      if (!gate || !(NEVER_SENT_STATUSES as readonly string[]).includes(gate.status)) return false;
+      // Held stays held. FAILED re-derives the hold like the normal re-queue.
+      // SCHEDULED stays scheduled (a reschedule never adds a hold by itself).
+      const held = gate.status === "PENDING_APPROVAL" ||
+        (gate.status === "FAILED" && postNeedsApproval(gate.campaign, { creatorRequireApproval: gate.creatorRequireApproval }));
+      const status = held ? "PENDING_APPROVAL" : "SCHEDULED";
       const cas = await tx.scheduledPost.updateMany({
-        where: { id, userId, status: "FAILED", premiumRail: true, publishTransport: SWELLO_PENDING_TRANSPORT, publishJobId: null, publishHandoff: null },
-        data: hold ? { scheduledAt, status: "PENDING_APPROVAL", publishTransport: null } : { scheduledAt, status: "SCHEDULED" },
+        where: { id, userId, status: gate.status, premiumRail: true, publishTransport: SWELLO_PENDING_TRANSPORT, publishJobId: null, publishHandoff: null },
+        data: { scheduledAt, status },
       });
       if (cas.count !== 1) return false;
       // Nothing was sent, so no target has a provider id. The snapshot needs
-      // every target SCHEDULED; a re-hold pins them PENDING_APPROVAL.
+      // every target in its post's status (all held, or all scheduled).
       await tx.postTarget.updateMany({
-        where: { scheduledPostId: id, status: { in: hold ? ["SCHEDULED", "FAILED"] : ["FAILED"] }, providerPostId: null, platformPostId: null, publishedAt: null },
-        data: { status: hold ? "PENDING_APPROVAL" : "SCHEDULED" },
+        where: { scheduledPostId: id, status: { in: [...NEVER_SENT_STATUSES] }, providerPostId: null, platformPostId: null, publishedAt: null },
+        data: { status },
       });
-      return hold ? "HELD" : "SCHEDULED";
+      return { held };
     });
   } catch (error) {
     if (error instanceof BoostedSlotRefusal) return { status: "REFUSED", httpStatus: error.status, body: error.body() };
     throw error;
   }
   if (!written) return { status: "NOT_ELIGIBLE" };
-  // Held: the creator's (or brand's) Approve selects and submits Swello.
-  if (written === "HELD") return { status: "HELD" };
 
+  // Held or not, it is scheduled with Swello now. A BLOCKED submit persists its
+  // own reason and notice (ready-post.ts, B7); the sweep retries the row.
   let submit: SwelloReadyPostResult | { status: "ERROR" };
   try {
     submit = await submitReadySwelloPost({ userId, scheduledPostId: id });
   } catch {
     submit = { status: "ERROR" };
-  }
-  if (submit.status === "BLOCKED" || submit.status === "ERROR") {
-    // The pending sweep retries a never-authorized row every 2 minutes.
+    // An unexpected failure is not a refusal: the sweep really does retry it.
     await prisma.postLog.create({ data: {
       scheduledPostId: id,
       level: "WARN",
-      message: `Not sent to the posting partner yet (${submit.status === "BLOCKED" ? submit.reason : "ERROR"}). Ripple retries it automatically.`,
+      message: "Not sent to the posting partner yet. Ripple tries again in a few minutes.",
     } }).catch(() => undefined);
   }
-  return { status: "RESCHEDULED", submit };
+  return { status: "RESCHEDULED", held: written.held, submit };
 }

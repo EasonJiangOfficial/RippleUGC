@@ -16,6 +16,7 @@ import { isPostVideoOwner } from "./post-video-owner";
 import { swelloScheduleDispatchConfig } from "./config";
 import { validateSwelloScheduleInput } from "./client";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
+import { currentSwelloScheduleGroup, isDeadSwelloSchedule } from "./errors";
 import { BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 
@@ -157,7 +158,18 @@ export async function authorizeSwelloSchedule(input: {
     };
     let { source, fullSource, bodies, current } = await prepare();
     await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${input.scheduledPostId} ORDER BY id FOR UPDATE`;
-    const prior = await tx.swelloOperation.findMany({ where: { scheduledPostId: input.scheduledPostId }, orderBy: { id: "asc" } });
+    const journal = await tx.swelloOperation.findMany({ where: { scheduledPostId: input.scheduledPostId }, orderBy: { id: "asc" } });
+    // A NEW revision (a reschedule after a refusal or a deadline cancel) may
+    // only replace DEAD schedules: refused with nothing at Swello, or cancelled
+    // there with proof. Their credits were returned by
+    // retireDeadSwelloGroupInTx, so this revision is charged afresh
+    // (refund-then-recharge). `prior` is this revision's own group only.
+    const prior = journal.filter(op => op.action === "SCHEDULE" && op.revision === input.revision);
+    const older = journal.filter(op => op.action === "SCHEDULE" && op.revision !== input.revision);
+    if (older.some(op => op.revision > input.revision || !isDeadSwelloSchedule(op, journal)) || (input.revision > 1 && !older.length)) return refuse("PRIOR_OPERATION");
+    // A CANCEL/PATCH on this revision's group (or naming no schedule) means it
+    // is no longer a pristine paid intent to replay.
+    if (prior.length && currentSwelloScheduleGroup(journal).tied.length) return refuse("PRIOR_OPERATION");
 
     const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
     // No account means no credits, except for a credit-exempt user. Same
@@ -189,14 +201,17 @@ export async function authorizeSwelloSchedule(input: {
       if (+new Date(stamp.media.issuedAt) > Date.now() || +new Date(stamp.media.expiresAt) - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
       return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: true };
     }
-    if (current.publishTransport !== null && current.publishTransport !== SWELLO_PENDING_TRANSPORT) return refuse("PRIOR_OPERATION");
+    // Revision 1 claims an unowned or selected post; a later revision keeps the
+    // SWELLO owner its dead revision already holds.
+    const ownerOk = current.publishTransport === null || current.publishTransport === SWELLO_PENDING_TRANSPORT || (older.length > 0 && current.publishTransport === "SWELLO");
+    if (!ownerOk) return refuse("PRIOR_OPERATION");
     if (funding.chargedCredits < funding.alreadyRefundedCredits) return refuse("FUNDING_CHANGED");
     // Credit helpers intentionally refuse externally owned posts. Release only
-    // OUR unattempted selection marker inside the already locked transaction;
-    // its final write is SWELLO+complete intents. Outside readers never see NULL,
-    // and any refusal rolls back to SWELLO_PENDING, preserving no-fallback.
-    if (current.publishTransport === SWELLO_PENDING_TRANSPORT) {
-      await tx.scheduledPost.update({ where: { id: input.scheduledPostId, publishTransport: SWELLO_PENDING_TRANSPORT }, data: { publishTransport: null } });
+    // OUR marker inside the already locked transaction; its final write is
+    // SWELLO+complete intents. Outside readers never see NULL, and any refusal
+    // rolls back to the marker, preserving no-fallback.
+    if (current.publishTransport !== null) {
+      await tx.scheduledPost.update({ where: { id: input.scheduledPostId, publishTransport: current.publishTransport }, data: { publishTransport: null } });
     }
     let unfunded = false;
     // Set when an exempt user's post holds funding that does not match the

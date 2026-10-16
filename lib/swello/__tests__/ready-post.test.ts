@@ -1,17 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ authorize: vi.fn(), dispatch: vi.fn(), config: vi.fn() }));
+const m = vi.hoisted(() => ({ authorize: vi.fn(), dispatch: vi.fn(), config: vi.fn(), notify: vi.fn(), log: vi.fn(), findPost: vi.fn(), findLog: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: { scheduledPost: { findUnique: m.findPost }, postLog: { create: m.log, findFirst: m.findLog } } }));
+vi.mock("@/lib/notification-service", () => ({ createNotification: m.notify }));
 vi.mock("../config", () => ({ swelloScheduleDispatchConfig: m.config }));
 vi.mock("../authorization", async original => ({ ...(await original<typeof import("../authorization")>()), authorizeSwelloSchedule: m.authorize }));
 vi.mock("../dispatcher", () => ({ dispatchSwelloSchedule: m.dispatch }));
 import { SwelloAuthorizationRefusal } from "../authorization";
 import { SwelloScheduleRefusal } from "../schedule-snapshot";
-import { submitReadySwelloPost } from "../ready-post";
+import { lastSwelloBlockReason, submitReadySwelloPost, swelloBlockCopy, SWELLO_BLOCK_LOG_PREFIX } from "../ready-post";
 const input = { userId: "creator", scheduledPostId: "post" };
 beforeEach(() => {
   vi.clearAllMocks();
   m.config.mockReturnValue({ apiKey: "synthetic" });
   m.authorize.mockResolvedValue({ groupId: "group", operationIds: ["one", "two"], replayed: false });
   m.dispatch.mockResolvedValue({ status: "RECEIPT_PENDING" });
+  m.findPost.mockResolvedValue({ userId: "creator", scheduledAt: new Date("2099-01-01T00:00:00Z") });
+  m.notify.mockResolvedValue({ ok: true, notificationId: "n1" });
+  m.log.mockResolvedValue({});
 });
 describe("ready-post coordinator", () => {
   it("disabled does not read, charge or send", async () => {
@@ -51,5 +56,44 @@ describe("ready-post coordinator", () => {
     const result = await submitReadySwelloPost(input);
     expect(result).toMatchObject({ status: "REFUSED", reason: "BOOSTED_OUTSIDE_POSTING_WINDOW", message: "Swello would not accept this time: x", groupId: "group" });
     expect(m.dispatch).toHaveBeenCalledTimes(2);
+  });
+});
+
+// B7 (owner, 2026-10-16): a post blocked for a lasting reason showed SCHEDULED,
+// was retried silently, then FAILED with a false lead-time notice.
+describe("a BLOCKED submit persists its reason and tells the creator once", () => {
+  it("names credits for CREDIT_REFUSED: one notification per reason and slot, plus a PostLog carrying the reason", async () => {
+    m.authorize.mockRejectedValueOnce(new SwelloAuthorizationRefusal("CREDIT_REFUSED"));
+    expect(await submitReadySwelloPost(input)).toEqual({ status: "BLOCKED", reason: "CREDIT_REFUSED" });
+    expect(m.notify).toHaveBeenCalledWith(expect.objectContaining({
+      userId: "creator",
+      body: expect.stringContaining("credits"),
+      dedupeKey: `swello-blocked:post:CREDIT_REFUSED:${new Date("2099-01-01T00:00:00Z").getTime()}`,
+    }));
+    expect(m.notify.mock.calls[0][0].body).not.toMatch(/lead time/i);
+    expect(m.log).toHaveBeenCalledWith({ data: expect.objectContaining({ scheduledPostId: "post", message: expect.stringContaining(`${SWELLO_BLOCK_LOG_PREFIX} [CREDIT_REFUSED].`) }) });
+  });
+  it("a repeat of the same block (the sweep every 2 minutes) adds no second log", async () => {
+    m.notify.mockResolvedValue({ ok: true, deduped: true });
+    m.authorize.mockRejectedValueOnce(new SwelloScheduleRefusal("VIDEO_NOT_READY"));
+    await submitReadySwelloPost(input);
+    expect(m.log).not.toHaveBeenCalled();
+  });
+  it("a transient block (a race) is retried silently", async () => {
+    m.authorize.mockRejectedValueOnce(new SwelloAuthorizationRefusal("SOURCE_CHANGED"));
+    await submitReadySwelloPost(input);
+    expect(m.notify).not.toHaveBeenCalled();
+    expect(m.log).not.toHaveBeenCalled();
+  });
+  it("never promises an automatic retry for LEAD_TIME", () => {
+    expect(swelloBlockCopy("LEAD_TIME")).not.toMatch(/automatic/i);
+    expect(swelloBlockCopy("LEAD_TIME")).toMatch(/later time/);
+    expect(swelloBlockCopy("PLAN_INELIGIBLE")).toMatch(/plan/i);
+  });
+  it("reads the persisted reason back for the sweep's failure copy", async () => {
+    m.findLog.mockResolvedValue({ message: `${SWELLO_BLOCK_LOG_PREFIX} [TARGET_NOT_READY]. x` });
+    expect(await lastSwelloBlockReason("post")).toBe("TARGET_NOT_READY");
+    m.findLog.mockResolvedValue(null);
+    expect(await lastSwelloBlockReason("post")).toBeNull();
   });
 });

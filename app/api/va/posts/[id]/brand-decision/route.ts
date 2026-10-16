@@ -128,9 +128,15 @@ export async function POST(
 
   if (!result.success) {
     const isConflict =
-      typeof result.error === "string" && result.error.startsWith("Post is already");
+      (typeof result.error === "string" && result.error.startsWith("Post is already")) ||
+      result.code === "BOOSTED_APPROVAL_TOO_LATE";
     return NextResponse.json(
-      { error: result.error ?? "Failed to schedule the post." },
+      {
+        error: result.error ?? "Failed to schedule the post.",
+        // B8: BOOSTED_APPROVAL_TOO_LATE / BOOSTED_MIN_LEAD_TIME (+ earliestAt).
+        ...(result.code ? { code: result.code } : {}),
+        ...(result.earliestAt ? { earliestAt: result.earliestAt } : {}),
+      },
       { status: isConflict ? 409 : 400 },
     );
   }
@@ -145,5 +151,8 @@ export async function POST(
   return NextResponse.json({
     ok: true,
     scheduledAt: scheduled?.scheduledAt ? scheduled.scheduledAt.toISOString() : null,
+    // B8: the boosted outcome (see lib/messaging DecisionResult).
+    ...(result.swello ? { held: false, swello: result.swello } : {}),
+    ...(result.scheduleWarning ? { scheduleWarning: result.scheduleWarning } : {}),
   });
 }

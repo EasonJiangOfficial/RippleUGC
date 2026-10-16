@@ -70,14 +70,18 @@ export async function createScheduledPostRow<R extends { id: string }>(
   const row = await create();
   // New Boosted posts select Swello before charging. Immutable authorization
   // owns the debit; disabled sending or missing mappings cannot charge here.
-  // Held rows select on release. Native rows keep their existing behavior.
+  // A HELD Boosted row (willPublish false, premiumRail true) selects too: it is
+  // scheduled with Swello at once and approval only gates posting (owner,
+  // 2026-10-16). The caller submits it; the pending sweep retries it. Native
+  // rows keep their existing behavior.
   // A NULL Instagram cross-post follows the UGC deal; Swello authorization
   // resolves it (authorizeSwelloSchedule), never creation.
-  if (intent.tx && intent.willPublish && intent.hasVideo && intent.hasTargets) {
+  const heldBoosted = !intent.willPublish && intent.premiumRail === true;
+  if (intent.tx && (intent.willPublish || heldBoosted) && intent.hasVideo && intent.hasTargets) {
     if (await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) return row;
     // Selection failed. "Explicit" means what the CALLER wrote: a NULL
     // cross-post (follow the deal) is not consent and must not throw here.
-    const callerExplicit = await intent.tx.postTarget.findFirst({ where: { scheduledPostId: row.id, ...explicitSwelloIntentWhere }, select: { id: true } });
+    const callerExplicit = intent.willPublish && await intent.tx.postTarget.findFirst({ where: { scheduledPostId: row.id, ...explicitSwelloIntentWhere }, select: { id: true } });
     if (callerExplicit) throw new Error("Explicit Swello consent could not retain its publishing transport.");
   }
   await recordScheduledPostsCreated(intent, [row.id]);

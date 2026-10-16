@@ -614,6 +614,23 @@ describe("a past-due BOOSTED release from hold is refused before any write (inci
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 
+  // B1 (owner, 2026-10-16: "I already approved it but it went back into this
+  // state"): a slot still in the future but under 3 hours away kept its time,
+  // Swello refused it, and the sweep FAILED the post.
+  it("dropping the hold on a held boosted post due in under 3 hours answers 400 and changes nothing", async () => {
+    currentRow = heldRow({ scheduledAt: new Date(Date.now() + 60 * 60 * 1000), ...({ premiumRail: true } as Partial<Row>) });
+    const before = structuredClone(currentRow);
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("BOOSTED_MIN_LEAD_TIME");
+    expect(body.error).toMatch(/^This boosted post is due in under 3 hours/);
+    expect(typeof body.earliestAt).toBe("string");
+    expect(currentRow).toEqual(before);
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
   it("control: the same release on a NORMAL-rail post still goes through", async () => {
     currentRow = heldRow({ scheduledAt: new Date(Date.now() - 60 * 60 * 1000) });
     const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });

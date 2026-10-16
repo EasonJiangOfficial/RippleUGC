@@ -1085,7 +1085,8 @@ describe("stored transport mutation ownership", () => {
     const res = await PATCH(makeReq(body), { params });
     // Disabled is neither a completed save nor permission for native fallback.
     expect(res.status).toBe(202);
-    expect(await res.json()).toEqual({ swelloEdit: { status: "DISABLED", results: [] } });
+    // B8: the boosted outcome rides with it, in words, never a success toast.
+    expect(await res.json()).toEqual({ swelloEdit: { status: "DISABLED", results: [] }, held: false, swello: "DISABLED", scheduleWarning: "Sending to the posting partner is switched off right now. Your post is saved." });
     expect(editSwelloMock).toHaveBeenCalledExactlyOnceWith({ userId: USER_ID, scheduledPostId: POST_ID }, body);
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();

@@ -1,0 +1,165 @@
+/**
+ * The approval deadline for a HELD Boosted post that is already scheduled with
+ * Swello (spec §2.3/§2.4, owner 2026-10-16).
+ *
+ * Owner: *"Even without approval, it should still schedule it with Swello, and
+ * then, obviously, if it's not approved, don't post it. That should be the
+ * gate."* So a held post goes to Swello at save time, and approval only flips
+ * the Ripple row. If nobody approves it before Swello's lock window opens, the
+ * post would go out unapproved, so it is cancelled at Swello first.
+ *
+ *   deadline = earliest jittered Swello time of the live group − 2h15m
+ *              (Swello locks 2h before its JITTERED time; 15 min of safety
+ *              for the 2-minute sweep cadence)
+ *
+ * After the deadline:
+ *   - the sweep below cancels the group at Swello (cancelSwelloGroupAndRefund),
+ *     the credits come back, and the creator is told once. The post STAYS held
+ *     (PENDING_APPROVAL) and off the schedule;
+ *   - an approval is refused with BOOSTED_APPROVAL_TOO_LATE;
+ *   - a reschedule (>= 3h ahead) re-schedules it with Swello as a new revision
+ *     (editRemoteSwelloPost → retireDeadSwelloGroupInTx refund-then-recharge),
+ *     and it stays held.
+ *
+ * Runs inside the existing 2-minute pending sweep (retry-pending-drive.ts).
+ */
+import type { SwelloOperation } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { createNotification } from "@/lib/notification-service";
+import { cancelSwelloGroupAndRefund } from "./remote-cancellation";
+import { currentSwelloScheduleGroup, isDeadSwelloSchedule, isTiedToSwelloSchedule } from "./errors";
+
+/** Swello's lock window opens 2h before the jittered time; 15 min of safety. */
+export const APPROVAL_DEADLINE_LEAD_MS = (2 * 60 + 15) * 60_000;
+/** Swello jitters each account up to ±60 min; an unknown jittered time is
+ * assumed to be the earliest it could be. */
+export const SWELLO_MAX_JITTER_MS = 60 * 60_000;
+/** The sweep cancels only this long after the deadline. Every approval checks
+ * the deadline inside a transaction that times out far sooner, so an approval
+ * that passed its check always commits before the sweep re-reads the row. */
+export const APPROVAL_DEADLINE_SWEEP_GRACE_MS = 60_000;
+export const BOOSTED_APPROVAL_TOO_LATE = "BOOSTED_APPROVAL_TOO_LATE";
+export const BOOSTED_APPROVAL_TOO_LATE_COPY = "Approval came after the deadline, so this post was taken off the schedule. Pick a new time.";
+
+export type ApprovalDeadlineOp = Pick<SwelloOperation, "id" | "action" | "state" | "revision" | "accountMappingId" | "remoteContentId" | "remotePostId" | "receiptObservedAt" | "receiptConfirmedAt" | "requestBody" | "remoteScheduledFor">;
+export const APPROVAL_DEADLINE_OP_SELECT = {
+  id: true, action: true, state: true, revision: true, accountMappingId: true, remoteContentId: true, remotePostId: true,
+  receiptObservedAt: true, receiptConfirmedAt: true, requestBody: true, remoteScheduledFor: true,
+} as const;
+
+/**
+ * When a held Boosted post must be approved by. `null` means nothing of the
+ * live revision is still at Swello (every schedule is dead: refused, or
+ * cancelled for no approval), so there is nothing left to approve.
+ * A post with no journal yet (never sent) uses its own time minus the jitter.
+ */
+export function swelloApprovalDeadline(post: { scheduledAt: Date }, ops: readonly ApprovalDeadlineOp[]): Date | null {
+  const { group } = currentSwelloScheduleGroup(ops);
+  if (!group.length) return new Date(post.scheduledAt.getTime() - SWELLO_MAX_JITTER_MS - APPROVAL_DEADLINE_LEAD_MS);
+  const live = group.filter(op => !isDeadSwelloSchedule(op, ops));
+  if (!live.length) return null;
+  const times = live.map(op => {
+    // A confirmed remote edit carries the actual (re-jittered) time.
+    const edited = ops.filter(row => row.action === "PATCH" && row.state === "RECEIPT_CONFIRMED" && row.remoteScheduledFor && isTiedToSwelloSchedule(row, op.id))
+      .sort((a, b) => b.revision - a.revision)[0];
+    const known = edited?.remoteScheduledFor ?? op.remoteScheduledFor;
+    if (known) return known.getTime();
+    const body = op.requestBody as { scheduled_for?: unknown } | null;
+    const requested = typeof body?.scheduled_for === "string" ? Date.parse(body.scheduled_for) : NaN;
+    return (Number.isFinite(requested) ? requested : post.scheduledAt.getTime()) - SWELLO_MAX_JITTER_MS;
+  });
+  return new Date(Math.min(...times) - APPROVAL_DEADLINE_LEAD_MS);
+}
+
+/** True when an approval of this held post must be refused as too late. */
+export function isApprovalTooLate(post: { scheduledAt: Date }, ops: readonly ApprovalDeadlineOp[], now: Date = new Date()): boolean {
+  const deadline = swelloApprovalDeadline(post, ops);
+  return deadline === null || now.getTime() >= deadline.getTime();
+}
+
+/** For the post detail GET: the deadline of a held Boosted post at Swello, or
+ * null for every other post. `tooLate` = already taken off the schedule. */
+export async function approvalDeadlineForPost(post: { id: string; status: string; premiumRail: boolean; publishTransport: string | null; scheduledAt: Date }): Promise<{ approvalDeadline: string | null; tooLate: boolean } | null> {
+  if (post.status !== "PENDING_APPROVAL" || !post.premiumRail || (post.publishTransport !== "SWELLO" && post.publishTransport !== "SWELLO_PENDING")) return null;
+  const ops = await prisma.swelloOperation.findMany({ where: { scheduledPostId: post.id }, select: APPROVAL_DEADLINE_OP_SELECT, orderBy: { id: "asc" } });
+  const deadline = swelloApprovalDeadline(post, ops);
+  return { approvalDeadline: deadline?.toISOString() ?? null, tooLate: deadline === null };
+}
+
+const easternLabel = (date: Date) => new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(date) + " ET";
+
+export interface ApprovalDeadlineSweepResult {
+  postId: string;
+  status: "CANCELLED" | "PENDING" | "DISABLED" | "ERROR";
+  refundedCredits?: number;
+}
+
+/**
+ * Cancel at Swello every held Boosted post whose approval deadline passed.
+ * Bounded; one row never blocks its siblings. Never touches an approved post:
+ * the status is re-read right before the cancel, after the sweep grace.
+ */
+export async function cancelHeldBoostedPastDeadline(options: { userId?: string; limit?: number; now?: () => Date; fetch?: typeof fetch } = {}): Promise<ApprovalDeadlineSweepResult[]> {
+  const clock = options.now ?? (() => new Date());
+  const now = clock();
+  const rows = await prisma.scheduledPost.findMany({
+    where: {
+      ...(options.userId ? { userId: options.userId } : {}),
+      status: "PENDING_APPROVAL",
+      premiumRail: true,
+      publishTransport: "SWELLO",
+      publishJobId: null,
+      publishHandoff: null,
+      // Still on the schedule: a held target remains (a deadline cancel or a
+      // refusal moves every target off PENDING_APPROVAL).
+      targets: { some: { status: "PENDING_APPROVAL" } },
+      // The latest scheduledAt whose earliest jittered time can be inside the
+      // deadline; the exact deadline is computed per row below.
+      scheduledAt: { lte: new Date(now.getTime() + APPROVAL_DEADLINE_LEAD_MS + SWELLO_MAX_JITTER_MS) },
+    },
+    select: { id: true, userId: true, scheduledAt: true, swelloOperations: { select: APPROVAL_DEADLINE_OP_SELECT, orderBy: { id: "asc" } } },
+    orderBy: { scheduledAt: "asc" },
+    take: Math.min(25, Math.max(1, options.limit ?? 10)),
+  });
+  const results: ApprovalDeadlineSweepResult[] = [];
+  for (const row of rows) {
+    const deadline = swelloApprovalDeadline(row, row.swelloOperations);
+    if (!deadline || clock().getTime() < deadline.getTime() + APPROVAL_DEADLINE_SWEEP_GRACE_MS) continue;
+    try {
+      const stillHeld = await prisma.scheduledPost.findFirst({ where: { id: row.id, status: "PENDING_APPROVAL", publishTransport: "SWELLO" }, select: { id: true } });
+      if (!stillHeld) continue;
+      const cancelled = await cancelSwelloGroupAndRefund({ userId: row.userId, scheduledPostId: row.id }, { fetch: options.fetch });
+      // A sibling Swello had already refused keeps its target FAILED, so the
+      // post is never CANCELLED; it is still off the schedule once nothing of
+      // the live group is left at Swello.
+      const offSchedule = cancelled.status === "CANCELLED" || (cancelled.status === "PENDING" &&
+        swelloApprovalDeadline(row, await prisma.swelloOperation.findMany({ where: { scheduledPostId: row.id }, select: APPROVAL_DEADLINE_OP_SELECT, orderBy: { id: "asc" } })) === null);
+      if (!offSchedule) {
+        results.push({ postId: row.id, status: cancelled.status });
+        continue;
+      }
+      const refundedCredits = cancelled.status === "CANCELLED" ? cancelled.refundedCredits : 0;
+      // Off the schedule, still held: approval now says "too late", and a new
+      // time re-schedules it with Swello and keeps it held.
+      await prisma.scheduledPost.updateMany({ where: { id: row.id, status: "CANCELLED", publishTransport: "SWELLO" }, data: { status: "PENDING_APPROVAL" } });
+      const credits = refundedCredits > 0 ? ` Your ${refundedCredits} credits were returned.` : "";
+      const body = `It was not approved by ${easternLabel(deadline)}, so it was taken off the posting partner's schedule before it could go out unapproved.${credits} Pick a new time to schedule it again.`;
+      await prisma.postLog.create({ data: { scheduledPostId: row.id, level: "WARN", message: `Boosted posting: approval deadline passed. ${body}` } }).catch(() => undefined);
+      const revision = Math.max(0, ...row.swelloOperations.filter(op => op.action === "SCHEDULE").map(op => op.revision));
+      await createNotification({
+        userId: row.userId,
+        type: "POST_FAILED",
+        title: "Your Boosted post was not approved in time",
+        body,
+        linkUrl: `/posts/${row.id}`,
+        dedupeKey: `swello-approval-deadline:${row.id}:${revision}`,
+      }).catch(() => undefined);
+      results.push({ postId: row.id, status: "CANCELLED", refundedCredits });
+    } catch {
+      // A refusal (an edit or send still in flight) or a transient failure:
+      // the next sweep tries again; the deadline has 15 minutes of safety.
+      results.push({ postId: row.id, status: "ERROR" });
+    }
+  }
+  return results;
+}

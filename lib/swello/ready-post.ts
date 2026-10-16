@@ -1,8 +1,11 @@
+import { prisma } from "@/lib/prisma";
+import { createNotification } from "@/lib/notification-service";
 import { authorizeSwelloSchedule, SwelloAuthorizationRefusal } from "./authorization";
 import { swelloScheduleDispatchConfig } from "./config";
 import { dispatchSwelloSchedule, type SwelloDispatchResult } from "./dispatcher";
 import { SwelloJournalRefusal } from "./operation-journal";
 import { SwelloScheduleRefusal } from "./schedule-snapshot";
+import { swelloRefusalCopy } from "./refusal-copy";
 
 export type SwelloReadyPostResult =
   | { status: "DISABLED" }
@@ -42,6 +45,7 @@ export async function submitReadySwelloPost(
     authorized = await authorizeSwelloSchedule({ ...input, revision: 1, transport: "SWELLO" });
   } catch (error) {
     if (error instanceof SwelloAuthorizationRefusal || error instanceof SwelloScheduleRefusal || error instanceof SwelloJournalRefusal) {
+      await recordSwelloBlock(input.scheduledPostId, error.reason);
       return { status: "BLOCKED", reason: error.reason };
     }
     // An unexpected persistence failure is not proof of a refused remote job
@@ -68,4 +72,63 @@ export async function submitReadySwelloPost(
     groupId: authorized.groupId,
     operations,
   };
+}
+
+// ─── B7: a BLOCKED submit says why, once ──────────────────────────────────
+// Owner, 2026-10-16: a post blocked for credits, plan, mapping, video or an
+// empty caption showed SCHEDULED, was retried silently every 2 minutes, then
+// FAILED with a false "needs 3 hours of lead time" notice. Every caller of
+// this coordinator (save, reschedule, approval, the pending sweep) now gets
+// the block persisted on the post (a PostLog carrying the reason) and ONE
+// notification per reason per slot, in that reason's own words.
+
+/** Blocks that clear by themselves (a race, a retry, a switched-off sender).
+ * They are retried silently; every other reason needs the creator. */
+const TRANSIENT_BLOCKS = new Set(["DISABLED", "OPERATION_PENDING", "SOURCE_CHANGED", "SCOPE_CHANGED", "PAYLOAD_CHANGED", "STALE_ATTEMPT", "POST_NOT_READY", "PERSISTENCE_UNCONFIRMED"]);
+/** PostLog prefix that persists a block reason: `<prefix> [REASON]. <copy>`. */
+export const SWELLO_BLOCK_LOG_PREFIX = "Boosted posting: not sent to the posting partner yet";
+
+export function isLastingSwelloBlock(reason: string): boolean {
+  return !TRANSIENT_BLOCKS.has(reason);
+}
+
+/** The creator's sentence for a block. LEAD_TIME never promises a retry: time
+ * only runs down, so only a new time can clear it. */
+export function swelloBlockCopy(reason: string): string {
+  if (reason === "LEAD_TIME") return swelloRefusalCopy("LEAD_TIME");
+  if (!isLastingSwelloBlock(reason)) return "Ripple tries again in a few minutes.";
+  return `${swelloRefusalCopy(reason)} Once that is fixed, Ripple sends it to the posting partner automatically.`;
+}
+
+/** Persist a lasting block and tell the creator once per reason and slot.
+ * Best effort: a failed log or notification never changes the outcome. */
+export async function recordSwelloBlock(scheduledPostId: string, reason: string): Promise<void> {
+  if (!isLastingSwelloBlock(reason)) return;
+  try {
+    const post = await prisma.scheduledPost.findUnique({ where: { id: scheduledPostId }, select: { userId: true, scheduledAt: true } });
+    if (!post) return;
+    const body = swelloBlockCopy(reason);
+    const sent = await createNotification({
+      userId: post.userId,
+      type: "POST_FAILED",
+      title: "Your Boosted post is not scheduled yet",
+      body,
+      linkUrl: `/posts/${scheduledPostId}`,
+      dedupeKey: `swello-blocked:${scheduledPostId}:${reason}:${post.scheduledAt.getTime()}`,
+    });
+    if (sent?.deduped) return;
+    await prisma.postLog.create({ data: { scheduledPostId, level: "WARN", message: `${SWELLO_BLOCK_LOG_PREFIX} [${reason}]. ${body}` } });
+  } catch {
+    // Best effort by contract.
+  }
+}
+
+/** The last lasting block reason persisted on this post, or null. */
+export async function lastSwelloBlockReason(scheduledPostId: string): Promise<string | null> {
+  const log = await prisma.postLog.findFirst({
+    where: { scheduledPostId, message: { startsWith: `${SWELLO_BLOCK_LOG_PREFIX} [` } },
+    orderBy: { createdAt: "desc" },
+    select: { message: true },
+  });
+  return log?.message.slice(SWELLO_BLOCK_LOG_PREFIX.length).match(/^ \[([A-Z0-9_]{1,64})\]/)?.[1] ?? null;
 }

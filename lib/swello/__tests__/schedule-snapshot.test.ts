@@ -24,12 +24,36 @@ beforeEach(() => {
   trialGate.unpaidTrialOverAt.mockReturnValue(false);
 });
 
-it("keeps a delivered batch sibling behind attachment and approval gates before Swello scheduling", async () => {
+it("keeps a delivered batch sibling behind attachment and video-anchor gates before Swello scheduling", async () => {
   const batch = { status: "DELIVERED", autoEdit: true };
   await expect(fixture("INSTAGRAM", {}, {}, batch, { videoId: null }).read()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
-  await expect(fixture("INSTAGRAM", {}, {}, batch, { status: "PENDING_APPROVAL" }).read()).rejects.toMatchObject({ reason: "POST_NOT_READY" });
   await expect(fixture("INSTAGRAM", {}, {}, batch, { reviewDecidedVideoId: "old-cut" }).read()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
   await expect(fixture("INSTAGRAM", {}, {}, batch, { reviewDecidedVideoId: "video" }).read()).resolves.toMatchObject({ scheduledPostId: "post" });
+});
+
+// Spec §2.1/§2.2 (owner, 2026-10-16): "Even without approval, it should still
+// schedule it with Swello". A held post and its held targets are schedulable;
+// approval is only the posting gate, never part of the paid source.
+describe("a held (PENDING_APPROVAL) post is scheduled with Swello", () => {
+  it("accepts a held post whose targets are held with it", async () => {
+    const f = fixture("INSTAGRAM", { status: "PENDING_APPROVAL" }, {}, undefined, { status: "PENDING_APPROVAL" });
+    await expect(f.read()).resolves.toMatchObject({ scheduledPostId: "post" });
+  });
+  it("refuses a target out of step with its post either way", async () => {
+    await expect(fixture("INSTAGRAM", { status: "SCHEDULED" }, {}, undefined, { status: "PENDING_APPROVAL" }).read()).rejects.toMatchObject({ reason: "TARGET_NOT_READY" });
+    await expect(fixture("INSTAGRAM", { status: "PENDING_APPROVAL" }).read()).rejects.toMatchObject({ reason: "TARGET_NOT_READY" });
+  });
+  it("still refuses every other status", async () => {
+    for (const status of ["FAILED", "REJECTED", "CANCELLED", "PUBLISHED"]) {
+      await expect(fixture("INSTAGRAM", { status }, {}, undefined, { status }).read()).rejects.toMatchObject({ reason: "POST_NOT_READY" });
+    }
+  });
+  it("approving, denying or toggling approval never changes the paid source (no revoked intent)", async () => {
+    const held = await fixture("INSTAGRAM", { status: "PENDING_APPROVAL" }, {}, undefined, { status: "PENDING_APPROVAL", creatorRequireApproval: true, reviewDecidedVideoId: null }).read();
+    const approved = await fixture("INSTAGRAM", {}, {}, undefined, { status: "SCHEDULED", creatorRequireApproval: false, reviewDecidedVideoId: "video" }).read();
+    expect(JSON.stringify(approved)).toBe(JSON.stringify(held));
+    expect(held).not.toHaveProperty("approval");
+  });
 });
 
 it("does not apply a stale creator trial boundary to a real full admin schedule", async () => {
