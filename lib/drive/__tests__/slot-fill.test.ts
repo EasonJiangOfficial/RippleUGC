@@ -1082,6 +1082,15 @@ describe("resolveFillSchedule (keep future times; move just-passed ones)", () =>
   it("treats exactly-now as passed (publish buffer needs future time)", () => {
     expect(resolveFillSchedule(new Date(NOW.getTime()), NOW)).toBe("move");
   });
+
+  it("boosted: a time under the 3h floor moves; at/over the floor keeps", () => {
+    const b = { boosted: true };
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HOUR), NOW, b)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 3 * HOUR - 1), NOW, b)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 3 * HOUR), NOW, b)).toBe("keep");
+    // non-boosted is unchanged
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HOUR), NOW)).toBe("keep");
+  });
 });
 
 // ─── Truncated scan disables the prefix tier (Bugbot, PR #338 round 5) ──────
