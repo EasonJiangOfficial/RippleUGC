@@ -178,9 +178,9 @@ export async function boostedSlotRefusalNow(input: BoostedSlotInput): Promise<Bo
   }
 }
 
-/** "Swello would not accept this time: … Reschedule to …" for a PostLog. */
+/** "The posting partner would not accept this time: … Reschedule to …" (PostLog and the creator-facing save toast). */
 export function sendTimeRefusalLog(refusal: BoostedSlotRefusal, formatInstant: (ms: number) => string): string {
   const rule = refusal.message.replace(/ (The earliest slot is|The next free slot is|Pick) .*$/, "");
-  return `Swello would not accept this time: ${rule}` +
+  return `The posting partner would not accept this time: ${rule}` +
     (refusal.nextAllowedAt ? ` Reschedule to ${formatInstant(Date.parse(refusal.nextAllowedAt))} or later.` : " Reschedule to an earlier time.");
 }

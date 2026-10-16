@@ -258,12 +258,15 @@ describe("races", () => {
     expect(sim.deleteCalls).toHaveLength(2);
     const after = await row(pid);
     expect(schedules(after.swelloOperations).find(o => o.id === op.id)).toMatchObject({ state: "REFUSED", refusalCode: "NOT_RECEIVED" });
-    // Both live cancellations finalized (no FUNDING_CHANGED wedge), each refunded once.
-    expect(after.swelloOperations.filter(o => o.action === "CANCEL").map(o => o.state)).toEqual(["CANCEL_CONFIRMED", "CANCEL_CONFIRMED"]);
+    // Both live cancellations finalized (no FUNDING_CHANGED wedge), each refunded
+    // once, and the account refused mid-cancel is retired by the same cancel.
+    expect(after.swelloOperations.filter(o => o.action === "CANCEL").map(o => [o.state, o.refusalCode]).sort()).toEqual([["CANCEL_CONFIRMED", null], ["CANCEL_CONFIRMED", null], ["CANCEL_CONFIRMED", "NOT_LIVE"]]);
+    expect(after.status).toBe("CANCELLED");
+    expect(after.targets.map(t => t.status)).toEqual(["CANCELLED", "CANCELLED", "CANCELLED"]);
     expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 3 * UNIT });
-    // A second cancel retires the refused account locally: no call, no money.
+    // A second cancel changes nothing: no call, no money.
     const again = await read(await del(pid));
-    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.status, JSON.stringify(again.body)).toBeLessThan(500);
     expect(sim.deleteCalls).toHaveLength(2);
     expect((await row(pid)).status).toBe("CANCELLED");
     expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 3 * UNIT });

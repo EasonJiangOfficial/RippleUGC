@@ -322,6 +322,10 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
       if (!refund.ok) return refuse("FUNDING_CHANGED");
     }
     await tx.postTarget.update({ where: { id: target.id }, data: { status: "CANCELLED" } });
+    // A sibling refused while this cancel was in flight is retired here, as the
+    // cancel would have retired it at its start; its share came back at its
+    // refusal, so the share key refunds nothing twice.
+    await retireNotLiveInTx(tx, input, scope, "CANCELLED");
     const remaining = await tx.postTarget.count({ where: { scheduledPostId: input.scheduledPostId, status: { not: "CANCELLED" } } });
     await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: "SWELLO", ...(remaining === 0 ? { status: "CANCELLED" } : {}) } });
     await tx.swelloOperation.update({ where: { id: op.id }, data: { state: "CANCEL_CONFIRMED", receiptConfirmedAt: new Date(), version: { increment: 1 } } });

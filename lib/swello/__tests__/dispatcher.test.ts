@@ -182,7 +182,7 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
 describe("send-time posting window and spacing re-check (incident 2026-10-04)",()=>{
  // 10:16Z is 06:16 EDT: before Swello's 08:00 ET window opens.
  const early={...body,scheduled_for:"2026-09-08T10:16:00Z"};
- const windowLog="Swello would not accept this time: Boosted posts go out between 8 AM and 2 AM Eastern. Reschedule to Tue, Sep 8, 8:00 AM ET or later.";
+ const windowLog="The posting partner would not accept this time: Boosted posts go out between 8 AM and 2 AM Eastern. Reschedule to Tue, Sep 8, 8:00 AM ET or later.";
  const withSlot=(requestBody:Record<string,unknown>)=>{const op={...make(requestBody),scheduledPostId:"post",accountMapping:{platform:"INSTAGRAM",connectedAccountId:"account"}};mocks.find.mockResolvedValue(op);mocks.claim.mockResolvedValue({...op,version:1,attemptToken:"lease-token"});};
  it("outside the window: no Swello call; REFUSED + target FAILED + post rolled up + WARN log in one transaction; creator notified once",async()=>{
   withSlot(early);
@@ -214,7 +214,7 @@ describe("send-time posting window and spacing re-check (incident 2026-10-04)",(
   expect(result).toMatchObject({status:"REFUSED",reason:"BOOSTED_POSTS_TOO_CLOSE"});
   expect(executeRaw).toHaveBeenCalledTimes(1);
   expect(fetcher).not.toHaveBeenCalled();
-  expect(mocks.refuse.mock.calls[0][2].message).toBe("Swello would not accept this time: Boosted posts on @fixture need 6 hours between them. Reschedule to Tue, Sep 8, 5:00 PM ET or later.");
+  expect(mocks.refuse.mock.calls[0][2].message).toBe("The posting partner would not accept this time: Boosted posts on @fixture need 6 hours between them. Reschedule to Tue, Sep 8, 5:00 PM ET or later.");
  });
  it("a clear slot is sent unchanged and settles nothing",async()=>{
   withSlot(body);
