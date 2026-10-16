@@ -35,7 +35,9 @@ const COPY: Record<SwelloSubmissionState, { title: string; detail: string }> = {
 // INSTEAD of a success toast). A held, blocked, refused or unconfirmed outcome
 // is never "Locked in".
 
-export type BoostedSaveNotice = { tone: "success" | "info" | "warning"; message: string };
+/** `kind` is what a batch summary counts; `tone` and `message` are what a row shows. */
+export type BoostedSaveKind = "success" | "held" | "sent" | "unconfirmed" | "not-taken" | "warning";
+export type BoostedSaveNotice = { tone: "success" | "info" | "warning"; message: string; kind: BoostedSaveKind };
 
 const HELD_SENTENCE = "Saved and scheduled with the posting partner, but on hold. It will not post until you approve it.";
 const SENT_SENTENCE = "Sent to the posting partner. Each platform's time shows here once they confirm it.";
@@ -61,18 +63,72 @@ export function boostedSaveNotice(httpStatus: number, body: unknown, successMess
   const swello = typeof data.swello === "string" ? data.swello : null;
   // The partner did not take it (or has not said): the time is saved, nothing is scheduled.
   if (swello && !["RECEIPT_PENDING", "AT_SWELLO", "RESULTS"].includes(swello)) {
-    return { tone: "warning", message: warning ?? BAD_OUTCOME_SENTENCE[swello] ?? NOT_CONFIRMED_SENTENCE };
+    const kind = NOT_TAKEN_OUTCOMES.has(swello) ? "not-taken" : "unconfirmed";
+    return { tone: "warning", kind, message: warning ?? BAD_OUTCOME_SENTENCE[swello] ?? NOT_CONFIRMED_SENTENCE };
   }
   // A remote edit is only a request until every result is a confirmed receipt.
   const isEdit = !!body && typeof body === "object" && "swelloEdit" in body;
   if (isEdit && isSwelloEditUnconfirmed(httpStatus, body)) {
-    return { tone: "info", message: warning ?? EDIT_REQUESTED_SENTENCE };
+    return { tone: "info", kind: "unconfirmed", message: warning ?? EDIT_REQUESTED_SENTENCE };
   }
-  if (!isEdit && httpStatus === 202) return { tone: "warning", message: warning ?? NOT_CONFIRMED_SENTENCE };
-  if (data.held === true) return { tone: "info", message: HELD_SENTENCE };
-  if (swello === "RECEIPT_PENDING") return { tone: "info", message: SENT_SENTENCE };
-  if (warning) return { tone: "warning", message: warning };
-  return { tone: "success", message: successMessage };
+  if (!isEdit && httpStatus === 202) return { tone: "warning", kind: "unconfirmed", message: warning ?? NOT_CONFIRMED_SENTENCE };
+  if (data.held === true) return { tone: "info", kind: "held", message: HELD_SENTENCE };
+  if (swello === "RECEIPT_PENDING") return { tone: "info", kind: "sent", message: SENT_SENTENCE };
+  if (warning) return { tone: "warning", kind: "warning", message: warning };
+  return { tone: "success", kind: "success", message: successMessage };
+}
+
+const NOT_TAKEN_OUTCOMES = new Set(["REFUSED", "BLOCKED", "DISABLED"]);
+
+// ─── A batch of Boosted saves (B8 on the batch path) ─────────────────────────
+//
+// The batch runners (lib/planner/*) keep only each row's id, so the panels tap
+// the save responses on their way through and keep every row's notice by post
+// id. Both create doors are read: POST /api/posts answers one row, POST
+// /api/posts/batch-plan answers `outcomes[]` with a `postId` each.
+export function tapBoostedSaveNotices(call: typeof fetch, record: (postId: string, notice: BoostedSaveNotice) => void): typeof fetch {
+  return async (...args: Parameters<typeof fetch>) => {
+    const res = await call(...args);
+    const url = typeof args[0] === "string" ? args[0] : args[0] instanceof URL ? args[0].href : args[0].url;
+    const path = url.split("?")[0];
+    if (!res.ok || (args[1]?.method ?? "GET").toUpperCase() !== "POST" || (path !== "/api/posts" && path !== "/api/posts/batch-plan")) return res;
+    try {
+      const body = await res.clone().json() as { id?: unknown; outcomes?: unknown };
+      if (typeof body?.id === "string") record(body.id, boostedSaveNotice(res.status, body, ""));
+      if (Array.isArray(body?.outcomes)) {
+        for (const row of body.outcomes as Array<{ postId?: unknown }>) {
+          if (row && typeof row.postId === "string") record(row.postId, boostedSaveNotice(200, row, ""));
+        }
+      }
+    } catch { /* No readable body: the runner reports the row on its own. */ }
+    return res;
+  };
+}
+
+const BATCH_KIND_LABEL: Record<Exclude<BoostedSaveKind, "success">, string> = {
+  held: "waiting for approval",
+  sent: "sent to the posting partner",
+  unconfirmed: "not confirmed by the posting partner yet",
+  "not-taken": "not taken by the posting partner",
+  warning: "need a look",
+};
+
+/**
+ * "3 scheduled, 1 waiting for approval, 1 not taken by the posting partner."
+ * `null` when every row that landed is a real success, so the caller keeps its
+ * own line. Never says "All N scheduled" while any row is held, unconfirmed or
+ * refused.
+ */
+export function boostedBatchSummaryLine(landed: ReadonlyArray<BoostedSaveNotice | undefined>, failed: number, doneVerb = "scheduled"): string | null {
+  if (landed.every(notice => !notice || notice.kind === "success")) return null;
+  const counts = new Map<BoostedSaveKind, number>();
+  for (const notice of landed) counts.set(notice?.kind ?? "success", (counts.get(notice?.kind ?? "success") ?? 0) + 1);
+  const parts = [
+    ...(counts.get("success") ? [`${counts.get("success")} ${doneVerb}`] : []),
+    ...(Object.keys(BATCH_KIND_LABEL) as Array<keyof typeof BATCH_KIND_LABEL>).filter(kind => counts.get(kind)).map(kind => `${counts.get(kind)} ${BATCH_KIND_LABEL[kind]}`),
+    ...(failed ? [`${failed} failed`] : []),
+  ];
+  return `${parts.join(", ")}.`;
 }
 
 // ─── "Waiting for approval · approve by <deadline, ET>" ──────────────────────
@@ -134,7 +190,22 @@ export function heldApprovalText(held: HeldApproval): string {
 export function WaitingForApprovalChip({ held, className = "", testId = "waiting-for-approval-chip", plain = false }: { held: HeldApproval; className?: string; testId?: string; plain?: boolean }) {
   const tone = held.kind === "too-late" ? "var(--color-danger)" : "var(--color-warning)";
   const [lead, tail] = heldApprovalParts(held);
-  const text = <span><span className="whitespace-nowrap">{lead}</span>{" "}<span className="whitespace-nowrap">{tail}</span></span>;
+  // The text wraps INSIDE the chip, never past its background (B13). It
+  // breaks first between the lead and the tail (the tail is an inline-block,
+  // so it moves down whole), then inside either one, but only between short
+  // word groups ("Waiting for" / "approval ·", "approve by" / "Oct 18," /
+  // "2:58 PM ET"), so "ET" or a lone "·" is never orphaned. The old tail was
+  // one nowrap run that spilled out of the chip at 390px, and a nowrap lead
+  // spilled at 320px.
+  const nowrapGroups = (groups: string[]) => groups.map((group, index) => <span key={index}>{index ? " " : ""}<span className="whitespace-nowrap">{group}</span></span>);
+  const leadGroups = lead.split(/ (?=\S+ ·$)/);
+  const tailGroups = tail.split(/ (?=[A-Z][a-z]{2} \d)| (?=\d{1,2}:\d{2})| (?=in time$)/);
+  const text = (
+    <span className="min-w-0">
+      {nowrapGroups(leadGroups)}{" "}
+      <span className="inline-block max-w-full">{nowrapGroups(tailGroups)}</span>
+    </span>
+  );
   if (plain) return <span data-testid={testId} className={`text-xs font-semibold leading-snug ${className}`} style={{ color: tone }}>{text}</span>;
   return (
     <span

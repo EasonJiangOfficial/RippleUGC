@@ -61,6 +61,7 @@ import {
   type StagedItem,
 } from "@/components/posts/composer/BatchSourceScreen";
 import { BatchResultsScreen } from "@/components/posts/composer/BatchResultsScreen";
+import { boostedBatchSummaryLine, tapBoostedSaveNotices, type BoostedSaveNotice } from "@/components/posts/SwelloSubmissionStatus";
 import { PlatformsStep } from "@/components/posts/composer/ComposerPlatformsStep";
 import { batchPostingCredits } from "@/lib/planner/batch-credit-quote";
 import { credits, useCreditBalance, type CreditBalanceView } from "@/components/credits/use-credit-balance";
@@ -261,6 +262,10 @@ export function BatchPostPanel({
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<Record<string, BatchRunProgress>>({});
   const [outcomes, setOutcomes] = useState<readonly BatchOutcome[]>([]);
+  // post id → the posting partner's answer for that saved row (spec §2.7).
+  const [noticesByPost, setNoticesByPost] = useState<Readonly<Record<string, BoostedSaveNotice>>>({});
+  const recordNotice = useCallback((postId: string, notice: BoostedSaveNotice) => setNoticesByPost(prev => ({ ...prev, [postId]: notice })), []);
+  const notices = useMemo(() => Object.fromEntries(outcomes.flatMap(o => o.status === "planned" && noticesByPost[o.postId] ? [[o.ref, noticesByPost[o.postId]]] : [])), [outcomes, noticesByPost]);
   /** ref → the live review link for that video's row, once we have its URL. */
   const [reviewLinks, setReviewLinks] = useState<
     Readonly<Record<string, ReviewLinkSurface>>
@@ -672,9 +677,10 @@ export function BatchPostPanel({
           deps: {
             uploadVideo: (file, onProgress, signal) =>
               uploadVideoFile(file, { onProgress, signal }),
-            fetch: (...a: Parameters<typeof fetch>) => fetch(...a),
             isCancelled: isUploadCancelled,
             ...runDeps,
+            // B8: keep what the posting partner did with each saved row.
+            fetch: tapBoostedSaveNotices(runDeps?.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a)), recordNotice),
           },
           onProgress: (p) => setProgress((prev) => ({ ...prev, [p.ref]: p })),
           signal: controller.signal,
@@ -757,7 +763,7 @@ export function BatchPostPanel({
         runningRef.current = false;
       }
     },
-    [approvalInPlay, onScheduled, runDeps, targets],
+    [approvalInPlay, onScheduled, recordNotice, runDeps, targets],
   );
 
   /**
@@ -1189,7 +1195,8 @@ export function BatchPostPanel({
             running={running}
             runningTitle="Scheduling your batch…"
             doneTitle="Batch finished"
-            summaryLine={batchPostSummaryLine(summary)}
+            summaryLine={boostedBatchSummaryLine(outcomes.flatMap(o => o.status === "planned" ? [notices[o.ref]] : []), summary.failed, "scheduled") ?? batchPostSummaryLine(summary)}
+            notices={notices}
             retryable={summary.retryable}
             onRetry={retry}
             retryCostLabel={retryCostLabel}

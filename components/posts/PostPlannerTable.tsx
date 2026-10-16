@@ -3640,7 +3640,12 @@ function Row({
         // share a line whenever the column is wide enough (it is, at every
         // width the 4-column grid applies) and fall back to today's stack
         // when it is not.
-        className="col-start-2 flex min-w-0 flex-wrap items-center gap-1.5 sm:col-start-3"
+        // A held row's chip ("Waiting for approval · approve by ...") takes
+        // the row's full width on a phone; its date moves to its own line
+        // below (B13: at 320px the chip had ~100px and its text spilled).
+        // On that line the date sits flush under the chip: `-ml-4` cancels the
+        // trigger's hover-only calendar icon, which is invisible but 16px wide.
+        className={`col-start-2 flex min-w-0 flex-wrap items-center gap-1.5 sm:col-start-3 ${heldNow ? "col-span-2 sm:col-span-1" : ""}`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -3747,7 +3752,9 @@ function Row({
         data-testid="planner-date-cell"
         className={providerTimes.length
           ? "col-start-2 col-span-2 row-start-3 sm:col-start-2 sm:col-span-3 sm:row-start-2 min-w-0 flex flex-col gap-1"
-          : "col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"}
+          : heldNow
+            ? "col-start-2 col-span-2 row-start-3 -ml-4 sm:col-start-4 sm:col-span-1 sm:row-start-auto sm:ml-0 min-w-0 flex justify-start"
+            : "col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"}
         // The row spreads dnd-kit's drag listeners on itself, so a press that
         // starts in this cell would otherwise arm a row drag.
         onPointerDown={(e) => e.stopPropagation()}

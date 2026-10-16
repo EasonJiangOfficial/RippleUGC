@@ -1502,6 +1502,19 @@ export async function GET(req: NextRequest) {
     : false;
 
   const providerTimes = await loadSwelloTargetDetails(scopedPosts.map(post => ({ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) })));
+  // Held Boosted rows carry the SAME approval deadline the post GET serves
+  // (spec §2.7), from ONE batched journal read for the whole page, so the
+  // planner row and the slideout never disagree.
+  const heldBoosted = scopedPosts.filter(post => post.status === "PENDING_APPROVAL" && post.premiumRail && (post.publishTransport === "SWELLO" || post.publishTransport === "SWELLO_PENDING"));
+  const heldOps = heldBoosted.length
+    ? await prisma.swelloOperation.findMany({ where: { scheduledPostId: { in: heldBoosted.map(post => post.id) } }, select: { ...APPROVAL_DEADLINE_OP_SELECT, scheduledPostId: true }, orderBy: { id: "asc" } })
+    : [];
+  const listNow = new Date();
+  const approvalByPost = new Map(heldBoosted.map(post => {
+    const ops = heldOps.filter(op => op.scheduledPostId === post.id);
+    const deadline = swelloApprovalDeadline(post, ops);
+    return [post.id, { approvalDeadline: deadline?.toISOString() ?? null, approvalTooLate: isApprovalTooLate(post, ops, listNow) }] as const;
+  }));
   const postsWithThumbnails = scopedPosts.map((post) => {
     // getPublicUrlSafe, not getPublicUrl: this maps EVERY planner row, so a
     // single unresolvable thumbnail used to throw out of the map and 500 the
@@ -1511,6 +1524,7 @@ export async function GET(req: NextRequest) {
     return {
       ...post,
       targets: post.targets.map(target => ({ ...target, ...(providerTimes.get(post.id)?.get(target.connectedAccount.id) ?? { remoteScheduledFor: null }) })),
+      ...approvalByPost.get(post.id),
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
@@ -1566,3 +1580,4 @@ export async function GET(req: NextRequest) {
   });
 }
 import { loadSwelloTargetDetails } from "@/lib/swello/target-schedule";
+import { APPROVAL_DEADLINE_OP_SELECT, isApprovalTooLate, swelloApprovalDeadline } from "@/lib/swello/approval-deadline";
