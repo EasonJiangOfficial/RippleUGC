@@ -2510,6 +2510,16 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // ═══ Scheduled post whose accepted cut plays ONCE (owner 2026-10-16) ═══
+  {
+    slug: "planner-slideout-editor-cut-scheduled",
+    path: "/review/harness/planner-editor-cut?state=scheduled",
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.getByTestId("editor-delivery-card").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(400);
+    },
+  },
   // ═══ Planner draft with an editor's delivered cut: before / after Use ═══
   ...(["before", "after"] as const).map((state) => ({
     slug: `planner-slideout-editor-cut-${state}`,
