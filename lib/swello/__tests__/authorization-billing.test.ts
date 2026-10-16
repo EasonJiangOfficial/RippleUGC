@@ -112,6 +112,16 @@ it("revalidates the shared three-hour Boosted lead time before debit", async () 
   expect(f.debit).not.toHaveBeenCalled();
   expect(f.operations).toHaveLength(0);
 });
+// Owner, 2026-10-16: "nothing was sent to swello". The earliest slot the door
+// allowed (now + 3h) reached authorization 0.2 s later and was refused.
+it("accepts the earliest door slot a moment after the save", async () => {
+  f.source.scheduledAt = new Date(Date.now() + 3 * 3_600_000 - 1_000).toISOString();
+  await expect(run()).resolves.toMatchObject({ replayed: false });
+});
+it("still refuses a lead past the five-minute pipeline grace", async () => {
+  f.source.scheduledAt = new Date(Date.now() + 3 * 3_600_000 - 6 * 60_000).toISOString();
+  await expect(run()).rejects.toMatchObject({ reason: "LEAD_TIME" });
+});
 it.each(["version", "total", "allocation"])("persisted parser fails closed on corrupt %s", async corruption => {
   await run();
   if (corruption === "version") f.stamp.credit.billing.version = 99;

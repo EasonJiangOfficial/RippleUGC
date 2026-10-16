@@ -42,6 +42,22 @@ export const BOOSTED_MIN_LEAD_MS = 3 * 60 * 60 * 1000;
 /** The same value in minutes, for `DateTimePicker`'s `minLeadMinutes` prop. */
 export const BOOSTED_MIN_LEAD_MINUTES = BOOSTED_MIN_LEAD_MS / 60_000;
 
+/**
+ * How much of the 3 hours the steps AFTER the door may see used up: Swello
+ * authorization, the dispatcher's send, and the pending retry sweep.
+ *
+ * Owner, 2026-10-16: *"nothing was sent to swello"*. The picker offered the
+ * earliest slot, now + 3h; the save passed the door; authorization ran 0.2 s
+ * later, measured 2h59m59.8s and refused LEAD_TIME. Nothing was logged and
+ * nothing retried, so the post never reached the posting partner. The door
+ * keeps the owner's 3-hour rule exactly; the later checks allow the seconds
+ * (or, for a retry, minutes) a saved post takes to reach them.
+ */
+export const BOOSTED_PIPELINE_GRACE_MS = 5 * 60 * 1000;
+
+/** The lead a boosted post must still have once it is past the door. */
+export const BOOSTED_PIPELINE_MIN_LEAD_MS = BOOSTED_MIN_LEAD_MS - BOOSTED_PIPELINE_GRACE_MS;
+
 /** What decides the buffer. Every field is optional except the rail. */
 export interface LeadTimeInput {
   /** True when this post goes out on the BOOSTED (partner) rail. */

@@ -38,15 +38,20 @@ it("isolates a too-soon CAS failure and continues with later siblings", async ()
   expect(result[1]).toEqual({ postId: "future", result: { status: "RECEIPT_PENDING" } });
 });
 
-it("selects only exact pending Drive ownership and retries the same post", async () => {
+it("selects exact pending Drive ownership, or a row never authorized, and retries the same post", async () => {
   await expect(retryPendingDriveSwelloPosts({ userId: "creator" })).resolves.toEqual([
     { postId: "drive-post", result: { status: "RECEIPT_PENDING" } },
   ]);
+  // Moved 2026-10-16: the sweep was Drive-only; a never-authorized row of any
+  // source is now retried too (owner: "nothing was sent to swello").
   expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
     where: expect.objectContaining({
       userId: "creator", status: "SCHEDULED", publishTransport: "SWELLO_PENDING",
       publishJobId: null, publishHandoff: null,
-      video: { is: { driveFileId: { not: null } } },
+      OR: [
+        { video: { is: { driveFileId: { not: null } } } },
+        { swelloOperations: { none: {} } },
+      ],
     }),
   }));
   expect(mocks.findMany.mock.calls[0][0].take).toBe(10);
@@ -75,4 +80,26 @@ it("leaves a transient failure eligible for a later successful sweep", async () 
   expect((await retryPendingDriveSwelloPosts())[0].result).toEqual({ status: "ERROR" });
   expect((await retryPendingDriveSwelloPosts())[0].result).toEqual({ status: "RECEIPT_PENDING" });
   expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { updatedAt: expect.any(Date) } }));
+});
+
+// Owner, 2026-10-16: "nothing was sent to swello". A non-Drive Boosted post
+// whose save-time submit was BLOCKED sat SWELLO_PENDING with nothing retrying.
+it("also retries any pending Boosted row that never reached authorization", async () => {
+  mocks.findMany.mockResolvedValue([{ id: "editor-cut-post", userId: "creator", scheduledAt: new Date("2099-01-01T00:00:00Z") }]);
+  await retryPendingDriveSwelloPosts();
+  expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({
+      status: "SCHEDULED",
+      publishTransport: "SWELLO_PENDING",
+      OR: expect.arrayContaining([{ swelloOperations: { none: {} } }]),
+    }),
+  }));
+  expect(mocks.submit).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "editor-cut-post" });
+});
+
+it("submits, not fails, a row just under three hours out (inside the pipeline grace)", async () => {
+  mocks.findMany.mockResolvedValue([{ id: "edge", userId: "creator", scheduledAt: new Date(Date.now() + 3 * 3_600_000 - 60_000) }]);
+  await retryPendingDriveSwelloPosts();
+  expect(mocks.submit).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "edge" });
+  expect(mocks.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
 });

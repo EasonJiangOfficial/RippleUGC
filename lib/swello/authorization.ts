@@ -16,7 +16,7 @@ import { isPostVideoOwner } from "./post-video-owner";
 import { swelloScheduleDispatchConfig } from "./config";
 import { validateSwelloScheduleInput } from "./client";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
-import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 
 export const SWELLO_AUTHORIZATION_KIND = "ripple-swello-authorized-v1";
@@ -135,7 +135,7 @@ export async function authorizeSwelloSchedule(input: {
       const source = await buildSwelloScheduleSnapshotInTx(tx, input);
       if (hash(source.video) !== hash(initialMedia)) return refuse("SOURCE_CHANGED");
       const lead = +new Date(source.scheduledAt) - Date.now();
-      if (lead < BOOSTED_MIN_LEAD_MS) return refuse("LEAD_TIME");
+      if (lead < BOOSTED_PIPELINE_MIN_LEAD_MS) return refuse("LEAD_TIME");
       if (lead > 120 * 86_400_000) return refuse("INVALID_INPUT");
       const current = await tx.scheduledPost.findUniqueOrThrow({ where: { id: input.scheduledPostId }, select: { publishTransport: true } });
       if (current.publishTransport !== null && current.publishTransport !== "SWELLO" && current.publishTransport !== SWELLO_PENDING_TRANSPORT) return refuse("TRANSPORT_OWNED");
