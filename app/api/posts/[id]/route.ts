@@ -1840,13 +1840,21 @@ async function patchHandler(
   ) {
     const outcome = await rescheduleNeverSentPending({ scheduledPostId: id, userId: userId!, scheduledAt: new Date(scheduledAt) });
     if (outcome.status === "REFUSED") return NextResponse.json(outcome.body, { status: outcome.httpStatus });
+    if (outcome.status === "HELD") {
+      publishPostEvent(id, { status: "PENDING_APPROVAL" });
+      return NextResponse.json({ success: true, rescheduled: true, held: true });
+    }
     if (outcome.status === "RESCHEDULED") {
       publishPostEvent(id, { status: "SCHEDULED" });
-      const confirmed = outcome.submit.status === "RECEIPT_PENDING";
-      return NextResponse.json(
-        { success: true, rescheduled: true, swello: outcome.submit.status, ...(confirmed ? {} : { scheduleWarning: "Your new time was saved. Sending it to the posting partner is still pending; Ripple retries it automatically." }) },
-        { status: confirmed ? 200 : 202 },
-      );
+      const submit = outcome.submit;
+      if (submit.status === "RECEIPT_PENDING") return NextResponse.json({ success: true, rescheduled: true, swello: submit.status });
+      // Say what happened: the time is saved either way.
+      if (submit.status === "REFUSED") return NextResponse.json({ error: submit.message, code: "SWELLO_REFUSED", swello: submit.status }, { status: 409 });
+      if (submit.status === "DISABLED") return NextResponse.json({ error: "Your new time is saved, but sending to the posting partner is switched off right now.", code: "SWELLO_DISABLED", swello: submit.status }, { status: 503 });
+      const scheduleWarning = submit.status === "PENDING_CONFIRMATION"
+        ? "Sent to the posting partner. Waiting for them to confirm."
+        : `Your new time is saved, but it was not sent yet${submit.status === "BLOCKED" ? ` (${submit.reason})` : ""}. Ripple retries it automatically.`;
+      return NextResponse.json({ success: true, rescheduled: true, swello: submit.status, scheduleWarning }, { status: 202 });
     }
   }
 

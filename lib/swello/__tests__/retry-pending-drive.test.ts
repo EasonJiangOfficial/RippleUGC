@@ -23,7 +23,8 @@ it("records an actionable state when a retry is now inside the three-hour window
     scheduledPostId: "drive-post",
     message: expect.stringContaining("Pick a later time"),
   }) });
-  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ dedupeKey: "swello-drive-lead-time:drive-post" }));
+  // Moved 2026-10-16: the key is per slot, so a second too-late slot notifies again.
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ dedupeKey: expect.stringMatching(/^swello-drive-lead-time:drive-post:\d+$/) }));
   expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
 });
 

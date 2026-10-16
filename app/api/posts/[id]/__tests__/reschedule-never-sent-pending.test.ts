@@ -32,9 +32,30 @@ it("a FAILED never-sent row is rescheduled and sent: 200, no legacy write", asyn
   expect(f.write).not.toHaveBeenCalled();
 });
 
-it("an unconfirmed send answers 202 so the slideout says it is pending", async () => {
-  f.resched.mockResolvedValue({ status: "RESCHEDULED", submit: { status: "BLOCKED", reason: "X" } });
-  expect((await run({ scheduledAt: LATER })).status).toBe(202);
+it("a blocked send answers 202 and names the reason", async () => {
+  f.resched.mockResolvedValue({ status: "RESCHEDULED", submit: { status: "BLOCKED", reason: "CREDIT_REFUSED" } });
+  const res = await run({ scheduledAt: LATER });
+  expect(res.status).toBe(202);
+  expect((await res.json()).scheduleWarning).toContain("CREDIT_REFUSED");
+});
+
+it("a Swello refusal is an error with Swello's own sentence, never 'pending'", async () => {
+  f.resched.mockResolvedValue({ status: "RESCHEDULED", submit: { status: "REFUSED", reason: "SLOT", message: "Swello is full then. Next slot 10:00.", groupId: "g", operations: [] } });
+  const res = await run({ scheduledAt: LATER });
+  expect(res.status).toBe(409);
+  expect(await res.json()).toMatchObject({ code: "SWELLO_REFUSED", error: "Swello is full then. Next slot 10:00." });
+});
+
+it("disabled sending is a 503, not 'pending'", async () => {
+  f.resched.mockResolvedValue({ status: "RESCHEDULED", submit: { status: "DISABLED" } });
+  expect((await run({ scheduledAt: LATER })).status).toBe(503);
+});
+
+it("a re-held post answers 200 held, so the slideout shows Approve", async () => {
+  f.resched.mockResolvedValue({ status: "HELD" });
+  const res = await run({ scheduledAt: LATER });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ rescheduled: true, held: true });
 });
 
 it("passes a refusal through with its status and code", async () => {

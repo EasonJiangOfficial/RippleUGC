@@ -6,6 +6,7 @@ import { assertBoostedSlotInTx, BoostedSlotRefusal, checkBoostedSlot } from "./b
 import { getBoostedLimits } from "./capabilities";
 import { submitReadySwelloPost, type SwelloReadyPostResult } from "./ready-post";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
+import { postNeedsApproval } from "@/lib/approval/gate";
 
 /**
  * "Reschedule" for a FAILED Boosted post that never reached Swello.
@@ -21,11 +22,21 @@ import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
  * normal path applies to a boosted time is checked here first (the 3-hour
  * door, the trial, the boosted slots), and the write is one CAS under the
  * post's lock with zero SwelloOperations, then Swello is submitted.
+ *
+ * ⛳ APPROVAL. A post that needs approval (the creator's own "Require approval
+ * before publishing", or a brand gate) is re-held exactly as the normal FAILED
+ * reschedule re-holds it: PENDING_APPROVAL, targets PENDING_APPROVAL, and the
+ * ordinary held-boosted shape of a null transport (the approval release only
+ * claims a null-transport row, then selects and submits Swello). That one CAS
+ * runs after every check, so no FAILED row ever loses the marker.
  */
 export type NeverSentRescheduleResult =
   | { status: "NOT_ELIGIBLE" }
   | { status: "REFUSED"; httpStatus: number; body: Record<string, unknown> }
+  | { status: "HELD" }
   | { status: "RESCHEDULED"; submit: SwelloReadyPostResult | { status: "ERROR" } };
+
+const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
 export async function rescheduleNeverSentPending(input: {
   scheduledPostId: string;
@@ -45,6 +56,11 @@ export async function rescheduleNeverSentPending(input: {
     };
   }
 
+  // Authorization refuses past 120 days; say so before saving, not after.
+  if (scheduledAt.getTime() - now > MAX_LEAD_MS) {
+    return { status: "REFUSED", httpStatus: 400, body: { error: "Boosted posts can be scheduled up to 120 days ahead.", code: "BOOSTED_MAX_LEAD_TIME" } };
+  }
+
   const owner = await prisma.user.findUnique({ where: { id: userId }, select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true } });
   if (owner && owner.adminRole !== "ADMIN" && unpaidTrialOverAt(owner, scheduledAt)) {
     return {
@@ -62,7 +78,7 @@ export async function rescheduleNeverSentPending(input: {
     return { status: "REFUSED", httpStatus: refusal.status, body: refusal.body() };
   }
 
-  let written: boolean;
+  let written: false | "SCHEDULED" | "HELD";
   try {
     written = await prisma.$transaction(async (tx) => {
       // The route's lock order: User -> Campaign -> ScheduledPost.
@@ -73,23 +89,32 @@ export async function rescheduleNeverSentPending(input: {
       await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${id} FOR UPDATE`;
       if ((await tx.swelloOperation.count({ where: { scheduledPostId: id } })) > 0) return false;
       await assertBoostedSlotInTx(tx, slot);
+      const gate = await tx.scheduledPost.findUnique({
+        where: { id },
+        select: { creatorRequireApproval: true, campaign: { select: { id: true, brandId: true, requireApproval: true, approvalMode: true, brand: { select: { orgType: true } } } } },
+      });
+      if (!gate) return false;
+      const hold = postNeedsApproval(gate.campaign, { creatorRequireApproval: gate.creatorRequireApproval });
       const cas = await tx.scheduledPost.updateMany({
         where: { id, userId, status: "FAILED", premiumRail: true, publishTransport: SWELLO_PENDING_TRANSPORT, publishJobId: null, publishHandoff: null },
-        data: { scheduledAt, status: "SCHEDULED" },
+        data: hold ? { scheduledAt, status: "PENDING_APPROVAL", publishTransport: null } : { scheduledAt, status: "SCHEDULED" },
       });
       if (cas.count !== 1) return false;
-      // Snapshot refuses any target that is not SCHEDULED; nothing was sent.
+      // Nothing was sent, so no target has a provider id. The snapshot needs
+      // every target SCHEDULED; a re-hold pins them PENDING_APPROVAL.
       await tx.postTarget.updateMany({
-        where: { scheduledPostId: id, status: "FAILED", providerPostId: null, platformPostId: null, publishedAt: null },
-        data: { status: "SCHEDULED" },
+        where: { scheduledPostId: id, status: { in: hold ? ["SCHEDULED", "FAILED"] : ["FAILED"] }, providerPostId: null, platformPostId: null, publishedAt: null },
+        data: { status: hold ? "PENDING_APPROVAL" : "SCHEDULED" },
       });
-      return true;
+      return hold ? "HELD" : "SCHEDULED";
     });
   } catch (error) {
     if (error instanceof BoostedSlotRefusal) return { status: "REFUSED", httpStatus: error.status, body: error.body() };
     throw error;
   }
   if (!written) return { status: "NOT_ELIGIBLE" };
+  // Held: the creator's (or brand's) Approve selects and submits Swello.
+  if (written === "HELD") return { status: "HELD" };
 
   let submit: SwelloReadyPostResult | { status: "ERROR" };
   try {

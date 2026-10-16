@@ -7,7 +7,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
-  user: vi.fn(), trial: vi.fn(), targets: vi.fn(), postLog: vi.fn(), check: vi.fn(), assert: vi.fn(), limits: vi.fn(), submit: vi.fn(),
+  gate: null as unknown, user: vi.fn(), trial: vi.fn(), targets: vi.fn(), postLog: vi.fn(), check: vi.fn(), assert: vi.fn(), limits: vi.fn(), submit: vi.fn(),
   tx: { scheduledPost: { findUnique: vi.fn(), updateMany: vi.fn() }, $queryRaw: vi.fn(), swelloOperation: { count: vi.fn() }, postTarget: { updateMany: vi.fn() } },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
@@ -35,7 +35,8 @@ beforeEach(() => {
   m.limits.mockResolvedValue({});
   m.submit.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
   m.postLog.mockResolvedValue({});
-  m.tx.scheduledPost.findUnique.mockResolvedValue({ campaignId: "c1" });
+  m.gate = { creatorRequireApproval: false, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
+  m.tx.scheduledPost.findUnique.mockImplementation(async (args: { select: Record<string, unknown> }) => ("creatorRequireApproval" in args.select ? m.gate : { campaignId: "c1" }));
   m.tx.$queryRaw.mockResolvedValue([]);
   m.tx.swelloOperation.count.mockResolvedValue(0);
   m.tx.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
@@ -97,4 +98,21 @@ it("logs a BLOCKED submit on the post (the sweep retries it)", async () => {
   m.submit.mockResolvedValue({ status: "BLOCKED", reason: "LEAD_TIME" });
   await expect(run()).resolves.toMatchObject({ status: "RESCHEDULED", submit: { status: "BLOCKED" } });
   expect(m.postLog).toHaveBeenCalledWith({ data: expect.objectContaining({ scheduledPostId: "p1", level: "WARN", message: expect.stringContaining("LEAD_TIME") }) });
+});
+
+// Owner's own post has "Require approval before publishing" on.
+it("re-holds a post that needs approval: PENDING_APPROVAL, held-boosted shape, no submit", async () => {
+  m.gate = { creatorRequireApproval: true, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
+  const at = LATER();
+  await expect(run(at)).resolves.toEqual({ status: "HELD" });
+  const cas = m.tx.scheduledPost.updateMany.mock.calls[0][0];
+  expect(cas.where).toMatchObject({ status: "FAILED", publishTransport: "SWELLO_PENDING" });
+  expect(cas.data).toEqual({ scheduledAt: at, status: "PENDING_APPROVAL", publishTransport: null });
+  expect(m.tx.postTarget.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "PENDING_APPROVAL" } }));
+  expect(m.submit).not.toHaveBeenCalled();
+});
+
+it("refuses a time past the 120-day horizon before any write", async () => {
+  await expect(run(new Date(Date.now() + 121 * 86_400_000))).resolves.toMatchObject({ status: "REFUSED", httpStatus: 400, body: { code: "BOOSTED_MAX_LEAD_TIME" } });
+  expect(m.tx.scheduledPost.updateMany).not.toHaveBeenCalled();
 });
