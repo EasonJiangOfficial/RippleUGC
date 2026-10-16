@@ -18,14 +18,14 @@ const tx = {
   editRequest: { findMany: async () => [], findUnique: async () => null },
   postEditAsset: { count: async () => 0 },
   creditAccount: { findUnique: async () => ({ id: "credit" }) },
-  creditLedgerEntry: { findUnique: async ({ where }: any) => f.ledger.has(where.idempotencyKey) ? { id: where.idempotencyKey } : null },
+  creditLedgerEntry: { findUnique: async ({ where }: any) => f.ledger.has(where.idempotencyKey) ? { id: where.idempotencyKey } : null, findMany: async ({ where }: any) => where.idempotencyKey.in.filter((key: string) => f.ledger.has(key)).map((key: string) => ({ idempotencyKey: key })) },
   postTarget: { findMany: async () => f.targets, updateMany: async ({ data }: any) => { f.targets.forEach(t => Object.assign(t, data)); }, update: async ({ where, data }: any) => Object.assign(f.targets.find(t => t.id === where.id), data), count: async ({ where }: any) => f.targets.filter(t => t.status !== where.status.not).length },
   swelloOperation: {
     findMany: async () => f.operations.map(op => ({ ...op })),
     update: async ({ where, data }: any) => Object.assign(f.operations.find(op => op.id === where.id), data, data.version ? { version: (f.operations.find(op => op.id === where.id).version ?? 0) + 1 } : {}),
     create: async ({ data }: any) => { const row = { id: `c${++f.seq}`, version: 0, firstAttemptAt: null, attemptToken: null, leaseExpiresAt: null, ...data }; f.operations.push(row); return row; },
   },
-  swelloAccountMapping: { findUnique: async ({ where }: any) => { const t = f.stamp.source.targets.find((t: any) => t.accountMappingId === where.id); return { creatorMappingId: "creator", remoteAccountId: t.remoteAccountId, platform: t.platform, connectedAccountId: t.connectedAccountId, creatorMapping: { creatorUserId: "user", campaignId: "campaign" }, connectedAccount: { userId: "user", campaignId: "campaign", platform: t.platform, provider: "PARTNER", providerAccountId: String(t.remoteAccountId) } }; } },
+  swelloAccountMapping: { findUnique: async ({ where }: any) => { const t = f.stamp.source.targets.find((t: any) => t.accountMappingId === where.id); return { creatorMappingId: "creator", remoteAccountId: t.remoteAccountId, platform: t.platform, connectedAccountId: t.connectedAccountId, creatorMapping: { creatorUserId: "user", campaignId: "campaign" }, connectedAccount: { userId: "user", campaignId: "campaign", platform: t.platform, provider: "PARTNER", providerAccountId: String(t.remoteAccountId), username: `fixture_${t.platform.toLowerCase()}` } }; } },
   postLog: { create: vi.fn() },
 };
 vi.mock("@/lib/prisma", () => ({ prisma: {
@@ -127,9 +127,54 @@ describe("refund of an unposted group", () => {
     expect(f.refund).toHaveBeenCalledTimes(2);
     expect(f.post.publishTransport).toBe("SWELLO");
   });
-  it("refunds nothing while a sibling is still live", async () => {
+  it("finding (2): refunds a refused account's share AT ITS REFUSAL while a sibling stays live, names the account, never twice", async () => {
     setup([REFUSED, {}]);
-    expect(await refundUnpostedSwelloGroupInTx(tx as never, "post")).toBe(0); expect(f.refund).not.toHaveBeenCalled();
+    expect(await refundUnpostedSwelloGroupInTx(tx as never, "post")).toBe(1);
+    expect(f.refund).toHaveBeenCalledTimes(1);
+    expect(f.refund.mock.calls[0][1]).toMatchObject({ refType: "SCHEDULED_POST", refId: "post", credits: 1, idempotencyKey: "swello:share:s0", memo: "Boosted post: @fixture_instagram on Instagram was not scheduled" });
+    expect(tx.postLog.create).toHaveBeenCalledWith({ data: { scheduledPostId: "post", level: "INFO", message: "Boosted posting: 1 credits returned for @fixture_instagram on Instagram, which was not scheduled." } });
+    // The live sibling keeps its share; the transport marker is restored.
+    expect([...f.ledger.entries()]).toEqual([["swello:share:s0", 1]]);
+    expect(f.post.publishTransport).toBe("SWELLO");
+    // A second sweep (or a retry) finds the key: nothing again.
+    expect(await refundUnpostedSwelloGroupInTx(tx as never, "post")).toBe(0);
+    expect(f.refund).toHaveBeenCalledTimes(1);
+  });
+  it("finding (2): refused, refunded at refusal, then the group is cancelled: DELETE only the live one, exact total, no second share refund", async () => {
+    setup([REFUSED, {}]);
+    await refundUnpostedSwelloGroupInTx(tx as never, "post");
+    const result = await cancelRemoteSwelloPost(scope);
+    expect(f.cancel).toHaveBeenCalledTimes(1); expect(f.cancel).toHaveBeenCalledWith(101);
+    expect(result.results).toEqual([expect.objectContaining({ status: "CANCEL_CONFIRMED" })]);
+    expect([...f.ledger.entries()]).toEqual([["swello:share:s0", 1], ["swello:remote-cancel:c1", 0.5]]);
+    expect(f.refund.mock.calls.map(call => call[1].memo)).toEqual(["Boosted post: @fixture_instagram on Instagram was not scheduled", "Boosted post: @fixture_tiktok on TikTok cancelled with the posting partner"]);
+    expect(refunded()).toBe(1.5); expect(f.post.status).toBe("CANCELLED");
+  });
+  it("finding (2): a refusal that refunds its share WHILE a cancel is in flight never wedges the cancel (FUNDING_CHANGED)", async () => {
+    const UNKNOWN = { state: "UNKNOWN", remoteContentId: null, remotePostId: null, receiptObservedAt: null, receiptConfirmedAt: null };
+    setup([{}, UNKNOWN]);
+    const deleteOnce = f.cancel.getMockImplementation()!;
+    f.cancel.mockImplementationOnce(async (contentId: number) => {
+      // The unknown-schedule sweep settles s1 NOT_RECEIVED between the cancel's
+      // first transaction and its finalize: REFUSED, share back at once.
+      Object.assign(f.operations.find(op => op.id === "s1"), { state: "REFUSED", refusalCode: "NOT_RECEIVED" });
+      expect(await refundUnpostedSwelloGroupInTx(tx as never, "post")).toBe(0.5);
+      return deleteOnce(contentId);
+    });
+    const result = await cancelRemoteSwelloPost(scope);
+    expect(result.results).toEqual([expect.objectContaining({ status: "CANCEL_CONFIRMED" })]);
+    expect([...f.ledger.entries()]).toEqual([["swello:share:s1", 0.5], ["swello:remote-cancel:c1", 1]]);
+    expect(refunded()).toBe(1.5);
+    // A later cancel retires the refused sibling locally and refunds nothing more.
+    await cancelRemoteSwelloPost(scope);
+    expect(refunded()).toBe(1.5); expect(f.refund).toHaveBeenCalledTimes(2);
+    expect(f.post.status).toBe("CANCELLED");
+  });
+  it("finding (2): refunded at refusal, then the dead group is retired for a reschedule: nothing refunded twice", async () => {
+    setup([REFUSED, REFUSED]);
+    expect(await refundUnpostedSwelloGroupInTx(tx as never, "post")).toBe(1.5);
+    expect(await retireDeadSwelloGroupInTx(tx as never, scope)).toEqual({ retired: 2, refundedCredits: 0 });
+    expect(f.refund).toHaveBeenCalledTimes(2); expect(refunded()).toBe(1.5);
   });
   it("logs instead of refunding (and never throws) when the ledger drifted", async () => {
     setup([REFUSED, REFUSED]); f.charged = 3;

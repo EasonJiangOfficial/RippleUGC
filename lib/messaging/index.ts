@@ -4,6 +4,7 @@ import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelSwelloGroupAndRefund, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
 import { APPROVAL_DEADLINE_OP_SELECT, BOOSTED_APPROVAL_TOO_LATE, BOOSTED_APPROVAL_TOO_LATE_COPY, isApprovalTooLate } from "@/lib/swello/approval-deadline";
 import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
+import { confirmationRequiredWarning } from "@/lib/swello/confirmation-warning-codes";
 import { BOOSTED_PIPELINE_MIN_LEAD_MS, earliestScheduleMs, leadTimeRefusal, scheduleLeadTime } from "@/lib/scheduling/lead-time";
 /**
  * Provider-agnostic messaging dispatcher for Auto Feedback (pre-publish brand
@@ -1137,7 +1138,10 @@ async function submitApprovedToSwello(userId: string, postId: string): Promise<P
       console.warn(`[messaging] Swello blocked approved post ${postId}: ${result.reason}`);
       return { swello: result.status, scheduleWarning: swelloRefusalCopy(result.reason) };
     }
-    return { swello: result.status, scheduleWarning: "Approved and sent to the posting partner. Waiting for them to confirm." };
+    // A 409 needs_confirmation is not "waiting for the partner": the creator
+    // must confirm in Ripple ('Confirm your Boosted post', dispatcher.ts).
+    const confirm = confirmationRequiredWarning(result.operations.map(op => op.result));
+    return { swello: result.status, scheduleWarning: confirm ? `Approved. ${confirm}` : "Approved and sent to the posting partner. Waiting for them to confirm." };
   } catch (err) {
     console.error(`[messaging] Swello confirmation pending for approved post ${postId}`, err);
     return { swello: "ERROR", scheduleWarning: "Approved, but it could not be sent to the posting partner yet. Ripple tries again in a few minutes." };

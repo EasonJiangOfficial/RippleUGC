@@ -121,6 +121,28 @@ describe("APPROVE a held Boosted post that is at Swello", () => {
     expect(store.post.status).toBe("SCHEDULED");
     expect(m.submit).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "held" });
   });
+  it("finding (3): a send that asked for confirmation says the creator must confirm in Ripple, never 'waiting for them'", async () => {
+    const approveWith = async (results: Array<Record<string, unknown>>) => {
+      seed({ publishTransport: "SWELLO_PENDING" });
+      store.ops = [];
+      m.submit.mockResolvedValueOnce({ status: "PENDING_CONFIRMATION", groupId: "g", operations: results.map((result, i) => ({ operationId: `op${i}`, result })) });
+      return handleApprovalDecision("held", null, "APPROVED", "creator", "Creator");
+    };
+    const asked = { status: "CONFIRMATION_REQUIRED" };
+    const blocked = { status: "SKIPPED", reason: "NOT_AUTHORIZED", detail: "INVALID_AUTHORIZATION" };
+    // The siblings were never sent: nothing posts until the creator confirms.
+    const none = await approveWith([asked, blocked, blocked]);
+    expect(none).toMatchObject({ success: true, swello: "PENDING_CONFIRMATION" });
+    expect(none.scheduleWarning).toBe("Approved. The posting partner asked you to confirm this post first. Open the post in Ripple to review it and confirm, or pick a new time. Nothing posts until you confirm.");
+    // An account already accepted will post on its own: never claim nothing posts.
+    const some = await approveWith([{ status: "RECEIPT_PENDING" }, asked, blocked]);
+    expect(some.scheduleWarning).toContain("Open the post in Ripple to review it and confirm");
+    expect(some.scheduleWarning).toContain("The accounts waiting on your confirmation do not post until you confirm.");
+    expect(some.scheduleWarning).not.toContain("Nothing posts");
+    for (const res of [none, some]) expect(res.scheduleWarning).not.toMatch(/waiting for them|swello/i);
+    // No confirmation asked (a timed-out send): the old sentence is still true.
+    expect((await approveWith([{ status: "RECEIPT_PENDING" }, { status: "UNKNOWN" }])).scheduleWarning).toBe("Approved and sent to the posting partner. Waiting for them to confirm.");
+  });
   it("a cut swapped since the read is never approved", async () => {
     const original = store.post;
     vi.mocked((await import("@/lib/prisma")).prisma.scheduledPost.findUnique).mockResolvedValueOnce({ ...original, videoId: "old-cut" } as never);

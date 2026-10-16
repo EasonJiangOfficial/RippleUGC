@@ -213,7 +213,8 @@ export async function dispatchSwelloSchedule(
       // input refusal after a validated claim means corruption: it stays
       // UNKNOWN for review, never a refund.)
       // The code stays in refusalCode; the creator reads only the sentence.
-      const message = `Boosted posting: Swello refused this post for one account. ${swelloRefusalCopy(verdict.code)}`;
+      // This sentence is also the save's scheduleWarning toast: no "Swello".
+      const message = `Boosted posting: the posting partner refused this post for one account. ${swelloRefusalCopy(verdict.code)}`;
       return await settled(lease, verdict.code, message) ?? { status: "UNKNOWN" };
     } else if (verdict.kind === "RETRYABLE") {
       // Not processed. A resend still waits for Retry-After and a feed check.

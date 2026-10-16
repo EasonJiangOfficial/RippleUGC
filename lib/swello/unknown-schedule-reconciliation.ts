@@ -6,8 +6,8 @@ import { SwelloClient } from "./client";
 import type { SwelloConfig } from "./config";
 import type { SwelloPost } from "./types";
 import { parseSwelloScheduleAuthorization } from "./authorization";
-import { refundUnpostedSwelloGroupInTx } from "./remote-cancellation";
-import { SWELLO_RETRY_PREFIX } from "./errors";
+import { refundUnpostedSwelloGroupInTx, swelloAccountLabels } from "./remote-cancellation";
+import { isDeadSwelloSchedule, isNotLiveSwelloSchedule, SWELLO_RETRY_PREFIX } from "./errors";
 import { swelloRefusalCopy } from "./refusal-copy";
 
 const TX = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
@@ -167,8 +167,10 @@ export async function settleUncertainSwelloSchedule(
  * transaction (which must already hold the post, target and operation locks):
  * the operation becomes REFUSED with `refusalCode`, its target FAILED, the post
  * rolls up once every target is terminal (all-cancelled stays with the
- * cancellation flow), and the post gets one PostLog. Never sends. Once nothing
- * of the live group can post, the refused siblings' credits are returned.
+ * cancellation flow), and the post gets one PostLog. Never sends. The refused
+ * account's credit share is returned in this same transaction, even while its
+ * siblings stay live (refundUnpostedSwelloGroupInTx), so a crash anywhere in
+ * it rolls back the refund with the state, and a retry does both once.
  * Shared by NOT_RECEIVED reconciliation, the dispatcher's send-time slot
  * refusal and documented Swello errors, and settled skipped intents.
  * The caller sends `notifySwelloScheduleRefused` after commit.
@@ -196,17 +198,51 @@ export async function refuseSwelloScheduleInTx(
   return { userId: post?.userId ?? null, refundedCredits };
 }
 
-/** The creator's notice for a refused send (in-app + email), once per
- * operation. Best effort: a failed notification never undoes the settlement. */
+/** The creator's notice for refused sends (in-app + email): ONE per post and
+ * revision, however many of its accounts are refused (the cause, then each
+ * SIBLING_REFUSED). A later refusal in the same revision rewrites that one
+ * notice in place with the whole story: no second row, no second email. The
+ * PostLog keeps one line per operation.
+ * Built after commit from committed facts only: REFUSED is terminal and a
+ * refund is permanent, so a later read only ever sees more, and the rewrite
+ * after a dedupe re-reads so it never shows less than the winner wrote.
+ * Credits come from the ledger (`swello:share:<op>`), so `refundedCredits` is
+ * ignored. Best effort: a failed notification never undoes the settlement. */
 export async function notifySwelloScheduleRefused(input: { userId: string | null; scheduledPostId: string; operationId: string; code: string; refundedCredits?: number; detail?: string }) {
-  if (!input.userId) return;
-  const credits = input.refundedCredits ? ` Your ${input.refundedCredits} credits were returned.` : "";
-  await createNotification({
-    userId: input.userId,
-    type: "POST_FAILED",
-    title: "Choose a new time for your Boosted post",
-    body: `${input.detail ?? swelloRefusalCopy(input.code)}${credits}`,
-    linkUrl: `/posts/${input.scheduledPostId}`,
-    dedupeKey: `swello-refused:${input.operationId}`,
-  }).catch(() => undefined);
+  const userId = input.userId;
+  if (!userId) return;
+  try {
+    const notice = await refusalNotice(input);
+    if (!notice) return;
+    const sent = await createNotification({ userId, type: "POST_FAILED", title: notice.title, body: notice.body, linkUrl: `/posts/${input.scheduledPostId}`, dedupeKey: notice.dedupeKey });
+    if (!sent.deduped) return;
+    const fresh = await refusalNotice(input);
+    if (fresh) await prisma.notification.updateMany({ where: { dedupeKey: fresh.dedupeKey, userId }, data: { title: fresh.title, body: fresh.body } });
+  } catch { /* best effort */ }
+}
+
+const SIBLING_COPY = swelloRefusalCopy("SIBLING_REFUSED");
+
+/** The one notice for this operation's revision, from committed facts. */
+async function refusalNotice(input: { scheduledPostId: string; operationId: string; detail?: string }) {
+  const all = await prisma.swelloOperation.findMany({ where: { scheduledPostId: input.scheduledPostId }, orderBy: { id: "asc" } });
+  const op = all.find(row => row.id === input.operationId);
+  if (!op) return null;
+  const group = all.filter(row => row.action === "SCHEDULE" && row.revision === op.revision);
+  const refused = group.filter(row => row.state === "REFUSED" && row.remoteContentId === null && row.remotePostId === null);
+  if (!refused.length) return null;
+  const returned = await prisma.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: refused.map(row => `swello:share:${row.id}`) } }, select: { amountCredits: true } });
+  const credits = returned.reduce((sum, row) => sum + row.amountCredits.toNumber(), 0);
+  const sentences = [...new Set(refused.map(row => row.id === op.id && input.detail ? input.detail : swelloRefusalCopy(row.refusalCode)))];
+  const reasons = (sentences.length > 1 ? sentences.filter(sentence => sentence !== SIBLING_COPY) : sentences).join(" ");
+  const dedupeKey = `swello-refused:${input.scheduledPostId}:r${op.revision}`;
+  // Live = at the partner or in flight. Anything else left in the revision is
+  // dead, or stranded for good by a refused sibling (authorized-claim).
+  if (!group.some(row => !isNotLiveSwelloSchedule(row) && !isDeadSwelloSchedule(row, all))) {
+    return { dedupeKey, title: "Choose a new time for your Boosted post", body: `${reasons} Nothing was posted.${credits > 0 ? ` Your ${credits} credits were returned.` : ""}` };
+  }
+  const labels = await swelloAccountLabels(prisma, refused.map(row => row.accountMappingId));
+  const one = refused.length === 1;
+  const names = new Intl.ListFormat("en", { type: "conjunction" }).format(refused.map(row => labels.get(row.accountMappingId)!));
+  return { dedupeKey, title: "Part of your Boosted post was not scheduled", body: `${names} ${one ? "was" : "were"} not scheduled. ${reasons}${credits > 0 ? ` ${one ? "Its" : "Their"} ${credits} credits came back.` : ""}` };
 }
