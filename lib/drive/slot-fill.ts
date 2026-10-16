@@ -36,6 +36,7 @@
  */
 
 import { VIDEO_EXTENSIONS } from "./video-file";
+import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -563,10 +564,16 @@ export function resolveFillHashtags(
  *   - "move" — the row's time already passed (it is inside the grace window,
  *     or it would not have been a candidate); the worker moves it to the
  *     Drive scheduler's next slot time (getNextScheduleTime).
+ * A BOOSTED folder keeps a time only when it is at least the 3-hour boosted
+ * floor ahead (BOOSTED_MIN_LEAD_MS); a nearer time could never reach Swello,
+ * so it moves to the next valid slot, as the new-row import does.
  */
 export function resolveFillSchedule(
   rowScheduledAt: Date,
   now: Date,
+  opts: { boosted?: boolean } = {},
 ): "keep" | "move" {
-  return rowScheduledAt.getTime() > now.getTime() ? "keep" : "move";
+  const lead = rowScheduledAt.getTime() - now.getTime();
+  if (lead <= 0) return "move";
+  return opts.boosted && lead < BOOSTED_MIN_LEAD_MS ? "move" : "keep";
 }
