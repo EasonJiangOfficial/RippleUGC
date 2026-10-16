@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ posts: vi.fn(), candidates: vi.fn(), known: vi.fn(), opRow: vi.fn(), current: vi.fn(), opUpdate: vi.fn(), target: vi.fn(), targetUpdate: vi.fn(), targets: vi.fn(), post: vi.fn(), postUpdate: vi.fn(), log: vi.fn(), raw: vi.fn(), schedule: vi.fn(), refund: vi.fn(), notify: vi.fn() }));
+const f = vi.hoisted(() => ({ posts: vi.fn(), candidates: vi.fn(), known: vi.fn(), opRow: vi.fn(), current: vi.fn(), opUpdate: vi.fn(), target: vi.fn(), targetUpdate: vi.fn(), targets: vi.fn(), post: vi.fn(), postUpdate: vi.fn(), log: vi.fn(), raw: vi.fn(), schedule: vi.fn(), refund: vi.fn(), notify: vi.fn(), group: vi.fn(), ledger: vi.fn(), updateNotice: vi.fn() }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
     $queryRaw: f.raw,
@@ -8,11 +8,11 @@ vi.mock("@/lib/prisma", () => {
     scheduledPost: { findUnique: f.post, update: f.postUpdate },
     postLog: { create: f.log },
   };
-  return { prisma: { swelloOperation: { findMany: (args: { where: Record<string, unknown> }) => "action" in args.where ? f.candidates(args) : f.known(args) }, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
+  return { prisma: { swelloOperation: { findMany: (args: { where: Record<string, unknown> }) => "action" in args.where ? f.candidates(args) : "scheduledPostId" in args.where ? f.group(args) : f.known(args) }, creditLedgerEntry: { findMany: f.ledger }, notification: { updateMany: f.updateNotice }, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
 });
 vi.mock("../client", () => ({ SwelloClient: class { postsPage = f.posts; posts = f.schedule; schedule = f.schedule; patch = f.schedule; cancel = f.schedule; } }));
 vi.mock("../authorization", () => ({ parseSwelloScheduleAuthorization: (v: unknown) => v }));
-vi.mock("../remote-cancellation", () => ({ refundUnpostedSwelloGroupInTx: f.refund }));
+vi.mock("../remote-cancellation", () => ({ refundUnpostedSwelloGroupInTx: f.refund, swelloAccountLabels: async (_db: unknown, ids: string[]) => new Map(ids.map(id => [id, "@fixture on Instagram"])) }));
 vi.mock("@/lib/notification-service", () => ({ createNotification: f.notify }));
 import { reconcileUnknownSwelloSchedules, SWELLO_UNKNOWN_SETTLE_MS, swelloFeedSince, swelloScheduleEvidence } from "../unknown-schedule-reconciliation";
 
@@ -33,6 +33,9 @@ beforeEach(() => {
   f.targets.mockResolvedValue([{ status: "FAILED" }, { status: "FAILED" }, { status: "FAILED" }]);
   f.post.mockResolvedValue({ status: "SCHEDULED", userId: "owner" });
   f.refund.mockResolvedValue(1.5); f.notify.mockResolvedValue({ ok: true });
+  // The notice reads the committed settlement: op1 REFUSED, its share back in the ledger.
+  f.group.mockResolvedValue([{ id: "op1", action: "SCHEDULE", revision: 1, state: "REFUSED", refusalCode: "NOT_RECEIVED", remoteContentId: null, remotePostId: null, accountMappingId: "map1", requestBody: {} }]);
+  f.ledger.mockResolvedValue([{ amountCredits: { toNumber: () => 1.5 } }]);
 });
 
 it("selects only settled, ID-less uncertain SCHEDULE attempts and leaves parked 429/503 retries to their own pass", async () => {
@@ -65,7 +68,7 @@ it("marks a never-received attempt REFUSED/NOT_RECEIVED, fails its target, settl
   expect(f.log).toHaveBeenCalledWith({ data: expect.objectContaining({ scheduledPostId: "post1", level: "ERROR" }) });
   expect(f.refund).toHaveBeenCalledWith(expect.anything(), "post1");
   expect(f.notify).toHaveBeenCalledTimes(1);
-  expect(f.notify.mock.calls[0][0]).toMatchObject({ userId: "owner", type: "POST_FAILED", linkUrl: "/posts/post1", dedupeKey: "swello-refused:op1" });
+  expect(f.notify.mock.calls[0][0]).toMatchObject({ userId: "owner", type: "POST_FAILED", linkUrl: "/posts/post1", dedupeKey: "swello-refused:post1:r1" });
   expect(f.notify.mock.calls[0][0].body).toContain("credits were returned");
   expect(f.notify.mock.calls[0][0].body).not.toContain("NOT_RECEIVED");
 });

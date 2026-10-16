@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks=vi.hoisted(()=>({find:vi.fn(),claim:vi.fn(),record:vi.fn(),confirm:vi.fn(),postLog:vi.fn(),refuse:vi.fn(),notify:vi.fn(),current:vi.fn(),group:vi.fn(),tx:{} as Record<string,unknown>}));
 vi.mock("../unknown-schedule-reconciliation",async original=>({...await original<typeof import("../unknown-schedule-reconciliation")>(),refuseSwelloScheduleInTx:mocks.refuse}));
 vi.mock("@/lib/notification-service",()=>({createNotification:mocks.notify}));
-vi.mock("@/lib/prisma",()=>({prisma:{swelloOperation:{findUnique:mocks.find},postLog:{create:mocks.postLog},$transaction:async(fn:(tx:unknown)=>unknown)=>fn(mocks.tx)}}));
+// The refusal notice reads committed facts after the (mocked) settlement: this
+// operation REFUSED with the code the settlement was given, no credits back.
+vi.mock("@/lib/prisma",()=>({prisma:{swelloOperation:{findUnique:mocks.find,findMany:async()=>[{id:"operation",action:"SCHEDULE",revision:1,state:"REFUSED",refusalCode:mocks.refuse.mock.calls.at(-1)?.[2]?.refusalCode??null,remoteContentId:null,remotePostId:null,accountMappingId:"mapping",requestBody:{}}]},creditLedgerEntry:{findMany:async()=>[]},notification:{updateMany:async()=>({count:0})},postLog:{create:mocks.postLog},$transaction:async(fn:(tx:unknown)=>unknown)=>fn(mocks.tx)}}));
 vi.mock("../operation-journal",async original=>{
  const actual=await original<typeof import("../operation-journal")>();
  return {...actual,recordSwelloAttempt:mocks.record,confirmSwelloScheduleReceipt:mocks.confirm};
@@ -113,7 +115,7 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   mocks.current.mockResolvedValue({id:"operation",state:"INTENT",version:0,firstAttemptAt:null,attemptToken:null,leaseExpiresAt:null,remoteContentId:null,remotePostId:null,scheduledPostId:"post"});
   expect(await run()).toMatchObject({status:"REFUSED",reason:"LEAD_TIME"});
   expect(mocks.refuse).toHaveBeenCalledWith(mocks.tx,expect.objectContaining({id:"operation"}),expect.objectContaining({refusalCode:"LEAD_TIME"}));
-  expect(mocks.notify).toHaveBeenCalledTimes(1);expect(mocks.notify.mock.calls[0][0]).toMatchObject({type:"POST_FAILED",dedupeKey:"swello-refused:operation"});
+  expect(mocks.notify).toHaveBeenCalledTimes(1);expect(mocks.notify.mock.calls[0][0]).toMatchObject({type:"POST_FAILED",dedupeKey:"swello-refused:post:r1"});
   expect(mocks.claim).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
   // A second tick finds it no longer INTENT: nothing is settled or sent again.
   mocks.refuse.mockClear();mocks.notify.mockClear();
@@ -189,7 +191,7 @@ describe("send-time posting window and spacing re-check (incident 2026-10-04)",(
   expect(mocks.record).not.toHaveBeenCalled();
   expect(mocks.refuse).toHaveBeenCalledWith(mocks.tx,expect.objectContaining({id:"operation"}),{refusalCode:"BOOSTED_OUTSIDE_POSTING_WINDOW",level:"WARN",message:windowLog});
   expect(mocks.notify).toHaveBeenCalledTimes(1);
-  expect(mocks.notify).toHaveBeenCalledWith({userId:"creator",type:"POST_FAILED",title:"Choose a new time for your Boosted post",body:windowLog,linkUrl:"/posts/post",dedupeKey:"swello-refused:operation"});
+  expect(mocks.notify).toHaveBeenCalledWith({userId:"creator",type:"POST_FAILED",title:"Choose a new time for your Boosted post",body:`${windowLog} Nothing was posted.`,linkUrl:"/posts/post",dedupeKey:"swello-refused:post:r1"});
  });
  it("idempotent: an operation another call already settled is neither failed nor notified again",async()=>{
   withSlot(early);
@@ -239,7 +241,7 @@ describe("B3: Swello's documented definitive errors (spec §3)",()=>{
   expect(mocks.refuse).toHaveBeenCalledWith(mocks.tx,expect.objectContaining({id:"operation"}),expect.objectContaining({refusalCode:code}));
   expect(mocks.record).not.toHaveBeenCalled();
   expect(mocks.notify).toHaveBeenCalledTimes(1);
-  expect(mocks.notify.mock.calls[0][0]).toMatchObject({userId:"creator",type:"POST_FAILED",linkUrl:"/posts/post",dedupeKey:"swello-refused:operation"});
+  expect(mocks.notify.mock.calls[0][0]).toMatchObject({userId:"creator",type:"POST_FAILED",linkUrl:"/posts/post",dedupeKey:"swello-refused:post:r1"});
   // Human copy only: never the raw code or the provider's free text.
   const notice=String(mocks.notify.mock.calls[0][0].body);
   expect(notice).not.toContain(code);expect(notice).not.toContain("provider-secret-text");expect(notice.length).toBeGreaterThan(20);

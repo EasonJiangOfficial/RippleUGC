@@ -17,3 +17,14 @@ export function readConfirmationWarningCodes(value: unknown, operation: { state:
       !Number.isSafeInteger(evidence.version) || evidence.version !== operation.version || operation.version < 1) return null;
   return normalizeConfirmationWarningCodes(evidence.codes);
 }
+
+/** The true sentence when a send asked the creator to confirm (409
+ * needs_confirmation), or null when none did. Swello wrote nothing for that
+ * account, and while it waits no sibling of its group may be sent
+ * (authorized-claim refuses every claim), so only a confirm in Ripple moves
+ * it. "Nothing posts" is said only when no account was even attempted. */
+export function confirmationRequiredWarning(results: ReadonlyArray<{ status: string; reason?: string }>): string | null {
+  if (!results.some(result => result.status === "CONFIRMATION_REQUIRED")) return null;
+  const nothingSent = results.every(result => result.status === "CONFIRMATION_REQUIRED" || (result.status === "SKIPPED" && result.reason === "NOT_AUTHORIZED"));
+  return `The posting partner asked you to confirm this post first. Open the post in Ripple to review it and confirm, or pick a new time. ${nothingSent ? "Nothing posts until you confirm." : "The accounts waiting on your confirmation do not post until you confirm."}`;
+}
