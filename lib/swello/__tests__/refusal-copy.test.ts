@@ -13,7 +13,7 @@ const REASONS = {
   SwelloConfirmationRefusal: ["NOT_FOUND", "DISABLED", "STALE_CONFIRMATION"],
   dispatchSkipped: ["DISABLED_OR_UNCONFIGURED", "NOT_FOUND", "UNSUPPORTED_INTENT", "INVALID_BINDING", "LEAD_TIME", "NOT_CLAIMED", "SCOPE_CHANGED", "NOT_AUTHORIZED"],
   cancelPendingBlocked: ["NOT_FOUND", "NOT_PENDING", "OPERATIONS_EXIST", "EDITOR_ACTIVE", "STATE_CHANGED", "HAS_FOOTAGE"],
-  storedRefusalCodes: ["NOT_RECEIVED", "CONFIRMATION_EXPIRED", "CANCELLED_BEFORE_SEND", "SIBLING_REFUSED", "NOT_LIVE", "SUPERSEDED", "CANCELLED", "NEEDS_CONFIRMATION", "UNAUTHORIZED", "REMOTE_NOT_FOUND", "RATE_LIMITED", "TEMPORARILY_UNAVAILABLE", "LOCKED", "MEDIA_EXPIRED", "LEAD_TIME"],
+  storedRefusalCodes: ["NOT_RECEIVED", "CONFIRMATION_EXPIRED", "CANCELLED_BEFORE_SEND", "SIBLING_REFUSED", "NOT_LIVE", "SUPERSEDED", "NOT_SENT", "CANCELLED", "NEEDS_CONFIRMATION", "UNAUTHORIZED", "REMOTE_NOT_FOUND", "RATE_LIMITED", "TEMPORARILY_UNAVAILABLE", "LOCKED", "MEDIA_EXPIRED", "LEAD_TIME"],
   swello400: ["no_accounts", "too_many_accounts", "unknown_account", "account_unschedulable", "missing_caption", "invalid_scheduled_for", "scheduled_in_past", "scheduled_too_soon", "scheduled_too_far", "video_unreachable", "video_not_a_file", "video_too_large"],
   swelloFailureReason: ["media_rejected", "account_unavailable", "platform_rejected", "stale", "device_error"],
   swelloWarnings: ["posts_too_close", "outside_posting_window", "drive_url", "facebook_not_linked", "duplicate_video"],
@@ -41,4 +41,15 @@ it("lookup is case-insensitive, strips the parked-retry prefix, and never return
   expect(swelloRefusalCopy("video_unreachable")).toBe(swelloRefusalCopy("VIDEO_UNREACHABLE"));
   expect(swelloRefusalCopy("RETRY:RATE_LIMITED")).toBe(swelloRefusalCopy("RATE_LIMITED"));
   for (const unknown of ["SOMETHING_NEW", "", null, undefined, "__proto__", "constructor"]) expect(swelloRefusalCopy(unknown)).toBe(SWELLO_REFUSAL_FALLBACK);
+});
+
+// Defect B (owner, 2026-10-16): the 429/503 sentence promises a resend, and
+// the 2-minute tick now performs it (recover-intents.ts retryParkedSwelloEdits
+// for a Change Time, retryParkedSwelloSchedules for a schedule). It never
+// promises a vague "tries again" that nothing backs.
+it("the busy and unavailable sentences say Ripple sends it again", () => {
+  for (const code of ["RATE_LIMITED", "TEMPORARILY_UNAVAILABLE", "RETRY:RATE_LIMITED"]) {
+    expect(swelloRefusalCopy(code)).toMatch(/Ripple sends it again in a few minutes\.$/);
+    expect(swelloRefusalCopy(code)).not.toMatch(/tries again/i);
+  }
 });

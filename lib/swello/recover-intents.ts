@@ -7,6 +7,8 @@ import { SwelloClient } from "./client";
 import { SWELLO_RETRY_PREFIX } from "./errors";
 import { releaseSwelloRetryInTx } from "./operation-journal";
 import { notifySwelloScheduleRefused, readSwelloScheduleFeed, refuseSwelloScheduleInTx, settleUncertainSwelloSchedule, swelloFeedSince, swelloScheduleEvidence } from "./unknown-schedule-reconciliation";
+import { resendParkedSwelloEdit } from "./remote-edit";
+import { SWELLO_PARKED_EDIT_CODES } from "./approval-deadline";
 
 /** A bounded page of the durable outbox, not another authorization path.
  * Persist nextAfterId between pages so refused old rows cannot starve siblings.
@@ -84,6 +86,38 @@ export async function retryParkedSwelloSchedules(
       if (!released) { results.push({ operationId: op.id, result: { status: "STALE" } }); continue; }
       results.push({ operationId: op.id, result: await dispatchSwelloSchedule({ operationId: op.id, userId: op.scheduledPost.userId }, { fetch: dependencies.fetch, now: dependencies.now }) });
     } catch {
+      results.push({ operationId: op.id, result: { status: "ERROR" } });
+    }
+  }
+  return { results };
+}
+
+/** A Change Time PATCH Swello answered 429/503 is parked (REFUSED, its code,
+ * leaseExpiresAt = Retry-After) so the copy "Ripple sends it again in a few
+ * minutes" is true. Same tick as the parked schedules; each due edit goes
+ * through resendParkedSwelloEdit (remote-edit.ts): resent at most once per
+ * due tick after a known-ID GET shows it has not landed, only while it is the
+ * newest edit of its account, the post is still editable and Swello's 2h lock
+ * is ahead; otherwise settled, with one notice when the change was lost. */
+export async function retryParkedSwelloEdits(
+  input: { limit?: number } = {},
+  dependencies: { fetch?: typeof fetch; now?: () => Date } = {},
+) {
+  const results: Array<{ operationId: string; result: { status: string; reason?: string } }> = [];
+  if (!swelloScheduleDispatchConfig()) return { results };
+  const clock = dependencies.now ?? (() => new Date());
+  const parked = await prisma.swelloOperation.findMany({
+    where: { action: "PATCH", state: "REFUSED", refusalCode: { in: [...SWELLO_PARKED_EDIT_CODES] }, leaseExpiresAt: { lte: clock() } },
+    select: { id: true, scheduledPostId: true, scheduledPost: { select: { userId: true } } },
+    orderBy: [{ leaseExpiresAt: "asc" }, { id: "asc" }], take: input.limit ?? 5,
+  });
+  for (const op of parked) {
+    try {
+      results.push({ operationId: op.id, result: await resendParkedSwelloEdit({ userId: op.scheduledPost.userId, scheduledPostId: op.scheduledPostId }, op.id, dependencies) });
+    } catch (error) {
+      // One edit must not strand its siblings: rotate it behind them.
+      console.error("[swello.parked_edit] resend failed; next tick retries", JSON.stringify({ operationId: op.id, error: error instanceof Error ? error.name : "unknown" }));
+      await prisma.swelloOperation.updateMany({ where: { id: op.id, state: "REFUSED", leaseExpiresAt: { not: null } }, data: { leaseExpiresAt: new Date(clock().getTime() + 2 * 60_000), version: { increment: 1 } } }).catch(() => undefined);
       results.push({ operationId: op.id, result: { status: "ERROR" } });
     }
   }

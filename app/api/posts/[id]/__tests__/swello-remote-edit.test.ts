@@ -62,10 +62,36 @@ it.each(["GROUP_NOT_CONFIRMED", "INVALID_GROUP", "MUTATION_PENDING", "LOCKED"])(
   expect(body.error).not.toMatch(/[A-Z]+_[A-Z_]+/);
   expect(body.error).not.toMatch(/Swello edit refused/);
 });
-it("a held post at Swello whose edit is refused TERMINAL is told to approve first", async () => {
+// Owner, 2026-10-16: "when I changed the time from 10pm to 8pm it showed that
+// message it didnt work". A held post at Swello takes the edit now
+// (remote-edit.ts), so TERMINAL means it really ended: never "Approve it first".
+it("a held post at Swello whose edit is refused TERMINAL hears the terminal sentence", async () => {
   const { SwelloEditRefusal } = await import("@/lib/swello/remote-edit");
+  const { swelloRefusalCopy } = await import("@/lib/swello/refusal-copy");
   f.find.mockResolvedValue({ id: "local", userId: "owner", publishTransport: "SWELLO", status: "PENDING_APPROVAL", description: "old" });
   f.edit.mockRejectedValue(new SwelloEditRefusal("TERMINAL"));
   const body = await (await run()).json();
-  expect(body).toMatchObject({ code: "TERMINAL", error: expect.stringContaining("Approve it first") });
+  expect(body).toEqual({ code: "TERMINAL", error: swelloRefusalCopy("TERMINAL") });
+  expect(body.error).not.toMatch(/Approve it first/);
+});
+it("a held post's confirmed edit answers 200 held, with no warning", async () => {
+  f.find.mockResolvedValue({ id: "local", userId: "owner", publishTransport: "SWELLO", status: "PENDING_APPROVAL", description: "old" });
+  f.edit.mockResolvedValue({ status: "RESULTS", results: [{ operationId: "A", status: "RECEIPT_CONFIRMED" }] });
+  const response = await run();
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body.held).toBe(true);
+  expect(body).not.toHaveProperty("scheduleWarning");
+});
+it("an account Swello refused earlier stays off the post, and the answer names it", async () => {
+  f.edit.mockResolvedValue({ status: "RESULTS", results: [{ operationId: "A", status: "RECEIPT_CONFIRMED" }], offAccounts: [{ platform: "TIKTOK", username: "fixture_tiktok" }] });
+  const confirmed = await run();
+  expect(confirmed.status).toBe(200);
+  expect((await confirmed.json()).scheduleWarning).toBe("@fixture_tiktok on TikTok stays off this post; the other accounts got the change.");
+  f.edit.mockResolvedValue({ status: "RESULTS", results: [{ operationId: "A", status: "UNKNOWN" }], offAccounts: [{ platform: "TIKTOK", username: "fixture_tiktok" }] });
+  const pending = await run();
+  expect(pending.status).toBe(202);
+  const warning = (await pending.json()).scheduleWarning;
+  expect(warning).toMatch(/stays off this post\.$/);
+  expect(warning).not.toMatch(/swello/i);
 });
