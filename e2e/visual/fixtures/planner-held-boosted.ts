@@ -50,7 +50,7 @@ function row(over: Record<string, unknown>) {
   };
 }
 
-/** The planner board: held, at Swello, refused, and an ordinary post for contrast. */
+/** The planner board: held, at Swello (editable, locked, published), refused, and an ordinary post for contrast. */
 export function heldBoardPosts() {
   const swelloAt = 30 * HOUR;
   return [
@@ -94,6 +94,30 @@ export function heldBoardPosts() {
         target("INSTAGRAM", "ripple.ig", { remoteScheduledFor: at(26 * HOUR - 9 * MIN), providerStatus: "queued" }),
         target("TIKTOK", "ripple.tt", { remoteScheduledFor: at(26 * HOUR + 31 * MIN), providerStatus: "queued" }),
         target("YOUTUBE", "ripple.yt", { remoteScheduledFor: at(26 * HOUR + 4 * MIN), providerStatus: "queued" }),
+      ],
+    }),
+    // Inside Swello's 2h lock (the server answers 423): chips, no picker.
+    row({
+      id: "p-at-swello-locked",
+      description: "At Swello: inside the 2h lock",
+      scheduledAt: at(100 * MIN),
+      sortOrder: 4500,
+      targets: [
+        target("INSTAGRAM", "ripple.ig", { remoteScheduledFor: at(100 * MIN - 6 * MIN), providerStatus: "queued" }),
+        target("TIKTOK", "ripple.tt", { remoteScheduledFor: at(100 * MIN + 19 * MIN), providerStatus: "queued" }),
+      ],
+    }),
+    // Already out: chips carry View post links, no picker (lives under "Posted").
+    row({
+      id: "p-published",
+      status: "PUBLISHED",
+      creativePhase: "POSTED",
+      description: "Published at Swello",
+      scheduledAt: at(-20 * HOUR),
+      sortOrder: 4800,
+      targets: [
+        target("INSTAGRAM", "ripple.ig", { status: "PUBLISHED", remoteScheduledFor: at(-20 * HOUR - 4 * MIN), providerStatus: "posted", providerPermalink: "https://www.instagram.com/p/harness" }),
+        target("TIKTOK", "ripple.tt", { status: "PUBLISHED", remoteScheduledFor: at(-20 * HOUR + 12 * MIN), providerStatus: "posted", providerPermalink: "https://www.tiktok.com/@ripple.tt/video/1" }),
       ],
     }),
     row({
