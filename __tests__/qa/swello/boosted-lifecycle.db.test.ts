@@ -988,6 +988,11 @@ describe("a Change Time Swello answered 429/503 is sent again by the 2-minute ti
     const w = await useWorld();
     // Instagram's jittered time sits 55 min early, so its 2h lock comes first.
     sim.jitter.instagram = -55;
+    // The posting window is 10:00-22:xx ET: after ~19:58 ET now+3h02m snaps to
+    // the next morning, and the lock would be ~11h away instead of minutes
+    // (past the 30-minute resend window). Start the clock 3h02m before that slot.
+    const gap = boostedSlot(3 * H + 2 * M).getTime() - Date.now();
+    if (gap > 3 * H + 7 * M) travel(gap - 3 * H - 2 * M);
     const at = boostedSlot(3 * H + 2 * M);
     const pid = await scheduledAtSwelloPost(w, at);
     const instagram = schedules((await row(pid)).swelloOperations).find(op => op.remoteAccountId === w.accounts.INSTAGRAM.remote)!;
