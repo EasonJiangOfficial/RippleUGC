@@ -2,7 +2,7 @@ import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 import { selectSwelloTransportInTx } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelSwelloGroupAndRefund, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
-import { APPROVAL_DEADLINE_OP_SELECT, BOOSTED_APPROVAL_TOO_LATE, BOOSTED_APPROVAL_TOO_LATE_COPY, isApprovalTooLate } from "@/lib/swello/approval-deadline";
+import { APPROVAL_DEADLINE_OP_SELECT, BOOSTED_APPROVAL_TOO_LATE, BOOSTED_APPROVAL_TOO_LATE_COPY, isApprovalTooLate, isSwelloCancelStarted } from "@/lib/swello/approval-deadline";
 import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
 import { confirmationRequiredWarning } from "@/lib/swello/confirmation-warning-codes";
 import { BOOSTED_PIPELINE_MIN_LEAD_MS, earliestScheduleMs, leadTimeRefusal, scheduleLeadTime } from "@/lib/scheduling/lead-time";
@@ -1189,6 +1189,10 @@ async function decideHeldSwelloPost(
       if (fresh.publishTransport === "SWELLO") {
         const ops = await tx.swelloOperation.findMany({ where: { scheduledPostId: postId }, select: APPROVAL_DEADLINE_OP_SELECT, orderBy: { id: "asc" } });
         if (isApprovalTooLate(fresh, ops)) return { kind: "tooLate" as const };
+        // Its DELETE is on its way (the deadline sweep, a denial, the creator)
+        // although this server's clock says the deadline is not here: an
+        // approval now would be undone by it (K15).
+        if (isSwelloCancelStarted(ops)) return { kind: "cancelling" as const };
       } else if (fresh.scheduledAt.getTime() - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS) {
         return { kind: "lead" as const };
       }
@@ -1211,6 +1215,8 @@ async function decideHeldSwelloPost(
       return { kind: "approved" as const, transport: fresh.publishTransport };
     });
     if (claim.kind === "tooLate") return { success: false, error: BOOSTED_APPROVAL_TOO_LATE_COPY, code: BOOSTED_APPROVAL_TOO_LATE };
+    // "Post is already ..." is every approval door's conflict (409) prefix.
+    if (claim.kind === "cancelling") return { success: false, error: "Post is already being taken off the schedule, so it can no longer be approved." };
     if (claim.kind === "lead") return boostedLeadRefusal();
     if (claim.kind === "lost") return already();
     if (claim.transport === "SWELLO") return { success: true, swello: "AT_SWELLO" };

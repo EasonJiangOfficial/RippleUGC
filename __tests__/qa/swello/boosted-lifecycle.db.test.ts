@@ -991,12 +991,15 @@ describe("a held post's Change Time reaches Swello and moves its approval deadli
     const res = await read(await patch(pid, { scheduledAt: next.toISOString() }));
     expect(res.status, JSON.stringify(res.body)).toBe(202);
     expect(res.body.held).toBe(true);
-    // Unconfirmed: the old time is still the earlier one, so it decides.
-    expect(await deadlineOf(pid)).toBe(new Date(oldEarliest - APPROVAL_DEADLINE_LEAD_MS).toISOString());
+    // Answered (2xx) but its cached readback still shows the old time: Swello
+    // holds the new time, so the new requested time minus the full jitter
+    // decides (edge K10; it used to be the old, earlier time).
+    expect(await deadlineOf(pid)).toBe(new Date(next.getTime() - 60 * M - APPROVAL_DEADLINE_LEAD_MS).toISOString());
     travel(oldEarliest - APPROVAL_DEADLINE_LEAD_MS - Date.now() + 2 * M);
     await retryPendingDriveSwelloPosts({ userId: w.uid });
-    // The sweep read the change back before cancelling: confirmed later, nothing cancelled.
+    // Nothing cancelled at the old deadline; the receipt pass then confirms the change.
     expect(sim.deleteCalls).toEqual([]);
+    for (const op of edits((await row(pid)).swelloOperations)) await reconcileRemoteSwelloEdit({ userId: w.uid, scheduledPostId: pid }, op.id);
     let after = await row(pid);
     expect(after).toMatchObject({ status: "PENDING_APPROVAL", scheduledAt: next });
     expect(targetStatuses(after)).toEqual(["PENDING_APPROVAL"]);
