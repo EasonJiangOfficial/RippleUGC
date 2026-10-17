@@ -1,7 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
-import { BOOSTED_TIKTOK_DEFAULTS_REQUIRED, driveTikTokFields, driveInstagramFields, lockDriveImportSettingsInTx, refuseBoostedNativeTikTok, validateDriveSwelloSettingsInTx } from "../drive-settings";
+import { BOOSTED_TIKTOK_DEFAULTS_REQUIRED, DriveSwelloSettingsRefusal, driveTikTokFields, driveInstagramFields, lockDriveImportSettingsInTx, refuseBoostedNativeTikTok, validateDriveSwelloSettingsInTx } from "../drive-settings";
 import { tikTokSettingsSchema } from "../tiktok-settings";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const native = { privacyLevel: "SELF_ONLY" as const, allowComment: false, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false };
 const defaults = { mode: "SWELLO_ACCOUNT_DEFAULTS" as const };
@@ -89,7 +91,7 @@ it("rejects a normal rail or commercial disclosures", async () => {
 });
 it("refuses mixed native and Swello TikTok accounts under one folder mode", async () => {
   accounts.push({ ...account, id: "native", provider: "POST_FOR_ME" });
-  await expect(validate({ postToAccountIds: ["tt", "native"] })).rejects.toThrow("mixed native");
+  await expect(validate({ postToAccountIds: ["tt", "native"] })).rejects.toThrow("can't mix");
 });
 it("capability loss permits pausing but never a new consent grant bundled with pause", async () => {
   available.mockResolvedValue(0);
@@ -122,7 +124,7 @@ it("refuses mixed native and Swello Instagram accounts for explicit false", asyn
   account.platform = "INSTAGRAM";
   mapping.platform = "INSTAGRAM";
   accounts.push({ ...account, id: "native", provider: "POST_FOR_ME" });
-  await expect(validate({ swelloUseAccountDefaults: false, igFacebookCrosspost: false, postToAccountIds: ["tt", "native"] })).rejects.toThrow("mixed native");
+  await expect(validate({ swelloUseAccountDefaults: false, igFacebookCrosspost: false, postToAccountIds: ["tt", "native"] })).rejects.toThrow("can't mix");
 });
 it("preserves Instagram false on import after capability loss", async () => {
   Object.assign(current, { swelloUseAccountDefaults: false, igFacebookCrosspost: false });
@@ -157,4 +159,12 @@ it.each<DoorCase>([
 ])("allows %s", async (_label, data, existing, platform, campaignBoosted) => {
   accounts = [{ platform }];
   await expect(refuseBoostedNativeTikTok(tx, { campaignBoosted, existing, data })).resolves.toBeUndefined();
+});
+
+// Creator-facing copy never names the posting partner (route 409s return error.message verbatim).
+it("no creator-facing Drive refusal names the posting partner", () => {
+  const source = readFileSync(join(__dirname, "../drive-settings.ts"), "utf8");
+  const messages = [...source.matchAll(/DriveSwelloSettingsRefusal\("((?:[^"\\]|\\.)*)"\)/g)].map(match => match[1]);
+  expect(messages.length).toBeGreaterThanOrEqual(9);
+  for (const message of [...messages, new DriveSwelloSettingsRefusal().message, BOOSTED_TIKTOK_DEFAULTS_REQUIRED]) expect(message).not.toMatch(/swello/i);
 });
