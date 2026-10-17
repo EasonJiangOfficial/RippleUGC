@@ -137,7 +137,7 @@ export const workspace = {
   "become.none.intro":
     "Ang mga editor sa Ripple ay kumukuha ng editing job mula sa mga creator sa buong platform. Sagutan mo ito at may taong babasa nito nang isa-isa, kadalasan sa loob ng isang araw. Pwede kang sumali sa isang brand o community mamaya, bukod pa sa pangkalahatang pool.",
   "become.pending.body":
-    "Nasa amin na ang application mo. Bawat editor ay inaaprubahan ng tao, kaya medyo matatagalan ito. Makukuha mo ang access sa editor workspace sa oras na makapasa ito.",
+    "Nasa amin na ang application mo. Bawat editor ay inaaprubahan ng tao, kaya medyo matatagalan ito. Makukuha mo ang access sa editor workspace sa oras na makapasa ito. Sabay ring idadagdag ang Editor role mo sa Ripple Discord. Hanggang doon, creator ang pagkakakilala sa iyo sa Discord.",
   "become.pending.sentLabel": "Ang ipinadala mo",
   "become.pending.edit": "Baguhin ang mga sagot ko",
   "become.approved.body": "Aprubado ka na at nasa pangkalahatang pool ng Ripple. Tapusin ang maikling brief at bubukas ang queue ng trabaho mo.",

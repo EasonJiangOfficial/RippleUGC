@@ -21,6 +21,7 @@ vi.mock("../rest", async (importOriginal) => ({
 
 import {
   losesDiscordAccess,
+  isCreatorCustomer,
   loadDiscordAccessRevocations,
   removeIfStillFreeTier,
   revokeFreeTierMembers,
@@ -133,6 +134,29 @@ describe("losesDiscordAccess — one case per class", () => {
 
   it("no user (unlinked) keeps", () => {
     expect(losesDiscordAccess(null, NOW)).toBe(false);
+  });
+});
+
+describe("isCreatorCustomer — does a seated editor ALSO hold the creator role?", () => {
+  it("a creator on a LIVE trial is a creator customer", () => {
+    expect(isCreatorCustomer(user({ trialDecisionMade: false, creatorTrialAcceptedAt: new Date(NOW.getTime() - 3 * DAY) }), NOW)).toBe(true);
+  });
+
+  it("a real `sub_` payer is a creator customer", () => {
+    expect(isCreatorCustomer(user({ plan: "PRO", stripeSubscriptionId: "sub_123" }), NOW)).toBe(true);
+  });
+
+  it("an editor-only account on FREE is not", () => {
+    expect(isCreatorCustomer(user(), NOW)).toBe(false);
+  });
+
+  it("an EXPIRED trial is not", () => {
+    expect(isCreatorCustomer(user({ plan: "MAX", trialDecisionMade: false, creatorTrialAcceptedAt: new Date(NOW.getTime() - 8 * DAY) }), NOW)).toBe(false);
+  });
+
+  it("a BRAND account without the creator facet is not, and an unknown user is not", () => {
+    expect(isCreatorCustomer(user({ role: "BRAND", isCreatorEnabled: false, plan: "PRO", stripeSubscriptionId: "sub_1" }), NOW)).toBe(false);
+    expect(isCreatorCustomer(null, NOW)).toBe(false);
   });
 });
 

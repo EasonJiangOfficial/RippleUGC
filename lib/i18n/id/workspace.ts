@@ -144,7 +144,7 @@ export const workspace = {
   "become.none.intro":
     "Editor di Ripple mengambil pekerjaan editing dari kreator di seluruh platform. Jawab pertanyaan berikut dan seseorang akan membacanya langsung, biasanya dalam sehari. Anda bisa bergabung ke brand atau komunitas tertentu nanti, di samping pool umum.",
   "become.pending.body":
-    "Lamaran Anda sudah kami terima. Setiap editor disetujui secara manual, jadi butuh sedikit waktu. Anda akan mendapat akses ke ruang kerja editor begitu lamaran lolos.",
+    "Lamaran Anda sudah kami terima. Setiap editor disetujui secara manual, jadi butuh sedikit waktu. Anda akan mendapat akses ke ruang kerja editor begitu lamaran lolos. Peran Editor Anda di Discord Ripple ditambahkan pada saat yang sama. Sampai saat itu, Discord menampilkan Anda sebagai kreator.",
   "become.pending.sentLabel": "Yang Anda kirim",
   "become.pending.edit": "Ubah jawaban saya",
   "become.approved.body": "Anda disetujui dan masuk ke pool umum Ripple. Selesaikan brief singkatnya dan antrean pekerjaan Anda terbuka.",

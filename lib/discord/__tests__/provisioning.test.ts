@@ -1375,6 +1375,64 @@ describe("the editor role and the editor category", () => {
  * every member returns `"already"`, so the loop runs to the end of the member
  * list on every single tick, forever.
  */
+describe("the creator role beside the editor role (owner 2026-10-17)", () => {
+  // REPRO, production 2026-10-17: an editor signed up at /become-editor (PENDING,
+  // no seat), linked Discord, got the creator role, and the owner's hand-added
+  // editor role was removed by the next tick. He wants both roles.
+  const CREATOR_ROLE = "444444444444444444";
+  const customer = {
+    role: "CREATOR", isCreatorEnabled: true, plan: "PRO", stripeSubscriptionId: "sub_paid",
+    trialDecisionMade: true, trialEndsAt: null, creatorTrialAcceptedAt: null,
+    creatorTrialCompletedAt: null, creatorTrialGrantedAt: null, scheduledPosts: [],
+  };
+  const editorOnly = { ...customer, plan: "FREE", stripeSubscriptionId: null };
+  const raven = (roles: string[]) => member(ALICE, "Raven", roles);
+
+  beforeEach(() => {
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+    process.env.DISCORD_CREATOR_ROLE_ID = CREATOR_ROLE;
+    process.env.DISCORD_EDITOR_CATEGORY_ID = EDITOR_CATEGORY;
+  });
+
+  it("a PENDING applicant without a seat keeps the creator role and loses a hand-added editor role", async () => {
+    // The editor role reads every creator's editing channel, so only the seat
+    // that approval mints may grant it. Approval is the fix, not the sweep.
+    store.applicants = [{ discordUserId: ALICE, status: "PENDING", active: true }];
+    await provisionMemberChannels(configured(), raven([CREATOR_ROLE, EDITOR_ROLE]), NOW);
+    expect(restMock.removeGuildMemberRole).toHaveBeenCalledTimes(1);
+    expect(restMock.removeGuildMemberRole).toHaveBeenCalledWith("bot-tok", GUILD, ALICE, EDITOR_ROLE);
+    expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+  });
+
+  it("once approved and seated, a creator customer is GIVEN the editor role and KEEPS the creator role", async () => {
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+    store.users = [{ id: "ed_1", discordUserId: ALICE, ...customer }];
+    const out = await provisionMemberChannels(configured(), raven([CREATOR_ROLE]), NOW);
+    expect(out).toMatchObject({ editorRoleGranted: true });
+    expect(restMock.addGuildMemberRole).toHaveBeenCalledTimes(1);
+    expect(restMock.addGuildMemberRole).toHaveBeenCalledWith("bot-tok", GUILD, ALICE, EDITOR_ROLE);
+    expect(restMock.removeGuildMemberRole).not.toHaveBeenCalled();
+  });
+
+  it("the SWEEP never strips an entitled role: a dual member holding both is zero writes", async () => {
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+    store.users = [{ id: "ed_1", discordUserId: ALICE, ...customer }];
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [raven([CREATOR_ROLE, EDITOR_ROLE])] });
+    await runDiscordMemberProvisioning(NOW);
+    expect(restMock.removeGuildMemberRole).not.toHaveBeenCalled();
+    expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+  });
+
+  it("an editor-only seat (not a creator customer) still trades the creator role for the editor role", async () => {
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+    store.users = [{ id: "ed_1", discordUserId: ALICE, ...editorOnly }];
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [raven([CREATOR_ROLE])] });
+    await runDiscordMemberProvisioning(NOW);
+    expect(restMock.removeGuildMemberRole).toHaveBeenCalledWith("bot-tok", GUILD, ALICE, CREATOR_ROLE);
+    expect(restMock.addGuildMemberRole).toHaveBeenCalledWith("bot-tok", GUILD, ALICE, EDITOR_ROLE);
+  });
+});
+
 describe("REPRO: role writes per tick on a steady-state guild", () => {
   const CREATOR_ROLE = "777777777777777777";
 

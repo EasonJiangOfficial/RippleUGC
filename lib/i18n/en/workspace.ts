@@ -210,7 +210,7 @@ export const workspace = {
   "become.none.intro":
     "Editors on Ripple take editing jobs from creators across the whole platform. Answer these and a person reads it by hand, usually within a day. You can join a specific brand or community later, on top of the general pool.",
   "become.pending.body":
-    "We have your application. Every editor is approved by hand, so this takes a little time. You will get access to the editor workspace as soon as it goes through.",
+    "We have your application. Every editor is approved by hand, so this takes a little time. You will get access to the editor workspace as soon as it goes through. Your Editor role in the Ripple Discord is added at the same moment. Until then the Discord shows you as a creator.",
   "become.pending.sentLabel": "What you sent",
   "become.pending.edit": "Change my answers",
   // ⚠️ THE CTA GOES TO ONBOARDING, NOT THE MARKETPLACE, AND THE SENTENCE HAD
