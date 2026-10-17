@@ -1,8 +1,34 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma, SwelloOperation } from "@prisma/client";
 import { parseSwelloScheduleAuthorization } from "./authorization";
+import { isSettledSwelloEdit, isTiedToSwelloSchedule } from "./errors";
 import { swelloNativePostIdentity } from "./native-post-identity";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { createHash } from "node:crypto";
+
+/** A non-SCHEDULE row that leaves a posted schedule's link and metrics alone:
+ * a CANCEL Swello locked or left unchanged, or a SETTLED edit (REFUSED, which
+ * includes SUPERSEDED, or RECEIPT_CONFIRMED) whose body names THIS schedule and
+ * still matches its hash. An edit on the wire, untied or tampered blocks; the
+ * link and metrics retry on a later tick. Edited posts never linked before
+ * this (3 of 3 on production, 2026-10-17). */
+export function isInertSwelloMutation(
+  row: Pick<SwelloOperation, "action" | "state" | "requestBody" | "requestHash">,
+  scheduleId: string,
+): boolean {
+  if (row.action === "CANCEL")
+    return ["CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(row.state);
+  if (!isSettledSwelloEdit(row) || !isTiedToSwelloSchedule(row, scheduleId))
+    return false;
+  try {
+    return (
+      createHash("sha256")
+        .update(canonicalSwelloRequest(row.requestBody))
+        .digest("hex") === row.requestHash
+    );
+  } catch {
+    return false;
+  }
+}
 
 /** Read-only under the feed writer's campaign/account + PlatformPost locks.
  * Do not acquire publication locks in this opposite ordering. A transport
@@ -74,9 +100,7 @@ export async function isVerifiedSwelloMetricsOriginInTx(
     scheduled.length !== 1 ||
     operations.some(
       (op) =>
-        op.action !== "SCHEDULE" &&
-        (op.action !== "CANCEL" ||
-          !["CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(op.state)),
+        op.action !== "SCHEDULE" && !isInertSwelloMutation(op, scheduled[0].id),
     )
   )
     return false;

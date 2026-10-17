@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { swelloNativePostIdentity, swelloNativePostUrlAliases } from "./native-post-identity";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
+import { isInertSwelloMutation } from "./boosted-metrics-origin";
 import { createHash } from "node:crypto";
 
 const TX = {
@@ -114,14 +115,7 @@ export async function linkSwelloPlatformPostInTx(
       action: { not: "SCHEDULE" },
     },
   });
-  if (
-    mutations.some(
-      (m) =>
-        m.action !== "CANCEL" ||
-        !["CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(m.state),
-    )
-  )
-    return false;
+  if (mutations.some((m) => !isInertSwelloMutation(m, op.id))) return false;
   await tx.$queryRaw`SELECT id FROM "SwelloCreatorMapping" WHERE id=${initial.accountMapping.creatorMappingId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${source.connectedAccountId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "SwelloAccountMapping" WHERE id=${op.accountMappingId} FOR UPDATE`;
