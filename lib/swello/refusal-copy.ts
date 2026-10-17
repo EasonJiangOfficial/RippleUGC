@@ -26,7 +26,10 @@ export const SWELLO_REFUSAL_COPY = {
   TARGET_CHANGED: `This post's accounts changed. ${REFRESH}`,
   TERMINAL: "This post already went out or failed, so it can no longer be changed.",
   CANCELLATION_REQUESTED: "This post is being cancelled, so it can no longer be changed.",
-  MUTATION_PENDING: "An earlier change to this post is still being confirmed. Try again in a few minutes.",
+  // An edit with no answer from Swello yet settles within 2 minutes of its
+  // attempt (remote-edit.ts SWELLO_EDIT_SETTLE_MS); an edit refusal names its
+  // real wait (swelloWaitCopy). A cancel waits only for an edit on the wire.
+  MUTATION_PENDING: "Your last change is still reaching the posting partner. Try again in about a minute.",
   MISSING_SCHEDULE_PROOF: `The posting partner has not told us this post's time yet. Try again in a few minutes. ${SUPPORT}`,
   INVALID_SCHEDULE: "Boosted posts need at least 3 hours of lead time and can be scheduled up to 120 days ahead.",
   BOOSTED_BEYOND_TRIAL: "This time is after your free trial ends. Upgrade to schedule it, or pick an earlier time.",
@@ -117,6 +120,12 @@ export const SWELLO_REFUSAL_COPY = {
 } as const satisfies Record<string, string>;
 
 export type SwelloRefusalCode = keyof typeof SWELLO_REFUSAL_COPY;
+
+/** MUTATION_PENDING with its real wait (owner, 2026-10-17: the old "a few
+ * minutes" was seconds, or never). */
+export function swelloWaitCopy(waitMs: number): string {
+  return waitMs > 60_000 ? "Your last change is still reaching the posting partner. Try again in about 2 minutes." : SWELLO_REFUSAL_COPY.MUTATION_PENDING;
+}
 export const SWELLO_REFUSAL_FALLBACK = `This could not be finished right now. ${REFRESH} ${SUPPORT}`;
 
 /** Human copy for any reason code. Unknown codes get the fallback, never the code. */
