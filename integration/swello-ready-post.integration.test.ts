@@ -226,7 +226,8 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(await balance()).toBe(9);
     const operations = await db.swelloOperation.findMany({ where: { scheduledPostId: postId } });
-    expect(operations).toHaveLength(2); expect(operations.every(op => op.state === "RECEIPT_PENDING")).toBe(true);
+    // B4 (1ac9da9bf): each validated POST receipt is confirmed at once.
+    expect(operations).toHaveLength(2); expect(operations.every(op => op.state === "RECEIPT_CONFIRMED")).toBe(true);
     expect(new Set(fetcher.mock.calls.map(call => new Headers(call[1]?.headers).get("Idempotency-Key"))).size).toBe(2);
     expect(await send(fetcher)).toEqual({ status: "BLOCKED", reason: "PRIOR_OPERATION" });
     expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(9);

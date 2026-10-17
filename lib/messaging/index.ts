@@ -1246,15 +1246,20 @@ async function decideHeldSwelloPost(
   // the cancel.
   const before = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { updatedAt: true, rejectionReason: true, publishTransport: true } });
   if (!before || (before.publishTransport !== "SWELLO" && before.publishTransport !== SWELLO_PENDING_TRANSPORT)) return already();
+  // The ticket's own clock value, so a refused denial can put back exactly
+  // what it took and leave no write behind (the review fences).
+  const ticketAt = new Date(Math.max(Date.now(), before.updatedAt.getTime() + 1));
   const ticket = await prisma.scheduledPost.updateMany({
     where: { id: postId, status: "PENDING_APPROVAL", publishTransport: before.publishTransport, updatedAt: before.updatedAt },
-    data: { rejectionReason: reason },
+    data: { rejectionReason: reason, updatedAt: ticketAt },
   });
   if (ticket.count !== 1) return already();
   const off = await takeHeldPostOffSwello(post.userId, postId);
   if (!off.ok) {
-    // Nothing was denied: give the ticket back so the brand can retry.
-    await prisma.scheduledPost.updateMany({ where: { id: postId, status: "PENDING_APPROVAL" }, data: { rejectionReason: before.rejectionReason } });
+    // Nothing was denied: give the ticket back so the brand can retry. The
+    // clock is restored only while our ticket is the row's last write.
+    const restored = await prisma.scheduledPost.updateMany({ where: { id: postId, status: "PENDING_APPROVAL", updatedAt: ticketAt }, data: { rejectionReason: before.rejectionReason, updatedAt: before.updatedAt } });
+    if (restored.count !== 1) await prisma.scheduledPost.updateMany({ where: { id: postId, status: "PENDING_APPROVAL" }, data: { rejectionReason: before.rejectionReason } });
     return { success: false, error: off.error, code: off.code };
   }
   // The cancel leaves the post held (partly cancelled) or CANCELLED (all

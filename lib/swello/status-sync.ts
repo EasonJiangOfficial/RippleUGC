@@ -180,10 +180,11 @@ async function sendStatusNotice(notice: StatusNotice) {
 }
 
 /** A since-bounded feed row is this candidate's when its globally unique id,
- * content and platform match; account_id is optional but must not contradict.
+ * content and platform match; account_id and an echoed client_reference are
+ * optional but must not contradict (the receipt pass applies the same rule).
  * Foreign rows are skipped, never a reason to distrust the read (B10). */
-export function matchesSwelloCandidate(candidate: { remotePostId: string | null; remoteContentId: number | null; remoteAccountId: number; accountMapping: { platform: string } }, row: SwelloPost): boolean {
-  return row.id === candidate.remotePostId && row.content_id === candidate.remoteContentId && row.platform.toUpperCase() === candidate.accountMapping.platform && (row.account_id === undefined || row.account_id === candidate.remoteAccountId);
+export function matchesSwelloCandidate(candidate: { remotePostId: string | null; remoteContentId: number | null; remoteAccountId: number; clientReference: string; accountMapping: { platform: string } }, row: SwelloPost): boolean {
+  return row.id === candidate.remotePostId && row.content_id === candidate.remoteContentId && row.platform.toUpperCase() === candidate.accountMapping.platform && (row.account_id === undefined || row.account_id === candidate.remoteAccountId) && (!("client_reference" in row) || row.client_reference === candidate.clientReference);
 }
 
 /** Bounded since-bounded feed polling; no shared changed-feed watermark needed.
@@ -257,6 +258,8 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
   }
   let cooldownStored = false;
   for (const candidate of batch) {
+    // The off switch and a shutdown stop the writes too, not only later pages.
+    if (process.env.SWELLO_STATUS_SYNC_ENABLED !== "true" || dependencies.shouldContinue?.() === false) { result.capped = true; break; }
     const id = candidate.remotePostId!;
     const match = !conflicting.has(id) ? found.get(id) ?? null : null;
     // A provider-wide cooldown is stored once; the batch query honors it.
