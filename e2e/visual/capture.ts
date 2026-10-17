@@ -1258,6 +1258,27 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-held-boosted?state=board",
     settleMs: 900,
   },
+  // The at-Swello row keeps its change-time control beside the chips; the
+  // locked row has none; the published row (under "Posted") shows its links.
+  {
+    slug: "planner-held-boosted-board-posted",
+    path: "/review/harness/planner-held-boosted?state=board",
+    settleMs: 900,
+    action: async (page: Page) => {
+      await page.getByRole("button", { name: /^Posted\b/i }).click();
+      await page.getByText("Published at Swello").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    slug: "planner-held-boosted-board-picker",
+    path: "/review/harness/planner-held-boosted?state=board",
+    settleMs: 900,
+    action: async (page: Page) => {
+      await page.getByTestId("planner-row").filter({ hasText: "At Swello: approved" }).getByTestId("planner-requested-time-cell").getByRole("button", { name: /Change date and time/ }).click();
+      await page.waitForTimeout(400);
+    },
+  },
   ...(["held", "too-late", "closing", "at-swello", "refused"] as const).map((state) => ({
     slug: `planner-held-boosted-${state}`,
     path: `/review/harness/planner-held-boosted?state=${state}`,
