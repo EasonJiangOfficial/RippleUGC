@@ -729,6 +729,13 @@ export function DriveAutoPostSettings({
   const driveSwelloMode = driveSwelloIntent || driveBoostedTikTokRequired;
   const driveSwelloAvailable = driveRail === "BOOSTED" && selectedTikTokAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => driveAccountsOnCampaign.some(account => account.id === id)) && selectedTikTokAccounts.every(account => account.swelloTikTokDefaultsAvailable === true && selectableDriveAccountIds.has(account.id));
   const driveSwelloUnavailableCopy = "Boosted posting defaults require eligible accounts for every selected TikTok account. Native and Boosted TikTok accounts cannot share these folder settings.";
+  // The save refuses these two states, so the button shows it before the click
+  // (it used to look enabled and only refuse on press). One guard, two readers:
+  // handleSaveDriveSettings toasts `toast`, the Save button shows `reason`.
+  const driveSwelloSaveBlock = !driveSwelloMode ? null
+    : !driveSwelloAvailable ? { toast: driveSwelloUnavailableCopy, reason: "These TikTok accounts aren’t ready for Boosted posting yet." }
+    : !driveSwelloConsent ? { toast: "Confirm the TikTok accounts’ posting defaults before saving.", reason: "Turn on “Use this account’s posting defaults” to save." }
+    : null;
   const resetTikTokConsent = () => {
     setDriveTikTokSound("");
     if (driveSwelloIntent) {
@@ -1195,8 +1202,7 @@ export function DriveAutoPostSettings({
     const hasTikTok = driveCampaignAccounts.some(
       (a) => a.platform === "TIKTOK" && driveSelectedAccounts.has(a.id),
     );
-    if (driveSwelloMode && !driveSwelloAvailable) { toast.error(driveSwelloUnavailableCopy); return; }
-    if (driveSwelloMode && !driveSwelloConsent) { toast.error("Confirm the TikTok accounts’ posting defaults before saving."); return; }
+    if (driveSwelloSaveBlock) { toast.error(driveSwelloSaveBlock.toast); return; }
     if (driveSwelloMode && driveTikTokSound !== "" && !tikTokSoundUrlSchema.safeParse(driveTikTokSound).success) { toast.error("Use a canonical HTTPS TikTok music link, or leave this empty."); return; }
     if (hasTikTok && !driveSwelloMode && !isTikTokSettingsValid(driveTiktok)) {
       toast.error(
@@ -2253,7 +2259,7 @@ export function DriveAutoPostSettings({
                                 ) : acc.platform.toLowerCase() === "facebook" ? (
                                   <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
                                 ) : (
-                                  <TikTokIcon className="w-3.5 h-3.5 fill-white" />
+                                  <TikTokIcon className="w-3.5 h-3.5 fill-current text-themed" />
                                 )}
                               </div>
                               <div className="flex-1 min-w-0">
@@ -2458,14 +2464,16 @@ export function DriveAutoPostSettings({
                     })()}
 
                     {/* Action buttons */}
-                    <div className="flex items-center gap-3 pt-2">
+                    <div className="flex flex-wrap items-center gap-3 pt-2">
                       <Button
                         type="button"
                         variant="primary"
                         size="sm"
                         onClick={handleSaveDriveSettings}
                         isLoading={driveSaving}
-                        disabled={!selectedFolderId || driveSelectedAccounts.size === 0}
+                        disabled={!selectedFolderId || driveSelectedAccounts.size === 0 || driveSwelloSaveBlock !== null}
+                        aria-disabled={driveSwelloSaveBlock ? true : undefined}
+                        aria-describedby={driveSwelloSaveBlock ? "drive-save-blocked-reason" : undefined}
                       >
                         <Save className="w-4 h-4 mr-1.5" />
                         Save Settings
@@ -2496,6 +2504,11 @@ export function DriveAutoPostSettings({
                             </>
                           )}
                         </Button>
+                      )}
+                      {driveSwelloSaveBlock && (
+                        <p id="drive-save-blocked-reason" data-testid="drive-save-blocked-reason" className="text-xs text-themed-muted">
+                          {driveSwelloSaveBlock.reason}
+                        </p>
                       )}
                     </div>
 
