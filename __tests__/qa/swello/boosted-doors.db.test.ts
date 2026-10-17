@@ -891,11 +891,16 @@ describe("8. 'Require approval' off then on around the deadline (spec §2.8, B5)
     expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 0 });
   });
 
-  it("off, then on again 10 minutes before the deadline: the deadline applies again; cancelled once, refunded once, told once", async () => {
+  // Ruling 2026-10-17: a post can be held again only while it is at least 4
+  // hours away (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS). Under that, ON is
+  // refused up front; the lifecycle suite pins that refusal.
+  it("off, then on again just over 4 hours before posting: the deadline applies again; cancelled once, refunded once, told once", async () => {
     const w = await useWorld();
-    const { pid } = await heldAtSwello(w, boostedSlot(4 * H));
+    const at = boostedSlot(5 * H);
+    const { pid } = await heldAtSwello(w, at);
     expect((await toggle(pid, false)).status).toBe(200);
-    travel(deadline() - Date.now() - 10 * M);
+    travel(at.getTime() - Date.now() - 4 * H - M);
+    expect(deadline()).toBeGreaterThan(Date.now());
     const held = await toggle(pid, true);
     neverTransportOwned(held);
     expect(held.status, JSON.stringify(held.body)).toBe(200);

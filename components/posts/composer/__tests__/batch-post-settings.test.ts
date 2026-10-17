@@ -62,11 +62,19 @@ describe("batch post settings", () => {
     expect(batchPostLeadTime(resolveBatchPostSettings({ ref: "second", settingsByRef: settings, campaignAccounts: accounts })).label).toBe("30 seconds");
   });
 
-  it("uses the approval hold for Normal posts without changing planning or Boosted lead time", () => {
+  it("uses the approval hold for Normal posts without changing planning lead time", () => {
     const normal = resolveBatchPostSettings({ ref: "second", settingsByRef: settings, campaignAccounts: accounts });
     expect(batchPostLeadTime(normal, { creatorRequireApproval: true }).label).toBe("5 minutes");
     expect(batchPostLeadTime(normal, { creatorRequireApproval: true, planning: true }).label).toBe("30 seconds");
-    expect(batchPostLeadTime(resolveBatchPostSettings({ ref: "first", settingsByRef: settings, campaignAccounts: accounts }), { creatorRequireApproval: true }).label).toBe("3 hours");
+  });
+
+  // Ruling 2026-10-17: approval closes 3h before a Boosted post goes out, so a
+  // HELD Boosted row needs 4 hours; the server's POST door refuses the same.
+  it("a held Boosted row needs 4 hours; unheld or planned Boosted keeps 3", () => {
+    const boosted = resolveBatchPostSettings({ ref: "first", settingsByRef: settings, campaignAccounts: accounts });
+    expect(batchPostLeadTime(boosted, { creatorRequireApproval: true }).label).toBe("4 hours");
+    expect(batchPostLeadTime(boosted, { creatorRequireApproval: false }).label).toBe("3 hours");
+    expect(batchPostLeadTime(boosted, { creatorRequireApproval: true, planning: true }).label).toBe("3 hours");
   });
 
   it("uses the shared brand approval policy per row", () => {

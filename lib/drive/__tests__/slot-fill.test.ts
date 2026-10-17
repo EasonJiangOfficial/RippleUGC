@@ -1091,6 +1091,15 @@ describe("resolveFillSchedule (keep future times; move just-passed ones)", () =>
     // non-boosted is unchanged
     expect(resolveFillSchedule(new Date(NOW.getTime() + HOUR), NOW)).toBe("keep");
   });
+
+  it("boosted and held: the 4h held floor (approval closes 3h before it goes out)", () => {
+    const h = { boosted: true, held: true };
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 3 * HOUR + 30 * 60_000), NOW, h)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 4 * HOUR - 1), NOW, h)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 4 * HOUR), NOW, h)).toBe("keep");
+    // held alone (normal rail) keeps any future time
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HOUR), NOW, { held: true })).toBe("keep");
+  });
 });
 
 // ─── Truncated scan disables the prefix tier (Bugbot, PR #338 round 5) ──────

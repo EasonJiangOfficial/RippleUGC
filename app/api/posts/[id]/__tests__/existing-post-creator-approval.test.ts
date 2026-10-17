@@ -638,3 +638,57 @@ describe("a past-due BOOSTED release from hold is refused before any write (inci
     expect(currentRow.status).toBe("SCHEDULED");
   });
 });
+
+// Ruling 2026-10-17: approval closes 3h before a Boosted post goes out, so a
+// post can be HELD on the Boosted rail only while it is at least 4 hours away
+// (lib/scheduling/lead-time.ts heldBoostedLeadRefusal). Refused before any write.
+describe("a held Boosted post needs 4 hours on PATCH (ruling 2026-10-17)", () => {
+  const boosted = { premiumRail: true } as Partial<Row>;
+  const at = (ms: number) => new Date(Date.now() + ms);
+  const H = 3_600_000;
+
+  it("toggle ON at now+3h30 on a Boosted post answers 400 with the rule and writes nothing", async () => {
+    currentRow = scheduledRow({ scheduledAt: at(3.5 * H), ...boosted });
+    const before = structuredClone(currentRow);
+    const res = await PATCH(makeReq({ creatorRequireApproval: true }), { params });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("BOOSTED_HELD_MIN_LEAD_TIME");
+    expect(body.error).toMatch(/at least 4 hours away/);
+    expect(body.error).not.toMatch(/swello/i);
+    expect(currentRow).toEqual(before);
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.postTarget.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("toggle ON at now+4h10 on a Boosted post holds it", async () => {
+    currentRow = scheduledRow({ scheduledAt: at(4 * H + 10 * 60_000), ...boosted });
+    const res = await PATCH(makeReq({ creatorRequireApproval: true }), { params });
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("PENDING_APPROVAL");
+  });
+
+  it("control: toggle ON at now+3h30 on a NORMAL-rail post still holds it", async () => {
+    currentRow = scheduledRow({ scheduledAt: at(3.5 * H) });
+    const res = await PATCH(makeReq({ creatorRequireApproval: true }), { params });
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("PENDING_APPROVAL");
+  });
+
+  it("a new time of now+3h30 on a held Boosted post answers 400 and keeps the old time", async () => {
+    currentRow = heldRow({ scheduledAt: at(26 * H), ...boosted });
+    const before = structuredClone(currentRow);
+    const res = await PATCH(makeReq({ scheduledAt: at(3.5 * H).toISOString() }), { params });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("BOOSTED_HELD_MIN_LEAD_TIME");
+    expect(currentRow).toEqual(before);
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a caption edit on a held Boosted post near its time is not judged", async () => {
+    currentRow = heldRow({ scheduledAt: at(3.5 * H), ...boosted });
+    const res = await PATCH(makeReq({ description: "new caption" }), { params });
+    expect(res.status).not.toBe(400);
+  });
+});

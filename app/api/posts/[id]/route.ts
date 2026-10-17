@@ -22,6 +22,7 @@ import { APPROVAL_DEADLINE_OP_SELECT, approvalDeadlineForPost, BOOSTED_APPROVAL_
 import {
   BOOSTED_PIPELINE_MIN_LEAD_MS,
   earliestScheduleMs,
+  heldBoostedLeadRefusal,
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
@@ -1724,6 +1725,9 @@ async function toggleSwelloPostApproval(post: ScheduledPost, next: boolean, user
       if (!fresh || fresh.status !== "SCHEDULED" || fresh.publishTransport !== post.publishTransport) return "stale" as const;
       const ops = await tx.swelloOperation.findMany({ where: { scheduledPostId: id }, select: APPROVAL_DEADLINE_OP_SELECT, orderBy: { id: "asc" } });
       if (isApprovalTooLate(fresh, ops)) return "tooLate" as const;
+      // A held Boosted post needs 4 hours (lead-time.ts heldBoostedLeadRefusal).
+      const tooSoon = heldBoostedLeadRefusal(fresh.scheduledAt.getTime(), Date.now());
+      if (tooSoon) return tooSoon;
       await tx.scheduledPost.updateMany({ where: { id, status: "SCHEDULED", publishTransport: post.publishTransport }, data: { status: "PENDING_APPROVAL", creatorRequireApproval: true } });
       await tx.postTarget.updateMany({ where: { scheduledPostId: id, status: "SCHEDULED", providerPostId: null, publishedAt: null }, data: { status: "PENDING_APPROVAL" } });
       return "held" as const;
@@ -1735,6 +1739,7 @@ async function toggleSwelloPostApproval(post: ScheduledPost, next: boolean, user
       }, { status: 409 });
     }
     if (held === "stale") return NextResponse.json({ error: swelloRefusalCopy("STATE_CHANGED"), code: "STATE_CHANGED" }, { status: 409 });
+    if (held !== "held") return NextResponse.json(held, { status: 400 });
     publishPostEvent(id, { status: "PENDING_APPROVAL" });
   }
   await prisma.scheduledPost.updateMany({ where: { id, userId: post.userId }, data: { creatorRequireApproval: next } });
@@ -2061,6 +2066,12 @@ async function patchHandler(
       // new time (remote-edit.ts). A post that still needs approval is held
       // FIRST, so the re-sent post stays behind its gate (spec §2.4).
       const preHeldFrom = scheduledAt && (post.status === "FAILED" || post.status === "CANCELLED") ? await holdDeadSwelloGroupForApproval(post) : null;
+      // A held Boosted post needs 4 hours: refused before anything is sent or charged.
+      const heldTooSoon = scheduledAt && (post.status === "PENDING_APPROVAL" || preHeldFrom !== null) ? heldBoostedLeadRefusal(new Date(scheduledAt).getTime(), Date.now()) : null;
+      if (heldTooSoon) {
+        if (preHeldFrom) await prisma.scheduledPost.updateMany({ where: { id, status: "PENDING_APPROVAL", publishTransport: "SWELLO" }, data: { status: preHeldFrom } });
+        return NextResponse.json(heldTooSoon, { status: 400 });
+      }
       try {
         const result = await editRemoteSwelloPost({ userId: userId!, scheduledPostId: id }, { ...(description !== undefined ? { description } : {}), ...(hashtags !== undefined ? { hashtags } : {}), ...(scheduledAt ? { scheduledAt } : {}) });
         const rows = result.results as Array<{ status: string; reason?: string }>;
@@ -3663,6 +3674,24 @@ async function patchHandler(
   // next slot that clears every rule, and nothing (hold, flag, campaign,
   // charge) is written. Same predicate as `releaseFromHold` below, read from
   // inputs that are final at this line.
+  // ⛳ A HELD BOOSTED POST NEEDS 4 HOURS (lead-time.ts heldBoostedLeadRefusal),
+  // judged here because `reHoldForApproval` is final at this line and nothing
+  // is written, sent or charged yet. Judged: the new time of a post that stays
+  // or becomes held, and the existing time of one this request newly holds
+  // (draft finalize, toggle ON, re-queue, campaign move) or flips to Boosted.
+  // A caption edit on a post already held is not judged.
+  const releasesHold =
+    (nextCampaignId !== undefined && nextCampaignId !== post.campaignId) ||
+    (post.creatorRequireApproval === true && nextCreatorRequireApproval === false);
+  const heldAfterWrite = reHoldForApproval || (post.status === "PENDING_APPROVAL" && !releasesHold);
+  const heldJudgedAt =
+    newDate ??
+    ((reHoldForApproval && post.status !== "PENDING_APPROVAL") || railFlippingToBoosted ? post.scheduledAt : undefined);
+  const heldTooSoon =
+    effectivePremiumRail && heldAfterWrite && heldJudgedAt
+      ? heldBoostedLeadRefusal(heldJudgedAt.getTime(), Date.now())
+      : null;
+  if (heldTooSoon) return NextResponse.json(heldTooSoon, { status: 400 });
   const releaseAt = newDate ?? post.scheduledAt;
   const releasesBoostedPastDue =
     effectivePremiumRail &&
