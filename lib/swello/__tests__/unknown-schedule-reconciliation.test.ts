@@ -7,6 +7,7 @@ vi.mock("@/lib/prisma", () => {
     postTarget: { findUnique: f.target, update: f.targetUpdate, findMany: f.targets },
     scheduledPost: { findUnique: f.post, update: f.postUpdate },
     postLog: { create: f.log },
+    swelloConfirmationAttempt: { findUnique: async () => null },
   };
   return { prisma: { swelloOperation: { findMany: (args: { where: Record<string, unknown> }) => "action" in args.where ? f.candidates(args) : "scheduledPostId" in args.where ? f.group(args) : f.known(args), updateMany: f.rotate }, creditLedgerEntry: { findMany: f.ledger }, notification: { updateMany: f.updateNotice }, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
 });

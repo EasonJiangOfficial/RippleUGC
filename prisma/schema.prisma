@@ -11339,6 +11339,10 @@ model SwelloOperation {
   refusalCode String?
   /// Allowlisted warning codes bound to the observed attempt; data, not retry authority.
   confirmationWarningEvidence Json?
+  /// K14: OWED once a receipt this schedule adopted shows the posting partner
+  /// skipped its Facebook cross-post; SETTLED once that refund reached its answer.
+  /// The receipt-reconciliation tick retries OWED. Data, never send authority.
+  facebookSkip String?
   confirmationAttempt SwelloConfirmationAttempt?
   version Int @default(0)
   createdAt DateTime @default(now())

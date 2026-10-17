@@ -1,9 +1,9 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-17 05:13:28 UTC read-only refresh:**
-the candidate has 192 migration directories. All 191 older local names are
-applied in production (including `20261017000000_user_youtube_direct_banner_dismissed`, applied with #1788);
-only `20261017120000_backfill_swello_published_posted_phase` is pending, with zero unresolved
+**Latest verified snapshot — 2026-10-17 09:42:50 UTC read-only refresh:**
+the candidate has 193 migration directories. All 192 older local names are
+applied in production (including `20261017120000_backfill_swello_published_posted_phase`, applied with #1803 at 06:10:27 UTC);
+only `20261017180000_swello_operation_facebook_skip` is pending, with zero unresolved
 rows. No production write was performed. This
 supersedes historical pending counts below. Repeat §6 before applying any migration.
 
@@ -144,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 192 migration
-   directories and 1 pending** against the 2026-10-17 05:13:28 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 193 migration
+   directories and 1 pending** against the 2026-10-17 09:42:50 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -443,20 +443,23 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-17 05:13:28 UTC read-only refresh
+### Current production snapshot — 2026-10-17 09:42:50 UTC read-only refresh
 
-`prisma/migrations/` has **192** migration directories in this branch. A fresh
-read-only production query verified all 191 older local names applied and zero
+`prisma/migrations/` has **193** migration directories in this branch. A fresh
+read-only production query verified all 192 older local names applied and zero
 unresolved migrations.
 **1 is pending** in the local candidate:
 
 ```text
-20261017120000_backfill_swello_published_posted_phase
+20261017180000_swello_operation_facebook_skip
 ```
 
-`20261017120000_backfill_swello_published_posted_phase` is data only: one idempotent `UPDATE` that moves a
-Swello-published post to `creativePhase = 'POSTED'` when its last write is the status sync's first "posted"
-observation (the creator has not touched it since). Measured read-only the same morning: 11 such posts, 0 native.
+`20261017180000_swello_operation_facebook_skip` adds one nullable TEXT column, `SwelloOperation.facebookSkip`
+(`OWED` / `SETTLED`, NULL = no evidence), with `ADD COLUMN IF NOT EXISTS`, no default and no backfill. It records a
+skipped Facebook cross-post refund on the operation so the receipt-reconciliation tick retries one that failed.
+
+The now-applied `20261017120000_backfill_swello_published_posted_phase` came with #1803 (data only: Swello-published
+posts the creator never touched moved to `creativePhase = 'POSTED'`; 11 posts, finished 2026-10-17 06:10:27 UTC).
 
 The now-applied `20261017000000_user_youtube_direct_banner_dismissed` came with #1788 (one additive boolean,
 `User.youtubeDirectBannerDismissed`, default false, no backfill).

@@ -291,8 +291,8 @@ export async function cancelHeldBoostedPastDeadline(options: { userId?: string; 
         ops = await readOps(row.id);
         // Something of the live group may still be at Swello (a DELETE not
         // proven yet, or switched off): the next tick finishes it. A pristine
-        // group (never sent) is off at once, with no CANCEL rows.
-        // ponytail: a failed notice after a pristine take-off is not retried (no CANCEL row marks it).
+        // group (never sent) is off at once; its NOT_LIVE CANCEL rows (K13)
+        // mark it for awaitsAnnouncement, so a failed notice is retried (K16).
         if (cancelled.status !== "CANCELLED" && swelloApprovalDeadline(row, ops) !== null) {
           results.push({ postId: row.id, status: cancelled.status === "DISABLED" ? "DISABLED" : "PENDING" });
           continue;

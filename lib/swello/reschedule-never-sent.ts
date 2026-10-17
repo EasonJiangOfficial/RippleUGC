@@ -6,7 +6,7 @@ import { assertBoostedSlotInTx, BoostedSlotRefusal, checkBoostedSlot } from "./b
 import { getBoostedLimits } from "./capabilities";
 import { submitReadySwelloPost, type SwelloReadyPostResult } from "./ready-post";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
-import { postNeedsApproval } from "@/lib/approval/gate";
+import { rescheduleLeavesHeld } from "@/lib/approval/gate";
 
 /**
  * "Reschedule" for a Boosted post that never reached Swello (SWELLO_PENDING,
@@ -103,8 +103,7 @@ export async function rescheduleNeverSentPending(input: {
       if (!gate || !(NEVER_SENT_STATUSES as readonly string[]).includes(gate.status)) return false;
       // Held stays held. FAILED re-derives the hold like the normal re-queue.
       // SCHEDULED stays scheduled (a reschedule never adds a hold by itself).
-      const held = gate.status === "PENDING_APPROVAL" ||
-        (gate.status === "FAILED" && postNeedsApproval(gate.campaign, { creatorRequireApproval: gate.creatorRequireApproval }));
+      const held = rescheduleLeavesHeld(gate.campaign, gate);
       // A held post needs 4 hours (lead-time.ts): refused before the CAS, so
       // nothing is written, sent or charged.
       const refusal = held ? heldBoostedLeadRefusal(scheduledAt.getTime(), Date.now()) : null;

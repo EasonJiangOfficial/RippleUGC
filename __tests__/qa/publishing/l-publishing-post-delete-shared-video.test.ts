@@ -44,7 +44,11 @@ vi.mock("@/lib/session", () => ({
 const tx = {
   $queryRaw: async () => [{ id: "p1" }],
   scheduledPost: {
-    findUnique: async () => ({ status: "SCHEDULED", publishJobId: "job-p1" }),
+    // A real row always carries `publishTransport` (null = native publishing).
+    // b233b4229 (#1643) made DELETE refuse anything but an exact null, at the
+    // top read and again under the row lock, so a fixture without the column
+    // answered the transport-owned 409 before the video tail ran.
+    findUnique: async () => ({ status: "SCHEDULED", publishJobId: "job-p1", publishTransport: null }),
     update: async () => ({}),
   },
   postTarget: { findMany: async () => [] },
@@ -59,6 +63,7 @@ vi.mock("@/lib/prisma", () => ({
         status: "SCHEDULED",
         videoId: "v-shared",
         publishJobId: "job-p1",
+        publishTransport: null,
         premiumRail: false,
         publishHandoff: null,
         scheduledAt: new Date(Date.now() + 3_600_000),

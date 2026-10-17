@@ -477,11 +477,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // (data only: Swello-published posts the creator never touched move to POSTED).
 // Read-only preflight at 05:13:28 UTC: all 191 applied (the YouTube banner
 // column landed with #1788), this one pending, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 192;
+// 192 -> 193 on 2026-10-17: 20261017180000_swello_operation_facebook_skip
+// (one nullable TEXT column, no backfill). Read-only preflight at 09:42:50 UTC:
+// all 192 applied (the posted-phase backfill landed with #1803 at 06:10:27),
+// this one pending, zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 193;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261017120000_backfill_swello_published_posted_phase",
+  "20261017180000_swello_operation_facebook_skip",
 ];
 
 function migrationDirs(): string[] {

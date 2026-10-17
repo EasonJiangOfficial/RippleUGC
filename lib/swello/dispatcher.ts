@@ -205,7 +205,19 @@ export async function dispatchSwelloSchedule(
         remoteScheduledFor = new Date(post.scheduled_for);
         // K14: Swello says it skipped the Facebook cross-post.
         facebookSkipped = (post as { facebook_crosspost?: unknown }).facebook_crosspost === false;
-      } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=RECEIPT_MISMATCH posts=${response.data.posts.length} status=${/^[a-z ]{1,32}$/.test(post?.status ?? "") ? post.status : "?"}`);
+      } else {
+        // A 2xx that fails the match stays UNKNOWN, but its one post for this
+        // account still says whether Facebook was skipped: kept as owed, it is
+        // refunded once reconciliation adopts the post (never before). Only a
+        // reply whose references do not name another post: reconciliation may
+        // adopt a different row that says nothing, and the unit would be paid
+        // on another post's word.
+        facebookSkipped = response.data.posts.length === 1 && post.account_id === claimed.remoteAccountId &&
+          swelloReferenceAgrees(response.data.client_reference, claimed.clientReference) &&
+          swelloReferenceAgrees(post.client_reference, claimed.clientReference) &&
+          (post as { facebook_crosspost?: unknown }).facebook_crosspost === false;
+        console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=RECEIPT_MISMATCH posts=${response.data.posts.length} status=${/^[a-z ]{1,32}$/.test(post?.status ?? "") ? post.status : "?"}`);
+      }
     } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=SEND_SKIPPED_AFTER_CLAIM`);
   } catch (error) {
     const verdict = classifySwelloMutationError(error);
@@ -230,7 +242,7 @@ export async function dispatchSwelloSchedule(
   }
   // Do not catch persistence failure and invent success. The durable lease
   // survives; a later invocation makes it UNKNOWN and never re-POSTs it.
-  const saved = await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(warningCodes ? { warningCodes, expectedRequestHash: claimed.requestHash, expectedVersion: claimed.version } : {}), ...(remoteScheduledFor ? { remoteScheduledFor } : {}), ...(retry ? { retry } : {}) }, clock());
+  const saved = await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(warningCodes ? { warningCodes, expectedRequestHash: claimed.requestHash, expectedVersion: claimed.version } : {}), ...(remoteScheduledFor ? { remoteScheduledFor } : {}), ...(retry ? { retry } : {}), ...(facebookSkipped && (outcome === "RECEIPT_PENDING" || outcome === "UNKNOWN") ? { facebookSkipped } : {}) }, clock());
   if (outcome === "RECEIPT_PENDING") {
     // The validated POST receipt carries the remote IDs: confirm from it now,
     // so edit, cancel and status sync work at once (B4). A mismatch keeps the

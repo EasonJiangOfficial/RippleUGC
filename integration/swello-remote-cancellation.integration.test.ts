@@ -419,8 +419,17 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     const first = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, action: "SCHEDULE" }, orderBy: { id: "asc" }, include: { accountMapping: true } });
     const target = await db.postTarget.findFirstOrThrow({ where: { scheduledPostId: postId, connectedAccountId: first.accountMapping.connectedAccountId! } });
     await db.postTarget.update({ where: { id: target.id }, data: { publishedAt: new Date() } });
-    await expect(cancel(provider())).rejects.toMatchObject({ reason: "TARGET_CHANGED" });
-    expect(await balance()).toBe(9);
+    // The published target's proof is settled CANCEL_UNCHANGED with no refund
+    // (no longer refused TARGET_CHANGED and left CANCEL_OBSERVED for every tick).
+    const { results } = await cancel(provider());
+    const blocked = await db.swelloOperation.findFirstOrThrow({ where: { scheduledPostId: postId, action: "CANCEL", requestBody: { path: ["scheduleOperationId"], equals: first.id } } });
+    expect(blocked).toMatchObject({ state: "CANCEL_UNCHANGED", refusalCode: "ALREADY_PUBLISHED" });
+    expect(results).toContainEqual({ operationId: blocked.id, status: "CANCEL_UNCHANGED" });
+    expect(await db.creditLedgerEntry.count({ where: { idempotencyKey: `swello:remote-cancel:${blocked.id}` } })).toBe(0);
+    expect(await db.postTarget.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ status: target.status });
+    expect(await balance()).toBe(9.5);
+    await cancel(provider());
+    expect(await balance()).toBe(9.5);
   });
   it("unrelated ledger changes prevent refund and keep durable proof for repair", async () => {
     await accepted();
