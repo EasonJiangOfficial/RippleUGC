@@ -51,6 +51,8 @@ const POST_ID = "harness-post-held";
 const EXISTING_STATES = new Set([
   "existing-off",
   "existing-on",
+  // Owner 2026-10-17: an APPROVED, scheduled post — the toggle is ON and locked.
+  "existing-approved",
   "held",
   "held-editing",
   "draft-off",
@@ -118,6 +120,7 @@ function heldPost(state: string) {
   const scheduled =
     state === "existing-off" ||
     state === "existing-on" ||
+    state === "existing-approved" ||
     state === "draft-off" ||
     state === "draft-fresh";
   const status = scheduled ? "SCHEDULED" : "PENDING_APPROVAL";
@@ -155,6 +158,8 @@ function heldPost(state: string) {
       brandId: null,
     },
     creatorRequireApproval: flag,
+    // The decision anchor the PATCH route locks the OFF direction on.
+    reviewDecidedVideoId: state === "existing-approved" ? "harness-video-1" : null,
     // ZERO targets for the draft states — that emptiness is precisely what
     // routes the slide-out into the compose form, and it is the case no
     // previous fixture covered.

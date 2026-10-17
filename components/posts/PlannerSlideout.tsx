@@ -28,6 +28,7 @@ import {
   SelectItem,
 } from "@/components/shadcn/select";
 import { Toggle } from "@/components/ui/Toggle";
+import { approvalToggleOffLockReason } from "@/lib/review-link/decision-record";
 import { useToast } from "@/lib/toast-context";
 import { accountsUpdatedToast } from "@/components/posts/credits-adjustment-toast";
 import { previewsFacebookCrosspost } from "@/components/posts/composer/batch-post-settings";
@@ -3910,21 +3911,35 @@ export function PlannerSlideout({
             the two controls disagree is gone. testId stays distinct from the
             compose toggle's so a test cannot pass by finding the wrong one, and
             the two are in mutually exclusive render branches anyway. */}
-        {canEdit && !existingBrandApprovalManaged && (
-          <Toggle
-            checked={effectiveRequireApproval}
-            onChange={handleRequireApprovalChange}
-            disabled={isSavingRequireApproval}
-            tone="emerald"
-            testId="existing-creator-require-approval-toggle"
-            label="Require approval before publishing"
-            /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of the
-               same control in the composer: the "Pending approval" sentence
-               under this toggle is gone on every surface that carries it. The
-               label plus the switch's own on/off state say it. Do not put one
-               back on either of the two mutually exclusive branches here. */
-          />
-        )}
+        {canEdit && !existingBrandApprovalManaged && (() => {
+          // Owner, 2026-10-17: "this should be greyed out if the vid is already
+          // schedueld becuase part that point it's already approved". The lock
+          // is the PATCH route's own predicate (`approvalToggleOffLockReason`),
+          // and only the OFF direction is refused there, so the control locks
+          // only while it is ON. A post nobody decided on stays usable.
+          const offLockReason = effectiveRequireApproval
+            ? approvalToggleOffLockReason(existingPost)
+            : null;
+          return (
+            <Toggle
+              checked={effectiveRequireApproval}
+              onChange={handleRequireApprovalChange}
+              disabled={isSavingRequireApproval || offLockReason != null}
+              tone="emerald"
+              testId="existing-creator-require-approval-toggle"
+              label="Require approval before publishing"
+              /* The 2026-08-31 ban on the "Pending approval" sentence stands:
+                 a description appears ONLY to explain a locked control. */
+              description={
+                offLockReason == null
+                  ? undefined
+                  : existingPost.status === "SCHEDULED"
+                    ? "Approved. This post is scheduled to go out."
+                    : offLockReason
+              }
+            />
+          );
+        })()}
 
         {/* Per-target status */}
         {existingPost.targets.length > 0 && (
