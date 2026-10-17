@@ -101,7 +101,11 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     if (!observation) return rotate();
     const post = await tx.scheduledPost.findUnique({ where: { id: candidate.scheduledPostId } });
     const campaign = cid ? await tx.campaign.findUnique({ where: { id: cid }, select: { userId: true } }) : null;
-    if (!post || post.userId !== uid || post.campaignId !== cid || campaign?.userId !== uid || post.publishTransport !== "SWELLO" || post.publishJobId || post.publishHandoff || ["CANCELLED", "REJECTED"].includes(post.status)) return rotate();
+    if (!post || post.userId !== uid || post.campaignId !== cid || campaign?.userId !== uid || post.publishTransport !== "SWELLO" || post.publishJobId || post.publishHandoff || post.status === "CANCELLED") return rotate();
+    // A denied post is watched for one fact only (K3): an account that went
+    // out before its cancellation reached the posting partner.
+    const denied = post.status === "REJECTED";
+    if (denied && observation.status !== "posted") return rotate();
     const stamp = parseSwelloScheduleAuthorization(op.authorizationSnapshot);
     if (!stamp || stamp.source.userId !== uid || stamp.source.campaignId !== cid || stamp.source.scheduledPostId !== post.id || !stamp.operationIds.includes(op.id) || stamp.operationHashes[op.id] !== op.requestHash || digest(op.requestBody) !== op.requestHash) return rotate();
     const source = stamp.source.targets.find(row => row.accountMappingId === op.accountMappingId);
@@ -114,7 +118,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
     await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${source.connectedAccountId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "SwelloAccountMapping" WHERE id=${op.accountMappingId} FOR UPDATE`;
     const mapping = await tx.swelloAccountMapping.findUnique({ where: { id: op.accountMappingId }, include: { creatorMapping: true, connectedAccount: true } });
-    if (!mapping || mapping.creatorMappingId !== candidate.accountMapping.creatorMappingId || mapping.connectedAccountId !== source.connectedAccountId || mapping.remoteAccountId !== op.remoteAccountId || mapping.platform !== source.platform || mapping.creatorMapping.creatorUserId !== uid || mapping.creatorMapping.campaignId !== cid || mapping.connectedAccount?.userId !== uid || mapping.connectedAccount.campaignId !== cid || mapping.connectedAccount.platform !== source.platform || mapping.connectedAccount.provider !== "PARTNER" || mapping.connectedAccount.providerAccountId !== String(op.remoteAccountId) || mapping.connectedAccount.platformUserId !== `partner:swello:${op.remoteAccountId}`) return rotate();
+    if (!mapping || mapping.creatorMappingId !== candidate.accountMapping.creatorMappingId || mapping.connectedAccountId !== source.connectedAccountId || mapping.remoteAccountId !== op.remoteAccountId || mapping.platform !== source.platform || mapping.creatorMapping.creatorUserId !== uid || mapping.creatorMapping.campaignId !== cid || mapping.connectedAccount?.userId !== uid || mapping.connectedAccount.platform !== source.platform || mapping.connectedAccount.provider !== "PARTNER" || mapping.connectedAccount.providerAccountId !== String(op.remoteAccountId) || mapping.connectedAccount.platformUserId !== `partner:swello:${op.remoteAccountId}`) return rotate();
     // Edits and cancels of THIS schedule (or naming none: fail closed). Rows of
     // an older revision on the same account are history.
     const cancels = (await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id, accountMappingId: op.accountMappingId, action: { not: "SCHEDULE" } } }))
@@ -147,11 +151,13 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       statusCheckedAt: checkedAt, version: { increment: 1 },
     } });
     let notice: StatusNotice | undefined;
-    if ([...OPEN_TARGET, "FAILED"].includes(target.status) && observation.status === "posted") {
+    // A held post that went out anyway (its deadline cancel met the lock, or
+    // never ran) is published like any other (K4); a denied one too (K3).
+    // Staff are told either way, once: the target leaves its status here.
+    const wentOut = observation.status === "posted" && ([...OPEN_TARGET, "FAILED"].includes(target.status) || (denied && target.status === "REJECTED"));
+    if (wentOut) {
       await tx.postTarget.update({ where: { id: target.id }, data: { status: "PUBLISHED", publishedAt, providerPostId: op.remotePostId } });
-      // A held post that went out anyway (its deadline cancel met the lock,
-      // or never ran) is published like any other, and staff are told.
-      notice = { kind: "posted", userId: uid, postId: post.id, operationId: op.id, platform: source.platform, unapproved: target.status === "PENDING_APPROVAL" };
+      notice = { kind: "posted", userId: uid, postId: post.id, operationId: op.id, platform: source.platform, ...(denied ? { denied } : target.status === "PENDING_APPROVAL" ? { unapproved: true } : {}) };
     } else if (OPEN_TARGET.includes(target.status) && (observation.status === "failed" || observation.status === "cancelled")) {
       // A Swello-side cancel we did not ask for (ours rotates above) or a
       // failed post: the target will not go out, its share comes back once
@@ -173,7 +179,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       if (source.platform === "INSTAGRAM" && source.facebookCrosspost === true) {
         await linkFacebookCrosspostInTx(tx, { targetId: target.id, connectedAccountId: source.connectedAccountId, facebook: observation.facebook });
       }
-      if ([...OPEN_TARGET, "FAILED"].includes(target.status)) {
+      if (wentOut) {
         await enqueueSwelloPublicationEmailInTx(tx, { operationId: op.id, postId: post.id, targetId: target.id, userId: uid }, safeSwelloPostUrl);
       }
     }
@@ -181,7 +187,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
   }, OBSERVATION_TX);
 }
 
-type StatusNotice = { kind: "posted" | "failed"; userId: string; postId: string; operationId: string; platform: string; code?: string | null; refundedCredits?: number; unapproved?: boolean };
+type StatusNotice = { kind: "posted" | "failed"; userId: string; postId: string; operationId: string; platform: string; code?: string | null; refundedCredits?: number; unapproved?: boolean; denied?: boolean };
 const PLATFORM_NAME: Record<string, string> = { INSTAGRAM: "Instagram", TIKTOK: "TikTok", YOUTUBE: "YouTube", FACEBOOK: "Facebook" };
 /** After commit, once per operation and outcome. Best effort. The posted
  * email stays with the publication outbox, so this one is in-app only. */
@@ -191,8 +197,10 @@ async function sendStatusNotice(notice: StatusNotice) {
     ? { userId: notice.userId, type: "POST_PUBLISHED", title: `Your Boosted post is live on ${platform}`, body: `Your Boosted post went out on ${platform}.`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-posted:${notice.operationId}`, skipEmail: true }
     : { userId: notice.userId, type: "POST_FAILED", title: `Your Boosted post did not go out on ${platform}`, body: `${swelloRefusalCopy(notice.code ?? "PLATFORM_REJECTED")}${notice.refundedCredits ? ` Its ${notice.refundedCredits} credits came back.` : ""}`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-failed:${notice.operationId}` },
   ).catch(() => undefined);
-  // Once per operation: the target leaves PENDING_APPROVAL in this one write.
+  // Once per operation: the target leaves its status in that one write.
+  // recordAlert never throws (lib/alerts/record.ts).
   if (notice.unapproved) await recordAlert({ severity: "ERROR", source: ALERT_SOURCES.SWELLO_STATUS_SYNC, code: ALERT_CODES.BOOSTED_UNAPPROVED_POST_WENT_OUT, message: `An unapproved Boosted post went out on ${platform}`, entityType: "ScheduledPost", entityId: notice.postId, context: { operationId: notice.operationId } });
+  if (notice.denied) await recordAlert({ severity: "ERROR", source: ALERT_SOURCES.SWELLO_STATUS_SYNC, code: ALERT_CODES.BOOSTED_DENIED_POST_WENT_OUT, message: `A denied Boosted post went out on ${platform}: its cancellation reached the posting partner too late. Take it down by hand.`, entityType: "ScheduledPost", entityId: notice.postId, context: { operationId: notice.operationId, platform: notice.platform } });
 }
 
 /** A since-bounded feed row is this candidate's when its globally unique id,

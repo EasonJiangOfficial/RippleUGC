@@ -147,6 +147,13 @@ export function isParkedSwelloEdit(op: { action: string; state: string; refusalC
   return op.action === "PATCH" && op.state === "REFUSED" && !!op.leaseExpiresAt && SWELLO_PARKED_EDIT_CODES.includes(op.refusalCode ?? "");
 }
 
+/** A SCHEDULE Swello answered 429/503 ("not processed"), parked with no remote
+ * IDs until its Retry-After for the checked resend (recover-intents.ts
+ * retryParkedSwelloSchedules). Neither live nor dead until a GET says which. */
+export function isParkedSwelloSchedule(op: Pick<SwelloOperation, "action" | "state" | "refusalCode" | "remoteContentId" | "remotePostId">): boolean {
+  return op.action === "SCHEDULE" && op.state === "UNKNOWN" && !!op.refusalCode?.startsWith(SWELLO_RETRY_PREFIX) && op.remoteContentId === null && op.remotePostId === null;
+}
+
 /** Only a settled PATCH permits conflicting work on its schedule. */
 export function isSettledSwelloEdit(op: { action: string; state: string }) {
   return op.action === "PATCH" && ["REFUSED", "RECEIPT_CONFIRMED"].includes(op.state);

@@ -6,6 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import { swelloRefusalCopy } from "./refusal-copy";
 import { cancelHeldBoostedPastDeadline, easternLabel, swelloApprovalDeadline } from "./approval-deadline";
+import { recoverSwelloCancellations } from "./remote-cancellation";
 
 export interface PendingDriveRetryResult {
   postId: string;
@@ -146,6 +147,11 @@ export async function retryPendingDriveSwelloPosts(
   // approved by its deadline is cancelled there, refunded and announced.
   await cancelHeldBoostedPastDeadline({ ...(options.userId ? { userId: options.userId } : {}), limit }).catch((err) => {
     console.error("[swello.approval_deadline] sweep failed; next tick retries", err);
+  });
+  // Same tick: a cancel or denial whose DELETE never got its answer, or whose
+  // sibling reached Swello after it, is finished here (K2/K3/K12).
+  await recoverSwelloCancellations({ ...(options.userId ? { userId: options.userId } : {}), limit }).catch((err) => {
+    console.error("[swello.cancel_recovery] sweep failed; next tick retries", err);
   });
   return results;
 }

@@ -33,6 +33,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
   swelloOperation: { findMany: async () => f.operations.map(op => ({ ...op })), updateMany: async ({ where, data }: any) => { const op = f.operations.find(row => row.id === where.id && row.state === where.state); if (op) Object.assign(op, data, { version: op.version + 1 }); return { count: op ? 1 : 0 }; } },
   scheduledPost: { findUnique: async () => f.post },
   creditAccount: { findUnique: async () => ({ id: "credit" }) },
+  creditLedgerEntry: { findMany: async ({ where }: any) => where.idempotencyKey.in.filter((key: string) => f.ledger.has(key)).map((key: string) => ({ amountCredits: { toNumber: () => f.ledger.get(key)! } })) },
 } }));
 import { canonicalSwelloRequest } from "../operation-journal";
 import { cancelRemoteSwelloPost, cancelSwelloGroupAndRefund, refundUnpostedSwelloGroupInTx, retireDeadSwelloGroupInTx } from "../remote-cancellation";

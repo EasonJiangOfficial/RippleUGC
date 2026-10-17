@@ -121,7 +121,11 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
     expect((await deleteRoute()).status).toBe(200); expect((await deleteRoute()).status).toBe(200);
     expect(await balance()).toBe(10); expect(fetcher).not.toHaveBeenCalled();
-    expect(await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } })).toEqual(journal);
+    // K13: the request journal is kept; every intent is retired (REFUSED before
+    // send, one NOT_LIVE row each), so the group is dead and no sweep settles it.
+    const after = await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } });
+    expect(after.filter(op => op.action === "SCHEDULE")).toEqual(journal.map(op => ({ ...op, state: "REFUSED", refusalCode: "CANCELLED_BEFORE_SEND", version: op.version + 1, updatedAt: expect.any(Date) })));
+    expect(after.filter(op => op.action === "CANCEL").map(op => [op.state, op.refusalCode, op.remoteContentId])).toEqual([["CANCEL_CONFIRMED", "NOT_LIVE", null], ["CANCEL_CONFIRMED", "NOT_LIVE", null]]);
     expect(await db.video.count({ where: { id: videoId } })).toBe(1);
     expect(await db.postTarget.count({ where: { scheduledPostId: postId, status: "CANCELLED" } })).toBe(2);
     expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND", refId: postId } })).toBe(1);
@@ -207,7 +211,8 @@ describe("remote cancellation with real journal and bounded refunds", () => {
       expect(waiting).toBe(true);
     } finally { release(); }
     await cancellation; await rejected; expect(await balance()).toBe(10);
-    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: op.id } })).toMatchObject({ state: "INTENT", firstAttemptAt: null, attemptToken: null });
+    // Never attempted; retired by the cancellation it waited for (K13).
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: op.id } })).toMatchObject({ state: "REFUSED", refusalCode: "CANCELLED_BEFORE_SEND", firstAttemptAt: null, attemptToken: null });
   });
   it("cancels confirmed targets beside a proven confirmation-required sibling, retiring it with its share and never retrying it", async () => {
     // Spec §2.6 (723971b4c, b801b7b34): a no-write 409 sibling is NOT live, so a
@@ -484,11 +489,24 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(9);
     expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "CANCEL_LOCKED" } })).toBe(2);
   });
-  it("timeout stays unknown and never retries or refunds", async () => {
+  it("timeout stays unknown and unrefunded; it is re-sent only after its lease, and refunded once proven (K2)", async () => {
     await accepted(); const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("synthetic lost response"));
     await cancel(fetcher); await cancel(fetcher);
+    // Inside the lease the DELETE may still be on the wire: never re-sent.
     expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(9);
     expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "CANCEL_UNKNOWN" } })).toBe(2);
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    try {
+      // Past it, a DELETE (unlike a POST) is safe to send again.
+      vi.setSystemTime(Date.now() + 31_000);
+      await cancel(fetcher);
+      expect(fetcher).toHaveBeenCalledTimes(4); expect(await balance()).toBe(9);
+      vi.setSystemTime(Date.now() + 31_000);
+      const answered = provider();
+      await cancel(answered); await cancel(answered);
+      expect(answered).toHaveBeenCalledTimes(2); expect(await balance()).toBe(10);
+      expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "CANCEL_CONFIRMED" } })).toBe(2);
+    } finally { vi.useRealTimers(); }
   });
   it("durable proof survives refund failure and retries local finalization only", async () => {
     await accepted(); const fetcher = provider();

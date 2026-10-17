@@ -7,7 +7,8 @@
  *   cancelSwelloGroupAndRefund({ userId, scheduledPostId }, { fetch? })
  *     -> { status: "CANCELLED", refundedCredits }  every target cancelled, credits back
  *      | { status: "PENDING", results }            DELETE sent but not all proven yet
- *        (a later call only finalizes stored proof; it never repeats a DELETE)
+ *        (a later call finalizes stored proof, and re-sends only a DELETE whose
+ *        answer never came; recoverSwelloCancellations makes that later call)
  *      | { status: "DISABLED" }                    dispatch is switched off
  *      | { status: "NOT_HELD" }                    heldOnly, and the post is no longer held
  *     `heldOnly` is the approval deadline's cancel: it starts only on a post still
@@ -55,8 +56,8 @@ import { facebookSkipKey, facebookSkipRefundsInTx, facebookUnitCredits, readSwel
 import { NO_SWELLO_FUNDING, parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { SwelloClient } from "./client";
-import { classifySwelloMutationError, currentSwelloScheduleGroup, hasSwelloScheduleReceipt, isDeadSwelloSchedule, isNotLiveSwelloSchedule, isSettledSwelloEdit, isTiedToSwelloSchedule } from "./errors";
-import { swelloScheduleDispatchConfig } from "./config";
+import { classifySwelloMutationError, currentSwelloScheduleGroup, hasSwelloScheduleReceipt, isDeadSwelloSchedule, isNotLiveSwelloSchedule, isParkedSwelloSchedule, isSettledSwelloEdit, isTiedToSwelloSchedule, SwelloError, swelloErrorCode } from "./errors";
+import { swelloScheduleDispatchConfig, type SwelloConfig } from "./config";
 import { EDIT_HOLD_REQUEST_SELECT, hasOpenPaidEditRequest, isOutAtEditor } from "@/lib/posts/editor-hold";
 import { platformLabel } from "@/lib/community/platform-labels";
 import { createNotification } from "@/lib/notification-service";
@@ -75,6 +76,8 @@ const options = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolat
 const OPEN: string[] = ["SCHEDULED", "PENDING_APPROVAL"];
 /** refusalCode of a CANCEL row that retired a sibling with nothing at Swello. */
 export const SWELLO_NOT_LIVE = "NOT_LIVE";
+/** refusalCode of a SCHEDULE a cancellation retired before it was ever sent. */
+const CANCELLED_BEFORE_SEND = "CANCELLED_BEFORE_SEND";
 const cancelBody = (op: Pick<SwelloOperation, "id" | "remoteContentId" | "remotePostId">, platform: string) => ({ scheduleOperationId: op.id, remoteContentId: op.remoteContentId, remotePostId: op.remotePostId, platform: platform.toLowerCase() });
 
 /** "@handle on TikTok" per account mapping, for ledger memos and the
@@ -119,7 +122,15 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   const all = await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id }, orderBy: { id: "asc" } });
   const { group, tied } = currentSwelloScheduleGroup(all);
   if (!group.length) return refuse("GROUP_NOT_CONFIRMED");
-  if (pristineOnly && (tied.length || group.some(op => op.state !== "INTENT" || op.firstAttemptAt || op.attemptToken || op.leaseExpiresAt || op.remoteContentId !== null || op.remotePostId !== null || op.remoteScheduledFor !== null || op.remoteStatus !== null || op.remoteUrl !== null || op.remotePostedAt !== null || op.remoteObservedAt !== null || op.receiptObservedAt !== null || op.receiptConfirmedAt !== null || op.refusalCode !== null))) return refuse("INVALID_GROUP");
+  if (pristineOnly) {
+    // Never attempted: no lease, no remote fact. A group this path already
+    // retired (every sibling REFUSED before send, each with its NOT_LIVE row)
+    // is the same group seen again by a duplicate cancel, never another one.
+    const untouched = (op: SwelloOperation) => !op.firstAttemptAt && !op.attemptToken && !op.leaseExpiresAt && op.remoteContentId === null && op.remotePostId === null && op.remoteScheduledFor === null && op.remoteStatus === null && op.remoteUrl === null && op.remotePostedAt === null && op.remoteObservedAt === null && op.receiptObservedAt === null && op.receiptConfirmedAt === null;
+    const unsent = group.every(op => untouched(op) && op.state === "INTENT" && op.refusalCode === null) && !tied.length;
+    const retired = group.every(op => untouched(op) && op.state === "REFUSED" && op.refusalCode === CANCELLED_BEFORE_SEND) && tied.every(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED" && row.refusalCode === SWELLO_NOT_LIVE);
+    if (!unsent && !retired) return refuse("INVALID_GROUP");
+  }
   for (const op of group) {
     const hasIds = Number.isInteger(op.remoteContentId) && op.remoteContentId! > 0 && !!op.remotePostId?.trim();
     const noIds = op.remoteContentId === null && op.remotePostId === null;
@@ -137,7 +148,7 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
   const confirmed = group.filter(hasSwelloScheduleReceipt);
   const cancelsOf = (op: SwelloOperation) => tied.filter(row => row.action === "CANCEL" && isTiedToSwelloSchedule(row, op.id));
   // Nothing to cancel or already cancelled: every sibling is still in flight.
-  if (!pristineOnly && !confirmed.length && !group.some(op => isNotLiveSwelloSchedule(op) || cancelsOf(op).length)) return refuse("GROUP_NOT_CONFIRMED");
+  if (!pristineOnly && !confirmed.length && !group.some(op => isNotLiveSwelloSchedule(op) || isParkedSwelloSchedule(op) || cancelsOf(op).length)) return refuse("GROUP_NOT_CONFIRMED");
   // Only an edit on the wire (claimed, lease live) blocks a cancel. A DELETE
   // cancels the post whatever time it holds, so an edit whose outcome is
   // unknown, whose receipt is pending, or that was journalled but never sent
@@ -160,7 +171,7 @@ async function scopeInTx(tx: Prisma.TransactionClient, input: Scope, beforeSend 
     await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${source.connectedAccountId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "SwelloAccountMapping" WHERE id=${op.accountMappingId} FOR UPDATE`;
     const mapping = await tx.swelloAccountMapping.findUnique({ where: { id: op.accountMappingId }, include: { creatorMapping: true, connectedAccount: true } });
-    if (!mapping || mapping.creatorMappingId !== identity.creatorMappingId || mapping.remoteAccountId !== op.remoteAccountId || mapping.platform !== source.platform || mapping.connectedAccountId !== source.connectedAccountId || mapping.creatorMapping.creatorUserId !== input.userId || mapping.creatorMapping.campaignId !== post.campaignId || mapping.connectedAccount?.userId !== input.userId || mapping.connectedAccount.campaignId !== post.campaignId || mapping.connectedAccount.platform !== source.platform || mapping.connectedAccount.provider !== "PARTNER" || mapping.connectedAccount.providerAccountId !== String(op.remoteAccountId)) return refuse("INVALID_GROUP");
+    if (!mapping || mapping.creatorMappingId !== identity.creatorMappingId || mapping.remoteAccountId !== op.remoteAccountId || mapping.platform !== source.platform || mapping.connectedAccountId !== source.connectedAccountId || mapping.creatorMapping.creatorUserId !== input.userId || mapping.creatorMapping.campaignId !== post.campaignId || mapping.connectedAccount?.userId !== input.userId || mapping.connectedAccount.platform !== source.platform || mapping.connectedAccount.provider !== "PARTNER" || mapping.connectedAccount.providerAccountId !== String(op.remoteAccountId)) return refuse("INVALID_GROUP");
     const cancels = cancelsOf(op);
     // A remote CANCEL needs the schedule's receipt; a local NOT_LIVE retirement
     // is final at once and only for a refused sibling.
@@ -217,21 +228,30 @@ async function refundSharesInTx(tx: Prisma.TransactionClient, input: Scope, stam
   return { refunded, blocked: false, refundedIds: fresh.map(row => row.operationId) };
 }
 
+/** One sibling with nothing at Swello, retired for good: REFUSED, so it can
+ * never send, and a CANCEL_CONFIRMED NOT_LIVE row, the group's stop marker
+ * and the proof every later path checks. No money moves here. */
+async function retireSiblingInTx(tx: Prisma.TransactionClient, scheduledPostId: string, op: SwelloOperation, platform: string) {
+  if (op.state !== "REFUSED") await tx.swelloOperation.update({ where: { id: op.id }, data: { state: "REFUSED", refusalCode: CANCELLED_BEFORE_SEND, version: { increment: 1 } } });
+  const body = cancelBody(op, platform);
+  await tx.swelloOperation.create({ data: { scheduledPostId, accountMappingId: op.accountMappingId, action: "CANCEL", revision: op.revision, requestBody: body, requestHash: hash(body), remoteAccountId: op.remoteAccountId, remoteContentId: null, remotePostId: null, clientReference: `ripple-cancel-${randomUUID()}`, idempotencyKey: randomUUID(), state: "CANCEL_CONFIRMED", refusalCode: SWELLO_NOT_LIVE, receiptConfirmedAt: new Date() } });
+}
+
 /** Retire every not-live sibling of the group locally: a CANCEL_CONFIRMED row
  * (NOT_LIVE), an unclaimed INTENT or unconfirmed warning made REFUSED so it
- * can never send, and its credit share refunded. `targetStatus` CANCELLED for a
- * cancel; null leaves targets to the caller (a reschedule re-opens them). */
-async function retireNotLiveInTx(tx: Prisma.TransactionClient, input: Scope, scope: GroupScope, targetStatus: "CANCELLED" | null) {
-  const retiring = scope.group.filter(op => isNotLiveSwelloSchedule(op) && !scope.cancelsOf(op).length);
+ * can never send, and its credit share refunded. `provenAbsent` adds parked
+ * 429/503 siblings a feed read just proved Swello never wrote. `targetStatus`
+ * CANCELLED for a cancel; null leaves targets to the caller (a reschedule
+ * re-opens them). */
+async function retireNotLiveInTx(tx: Prisma.TransactionClient, input: Scope, scope: GroupScope, targetStatus: "CANCELLED" | null, provenAbsent: readonly string[] = []) {
+  const retiring = scope.group.filter(op => (isNotLiveSwelloSchedule(op) || provenAbsent.includes(op.id)) && !scope.cancelsOf(op).length);
   if (!retiring.length) return { retired: 0, refundedCredits: 0 };
   const labels = await swelloAccountLabels(tx, retiring.map(op => op.accountMappingId));
   const money = await refundSharesInTx(tx, input, scope.stamp, retiring.map(op => ({ operationId: op.id, credits: scope.targetRefunds[op.accountMappingId] ?? 0, memo: `Boosted post: ${labels.get(op.accountMappingId)} never reached the posting partner` })));
   if (money.blocked) return refuse("FUNDING_CHANGED");
   for (const op of retiring) {
     const source = scope.stamp.source.targets.find(target => target.accountMappingId === op.accountMappingId)!;
-    if (op.state !== "REFUSED") await tx.swelloOperation.update({ where: { id: op.id }, data: { state: "REFUSED", refusalCode: "CANCELLED_BEFORE_SEND", version: { increment: 1 } } });
-    const body = cancelBody(op, source.platform);
-    await tx.swelloOperation.create({ data: { scheduledPostId: input.scheduledPostId, accountMappingId: op.accountMappingId, action: "CANCEL", revision: op.revision, requestBody: body, requestHash: hash(body), remoteAccountId: op.remoteAccountId, remoteContentId: null, remotePostId: null, clientReference: `ripple-cancel-${randomUUID()}`, idempotencyKey: randomUUID(), state: "CANCEL_CONFIRMED", refusalCode: SWELLO_NOT_LIVE, receiptConfirmedAt: new Date() } });
+    await retireSiblingInTx(tx, input.scheduledPostId, op, source.platform);
     if (targetStatus) await tx.postTarget.update({ where: { id: source.targetId }, data: { status: targetStatus } });
   }
   return { retired: retiring.length, refundedCredits: money.refunded };
@@ -339,7 +359,10 @@ export async function cancelPristineSwelloPost(input: Scope) {
   return prisma.$transaction(async tx => {
     const scope = await scopeInTx(tx, input, true, true);
     if (input.heldOnly && scope.post.status !== "PENDING_APPROVAL") return { cancelled: false as const, cancelledCount: 0, duplicate: false, refundedCredits: 0 };
-    const duplicate = scope.post.status === "CANCELLED";
+    // Retired by an earlier call: a deadline cancel keeps the post held
+    // (PENDING_APPROVAL) with every target CANCELLED.
+    const retired = scope.group.every(op => op.state === "REFUSED");
+    const duplicate = retired || scope.post.status === "CANCELLED";
     if ((!duplicate && !OPEN.includes(scope.post.status)) || scope.targets.some(target => (duplicate ? target.status !== "CANCELLED" : !OPEN.includes(target.status)) || target.publishedAt || target.providerPostId || target.platformPostId)) return refuse("TARGET_CHANGED");
     const funding = await lockedFunding(tx, input, scope.stamp);
     const credits = scope.stamp.credit.required;
@@ -359,6 +382,12 @@ export async function cancelPristineSwelloPost(input: Scope) {
       await tx.postTarget.updateMany({ where: { scheduledPostId: scope.post.id }, data: { status: "CANCELLED" } });
       await tx.scheduledPost.update({ where: { id: scope.post.id }, data: { publishTransport: "SWELLO", ...(input.heldOnly ? {} : { status: "CANCELLED" }) } });
     }
+    // K13: the intents die with the post. Left INTENT, the group was neither
+    // live nor dead: a new time was refused, intent recovery later "settled"
+    // them with a false credits-changed warning, and a reschedule hit a 500.
+    // Retired, the group is dead, so a new time sends a new revision. The one
+    // pristine key above returned the whole stamp, so no share moves here.
+    if (!retired) for (const op of scope.group) await retireSiblingInTx(tx, scope.post.id, op, scope.stamp.source.targets.find(target => target.accountMappingId === op.accountMappingId)!.platform);
     return { cancelled: true as const, cancelledCount: scope.targets.length, duplicate, refundedCredits };
   }, options);
 }
@@ -378,8 +407,9 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     }
     const source = scope.stamp.source.targets.find(target => target.accountMappingId === op.accountMappingId)!;
     const target = scope.targets.find(row => row.id === source.targetId)!;
-    // A denial that landed while this DELETE was in flight already marked the
-    // unposted target REJECTED: the proven cancel still returns its share (K15).
+    // A brand Deny marks the post and its unposted targets REJECTED while a
+    // DELETE may still be unproven or in flight (K3, K15): that DELETE still
+    // lands, its share returns, and the denial stays the post's status.
     const denied = target.status === "REJECTED";
     if ((!OPEN.includes(target.status) && !denied) || target.publishedAt || target.platformPostId || target.providerPostId) return refuse("TARGET_CHANGED");
     const funding = await lockedFunding(tx, input, scope.stamp);
@@ -432,13 +462,17 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
 
 /** Known-ID DELETE only. Every original sibling remains bound to the paid
  * group; only receipt-proven IDs get cancellation authority. Siblings with
- * nothing at Swello (refused, unclaimed, unconfirmed warning) are retired
- * locally in the same transaction and their shares refunded.
- * Retrying this coordinator only finalizes stored proof, never repeats DELETE. */
+ * nothing at Swello (refused, unclaimed, unconfirmed warning, or parked on
+ * 429/503 and proven absent by a feed read) are retired locally in the same
+ * transaction and their shares refunded.
+ * A DELETE whose answer never came (timeout, 429/503, a crash mid-request) is
+ * sent again by a later call once its lease or Retry-After ran out: unlike a
+ * POST, a second DELETE cannot make a second post (Swello answers "unchanged"
+ * for a post it already cancelled). A proven answer is only finalized. */
 export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch?: typeof fetch } = {}) {
   const config = swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED" as const, results: [] };
-  const ids = await prisma.$transaction(async tx => {
+  const stop = (absent: ReadonlyArray<{ id: string; version: number }> = []) => prisma.$transaction(async tx => {
     const scope = await scopeInTx(tx, input, true);
     // Approved (or decided) since the deadline sweep read it: nothing is written.
     if (input.heldOnly && scope.post.status !== "PENDING_APPROVAL") return null;
@@ -452,12 +486,29 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
       const body = cancelBody(schedule, source.platform);
       await tx.swelloOperation.create({ data: { scheduledPostId: input.scheduledPostId, accountMappingId: schedule.accountMappingId, action: "CANCEL", revision: schedule.revision, requestBody: body, requestHash: hash(body), remoteAccountId: schedule.remoteAccountId, remoteContentId: schedule.remoteContentId, remotePostId: schedule.remotePostId, clientReference: `ripple-cancel-${randomUUID()}`, idempotencyKey: randomUUID(), state: "INTENT", refusalCode: "CANCELLATION_REQUESTED" } });
     }
-    await retireNotLiveInTx(tx, input, scope, "CANCELLED");
+    // Only at the version the feed read checked: a resend or receipt since wins.
+    const proven = absent.filter(row => scope.group.some(op => op.id === row.id && op.version === row.version && isParkedSwelloSchedule(op))).map(row => row.id);
+    await retireNotLiveInTx(tx, input, scope, "CANCELLED", proven);
     const remaining = await tx.postTarget.count({ where: { scheduledPostId: input.scheduledPostId, status: { not: "CANCELLED" } } });
     if (remaining === 0 && !input.heldOnly) await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { status: "CANCELLED" } });
-    return scope.confirmed.map(op => op.id);
+    const parked = scope.group.filter(op => isParkedSwelloSchedule(op) && !proven.includes(op.id) && !scope.cancelsOf(op).length)
+      .map(op => ({ ...op, accountMapping: { platform: scope.stamp.source.targets.find(target => target.accountMappingId === op.accountMappingId)!.platform } }));
+    return { ids: scope.confirmed.map(op => op.id), parked };
   }, options);
-  if (ids === null) return { status: "NOT_HELD" as const, results: [] };
+  const first = await stop();
+  if (first === null) return { status: "NOT_HELD" as const, results: [] };
+  let { ids } = first;
+  // K12: a sibling parked on 429/503 would otherwise hold its share until its
+  // slot, then fail with lead-time copy. Its resend needs a feed check that
+  // Swello holds nothing; returning its share needs the same proof.
+  if (first.parked.length) {
+    const checked = await checkParkedSiblings(config, first.parked, dependencies);
+    if (checked.received || checked.absent.length) {
+      const again = await stop(checked.absent);
+      if (again === null) return { status: "NOT_HELD" as const, results: [] };
+      ({ ids } = again);
+    }
+  }
   const results: Array<{ operationId: string; status: string }> = [];
   let stopped = false;
   for (const scheduleId of ids) {
@@ -466,18 +517,16 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
       const scope = await scopeInTx(tx, input, true);
       const schedule = scope.group.find(op => op.id === scheduleId)!;
       const existing = scope.cancelsOf(schedule)[0];
-      if (existing) {
-        if (existing.state === "INTENT" && !existing.firstAttemptAt && !existing.attemptToken && !existing.leaseExpiresAt && ["CANCELLATION_REQUESTED", "DISABLED_BEFORE_SEND"].includes(existing.refusalCode ?? "")) {
-          const resumed = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_ATTEMPTING", firstAttemptAt: new Date(), attemptToken: randomUUID(), leaseExpiresAt: new Date(Date.now() + 30_000), refusalCode: null, version: { increment: 1 } } });
-          return { op: resumed, send: true };
-        }
-        if (existing.state === "CANCEL_ATTEMPTING" && existing.leaseExpiresAt && existing.leaseExpiresAt.getTime() <= Date.now()) {
-          const expired = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_UNKNOWN", version: { increment: 1 } } });
-          return { op: expired, send: false };
-        }
-        return { op: existing, send: false };
-      }
-      return refuse("INVALID_GROUP");
+      if (!existing) return refuse("INVALID_GROUP");
+      const now = Date.now();
+      const unsent = existing.state === "INTENT" && !existing.firstAttemptAt && !existing.attemptToken && !existing.leaseExpiresAt && ["CANCELLATION_REQUESTED", "DISABLED_BEFORE_SEND"].includes(existing.refusalCode ?? "");
+      // K2: no answer, or a busy one, or a crash while on the wire. Sent again
+      // once its lease (or Retry-After) has run out; a live lease is another
+      // caller's request still on the wire.
+      const uncertain = ["CANCEL_UNKNOWN", "CANCEL_ATTEMPTING"].includes(existing.state) && (!existing.leaseExpiresAt || existing.leaseExpiresAt.getTime() <= now);
+      if (!unsent && !uncertain) return { op: existing, send: false };
+      const resumed = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_ATTEMPTING", firstAttemptAt: existing.firstAttemptAt ?? new Date(now), attemptToken: randomUUID(), leaseExpiresAt: new Date(now + 30_000), refusalCode: null, version: { increment: 1 } } });
+      return { op: resumed, send: true };
     }, options);
     if (claimed.send) {
       const sendConfig = swelloScheduleDispatchConfig();
@@ -488,16 +537,23 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
         stopped = true; break;
       }
       let proof: Proof | null = null;
+      let retryAt: Date | null = null;
       try {
         const client = new SwelloClient({ ...sendConfig, timeoutMs: 10_000 }, dependencies);
         const response = await client.cancel(claimed.op.remoteContentId!);
         const rows = [...response.data.changed, ...response.data.unchanged];
         const expectedPlatform = (claimed.op.requestBody as Prisma.JsonObject).platform;
-        if (rows.length === 1 && rows[0].id === claimed.op.remotePostId && rows[0].platform === expectedPlatform) proof = { kind: "swello-cancel-proof-v1", outcome: response.data.changed.length === 1 ? "CANCELLED" : "UNCHANGED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: rows[0].status };
+        // "unchanged ... cancelled" is a re-sent DELETE whose first one landed.
+        if (rows.length === 1 && rows[0].id === claimed.op.remotePostId && rows[0].platform === expectedPlatform) proof = { kind: "swello-cancel-proof-v1", outcome: response.data.changed.length === 1 || rows[0].status === "cancelled" ? "CANCELLED" : "UNCHANGED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: rows[0].status };
       } catch (error) {
-        if (classifySwelloMutationError(error).kind === "LOCKED") proof = { kind: "swello-cancel-proof-v1", outcome: "LOCKED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: null };
+        const verdict = classifySwelloMutationError(error);
+        if (verdict.kind === "LOCKED") proof = { kind: "swello-cancel-proof-v1", outcome: "LOCKED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: null };
+        // Documented 404 not_found: Swello holds no such content, so nothing of
+        // it can post. Settled as cancelled, never re-sent on every tick.
+        else if (error instanceof SwelloError && error.status === 404 && swelloErrorCode(error) === "not_found") proof = { kind: "swello-cancel-proof-v1", outcome: "CANCELLED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: "not_found" };
+        else if (verdict.kind === "RETRYABLE") retryAt = new Date(Date.now() + verdict.retryAfterMs);
       }
-      await prisma.swelloOperation.updateMany({ where: { id: claimed.op.id, state: "CANCEL_ATTEMPTING", attemptToken: claimed.op.attemptToken }, data: { state: proof ? "CANCEL_OBSERVED" : "CANCEL_UNKNOWN", ...(proof ? { authorizationSnapshot: proof, receiptObservedAt: new Date() } : {}), version: { increment: 1 } } });
+      await prisma.swelloOperation.updateMany({ where: { id: claimed.op.id, state: "CANCEL_ATTEMPTING", attemptToken: claimed.op.attemptToken }, data: { state: proof ? "CANCEL_OBSERVED" : "CANCEL_UNKNOWN", ...(proof ? { authorizationSnapshot: proof, receiptObservedAt: new Date() } : retryAt ? { leaseExpiresAt: retryAt } : {}), version: { increment: 1 } } });
     }
     results.push(await finalizeRemoteSwelloCancellation(input, claimed.op.id));
   }
@@ -520,6 +576,30 @@ export async function closeCancelledSwelloPost(input: Scope): Promise<boolean> {
   }, options);
 }
 
+type ParkedSibling = Pick<SwelloOperation, "id" | "version" | "state" | "clientReference" | "firstAttemptAt" | "remoteAccountId" | "requestBody"> & { accountMapping: { platform: string } };
+
+/** GET-only proof for siblings parked on 429/503, read the same way the
+ * parked resend reads it (one since-bounded feed, documented fields): a match
+ * becomes the sibling's receipt, so the DELETE takes it off; absence in a
+ * complete feed is returned to be retired with its share; anything unclear,
+ * or an unreadable feed, waits for the next cancel (recoverSwelloCancellations). */
+async function checkParkedSiblings(config: SwelloConfig, parked: ParkedSibling[], dependencies: { fetch?: typeof fetch }) {
+  // Lazy: unknown-schedule-reconciliation imports this module.
+  const reconciliation = await import("./unknown-schedule-reconciliation");
+  let feed;
+  try {
+    feed = await reconciliation.readSwelloScheduleFeed(new SwelloClient({ ...config, timeoutMs: 10_000 }, dependencies), { status: "all", since: reconciliation.swelloFeedSince(parked.map(op => op.firstAttemptAt), new Date()) });
+  } catch { return { received: false, absent: [] }; }
+  const absent: Array<{ id: string; version: number }> = [];
+  let received = false;
+  for (const op of parked) {
+    const evidence = reconciliation.swelloScheduleEvidence(op, feed);
+    if (evidence.verdict === "not_received") absent.push({ id: op.id, version: op.version });
+    else if (evidence.verdict === "received" && await reconciliation.settleUncertainSwelloSchedule(op, evidence) === "received") received = true;
+  }
+  return { received, absent };
+}
+
 /** The approval model's cancel (deadline sweep, brand denial): see header. */
 export async function cancelSwelloGroupAndRefund(input: { userId: string; scheduledPostId: string; heldOnly?: boolean }, dependencies: { fetch?: typeof fetch } = {}): Promise<
   | { status: "CANCELLED"; refundedCredits: number }
@@ -531,15 +611,74 @@ export async function cancelSwelloGroupAndRefund(input: { userId: string; schedu
     const pristine = await cancelPristineSwelloPost(input);
     return pristine.cancelled ? { status: "CANCELLED", refundedCredits: pristine.refundedCredits } : { status: "NOT_HELD" };
   }
-  const before = await refundedSoFar(input);
   const result = await cancelRemoteSwelloPost(input, dependencies);
   if (result.status === "NOT_HELD") return { status: "NOT_HELD" };
   const post = await prisma.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { status: true } });
-  if (post?.status === "CANCELLED") return { status: "CANCELLED", refundedCredits: (await refundedSoFar(input)) - before };
+  if (post?.status === "CANCELLED") return { status: "CANCELLED", refundedCredits: await cancelRefundedCredits(input.scheduledPostId) };
   return result.status === "DISABLED" && result.results.length === 0 ? { status: "DISABLED" } : { status: "PENDING", results: result.results };
 }
 
-async function refundedSoFar(input: { userId: string; scheduledPostId: string }) {
-  const account = await prisma.creditAccount.findUnique({ where: { userId: input.userId }, select: { id: true } });
-  return account ? (await refundableCredits(prisma, account.id, "SCHEDULED_POST", input.scheduledPostId)).alreadyRefundedCredits : 0;
+/** What this revision's cancellation returned, over every call that worked on
+ * it (a DELETE re-sent on a later tick included, K2): each remote cancel's
+ * share, and each sibling the cancellation itself retired before it was sent.
+ * A share returned at its refusal is not counted: its refusal notice said so. */
+async function cancelRefundedCredits(scheduledPostId: string) {
+  const { group, tied } = currentSwelloScheduleGroup(await prisma.swelloOperation.findMany({ where: { scheduledPostId }, orderBy: { id: "asc" } }));
+  const keys = tied.filter(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED").flatMap(row => {
+    if (row.refusalCode !== SWELLO_NOT_LIVE) return [`swello:remote-cancel:${row.id}`];
+    const schedule = group.find(op => isTiedToSwelloSchedule(row, op.id));
+    return schedule?.refusalCode === CANCELLED_BEFORE_SEND ? [`swello:share:${schedule.id}`] : [];
+  });
+  if (!keys.length) return 0;
+  const rows = await prisma.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: keys } }, select: { amountCredits: true } });
+  return Math.round(rows.reduce((sum, row) => sum + Math.abs(row.amountCredits.toNumber()), 0) * 100) / 100;
+}
+
+/**
+ * Finish what a cancel or a denial started but could not prove (K2/K3/K12):
+ * a DELETE whose answer was lost or refused as busy is sent again; a sibling
+ * whose POST was on the wire at the cancel, and whose receipt landed after, is
+ * DELETEd too; a sibling parked on 429/503 or never sent is checked and
+ * retired with its share. One cancelRemoteSwelloPost per post: the same locks,
+ * keys and proofs as the request. Runs in the 2-minute pending sweep
+ * (retry-pending-drive.ts). A held post (PENDING_APPROVAL) is the approval
+ * deadline sweep's, which re-holds and announces it.
+ * Fair: a visited post's CANCEL rows get statusCheckedAt = now and the oldest
+ * go first, so one post that keeps failing never starves the rest.
+ */
+export async function recoverSwelloCancellations(options: { userId?: string; limit?: number; fetch?: typeof fetch } = {}) {
+  const results: Array<{ postId: string; status: "RESULTS" | "DISABLED" | "ERROR" }> = [];
+  if (!swelloScheduleDispatchConfig()) return results;
+  const now = new Date();
+  const limit = Math.min(25, Math.max(1, options.limit ?? 10));
+  // Per SCHEDULE of the live revision, once a CANCEL exists on it: its own
+  // cancel is unfinished, or it has none yet and is at Swello (late receipt),
+  // unsent, awaiting confirmation, or parked.
+  const rows = await prisma.$queryRaw<Array<{ id: string; userId: string }>>`
+    SELECT p.id, p."userId" FROM "ScheduledPost" p
+    WHERE p."publishTransport" = 'SWELLO' AND p."publishJobId" IS NULL AND p."publishHandoff" IS NULL AND p.status <> 'PENDING_APPROVAL'
+      ${options.userId ? Prisma.sql`AND p."userId" = ${options.userId}` : Prisma.empty}
+      AND EXISTS (
+        SELECT 1 FROM "SwelloOperation" s
+        WHERE s."scheduledPostId" = p.id AND s.action = 'SCHEDULE'
+          AND s.revision = (SELECT max(m.revision) FROM "SwelloOperation" m WHERE m."scheduledPostId" = p.id AND m.action = 'SCHEDULE')
+          AND EXISTS (SELECT 1 FROM "SwelloOperation" c WHERE c."scheduledPostId" = p.id AND c.action = 'CANCEL' AND c.revision = s.revision)
+          AND CASE WHEN EXISTS (SELECT 1 FROM "SwelloOperation" c WHERE c."scheduledPostId" = p.id AND c.action = 'CANCEL' AND c.revision = s.revision AND c."accountMappingId" = s."accountMappingId")
+            THEN EXISTS (SELECT 1 FROM "SwelloOperation" c WHERE c."scheduledPostId" = p.id AND c.action = 'CANCEL' AND c.revision = s.revision AND c."accountMappingId" = s."accountMappingId"
+              AND (c.state IN ('INTENT', 'CANCEL_OBSERVED') OR (c.state IN ('CANCEL_UNKNOWN', 'CANCEL_ATTEMPTING') AND (c."leaseExpiresAt" IS NULL OR c."leaseExpiresAt" <= ${now}))))
+            ELSE s.state IN ('RECEIPT_PENDING', 'RECEIPT_CONFIRMED', 'INTENT', 'CONFIRMATION_REQUIRED') OR (s.state = 'UNKNOWN' AND s."refusalCode" LIKE 'RETRY:%' AND s."remoteContentId" IS NULL)
+          END
+      )
+    ORDER BY (SELECT min(c."statusCheckedAt") FROM "SwelloOperation" c WHERE c."scheduledPostId" = p.id AND c.action = 'CANCEL') ASC NULLS FIRST, p.id
+    LIMIT ${limit}`;
+  for (const row of rows) {
+    try {
+      results.push({ postId: row.id, status: (await cancelRemoteSwelloPost({ userId: row.userId, scheduledPostId: row.id }, { fetch: options.fetch })).status });
+    } catch (error) {
+      console.error("[swello.cancel_recovery] cancel not finished; a later tick retries", JSON.stringify({ postId: row.id, reason: error instanceof SwelloCancellationRefusal ? error.reason : error instanceof Error ? error.name : "unknown" }));
+      results.push({ postId: row.id, status: "ERROR" });
+    }
+    await prisma.swelloOperation.updateMany({ where: { scheduledPostId: row.id, action: "CANCEL" }, data: { statusCheckedAt: new Date() } }).catch(() => undefined);
+  }
+  return results;
 }
