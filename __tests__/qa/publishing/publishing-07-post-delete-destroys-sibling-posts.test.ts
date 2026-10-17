@@ -23,7 +23,10 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     scheduledPost: {
       findFirst: async () => ({
-        id: "p1", userId: "u1", status: "SCHEDULED", videoId: "v-shared", publishJobId: "job-p1", premiumRail: false,
+        // publishTransport: a real row always carries it (null = native). Since
+        // b233b4229 (#1643) DELETE refuses anything but an exact null, so without
+        // it this test passed on the transport-owned 409 without reaching the tail.
+        id: "p1", userId: "u1", status: "SCHEDULED", videoId: "v-shared", publishJobId: "job-p1", publishTransport: null, premiumRail: false,
         publishHandoff: null, scheduledAt: new Date(Date.now() + 3_600_000), creativePhase: "NOT_STARTED",
         video: { id: "v-shared", storagePath: "videos/u1/shared.mp4" },
         engagementSessions: [], plannedEditRequests: [],
@@ -45,7 +48,7 @@ vi.mock("@/lib/prisma", () => ({
       fn({
         $queryRaw: async () => [],
         scheduledPost: {
-          findUnique: async () => ({ status: "SCHEDULED", publishJobId: "job-p1" }),
+          findUnique: async () => ({ status: "SCHEDULED", publishJobId: "job-p1", publishTransport: null }),
           update: async () => ({}),
         },
         postTarget: { findMany: async () => [] },
@@ -73,7 +76,8 @@ describe("publishing-07: deleting one post must not delete a video another sched
       new NextRequest("http://localhost/api/posts/p1", { method: "DELETE" }),
       { params: Promise.resolve({ id: "p1" }) } as never,
     );
-    expect([200, 409]).toContain(res.status);
+    expect(res.status).toBe(200); // was [200, 409]: the 409 was the fixture's missing publishTransport
+    expect(state.postDeleted).toBe(true);
     expect(state.videoDeleted).toBe(false);
     expect(state.objectDeleted).toBe(false);
   });
