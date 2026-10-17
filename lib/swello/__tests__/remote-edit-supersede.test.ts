@@ -7,7 +7,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-import { evaluateSwelloEditReadback, latestSwelloEditIntent, SWELLO_EDIT_SETTLE_MS, swelloEditWaitMs } from "../remote-edit";
+import { evaluateSwelloEditReadback, latestSwelloEditIntent, SWELLO_EDIT_SETTLE_MS, swelloAccountPatch, swelloEditWaitMs } from "../remote-edit";
 import { swelloWaitCopy, swelloRefusalCopy } from "../refusal-copy";
 
 const T0 = Date.parse("2026-10-17T03:00:00.000Z");
@@ -86,5 +86,35 @@ describe("evaluateSwelloEditReadback: a carried field proves nothing; the edit's
   it("an own time Swello held before is still not proof (unchanged rule)", () => {
     expect(evaluateSwelloEditReadback(intent({ carried: undefined }), row())).toBe("PENDING");
     expect(evaluateSwelloEditReadback(intent({ carried: ["caption"], priorCaptions: ["B"] }), row({ scheduled_for: "2026-10-17T19:45:00.000Z" }))).toBe("CONFIRMED");
+  });
+});
+
+describe("swelloAccountPatch: an older field goes only to the accounts that still lack it", () => {
+  // Swello re-jitters (+/-60 min) every scheduled_for it receives and re-runs
+  // its lock and lead checks: a caption fix must not move a confirmed time.
+  const timeA = "2026-10-17T20:00:00.000Z";
+  const full = { scheduled_for: timeA, caption: "B" };
+  const own = ["caption"];
+  const op = (revision: number, state: string, patch: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+    ({ action: "PATCH", revision, state, refusalCode: null, leaseExpiresAt: null, requestBody: { patch, edit: {} }, ...over }) as Parameters<typeof swelloAccountPatch>[2][number];
+  it("the owner's case: an account that confirmed A's time gets B's caption only", () => {
+    expect(swelloAccountPatch(full, own, [op(1, "RECEIPT_CONFIRMED", { scheduled_for: timeA })])).toEqual({ patch: { caption: "B" }, carried: [] });
+  });
+  it.each([["unconfirmed", "RECEIPT_PENDING", {}], ["lost in transit", "UNKNOWN", {}], ["unclaimed", "INTENT", {}], ["superseded", "REFUSED", { refusalCode: "SUPERSEDED" }], ["parked", "REFUSED", { refusalCode: "TEMPORARILY_UNAVAILABLE", leaseExpiresAt: new Date(T0) }]])("an account whose A is %s gets A's time + B's caption", (_label, state, over) => {
+    expect(swelloAccountPatch(full, own, [op(1, state, { scheduled_for: timeA }, over)])).toEqual({ patch: full, carried: ["scheduled_for"] });
+  });
+  it("a later confirmation covers an older superseded edit (that PATCH carried it)", () => {
+    expect(swelloAccountPatch(full, own, [op(1, "REFUSED", { scheduled_for: timeA }, { refusalCode: "SUPERSEDED" }), op(2, "RECEIPT_CONFIRMED", { scheduled_for: timeA, caption: "x" })])).toEqual({ patch: { caption: "B" }, carried: [] });
+  });
+  it("still lacking a later edit: its carried fields are still owed", () => {
+    expect(swelloAccountPatch(full, own, [op(1, "RECEIPT_CONFIRMED", { caption: "x" }), op(2, "RECEIPT_PENDING", { scheduled_for: timeA, caption: "y" }, {})])).toEqual({ patch: full, carried: ["scheduled_for"] });
+  });
+  it("an edit Swello refused (the creator was told) is owed nothing", () => {
+    expect(swelloAccountPatch(full, own, [op(1, "REFUSED", { scheduled_for: timeA }, { refusalCode: "LOCKED" })])).toEqual({ patch: { caption: "B" }, carried: [] });
+  });
+  it("a field the new edit sets itself goes to every account", () => {
+    const time = { scheduled_for: timeA };
+    expect(swelloAccountPatch(time, ["scheduled_for"], [op(1, "RECEIPT_CONFIRMED", { scheduled_for: "2026-10-17T21:00:00.000Z" })])).toEqual({ patch: time, carried: [] });
+    expect(swelloAccountPatch(time, ["scheduled_for"], [])).toEqual({ patch: time, carried: [] });
   });
 });

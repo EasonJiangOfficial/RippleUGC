@@ -204,6 +204,21 @@ export function latestSwelloEditIntent(previous: ReadonlyArray<Pick<SwelloOperat
 const withoutCarried = (patch: Patch, carried: unknown): Patch => Object.fromEntries(Object.entries(patch).filter(([key]) => !(Array.isArray(carried) && carried.includes(key)))) as Patch;
 const ownPatchOf = (op: Pick<SwelloOperation, "requestBody">): Patch => withoutCarried(patchOf(op), (op.requestBody as Prisma.JsonObject | null)?.carried);
 
+type AccountEditOp = Pick<SwelloOperation, "action" | "revision" | "state" | "refusalCode" | "leaseExpiresAt" | "requestBody">;
+/** What ONE account is sent: this edit's own fields (`own`), plus each older
+ * field that account still lacks. It lacks the fields of its own edits after
+ * the last one it confirmed that are still pending, parked or superseded (each
+ * PATCH carried what its account lacked then, so that covers older edits too).
+ * A field an account already confirmed is never sent again: Swello re-jitters
+ * every scheduled_for it receives and re-runs its lock and lead checks, so a
+ * caption fix must not move an already confirmed time. */
+export function swelloAccountPatch(full: Patch, own: readonly string[], accountOps: readonly AccountEditOp[]): { patch: Patch; carried: string[] } {
+  const confirmed = Math.max(0, ...accountOps.filter(op => op.state === "RECEIPT_CONFIRMED").map(op => op.revision));
+  const owed = new Set(accountOps.filter(op => op.revision > confirmed && (isPendingSwelloEdit(op) || op.refusalCode === "SUPERSEDED")).flatMap(op => Object.keys(patchOf(op))));
+  const patch = Object.fromEntries(Object.entries(full).filter(([key]) => own.includes(key) || owed.has(key))) as Patch;
+  return { patch, carried: Object.keys(patch).filter(key => !own.includes(key)) };
+}
+
 /** No provider I/O in a transaction. No replay or replacement of a live
  * group. A dead group (B2) is rescheduled instead: its credits are refunded,
  * the post re-opened at the new time, and a NEW authorization revision is
@@ -218,14 +233,15 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
   const prepared = await prisma.$transaction(async tx => {
     const group = await groupInTx(tx, scope, true);
     const previous = group.tied.filter(op => op.action === "PATCH").sort((a, b) => a.revision - b.revision);
-    // Every PATCH carries the full latest intent (a dead group is re-sent
-    // from the post row as a new revision).
+    // The full latest intent; each account is sent the part it lacks (a dead
+    // group is re-sent from the post row as a new revision).
     const intent = group.dead ? edit : latestSwelloEditIntent(previous, edit);
     const full = patchSchema.parse({
       ...(intent.description !== undefined || intent.hashtags !== undefined ? { caption: buildFinalCaption(intent.description !== undefined ? intent.description : group.post.description, intent.hashtags !== undefined ? intent.hashtags : group.post.hashtags, group.campaign!.defaultHashtags) } : {}),
       ...(intent.scheduledAt !== undefined ? { scheduled_for: intent.scheduledAt } : {}),
     });
     const carried = Object.keys(full).filter(key => key === "caption" ? edit.description === undefined && edit.hashtags === undefined : edit.scheduledAt === undefined);
+    const own = Object.keys(full).filter(key => !carried.includes(key));
     // `patch`: what this edit changes itself, checked as before; `full` is sent.
     const patch = validateSwelloEdit(withoutCarried(full, carried));
     await assertRescheduleEntitlement(tx, scope.userId, patch);
@@ -238,7 +254,9 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
     // The same edit replays its intent, unless Swello refused it for a reason
     // a resend can clear (400/401/404/429/503): then it is a fresh attempt
     // (B3), and a parked 429/503 of it is superseded. LOCKED replays.
-    if (latest.length && !latest.some(op => op.state === "REFUSED" && op.refusalCode !== "LOCKED") && latest.every(op => canonicalSwelloRequest((op.requestBody as Prisma.JsonObject).patch) === canonicalSwelloRequest(full))) return { ids: latest.map(op => op.id), offAccounts };
+    // Each account was sent its own part of `full` (swelloAccountPatch).
+    const replays = (op: SwelloOperation) => { const sent = patchOf(op); return own.every(key => key in sent) && canonicalSwelloRequest(sent) === canonicalSwelloRequest(Object.fromEntries(Object.keys(sent).map(key => [key, full[key as keyof Patch]]))); };
+    if (latest.length && !latest.some(op => op.state === "REFUSED" && op.refusalCode !== "LOCKED") && latest.every(replays)) return { ids: latest.map(op => op.id), offAccounts };
     // Only an edit that may still be on its way holds this one off, for a
     // known wait (swelloEditWaitMs).
     const wait = Math.max(0, ...previous.map(op => swelloEditWaitMs(op, new Date())));
@@ -256,7 +274,9 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
       if (!priorScheduledTimes.length) return refuse("MISSING_SCHEDULE_PROOF");
       if (Date.parse(priorScheduledTimes[priorScheduledTimes.length - 1]) - Date.now() <= LOCK_MS) return refuse("LOCKED");
       const priorCaptions = [(schedule.requestBody as Prisma.JsonObject).caption, ...previous.filter(op => op.accountMappingId === schedule.accountMappingId).map(op => ((op.requestBody as Prisma.JsonObject).patch as Prisma.JsonObject)?.caption)].filter((caption): caption is string => typeof caption === "string");
-      const op = await prepareSwelloOperationInTx(tx, { ...scope, accountMappingId: schedule.accountMappingId, action: "PATCH", revision: revision + 1, requestBody: { patch: full, ...(carried.length ? { carried } : {}), priorScheduledTimes, priorCaptions, platform: source.platform.toLowerCase(), scheduleOperationId: schedule.id, edit: JSON.parse(JSON.stringify(intent)) } });
+      // `edit` stays the full intent: the post row takes it once every account confirms.
+      const sent = swelloAccountPatch(full, own, previous.filter(op => op.accountMappingId === schedule.accountMappingId));
+      const op = await prepareSwelloOperationInTx(tx, { ...scope, accountMappingId: schedule.accountMappingId, action: "PATCH", revision: revision + 1, requestBody: { patch: sent.patch, ...(sent.carried.length ? { carried: sent.carried } : {}), priorScheduledTimes, priorCaptions, platform: source.platform.toLowerCase(), scheduleOperationId: schedule.id, edit: JSON.parse(JSON.stringify(intent)) } });
       result.push(op.id);
     }
     return { ids: result, offAccounts };
