@@ -8,6 +8,11 @@
  * projection params). Day $ is row.totalEarned + bonusDelta on the deal's
  * latest contributing day (lib/finances/earnings-calendar.ts). Unknown
  * readings render the no-reading glyph, never a fake $0.
+ *
+ * Money Lost (owner, 2026-10-17): a second read of the trailing
+ * LOSS_RATE_WINDOW_DAYS + month span prices each completed day's missed
+ * daily-target videos (computeMissedEarnings). It is an ESTIMATE shown in red
+ * and never joins a total; if that read fails the calendar renders without it.
  */
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -18,8 +23,10 @@ import {
   DollarSign,
   Eye,
   Scissors,
+  TrendingDown,
   TrendingUp,
   Video,
+  VideoOff,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import {
@@ -32,7 +39,11 @@ import { iconMeaningColor, iconMeaningTint } from "@/lib/design/icon-meaning";
 import { formatViewCount } from "@/lib/format-views";
 import {
   buildEarningsCalendar,
+  computeMissedEarnings,
   formatDayMoney,
+  formatLossMoney,
+  formatLossMoneyCompact,
+  LOSS_RATE_WINDOW_DAYS,
   formatHighlightDate,
   formatLocalMonthHeading,
   localMonthKey,
@@ -41,7 +52,9 @@ import {
   prevLocalMonthKey,
   type CalendarCampaignLine,
   type CalendarContentRow,
+  type CalendarDealTarget,
   type CalendarEarningRow,
+  type DayLoss,
   type EarningsCalendarModel,
 } from "@/lib/finances/earnings-calendar";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
@@ -66,6 +79,11 @@ type EarningsTab = "calendar" | "trend";
 function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
+
+/** The loss red, and its washes. Status colour, not an icon meaning. */
+const LOSS = "var(--color-danger)";
+const lossTint = (percent: number) =>
+  `color-mix(in srgb, var(--color-danger) ${percent}%, transparent)`;
 
 /**
  * ═══ ONE CALENDAR, TWO AUDIENCES ═══════════════════════════════════════════
@@ -209,16 +227,21 @@ export function EarningsCalendarView({
                 }
                 const paid = day.isPaid;
                 const unknown = day.earnings == null;
+                const lost = day.lost;
                 return (
                   <div
                     key={day.date}
                     role="gridcell"
-                    aria-label={`${day.date}, ${formatDayMoney(day.earnings)}`}
-                    className="flex min-h-[72px] flex-col rounded-lg border p-1.5"
+                    aria-label={`${day.date}, ${formatDayMoney(day.earnings)}${
+                      lost ? `, ${lossLabel(t, lost)}` : ""
+                    }`}
+                    className="flex min-h-[72px] flex-col rounded-lg border p-1 sm:p-1.5"
                     style={{
                       background: paid
                         ? iconMeaningTint("money", 16)
-                        : "var(--surface-secondary)",
+                        : lost
+                          ? lossTint(7)
+                          : "var(--surface-secondary)",
                       borderColor: day.isToday
                         ? "var(--color-primary)"
                         : "var(--glass-border)",
@@ -241,18 +264,21 @@ export function EarningsCalendarView({
                         </span>
                       )}
                     </div>
-                    <span
-                      className={`mt-auto text-[11px] font-semibold tabular-nums leading-tight ${
-                        paid ? "" : "text-themed-muted"
-                      }`}
-                      style={
-                        paid ? { color: iconMeaningColor("money") } : undefined
-                      }
-                    >
-                      {unknown || paid || day.videoCount > 0
-                        ? formatDayMoney(day.earnings)
-                        : ""}
-                    </span>
+                    <div className="mt-auto flex min-w-0 flex-col">
+                      <span
+                        className={`text-[11px] font-semibold tabular-nums leading-tight ${
+                          paid ? "" : "text-themed-muted"
+                        }`}
+                        style={
+                          paid ? { color: iconMeaningColor("money") } : undefined
+                        }
+                      >
+                        {unknown || paid || day.videoCount > 0
+                          ? formatDayMoney(day.earnings)
+                          : ""}
+                      </span>
+                      {lost && <DayLossLine lost={lost} t={t} />}
+                    </div>
                   </div>
                 );
               })}
@@ -300,6 +326,40 @@ export function EarningsCalendarView({
                 sidebar.thisMonth == null ? "—" : fmtMoney(sidebar.thisMonth)
               }
             />
+            {model.loss && (
+              <SidebarStat
+                meaning="money"
+                icon={TrendingDown}
+                label={t("calendar.stat.lostThisMonth")}
+                hint={t("calendar.loss.estimate")}
+                danger={model.loss.missed > 0}
+                value={
+                  model.loss.total > 0
+                    ? fmtMoney(-model.loss.total)
+                    : model.loss.missed > 0
+                      ? t("calendar.day.missed", { count: model.loss.missed })
+                      : fmtMoney(0)
+                }
+              />
+            )}
+            {model.loss?.today?.amount != null && (
+              <p
+                role="status"
+                data-testid="loss-nudge"
+                title={t("calendar.loss.estimate")}
+                className="rounded-lg border px-2.5 py-2 text-caption font-semibold leading-snug"
+                style={{
+                  color: LOSS,
+                  borderColor: lossTint(30),
+                  background: lossTint(8),
+                }}
+              >
+                {t("calendar.nudge.today", {
+                  count: model.loss.today.missed,
+                  amount: fmtMoney(model.loss.today.amount),
+                })}
+              </p>
+            )}
 
             <div>
               <p className="mb-2 text-label text-themed-dim">
@@ -398,19 +458,78 @@ export function EarningsCalendarView({
   );
 }
 
+type T = ReturnType<typeof useEditorT<"earnings">>;
+
+function lossLabel(t: T, lost: DayLoss): string {
+  return lost.amount != null
+    ? t("calendar.day.lossAria", {
+        count: lost.missed,
+        amount: formatLossMoney(lost.amount),
+      })
+    : t("calendar.day.missed", { count: lost.missed });
+}
+
+/**
+ * The red line under a day's earnings. Priced: "-$52.50 lost" from sm up; the
+ * 390 cell is ~27px wide, so there it is whole dollars ("-$53", "-$1.2k"). Unpriced (no rate on any
+ * deal): the missed count, never a made-up dollar amount.
+ */
+function DayLossLine({ lost, t }: { lost: DayLoss; t: T }) {
+  const label = lossLabel(t, lost);
+  return (
+    <span
+      data-testid="day-loss"
+      title={label}
+      // Phone: no ellipsis. A compact figure may run into the cell's 4px
+      // padding, which reads fine; "-$..." reads as nothing.
+      className="whitespace-nowrap text-[9px] font-semibold tabular-nums leading-tight sm:truncate sm:text-[10px]"
+      style={{ color: LOSS }}
+    >
+      {lost.amount != null ? (
+        <>
+          <span className="tracking-tight sm:hidden">
+            {formatLossMoneyCompact(lost.amount)}
+          </span>
+          <span className="hidden sm:inline">{formatLossMoney(lost.amount)}</span>
+          <span className="hidden font-medium sm:inline">
+            {" "}
+            {t("calendar.day.lostCue")}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="inline-flex items-center gap-0.5 sm:hidden">
+            <VideoOff className="h-2.5 w-2.5" aria-hidden="true" />
+            {lost.missed}
+          </span>
+          <span className="hidden sm:inline">
+            {t("calendar.day.missed", { count: lost.missed })}
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
 function SidebarStat({
   meaning,
   icon,
   label,
   value,
+  hint,
+  danger = false,
 }: {
   meaning: "money" | "performance" | "content";
   icon: typeof Eye;
   label: string;
   value: string;
+  /** Hover text, e.g. the estimate disclosure. */
+  hint?: string;
+  /** The value is a loss: paint it in the loss red. */
+  danger?: boolean;
 }) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-3" title={hint}>
       <MeaningIcon
         meaning={meaning}
         icon={icon}
@@ -421,7 +540,10 @@ function SidebarStat({
       />
       <div className="min-w-0">
         <p className="text-label text-themed-dim">{label}</p>
-        <p className="text-body-sm font-semibold tabular-nums text-themed">
+        <p
+          className={`text-body-sm font-semibold tabular-nums ${danger ? "" : "text-themed"}`}
+          style={danger ? { color: LOSS } : undefined}
+        >
           {value}
         </p>
       </div>
@@ -451,12 +573,28 @@ function HighlightBlock({
   );
 }
 
+interface LossPayload {
+  earnings?: CalendarEarningRow[];
+  contentRows?: CalendarContentRow[];
+  dealTargets?: CalendarDealTarget[];
+}
+
+/** What the page's "Money Lost" card reads from the displayed month. */
+export interface CalendarMonthLoss {
+  month: string;
+  total: number;
+  missed: number;
+}
+
 export function EarningsCalendar({
   campaignId,
   overTime,
+  onLossChange,
 }: {
   campaignId?: string | null;
   overTime?: ReactNode;
+  /** Called with the displayed month's estimate, or null when there is none. */
+  onLossChange?: (loss: CalendarMonthLoss | null) => void;
 }) {
   const t = useEditorT("earnings");
   const [month, setMonth] = useState(() => localMonthKey());
@@ -474,19 +612,54 @@ export function EarningsCalendar({
     params.set("end", end.toISOString());
     if (campaignId) params.set("campaignId", campaignId);
 
-    fetch(`/api/finances?${params}`)
-      .then((res) => {
+    // The rate behind each day's loss looks back LOSS_RATE_WINDOW_DAYS, so
+    // the loss read starts that far before the month. Its own request: the
+    // month read's totals (and its bonus re-match) must stay month-scoped.
+    const lossParams = new URLSearchParams(params);
+    lossParams.set(
+      "start",
+      new Date(
+        start.getFullYear(),
+        start.getMonth(),
+        start.getDate() - (LOSS_RATE_WINDOW_DAYS - 1),
+      ).toISOString(),
+    );
+    const lossRead: Promise<LossPayload | null> = fetch(
+      `/api/finances?${lossParams}`,
+    )
+      .then((res) => (res.ok ? (res.json() as Promise<LossPayload>) : null))
+      .catch(() => null);
+
+    Promise.all([
+      fetch(`/api/finances?${params}`).then((res) => {
         if (!res.ok) throw new Error(t("calendar.error.loadFailed"));
         return res.json();
-      })
-      .then((data: {
+      }),
+      lossRead,
+    ])
+      .then(([data, lossData]: [{
         earnings?: CalendarEarningRow[];
         contentRows?: CalendarContentRow[];
         campaignEarnings?: CalendarCampaignLine[];
         summary?: { totalEarned?: number; avgPerVideo?: number };
-      }) => {
+      }, LossPayload | null]) => {
         if (cancelled) return;
         setError("");
+        const loss =
+          // No deal with a daily target: nothing to miss, so no Money Lost
+          // card claiming "every target met".
+          lossData &&
+          Array.isArray(lossData.dealTargets) &&
+          lossData.dealTargets.some((d) => d.dailyVideos > 0)
+            ? computeMissedEarnings({
+                month,
+                targets: lossData.dealTargets,
+                rows: lossData.earnings ?? [],
+                contentRows: Array.isArray(lossData.contentRows)
+                  ? lossData.contentRows
+                  : [],
+              })
+            : null;
         setModel(
           buildEarningsCalendar({
             rows: data.earnings ?? [],
@@ -497,6 +670,7 @@ export function EarningsCalendar({
             month,
             thisMonth: data.summary?.totalEarned,
             avgPerVideo: data.summary?.avgPerVideo,
+            loss,
           }),
         );
         setLoadedKey(requestKey);
@@ -512,6 +686,16 @@ export function EarningsCalendar({
       cancelled = true;
     };
   }, [month, campaignId, requestKey, t]);
+
+  const ready = model != null && loadedKey === requestKey;
+  const loss = ready ? model.loss : null;
+  useEffect(() => {
+    onLossChange?.(
+      loss && model
+        ? { month: model.month, total: loss.total, missed: loss.missed }
+        : null,
+    );
+  }, [loss, model, onLossChange]);
 
   if (error) {
     return (

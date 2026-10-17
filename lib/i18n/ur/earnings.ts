@@ -170,6 +170,12 @@ export const earnings = {
 
   // ── The tiles above the grid ─────────────────────────────────────────────
   "calendar.stat.thisMonth": "اس مہینے",
+  "calendar.stat.lostThisMonth": "اس مہینے کھوئے",
+  "calendar.day.lostCue": "کھوئے",
+  "calendar.day.missed": "{count} رہ گئے",
+  "calendar.day.lossAria": "{count} رہ گئے، {amount} کھوئے",
+  "calendar.nudge.today": "آج {count} اور پوسٹ کریں ورنہ {amount} کھو دیں گے",
+  "calendar.loss.estimate": "ہر ڈیل پر آپ کی فی ویڈیو اوسط سے اندازہ",
   "calendar.stat.avgPerJob": "اوسط / جاب",
   "calendar.stat.avgPerVideo": "اوسط / ویڈیو",
   "calendar.stat.jobsToday": "آج کے جابز",

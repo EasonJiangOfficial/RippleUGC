@@ -73,6 +73,8 @@ import { startOfMonth } from "date-fns";
 interface ContentRow {
   postedAt: string;
   totalViews: number;
+  /** The deal the post counts toward (the calendar's missed-target math). */
+  campaignId: string;
   campaignName: string;
   description: string;
   excluded: boolean;
@@ -292,6 +294,25 @@ export async function GET(req: NextRequest) {
     ? ownCampaigns.filter((c) => allowedIds.has(c.id))
     : ownCampaigns;
 
+  // Per-deal daily targets for the calendar's "Money Lost" ESTIMATE
+  // (lib/finances/earnings-calendar.ts computeMissedEarnings). Display only:
+  // nothing here feeds a total or a payout. `paysPerVideo` uses the same
+  // "no payable component" test that hides an earnings row below, so a deal
+  // that pays nothing per video can never be priced at another deal's rate.
+  const dealTargets = campaigns.map((c) => ({
+    campaignId: c.id,
+    dailyVideos: c.dailyVideos,
+    createdAt: c.createdAt.toISOString(),
+    archivedAt: c.archivedAt ? c.archivedAt.toISOString() : null,
+    paysPerVideo:
+      toNum(c.paymentPerVideo) > 0 ||
+      (((c.viewBonuses as ViewBonus[] | null) ?? []).length > 0) ||
+      hasCpmComponent({
+        ratePerUnit: toNumOrNull(c.cpmRate),
+        tiers: sanitizeCpmTiers((c.cpmTiers as CpmTier[] | null) ?? null),
+      }),
+  }));
+
   // Build a map of connectedAccountId → campaign identity + fallback rate.
   // The fallback is used ONLY when a PlatformPost has no snapshot (legacy
   // data) — primary source is the snapshot on each post (resolveRowRate).
@@ -352,6 +373,7 @@ export async function GET(req: NextRequest) {
       contentRows: [],
       campaignEarnings: [],
       campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
+      dealTargets,
       ...(projection ? { projection } : {}),
     });
   }
@@ -561,6 +583,7 @@ export async function GET(req: NextRequest) {
     contentRows.push({
       postedAt: best.postedAt.toISOString(),
       totalViews: payViews,
+      campaignId: campaign.id,
       campaignName: campaign.name,
       description: firstPost.caption ?? "Untitled video",
       excluded,
@@ -740,6 +763,7 @@ export async function GET(req: NextRequest) {
     contentRows,
     campaignEarnings,
     campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
+    dealTargets,
     ...(projection ? { projection } : {}),
   });
 }

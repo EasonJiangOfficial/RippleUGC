@@ -1825,3 +1825,80 @@ describe("GET /api/finances — one clip on two rails", () => {
     expect(body.contentRows).toHaveLength(1);
   });
 });
+
+// ── Money Lost inputs (calendar estimate, display only) ──────────────────────
+
+describe("GET /api/finances — Money Lost inputs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.postTarget.findMany.mockResolvedValue([]);
+    mocks.prisma.creatorPaymentOverride.findMany.mockResolvedValue([]);
+  });
+
+  it("serves each deal's daily target window and tags content rows with their deal", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({
+        id: "camp-paid",
+        name: "Paid",
+        paymentPerVideo: 12,
+        dailyVideos: 3,
+        createdAt: new Date("2026-05-01T10:00:00Z"),
+        accountIds: ["acct-1"],
+      }),
+      makeCampaign({
+        id: "camp-free",
+        name: "Free",
+        paymentPerVideo: 0,
+        dailyVideos: 0,
+        archivedAt: new Date("2026-06-02T00:00:00Z"),
+        accountIds: ["acct-2"],
+      }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({ id: "pp-paid", connectedAccountId: "acct-1", paymentPerVideoSnapshot: 12 }),
+      makePlatformPost({
+        id: "pp-free",
+        connectedAccountId: "acct-2",
+        platformPostId: "ig-free",
+        paymentPerVideoSnapshot: 0,
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+    expect(body.dealTargets).toEqual([
+      {
+        campaignId: "camp-paid",
+        dailyVideos: 3,
+        createdAt: "2026-05-01T10:00:00.000Z",
+        archivedAt: null,
+        paysPerVideo: true,
+      },
+      {
+        campaignId: "camp-free",
+        dailyVideos: 0,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        archivedAt: "2026-06-02T00:00:00.000Z",
+        paysPerVideo: false,
+      },
+    ]);
+    // The unpaid deal's post is hidden from `earnings` but still counts as
+    // posted, so the calendar's per-day count and the target math agree.
+    expect(
+      body.contentRows.map((r: { campaignId: string }) => r.campaignId).sort(),
+    ).toEqual(["camp-free", "camp-paid"]);
+    // Display-only: the money totals are untouched by any of it.
+    expect(body.summary.totalEarned).toBe(12);
+  });
+
+  it("serves dealTargets on the no-connected-accounts early return too", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-x", accountIds: [] }),
+    ]);
+    const body = await (await GET(getRequest())).json();
+    expect(body.dealTargets).toHaveLength(1);
+    expect(body.dealTargets[0].campaignId).toBe("camp-x");
+  });
+});

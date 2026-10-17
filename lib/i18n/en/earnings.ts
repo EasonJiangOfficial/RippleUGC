@@ -263,6 +263,15 @@ export const earnings = {
   "calendar.stat.avgPerVideo": "Avg / video",
   "calendar.stat.avgPerJob": "Avg / job",
   "calendar.stat.thisMonth": "This month",
+  // Money Lost (owner, 2026-10-17): an ESTIMATE of earnings missed by
+  // posting under the daily target. CREATOR ONLY: the editor model carries no
+  // targets, so none of these render there. {amount} arrives formatted.
+  "calendar.stat.lostThisMonth": "Lost this month",
+  "calendar.day.lostCue": "lost",
+  "calendar.day.missed": "{count} missed",
+  "calendar.day.lossAria": "{count} missed, {amount} lost",
+  "calendar.nudge.today": "Post {count} more today or lose {amount}",
+  "calendar.loss.estimate": "Estimated from your average per video on each deal",
   "calendar.byDeal.title": "By UGC Deal",
   "calendar.byDeal.empty": "No deal earnings in this month.",
 

@@ -36,6 +36,8 @@ export interface CalendarContentRow {
   campaignName: string;
   description: string;
   excluded?: boolean;
+  /** The deal the post counts toward (missed-target math). Older payloads omit it. */
+  campaignId?: string | null;
 }
 
 function toCents(n: number): number {
@@ -115,6 +117,12 @@ export interface EarningsCalendarDay {
   /** null = at least one video that day has no usable reading. */
   earnings: number | null;
   isPaid: boolean;
+  /**
+   * ESTIMATED earnings missed by posting under the daily target (see
+   * computeMissedEarnings). null = not a completed active day, or no miss.
+   * Display only: never feeds a total, a payout or the CSV.
+   */
+  lost: DayLoss | null;
 }
 
 export interface EarningsCalendarHighlights {
@@ -140,6 +148,8 @@ export interface EarningsCalendarModel {
   };
   byDeal: { id: string; name: string; earnings: number }[];
   highlights: EarningsCalendarHighlights;
+  /** null when no deal targets were supplied (editor surface, older payloads). */
+  loss: MonthLoss | null;
 }
 
 export function buildEarningsCalendar(args: {
@@ -152,6 +162,8 @@ export function buildEarningsCalendar(args: {
   avgPerVideo?: number;
   /** All synced posts in scope. Money still uses `rows`. */
   contentRows?: readonly CalendarContentRow[];
+  /** Missed-target estimate for this month (computeMissedEarnings). */
+  loss?: MonthLoss | null;
 }): EarningsCalendarModel {
   const now = args.now ?? new Date();
   const { end } = localMonthRange(args.month);
@@ -219,6 +231,7 @@ export function buildEarningsCalendar(args: {
       videoCount: 0,
       earnings: null,
       isPaid: false,
+      lost: null,
     });
   }
   for (let d = 1; d <= daysInMonth; d++) {
@@ -234,6 +247,7 @@ export function buildEarningsCalendar(args: {
       videoCount: videos.get(date) ?? 0,
       earnings,
       isPaid: earnings != null && earnings > 0,
+      lost: args.loss?.days.get(date) ?? null,
     });
   }
 
@@ -339,6 +353,7 @@ export function buildEarningsCalendar(args: {
     },
     byDeal,
     highlights: { bestDay, bestWeek, paidDays: { paid, elapsed }, topVideo },
+    loss: args.loss ?? null,
   };
 }
 
@@ -356,4 +371,196 @@ export function formatHighlightDate(isoDay: string): string {
   const at = new Date(`${isoDay}T12:00:00`);
   if (Number.isNaN(at.getTime())) return isoDay;
   return format(at, "MMM d");
+}
+
+// ─── Missed-target estimate ("Money Lost") ───────────────────────────────────
+//
+// Owner, 2026-10-17: "for everyday the person doesnt meet their vid target,
+// calculate how much money they lost and put them as negative in the calendar
+// block". An ESTIMATE, display only: nothing here is added to Total Earned,
+// Profit, Margin, a payout or the CSV.
+//
+// Active window: the per-day form of lib/alerts/campaign-trends/evaluate.ts.
+// That rule never counts dailyVideos <= 0 (paused), never counts an archived
+// deal, and only counts a deal that existed for the FULL window. For a
+// one-day window that is: the deal's row was created BEFORE the day started
+// (Campaign.createdAt — the creator's own deal row, so it is their join
+// date) and was not archived before the day ended. dailyVideos and
+// archivedAt are current values; the schema keeps no history of either.
+
+/** One deal's daily target, served by GET /api/finances as `dealTargets`. */
+export interface CalendarDealTarget {
+  campaignId: string;
+  dailyVideos: number;
+  /** ISO. The creator's own deal row, i.e. when they joined the deal. */
+  createdAt: string;
+  archivedAt: string | null;
+  /** false = the deal has no per-video pay, so a miss there costs $0. */
+  paysPerVideo: boolean;
+}
+
+export interface DayLoss {
+  /** Videos short of the summed daily targets of the deals active that day. */
+  missed: number;
+  /** Estimated $ missed, cents-rounded. null = no rate to price the miss at. */
+  amount: number | null;
+}
+
+export interface MonthLoss {
+  /** Completed in-month days with a miss, keyed by local YYYY-MM-DD. */
+  days: Map<string, DayLoss>;
+  /** Sum of the month's day amounts. */
+  total: number;
+  /** Sum of the month's missed videos. */
+  missed: number;
+  /** Today's live shortfall; null unless the month contains today. */
+  today: DayLoss | null;
+}
+
+/** Trailing rate window, in local days, INCLUDING the day being priced. */
+export const LOSS_RATE_WINDOW_DAYS = 30;
+
+function shiftDayKey(key: string, deltaDays: number): string {
+  const [y, m, d] = key.split("-").map(Number);
+  // Local constructor: day arithmetic stays on calendar days across DST.
+  return localDayKey(new Date(y, m - 1, d + deltaDays));
+}
+
+function dayKeyOf(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? null : localDayKey(at);
+}
+
+/** A deal counts on `day` only for a FULL day of activity (see header). */
+export function isDealActiveOnDay(
+  target: CalendarDealTarget,
+  day: string,
+): boolean {
+  if (!(target.dailyVideos > 0)) return false;
+  const created = dayKeyOf(target.createdAt);
+  if (!created || created >= day) return false;
+  const archived = dayKeyOf(target.archivedAt);
+  if (archived && archived <= day) return false;
+  return true;
+}
+
+export function computeMissedEarnings(args: {
+  month: string;
+  targets: readonly CalendarDealTarget[];
+  /** Money rows covering the month AND the LOSS_RATE_WINDOW_DAYS before it. */
+  rows: readonly CalendarEarningRow[];
+  /** Posted videos (the calendar's per-day count source), same span. */
+  contentRows: readonly CalendarContentRow[];
+  now?: Date;
+}): MonthLoss {
+  const todayKey = localDayKey(args.now ?? new Date());
+
+  // Per-day money sums, per deal and overall, from the calendar's rows.
+  // Excluded and unknown readings price nothing, so they count nowhere.
+  const byDeal = new Map<string, Map<string, { sum: number; n: number }>>();
+  const overall = new Map<string, { sum: number; n: number }>();
+  const bump = (m: Map<string, { sum: number; n: number }>, k: string, v: number) => {
+    const cur = m.get(k) ?? { sum: 0, n: 0 };
+    cur.sum += v;
+    cur.n += 1;
+    m.set(k, cur);
+  };
+  for (const row of args.rows) {
+    if (row.excluded || !row.campaignId || isRowEarningsUnknown(row)) continue;
+    const key = dayKeyOf(row.postedAt);
+    if (!key) continue;
+    const amount = safeAmount(row.totalEarned);
+    if (!byDeal.has(row.campaignId)) byDeal.set(row.campaignId, new Map());
+    bump(byDeal.get(row.campaignId)!, key, amount);
+    bump(overall, key, amount);
+  }
+
+  const posted = new Map<string, number>(); // `${deal}|${day}` -> videos
+  for (const row of args.contentRows) {
+    if (!row.campaignId) continue;
+    const key = dayKeyOf(row.postedAt);
+    if (!key) continue;
+    const k = `${row.campaignId}|${key}`;
+    posted.set(k, (posted.get(k) ?? 0) + 1);
+  }
+
+  const windowAvg = (
+    m: Map<string, { sum: number; n: number }> | undefined,
+    day: string,
+  ): number | null => {
+    if (!m) return null;
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < LOSS_RATE_WINDOW_DAYS; i++) {
+      const cell = m.get(shiftDayKey(day, -i));
+      if (cell) {
+        sum += cell.sum;
+        n += cell.n;
+      }
+    }
+    return n > 0 ? sum / n : null;
+  };
+
+  /** Deal's own average, else the creator's overall average, else 0. */
+  const rateFor = (target: CalendarDealTarget, day: string): number => {
+    if (!target.paysPerVideo) return 0;
+    return (
+      windowAvg(byDeal.get(target.campaignId), day) ??
+      windowAvg(overall, day) ??
+      0
+    );
+  };
+
+  const lossOn = (day: string): DayLoss | null => {
+    let missed = 0;
+    let amount = 0;
+    for (const target of args.targets) {
+      if (!isDealActiveOnDay(target, day)) continue;
+      // Per deal: over-delivery on one deal never offsets another's miss.
+      const short = Math.max(
+        0,
+        target.dailyVideos - (posted.get(`${target.campaignId}|${day}`) ?? 0),
+      );
+      if (short === 0) continue;
+      missed += short;
+      amount += short * rateFor(target, day);
+    }
+    if (missed === 0) return null;
+    const cents = toCents(amount);
+    return { missed, amount: cents > 0 ? cents : null };
+  };
+
+  const { end } = localMonthRange(args.month);
+  const days = new Map<string, DayLoss>();
+  let total = 0;
+  let missed = 0;
+  for (let d = 1; d <= end.getDate(); d++) {
+    const date = `${args.month}-${String(d).padStart(2, "0")}`;
+    // Only COMPLETED days: today can still be saved, the future is unknown.
+    if (date >= todayKey) break;
+    const loss = lossOn(date);
+    if (!loss) continue;
+    days.set(date, loss);
+    missed += loss.missed;
+    total = toCents(total + (loss.amount ?? 0));
+  }
+
+  const today =
+    todayKey.slice(0, 7) === args.month ? lossOn(todayKey) : null;
+
+  return { days, total, missed, today };
+}
+
+/** "-$52" style: the estimate is always shown as a negative. */
+export function formatLossMoney(amount: number): string {
+  return `-${formatDayMoney(amount)}`;
+}
+
+/** Phone-cell form: whole dollars, thousands as "k" ("-$53", "-$1.2k"). */
+export function formatLossMoneyCompact(amount: number): string {
+  if (amount >= 1000) {
+    return `-$${(Math.round(amount / 100) / 10).toLocaleString("en-US")}k`;
+  }
+  return `-$${Math.max(1, Math.round(amount)).toLocaleString("en-US")}`;
 }

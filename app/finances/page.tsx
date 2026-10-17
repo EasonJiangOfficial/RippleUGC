@@ -34,7 +34,11 @@ import {
   monthSummaryLabel,
 } from "@/lib/finances/earnings-report";
 import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
-import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
+import {
+  EarningsCalendar,
+  type CalendarMonthLoss,
+} from "@/components/finances/EarningsCalendar";
+import { MoneyLostCard } from "@/components/finances/MoneyLostCard";
 import { ChartEmpty } from "@/app/community/dashboard/charts/chart-kit";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -496,6 +500,9 @@ export default function FinancesPage() {
   // The creator's own expenses (display only — profit = earnings − expenses).
   // `null` until loaded or when hidden (a leader viewing as a member).
   const [expenses, setExpenses] = useState<ExpenseItem[] | null>(null);
+  // The calendar's displayed month, priced as missed daily-target videos
+  // (an ESTIMATE, display only; it never joins Total Earned or Profit).
+  const [monthLoss, setMonthLoss] = useState<CalendarMonthLoss | null>(null);
   const fetchExpenses = useCallback(() => {
     fetch("/api/finances/expenses")
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error())))
@@ -1069,8 +1076,13 @@ export default function FinancesPage() {
         ))}
       </div>
 
-      {incomeView === "current" && profitStats.length > 0 && (
-        <div data-testid="profit-summary" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {incomeView === "current" && (profitStats.length > 0 || monthLoss) && (
+        <div
+          data-testid="profit-summary"
+          className={`grid grid-cols-1 gap-4 ${
+            monthLoss ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"
+          }`}
+        >
           {profitStats.map((stat) => (
             <Card key={stat.label} className="p-5 min-w-0">
               <div className="flex items-center gap-3 mb-3 min-w-0">
@@ -1092,11 +1104,13 @@ export default function FinancesPage() {
               </p>
             </Card>
           ))}
+          {monthLoss && <MoneyLostCard loss={monthLoss} />}
         </div>
       )}
 
       <EarningsCalendar
         campaignId={campaignFilter || null}
+        onLossChange={setMonthLoss}
         overTime={
           unifiedChartData.length > 0 ? (
             <UnifiedEarningsChart

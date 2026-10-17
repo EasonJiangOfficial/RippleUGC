@@ -5,11 +5,14 @@
  * Fixture only. Renders the shipped EarningsCalendarView. No fetch.
  */
 import { EarningsCalendarView } from "@/components/finances/EarningsCalendar";
+import { MoneyLostCard } from "@/components/finances/MoneyLostCard";
 import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
 import type { UnifiedChartPoint } from "@/lib/finances/earnings-report";
 import {
   buildEarningsCalendar,
+  computeMissedEarnings,
   type CalendarCampaignLine,
+  type CalendarDealTarget,
   type CalendarEarningRow,
 } from "@/lib/finances/earnings-calendar";
 
@@ -61,7 +64,40 @@ const ROWS: CalendarEarningRow[] = [
     totalViews: 130,
     totalEarned: 40,
   }),
+  // Money Lost fixture: a mixed month. Glow Serum (1/day) is met on these
+  // days; Night Cream (1/day, joined Aug 5) is mostly missed, so most days
+  // carry both a green earned line and a red lost line.
+  ...["05", "06", "13", "14", "19", "20", "21"].map((d) =>
+    row({ postedAt: `2026-08-${d}T15:00:00`, totalViews: 900, totalEarned: 30 }),
+  ),
+  // July history, so early-August days have a trailing rate to price at.
+  row({ postedAt: "2026-07-28T15:00:00", totalViews: 700, totalEarned: 25 }),
 ];
+
+const TARGETS: CalendarDealTarget[] = [
+  {
+    campaignId: "deal-1",
+    dailyVideos: 1,
+    createdAt: "2026-07-01T09:00:00",
+    archivedAt: null,
+    paysPerVideo: true,
+  },
+  {
+    campaignId: "deal-2",
+    dailyVideos: 1,
+    createdAt: "2026-08-05T09:00:00",
+    archivedAt: null,
+    paysPerVideo: true,
+  },
+];
+
+const LOSS = computeMissedEarnings({
+  month: "2026-08",
+  targets: TARGETS,
+  rows: ROWS,
+  contentRows: ROWS,
+  now: NOW,
+});
 
 const LINES: CalendarCampaignLine[] = [
   {
@@ -85,6 +121,7 @@ const MODEL = buildEarningsCalendar({
   now: NOW,
   thisMonth: 345,
   avgPerVideo: 69,
+  loss: LOSS,
 });
 
 const TREND: UnifiedChartPoint[] = [
@@ -100,6 +137,12 @@ export function FinancesEarningsCalendarHarness() {
       <div className="mx-auto max-w-[1120px] space-y-4">
         <h1 className="text-2xl font-bold text-themed">Finances</h1>
         <p className="text-themed-muted">Track your earnings across UGC deals.</p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <MoneyLostCard
+            now={NOW}
+            loss={{ month: "2026-08", total: LOSS.total, missed: LOSS.missed }}
+          />
+        </div>
         <EarningsCalendarView
           model={MODEL}
           month="2026-08"
