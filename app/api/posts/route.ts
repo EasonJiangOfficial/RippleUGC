@@ -16,6 +16,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import {
+  BOOSTED_HELD_MIN_LEAD_CODE,
   earliestScheduleMs,
   leadTimeRefusal,
   scheduleLeadTime,
@@ -590,7 +591,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: leadTimeRefusal(lead, nowMs),
-        code: stampedPremiumRail ? "BOOSTED_MIN_LEAD_TIME" : undefined,
+        // A HELD Boosted post needs 4 hours (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS):
+        // refused here, before anything is sent to the posting partner or charged.
+        code: lead.heldBoosted ? BOOSTED_HELD_MIN_LEAD_CODE : stampedPremiumRail ? "BOOSTED_MIN_LEAD_TIME" : undefined,
         // The instant, so a browser can re-say it in the creator's own zone.
         earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
       },

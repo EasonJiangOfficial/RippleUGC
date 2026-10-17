@@ -95,6 +95,7 @@ import {
 import { accountMatchesRail } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
+import { postNeedsApproval } from "@/lib/approval/gate";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   DRIVE_WINDOW_DEFAULT_END_HOUR,
@@ -170,6 +171,9 @@ interface Campaign {
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
   brandId?: string | null;
+  /** The brand's approval gate (campaign scalars from `/api/campaigns`). */
+  requireApproval?: boolean | null;
+  approvalMode?: string | null;
   brand?: {
     id: string;
     brandName: string | null;
@@ -627,6 +631,9 @@ export function DriveAutoPostSettings({
 
   // ─── Drive campaign derived data ──────────────────────────────────────────
   const driveCampaign = campaigns.find((c) => c.id === driveCampaignId);
+  /** A brand gate holds every import for approval (lib/approval/gate.ts, the
+   *  same predicate the worker uses), so a Boosted import needs the held floor. */
+  const driveImportsHeld = postNeedsApproval(driveCampaign);
   /**
    * Does the BRAND own this campaign's defaultHashtags? Mirrors the server's
    * `isBrandSponsoredReplica` gate (app/api/campaigns/[id]/route.ts), which
@@ -729,6 +736,13 @@ export function DriveAutoPostSettings({
   const driveSwelloMode = driveSwelloIntent || driveBoostedTikTokRequired;
   const driveSwelloAvailable = driveRail === "BOOSTED" && selectedTikTokAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => driveAccountsOnCampaign.some(account => account.id === id)) && selectedTikTokAccounts.every(account => account.swelloTikTokDefaultsAvailable === true && selectableDriveAccountIds.has(account.id));
   const driveSwelloUnavailableCopy = "Boosted posting defaults require eligible accounts for every selected TikTok account. Native and Boosted TikTok accounts cannot share these folder settings.";
+  // The save refuses these two states, so the button shows it before the click
+  // (it used to look enabled and only refuse on press). One guard, two readers:
+  // handleSaveDriveSettings toasts `toast`, the Save button shows `reason`.
+  const driveSwelloSaveBlock = !driveSwelloMode ? null
+    : !driveSwelloAvailable ? { toast: driveSwelloUnavailableCopy, reason: "These TikTok accounts aren’t ready for Boosted posting yet." }
+    : !driveSwelloConsent ? { toast: "Confirm the TikTok accounts’ posting defaults before saving.", reason: "Turn on “Use this account’s posting defaults” to save." }
+    : null;
   const resetTikTokConsent = () => {
     setDriveTikTokSound("");
     if (driveSwelloIntent) {
@@ -1195,8 +1209,7 @@ export function DriveAutoPostSettings({
     const hasTikTok = driveCampaignAccounts.some(
       (a) => a.platform === "TIKTOK" && driveSelectedAccounts.has(a.id),
     );
-    if (driveSwelloMode && !driveSwelloAvailable) { toast.error(driveSwelloUnavailableCopy); return; }
-    if (driveSwelloMode && !driveSwelloConsent) { toast.error("Confirm the TikTok accounts’ posting defaults before saving."); return; }
+    if (driveSwelloSaveBlock) { toast.error(driveSwelloSaveBlock.toast); return; }
     if (driveSwelloMode && driveTikTokSound !== "" && !tikTokSoundUrlSchema.safeParse(driveTikTokSound).success) { toast.error("Use a canonical HTTPS TikTok music link, or leave this empty."); return; }
     if (hasTikTok && !driveSwelloMode && !isTikTokSettingsValid(driveTiktok)) {
       toast.error(
@@ -1741,10 +1754,22 @@ export function DriveAutoPostSettings({
                         className="text-xs text-themed-dim"
                         data-testid="drive-rail-scope-note"
                       >
-                        This is the default for every video this folder
-                        auto-posts, and boosted posts are scheduled at least{" "}
-                        {scheduleLeadTime({ boosted: true }).label} ahead so the
-                        partner can deliver them.
+                        {driveImportsHeld ? (
+                          <>
+                            This is the default for every video this folder
+                            auto-posts. This deal needs approval, and approval
+                            closes 3 hours before a boosted post goes out, so
+                            its posts are scheduled at least{" "}
+                            {scheduleLeadTime({ boosted: true, needsApproval: true }).label} ahead.
+                          </>
+                        ) : (
+                          <>
+                            This is the default for every video this folder
+                            auto-posts, and boosted posts are scheduled at least{" "}
+                            {scheduleLeadTime({ boosted: true }).label} ahead so the
+                            partner can deliver them.
+                          </>
+                        )}
                       </p>
                     )}
                     {driveChoicesArePending && (
@@ -2253,7 +2278,7 @@ export function DriveAutoPostSettings({
                                 ) : acc.platform.toLowerCase() === "facebook" ? (
                                   <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
                                 ) : (
-                                  <TikTokIcon className="w-3.5 h-3.5 fill-white" />
+                                  <TikTokIcon className="w-3.5 h-3.5 fill-current text-themed" />
                                 )}
                               </div>
                               <div className="flex-1 min-w-0">
@@ -2458,14 +2483,16 @@ export function DriveAutoPostSettings({
                     })()}
 
                     {/* Action buttons */}
-                    <div className="flex items-center gap-3 pt-2">
+                    <div className="flex flex-wrap items-center gap-3 pt-2">
                       <Button
                         type="button"
                         variant="primary"
                         size="sm"
                         onClick={handleSaveDriveSettings}
                         isLoading={driveSaving}
-                        disabled={!selectedFolderId || driveSelectedAccounts.size === 0}
+                        disabled={!selectedFolderId || driveSelectedAccounts.size === 0 || driveSwelloSaveBlock !== null}
+                        aria-disabled={driveSwelloSaveBlock ? true : undefined}
+                        aria-describedby={driveSwelloSaveBlock ? "drive-save-blocked-reason" : undefined}
                       >
                         <Save className="w-4 h-4 mr-1.5" />
                         Save Settings
@@ -2496,6 +2523,11 @@ export function DriveAutoPostSettings({
                             </>
                           )}
                         </Button>
+                      )}
+                      {driveSwelloSaveBlock && (
+                        <p id="drive-save-blocked-reason" data-testid="drive-save-blocked-reason" className="text-xs text-themed-muted">
+                          {driveSwelloSaveBlock.reason}
+                        </p>
                       )}
                     </div>
 

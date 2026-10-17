@@ -10,6 +10,7 @@
  * the worker runs against prisma.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { HELD_BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import {
   FILL_GRACE_MS,
   FILL_CANDIDATE_TAKE,
@@ -1090,6 +1091,16 @@ describe("resolveFillSchedule (keep future times; move just-passed ones)", () =>
     expect(resolveFillSchedule(new Date(NOW.getTime() + 3 * HOUR), NOW, b)).toBe("keep");
     // non-boosted is unchanged
     expect(resolveFillSchedule(new Date(NOW.getTime() + HOUR), NOW)).toBe("keep");
+  });
+
+  it("boosted and held: the 4h10 held floor (approval closes 3h before it goes out, plus margin)", () => {
+    const h = { boosted: true, held: true };
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 3 * HOUR + 30 * 60_000), NOW, h)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 4 * HOUR), NOW, h)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HELD_BOOSTED_MIN_LEAD_MS - 1), NOW, h)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HELD_BOOSTED_MIN_LEAD_MS), NOW, h)).toBe("keep");
+    // held alone (normal rail) keeps any future time
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HOUR), NOW, { held: true })).toBe("keep");
   });
 });
 

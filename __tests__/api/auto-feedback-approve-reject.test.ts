@@ -21,6 +21,10 @@ const session = vi.hoisted(() => ({
 const decisionResult = vi.hoisted(() => ({ value: { success: true } as any }));
 const decisionSpy = vi.hoisted(() => vi.fn(async (..._a: any[]) => decisionResult.value));
 const notifySpy = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
+// How the mocked createNotification behaves: it settles after `ms` and either
+// resolves or rejects. `settled` counts inserts that FINISHED, which is the
+// thing a fire-and-forget caller cannot guarantee before it responds.
+const notifyMode = vi.hoisted(() => ({ ms: 0, fail: false, settled: 0 }));
 const rejReasonUpdate = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
 
 const store = vi.hoisted(() => ({ posts: new Map<string, any>() }));
@@ -73,7 +77,13 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/notification-service", () => ({
   createNotification: (...a: unknown[]) => {
     notifySpy(...a);
-    return Promise.resolve({ ok: true });
+    return new Promise((resolve, reject) =>
+      setTimeout(() => {
+        notifyMode.settled += 1;
+        if (notifyMode.fail) reject(new Error("db down"));
+        else resolve({ ok: true });
+      }, notifyMode.ms),
+    );
   },
 }));
 
@@ -104,6 +114,9 @@ beforeEach(() => {
   decisionSpy.mockClear();
   notifySpy.mockClear();
   rejReasonUpdate.mockClear();
+  notifyMode.ms = 0;
+  notifyMode.fail = false;
+  notifyMode.settled = 0;
   actorUser.value = { name: "Brand", email: "b@x.com" };
 });
 
@@ -256,5 +269,53 @@ describe("reject — reason persistence", () => {
       { reason: null },
     );
     expect(rejReasonUpdate).not.toHaveBeenCalled();
+  });
+});
+
+// The creator's inbox row must exist by the time the brand's request returns.
+// It used to be fire-and-forget: a serverless function can be frozen at the
+// response, and under machine load the insert landed after the caller (and
+// the Swello lifecycle QA test) had already read the inbox and found nothing.
+describe("approve/reject — the creator notification is awaited, but never fatal", () => {
+  it("approve: the notification insert has FINISHED before the response returns", async () => {
+    notifyMode.ms = 25;
+    store.posts.set("n1", heldPost("n1", "brand-1"));
+    const res = await approve(req(), ctx("n1"));
+    expect(res.status).toBe(200);
+    expect(notifyMode.settled).toBe(1);
+  });
+
+  it("reject: the notification insert has FINISHED before the response returns", async () => {
+    notifyMode.ms = 25;
+    store.posts.set("n2", heldPost("n2", "brand-1"));
+    const res = await reject(req({ reason: "no" }), ctx("n2"));
+    expect(res.status).toBe(200);
+    expect(notifyMode.settled).toBe(1);
+  });
+
+  it("approve: a notification that REJECTS cannot turn an applied decision into an error", async () => {
+    notifyMode.fail = true;
+    store.posts.set("n3", heldPost("n3", "brand-1"));
+    const res = await approve(req(), ctx("n3"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true });
+    expect(notifyMode.settled).toBe(1);
+  });
+
+  it("reject: a notification that REJECTS cannot turn an applied decision into an error", async () => {
+    notifyMode.fail = true;
+    store.posts.set("n4", heldPost("n4", "brand-1"));
+    const res = await reject(req({ reason: "no" }), ctx("n4"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true });
+    expect(notifyMode.settled).toBe(1);
+  });
+
+  it("a losing approve (409) sends NO notification", async () => {
+    store.posts.set("n5", heldPost("n5", "brand-1"));
+    decisionResult.value = { success: false, error: "Post is already SCHEDULED" };
+    const res = await approve(req(), ctx("n5"));
+    expect(res.status).toBe(409);
+    expect(notifySpy).not.toHaveBeenCalled();
   });
 });

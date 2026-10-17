@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import { unpaidTrialOverAt, boostedBeyondTrialReason, BOOSTED_BEYOND_TRIAL_CODE } from "@/lib/trial-gate";
-import { scheduleLeadTime, leadTimeRefusal, earliestScheduleMs } from "@/lib/scheduling/lead-time";
+import { scheduleLeadTime, leadTimeRefusal, earliestScheduleMs, heldBoostedLeadRefusal } from "@/lib/scheduling/lead-time";
 import { assertBoostedSlotInTx, BoostedSlotRefusal, checkBoostedSlot } from "./boosted-slot-guard";
 import { getBoostedLimits } from "./capabilities";
 import { submitReadySwelloPost, type SwelloReadyPostResult } from "./ready-post";
@@ -85,7 +85,7 @@ export async function rescheduleNeverSentPending(input: {
     return { status: "REFUSED", httpStatus: refusal.status, body: refusal.body() };
   }
 
-  let written: false | { held: boolean };
+  let written: false | { held: boolean } | { refusal: NonNullable<ReturnType<typeof heldBoostedLeadRefusal>> };
   try {
     written = await prisma.$transaction(async (tx) => {
       // The route's lock order: User -> Campaign -> ScheduledPost.
@@ -105,6 +105,10 @@ export async function rescheduleNeverSentPending(input: {
       // SCHEDULED stays scheduled (a reschedule never adds a hold by itself).
       const held = gate.status === "PENDING_APPROVAL" ||
         (gate.status === "FAILED" && postNeedsApproval(gate.campaign, { creatorRequireApproval: gate.creatorRequireApproval }));
+      // A held post needs 4 hours (lead-time.ts): refused before the CAS, so
+      // nothing is written, sent or charged.
+      const refusal = held ? heldBoostedLeadRefusal(scheduledAt.getTime(), Date.now()) : null;
+      if (refusal) return { refusal };
       const status = held ? "PENDING_APPROVAL" : "SCHEDULED";
       const cas = await tx.scheduledPost.updateMany({
         where: { id, userId, status: gate.status, premiumRail: true, publishTransport: SWELLO_PENDING_TRANSPORT, publishJobId: null, publishHandoff: null },
@@ -124,6 +128,7 @@ export async function rescheduleNeverSentPending(input: {
     throw error;
   }
   if (!written) return { status: "NOT_ELIGIBLE" };
+  if ("refusal" in written) return { status: "REFUSED", httpStatus: 400, body: written.refusal };
 
   // Held or not, it is scheduled with Swello now. A BLOCKED submit persists its
   // own reason and notice (ready-post.ts, B7); the sweep retries the row.
