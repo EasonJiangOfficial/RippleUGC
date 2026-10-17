@@ -43,6 +43,12 @@
 # today because all of them are workers. If a service is ever added that must
 # serve the Next app, it needs its own build config — do not just delete this
 # block, or you re-arm the OOM on all three workers at once.
+#
+# Node version: `.node-version` at the repo root. The builder is Railpack (not
+# nixpacks), and Railpack reads that file; Vercel does not, so the Next app's
+# runtime stays on its own project setting. Do NOT set RAILPACK_NODE_VERSION on
+# a service: it outranks the file and nobody sees it in review. It held both
+# workers on Node 20 until 2026-10-16, while @supabase/* already required >=22.
 
 [build]
 buildCommand = "npx prisma generate"

@@ -124,6 +124,52 @@ describe("railway.toml keeps the workers off the Next build", () => {
  * DEFAULT vitest config excludes (`__tests__/qa/**`), so it cannot be the gate.
  * This is.
  */
+/**
+ * ═══ AND THE WORKERS' NODE VERSION LIVES IN THE REPO ═══════════════════════
+ *
+ * Railpack (the builder on every worker service) picks Node from, in order:
+ * the RAILPACK_NODE_VERSION service variable, package.json devEngines.runtime,
+ * package.json engines.node, .nvmrc, .node-version. Until 2026-10-16 that
+ * variable held both workers on Node 20 — set in the dashboard, recorded
+ * nowhere in git — while @supabase/* already required Node >= 22 and the AWS
+ * SDK warned on every boot that its 2027 releases will too. The variable was
+ * deleted; `.node-version` is the pin now.
+ *
+ * `.node-version`, not engines.node, on purpose: Vercel reads engines.node and
+ * would move the Next app's runtime with it. It ignores `.node-version`.
+ *
+ * This test cannot see Railway variables. Re-adding RAILPACK_NODE_VERSION on a
+ * service silently outranks this file again — check the build plan's
+ * `node │ <version> │ <source>` line after any such change.
+ */
+describe("the workers run Node 22 or newer", () => {
+  // AWS SDK v3 releases after the first week of January 2027 require >= 22.
+  const MIN_NODE_MAJOR = 22;
+  const firstMajor = (range: unknown) =>
+    Number(/(\d+)/.exec(String(range ?? ""))?.[1] ?? NaN);
+
+  it(".node-version pins a supported major", () => {
+    const pin = readFileSync(join(process.cwd(), ".node-version"), "utf8");
+    expect(firstMajor(pin)).toBeGreaterThanOrEqual(MIN_NODE_MAJOR);
+  });
+
+  it("package.json does not outrank it with an older pin", () => {
+    const pkg = JSON.parse(
+      readFileSync(join(process.cwd(), "package.json"), "utf8"),
+    ) as {
+      engines?: { node?: string };
+      devEngines?: { runtime?: { version?: string } };
+    };
+    // Both outrank .node-version for Railpack (and engines.node moves Vercel).
+    for (const range of [pkg.engines?.node, pkg.devEngines?.runtime?.version]) {
+      if (range === undefined) continue;
+      expect(firstMajor(range), `package.json pins node ${range}`).toBeGreaterThanOrEqual(
+        MIN_NODE_MAJOR,
+      );
+    }
+  });
+});
+
 describe("no container entrypoint boots the worker around the dispatcher", () => {
   const repoRoot = process.cwd();
   const dockerfiles = readdirSync(repoRoot).filter((f) =>
