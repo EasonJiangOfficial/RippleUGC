@@ -51,6 +51,7 @@ import { recoverSwelloIntents, retryParkedSwelloEdits, retryParkedSwelloSchedule
 import { runSwelloReceiptReconciliation } from "@/lib/swello/receipt-reconciliation";
 import { runSwelloAccountSync } from "@/lib/swello/account-sync";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
+import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 import { reconcileRemoteSwelloEdit } from "@/lib/swello/remote-edit";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { APPROVAL_DEADLINE_LEAD_MS, BOOSTED_APPROVAL_TOO_LATE_COPY, easternLabel } from "@/lib/swello/approval-deadline";
@@ -1628,6 +1629,23 @@ describe("a published Boosted post moves to Posted once, and the creator can mov
     expect(await row(pid)).toMatchObject({ status: "PUBLISHED", creativePhase: "FEEDBACK" });
     expect(await frozen(pid)).toEqual(before);
     expect(sim.calls).toEqual([]);
+  });
+
+  it("the compare-and-set on PostgreSQL: re-settling the SAME status (partial or full) never rewrites the creator's phase", async () => {
+    // The Swello sync skips a PUBLISHED post outright, so the CAS is the only
+    // guard for a PARTIALLY_PUBLISHED re-tick and for the native recompute/retry.
+    const w = await useWorld();
+    const { pid } = await seedPost(w, { status: "SCHEDULED", publishTransport: null, scheduledAt: new Date(Date.now() - 2 * H), creatorRequireApproval: false });
+    expect(await writeSettledPostStatus(db, pid, "PARTIALLY_PUBLISHED")).toBe("ERROR");
+    expect(await row(pid)).toMatchObject({ status: "PARTIALLY_PUBLISHED", creativePhase: "ERROR" });
+    expect((await read(await patch(pid, { creativePhase: "FILMING" }))).status).toBe(200);
+    expect(await writeSettledPostStatus(db, pid, "PARTIALLY_PUBLISHED")).toBeUndefined();
+    expect(await row(pid)).toMatchObject({ status: "PARTIALLY_PUBLISHED", creativePhase: "FILMING" });
+    // The last account goes out: the first full publish moves it to Posted once.
+    expect(await writeSettledPostStatus(db, pid, "PUBLISHED")).toBe("POSTED");
+    expect((await read(await patch(pid, { creativePhase: "FEEDBACK" }))).status).toBe(200);
+    expect(await writeSettledPostStatus(db, pid, "PUBLISHED")).toBeUndefined();
+    expect(await row(pid)).toMatchObject({ status: "PUBLISHED", creativePhase: "FEEDBACK" });
   });
 });
 

@@ -734,6 +734,23 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // After the move: the row leaves the Posted section ("dont force to be
+    // there") and sits in its date section with the Feedback pill.
+    slug: "planner-published-row-moved-out",
+    path: "/review/harness/auto-poster?world=boostedPublished&tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      const posted = page.getByRole("button", { name: /posted/i, expanded: false });
+      if (await posted.count()) await posted.first().click();
+      const row = page.getByTestId("planner-row").first();
+      await row.getByTestId("phase-pill").click();
+      await page.getByRole("menuitem", { name: /Feedback/ }).click();
+      await page.locator("#date-section-posted").waitFor({ state: "detached" });
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(300);
+    },
+  },
+  {
     slug: "planner-published-slideout-phase-menu",
     path: "/review/harness/auto-poster?world=boostedPublished&tab=planner",
     settleMs: 900,
