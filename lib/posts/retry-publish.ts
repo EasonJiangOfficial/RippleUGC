@@ -92,6 +92,7 @@ import {
 } from "@/lib/posts/edit-gates";
 import { runPublishOutcomeEffects } from "@/lib/posts/publish-outcome-effects";
 import { DEFAULT_YOUTUBE_CATEGORY_ID } from "@/lib/youtube/categories";
+import { youtubeDirectPublishAllowed } from "@/lib/providers/youtube-rollout";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -360,7 +361,13 @@ export async function retryPublishTarget(params: {
       where: { id: post.userId },
       select: { adminRole: true },
     });
-    if (owner?.adminRole !== "REVIEWER") {
+    // YOUTUBE_DIRECT is open to every creator while YOUTUBE_DIRECT_ROLLOUT is
+    // on (Ripple's own Google project — lib/providers/youtube-rollout.ts).
+    const allowed =
+      owner?.adminRole === "REVIEWER" ||
+      (account.provider === "YOUTUBE_DIRECT" &&
+        youtubeDirectPublishAllowed(owner?.adminRole));
+    if (!allowed) {
       return {
         ok: false,
         status: 403,
@@ -618,7 +625,16 @@ export async function retryPublishTarget(params: {
       });
 
     let result: { platformPostId: string; providerPostId?: string };
-    if (account.provider === "POST_FOR_ME") {
+    // A YOUTUBE_DIRECT row that still carries a PFM `providerAccountId` was
+    // converted IN PLACE from Post for Me (lib/connected-account/
+    // youtube-direct-connect.ts). Its targets can have a Post for Me history
+    // — the deferred quota replay that brings most of them here always does —
+    // so ask Post for Me first, exactly as for a PFM row: adopt a live post,
+    // refuse while one is pending, and only upload directly once Post for Me
+    // has nothing or reports a failure.
+    const convertedFromPfm =
+      account.provider === "YOUTUBE_DIRECT" && Boolean(account.providerAccountId);
+    if (account.provider === "POST_FOR_ME" || convertedFromPfm) {
       // Resolve the PFM provider post id before re-posting. Prefer the stored
       // one; otherwise look it up by external_id. external_id is NOT a
       // server-side dedupe key (PFM creates a SECOND live post on a repeat
@@ -671,6 +687,16 @@ export async function retryPublishTarget(params: {
               "Post for Me is still processing the previous attempt. Wait for it to finish before retrying to avoid a duplicate post.",
           };
         } else {
+          if (convertedFromPfm) {
+            // Post for Me confirmed THAT attempt failed. A direct upload
+            // records no providerPostId, so drop the stale one first: left on a
+            // PUBLISHING row, the PFM recovery cron would settle this upload
+            // FAILED from the old attempt's outcome while it is still running.
+            await prisma.postTarget.update({
+              where: { id: targetId },
+              data: { providerPostId: null },
+            });
+          }
           result = await doPublish();
         }
       } else {

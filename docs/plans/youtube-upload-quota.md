@@ -127,6 +127,41 @@ An upload that hits the limit is deferred to after the Pacific reset, never retr
 
 **Screencast:** `<link: connect channel → schedule → video appears on channel → view count shown>`
 
+## Update 2026-10-16: the YOUTUBE_DIRECT route is built, behind a switch (OFF)
+
+Google's docs (2026-10-08) now give `videos.insert` its own bucket: 100 uploads/day,
+1 unit each, per project. So Ripple's own project gives Ripple a dedicated 100/day
+with no quota form. Measured: 70 posts hit PFM's shared limit in 14 days; Ripple
+uploads about 7/day (peak 25). The audit form above is not needed.
+
+`YOUTUBE_DIRECT_ROLLOUT` (lib/providers/youtube-rollout.ts), unset = `off`:
+
+| value | connects | prompt | publish of a YOUTUBE_DIRECT row |
+|---|---|---|---|
+| `off` (any unknown value) | reviewers direct, everyone else Post for Me | none | reviewers only (unchanged) |
+| `quota` | every YouTube connect/reconnect direct | channels that hit the shared limit in 30 days | everyone |
+| `all` | every YouTube connect/reconnect direct | every Post for Me YouTube channel | everyone |
+
+- A reconnect converts the creator's Post for Me row IN PLACE (same id): PFM rows
+  store `platformUserId` = the `UC…` channel id (154/154 measured), which is what
+  Google returns. lib/connected-account/youtube-direct-connect.ts.
+- In-flight Post for Me uploads are not cancelled or re-sent: the PFM recovery cron
+  settles them by the target's providerPostId and the kept `providerAccountId`;
+  replays ask PFM first (lib/posts/retry-publish.ts).
+- Ripple's own 429 'Video Uploads per day' defers to 00:05 Pacific exactly like PFM's.
+- First sync uses channels.list + playlistItems.list (1 unit/page), not search.list.
+- PFM reconcile and the PFM webhook leave YOUTUBE_DIRECT rows alone while the switch
+  is on. `off` lets Post for Me win again: that is the rollback.
+- Set the variable on BOTH Vercel (routes, prompt) and the Railway publish worker
+  (publish guard), then redeploy both. app/layout.tsx reads it at render.
+
+Google Cloud console, Ripple's project (the one holding `GOOGLE_CLIENT_ID`), before
+turning it on: OAuth consent screen **In production** (in "Testing", refresh tokens
+die after 7 days and only test users can connect); **verification granted** for the
+sensitive scopes `youtube.upload` + `youtube.readonly`; the redirect URI
+`https://www.rippleugc.com/api/oauth/youtube/callback` registered on that client
+(NEXTAUTH_URL is www); YouTube Data API v3 enabled.
+
 ## Owner to-do
 
 1. Send the PFM email above. Only the owner can send it.

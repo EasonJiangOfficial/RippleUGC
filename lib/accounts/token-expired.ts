@@ -14,7 +14,14 @@
  * (the Outstand `account.token_expired` webhook used to stamp it too, until
  * the provider was retired and its code deleted on 2026-08-24).
  * Direct providers: a real `tokenExpiresAt` expiry, with a 24h grace window
- * for TikTok (one refresh cycle) so a transient gap doesn't alarm.
+ * for TikTok (one refresh cycle) so a transient gap doesn't alarm. YouTube
+ * (Google) access tokens live ONE HOUR and are refreshed on demand before every
+ * publish and sync (lib/providers/youtube-direct.ts) plus by the daily 02:00
+ * cron, so the stored expiry is in the past almost all day on a perfectly
+ * healthy row. Only a refresh that has kept failing — 48h, two cron cycles —
+ * means the grant is dead. Without this, every channel converted to
+ * YOUTUBE_DIRECT would read "Needs Reconnect" an hour after connecting and
+ * drop out of composer selection.
  *
  * ⚠️ This branch is keyed off {@link holdsPlaceholderToken}, NOT off a
  * `=== "POST_FOR_ME"` literal. The literal was correct only while Post for Me
@@ -108,7 +115,12 @@ export function isAccountTokenExpired(account: {
   if (holdsPlaceholderToken(account.provider))
     return account.needsReauthAt != null;
   if (!account.tokenExpiresAt) return false;
-  return account.platform.toUpperCase() === "TIKTOK"
-    ? isBefore(addHours(account.tokenExpiresAt, 24), new Date())
-    : isBefore(account.tokenExpiresAt, new Date());
+  const platform = account.platform.toUpperCase();
+  if (platform === "TIKTOK") {
+    return isBefore(addHours(account.tokenExpiresAt, 24), new Date());
+  }
+  if (platform === "YOUTUBE") {
+    return isBefore(addHours(account.tokenExpiresAt, 48), new Date());
+  }
+  return isBefore(account.tokenExpiresAt, new Date());
 }

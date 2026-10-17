@@ -29,6 +29,7 @@ import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { StudentViewBanner } from "@/components/StudentViewBanner";
 import { ReconnectAccountsBanner } from "@/components/ReconnectAccountsBanner";
 import { TikTokBusinessReconnectBanner } from "@/components/TikTokBusinessReconnectBanner";
+import { YouTubeDirectReconnectBanner } from "@/components/YouTubeDirectReconnectBanner";
 import { PostingPausedBanner } from "@/components/PostingPausedBanner";
 import { CommunityFundingBanner } from "@/components/CommunityFundingBanner";
 import { PlatformDegradedBanner } from "@/components/PlatformDegradedBanner";
@@ -60,6 +61,7 @@ export const AppLayout = ({
   children,
   postingPaused = false,
   platformDegraded = false,
+  youtubeDirectRollout = false,
 }: {
   children: React.ReactNode;
   /** Server-read `POSTING_PAUSED` (app/layout.tsx). Drives the shell-wide
@@ -69,6 +71,10 @@ export const AppLayout = ({
    * TikTok/YouTube notice. NOT a kill switch and NOT the same thing as
    * `postingPaused`; see lib/posting/platform-degraded.ts. */
   platformDegraded?: boolean;
+  /** Server-read `YOUTUBE_DIRECT_ROLLOUT !== "off"` (app/layout.tsx). Off, the
+   * YouTube reconnect prompt renders nothing and fetches nothing; see
+   * components/YouTubeDirectReconnectBanner.tsx. */
+  youtubeDirectRollout?: boolean;
 }) => {
   const { data: session, status, update: updateSession } = useSession();
   const adminCapabilities = (
@@ -563,6 +569,11 @@ export const AppLayout = ({
         {status === "authenticated" && !isPublicPage && (
           <TikTokBusinessReconnectBanner />
         )}
+        {/* Move YouTube onto Ripple's own daily upload limit. Renders nothing
+            unless the rollout is on AND this creator has a flagged channel. */}
+        {status === "authenticated" && !isPublicPage && (
+          <YouTubeDirectReconnectBanner enabled={youtubeDirectRollout} />
+        )}
         {/* ⛔ NO LAUNCH BANNER ON THIS BRANCH. This is the SHELL-LESS tree, and
             `isShellLessRoute` covers /editor, /va, the marketplace, /onboarding
             and every public page — staff surfaces and a creator who is still
@@ -652,6 +663,10 @@ export const AppLayout = ({
             Renders nothing unless this creator actually has a TikTok account
             still on the old connection. */}
         <TikTokBusinessReconnectBanner />
+        {/* Move YouTube onto Ripple's own daily upload limit. Its own row and
+            its own per-account snooze. Renders nothing unless the rollout is
+            on AND this creator has a flagged channel. */}
+        <YouTubeDirectReconnectBanner enabled={youtubeDirectRollout} />
         {/* THE LAUNCH ANNOUNCEMENT, LAST. Below every service and account
             notice on purpose: a creator whose posting is paused or whose TikTok
             is dead needs that row first, and this one still. Dismissible, and

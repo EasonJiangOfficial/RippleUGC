@@ -222,6 +222,7 @@ import {
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import { deferYouTubeQuotaTarget } from "@/lib/posts/youtube-quota-defer";
+import { youtubeDirectPublishAllowed } from "@/lib/providers/youtube-rollout";
 import { isYouTubeUploadQuotaError } from "@/lib/posts/failure-summary";
 import { trialLapsedHoldReason } from "@/lib/posts/trial-hold";
 import {
@@ -1373,7 +1374,14 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         async (tx) => {
           const claim = await tx.postTarget.updateMany({
             where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] }, scheduledPost: { publishTransport: null } },
-            data: { status: "PUBLISHING" },
+            // A direct publish never records a providerPostId, so one still
+            // on the row is a SETTLED Post for Me attempt from before the
+            // account moved to YOUTUBE_DIRECT. Left there, the PFM recovery
+            // cron (which scans PUBLISHING + providerPostId) would ask Post
+            // for Me about the OLD attempt mid-upload and flip this one FAILED.
+            data: account.provider === "YOUTUBE_DIRECT"
+              ? { status: "PUBLISHING", providerPostId: null }
+              : { status: "PUBLISHING" },
           });
           if (claim.count === 0) return { kind: "claim-lost" };
 
@@ -1424,10 +1432,18 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       // Review. If a user connected accounts as a REVIEWER and was later
       // demoted to USER, those rows still carry a direct provider. Refuse
       // to publish through them rather than risk getting the apps flagged.
+      //
+      // YOUTUBE_DIRECT is the exception while YOUTUBE_DIRECT_ROLLOUT is on:
+      // that is Ripple's own Google project, opened to every creator on
+      // purpose (lib/providers/youtube-rollout.ts). Off, the rule is unchanged.
       const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
       if (
         DIRECT_PROVIDERS.includes(account.provider) &&
-        post.user.adminRole !== "REVIEWER"
+        post.user.adminRole !== "REVIEWER" &&
+        !(
+          account.provider === "YOUTUBE_DIRECT" &&
+          youtubeDirectPublishAllowed(post.user.adminRole)
+        )
       ) {
         await prisma.postTarget.update({
           where: { id: target.id },
@@ -1645,7 +1661,11 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         // ADOPT it and leave the target PUBLISHING for recoverStuckPublishing-
         // Targets() to settle against PFM — mirrors the batch path's post-batch
         // adoption. Best-effort: a lookup hiccup falls through to FAILED.
-        if (transient && !savedProviderPostId) {
+        // Post for Me targets only: a direct publish never creates a PFM post,
+        // and a target converted from Post for Me can still have an OLD,
+        // settled one under this external_id, which would be "adopted" here
+        // and strand a direct quota failure in PUBLISHING.
+        if (transient && !savedProviderPostId && isPfmTarget) {
           const orphan = await findExistingPfmPostByExternalId(
             `post-target-${target.id}`,
           ).catch((e) => {

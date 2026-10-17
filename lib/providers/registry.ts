@@ -21,6 +21,7 @@
 import type { Platform } from "@prisma/client";
 import { isReviewer } from "@/lib/feature-flags";
 import { assertProviderSupportsPlatform } from "./platform-support";
+import { youtubeConnectGoesDirect } from "./youtube-rollout";
 import type { PostingProvider, ProviderName } from "./types";
 
 const VALID_NON_ADMIN_PROVIDERS: ProviderName[] = ["POST_FOR_ME"];
@@ -41,13 +42,19 @@ export function resolveDirectProviderFor(platform: Platform): ProviderName {
 /**
  * Which provider a NEW connection should use for this user + platform.
  * Called from the OAuth-start route (GET /api/oauth/start/...).
+ *
+ * YouTube also goes direct for everyone while `YOUTUBE_DIRECT_ROLLOUT` is on
+ * (lib/providers/youtube-rollout.ts). Off, this is exactly the reviewer rule.
  */
 export function resolveProviderForNewConnection(args: {
   adminRole: string | null | undefined;
   email: string | null | undefined;
   platform: Platform;
 }): ProviderName {
-  const name = isReviewer(args.adminRole)
+  const direct =
+    isReviewer(args.adminRole) ||
+    (args.platform === "YOUTUBE" && youtubeConnectGoesDirect(args.adminRole));
+  const name = direct
     ? resolveDirectProviderFor(args.platform)
     : resolveNonAdminProvider();
   assertProviderSupportsPlatform(name, args.platform);
