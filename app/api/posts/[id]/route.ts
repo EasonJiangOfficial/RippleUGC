@@ -2103,6 +2103,9 @@ async function patchHandler(
           // held), so TERMINAL here means it really went out, failed or ended.
           return NextResponse.json({ error: error.waitMs ? swelloWaitCopy(error.waitMs) : swelloRefusalCopy(error.reason), code: error.reason }, { status: error.reason === "LOCKED" ? 423 : 409 });
         }
+        // A dead group is retired (refunded) before a new revision is sent; a
+        // refusal there (credits drifted since it was charged) is a sentence, never a 500.
+        if (error instanceof SwelloCancellationRefusal) return NextResponse.json({ error: swelloRefusalCopy(error.reason), code: error.reason }, { status: 409 });
         throw error;
       }
     }

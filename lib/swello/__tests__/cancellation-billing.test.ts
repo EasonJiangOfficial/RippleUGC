@@ -17,7 +17,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: async (fn: (tx: unknown
   editRequest: { findMany: async () => [] },
   creditAccount: { findUnique: async () => ({ id: "credit" }) },
   postTarget: { findMany: async () => f.targets, updateMany: async ({ data }: any) => { f.targets.forEach(t => Object.assign(t, data)); }, update: async ({ where, data }: any) => Object.assign(f.targets.find(t => t.id === where.id), data), count: async () => f.targets.filter(t => t.status !== "CANCELLED").length },
-  swelloOperation: { findMany: async () => f.operations, update: async ({ where, data }: any) => Object.assign(f.operations.find(t => t.id === where.id), data) },
+  swelloOperation: { findMany: async () => f.operations, update: async ({ where, data }: any) => Object.assign(f.operations.find(t => t.id === where.id), data), create: async ({ data }: any) => { const row = { id: `n${f.operations.length}`, firstAttemptAt: null, attemptToken: null, leaseExpiresAt: null, ...data }; f.operations.push(row); return row; } },
   swelloAccountMapping: { findUnique: async ({ where }: any) => { const t = f.stamp.source.targets.find((t: any) => t.accountMappingId === where.id); return { creatorMappingId: "creator", remoteAccountId: t.remoteAccountId, platform: t.platform, connectedAccountId: t.connectedAccountId, creatorMapping: { creatorUserId: "user", campaignId: "campaign" }, connectedAccount: { userId: "user", campaignId: "campaign", platform: t.platform, provider: "PARTNER", providerAccountId: String(t.remoteAccountId) } }; } },
 }) } }));
 import { cancelPristineSwelloPost, finalizeRemoteSwelloCancellation } from "../remote-cancellation";
@@ -71,4 +71,7 @@ it.each([true, false])("pristine cancellation returns exactly the stamped total,
   expect(result.refundedCredits).toBe(newBilling ? 2 : 1.5);
   expect(f.refunded).toBe(f.stamp.credit.required);
   expect(f.post.status).toBe("CANCELLED");
+  // K13: the intents are retired with it (REFUSED, one NOT_LIVE row each), so the group is dead.
+  expect(f.operations.filter(op => op.action === "SCHEDULE").map(op => [op.state, op.refusalCode])).toEqual([["REFUSED", "CANCELLED_BEFORE_SEND"], ["REFUSED", "CANCELLED_BEFORE_SEND"], ["REFUSED", "CANCELLED_BEFORE_SEND"]]);
+  expect(f.operations.filter(op => op.action === "CANCEL").map(op => [op.state, op.refusalCode])).toEqual([["CANCEL_CONFIRMED", "NOT_LIVE"], ["CANCEL_CONFIRMED", "NOT_LIVE"], ["CANCEL_CONFIRMED", "NOT_LIVE"]]);
 });

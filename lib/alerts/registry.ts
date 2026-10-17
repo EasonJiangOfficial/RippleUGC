@@ -265,6 +265,9 @@ export const ALERT_SOURCES = {
   // worker/escrow-disburse.ts) that pays creators out of Ripple-held
   // balances for escrow-enabled brands.
   ESCROW_DISBURSEMENT: "escrow/disbursement",
+  // Boosted posting status sync (lib/swello/status-sync.ts): what the posting
+  // partner reports back about posts Ripple scheduled there.
+  SWELLO_STATUS_SYNC: "swello/status-sync",
 } as const;
 
 export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
@@ -1154,6 +1157,12 @@ export const ALERT_CODES = {
   // page load, so the fingerprint (source+code, no entity) is what keeps a
   // per-request condition to ONE open row with an occurrence count.
   EDITOR_PAYOUT_DISCORD_NOT_CONFIGURED: "EDITOR_PAYOUT_DISCORD_NOT_CONFIGURED",
+  // A brand DENIED a held Boosted post, and one of its accounts went out
+  // anyway: the cancellation reached the posting partner too late (its DELETE
+  // timed out, then the post was already published). Nothing in Ripple can
+  // take it down, so a person must. ERROR so the health digest mails admins;
+  // entity-scoped per post.
+  BOOSTED_DENIED_POST_WENT_OUT: "BOOSTED_DENIED_POST_WENT_OUT",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];
