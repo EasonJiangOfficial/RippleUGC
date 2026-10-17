@@ -97,3 +97,33 @@ describe("a BLOCKED submit persists its reason and tells the creator once", () =
     expect(await lastSwelloBlockReason("post")).toBeNull();
   });
 });
+
+// Owner, 2026-10-17: a Boosted Drive import with native TikTok choices was
+// retried every 2 minutes with a notice promising an automatic send that could
+// never happen. Only an edit to the post clears it, so the notice names that.
+describe("a post-settings block names the fix and never promises a retry", () => {
+  const nativeTikTokDrivePost = { userId: "creator", scheduledAt: new Date("2099-01-01T00:00:00Z"), video: { driveFileId: "drive-file" }, targets: [{ swelloUseAccountDefaults: false, connectedAccount: { platform: "TIKTOK" } }] };
+  it("native TikTok on a Drive upload: the post's own fix, then the folder's, once per slot", async () => {
+    m.findPost.mockResolvedValue(nativeTikTokDrivePost);
+    m.authorize.mockRejectedValueOnce(new SwelloScheduleRefusal("UNSUPPORTED_SETTINGS"));
+    expect(await submitReadySwelloPost(input)).toEqual({ status: "BLOCKED", reason: "UNSUPPORTED_SETTINGS" });
+    const notice = m.notify.mock.calls[0][0];
+    expect(notice).toMatchObject({ title: "Your Boosted post was not sent", dedupeKey: `swello-blocked:post:UNSUPPORTED_SETTINGS:${nativeTikTokDrivePost.scheduledAt.getTime()}` });
+    expect(notice.body).toBe("This Drive upload could not be scheduled for Boosted posting: TikTok on Boosted posting uses the account's own posting settings. Open the post, turn on \"Use this account's posting defaults\" for TikTok, then pick a new time. Turn it on in this deal's Drive auto-post settings too, so new uploads can go out.");
+    expect(m.log).toHaveBeenCalledWith({ data: expect.objectContaining({ message: `${SWELLO_BLOCK_LOG_PREFIX} [UNSUPPORTED_SETTINGS]. ${notice.body}` }) });
+  });
+  it.each<[string, { tiktokNeedsDefaults: boolean; fromDrive: boolean }, string]>([
+    ["a non-Drive post", { tiktokNeedsDefaults: true, fromDrive: false }, "UNSUPPORTED_SETTINGS"],
+    ["another unsupported setting", { tiktokNeedsDefaults: false, fromDrive: true }, "UNSUPPORTED_SETTINGS"],
+    ["a Facebook target", { tiktokNeedsDefaults: false, fromDrive: false }, "UNSUPPORTED_FACEBOOK"],
+  ])("%s: no partner name, no automatic retry, a new time", (_label, post, reason) => {
+    const copy = swelloBlockCopy(reason, post);
+    expect(copy).not.toMatch(/swello|automatic|tries again/i);
+    expect(copy).toMatch(/pick a new time/);
+    expect(copy.includes("Drive")).toBe(false);
+  });
+  it("a block that clears outside the post keeps its automatic-send promise", () => {
+    expect(swelloBlockCopy("CREDIT_REFUSED", { tiktokNeedsDefaults: true, fromDrive: true })).toMatch(/credits.*automatically/);
+  });
+});
+

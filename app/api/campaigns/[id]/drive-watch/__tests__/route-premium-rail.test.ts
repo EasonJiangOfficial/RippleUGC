@@ -65,6 +65,7 @@ vi.mock("@/lib/drive/watch-folder-validation", async (importOriginal) => {
 });
 
 import { POST, PATCH } from "@/app/api/campaigns/[id]/drive-watch/route";
+import { BOOSTED_TIKTOK_DEFAULTS_REQUIRED } from "@/lib/swello/drive-settings";
 
 const USER_ID = "user-1";
 const CAMPAIGN_ID = "camp-1";
@@ -200,15 +201,38 @@ describe("Drive explicit Swello TikTok consent through the real API", () => {
     expect((await PATCH(patchReq({ tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS" }, tiktokAllowComment: false }), { params })).status).toBe(409);
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
   });
-  it("omission preserves consent; explicit native choices revoke it", async () => {
+  // Moved 2026-10-17: native TikTok choices on the Boosted rail imported posts
+  // Boosted posting can never send (retried every 2 minutes, never told). They
+  // are refused there now; switching the folder to normal posting still revokes.
+  it("omission preserves consent; native choices are refused on the Boosted rail and revoke it on the normal rail", async () => {
     const folder = row({ premiumRail: true, postToAccountIds: ["tt"], swelloUseAccountDefaults: true });
     prismaMock.driveWatchFolder.findUnique.mockResolvedValue(folder);
     prismaMock.driveWatchFolder.update.mockImplementation(async ({ data }) => ({ ...folder, ...data }));
     expect((await PATCH(patchReq({ autoApprove: false }), { params })).status).toBe(200);
     expect(patchWritten()).not.toHaveProperty("swelloUseAccountDefaults");
     prismaMock.driveWatchFolder.update.mockClear();
-    expect((await PATCH(patchReq({ tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false }), { params })).status).toBe(200);
-    expect(patchWritten()).toMatchObject({ swelloUseAccountDefaults: false, tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false });
+    const refused = await PATCH(patchReq({ tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false }), { params });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toBe(BOOSTED_TIKTOK_DEFAULTS_REQUIRED);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+    expect((await PATCH(patchReq({ premiumRail: false, tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false }), { params })).status).toBe(200);
+    expect(patchWritten()).toMatchObject({ premiumRail: false, swelloUseAccountDefaults: false, tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false });
+  });
+  it.each(["POST", "PATCH"])("%s refuses a Boosted folder whose TikTok has no account-defaults consent, in words that never name the partner", async method => {
+    // The production shape (2026-10-17): follows the Boosted deal, consent false, a native privacy level.
+    const folder = row({ premiumRail: null, postToAccountIds: ["tt"], swelloUseAccountDefaults: false, tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(folder);
+    const input = { postToAccountIds: ["tt"], ...(method === "POST" ? { folderId: "folder", folderName: "Videos" } : {}) };
+    const response = method === "POST" ? await POST(postReq(input), { params }) : await PATCH(patchReq(input), { params });
+    expect(response.status).toBe(409);
+    const body = await response.json();
+    expect(body.error).toBe(BOOSTED_TIKTOK_DEFAULTS_REQUIRED);
+    expect(body.error).not.toMatch(/swello/i);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+    // Pausing the folder stays possible, and the saved choice is not flipped.
+    expect((await PATCH(patchReq({ isActive: false }), { params })).status).toBe(200);
+    expect(patchWritten()).toEqual({ isActive: false });
   });
   it("rejects unavailable capability before persisting", async () => {
     prismaMock.swelloAccountMapping.count.mockResolvedValue(0);

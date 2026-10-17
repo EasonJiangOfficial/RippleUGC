@@ -32,6 +32,29 @@ export function driveInstagramFields(input: Record<string, unknown> & { instagra
   return input.igTrialReelType !== undefined ? { igFacebookCrosspost: null } : {};
 }
 
+export const BOOSTED_TIKTOK_DEFAULTS_REQUIRED = "TikTok on Boosted posting uses the account's own posting settings. Turn on \"Use this account's posting defaults\" for TikTok, or switch this folder to normal posting.";
+/** Request keys that make (or re-point) the folder's TikTok choice. */
+const tiktokChoiceKeys = ["postToAccountIds", "premiumRail", "swelloUseAccountDefaults", ...nativeFields] as const;
+
+/** Boosted posting sends TikTok only with the account's own settings
+ * (schedule-snapshot.ts refuses anything else), so a Boosted folder saved with
+ * native TikTok choices imports posts that can never be sent. Refuse that save.
+ * A save that makes no TikTok choice (pause, caption, schedule) is left alone,
+ * and a saved choice is never flipped: consent is the creator's. Imports from
+ * an existing folder are failed honestly by the pending sweep instead. */
+export async function refuseBoostedNativeTikTok(db: Pick<Prisma.TransactionClient, "connectedAccount">, input: {
+  campaignBoosted: boolean; existing: Pick<FolderSnapshot, "premiumRail" | "swelloUseAccountDefaults" | "postToAccountIds"> | null; data: Record<string, unknown>;
+}) {
+  if (!tiktokChoiceKeys.some(key => input.data[key] !== undefined)) return;
+  const effective = { ...input.existing, ...input.data } as Record<string, unknown>;
+  if (effective.swelloUseAccountDefaults === true || !stampPremiumRail(input.campaignBoosted, (effective.premiumRail ?? null) as boolean | null)) return;
+  if (input.data.tiktokPrivacyLevel != null) throw new DriveSwelloSettingsRefusal(BOOSTED_TIKTOK_DEFAULTS_REQUIRED);
+  const ids = (effective.postToAccountIds ?? []) as string[];
+  if (!ids.length) return;
+  const accounts = await db.connectedAccount.findMany({ where: { id: { in: ids } }, select: { platform: true } });
+  if (accounts.some(account => account.platform === "TIKTOK")) throw new DriveSwelloSettingsRefusal(BOOSTED_TIKTOK_DEFAULTS_REQUIRED);
+}
+
 type FolderSnapshot = {
   id: string; userId: string; campaignId: string; updatedAt: Date;
   swelloUseAccountDefaults?: boolean | null; premiumRail: boolean | null; postToAccountIds: string[];

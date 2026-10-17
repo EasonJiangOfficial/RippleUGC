@@ -719,12 +719,19 @@ export function DriveAutoPostSettings({
       : Array.from(driveSelectedAccounts);
 
   const selectedTikTokAccounts = driveAccountsOnCampaign.filter(account => account.platform === "TIKTOK" && driveSelectedAccounts.has(account.id));
-  const driveSwelloMode = driveSwelloConsent || driveSwelloReconfirmationRequired || driveWatch?.swelloUseAccountDefaults === true || selectedTikTokAccounts.some(account => account.swelloTikTokDefaultsAvailable === true);
+  const driveSwelloIntent = driveSwelloConsent || driveSwelloReconfirmationRequired || driveWatch?.swelloUseAccountDefaults === true || selectedTikTokAccounts.some(account => account.swelloTikTokDefaultsAvailable === true);
+  // Boosted posting sends TikTok only with the account's own posting settings,
+  // so on the Boosted rail that choice is the ONLY TikTok choice: native
+  // settings saved there import posts that can never be sent (the route refuses
+  // them too). Not an intent: switching to normal posting drops it. Counts only
+  // the TikTok accounts this rail saves (`hasTikTok` in the save, below).
+  const driveBoostedTikTokRequired = driveRail === "BOOSTED" && driveCampaignAccounts.some(account => account.platform === "TIKTOK" && driveSelectedAccounts.has(account.id));
+  const driveSwelloMode = driveSwelloIntent || driveBoostedTikTokRequired;
   const driveSwelloAvailable = driveRail === "BOOSTED" && selectedTikTokAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => driveAccountsOnCampaign.some(account => account.id === id)) && selectedTikTokAccounts.every(account => account.swelloTikTokDefaultsAvailable === true && selectableDriveAccountIds.has(account.id));
   const driveSwelloUnavailableCopy = "Boosted posting defaults require eligible accounts for every selected TikTok account. Native and Boosted TikTok accounts cannot share these folder settings.";
   const resetTikTokConsent = () => {
     setDriveTikTokSound("");
-    if (driveSwelloMode) {
+    if (driveSwelloIntent) {
       setDriveSwelloConsent(false);
       setDriveSwelloReconfirmationRequired(true);
     }
@@ -1116,7 +1123,7 @@ export function DriveAutoPostSettings({
     setDriveSelectedAccounts(next);
     setDriveTikTokSound("");
     resetInstagramConsent();
-    if (driveSwelloMode) { setDriveSwelloConsent(false); setDriveSwelloReconfirmationRequired(true); }
+    if (driveSwelloIntent) { setDriveSwelloConsent(false); setDriveSwelloReconfirmationRequired(true); }
   };
 
   /**
@@ -1135,7 +1142,7 @@ export function DriveAutoPostSettings({
     if (next !== driveRail) resetInstagramConsent();
     setDrivePremiumRail(next === "BOOSTED");
     const nextAccounts = new Set(driveAccountsOnCampaign.filter(a => selectablePlatform(a.platform, next) && accountMatchesRail(a, next)).map(a => a.id));
-    if (driveSwelloMode && (nextAccounts.size !== driveSelectedAccounts.size || Array.from(nextAccounts).some(id => !driveSelectedAccounts.has(id)))) {
+    if (driveSwelloIntent && (nextAccounts.size !== driveSelectedAccounts.size || Array.from(nextAccounts).some(id => !driveSelectedAccounts.has(id)))) {
       // Consent belongs to the selected accounts, not every future rail target.
       // Retain the intent so a rail change cannot silently become native settings.
       setDriveSwelloConsent(false);
@@ -1414,7 +1421,7 @@ export function DriveAutoPostSettings({
   // includes every field that is not `undefined`.
   const handleClearReadyFolder = async () => {
     if (!driveCampaignId || !driveWatch) return;
-    if (driveInstagramIntent || typeof driveWatch.igFacebookCrosspost === "boolean" || driveSwelloMode) {
+    if (driveInstagramIntent || typeof driveWatch.igFacebookCrosspost === "boolean" || driveSwelloIntent) {
       // READY selects the import source. Stage this change with the other
       // settings so the existing Swello choice cannot authorize a new source.
       setReadyFolderInput("");
@@ -2335,6 +2342,7 @@ export function DriveAutoPostSettings({
                           </p>
                           {driveSwelloMode ? <>
                             <SwelloTikTokSettings accountId={rep?.id ?? "saved-folder"} username={rep?.username ?? "Saved TikTok accounts"} checked={driveSwelloConsent} onChange={checked => { setDriveSwelloConsent(checked); if (!checked) setDriveTikTokSound(""); }} disabled={driveSaving || !driveSwelloAvailable} soundUrl={driveTikTokSound} onSoundUrlChange={setDriveTikTokSound} />
+                            {driveBoostedTikTokRequired && !driveSwelloConsent && <p data-testid="drive-boosted-tiktok-required" className="text-xs font-medium text-themed">Required for Boosted posting: TikTok goes out with the account&apos;s own posting settings.</p>}
                             <p className="text-xs text-themed-muted">This optional sound applies to future TikTok videos imported from this folder.</p>
                             {!driveSwelloAvailable && <p role="alert" className="text-xs text-themed-muted">{driveSwelloUnavailableCopy}</p>}
                           </> : <TikTokPostSettings

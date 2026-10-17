@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
-import { driveTikTokFields, driveInstagramFields, lockDriveImportSettingsInTx, validateDriveSwelloSettingsInTx } from "../drive-settings";
+import { BOOSTED_TIKTOK_DEFAULTS_REQUIRED, driveTikTokFields, driveInstagramFields, lockDriveImportSettingsInTx, refuseBoostedNativeTikTok, validateDriveSwelloSettingsInTx } from "../drive-settings";
 import { tikTokSettingsSchema } from "../tiktok-settings";
 
 const native = { privacyLevel: "SELF_ONLY" as const, allowComment: false, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false };
@@ -132,4 +132,29 @@ it("preserves Instagram false on import after capability loss", async () => {
   (mapping.creatorMapping as Record<string, unknown>).revokedAt = new Date();
   available.mockResolvedValue(0);
   await expect(lockDriveImportSettingsInTx(tx, { ...snapshot, swelloUseAccountDefaults: false, igFacebookCrosspost: false })).resolves.toEqual([account]);
+});
+
+// Owner, 2026-10-17: a Boosted folder saved with native TikTok choices imports
+// posts Boosted posting can never send (schedule-snapshot.ts). Refuse the save.
+type DoorCase = [label: string, data: Record<string, unknown>, existing: { premiumRail: boolean | null; swelloUseAccountDefaults: boolean | null; postToAccountIds: string[] } | null, platform: string, campaignBoosted: boolean];
+const deadFolder = { premiumRail: null, swelloUseAccountDefaults: false, postToAccountIds: ["tt"] };
+it.each<DoorCase>([
+  ["a native TikTok save on a folder that follows the Boosted deal", { tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE", swelloUseAccountDefaults: false }, deadFolder, "TIKTOK", true],
+  ["re-pointing a no-consent folder at a TikTok account", { postToAccountIds: ["tt"] }, { ...deadFolder, swelloUseAccountDefaults: null }, "TIKTOK", true],
+  ["switching a native folder onto the Boosted rail", { premiumRail: true }, { ...deadFolder, premiumRail: false }, "TIKTOK", true],
+  ["a new Boosted folder with a native privacy level and no TikTok account", { postToAccountIds: ["ig"], tiktokPrivacyLevel: "SELF_ONLY", swelloUseAccountDefaults: false }, null, "INSTAGRAM", true],
+])("refuses %s", async (_label, data, existing, platform, campaignBoosted) => {
+  accounts = [{ platform }];
+  await expect(refuseBoostedNativeTikTok(tx, { campaignBoosted, existing, data })).rejects.toThrow(BOOSTED_TIKTOK_DEFAULTS_REQUIRED);
+});
+it.each<DoorCase>([
+  ["consent", { swelloUseAccountDefaults: true }, deadFolder, "TIKTOK", true],
+  ["the normal rail", { tiktokPrivacyLevel: "SELF_ONLY", swelloUseAccountDefaults: false }, { ...deadFolder, premiumRail: false }, "TIKTOK", true],
+  ["a normal deal (the folder never posts Boosted)", { tiktokPrivacyLevel: "SELF_ONLY", swelloUseAccountDefaults: false }, { ...deadFolder, premiumRail: true }, "TIKTOK", false],
+  ["a pause (no TikTok choice is made; the saved choice is never flipped)", { isActive: false }, deadFolder, "TIKTOK", true],
+  ["a caption edit", { captionMode: "FILENAME" }, deadFolder, "TIKTOK", true],
+  ["a Boosted folder without TikTok", { postToAccountIds: ["ig"] }, { ...deadFolder, swelloUseAccountDefaults: null }, "INSTAGRAM", true],
+])("allows %s", async (_label, data, existing, platform, campaignBoosted) => {
+  accounts = [{ platform }];
+  await expect(refuseBoostedNativeTikTok(tx, { campaignBoosted, existing, data })).resolves.toBeUndefined();
 });

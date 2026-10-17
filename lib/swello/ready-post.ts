@@ -92,11 +92,25 @@ export function isLastingSwelloBlock(reason: string): boolean {
   return !TRANSIENT_BLOCKS.has(reason);
 }
 
+/** Lasting blocks no retry can ever clear: the post's OWN saved settings
+ * (schedule-snapshot.ts) must change first. Credits, plan, video and account
+ * blocks clear outside the post, so the sweep keeps retrying those; these it
+ * fails at once (retry-pending-drive.ts). Owner, 2026-10-17: a Boosted Drive
+ * import with native TikTok choices sat SCHEDULED and was retried every two
+ * minutes, never sent and never told why. */
+const POST_SETTINGS_BLOCKS = new Set(["UNSUPPORTED_SETTINGS", "UNSUPPORTED_FACEBOOK"]);
+export const isPostSettingsSwelloBlock = (reason: string) => POST_SETTINGS_BLOCKS.has(reason);
+
 /** The creator's sentence for a block. LEAD_TIME never promises a retry: time
- * only runs down, so only a new time can clear it. */
-export function swelloBlockCopy(reason: string): string {
+ * only runs down, so only a new time can clear it. A post-settings block names
+ * the fix and never promises a retry either: only an edit to the post clears it. */
+export function swelloBlockCopy(reason: string, post: { tiktokNeedsDefaults?: boolean; fromDrive?: boolean } = {}): string {
   if (reason === "LEAD_TIME") return swelloRefusalCopy("LEAD_TIME");
   if (!isLastingSwelloBlock(reason)) return "Ripple tries again in a few minutes.";
+  if (reason === "UNSUPPORTED_SETTINGS" && post.tiktokNeedsDefaults) {
+    return `This ${post.fromDrive ? "Drive upload" : "post"} could not be scheduled for Boosted posting: TikTok on Boosted posting uses the account's own posting settings. Open the post, turn on "Use this account's posting defaults" for TikTok, then pick a new time.${post.fromDrive ? " Turn it on in this deal's Drive auto-post settings too, so new uploads can go out." : ""}`;
+  }
+  if (isPostSettingsSwelloBlock(reason)) return `This post could not be scheduled for Boosted posting. ${swelloRefusalCopy(reason)} Fix it in the post, then pick a new time.`;
   return `${swelloRefusalCopy(reason)} Once that is fixed, Ripple sends it to the posting partner automatically.`;
 }
 
@@ -105,13 +119,20 @@ export function swelloBlockCopy(reason: string): string {
 export async function recordSwelloBlock(scheduledPostId: string, reason: string): Promise<void> {
   if (!isLastingSwelloBlock(reason)) return;
   try {
-    const post = await prisma.scheduledPost.findUnique({ where: { id: scheduledPostId }, select: { userId: true, scheduledAt: true } });
+    const post = await prisma.scheduledPost.findUnique({ where: { id: scheduledPostId }, select: {
+      userId: true, scheduledAt: true, video: { select: { driveFileId: true } },
+      targets: { select: { swelloUseAccountDefaults: true, connectedAccount: { select: { platform: true } } } },
+    } });
     if (!post) return;
-    const body = swelloBlockCopy(reason);
+    const body = swelloBlockCopy(reason, {
+      // schedule-snapshot.ts refuses every TikTok target without explicit consent.
+      tiktokNeedsDefaults: post.targets?.some(t => t.connectedAccount.platform === "TIKTOK" && t.swelloUseAccountDefaults !== true),
+      fromDrive: !!post.video?.driveFileId,
+    });
     const sent = await createNotification({
       userId: post.userId,
       type: "POST_FAILED",
-      title: "Your Boosted post is not scheduled yet",
+      title: isPostSettingsSwelloBlock(reason) ? "Your Boosted post was not sent" : "Your Boosted post is not scheduled yet",
       body,
       linkUrl: `/posts/${scheduledPostId}`,
       dedupeKey: `swello-blocked:${scheduledPostId}:${reason}:${post.scheduledAt.getTime()}`,
