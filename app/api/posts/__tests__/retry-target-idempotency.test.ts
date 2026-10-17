@@ -140,6 +140,7 @@ vi.mock("@/lib/prisma", () => {
     scheduledPost: {
       findFirst: async () => store.post,
       update: async () => store.post,
+      updateMany: async () => ({ count: 1 }),
     },
     postTarget: {
       findFirst: async () => ({

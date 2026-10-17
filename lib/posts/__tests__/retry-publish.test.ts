@@ -121,6 +121,12 @@ vi.mock("@/lib/prisma", () => {
         store.txCalls.push("scheduledPost.update");
         return store.post;
       },
+      // The roll-up settle write: a compare-and-set on the previous status
+      // (lib/planner/publish-creative-phase.ts writeSettledPostStatus).
+      updateMany: async () => {
+        store.txCalls.push("scheduledPost.settle");
+        return { count: 1 };
+      },
     },
     postTarget: {
       findFirst: async () =>
@@ -668,9 +674,9 @@ describe("retryPublishTarget — claim tx lock order (parent → target, no dead
     // inside the tx.
     expect(iAcct).toBeGreaterThan(iBegin);
     expect(iAcct).toBeLessThan(iCommit);
-    // The roll-up finalStatus write is a SECOND scheduledPost.update, after tx.
-    const lastBump = store.txCalls.lastIndexOf("scheduledPost.update");
-    expect(lastBump).toBeGreaterThan(iCommit);
+    // The roll-up finalStatus write (the status compare-and-set) lands after tx.
+    const settle = store.txCalls.lastIndexOf("scheduledPost.settle");
+    expect(settle).toBeGreaterThan(iCommit);
   });
 
   it("claim-lost short-circuits AFTER taking the parent lock but WITHOUT the parent updatedAt write or connectedAccount touch", async () => {

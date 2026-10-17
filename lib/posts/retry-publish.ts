@@ -73,7 +73,7 @@ import {
   buildYouTubePublishTitle,
 } from "@/lib/posts/final-caption";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
-import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
+import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 import {
   stampNeedsReauthIfHardFailure,
   clearNeedsReauth,
@@ -784,14 +784,8 @@ export async function retryPublishTarget(params: {
     // the parent stuck at a stale FAILED when a sibling target was still failed.
     const allLive = liveCount === totalTargets;
     const finalStatus = allLive ? "PUBLISHED" : "PARTIALLY_PUBLISHED";
-    const nextPhase = creativePhaseForPublishOutcome(finalStatus);
-    await prisma.scheduledPost.update({
-      where: { id: postId },
-      data: {
-        status: finalStatus,
-        ...(nextPhase ? { creativePhase: nextPhase } : {}),
-      },
-    });
+    // Phase moves only on the status transition (lib/planner/publish-creative-phase.ts).
+    const nextPhase = await writeSettledPostStatus(prisma, postId, finalStatus);
     publishPostEvent(postId, {
       status: finalStatus,
       ...(nextPhase ? { creativePhase: nextPhase } : {}),

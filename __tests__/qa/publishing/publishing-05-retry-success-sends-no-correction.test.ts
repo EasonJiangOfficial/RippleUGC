@@ -46,7 +46,7 @@ vi.mock("@/lib/prisma", () => {
   const prisma = {
     $queryRaw: async () => [],
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
-    scheduledPost: { findFirst: async () => store.post, update: async () => store.post },
+    scheduledPost: { findFirst: async () => store.post, update: async () => store.post, updateMany: async () => ({ count: 1 }) },
     postTarget: {
       findFirst: async () => ({ ...store.target, connectedAccount: store.account }),
       findUnique: async () => store.target,

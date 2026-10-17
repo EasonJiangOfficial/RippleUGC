@@ -1571,6 +1571,67 @@ describe("worker sweeps", () => {
 });
 
 // ════════════════════════════════════════════════════════════════════════
+// Owner, 2026-10-17: "Once a post has gone up move the post to posted status
+// but dont force to be there, if the user tries to move it out that should be
+// allowed also on the slideout when you click on a post row".
+describe("a published Boosted post moves to Posted once, and the creator can move it out", () => {
+  /** Everything on the post except the phase and the row clock. */
+  const frozen = async (pid: string) => {
+    const { creativePhase: _phase, updatedAt: _at, ...rest } = await row(pid);
+    return rest;
+  };
+
+  it("status sync posts every account -> POSTED; PATCH FEEDBACK -> 200 and nothing else moves; later ticks leave FEEDBACK", async () => {
+    const w = await useWorld();
+    const { pid } = await seedPost(w, { status: "SCHEDULED", publishTransport: "SWELLO_PENDING", scheduledAt: new Date(Date.now() + 26 * H), creatorRequireApproval: false });
+    await db.scheduledPost.update({ where: { id: pid }, data: { creativePhase: "FEEDBACK" } });
+    await scheduleWithSwello(pid, boostedSlot(5 * H));
+    const postedAt = new Date(Date.now() - 5 * M).toISOString();
+    for (const post of sim.posts) Object.assign(post, { status: "posted", posted_at: postedAt, url: post.platform === "youtube" ? "https://www.youtube.com/shorts/abcdefghijk" : null });
+    await syncSwelloPostStatuses();
+    let after = await row(pid);
+    expect(targetStatuses(after)).toEqual(["PUBLISHED"]);
+    expect(after).toMatchObject({ status: "PUBLISHED", creativePhase: "POSTED" });
+
+    // The creator drags it (or picks it in the slideout) back to Feedback.
+    const before = await frozen(pid);
+    const writes = sim.writes.length;
+    const charged = await money(w, pid);
+    const moved = await read(await patch(pid, { creativePhase: "FEEDBACK" }));
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body).toMatchObject({ status: "PUBLISHED", creativePhase: "FEEDBACK" });
+    // A label only: no Swello call, no money, no target, no schedule, no caption.
+    expect(await frozen(pid)).toEqual(before);
+    expect(sim.writes).toHaveLength(writes);
+    expect(await money(w, pid)).toEqual(charged);
+
+    // Later ticks: a late URL on a re-read, a second status pass, and a
+    // receipt pass. None of them puts the post back in Posted.
+    for (const post of sim.posts) if (!post.url) post.url = post.platform === "instagram" ? "https://www.instagram.com/reel/ABCdef123/" : "https://www.tiktok.com/@creator/video/7300000000000000000";
+    travel(2 * M);
+    await syncSwelloPostStatuses();
+    travel(2 * M);
+    await syncSwelloPostStatuses();
+    await runSwelloReceiptReconciliation();
+    after = await row(pid);
+    expect(after).toMatchObject({ status: "PUBLISHED", creativePhase: "FEEDBACK" });
+  });
+
+  it("a native (non-Swello) published post: PATCH creativePhase -> 200 and nothing else moves", async () => {
+    const w = await useWorld();
+    const { pid } = await seedPost(w, { status: "SCHEDULED", publishTransport: null, scheduledAt: new Date(Date.now() - 2 * H), creatorRequireApproval: false });
+    await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "PUBLISHED", publishedAt: new Date(Date.now() - H) } });
+    await db.scheduledPost.update({ where: { id: pid }, data: { status: "PUBLISHED", creativePhase: "POSTED" } });
+    const before = await frozen(pid);
+    const moved = await read(await patch(pid, { creativePhase: "FEEDBACK" }));
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(await row(pid)).toMatchObject({ status: "PUBLISHED", creativePhase: "FEEDBACK" });
+    expect(await frozen(pid)).toEqual(before);
+    expect(sim.calls).toEqual([]);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
 describe("cancel (B2/B6)", () => {
   it.each(["DELETE", "PATCH status CANCELLED"])("a FAILED never-sent post ('2099 format') cancels via %s with no Swello call", async via => {
     const w = await useWorld();

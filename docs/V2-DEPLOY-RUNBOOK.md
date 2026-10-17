@@ -1,9 +1,9 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-17 00:03:22 UTC read-only refresh:**
-the candidate has 191 migration directories. All 190 older local names are
-applied in production (including `20261013000000_user_discord_rejoin_banner_dismissed`, applied by the #1776
-production build at 2026-10-13 02:35:12 UTC); only `20261017000000_user_youtube_direct_banner_dismissed` is pending, with zero unresolved
+**Latest verified snapshot — 2026-10-17 05:13:28 UTC read-only refresh:**
+the candidate has 192 migration directories. All 191 older local names are
+applied in production (including `20261017000000_user_youtube_direct_banner_dismissed`, applied with #1788);
+only `20261017120000_backfill_swello_published_posted_phase` is pending, with zero unresolved
 rows. No production write was performed. This
 supersedes historical pending counts below. Repeat §6 before applying any migration.
 
@@ -144,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 191 migration
-   directories and 1 pending** against the 2026-10-17 00:03:22 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 192 migration
+   directories and 1 pending** against the 2026-10-17 05:13:28 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -443,19 +443,23 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-17 00:03:22 UTC read-only refresh
+### Current production snapshot — 2026-10-17 05:13:28 UTC read-only refresh
 
-`prisma/migrations/` has **191** migration directories in this branch. A fresh
-read-only production query verified all 190 older local names applied and zero
+`prisma/migrations/` has **192** migration directories in this branch. A fresh
+read-only production query verified all 191 older local names applied and zero
 unresolved migrations.
 **1 is pending** in the local candidate:
 
 ```text
-20261017000000_user_youtube_direct_banner_dismissed
+20261017120000_backfill_swello_published_posted_phase
 ```
 
-`20261017000000_user_youtube_direct_banner_dismissed` is one additive boolean (`User.youtubeDirectBannerDismissed`,
-default false, no backfill) for the permanently dismissable "reconnect YouTube onto Ripple's own limit" prompt.
+`20261017120000_backfill_swello_published_posted_phase` is data only: one idempotent `UPDATE` that moves a
+Swello-published post to `creativePhase = 'POSTED'` when its last write is the status sync's first "posted"
+observation (the creator has not touched it since). Measured read-only the same morning: 11 such posts, 0 native.
+
+The now-applied `20261017000000_user_youtube_direct_banner_dismissed` came with #1788 (one additive boolean,
+`User.youtubeDirectBannerDismissed`, default false, no backfill).
 
 The now-applied `20261013000000_user_discord_rejoin_banner_dismissed` came with #1776 (one additive boolean,
 `User.discordRejoinBannerDismissed`, default false, no backfill).

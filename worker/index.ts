@@ -250,7 +250,7 @@ import {
   derivePublishStatus,
 } from "@/lib/posts/publish-summary";
 import { runPublishOutcomeEffects } from "@/lib/posts/publish-outcome-effects";
-import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
+import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
 import { recomputeScheduledPostStatusAfterRecovery } from "@/lib/posts/recompute-status";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
@@ -1816,22 +1816,13 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       cancelled: cancelledTargets,
       stillProcessing: unresolvedTargets,
     });
-    await prisma.scheduledPost.update({
-      where: { id: scheduledPostId },
-      data: {
-        status: finalStatus,
-        // Sync creative phase to publish outcome: full → POSTED, partial → ERROR.
-        // Not a lock — creativePhase stays user-editable afterward.
-        ...(creativePhaseForPublishOutcome(finalStatus)
-          ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-          : {}),
-      },
-    });
+    // Sync creative phase to publish outcome: full → POSTED, partial → ERROR,
+    // ONLY on the status transition. Not a lock — creativePhase stays
+    // user-editable afterward and a re-settle never moves it back.
+    const settledPhase = await writeSettledPostStatus(prisma, scheduledPostId, finalStatus);
     publishPostEvent(scheduledPostId, {
       status: finalStatus,
-      ...(creativePhaseForPublishOutcome(finalStatus)
-        ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-        : {}),
+      ...(settledPhase ? { creativePhase: settledPhase } : {}),
     });
 
     // Truthful summary — derived from the DB-settled target counts + finalStatus
