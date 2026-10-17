@@ -718,6 +718,64 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // ── A published post sits in Posted, and can be moved out (owner, 2026-10-17:
+  // "Once a post has gone up move the post to posted status but dont force to
+  // be there ... also on the slideout when you click on a post row"). ─────────
+  {
+    slug: "planner-published-row-posted",
+    path: "/review/harness/auto-poster?world=boostedPublished&tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      const posted = page.getByRole("button", { name: /posted/i, expanded: false });
+      if (await posted.count()) await posted.first().click();
+      await page.getByTestId("planner-row").first().waitFor();
+      await page.mouse.move(0, 0);
+      // At 390 the expanded row lands under the pointer and hover-opens the
+      // phase picker; this capture is of the row, so close it.
+      const stray = page.getByRole("menu", { name: "Change creative phase" });
+      if (await stray.isVisible()) await page.keyboard.press("Escape");
+      await stray.waitFor({ state: "hidden" });
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // After the move: the row leaves the Posted section ("dont force to be
+    // there") and sits in its date section with the Feedback pill.
+    slug: "planner-published-row-moved-out",
+    path: "/review/harness/auto-poster?world=boostedPublished&tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      const posted = page.getByRole("button", { name: /posted/i, expanded: false });
+      if (await posted.count()) await posted.first().click();
+      const row = page.getByTestId("planner-row").first();
+      // Hover opens it (StatusPicker): a click after the expand-click's hover
+      // already opened it would toggle it shut again.
+      await row.getByRole("button", { name: /Change creative phase/ }).hover();
+      const menu = page.getByRole("menu", { name: "Change creative phase" });
+      await menu.waitFor();
+      await menu.getByRole("menuitem", { name: /Feedback/ }).click();
+      await page.locator("#date-section-posted").waitFor({ state: "detached" });
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "planner-published-slideout-phase-menu",
+    path: "/review/harness/auto-poster?world=boostedPublished&tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      const posted = page.getByRole("button", { name: /posted/i, expanded: false });
+      if (await posted.count()) await posted.first().click();
+      // The title, not the row centre: at 390 the centre is a per-platform
+      // time chip, which opens its own picker instead of the slide-out.
+      await page.getByTestId("planner-row").first().getByText("Boosted Facebook analytics preview").click();
+      await page.getByTestId("slideout-phase-pill").waitFor();
+      await page.waitForTimeout(700);
+      await page.getByTestId("slideout-phase-pill").click();
+      await page.getByRole("menu", { name: "Change creative phase" }).waitFor();
+      await page.waitForTimeout(300);
+    },
+  },
   {
     // The row slide-out (D8) — everything cut from the table is adjustable in
     // here, so this is the evidence that Platforms/Reference did not vanish.

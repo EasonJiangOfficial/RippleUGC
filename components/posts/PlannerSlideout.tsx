@@ -63,7 +63,11 @@ import {
   Plus,
   Info,
   Sparkles,
+  ChevronDown,
 } from "lucide-react";
+import { StatusPicker } from "@/components/posts/StatusPicker";
+import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
+import { coerceCreativePhase, type CreativePhase } from "@/lib/planner/creative-phase";
 import {
   ATTACH_VIDEO_LABEL,
   CAPTION_DRIVE_MATCH_HINT,
@@ -1717,6 +1721,33 @@ export function PlannerSlideout({
     return data;
   };
 
+  // ─── Phase (the planner column) ───────────────────────────────────────────
+  // Owner, 2026-10-17: "Once a post has gone up move the post to posted status
+  // but dont force to be there, if the user tries to move it out that should
+  // be allowed also on the slideout when you click on a post row". A label
+  // only: PATCH { creativePhase } never touches publishing, Swello or credits,
+  // so it is offered on every post, published ones included.
+  const handlePhaseChange = async (next: CreativePhase) => {
+    if (!existingPost) return;
+    const previous = existingPost.creativePhase;
+    setExistingPost((p) => (p ? { ...p, creativePhase: next } : p));
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ creativePhase: next }),
+      });
+      if (!res.ok) {
+        const err = (await safeJson(res)) as { error?: string } | null;
+        throw new Error(err?.error ?? "Failed to change the phase");
+      }
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      setExistingPost((p) => (p ? { ...p, creativePhase: previous } : p));
+      toast.error(err instanceof Error ? err.message : "Failed to change the phase");
+    }
+  };
+
   // ─── Save caption/hashtags handler ────────────────────────────────────────
 
   const handleSaveCaption = async () => {
@@ -3066,6 +3097,18 @@ export function PlannerSlideout({
                 double-badging the shared mark exists to prevent. */}
           </div>
           <div className="flex items-center gap-2">
+            <StatusPicker
+              current={coerceCreativePhase(existingPost.creativePhase)}
+              onSelect={(next) => void handlePhaseChange(next)}
+            >
+              <span
+                data-testid="slideout-phase-pill"
+                className={`inline-flex items-center gap-0.5 rounded-sm px-2 py-0.5 text-micro ring-1 ring-inset ring-transparent transition-[box-shadow] duration-state ease-state group-hover/phase:ring-current/50 group-focus-visible/phase:ring-current/50 ${PHASE_PILL_STYLES[coerceCreativePhase(existingPost.creativePhase)].className}`}
+              >
+                {PHASE_PILL_STYLES[coerceCreativePhase(existingPost.creativePhase)].label}
+                <ChevronDown aria-hidden="true" className="-mr-0.5 h-2.5 w-2.5 opacity-70" />
+              </span>
+            </StatusPicker>
             <Badge variant={STATUS_BADGE_VARIANT[existingPost.status] ?? "default"}>
               {statusLabel(existingPost.status)}
             </Badge>

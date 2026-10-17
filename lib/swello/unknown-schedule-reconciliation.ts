@@ -9,6 +9,7 @@ import { parseSwelloScheduleAuthorization } from "./authorization";
 import { refundUnpostedSwelloGroupInTx, swelloAccountLabels } from "./remote-cancellation";
 import { isDeadSwelloSchedule, isNotLiveSwelloSchedule, SWELLO_RETRY_PREFIX } from "./errors";
 import { swelloRefusalCopy } from "./refusal-copy";
+import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 
 const TX = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 /** Swello resolves a stuck submission after 10 minutes (GET /v1/capabilities
@@ -194,7 +195,7 @@ export async function refuseSwelloScheduleInTx(
   const targets = await tx.postTarget.findMany({ where: { scheduledPostId: current.scheduledPostId }, select: { status: true } });
   if (post && targets.length && post.status !== "PUBLISHED" && targets.every(t => ["PUBLISHED", "FAILED", "CANCELLED"].includes(t.status)) && targets.some(t => t.status !== "CANCELLED")) {
     const published = targets.filter(t => t.status === "PUBLISHED").length;
-    await tx.scheduledPost.update({ where: { id: current.scheduledPostId }, data: { status: published === targets.length ? "PUBLISHED" : published > 0 ? "PARTIALLY_PUBLISHED" : "FAILED" } });
+    await writeSettledPostStatus(tx, current.scheduledPostId, published === targets.length ? "PUBLISHED" : published > 0 ? "PARTIALLY_PUBLISHED" : "FAILED");
   }
   await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: outcome.level, message: outcome.message } });
   const refundedCredits = await refundUnpostedSwelloGroupInTx(tx, current.scheduledPostId);

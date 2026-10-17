@@ -13,6 +13,7 @@ import { linkFacebookCrosspostInTx } from "./facebook-crosspost-link";
 import { createNotification } from "@/lib/notification-service";
 import { swelloRefusalCopy } from "./refusal-copy";
 import { swelloFeedSince } from "./unknown-schedule-reconciliation";
+import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 
 const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const MIN_POLL_MS = 60_000;
@@ -152,7 +153,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       const published = freshTargets.filter(row => row.status === "PUBLISHED").length;
       const status = published === freshTargets.length ? "PUBLISHED" : published > 0 ? "PARTIALLY_PUBLISHED" : "FAILED";
       // All-cancelled is owned exclusively by the cancellation/refund flow.
-      if (freshTargets.some(row => row.status !== "CANCELLED")) await tx.scheduledPost.update({ where: { id: post.id }, data: { status } });
+      if (freshTargets.some(row => row.status !== "CANCELLED")) await writeSettledPostStatus(tx, post.id, status);
     }
     if (observation.status === "posted") {
       await linkSwelloPlatformPostInTx(tx, op.id, op.version + 1);

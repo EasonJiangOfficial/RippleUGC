@@ -473,11 +473,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // (one additive boolean, no backfill). Read-only preflight at 00:03:22 UTC: 190
 // applied (the rejoin-banner column landed with #1776 at 2026-10-13 02:35:12),
 // this one pending, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 191;
+// 191 -> 192 on 2026-10-17: 20261017120000_backfill_swello_published_posted_phase
+// (data only: Swello-published posts the creator never touched move to POSTED).
+// Read-only preflight at 05:13:28 UTC: all 191 applied (the YouTube banner
+// column landed with #1788), this one pending, zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 192;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261017000000_user_youtube_direct_banner_dismissed",
+  "20261017120000_backfill_swello_published_posted_phase",
 ];
 
 function migrationDirs(): string[] {

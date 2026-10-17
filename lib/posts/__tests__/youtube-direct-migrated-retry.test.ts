@@ -63,6 +63,7 @@ vi.mock("@/lib/prisma", () => {
       findFirst: async () => store.post,
       findUnique: async () => ({ userId: store.post.userId }),
       update: async () => store.post,
+      updateMany: async () => ({ count: 1 }),
     },
     postTarget: {
       findMany: async ({ where }: any) =>

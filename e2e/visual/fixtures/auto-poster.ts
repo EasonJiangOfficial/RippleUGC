@@ -331,6 +331,8 @@ export const HARNESS_WORLDS = {
     posts: [post("provider-published", {
       description: "Boosted Facebook analytics preview", premiumRail: true,
       publishTransport: "SWELLO", publishHandoff: null, status: "PUBLISHED",
+      // Every publish path moves a published post to Posted (owner, 2026-10-17).
+      creativePhase: "POSTED",
       scheduledAt: hours(-2),
       targets: PROVIDER_ACCOUNTS.map((account, index) => ({
         id: `published-target-${index}`, connectedAccount: account, status: "PUBLISHED",
