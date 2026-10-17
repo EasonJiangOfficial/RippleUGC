@@ -1830,11 +1830,11 @@ async function patchHandler(
   if (footageAction && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
   if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
 
-  // A FAILED Boosted post that never reached Swello: "Reschedule" runs its own
-  // checks and CAS without ever clearing SWELLO_PENDING (see the helper).
+  // A FAILED or SCHEDULED Boosted post that never reached Swello: "Reschedule"
+  // runs its own checks and CAS without ever clearing SWELLO_PENDING (see the helper).
   if (
     post.publishTransport === SWELLO_PENDING_TRANSPORT &&
-    post.status === "FAILED" &&
+    (post.status === "FAILED" || post.status === "SCHEDULED") &&
     scheduledAt &&
     Object.keys(parsed.data).every((key) => key === "scheduledAt" || parsed.data[key as keyof typeof parsed.data] === undefined)
   ) {

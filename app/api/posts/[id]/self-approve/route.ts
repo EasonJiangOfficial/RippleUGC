@@ -142,7 +142,7 @@ async function postHandler(
       typeof result.error === "string" &&
       result.error.startsWith("Post is already");
     return NextResponse.json(
-      { error: result.error },
+      { error: result.error, ...(result.code ? { code: result.code, earliestAt: result.earliestAt } : {}) },
       { status: isConflict ? 409 : 400 },
     );
   }

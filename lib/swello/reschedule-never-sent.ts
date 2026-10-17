@@ -9,7 +9,8 @@ import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
 import { postNeedsApproval } from "@/lib/approval/gate";
 
 /**
- * "Reschedule" for a FAILED Boosted post that never reached Swello.
+ * "Reschedule" for a FAILED or SCHEDULED Boosted post that never reached
+ * Swello (SWELLO_PENDING, zero SwelloOperations).
  *
  * Owner, 2026-10-16: Reschedule answered "This post is managed by its
  * publishing provider." The PATCH gate lets a SWELLO_PENDING row take only a
@@ -23,7 +24,13 @@ import { postNeedsApproval } from "@/lib/approval/gate";
  * door, the trial, the boosted slots), and the write is one CAS under the
  * post's lock with zero SwelloOperations, then Swello is submitted.
  *
- * ⛳ APPROVAL. A post that needs approval (the creator's own "Require approval
+ * ⛳ SCHEDULED (2026-10-16, "even when I try to schedule ahead it gives me
+ * this problem"). An approved row whose submit came back BLOCKED stays
+ * SCHEDULED + SWELLO_PENDING and got the same 409. It takes the same checks
+ * and CAS, keeps its status (moving a scheduled post is not a re-queue, so it
+ * is not re-held, exactly as the legacy PATCH), and is submitted again.
+ *
+ * ⛳ APPROVAL. A FAILED post that needs approval (the creator's own "Require approval
  * before publishing", or a brand gate) is re-held exactly as the normal FAILED
  * reschedule re-holds it: PENDING_APPROVAL, targets PENDING_APPROVAL, and the
  * ordinary held-boosted shape of a null transport (the approval release only
@@ -82,7 +89,7 @@ export async function rescheduleNeverSentPending(input: {
   try {
     written = await prisma.$transaction(async (tx) => {
       // The route's lock order: User -> Campaign -> ScheduledPost.
-      const row = await tx.scheduledPost.findUnique({ where: { id }, select: { campaignId: true } });
+      const row = await tx.scheduledPost.findUnique({ where: { id }, select: { campaignId: true, status: true } });
       if (!row) return false;
       await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
       if (row.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${row.campaignId} FOR UPDATE`;
@@ -94,9 +101,10 @@ export async function rescheduleNeverSentPending(input: {
         select: { creatorRequireApproval: true, campaign: { select: { id: true, brandId: true, requireApproval: true, approvalMode: true, brand: { select: { orgType: true } } } } },
       });
       if (!gate) return false;
-      const hold = postNeedsApproval(gate.campaign, { creatorRequireApproval: gate.creatorRequireApproval });
+      if (row.status !== "FAILED" && row.status !== "SCHEDULED") return false;
+      const hold = row.status === "FAILED" && postNeedsApproval(gate.campaign, { creatorRequireApproval: gate.creatorRequireApproval });
       const cas = await tx.scheduledPost.updateMany({
-        where: { id, userId, status: "FAILED", premiumRail: true, publishTransport: SWELLO_PENDING_TRANSPORT, publishJobId: null, publishHandoff: null },
+        where: { id, userId, status: row.status, premiumRail: true, publishTransport: SWELLO_PENDING_TRANSPORT, publishJobId: null, publishHandoff: null },
         data: hold ? { scheduledAt, status: "PENDING_APPROVAL", publishTransport: null } : { scheduledAt, status: "SCHEDULED" },
       });
       if (cas.count !== 1) return false;

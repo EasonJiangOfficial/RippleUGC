@@ -1,5 +1,6 @@
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 import { selectSwelloTransportInTx } from "@/lib/swello/transport-selection";
+import { BOOSTED_MIN_LEAD_MS, BOOSTED_PIPELINE_MIN_LEAD_MS, leadTimeRefusal, scheduleLeadTime } from "@/lib/scheduling/lead-time";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 /**
  * Provider-agnostic messaging dispatcher for Auto Feedback (pre-publish brand
@@ -342,6 +343,9 @@ class ApprovalTransportRefusal extends Error {}
 export interface DecisionResult {
   success: boolean;
   error?: string;
+  /** Machine-readable refusal, e.g. BOOSTED_MIN_LEAD_TIME. */
+  code?: string;
+  earliestAt?: string;
 }
 
 /**
@@ -614,6 +618,25 @@ export async function handleApprovalDecision(
       newScheduledAt = scheduledTimePassed
         ? new Date(Date.now() + APPROVAL_PUBLISH_BUFFER_MS)
         : null;
+    }
+
+    // ⛳ A BOOSTED POST CANNOT BE APPROVED INTO A TIME SWELLO WILL REFUSE.
+    // Owner, 2026-10-16: "I already approved it but it went back into this
+    // state". A past-due held boosted post was claimed at now + 5 minutes,
+    // authorization refused LEAD_TIME (nothing sent), and the pending sweep
+    // FAILED it. Refuse BEFORE the claim instead, with what to do next; the
+    // post stays PENDING_APPROVAL and approvable once it has a new time.
+    if (post.premiumRail === true) {
+      const effectiveMs = (newScheduledAt ?? post.scheduledAt).getTime();
+      if (effectiveMs - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS) {
+        const nowMs = Date.now();
+        return {
+          success: false,
+          code: "BOOSTED_MIN_LEAD_TIME",
+          earliestAt: new Date(nowMs + BOOSTED_MIN_LEAD_MS).toISOString(),
+          error: `${scheduledTimePassed ? "This post's time has passed" : "This post goes out in less than 3 hours"}, and boosted posts need 3 hours of lead time. Pick a new time first, then approve. ${leadTimeRefusal(scheduleLeadTime({ boosted: true }), nowMs)}`,
+        };
+      }
     }
 
     // POSTING MAINTENANCE MODE: refuse an APPROVE before the atomic
