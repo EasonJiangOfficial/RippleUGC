@@ -5,7 +5,7 @@ import { swelloConfig } from "./config";
 import { isSettledSwelloEdit, isTiedToSwelloSchedule, SwelloError, type SwelloErrorKind } from "./errors";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
-import type { SwelloPost } from "./types";
+import { swelloReferenceAgrees, type SwelloPost } from "./types";
 import { createHash } from "node:crypto";
 import { linkSwelloPlatformPostInTx } from "./platform-post-link";
 import { enqueueSwelloPublicationEmailInTx } from "./publication-email";
@@ -14,8 +14,17 @@ import { createNotification } from "@/lib/notification-service";
 import { swelloRefusalCopy } from "./refusal-copy";
 import { swelloFeedSince } from "./unknown-schedule-reconciliation";
 import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
+import { refundFailedSwelloShareInTx } from "./remote-cancellation";
+import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
 const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
+/** An observation can return credits (K5), so it gets the credit budget. */
+const OBSERVATION_TX = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
+/** Targets not out yet. A held one is at Swello too (spec §2.1), so whatever
+ * Swello does with it lands like a scheduled one (K4). */
+const OPEN_TARGET = ["SCHEDULED", "PUBLISHING", "PENDING_APPROVAL"];
 const MIN_POLL_MS = 60_000;
 const DEFAULT_BUDGET = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_000 };
 type Budget = typeof DEFAULT_BUDGET;
@@ -138,14 +147,18 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       statusCheckedAt: checkedAt, version: { increment: 1 },
     } });
     let notice: StatusNotice | undefined;
-    if (["SCHEDULED", "PUBLISHING", "FAILED"].includes(target.status) && observation.status === "posted") {
+    if ([...OPEN_TARGET, "FAILED"].includes(target.status) && observation.status === "posted") {
       await tx.postTarget.update({ where: { id: target.id }, data: { status: "PUBLISHED", publishedAt, providerPostId: op.remotePostId } });
-      notice = { kind: "posted", userId: uid, postId: post.id, operationId: op.id, platform: source.platform };
-    } else if (["SCHEDULED", "PUBLISHING"].includes(target.status) && (observation.status === "failed" || observation.status === "cancelled")) {
+      // A held post that went out anyway (its deadline cancel met the lock,
+      // or never ran) is published like any other, and staff are told.
+      notice = { kind: "posted", userId: uid, postId: post.id, operationId: op.id, platform: source.platform, unapproved: target.status === "PENDING_APPROVAL" };
+    } else if (OPEN_TARGET.includes(target.status) && (observation.status === "failed" || observation.status === "cancelled")) {
       // A Swello-side cancel we did not ask for (ours rotates above) or a
-      // failed post: the target will not go out, and the creator is told.
+      // failed post: the target will not go out, its share comes back once
+      // (credits pay for posts that go out), and the creator is told.
       await tx.postTarget.update({ where: { id: target.id }, data: { status: "FAILED" } });
-      notice = { kind: "failed", userId: uid, postId: post.id, operationId: op.id, platform: source.platform, code: failureCode };
+      const refundedCredits = await refundFailedSwelloShareInTx(tx, op);
+      notice = { kind: "failed", userId: uid, postId: post.id, operationId: op.id, platform: source.platform, code: failureCode, refundedCredits };
     }
     const freshTargets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, select: { status: true } });
     const terminal = freshTargets.every(row => ["PUBLISHED", "FAILED", "CANCELLED"].includes(row.status));
@@ -160,15 +173,15 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       if (source.platform === "INSTAGRAM" && source.facebookCrosspost === true) {
         await linkFacebookCrosspostInTx(tx, { targetId: target.id, connectedAccountId: source.connectedAccountId, facebook: observation.facebook });
       }
-      if (["SCHEDULED", "PUBLISHING", "FAILED"].includes(target.status)) {
+      if ([...OPEN_TARGET, "FAILED"].includes(target.status)) {
         await enqueueSwelloPublicationEmailInTx(tx, { operationId: op.id, postId: post.id, targetId: target.id, userId: uid }, safeSwelloPostUrl);
       }
     }
     return { outcome: "applied" as const, notice };
-  }, TX);
+  }, OBSERVATION_TX);
 }
 
-type StatusNotice = { kind: "posted" | "failed"; userId: string; postId: string; operationId: string; platform: string; code?: string | null };
+type StatusNotice = { kind: "posted" | "failed"; userId: string; postId: string; operationId: string; platform: string; code?: string | null; refundedCredits?: number; unapproved?: boolean };
 const PLATFORM_NAME: Record<string, string> = { INSTAGRAM: "Instagram", TIKTOK: "TikTok", YOUTUBE: "YouTube", FACEBOOK: "Facebook" };
 /** After commit, once per operation and outcome. Best effort. The posted
  * email stays with the publication outbox, so this one is in-app only. */
@@ -176,8 +189,10 @@ async function sendStatusNotice(notice: StatusNotice) {
   const platform = PLATFORM_NAME[notice.platform] ?? notice.platform;
   await createNotification(notice.kind === "posted"
     ? { userId: notice.userId, type: "POST_PUBLISHED", title: `Your Boosted post is live on ${platform}`, body: `Your Boosted post went out on ${platform}.`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-posted:${notice.operationId}`, skipEmail: true }
-    : { userId: notice.userId, type: "POST_FAILED", title: `Your Boosted post did not go out on ${platform}`, body: swelloRefusalCopy(notice.code ?? "PLATFORM_REJECTED"), linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-failed:${notice.operationId}` },
+    : { userId: notice.userId, type: "POST_FAILED", title: `Your Boosted post did not go out on ${platform}`, body: `${swelloRefusalCopy(notice.code ?? "PLATFORM_REJECTED")}${notice.refundedCredits ? ` Its ${notice.refundedCredits} credits came back.` : ""}`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-failed:${notice.operationId}` },
   ).catch(() => undefined);
+  // Once per operation: the target leaves PENDING_APPROVAL in this one write.
+  if (notice.unapproved) await recordAlert({ severity: "ERROR", source: ALERT_SOURCES.SWELLO_STATUS_SYNC, code: ALERT_CODES.BOOSTED_UNAPPROVED_POST_WENT_OUT, message: `An unapproved Boosted post went out on ${platform}`, entityType: "ScheduledPost", entityId: notice.postId, context: { operationId: notice.operationId } });
 }
 
 /** A since-bounded feed row is this candidate's when its globally unique id,
@@ -185,7 +200,7 @@ async function sendStatusNotice(notice: StatusNotice) {
  * optional but must not contradict (the receipt pass applies the same rule).
  * Foreign rows are skipped, never a reason to distrust the read (B10). */
 export function matchesSwelloCandidate(candidate: { remotePostId: string | null; remoteContentId: number | null; remoteAccountId: number; clientReference: string; accountMapping: { platform: string } }, row: SwelloPost): boolean {
-  return row.id === candidate.remotePostId && row.content_id === candidate.remoteContentId && row.platform.toUpperCase() === candidate.accountMapping.platform && (row.account_id === undefined || row.account_id === candidate.remoteAccountId) && (!("client_reference" in row) || row.client_reference === candidate.clientReference);
+  return row.id === candidate.remotePostId && row.content_id === candidate.remoteContentId && row.platform.toUpperCase() === candidate.accountMapping.platform && (row.account_id === undefined || row.account_id === candidate.remoteAccountId) && swelloReferenceAgrees(row.client_reference, candidate.clientReference);
 }
 
 /** Bounded since-bounded feed polling; no shared changed-feed watermark needed.

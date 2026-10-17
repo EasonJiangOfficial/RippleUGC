@@ -265,6 +265,21 @@ export async function refundUnpostedSwelloGroupInTx(tx: Prisma.TransactionClient
   return money.refunded;
 }
 
+/** Status sync (K4/K5): Swello failed or cancelled this schedule on its own,
+ * so nothing went out on that account. Its share comes back once, under the
+ * same `swello:share:<op>` key, inside the caller's transaction (which holds
+ * the post, target and operation locks). Returns the credits returned now. */
+export async function refundFailedSwelloShareInTx(tx: Prisma.TransactionClient, op: Pick<SwelloOperation, "id" | "scheduledPostId" | "accountMappingId" | "authorizationSnapshot">): Promise<number> {
+  const stamp = parseSwelloScheduleAuthorization(op.authorizationSnapshot);
+  const shares = stamp && readSwelloBillingAllocation(stamp.credit, stamp.source.targets);
+  if (!stamp || !shares) return 0;
+  const label = (await swelloAccountLabels(tx, [op.accountMappingId])).get(op.accountMappingId)!;
+  const money = await refundSharesInTx(tx, { userId: stamp.source.userId, scheduledPostId: op.scheduledPostId }, stamp, [{ operationId: op.id, credits: shares[op.accountMappingId] ?? 0, memo: `Boosted post: ${label} did not go out` }]);
+  if (money.blocked) await tx.postLog.create({ data: { scheduledPostId: op.scheduledPostId, level: "WARN", message: `Boosted posting: ${label} did not go out, but this post's credits changed since it was scheduled, so they were not returned automatically. Message support in your private Discord channel to get them back.` } });
+  else if (money.refunded > 0) await tx.postLog.create({ data: { scheduledPostId: op.scheduledPostId, level: "INFO", message: `Boosted posting: ${money.refunded} credits returned for ${label}, which did not go out.` } });
+  return money.refunded;
+}
+
 /** Entire paid group never attempted HTTP. Preserve its immutable journal;
  * terminal post/targets block every authorized dispatcher under the same locks.
  * No configuration/key needed, no remote cancellation or legacy fallback. */
@@ -319,9 +334,10 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     // Every confirmed cancellation of this group, remote or a NOT_LIVE
     // retirement, already returned its target's share.
     const completed = scope.tied.filter(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED");
-    // A refused sibling's share may already be back from its refusal with no
-    // NOT_LIVE row yet (a refusal that landed while this cancel was in flight).
-    const refusedKeys = scope.group.filter(schedule => schedule.state === "REFUSED" && !completed.some(row => isTiedToSwelloSchedule(row, schedule.id))).map(schedule => `swello:share:${schedule.id}`);
+    // A sibling's share may already be back with no confirmed cancel row: a
+    // refusal (no NOT_LIVE row yet, e.g. it landed while this cancel was in
+    // flight), or a post Swello failed or cancelled itself (status sync).
+    const refusedKeys = scope.group.filter(schedule => isDeadSwelloSchedule(schedule, []) && !completed.some(row => isTiedToSwelloSchedule(row, schedule.id))).map(schedule => `swello:share:${schedule.id}`);
     const returnedAtRefusal = refusedKeys.length ? await tx.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: refusedKeys } }, select: { idempotencyKey: true } }) : [];
     const targetRefund = scope.targetRefunds[op.accountMappingId];
     const completedRefunds = completed.reduce((total, row) => total + scope.targetRefunds[row.accountMappingId], 0) +

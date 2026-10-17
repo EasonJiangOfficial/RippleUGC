@@ -113,11 +113,14 @@ export function isTiedToSwelloSchedule(row: Pick<SwelloOperation, "action" | "re
   return row.action !== "SCHEDULE" && record(row.requestBody) && row.requestBody.scheduleOperationId === scheduleId;
 }
 
-/** A SCHEDULE that can never post: refused with nothing at Swello, or
- * cancelled there with proof. Only these may be replaced by a new revision. */
-export function isDeadSwelloSchedule(op: OpFacts, all: readonly OpFacts[]): boolean {
+/** A SCHEDULE that can never post: refused with nothing at Swello, cancelled
+ * there with proof, or failed or cancelled BY Swello (status sync returned its
+ * share then, K5). Only these may be replaced by a new revision, and an edit
+ * leaves them off the post. */
+export function isDeadSwelloSchedule(op: OpFacts & Pick<SwelloOperation, "remoteStatus">, all: readonly OpFacts[]): boolean {
   if (op.action !== "SCHEDULE") return false;
   if (op.state === "REFUSED" && op.remoteContentId === null && op.remotePostId === null) return true;
+  if (op.state === "RECEIPT_CONFIRMED" && (op.remoteStatus === "failed" || op.remoteStatus === "cancelled")) return true;
   return all.some(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED" && isTiedToSwelloSchedule(row, op.id));
 }
 

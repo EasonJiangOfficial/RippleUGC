@@ -36,6 +36,10 @@ it.each(["account_id", "content_id", "id", "platform", "client_reference"])("ref
   const { posts, input } = setup(); posts.mockResolvedValue(page([{ ...row, [field]: "foreign" }]));
   expect((await readSwelloMetrics(input)).observation).toBeNull();
 });
+it.each([null, "REF"])("K19: an echoed client_reference of %j is no contradiction", async echo => {
+  const { posts, input } = setup(); posts.mockResolvedValue(page([{ ...row, client_reference: echo }]));
+  expect((await readSwelloMetrics(input)).observation).toMatchObject({ id: "instagram_1" });
+});
 it("accepts an exact globally unique match without scanning over 3000 history rows", async () => {
   const { posts, input } = setup(); posts.mockResolvedValue({ data: { ...page([row], true, "next").data, total: 4000 } }); input.maxRequests = 1;
   expect(await readSwelloMetrics(input)).toMatchObject({ observation: row, complete: true, requests: 1 });

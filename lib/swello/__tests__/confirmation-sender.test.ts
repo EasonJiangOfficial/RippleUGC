@@ -59,6 +59,11 @@ it.each(["scheduled", "queued", "assigned", "in progress"])("accepts the exact b
   expect(await run(fetcher)).toEqual({ status: "RECEIPT_PENDING", remoteContentId: 993, remotePostId: "instagram_synthetic", remoteScheduledFor: new Date("2026-09-11T12:17:00Z") });
   expect(fetcher).toHaveBeenCalledOnce();
 });
+it.each([null, "ORIGINAL-REFERENCE"])("K19: an echoed client_reference of %j is no contradiction", async echo => {
+  const payload = receipt(); Object.assign(payload.data, { client_reference: echo }); Object.assign(payload.data.posts[0], { client_reference: echo });
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(payload));
+  expect(await run(fetcher)).toMatchObject({ status: "RECEIPT_PENDING", remotePostId: "instagram_synthetic" });
+});
 it.each([
   { account_id: 288 }, { platform: "tiktok" }, { requested_for: "2026-09-11T13:00:00Z" },
   { id: "" }, { client_reference: "foreign" }, { status: "failed" }, { scheduled_for: "invalid" },

@@ -27,7 +27,9 @@ export type UnknownScheduleResult = { checked: number; received: number; notRece
 
 /** What a SCHEDULE attempt with no remote IDs looks like in the feed. */
 export type UncertainSchedule = { id: string; firstAttemptAt: Date | null; remoteAccountId: number; requestBody: Prisma.JsonValue; accountMapping: { platform: string } };
-export type ScheduleFeed = { rows: SwelloPost[]; complete: boolean };
+/** `unparsed`: rows the strict schema could not read (raw platform and
+ * account_id only). One that could be the operation's post rules out absence. */
+export type ScheduleFeed = { rows: SwelloPost[]; complete: boolean; unparsed?: Array<{ platform: unknown; account_id: unknown }> };
 export type ScheduleEvidence = { verdict: "received"; match: { id: string; content_id: number; scheduledFor?: Date } } | { verdict: "not_received" } | { verdict: "unresolved" };
 
 /** UTC date one day before the earliest attempt: covers `since` read as a
@@ -41,18 +43,20 @@ export function swelloFeedSince(attempts: Array<Date | null>, now: Date): string
  * Rows that already belong to another of our operations are removed. */
 export async function readSwelloScheduleFeed(client: SwelloClient, query: { status: "all" | "scheduled"; since: string }, maxPages = MAX_PAGES): Promise<ScheduleFeed> {
   const rows: SwelloPost[] = [];
+  const unparsed: NonNullable<ScheduleFeed["unparsed"]> = [];
   const cursors = new Set<string>();
   let cursor: string | undefined, complete = false;
   for (let page = 0; page < maxPages; page++) {
     const result = await client.postsPage({ ...query, limit: 500, ...(cursor ? { cursor } : {}) });
     rows.push(...result.rows);
+    unparsed.push(...(result.unparsed ?? []));
     if (!result.hasMore) { complete = true; break; }
     if (!result.nextCursor || cursors.has(result.nextCursor)) break;
     cursors.add(result.nextCursor); cursor = result.nextCursor;
   }
   const known = rows.length ? await prisma.swelloOperation.findMany({ where: { remotePostId: { in: [...new Set(rows.map(row => row.id))] } }, select: { remotePostId: true } }) : [];
   const owned = new Set(known.map(row => row.remotePostId));
-  return { rows: rows.filter(row => !owned.has(row.id)), complete };
+  return { rows: rows.filter(row => !owned.has(row.id)), complete, unparsed };
 }
 
 /** Documented fields only (platform, account_id, requested/jittered time,
@@ -65,7 +69,12 @@ export function swelloScheduleEvidence(op: UncertainSchedule, feed: ScheduleFeed
   if (!Number.isFinite(requested) || !op.firstAttemptAt) return { verdict: "unresolved" };
   const platform = op.accountMapping.platform.toLowerCase();
   const exact: Array<{ id: string; content_id: number; scheduledFor?: Date }> = [];
-  let ambiguous = 0;
+  // A row Ripple could not read is this post unless its own platform or
+  // account says otherwise (K6: a 'processing' row read as absence was
+  // refunded and could be sent twice). Unsupported platforms never match.
+  let ambiguous = (feed.unparsed ?? []).filter(row =>
+    (typeof row.platform !== "string" || row.platform.toLowerCase() === platform) &&
+    !(Number.isInteger(row.account_id) && row.account_id !== op.remoteAccountId)).length;
   for (const row of feed.rows) {
     const extra = row as Record<string, unknown>;
     if (row.platform !== platform || (row.account_id !== undefined && row.account_id !== op.remoteAccountId)) continue;

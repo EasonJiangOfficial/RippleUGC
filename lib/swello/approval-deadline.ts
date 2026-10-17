@@ -44,10 +44,10 @@ export const UNSENT_EDIT_GRACE_MS = 60_000;
 export const BOOSTED_APPROVAL_TOO_LATE = "BOOSTED_APPROVAL_TOO_LATE";
 export const BOOSTED_APPROVAL_TOO_LATE_COPY = "Approval came after the deadline, so this post was taken off the schedule. Pick a new time.";
 
-export type ApprovalDeadlineOp = Pick<SwelloOperation, "id" | "action" | "state" | "revision" | "accountMappingId" | "remoteContentId" | "remotePostId" | "receiptObservedAt" | "receiptConfirmedAt" | "requestBody" | "remoteScheduledFor" | "refusalCode" | "leaseExpiresAt">;
+export type ApprovalDeadlineOp = Pick<SwelloOperation, "id" | "action" | "state" | "revision" | "accountMappingId" | "remoteContentId" | "remotePostId" | "receiptObservedAt" | "receiptConfirmedAt" | "requestBody" | "remoteScheduledFor" | "refusalCode" | "leaseExpiresAt" | "remoteStatus">;
 export const APPROVAL_DEADLINE_OP_SELECT = {
   id: true, action: true, state: true, revision: true, accountMappingId: true, remoteContentId: true, remotePostId: true,
-  receiptObservedAt: true, receiptConfirmedAt: true, requestBody: true, remoteScheduledFor: true, refusalCode: true, leaseExpiresAt: true,
+  receiptObservedAt: true, receiptConfirmedAt: true, requestBody: true, remoteScheduledFor: true, refusalCode: true, leaseExpiresAt: true, remoteStatus: true,
 } as const;
 
 // Parked 429/503 edits live in ./errors so the views path can read them light.

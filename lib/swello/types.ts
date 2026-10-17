@@ -113,6 +113,14 @@ export const swelloPostSchema = z
   .transform((post) => post.posted_at_source === "scheduled"
     ? { ...post, posted_at: null }
     : post);
+/** client_reference is undocumented (spec §3): identity is proven by the
+ * documented id, content_id, platform and account_id. An echo may only fail a
+ * match by naming a DIFFERENT reference: absent or null is no echo, and case
+ * is not identity (K19: a null echo blocked the receipt for good). */
+export function swelloReferenceAgrees(echo: unknown, ours: string): boolean {
+  return echo === undefined || echo === null || (typeof echo === "string" && echo.toLowerCase() === ours.toLowerCase());
+}
+
 /** The same rule as the account list, for GET /v1/posts. Production
  * 2026-10-16: the feed returned six `snapchat` posts and the strict enum
  * rejected the WHOLE page, so no edit readback, receipt or status page could
