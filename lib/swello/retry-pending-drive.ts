@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { isLastingSwelloBlock, lastSwelloBlockReason, submitReadySwelloPost, type SwelloReadyPostResult } from "./ready-post";
+import { isLastingSwelloBlock, isPostSettingsSwelloBlock, lastSwelloBlockReason, submitReadySwelloPost, type SwelloReadyPostResult } from "./ready-post";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
 import { createNotification } from "@/lib/notification-service";
 import type { Prisma } from "@prisma/client";
@@ -54,17 +54,22 @@ export async function retryPendingDriveSwelloPosts(
 
   const results: PendingDriveRetryResult[] = [];
   for (const row of rows) {
-    const failLeadTime = async () => {
+    /** Take a never-sent row off this sweep: FAILED, and so are its targets. */
+    const failNeverSent = async () => {
       const failed = await prisma.scheduledPost.updateMany({
         where: { id: row.id, userId: row.userId, scheduledAt: row.scheduledAt, ...RETRYABLE_PENDING },
         data: { status: "FAILED" },
       });
-      if (failed.count !== 1) return;
+      if (failed.count !== 1) return false;
       // Nothing was sent: no target has a provider id (B6 cancels from here).
       await prisma.postTarget.updateMany({
         where: { scheduledPostId: row.id, status: { in: ["SCHEDULED", "PENDING_APPROVAL"] }, providerPostId: null, platformPostId: null, publishedAt: null },
         data: { status: "FAILED" },
       }).catch(() => undefined);
+      return true;
+    };
+    const failLeadTime = async () => {
+      if (!(await failNeverSent())) return;
       // B7: say the REAL reason it never went out, when one was persisted.
       const blocked = await lastSwelloBlockReason(row.id).catch(() => null);
       const cause = blocked && blocked !== "LEAD_TIME" && isLastingSwelloBlock(blocked) ? blocked : null;
@@ -99,6 +104,11 @@ export async function retryPendingDriveSwelloPosts(
       const result = await submitReadySwelloPost({ userId: row.userId, scheduledPostId: row.id });
       if (result.status === "BLOCKED" && result.reason === "LEAD_TIME") {
         await failLeadTime();
+      } else if (result.status === "BLOCKED" && isPostSettingsSwelloBlock(result.reason)) {
+        // No retry can clear the post's own settings, so retrying every 2
+        // minutes was a silent stall. The submit already logged the reason and
+        // told the creator the fix, once per slot (recordSwelloBlock): stop here.
+        await failNeverSent();
       } else if (result.status === "REFUSED") {
         // The dispatcher already FAILED the destination, logged and notified;
         // the row leaves SCHEDULED, so this sweep never picks it again.

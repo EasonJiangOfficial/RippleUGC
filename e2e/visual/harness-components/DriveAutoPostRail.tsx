@@ -28,6 +28,10 @@
  *             OWN accounts. Proves the list follows the rail.
  *   plain     a NORMAL deal — NO toggle at all, because the boosted rail is
  *             unreachable there, not merely unselected.
+ *   boosted-native  the production shape of 2026-10-17: the folder follows the
+ *             Boosted deal (premiumRail null) with native TikTok choices and
+ *             consent false, and the partner TikTok IS ready for posting
+ *             defaults. Account defaults are the required, unticked choice.
  */
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -69,7 +73,8 @@ const OWN_ACCOUNTS = [
   },
 ];
 
-function campaignRow(fulfilment: "NORMAL" | "BOOSTED") {
+function campaignRow(fulfilment: "NORMAL" | "BOOSTED", tiktokReady = false) {
+  const partner = PARTNER_ACCOUNTS.map((a) => (tiktokReady && a.platform === "TIKTOK" ? { ...a, swelloTikTokDefaultsAvailable: true } : a));
   return {
     id: CAMPAIGN_ID,
     name: "Mohammed Studies",
@@ -78,7 +83,7 @@ function campaignRow(fulfilment: "NORMAL" | "BOOSTED") {
     fulfilment,
     connectedAccounts:
       fulfilment === "BOOSTED"
-        ? [...PARTNER_ACCOUNTS, ...OWN_ACCOUNTS]
+        ? [...partner, ...OWN_ACCOUNTS]
         : OWN_ACCOUNTS,
     brandId: null,
     brand: null,
@@ -86,8 +91,9 @@ function campaignRow(fulfilment: "NORMAL" | "BOOSTED") {
   };
 }
 
-function watchRow(premiumRail: boolean | null) {
+function watchRow(premiumRail: boolean | null, swelloUseAccountDefaults: boolean | null = null) {
   return {
+    swelloUseAccountDefaults,
     id: "wf-harness",
     campaignId: CAMPAIGN_ID,
     folderId: "1AbCdEfGhIjKlMnOpQrStUvWxYz",
@@ -152,9 +158,9 @@ function installStubFetch(state: string) {
       });
     }
     if (url.startsWith("/api/campaigns?") || url === "/api/campaigns") {
-      return json([campaignRow(fulfilment)]);
+      return json([campaignRow(fulfilment, state === "boosted-native")]);
     }
-    if (url.includes("/drive-watch")) return json(watchRow(premiumRail));
+    if (url.includes("/drive-watch")) return json(state === "boosted-native" ? watchRow(null, false) : watchRow(premiumRail));
     if (url.includes("/tiktok-creator-info")) {
       // TikTokPostSettings reads `privacyLevelOptions.length` unguarded, so an
       // empty stub body throws inside the real child. Answer the shape it wants.

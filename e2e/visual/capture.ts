@@ -73,6 +73,16 @@ const TINY_WEBM = Buffer.from(
   "base64",
 );
 
+/** The Drive panel shows nothing until a deal is picked (a Radix Select, so
+ * it is clicked). Then bring the TikTok settings to the top of the page. */
+async function pickDriveDealAndShowTikTok(page: Page) {
+  await page.getByTestId("drive-campaign-select").click();
+  await page.getByRole("option", { name: /Mohammed Studies/ }).click();
+  await page.getByRole("button", { name: /Save Settings/ }).waitFor();
+  await page.waitForTimeout(500);
+  await page.getByRole("heading", { name: "TikTok settings" }).first().scrollIntoViewIfNeeded();
+}
+
 const SURFACES: Surface[] = [
   // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
   // Four states of the real BoostedAccountCards Facebook card. ON is a saved
@@ -191,6 +201,22 @@ const SURFACES: Surface[] = [
     slug: "drive-autopost-rail-plain-campaign",
     path: "/review/harness/drive-autopost-rail?state=plain",
     settleMs: 700,
+  },
+  // 2026-10-17: on the Boosted rail TikTok's only choice is the account's own
+  // posting defaults (native choices imported posts that could never be sent).
+  // `drive-autopost-rail-boosted` above is the not-ready account (disabled);
+  // this is the production folder shape with a ready account (unticked).
+  {
+    slug: "drive-autopost-rail-boosted-tiktok-required",
+    path: "/review/harness/drive-autopost-rail?state=boosted-native",
+    settleMs: 700,
+    action: pickDriveDealAndShowTikTok,
+  },
+  {
+    slug: "drive-autopost-rail-boosted-tiktok-not-ready",
+    path: "/review/harness/drive-autopost-rail?state=boosted",
+    settleMs: 700,
+    action: pickDriveDealAndShowTikTok,
   },
 
   // ═══ Advisory TikTok/YouTube notice (PLATFORM_DEGRADED) ═══════════════

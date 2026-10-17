@@ -47,10 +47,13 @@ import {
 import { z } from "zod";
 import type { DriveWatchFolder, Prisma } from "@prisma/client";
 import { manualTikTokSettingsSchema as tikTokSettingsSchema } from "@/lib/swello/tiktok-sound-settings";
-import { driveTikTokFields, driveInstagramFields, DriveSwelloSettingsRefusal, validateDriveSwelloSettingsInTx } from "@/lib/swello/drive-settings";
+import { driveTikTokFields, driveInstagramFields, DriveSwelloSettingsRefusal, refuseBoostedNativeTikTok, validateDriveSwelloSettingsInTx } from "@/lib/swello/drive-settings";
 import { hasExplicitSwelloIntent, instagramSettingsSchema } from "@/lib/swello/instagram-settings";
 
-async function withDriveConsentValidation<T>(existing: DriveWatchFolder | null, userId: string, campaignId: string, data: Record<string, unknown>, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+async function withDriveConsentValidation<T>(existing: DriveWatchFolder | null, userId: string, campaign: { id: string; fulfilment: string }, data: Record<string, unknown>, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  const campaignId = campaign.id;
+  // Both saves pass here, including the legacy fast path below.
+  await refuseBoostedNativeTikTok(prisma, { campaignBoosted: campaignIsBoosted(campaign), existing, data });
   // The legacy fast path's UPDATE also compares the observed consent marker.
   // A concurrent grant must not let this stale snapshot repoint its consent.
   if (!hasExplicitSwelloIntent(existing ?? {}) && !hasExplicitSwelloIntent(data)) return write(prisma);
@@ -657,7 +660,7 @@ export async function POST(
   let watchFolder;
   if (existing) {
     try {
-      watchFolder = await withDriveConsentValidation(existing, userId!, id, { ...platformDefaults, ...ultraFolderFields, folderId, postToAccountIds }, tx => tx.driveWatchFolder.update({
+      watchFolder = await withDriveConsentValidation(existing, userId!, campaign, { ...platformDefaults, ...ultraFolderFields, folderId, postToAccountIds }, tx => tx.driveWatchFolder.update({
         where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...postCredentialGuard },
         data: {
           folderId,
@@ -684,7 +687,7 @@ export async function POST(
     }
   } else {
     try {
-    watchFolder = await withDriveConsentValidation(null, userId!, id, { ...platformDefaults, postToAccountIds }, tx => tx.driveWatchFolder.create({
+    watchFolder = await withDriveConsentValidation(null, userId!, campaign, { ...platformDefaults, postToAccountIds }, tx => tx.driveWatchFolder.create({
       data: {
         userId: userId!,
         campaignId: id,
@@ -1221,7 +1224,7 @@ export async function PATCH(
 
   let updated;
   try {
-    updated = await withDriveConsentValidation(existing, userId!, id, data, tx => tx.driveWatchFolder.update({
+    updated = await withDriveConsentValidation(existing, userId!, campaign, data, tx => tx.driveWatchFolder.update({
       where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...patchCredentialGuard },
       data,
     }));

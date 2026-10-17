@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import ts from "typescript";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
-import { lockDriveImportSettingsInTx, validateDriveSwelloSettingsInTx, DriveSwelloSettingsRefusal } from "@/lib/swello/drive-settings";
+import { BOOSTED_TIKTOK_DEFAULTS_REQUIRED, lockDriveImportSettingsInTx, validateDriveSwelloSettingsInTx, DriveSwelloSettingsRefusal } from "@/lib/swello/drive-settings";
+import { SWELLO_BLOCK_LOG_PREFIX } from "@/lib/swello/ready-post";
+import { rescheduleNeverSentPending } from "@/lib/swello/reschedule-never-sent";
 import { resolveDriveIngestCaption } from "@/lib/drive/auto-caption";
 import { resolveFillHashtags } from "@/lib/drive/slot-fill";
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
@@ -27,8 +29,9 @@ const effects = vi.hoisted(() => ({ queue: vi.fn(), sheet: vi.fn() }));
 vi.mock("@/lib/queue", () => ({ postQueue: { add: effects.queue }, enqueuePostReminder: vi.fn() }));
 vi.mock("@/lib/sheets/handoff-writer", () => ({ writeScheduledPostToHandoffSheet: effects.sheet }));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(), resolveAlert: vi.fn() }));
-vi.mock("@/lib/notification-service", () => ({ notifyCreatorPostStranded: vi.fn() }));
-vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: async () => ({ userId: uid, error: null }) }));
+// The real in-app notice (and its dedupe key); only the stranded-shell notice is stubbed.
+vi.mock("@/lib/notification-service", async (original) => ({ ...(await original<typeof import("@/lib/notification-service")>()), notifyCreatorPostStranded: vi.fn() }));
+vi.mock("@/lib/plan", async (original) => ({ ...(await original<typeof import("@/lib/plan")>()), requireSoftwareFeatureUser: async () => ({ userId: uid, error: null }) }));
 vi.mock("@/lib/session", () => ({ requireSession: async () => ({ userId: uid, error: null }) }));
 vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
 // Swello authorization signs the media URL; everything else in storage stays real.
@@ -82,6 +85,9 @@ async function fillPost(consent: boolean | null, held = false) {
   return db.scheduledPost.findUniqueOrThrow({ where: { id: claimed.id }, include: { targets: true } });
 }
 async function cleanup() {
+  // A post that reached the posting partner has operations, which reference it.
+  await db.swelloOperation.deleteMany({ where: { scheduledPost: { userId: uid } } });
+  await db.notification.deleteMany({ where: { userId: uid } });
   await db.scheduledPost.deleteMany({ where: { userId: uid } });
   await db.swelloAccountMapping.deleteMany({ where: { connectedAccountId: aid } });
   await db.swelloCreatorMapping.deleteMany({ where: { creatorUserId: uid } });
@@ -143,29 +149,67 @@ it("approval-held imports retain consent and have no debit", async () => {
 });
 // 5c0b9ae44 (#1683) routes every new Boosted post through Swello: Boosted
 // accounts are posting-partner accounts with no native path, so the debit moved
-// from creation to Swello authorization. The price must still be collected once.
-it("the native-choice Boosted import charges the per-platform price once, at the posting partner's acceptance", async () => {
+// from creation to Swello authorization. Boosted posting sends TikTok only with
+// the account's own settings (schedule-snapshot.ts), so a native-choice import
+// can never be sent. Owner, 2026-10-17 ("This should not be happening"): the
+// pending sweep retried it every 2 minutes forever, 0 HTTP calls, no notice,
+// never posted, never charged. Production shape: premiumRail null on a BOOSTED
+// deal, consent false, PUBLIC_TO_EVERYONE.
+it.each([["follows the Boosted deal (premiumRail null)", null], ["is explicitly Boosted", true]] as const)("a native-choice import from a folder that %s is never sent or charged, says why once, and leaves the sweep; the folder save is refused", async (_label, premiumRail) => {
   const sim = new SwelloSim();
   sim.accounts.set(remote, { platform: "tiktok", username: "synthetic" });
   vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "synthetic");
   vi.stubGlobal("fetch", sim.fetch);
   try {
-    await db.driveWatchFolder.update({ where: { campaignId: cid }, data: { swelloUseAccountDefaults: false, tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" } });
-    const post = await importPost(await folderSnapshot(), false, false, boostedSlot(6 * H));
+    await db.driveWatchFolder.update({ where: { campaignId: cid }, data: { premiumRail, swelloUseAccountDefaults: false, tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" } });
+    const at = boostedSlot(6 * H);
+    const post = await importPost(await folderSnapshot(), false, false, at);
     expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBe("SWELLO_PENDING");
+    // The worker's own next step after the import commits (worker/index.ts).
+    const enqueued = await enqueueScheduledPublish({ postId: post.id, scheduledAt: at, intent: { origin: "DRIVE_WATCH_WORKER", userId: uid, campaignId: cid, premiumRail: true, plan: "MAX", hasVideo: true, hasTargets: true, willPublish: true } });
+    expect(enqueued).toMatchObject({ destination: "SWELLO", swello: { status: "BLOCKED", reason: "UNSUPPORTED_SETTINGS" } });
+    // Three real 2-minute ticks: the first takes it off the sweep, the rest find nothing.
+    const ticks = [];
+    for (let tick = 0; tick < 3; tick++) ticks.push((await retryPendingDriveSwelloPosts({ userId: uid })).map(r => r.postId));
+    expect(ticks).toEqual([[post.id], [], []]);
+    const after = await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id }, include: { targets: true } });
+    expect(after).toMatchObject({ status: "FAILED", publishTransport: "SWELLO_PENDING", scheduledAt: at });
+    expect(after.targets.map(target => target.status)).toEqual(["FAILED"]);
+    // Never sent, never charged.
+    expect(sim.writes).toEqual([]);
+    expect(sim.unexpected).toEqual([]);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: post.id } })).toBe(0);
     expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
-    // The real 2-minute pending sweep: authorization debits, then Swello accepts.
-    await retryPendingDriveSwelloPosts({ userId: uid });
+    // One notice and one log line, naming the fix and never the partner.
+    const notices = await db.notification.findMany({ where: { userId: uid } });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ type: "POST_FAILED", title: "Your Boosted post was not sent", linkUrl: `/posts/${post.id}` });
+    expect(notices[0].body).toBe("This Drive upload could not be scheduled for Boosted posting: TikTok on Boosted posting uses the account's own posting settings. Open the post, turn on \"Use this account's posting defaults\" for TikTok, then pick a new time. Turn it on in this deal's Drive auto-post settings too, so new uploads can go out.");
+    expect(`${notices[0].title} ${notices[0].body}`).not.toMatch(/swello|automatic|tries again/i);
+    const logs = await db.postLog.findMany({ where: { scheduledPostId: post.id } });
+    expect(logs.map(log => log.message)).toEqual([`${SWELLO_BLOCK_LOG_PREFIX} [UNSUPPORTED_SETTINGS]. ${notices[0].body}`]);
+    // The notice's fix is real: account defaults on the post, then a new time.
+    // Sent once and charged the per-platform price once, at the partner's acceptance.
+    await db.postTarget.updateMany({ where: { scheduledPostId: post.id }, data: { swelloUseAccountDefaults: true, tiktokPrivacyLevel: null } });
+    expect(await rescheduleNeverSentPending({ scheduledPostId: post.id, userId: uid, scheduledAt: boostedSlot(7 * H) })).toMatchObject({ status: "RESCHEDULED", held: false, submit: { status: "RECEIPT_PENDING" } });
     const debits = await db.creditLedgerEntry.findMany({ where: { userId: uid, type: "DEBIT" } });
     expect(debits).toHaveLength(1);
     expect(debits[0].amountCredits.toNumber()).toBe(-0.5);
     expect(sim.scheduleCalls).toHaveLength(1);
     expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBe("SWELLO");
-    // Never twice: a second tick sends and charges nothing.
+    // Never twice: another tick sends and charges nothing.
     await retryPendingDriveSwelloPosts({ userId: uid });
     expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
     expect(sim.writes).toHaveLength(1);
     expect(sim.unexpected).toEqual([]);
+    // The door at the source (real route): a save that keeps this folder's
+    // TikTok choice is refused in words, and nothing is written or flipped.
+    const before = await folderSnapshot();
+    expect(before).toMatchObject({ premiumRail, swelloUseAccountDefaults: false, tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" });
+    const response = await PATCH(new NextRequest(`http://localhost/api/campaigns/${cid}/drive-watch`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ postToAccountIds: [aid], tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: !before.tiktokAllowComment }) }), { params: Promise.resolve({ id: cid }) });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toBe(BOOSTED_TIKTOK_DEFAULTS_REQUIRED);
+    expect(await folderSnapshot()).toEqual(before);
   } finally { vi.unstubAllGlobals(); }
 });
 it("an error after nested creation rolls back post, targets and credits; retry succeeds once", async () => {

@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ findMany: vi.fn(), updateMany: vi.fn(), submit: vi.fn(), postLogCreate: vi.fn(), targetUpdateMany: vi.fn(), lastBlock: vi.fn(), deadlineSweep: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { scheduledPost: { findMany: mocks.findMany, updateMany: mocks.updateMany }, postTarget: { updateMany: mocks.targetUpdateMany }, postLog: { create: mocks.postLogCreate } } }));
-vi.mock("../ready-post", () => ({ submitReadySwelloPost: mocks.submit, lastSwelloBlockReason: mocks.lastBlock, isLastingSwelloBlock: (reason: string) => !["SOURCE_CHANGED", "DISABLED"].includes(reason) }));
+vi.mock("../ready-post", () => ({ submitReadySwelloPost: mocks.submit, lastSwelloBlockReason: mocks.lastBlock, isLastingSwelloBlock: (reason: string) => !["SOURCE_CHANGED", "DISABLED"].includes(reason), isPostSettingsSwelloBlock: (reason: string) => ["UNSUPPORTED_SETTINGS", "UNSUPPORTED_FACEBOOK"].includes(reason) }));
 vi.mock("../approval-deadline", () => ({ cancelHeldBoostedPastDeadline: mocks.deadlineSweep }));
 const notify = vi.fn();
 vi.mock("@/lib/notification-service", () => ({ createNotification: (...args: unknown[]) => notify(...args) }));
@@ -141,4 +141,27 @@ it("runs the approval-deadline sweep on the same tick", async () => {
   expect(mocks.deadlineSweep).toHaveBeenCalledWith({ limit: 10 });
   mocks.deadlineSweep.mockRejectedValueOnce(new Error("db"));
   await expect(retryPendingDriveSwelloPosts()).resolves.toHaveLength(1);
+});
+
+// Owner, 2026-10-17: a Boosted Drive import with native TikTok choices was
+// BLOCKED UNSUPPORTED_SETTINGS and retried every 2 minutes, forever, unsent.
+it.each(["UNSUPPORTED_SETTINGS", "UNSUPPORTED_FACEBOOK"])("a post-settings block (%s) fails the never-sent row at once and never retries it", async reason => {
+  mocks.submit.mockResolvedValue({ status: "BLOCKED", reason });
+  expect(await retryPendingDriveSwelloPosts()).toEqual([{ postId: "drive-post", result: { status: "BLOCKED", reason } }]);
+  // The CAS is exact: still never-sent, same slot, same owner.
+  expect(mocks.updateMany).toHaveBeenCalledWith({
+    where: expect.objectContaining({ id: "drive-post", userId: "creator", scheduledAt: new Date("2099-01-01T00:00:00Z"), publishTransport: "SWELLO_PENDING", status: { in: ["SCHEDULED", "PENDING_APPROVAL"] } }),
+    data: { status: "FAILED" },
+  });
+  expect(mocks.targetUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
+  expect(mocks.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { updatedAt: expect.any(Date) } }));
+  // The submit already logged and announced the fix once (recordSwelloBlock).
+  expect(notify).not.toHaveBeenCalled();
+  expect(mocks.postLogCreate).not.toHaveBeenCalled();
+});
+it("a lasting block that clears outside the post (credits) keeps rotating", async () => {
+  mocks.submit.mockResolvedValue({ status: "BLOCKED", reason: "CREDIT_REFUSED" });
+  await retryPendingDriveSwelloPosts();
+  expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { updatedAt: expect.any(Date) } }));
+  expect(mocks.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
 });

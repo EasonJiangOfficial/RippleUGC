@@ -88,3 +88,22 @@ it.each(["message", "focus"])("restores consent only with its saved account sele
   const accountChecks = screen.getAllByRole("checkbox").filter(node => node.tagName === "INPUT");
   expect(accountChecks[0]).toBeChecked(); expect(accountChecks[1]).not.toBeChecked();
 });
+// Owner, 2026-10-17: a Boosted folder kept native TikTok settings for an account
+// not yet ready for posting defaults, so every TikTok import stalled unsent.
+it("on the Boosted rail, an account not ready for posting defaults never offers native TikTok settings, and the save sends nothing", async () => {
+  await open({ marker: false, capable: false });
+  const consent = await screen.findByRole("checkbox", { name: "Use this account’s posting defaults" });
+  expect(consent).toBeDisabled(); expect(consent).not.toBeChecked();
+  expect(f.native).not.toHaveBeenCalled();
+  expect(screen.getByTestId("drive-boosted-tiktok-required")).toHaveTextContent("Required for Boosted posting: TikTok goes out with the account's own posting settings.");
+  fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
+  expect(f.bodies).toHaveLength(0); expect(f.error).toHaveBeenCalledWith(expect.stringContaining("eligible accounts for every selected TikTok account"));
+});
+it("the Boosted requirement is the rail's, not a saved intent: normal posting gets native TikTok settings back", async () => {
+  await open({ marker: false, capable: false });
+  await screen.findByTestId("drive-boosted-tiktok-required");
+  fireEvent.click(screen.getByRole("radio", { name: /Normal posting/ }));
+  expect(screen.queryByTestId("drive-boosted-tiktok-required")).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeNull();
+  expect(f.native).toHaveBeenCalled();
+});
