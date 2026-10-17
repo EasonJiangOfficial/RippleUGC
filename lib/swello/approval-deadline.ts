@@ -8,9 +8,11 @@
  * the Ripple row. If nobody approves it before Swello's lock window opens, the
  * post would go out unapproved, so it is cancelled at Swello first.
  *
- *   deadline = earliest jittered Swello time of the live group − 2h15m
- *              (Swello locks 2h before its JITTERED time; 15 min of safety
- *              for the 2-minute sweep cadence)
+ *   deadline = earliest jittered Swello time of the live group − 3h
+ *              (owner 2026-10-17: "if permission is not giving until 3 hours
+ *              before posting time then u can cancel swello". Swello locks 2h
+ *              before its JITTERED time, so a full hour is left for the
+ *              2-minute sweep to cancel)
  *
  * After the deadline:
  *   - the sweep below cancels the group at Swello (cancelSwelloGroupAndRefund),
@@ -27,13 +29,11 @@ import type { SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
 import { cancelSwelloGroupAndRefund } from "./remote-cancellation";
+import { APPROVAL_DEADLINE_LEAD_MS, SWELLO_MAX_JITTER_MS } from "@/lib/scheduling/lead-time";
 import { currentSwelloScheduleGroup, isDeadSwelloSchedule, isTiedToSwelloSchedule } from "./errors";
 
-/** Swello's lock window opens 2h before the jittered time; 15 min of safety. */
-export const APPROVAL_DEADLINE_LEAD_MS = (2 * 60 + 15) * 60_000;
-/** Swello jitters each account up to ±60 min; an unknown jittered time is
- * assumed to be the earliest it could be. */
-export const SWELLO_MAX_JITTER_MS = 60 * 60_000;
+// Both live in the Prisma-free lead-time module so the planner chip uses the same numbers.
+export { APPROVAL_DEADLINE_LEAD_MS, SWELLO_MAX_JITTER_MS };
 /** The sweep cancels only this long after the deadline. Every approval checks
  * the deadline inside a transaction that times out far sooner, so an approval
  * that passed its check always commits before the sweep re-reads the row. */
@@ -110,6 +110,18 @@ export async function approvalDeadlineForPost(post: { id: string; status: string
   const ops = await prisma.swelloOperation.findMany({ where: { scheduledPostId: post.id }, select: APPROVAL_DEADLINE_OP_SELECT, orderBy: { id: "asc" } });
   const deadline = swelloApprovalDeadline(post, ops);
   return { approvalDeadline: deadline?.toISOString() ?? null, tooLate: isApprovalTooLate(post, ops, now) };
+}
+
+/**
+ * The approval facts a held Boosted SAVE answers with, so the toast can say
+ * plainly when the cutoff already passed (a post saved under 3h + Swello's
+ * jitter ahead): it cannot be approved, and the sweep takes it off the
+ * schedule within minutes. Empty for any post that is not held at Swello.
+ */
+export async function heldApprovalSaveFields(postId: string): Promise<{ approvalDeadline?: string | null; approvalTooLate?: boolean }> {
+  const post = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { id: true, status: true, premiumRail: true, publishTransport: true, scheduledAt: true } });
+  const approval = post ? await approvalDeadlineForPost(post) : null;
+  return approval ? { approvalDeadline: approval.approvalDeadline, approvalTooLate: approval.tooLate } : {};
 }
 
 export const easternLabel = (date: Date) => new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(date) + " ET";
@@ -206,7 +218,7 @@ export async function cancelHeldBoostedPastDeadline(options: { userId?: string; 
       results.push({ postId: row.id, status: "CANCELLED", refundedCredits });
     } catch (error) {
       // A refusal (an edit or send still in flight) or a transient failure:
-      // the next sweep tries again; the deadline has 15 minutes of safety.
+      // the next sweep tries again; the deadline keeps an hour before Swello's lock.
       console.error("[swello.approval_deadline] cancel failed; next tick retries", JSON.stringify({ postId: row.id, error: error instanceof Error ? error.name : "unknown" }));
       results.push({ postId: row.id, status: "ERROR" });
     }

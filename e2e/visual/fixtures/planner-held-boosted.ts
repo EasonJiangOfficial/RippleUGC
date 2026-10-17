@@ -7,7 +7,7 @@
  * `PostPlannerTable` and `PlannerSlideout` render against a stubbed `fetch`
  * with no database and no auth.
  *
- * ⚠️ TIMES ARE RELATIVE TO NOW. The approval deadline is `Swello time - 2h15m`
+ * ⚠️ TIMES ARE RELATIVE TO NOW. The approval deadline is `Swello time - 3h`
  * and is shown in Eastern time, so a frozen literal would drift into the past
  * and screenshot a different state.
  */
@@ -146,7 +146,11 @@ export function heldSlideoutPost(state: string) {
   ];
   switch (state) {
     case "held":
-      return { ...base, status: "PENDING_APPROVAL", approvalDeadline: new Date(Date.parse(at(when - 14 * MIN)) - 135 * MIN).toISOString(), approvalTooLate: false, targets: timed("PENDING_APPROVAL") };
+      return { ...base, status: "PENDING_APPROVAL", approvalDeadline: new Date(Date.parse(at(when - 14 * MIN)) - 180 * MIN).toISOString(), approvalTooLate: false, targets: timed("PENDING_APPROVAL") };
+    case "closing":
+      // Past the 3h approval cutoff but still at Swello (e.g. saved near the
+      // 3h minimum lead): too late to approve, the sweep takes it off soon.
+      return { ...base, status: "PENDING_APPROVAL", approvalDeadline: at(-MIN), approvalTooLate: true, targets: timed("PENDING_APPROVAL") };
     case "too-late":
       return { ...base, status: "PENDING_APPROVAL", approvalDeadline: null, approvalTooLate: true, targets: [target("INSTAGRAM", "ripple.ig", { status: "PENDING_APPROVAL" }), target("TIKTOK", "ripple.tt", { status: "PENDING_APPROVAL" })] };
     case "at-swello":

@@ -3094,7 +3094,9 @@ export function PlannerSlideout({
               )}
             </div>
             <p className="text-sm text-themed leading-relaxed">
-              {heldNow?.kind === "too-late"
+              {heldNow?.kind === "too-late" && heldNow.live
+                ? "Approval closes 3 hours before this post goes out, and that time has passed, so it can no longer be approved. It will be taken off the schedule within minutes and its credits come back. Pick a later time to keep it."
+                : heldNow?.kind === "too-late"
                 ? "This post was not approved in time, so it was taken off the schedule and its credits came back. Pick a new time to send it again."
                 : heldNow
                 ? "You asked for this post to be approved before it posts. It is already scheduled with the posting partner, and it won't post until you approve it here, or until someone approves it through this post's review link."

@@ -110,7 +110,7 @@ const detail = async (pid: string) => read(await getPost(request(`/api/posts/${p
 /** Move the clock (Date only; Prisma's own timers stay real). */
 const travel = (ms: number) => { vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true }); vi.setSystemTime(Date.now() + ms); };
 const clockAt = (ms: number) => { vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true }); vi.setSystemTime(ms); };
-/** Spec §2.3: the earliest JITTERED Swello time of the live group minus 2h15m. */
+/** Spec §2.3: the earliest JITTERED Swello time of the live group minus 3h. */
 const deadline = () => Math.min(...sim.posts.filter(p => p.status === "queued").map(post => Date.parse(post.scheduled_for))) - APPROVAL_DEADLINE_LEAD_MS;
 const contentIds = () => sim.posts.map(post => post.content_id).sort();
 const deletedIds = () => sim.deleteCalls.map(call => Number(call.path.split("/").pop())).sort();

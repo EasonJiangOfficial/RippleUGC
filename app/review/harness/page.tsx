@@ -344,7 +344,7 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/planner-held-boosted?state=board",
       label:
-        "Boosted posts under the approval model: planner rows + slideout for HELD (Waiting for approval · approve by <ET>), at Swello, refused, taken off the schedule; Change Time toasts (?state=board|held|too-late|at-swello|refused|held-resave|blocked-resave|refused-resave)",
+        "Boosted posts under the approval model: planner rows + slideout for HELD (Waiting for approval · approve by <ET>), at Swello, refused, taken off the schedule; Change Time toasts (?state=board|held|too-late|closing|at-swello|refused|held-resave|blocked-resave|refused-resave)",
     },
     {
       href: "/review/harness/planner-ugc-deal-picker",

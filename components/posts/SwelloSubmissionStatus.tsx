@@ -6,6 +6,7 @@ import { Button } from "@/components/shadcn/button";
 import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
 import { normalizeConfirmationWarningCodes } from "@/lib/swello/confirmation-warning-codes";
 import { isSwelloEditUnconfirmed } from "@/lib/swello/edit-response";
+import { APPROVAL_DEADLINE_LEAD_MS, SWELLO_MAX_JITTER_MS } from "@/lib/scheduling/lead-time";
 
 export type SwelloConfirmationAction = { operationId: string; expectedVersion: number };
 type Confirm = (action: SwelloConfirmationAction) => Promise<string>;
@@ -40,6 +41,8 @@ export type BoostedSaveKind = "success" | "held" | "sent" | "unconfirmed" | "not
 export type BoostedSaveNotice = { tone: "success" | "info" | "warning"; message: string; kind: BoostedSaveKind };
 
 const HELD_SENTENCE = "Saved and scheduled with the posting partner, but on hold. It will not post until you approve it.";
+/** A held save whose approval cutoff (3h before its earliest posting time) already passed. */
+export const HELD_TOO_LATE_SENTENCE = "Saved, but it posts too soon to approve: approval closes 3 hours before it posts. It will be taken off the schedule within minutes and its credits returned. Pick a later time to keep it.";
 const SENT_SENTENCE = "Sent to the posting partner. Each platform's time shows here once they confirm it.";
 const EDIT_REQUESTED_SENTENCE = "Change requested. The posting partner has not confirmed it yet. Check the post before changing it again.";
 const NOT_CONFIRMED_SENTENCE ="Your change is saved, but the posting partner has not confirmed it yet. Check the post before changing it again.";
@@ -58,7 +61,7 @@ const BAD_OUTCOME_SENTENCE: Record<string, string> = {
  * ordinary save and gets `successMessage`.
  */
 export function boostedSaveNotice(httpStatus: number, body: unknown, successMessage: string): BoostedSaveNotice {
-  const data = (body && typeof body === "object" ? body : {}) as { held?: unknown; swello?: unknown; scheduleWarning?: unknown };
+  const data = (body && typeof body === "object" ? body : {}) as { held?: unknown; swello?: unknown; scheduleWarning?: unknown; approvalTooLate?: unknown };
   const warning = typeof data.scheduleWarning === "string" && data.scheduleWarning.trim() ? data.scheduleWarning : null;
   const swello = typeof data.swello === "string" ? data.swello : null;
   // The partner did not take it (or has not said): the time is saved, nothing is scheduled.
@@ -66,6 +69,8 @@ export function boostedSaveNotice(httpStatus: number, body: unknown, successMess
     const kind = NOT_TAKEN_OUTCOMES.has(swello) ? "not-taken" : "unconfirmed";
     return { tone: "warning", kind, message: warning ?? BAD_OUTCOME_SENTENCE[swello] ?? NOT_CONFIRMED_SENTENCE };
   }
+  // Held, but the approval cutoff already passed: never a held "success".
+  if (data.held === true && data.approvalTooLate === true) return { tone: "warning", kind: "warning", message: HELD_TOO_LATE_SENTENCE };
   // A remote edit is only a request until every result is a confirmed receipt.
   const isEdit = !!body && typeof body === "object" && "swelloEdit" in body;
   if (isEdit && isSwelloEditUnconfirmed(httpStatus, body)) {
@@ -134,14 +139,14 @@ export function boostedBatchSummaryLine(landed: ReadonlyArray<BoostedSaveNotice 
 // ─── "Waiting for approval · approve by <deadline, ET>" ──────────────────────
 //
 // The server derives the deadline (lib/swello/approval-deadline.ts) and ships it
-// on GET /api/posts/[id]. The planner LIST does not carry it, so a row works it
-// out from the same two numbers, spelled here because that module imports
-// Prisma and cannot reach the browser: Swello locks 2h before its JITTERED
-// time (up to 60 min off the requested one) and 15 min is kept for the sweep.
-const APPROVAL_LEAD_MS = (2 * 60 + 15) * 60_000;
-const JITTER_MS = 60 * 60_000;
-
-export type HeldApproval = { kind: "deadline"; at: Date } | { kind: "too-late" };
+// on GET /api/posts and /api/posts/[id]. A row without it works it out from the
+// same two constants (lib/scheduling/lead-time.ts): approval closes 3h before
+// the earliest JITTERED Swello time (up to 60 min off the requested one).
+//
+// "too-late" with `live`: the cutoff passed but the post is still at Swello
+// (e.g. saved under 3h + jitter ahead); the sweep takes it off within minutes.
+// Never an "approve by" time in the past.
+export type HeldApproval = { kind: "deadline"; at: Date } | { kind: "too-late"; live?: boolean };
 type HeldApprovalSource = {
   status?: string | null;
   publishTransport?: string | null;
@@ -152,20 +157,22 @@ type HeldApprovalSource = {
 };
 
 /** The approval state of a HELD Boosted post at Swello; null for any other post. */
-export function heldApproval(post: HeldApprovalSource): HeldApproval | null {
+export function heldApproval(post: HeldApprovalSource, now: number = Date.now()): HeldApproval | null {
   if (post.status !== "PENDING_APPROVAL") return null;
   if (post.publishTransport !== "SWELLO" && post.publishTransport !== "SWELLO_PENDING") return null;
-  if (post.approvalTooLate === true) return { kind: "too-late" };
   const served = post.approvalDeadline ? Date.parse(post.approvalDeadline) : NaN;
-  if (Number.isFinite(served)) return { kind: "deadline", at: new Date(served) };
   if (post.approvalDeadline === null) return { kind: "too-late" };
+  if (post.approvalTooLate === true) return Number.isFinite(served) ? { kind: "too-late", live: true } : { kind: "too-late" };
+  if (Number.isFinite(served)) return deadlineOrClosed(served, now);
   const live = (post.targets ?? [])
     .filter(target => !["FAILED", "CANCELLED", "REJECTED"].includes(target.status ?? ""))
     .map(target => (target.remoteScheduledFor ? Date.parse(target.remoteScheduledFor) : NaN))
     .filter(Number.isFinite);
-  const earliest = live.length ? Math.min(...live) : Date.parse(post.scheduledAt) - JITTER_MS;
-  return Number.isFinite(earliest) ? { kind: "deadline", at: new Date(earliest - APPROVAL_LEAD_MS) } : null;
+  const earliest = live.length ? Math.min(...live) : Date.parse(post.scheduledAt) - SWELLO_MAX_JITTER_MS;
+  return Number.isFinite(earliest) ? deadlineOrClosed(earliest - APPROVAL_DEADLINE_LEAD_MS, now) : null;
 }
+
+const deadlineOrClosed = (at: number, now: number): HeldApproval => (at <= now ? { kind: "too-late", live: true } : { kind: "deadline", at: new Date(at) });
 
 export function easternDeadlineLabel(at: Date): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at) + " ET";
@@ -173,7 +180,7 @@ export function easternDeadlineLabel(at: Date): string {
 
 function heldApprovalParts(held: HeldApproval): [string, string] {
   return held.kind === "too-late"
-    ? ["Taken off the schedule ·", "not approved in time"]
+    ? (held.live ? ["Too late to approve ·", "coming off the schedule"] : ["Taken off the schedule ·", "not approved in time"])
     : ["Waiting for approval ·", `approve by ${easternDeadlineLabel(held.at)}`];
 }
 
@@ -199,7 +206,7 @@ export function WaitingForApprovalChip({ held, className = "", testId = "waiting
   // spilled at 320px.
   const nowrapGroups = (groups: string[]) => groups.map((group, index) => <span key={index}>{index ? " " : ""}<span className="whitespace-nowrap">{group}</span></span>);
   const leadGroups = lead.split(/ (?=\S+ ·$)/);
-  const tailGroups = tail.split(/ (?=[A-Z][a-z]{2} \d)| (?=\d{1,2}:\d{2})| (?=in time$)/);
+  const tailGroups = tail.split(/ (?=[A-Z][a-z]{2} \d)| (?=\d{1,2}:\d{2})| (?=in time$)| (?=the schedule$)/);
   const text = (
     <span className="min-w-0">
       {nowrapGroups(leadGroups)}{" "}
