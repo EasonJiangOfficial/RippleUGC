@@ -28,6 +28,9 @@ export function tikTokTargetFields(value: TikTokPostInput) {
 export class SwelloTikTokSettingsRefusal extends Error {
   constructor() { super("Swello account defaults require a current, owned matching Swello account on the boosted rail, without a commercial disclosure selection."); }
 }
+/** The post moved off the caller's read (a concurrent save of it won): a
+ * conflict to reload, never a problem with the creator's accounts. */
+export class SwelloSettingsStaleRefusal extends SwelloTikTokSettingsRefusal {}
 export function swelloTikTokDefaultsAccountIds(settings: Record<string, TikTokPostInput> | undefined, selectedIds: readonly string[]) {
   const ids = Object.entries(settings ?? {}).filter(([, value]) => usesSwelloTikTokDefaults(value)).map(([id]) => id).sort();
   if (ids.some(id => !selectedIds.includes(id))) throw new SwelloTikTokSettingsRefusal();
@@ -52,7 +55,8 @@ export async function lockSwelloTikTokDefaultsInTx(tx: Prisma.TransactionClient,
   if (!campaign || campaign.userId !== input.userId || campaign.archivedAt || campaign.fulfilment !== "BOOSTED") return refuse();
   if (input.scheduledPostId) {
     const post = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId } });
-    if (!post || post.userId !== input.userId || post.campaignId !== input.campaignId || post.publishJobId || post.publishHandoff || (input.expectedPremiumRail !== undefined && post.premiumRail !== input.expectedPremiumRail)) return refuse();
+    if (!post || post.userId !== input.userId || post.campaignId !== input.campaignId || post.publishJobId || post.publishHandoff) return refuse();
+    if (input.expectedPremiumRail !== undefined && post.premiumRail !== input.expectedPremiumRail) throw new SwelloSettingsStaleRefusal();
     const disclosed = await tx.postTarget.count({ where: { scheduledPostId: post.id, connectedAccountId: { in: [...input.accountIds] }, OR: [{ tiktokIsBrandOrganic: true }, { tiktokIsBrandedContent: true }] } });
     if (disclosed) return refuse();
   }

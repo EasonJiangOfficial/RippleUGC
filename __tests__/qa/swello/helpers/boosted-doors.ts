@@ -131,6 +131,27 @@ export function workerDeclarations<T extends Record<string, unknown>>(names: rea
   return new Function(...Object.keys(bindings), `${js}\nreturn { ${names.join(", ")} };`)(...Object.values(bindings)) as T;
 }
 
+/**
+ * The smallest `async (tx) => …` callback in worker/index.ts whose text holds
+ * `anchor`, run with its free variables bound to the real modules (as
+ * worker/__tests__/drive-instagram-consent.test.ts does). For the Drive
+ * NEW-ROW import, which lives inside processDriveWatchFolder (a Drive poll
+ * that cannot run here). A moved anchor throws, never a mirrored copy.
+ */
+export function workerTxCallback(anchor: string, bindings: Record<string, unknown>): (tx: unknown) => Promise<unknown> {
+  const source = ts.createSourceFile("worker.ts", readFileSync("worker/index.ts", "utf8"), ts.ScriptTarget.Latest, true);
+  const found: ts.ArrowFunction[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isArrowFunction(node) && node.parameters[0]?.name.getText(source) === "tx" && node.getText(source).includes(anchor)) found.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  const callback = found.sort((a, b) => a.getWidth(source) - b.getWidth(source))[0];
+  if (!callback) throw Error(`worker/index.ts has no tx callback holding ${anchor}`);
+  const js = ts.transpileModule(`const callback = ${callback.getText(source)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  return new Function(...Object.keys(bindings), `${js}\nreturn callback;`)(...Object.values(bindings));
+}
+
 /** What these doors write beside the shared world (cleanupWorld covers the rest). */
 export async function cleanupDoors(world: World | null) {
   if (!world) return;

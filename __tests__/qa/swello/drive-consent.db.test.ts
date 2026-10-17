@@ -125,7 +125,8 @@ it.each(["flag", "key", "mapping", "disconnected"])("actual Drive create: missin
 it("approval-held imports retain consent and have no debit", async () => {
   const post = await importPost(await folderSnapshot(), true);
   expect(post.status).toBe("PENDING_APPROVAL");
-  expect(post.publishTransport).toBeNull();
+  // Spec §2.1 (2026-10-16): a held Boosted import is scheduled with Swello too.
+  expect(post.publishTransport).toBe("SWELLO_PENDING");
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: post.id } })).toMatchObject({ status: "PENDING_APPROVAL", swelloUseAccountDefaults: true });
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
@@ -165,7 +166,8 @@ it.each([true, false])("actual slot fill seeds consent and preserves approval ho
   const post = await fillPost(null, held);
   expect(post.targets).toHaveLength(1);
   expect(post.targets[0]).toMatchObject({ swelloUseAccountDefaults: true, status: held ? "PENDING_APPROVAL" : "SCHEDULED" });
-  expect(post.publishTransport).toBe(held ? null : "SWELLO_PENDING");
+  // Spec §2.1 (2026-10-16): held or not, the Boosted fill is scheduled with Swello.
+  expect(post.publishTransport).toBe("SWELLO_PENDING");
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
 it("actual slot fill refuses to replace the row's native TikTok choices", async () => {

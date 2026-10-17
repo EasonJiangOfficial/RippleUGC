@@ -66,6 +66,8 @@ it("marks a never-received attempt REFUSED/NOT_RECEIVED, fails its target, settl
   expect(f.targetUpdate).toHaveBeenCalledWith({ where: { id: "t1" }, data: { status: "FAILED" } });
   expect(f.postUpdate).toHaveBeenCalledWith({ where: { id: "post1" }, data: { status: "FAILED" } });
   expect(f.log).toHaveBeenCalledWith({ data: expect.objectContaining({ scheduledPostId: "post1", level: "ERROR" }) });
+  // D4: the Activity Log names the account, never the partner or a remote id.
+  expect(f.log.mock.calls[0][0].data.message).toBe("Boosted posting: the posting partner never received this post for @fixture on Instagram. It was not sent again. Reschedule it to try again.");
   expect(f.refund).toHaveBeenCalledWith(expect.anything(), "post1");
   expect(f.notify).toHaveBeenCalledTimes(1);
   expect(f.notify.mock.calls[0][0]).toMatchObject({ userId: "owner", type: "POST_FAILED", linkUrl: "/posts/post1", dedupeKey: "swello-refused:post1:r1" });
@@ -85,6 +87,7 @@ it("records a received post (matched by account, platform and requested time) as
   expect(await run()).toMatchObject({ received: 1 });
   expect(f.opUpdate).toHaveBeenCalledWith({ where: { id: "op1" }, data: expect.objectContaining({ state: "RECEIPT_PENDING", remoteContentId: 77, remotePostId: "instagram_9", receiptObservedAt: NOW, remoteScheduledFor: new Date("2026-10-06T18:17:00Z") }) });
   expect(f.targetUpdate).not.toHaveBeenCalled(); expect(f.notify).not.toHaveBeenCalled();
+  expect(f.log.mock.calls[0][0].data.message).toBe("Boosted posting: the posting partner did receive this post for @fixture on Instagram; tracking it now.");
 });
 
 it("B3: a feed that ignores client_reference and returns other posts is still evidence: foreign rows are skipped", async () => {
