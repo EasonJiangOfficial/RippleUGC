@@ -15,9 +15,9 @@ import { editRemoteSwelloPost, SwelloEditRefusal, swelloOffAccountsCopy } from "
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
-import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
+import { cancelPristineSwelloPost, cancelRemoteSwelloPost, closeCancelledSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
 import { swelloRefusalCopy, swelloWaitCopy } from "@/lib/swello/refusal-copy";
-import { currentSwelloScheduleGroup, isDeadSwelloSchedule } from "@/lib/swello/errors";
+import { currentSwelloScheduleGroup, isDeadSwelloSchedule, isTiedToSwelloSchedule } from "@/lib/swello/errors";
 import { APPROVAL_DEADLINE_OP_SELECT, approvalDeadlineForPost, BOOSTED_APPROVAL_TOO_LATE, easternLabel, heldApprovalSaveFields, isApprovalTooLate } from "@/lib/swello/approval-deadline";
 import {
   BOOSTED_PIPELINE_MIN_LEAD_MS,
@@ -6776,6 +6776,17 @@ export const PATCH = routeHandler(
 
 // ─── DELETE ───────────────────────────────────────────────────────────────────
 
+const SWELLO_CANCEL_JOURNAL_SELECT = { id: true, action: true, state: true, revision: true, accountMappingId: true, requestBody: true, remoteContentId: true, remotePostId: true, receiptObservedAt: true, receiptConfirmedAt: true } as const;
+type SwelloCancelJournalRow = Prisma.SwelloOperationGetPayload<{ select: typeof SWELLO_CANCEL_JOURNAL_SELECT }>;
+/** The live revision's cancellation: its CANCEL rows, and how many of its
+ * accounts are confirmed off Swello (K17: never an older revision's rows). */
+function liveSwelloCancellation(journal: SwelloCancelJournalRow[]) {
+  const { group, tied } = currentSwelloScheduleGroup(journal);
+  const cancels = tied.filter(op => op.action === "CANCEL");
+  const cancelledCount = group.filter(schedule => cancels.some(op => op.state === "CANCEL_CONFIRMED" && isTiedToSwelloSchedule(op, schedule.id))).length;
+  return { cancels, expected: group.length, cancelledCount, complete: group.length > 0 && cancelledCount === group.length };
+}
+
 async function deleteHandler(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -6839,7 +6850,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     try {
       // A recorded provider fact must remain locally recoverable with dispatch
       // off. This path never starts a sibling request or deletes stored media.
-      const journal = await prisma.swelloOperation.findMany({ where: { scheduledPostId: id }, select: { id: true, action: true, state: true } });
+      const journal = await prisma.swelloOperation.findMany({ where: { scheduledPostId: id }, select: SWELLO_CANCEL_JOURNAL_SELECT });
       if (journal.length > 0 && journal.every(op => op.action === "SCHEDULE" && op.state === "INTENT")) {
         // This read selects a path only; the helper rechecks the entire paid
         // group and absence of attempts under dispatcher-compatible locks.
@@ -6847,9 +6858,12 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
         publishPostEvent(id, { status: "CANCELLED" });
         return NextResponse.json({ success: true, ...cancelled, refreshRequired: true });
       }
-      const proofs = journal.filter(op => op.action === "CANCEL" && op.state === "CANCEL_OBSERVED");
-      const confirmed = journal.filter(op => op.action === "CANCEL" && op.state === "CANCEL_CONFIRMED");
-      const alreadyComplete = confirmed.length > 0 && confirmed.length === journal.filter(op => op.action === "SCHEDULE").length;
+      // Only the live (newest) revision counts: an older revision's
+      // cancellations are history (K17).
+      const live = liveSwelloCancellation(journal);
+      const proofs = live.cancels.filter(op => op.state === "CANCEL_OBSERVED");
+      const confirmed = live.cancels.filter(op => op.state === "CANCEL_CONFIRMED");
+      const alreadyComplete = live.complete;
       if (proofs.length || alreadyComplete) {
         // Even an idempotent result gets the finalizer's locked tenant/group
         // validation; a disabled switch must not turn success into failure.
@@ -6861,17 +6875,16 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
         const result = await cancelRemoteSwelloPost(input);
         if (result.status === "DISABLED" && result.results.length === 0) return NextResponse.json({ error: "Partner cancellation is not enabled. Your post has not been deleted.", code: "SWELLO_CANCEL_DISABLED", refreshRequired: true }, { status: 409 });
       }
-      const operations = await prisma.swelloOperation.findMany({ where: { scheduledPostId: id }, select: { action: true, state: true } });
-      const expected = operations.filter(op => op.action === "SCHEDULE").length;
-      const cancellations = operations.filter(op => op.action === "CANCEL");
-      const cancelledCount = cancellations.filter(op => op.state === "CANCEL_CONFIRMED").length;
-      const complete = expected > 0 && cancelledCount === expected;
-      if (complete) {
+      const { expected, cancelledCount, cancels: cancellations, complete } = liveSwelloCancellation(await prisma.swelloOperation.findMany({ where: { scheduledPostId: id }, select: SWELLO_CANCEL_JOURNAL_SELECT }));
+      // Every account is off Swello: the post itself is cancelled too, also
+      // one the approval deadline left held, or a refused resend left FAILED
+      // (K17). A reschedule that re-opened it meanwhile wins the lock.
+      if (complete && await closeCancelledSwelloPost(input)) {
         publishPostEvent(id, { status: "CANCELLED" });
         return NextResponse.json({ success: true, cancelled: true, cancelledCount, refreshRequired: true });
       }
       const code = cancellations.some(op => ["CANCEL_UNKNOWN", "CANCEL_ATTEMPTING", "CANCEL_OBSERVED"].includes(op.state)) ? "SWELLO_CANCEL_UNKNOWN" : cancelledCount > 0 ? "SWELLO_CANCEL_PARTIAL" : cancellations.some(op => op.state === "CANCEL_LOCKED") ? "SWELLO_CANCEL_LOCKED" : "SWELLO_CANCEL_UNCHANGED";
-      return NextResponse.json({ error: `${cancelledCount} of ${expected} targets cancelled. Other targets were not confirmed cancelled; refresh this post before taking further action.`, code, cancelled: false, cancelledCount, refreshRequired: true }, { status: 409 });
+      return NextResponse.json({ error: `${cancelledCount} of ${expected} accounts cancelled. The others were not confirmed cancelled; refresh this post before taking further action.`, code, cancelled: false, cancelledCount, refreshRequired: true }, { status: 409 });
     } catch (error) {
       if (!(error instanceof SwelloCancellationRefusal)) return NextResponse.json({ error: "Partner cancellation could not finish. Some targets may have changed; refresh this post before trying again.", code: "SWELLO_CANCEL_RECOVERY_REQUIRED", cancelled: false, refreshRequired: true }, { status: 500 });
       // B12: the reason in words; the code stays a machine field.

@@ -4380,8 +4380,10 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Actions */}
+        {/* Actions. A held post the approval deadline took off Swello (every
+            target CANCELLED, the post still PENDING_APPROVAL) keeps Cancel (K17). */}
         {!((existingPost.publishTransport === "SWELLO" || existingPost.publishTransport === "SWELLO_PENDING") &&
+          existingPost.status !== "PENDING_APPROVAL" &&
           (existingPost.targets.length > 0
             ? existingPost.targets.every(target => ["PUBLISHED", "CANCELLED"].includes(target.status))
             : ["PUBLISHED", "CANCELLED"].includes(existingPost.status))) && (
