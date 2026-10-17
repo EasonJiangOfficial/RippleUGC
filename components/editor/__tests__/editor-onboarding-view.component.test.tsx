@@ -76,9 +76,20 @@ function roadmap(overrides: Partial<EditorOnboardingRoadmap> = {}): EditorOnboar
   };
 }
 
+// The DTO cards render a placeholder until their fetch lands (the tax card's
+// radiogroup is the visible case). A machine under load stretches that gap, so
+// the stub makes it a FIXED, real one: every assertion about fetched UI must
+// wait for it, on an idle laptop and on a busy one alike. Without this the
+// race only showed up in a full run at load 68 (the PayPal field renders
+// immediately, so a `waitFor` on it returned before the radiogroup existed).
+const DTO_LATENCY_MS = 40;
+
 function stubFetch() {
   global.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const href = typeof input === "string" ? input : input.toString();
+    if (href.includes("/api/editor/withdrawals") || href.includes("/api/editor/tax-form")) {
+      await new Promise((r) => setTimeout(r, DTO_LATENCY_MS));
+    }
     if (href.includes("/api/editor/withdrawals")) {
       return new Response(
         JSON.stringify({ hasDestination: false, paypalEmailMasked: null }),
@@ -188,7 +199,11 @@ describe("EditorOnboardingView — reuses the existing controls, doesn't rebuild
     await waitFor(() =>
       expect(screen.getByLabelText(/Your PayPal email/i)).toBeInTheDocument(),
     );
-    expect(screen.getByRole("radiogroup", { name: /Are you a US person/i })).toBeInTheDocument();
+    // The radiogroup only renders once the tax-form DTO has landed; the PayPal
+    // field above is there from the first paint, so wait for this one too.
+    expect(
+      await screen.findByRole("radiogroup", { name: /Are you a US person/i }),
+    ).toBeInTheDocument();
   });
 
   it("shows the roadmap's percentage and step count", async () => {
