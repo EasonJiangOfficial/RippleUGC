@@ -11,6 +11,7 @@ import {
   DEAL_ORDER_MAX_KEYS,
   DEAL_ORDER_STORAGE_KEY,
   applyDealOrder,
+  defaultDealKeys,
   moveDeal,
   moveDealByStep,
   readDealOrder,
@@ -84,6 +85,31 @@ describe("moveDeal / moveDealByStep", () => {
     expect(moveDealByStep([], ["a", "b"], ["a", "b"], "a", -1)).toBeNull();
     expect(moveDealByStep([], ["a", "b"], ["a", "b"], "b", 1)).toBeNull();
     expect(moveDealByStep([], ["a", "b"], ["a", "b"], "a", 1)).toEqual(["b", "a"]);
+  });
+});
+
+describe("defaultDealKeys", () => {
+  const phase = (...labels: string[]) => ({
+    brandGroups: labels.map((l) => ({ key: l.toLowerCase(), label: l })),
+  });
+
+  it("is the label order the board renders, not first appearance across phases", () => {
+    // NOT_STARTED holds only Delta; FILMING holds Alpha..Delta.
+    expect(
+      defaultDealKeys([phase("Delta"), phase("Alpha", "Bravo", "Charlie", "Delta")]),
+    ).toEqual(["alpha", "bravo", "charlie", "delta"]);
+  });
+
+  it("the first move only moves the deal the viewer moved (verifier repro)", () => {
+    const all = defaultDealKeys([phase("Delta"), phase("Alpha", "Bravo", "Charlie", "Delta")]);
+    const next = moveDealByStep(
+      [],
+      all,
+      ["alpha", "bravo", "charlie", "delta"],
+      "charlie",
+      -1,
+    );
+    expect(next).toEqual(["alpha", "charlie", "bravo", "delta"]);
   });
 });
 

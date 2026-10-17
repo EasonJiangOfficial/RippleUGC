@@ -111,6 +111,7 @@ import {
 } from "@/lib/planner/collapse-state";
 import {
   applyDealOrder,
+  defaultDealKeys,
   moveDeal,
   moveDealByStep,
   readDealOrder,
@@ -580,6 +581,13 @@ export function PostPlannerTable({
   const [showAllSet, setShowAllSet] = useState<Set<string>>(() => new Set());
   /** The viewer's global UGC-deal order (lib/planner/deal-order.ts). */
   const [dealOrder, setDealOrder] = useState<string[]>([]);
+  /**
+   * False until the saved layout above has been read for the resolved viewer.
+   * The board stays on its loader until then: the session can resolve AFTER
+   * the posts fetch, and rendering in between would paint the default layout
+   * and then jump to the saved one (and drop any toggle made in that window).
+   */
+  const [layoutReady, setLayoutReady] = useState(false);
   /** A deal-group drag in progress, and the deal it is over. Never a row. */
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
   const [dealOverId, setDealOverId] = useState<string | null>(null);
@@ -791,6 +799,7 @@ export function PostPlannerTable({
     setDeviations(readDeviationSet(storageScope));
     setShowAllSet(readShowAllSet(storageScope));
     setDealOrder(readDealOrder(storageScope));
+    setLayoutReady(true);
   }, [storageScope]);
 
   useEffect(() => {
@@ -887,19 +896,7 @@ export function PostPlannerTable({
   );
 
   /** Every deal on the board, in default order — the base a move acts on. */
-  const allDealKeys = useMemo(() => {
-    const out: string[] = [];
-    const seen = new Set<string>();
-    for (const g of grouped) {
-      for (const b of g.brandGroups) {
-        if (!seen.has(b.key)) {
-          seen.add(b.key);
-          out.push(b.key);
-        }
-      }
-    }
-    return out;
-  }, [grouped]);
+  const allDealKeys = useMemo(() => defaultDealKeys(grouped), [grouped]);
 
   /** The deal keys a phase section shows, in the order it shows them. */
   const dealKeysIn = useCallback(
@@ -2569,7 +2566,7 @@ export function PostPlannerTable({
   );
 
 
-  if (isLoading) {
+  if (isLoading || !layoutReady) {
     /* Loads INTO the planner's chrome, not in front of it. This used to be a
        bare 40vh centred loader, so the first paint after a load was: a tall
        empty plate, then the whole grid arriving at once — and with the empty

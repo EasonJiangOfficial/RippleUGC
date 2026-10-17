@@ -85,6 +85,7 @@ import {
 } from "@/lib/planner/collapse-state";
 import {
   applyDealOrder,
+  defaultDealKeys,
   moveDeal,
   moveDealByStep,
   readDealOrder,
@@ -776,6 +777,8 @@ export function PlannerViewerBoard({
   const [showAllSet, setShowAllSet] = useState<Set<string>>(() => new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [dealOrder, setDealOrder] = useState<string[]>([]);
+  // Loader until the saved layout is read: no default-then-saved jump.
+  const [layoutReady, setLayoutReady] = useState(false);
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
   const [dealOverId, setDealOverId] = useState<string | null>(null);
   useEffect(() => {
@@ -783,6 +786,7 @@ export function PlannerViewerBoard({
     setShowAllSet(readShowAllSet(storageScope));
     setCollapsed(readViewerCollapsedSet(storageScope));
     setDealOrder(readDealOrder(storageScope));
+    setLayoutReady(true);
   }, [storageScope]);
 
   const handleToggleShowAll = useCallback(
@@ -862,10 +866,7 @@ export function PlannerViewerBoard({
     [defaultGrouped, dealOrder],
   );
 
-  const allDealKeys = useMemo(
-    () => [...new Set(defaultGrouped.flatMap((g) => g.brandGroups.map((b) => b.key)))],
-    [defaultGrouped],
-  );
+  const allDealKeys = useMemo(() => defaultDealKeys(defaultGrouped), [defaultGrouped]);
 
   const dealKeysIn = useCallback(
     (phase: string) =>
@@ -1059,7 +1060,7 @@ export function PlannerViewerBoard({
     );
   }
 
-  if (!data) {
+  if (!data || !layoutReady) {
     return (
       <div className="relative flex min-h-[40vh] items-center justify-center">
         <RippleLoader variant="drop" className="absolute" />

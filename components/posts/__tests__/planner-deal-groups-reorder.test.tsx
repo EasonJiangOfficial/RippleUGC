@@ -216,6 +216,57 @@ describe("deal group order", () => {
   });
 });
 
+describe("untouched deals keep their place", () => {
+  it("the first move does not reorder deals that appear first in an earlier phase", async () => {
+    // NOT_STARTED holds only Delta; FILMING holds Alpha, Bravo, Charlie, Delta.
+    // First-appearance order is delta, alpha, bravo, charlie — not the label
+    // order the board renders. Moving Charlie up must not lift Delta to the top.
+    const campaigns = [...CAMPAIGNS, camp("c-delta", "Delta", "#aa33dd")];
+    const posts = [
+      post("c-delta", "NOT_STARTED"),
+      post("c-alpha", "FILMING"),
+      post("c-bravo", "FILMING"),
+      post("c-charlie", "FILMING"),
+      post("c-delta", "FILMING"),
+    ];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!init?.method || init.method === "GET") {
+        if (url.includes("/api/campaigns")) return { ok: true, json: async () => campaigns } as Response;
+        if (url.includes("/api/posts")) return { ok: true, json: async () => posts } as Response;
+      }
+      return { ok: true, json: async () => ({}) } as Response;
+    });
+    await renderTable(5);
+    expect(order("FILMING")).toEqual(["c-alpha", "c-bravo", "c-charlie", "c-delta"]);
+    const grip = within(group("FILMING", "c-charlie")).getByTestId("deal-group-grip");
+    fireEvent.keyDown(grip, { key: "ArrowUp" });
+    expect(order("FILMING")).toEqual(["c-alpha", "c-charlie", "c-bravo", "c-delta"]);
+    expect(order("NOT_STARTED")).toEqual(["c-delta"]);
+  });
+});
+
+describe("session resolving after the posts load", () => {
+  it("holds the loader until the saved layout is read: no default-then-saved jump", async () => {
+    window.localStorage.setItem(ORDER_KEY, JSON.stringify(["c-charlie"]));
+    sessionState.current = { data: null, status: "loading" };
+    const onRowClick = vi.fn();
+    const utils = render(<PostPlannerTable onRowClick={onRowClick} />);
+    // Posts have loaded (the fetch resolved) but the viewer is not known yet.
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/posts"))).toBe(true),
+    );
+    await act(async () => {});
+    expect(screen.queryAllByTestId("planner-deal-group")).toHaveLength(0);
+    expect(screen.getByTestId("planner-loading")).toBeTruthy();
+    sessionState.current = { data: { user: { id: "user-1" } }, status: "authenticated" };
+    utils.rerender(<PostPlannerTable onRowClick={onRowClick} />);
+    await waitFor(() => expect(screen.getAllByTestId("planner-row").length).toBe(5));
+    // The FIRST board painted is already the saved layout.
+    expect(order("NOT_STARTED")).toEqual(["c-charlie", "c-alpha", "c-bravo"]);
+  });
+});
+
 describe("collapse persistence", () => {
   it("a collapsed deal group (per section) and a collapsed phase survive a remount", async () => {
     const first = await renderTable();

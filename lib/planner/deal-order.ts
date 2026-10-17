@@ -64,12 +64,33 @@ export function applyDealOrder<T extends Pick<BrandGroup, "key">>(
 }
 
 /**
+ * Every deal on the board in the order the board renders untouched deals:
+ * by label, the same comparator `groupPosts` uses inside each phase. NOT
+ * first-appearance order across phases — a deal seen first in an early phase
+ * would otherwise jump ahead of its label neighbours in every later phase the
+ * first time the viewer moves anything (`moveDeal` writes this order down).
+ */
+export function defaultDealKeys(
+  phaseGroups: ReadonlyArray<{
+    brandGroups: ReadonlyArray<Pick<BrandGroup, "key" | "label">>;
+  }>,
+): string[] {
+  const byKey = new Map<string, string>();
+  for (const g of phaseGroups)
+    for (const b of g.brandGroups) if (!byKey.has(b.key)) byKey.set(b.key, b.label);
+  return [...byKey]
+    .sort((a, b) => a[1].localeCompare(b[1]))
+    .map(([key]) => key);
+}
+
+/**
  * Move `dragged` next to `target` in the GLOBAL order: after it when moving
  * down, before it when moving up. Positioning relative to the target (not by
  * index) is what keeps one order coherent across sections that each show a
  * different subset of deals.
  *
- * `allKeys` is every deal currently on the board in default order; any of them
+ * `allKeys` is every deal currently on the board in default order
+ * (`defaultDealKeys`); any of them
  * missing from `order` are appended first, so the move has a full list to act
  * on and the result writes every visible deal's position down.
  */
