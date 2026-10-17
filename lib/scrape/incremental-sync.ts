@@ -93,6 +93,24 @@ export const DEFAULT_CUTOFF_DAYS = 30;
  */
 export const INSPIRATION_DISCOVERY_DAYS = 14;
 
+/**
+ * A creator with FEWER than this many stored library videos is still being
+ * backfilled: every post a scrape returns is kept at any age, and both scrape
+ * engines ask the provider for {@link INSPIRATION_BACKFILL_FETCH} posts.
+ *
+ * Owner 2026-10-17: "some creators only have 2 vids? ... it should at least
+ * have 30 per creator". The old rule was "first scrape = no stored videos",
+ * so a creator row seeded from ONE pasted video (lib/posts/reference-from-url.ts)
+ * or one partial scrape counted as already backfilled, and every later scrape
+ * kept only the last 14 days. "Done" is derived from the stored count, never a
+ * flag, so a failed or short scrape can never mark a creator done: the next
+ * scrape is still a backfill scrape.
+ */
+export const INSPIRATION_BACKFILL_TARGET = 30;
+
+/** Posts a backfill scrape asks for — above the target so it lands at 30+. */
+export const INSPIRATION_BACKFILL_FETCH = 50;
+
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /**
@@ -187,11 +205,10 @@ export function shouldStopAtPost(
  *   - NEW and older than the window → drop. This is the 14-day half: we do
  *     not walk a stranger's back catalogue on every routine re-scrape.
  *
- *   - FIRST scrape of this creator (`knownPlatformPostIds` empty) → keep
- *     everything, so a brand-new library entry fills with a usable backlog
- *     instead of the handful of posts from the last two weeks. Same shape the
- *     owner ruled for boosted accounts: the first scan takes everything,
- *     later scans are windowed.
+ *   - BACKFILL (fewer than {@link INSPIRATION_BACKFILL_TARGET} known posts)
+ *     → keep everything, so a library entry fills with a usable backlog
+ *     instead of the handful of posts from the last two weeks. This used to
+ *     be "known set empty", which let one seeded video end the backfill.
  *
  *   - Unparseable `postedAt` → keep. Over-taking costs one upsert; dropping
  *     loses a real video.
@@ -202,7 +219,7 @@ export function shouldTakeForInspiration(
   knownPlatformPostIds: ReadonlySet<string>,
   discoveryCutoff: Date,
 ): boolean {
-  if (knownPlatformPostIds.size === 0) return true;
+  if (knownPlatformPostIds.size < INSPIRATION_BACKFILL_TARGET) return true;
   if (knownPlatformPostIds.has(platformPostId)) return true;
   const t = postedAt.getTime();
   if (!Number.isFinite(t)) return true;

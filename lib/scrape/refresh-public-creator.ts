@@ -21,6 +21,8 @@ import {
   cutoffDateFor,
   shouldTakeForInspiration,
   INSPIRATION_DISCOVERY_DAYS,
+  INSPIRATION_BACKFILL_TARGET,
+  INSPIRATION_BACKFILL_FETCH,
   type IncrementalSyncOptions,
 } from "./incremental-sync";
 import {
@@ -505,9 +507,14 @@ export async function refreshPublicCreator(
       // page, so there is no history walk here for the discovery window to
       // bound and no per-post filtering that could save a RapidAPI call. The
       // window is applied uniformly below, after this branch.
+      // A creator still being backfilled asks for INSPIRATION_BACKFILL_FETCH
+      // posts, which pages past api23's one-page cap. A backfilled creator
+      // keeps the one default page, so routine cost is unchanged.
       scrapedVideos = await scrapeTikTokInspiration(
         creator.username,
-        undefined,
+        knownPlatformPostIds.size < INSPIRATION_BACKFILL_TARGET
+          ? INSPIRATION_BACKFILL_FETCH
+          : undefined,
         tier,
       );
     } else if (creator.platform === "YOUTUBE") {
@@ -631,8 +638,9 @@ export async function refreshPublicCreator(
     //     count while its PlatformPost row stays frozen.
     //  2. THE 14-DAY DISCOVERY WINDOW. `shouldTakeForInspiration` keeps every
     //     video we already have at any age (the refresh half) and drops only
-    //     NEW posts older than 14 days (the discovery half). A creator's first
-    //     scrape is exempt so the library fills with a usable backlog.
+    //     NEW posts older than 14 days (the discovery half). A creator still
+    //     under INSPIRATION_BACKFILL_TARGET stored videos is exempt so the
+    //     library fills with a usable backlog.
     const mergedBySource = new Map<string, InspirationVideoData>();
     for (const video of pfmVideos) mergedBySource.set(video.platformVideoId, video);
     for (const video of scrapedVideos ?? []) {

@@ -72,6 +72,10 @@ import { scrapeInstagramViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
 import {
+  INSPIRATION_BACKFILL_FETCH,
+  INSPIRATION_BACKFILL_TARGET,
+} from "@/lib/scrape/incremental-sync";
+import {
   PFM_SOURCED_CREATOR_WHERE,
   tryPfmPreferredRefresh,
 } from "@/lib/scrape/pfm-preferred";
@@ -307,9 +311,9 @@ export interface SyncCreatorOptions {
   /**
    * Floor on how far back a SUBSEQUENT sync looks (default 7 days).
    *
-   * Note: the FIRST sync of a creator (no existing PublicCreatorVideo rows)
-   * is a FULL backfill and ignores this floor entirely — it pulls the
-   * creator's whole available history (still bounded by `videoLimit`). This
+   * Note: while a creator has fewer than INSPIRATION_BACKFILL_TARGET stored
+   * videos, every sync is a FULL backfill and ignores this floor entirely — it
+   * pulls the creator's history (at least INSPIRATION_BACKFILL_FETCH posts). This
    * floor only narrows the window once a creator already has rows, so the
    * day-to-day metric-refresh set stays small. See {@link syncCreator}.
    */
@@ -698,7 +702,16 @@ export async function syncCreator(
   const existingVideoCount = await prisma.publicCreatorVideo.count({
     where: { creatorId: creator.id },
   });
-  const isInitial = existingVideoCount === 0;
+  // "Initial" means still under the backfill target, not "zero rows": one
+  // seeded video (a pasted reference, a partial scrape) used to end the
+  // backfill, and the 7-day cursor then kept that creator at 1-2 videos
+  // forever. Owner 2026-10-17 — see INSPIRATION_BACKFILL_TARGET.
+  const isInitial = existingVideoCount < INSPIRATION_BACKFILL_TARGET;
+  // A backfill asks for enough posts to clear the target; a routine sync keeps
+  // the caller's (smaller) page.
+  const fetchLimit = isInitial
+    ? Math.max(videoLimit, INSPIRATION_BACKFILL_FETCH)
+    : videoLimit;
 
   const now = new Date();
   const cursor = computeSyncCursor(
@@ -718,13 +731,13 @@ export async function syncCreator(
       // RapidAPI (Looter2) only — see scrapeInstagramForSync's doc comment.
       // Throws on any failure/empty result, so a real provider error reaches
       // the catch below and writes scrapeError (never a silent 0).
-      scraped = await scrapeInstagramForSync(creator.username, videoLimit);
+      scraped = await scrapeInstagramForSync(creator.username, fetchLimit);
     } else if (creator.platform === "TIKTOK") {
       // PR-A item 9 — "bulk" tier, matching the IG branch above: this whole
       // function is the deferrable daily-sync batch job (see the module doc
       // comment), not a user-triggered scrape, regardless of whether the
       // caller is the 24h cron tick or the admin one-shot trigger route.
-      scraped = await scrapeTikTokInspiration(creator.username, videoLimit, "bulk");
+      scraped = await scrapeTikTokInspiration(creator.username, fetchLimit, "bulk");
     } else if (youtubeVideos) {
       // Already fetched above from the YouTube Data API — the fetch had to
       // happen there so an unresolvable identity could return a clean skip

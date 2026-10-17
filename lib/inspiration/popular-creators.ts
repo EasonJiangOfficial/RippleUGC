@@ -151,12 +151,13 @@ export interface PopularCreator {
   followerCount: number | null;
   popularNicheId: string | null;
   popularRank: number;
+  /** All-time stored videos (dead thumbnails excluded), not the 30-day window. */
   videoCount: number;
   /**
    * True when the creator has ZERO videos posted within the recency window
-   * (POPULAR_VIDEO_RECENCY_DAYS) but DOES have older videos — `videoCount`
-   * and `topVideos` were backfilled from the creator's all-time top-viewed
-   * videos instead of the (empty) recent set, so the card never renders as a
+   * (POPULAR_VIDEO_RECENCY_DAYS) but DOES have older videos — `topVideos`
+   * were backfilled from the creator's all-time top-viewed videos instead of
+   * the (empty) recent set, so the card never renders as a
    * broken-looking empty shell. Recency doesn't matter on this card (owner
    * ruling 2026-07-24 — a Creator Card is for inspiration, not freshness), so
    * the UI surfaces this only as neutral hover metadata, never a visible
@@ -199,14 +200,11 @@ type PopularVideoPreview = PopularCreator["topVideos"][number];
  * reconciled auto rows not yet scraped) — this preserves today's admin-rank
  * behavior for that case instead of falling back to arbitrary DB order.
  *
- * Cards must never render as an empty shell just because a creator's recent
- * catalog is thin: when the recency window yields zero videos for a creator
- * but they DO have an all-time back catalog, we fall back to their all-time
- * top 3 (by viewCount) + all-time count instead — see `recencyFallback` on
- * {@link PopularCreator}. The fallback data for every empty-window creator is
- * fetched in a SINGLE batched query (see `fetchAllTimeTopVideos`), never one
- * query per creator, so a page full of dormant creators doesn't turn into an
- * N+1.
+ * `videoCount` is the creator's ALL-TIME stored count. The previews are the
+ * recent top 3, topped up from the all-time top 3 when the 30-day window has
+ * fewer than 3 — so a thin recent catalog never shrinks the card. The all-time
+ * data for every creator on the page comes from ONE batched call (see
+ * `fetchAllTimeTopVideos`), never one query per creator.
  */
 export async function listPopularCreators(
   nicheId?: string,
@@ -249,10 +247,9 @@ export async function listPopularCreators(
       { followerCount: "desc" },
     ],
     include: {
-      // Count only videos within the recency window so the card's video count
-      // matches the previews shown below it — UNLESS the window is empty, in
-      // which case we backfill from the all-time query below.
-      _count: { select: { videos: { where: recentOnly } } },
+      // Recent previews first. The card's COUNT is all-time (below): counting
+      // only the 30-day window showed "1 videos" for a creator with 118 stored
+      // (owner 2026-10-17, "some creators only have 2 vids").
       videos: {
         where: recentOnly,
         orderBy: { viewCount: "desc" },
@@ -268,19 +265,20 @@ export async function listPopularCreators(
     },
   });
 
-  const emptyWindowIds = creators
-    .filter((c) => c._count.videos === 0)
-    .map((c) => c.id);
-  const allTimeByCreator = emptyWindowIds.length
-    ? await fetchAllTimeTopVideos(emptyWindowIds)
-    : new Map<string, { count: number; topVideos: PopularVideoPreview[] }>();
+  const allTimeByCreator = await fetchAllTimeTopVideos(creators.map((c) => c.id));
 
   return creators.map((c) => {
-    const allTime = c._count.videos === 0 ? allTimeByCreator.get(c.id) : undefined;
-    // Only treat it as a fallback when the all-time catalog actually has
-    // something to show — a creator with truly zero videos ever stays a
-    // plain (non-flagged) zero, not a "stale" state.
-    const useFallback = !!allTime && allTime.count > 0;
+    const allTime = allTimeByCreator.get(c.id);
+    // Flag only a creator whose window is empty but whose catalog is not — a
+    // creator with truly zero videos ever stays a plain zero, not "stale".
+    const useFallback = c.videos.length === 0 && !!allTime && allTime.count > 0;
+    // Top a thin recent window up with the all-time best, so the card shows
+    // 3 previews whenever the creator has 3 videos at all.
+    const seen = new Set(c.videos.map((v) => v.id));
+    const topVideos = [
+      ...c.videos,
+      ...(allTime?.topVideos ?? []).filter((v) => !seen.has(v.id)),
+    ].slice(0, ALL_TIME_TOP_N_PER_CREATOR);
 
     return {
       id: c.id,
@@ -294,9 +292,9 @@ export async function listPopularCreators(
       followerCount: c.followerCount,
       popularNicheId: c.popularNicheId,
       popularRank: c.popularRank,
-      videoCount: useFallback ? allTime!.count : c._count.videos,
+      videoCount: allTime?.count ?? 0,
       recencyFallback: useFallback,
-      topVideos: useFallback ? allTime!.topVideos : c.videos,
+      topVideos,
     };
   });
 }
@@ -309,7 +307,7 @@ export const ALL_TIME_TOP_N_PER_CREATOR = 3;
 
 /**
  * Batched all-time (no recency filter) top-3-by-viewCount + total count per
- * creator, for exactly the creators whose recency window came back empty.
+ * creator, for every creator on the card page.
  *
  * TWO queries for the whole batch (never one per creator — still a fixed
  * ~2 extra queries regardless of how many cards need the fallback):

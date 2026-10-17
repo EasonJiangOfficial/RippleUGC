@@ -183,6 +183,10 @@ function summarizeStrategyError(msg: string): string {
   return oneLine.length > 100 ? `${oneLine.slice(0, 97)}...` : oneLine;
 }
 
+/** api23's per-page cap, and the page cap for one backfill scrape. */
+const TIKTOK_PAGE_SIZE = 35;
+const TIKTOK_MAX_PAGES = 4;
+
 /**
  * Use RapidAPI TikTok API (tiktok-api23) to fetch user posts.
  * Two-step: resolve username → secUid, then fetch posts.
@@ -217,23 +221,44 @@ async function scrapeFromRapidApi(
     throw new Error(`Could not resolve secUid for @${username}`);
   }
 
-  // Step 2: Fetch posts using secUid
-  meterRapidApiRequest("rapidapi:tiktok-api23");
-  const postsRes = await axios.get(
-    "https://tiktok-api23.p.rapidapi.com/api/user/posts",
-    {
-      params: {
-        secUid,
-        count: Math.min(limit, 35),
-        cursor: "0",
-      },
-      headers,
-      timeout: 20_000,
+  // Step 2: Fetch posts using secUid. api23 caps one page at 35, so a
+  // backfill (limit above that) follows `cursor` until `limit` or the end of
+  // the profile. A later page that fails keeps the pages already fetched: the
+  // creator stays under INSPIRATION_BACKFILL_TARGET, so its next scrape is a
+  // backfill again and retries it.
+  // A limit that fits one page (every routine scrape) never pages, even when
+  // api23 hands back a short page, so routine cost stays one call.
+  const maxPages = limit > TIKTOK_PAGE_SIZE ? TIKTOK_MAX_PAGES : 1;
+  const items: any[] = [];
+  let cursor = "0";
+  for (let page = 0; page < maxPages && items.length < limit; page++) {
+    let body: any;
+    try {
+      meterRapidApiRequest("rapidapi:tiktok-api23");
+      const postsRes = await axios.get(
+        "https://tiktok-api23.p.rapidapi.com/api/user/posts",
+        {
+          params: { secUid, count: Math.min(limit, TIKTOK_PAGE_SIZE), cursor },
+          headers,
+          timeout: 20_000,
+        }
+      );
+      captureRapidApiHeaders(TIKTOK_API23_HOST, postsRes.headers);
+      body = postsRes.data?.data;
+    } catch (err) {
+      if (page === 0) throw err;
+      console.warn(
+        `[TikTok Inspiration] page ${page + 1} failed for @${username}, keeping ` +
+          `${items.length} video(s): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      break;
     }
-  );
-  captureRapidApiHeaders(TIKTOK_API23_HOST, postsRes.headers);
-
-  const items: any[] = postsRes.data?.data?.itemList ?? [];
+    const pageItems: any[] = body?.itemList ?? [];
+    items.push(...pageItems);
+    const next = body?.cursor;
+    if (pageItems.length === 0 || !body?.hasMore || next == null || String(next) === cursor) break;
+    cursor = String(next);
+  }
   if (items.length === 0) {
     console.warn(`[TikTok Inspiration] RapidAPI returned 0 videos for @${username}`);
     return [];

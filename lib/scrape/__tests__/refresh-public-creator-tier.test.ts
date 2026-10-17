@@ -116,7 +116,8 @@ describe("refreshPublicCreator — tier threading (verifier round 1, item 3)", (
 
     expect(tiktokScrapeMock).toHaveBeenCalledWith(
       "tt-user",
-      undefined,
+      // No stored videos yet → a backfill scrape asks for INSPIRATION_BACKFILL_FETCH.
+      50,
       "interactive",
     );
   });
@@ -132,7 +133,8 @@ describe("refreshPublicCreator — tier threading (verifier round 1, item 3)", (
 
     expect(tiktokScrapeMock).toHaveBeenCalledWith(
       "tt-user2",
-      undefined,
+      // No stored videos yet → a backfill scrape asks for INSPIRATION_BACKFILL_FETCH.
+      50,
       "bulk",
     );
   });

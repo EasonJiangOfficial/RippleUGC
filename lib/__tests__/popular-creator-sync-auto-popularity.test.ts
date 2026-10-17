@@ -565,7 +565,7 @@ describe("syncCreator — popularity + maxVideoViews recompute", () => {
         lastScrapedAt: new Date(),
       }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValue(3);
+    prismaMock.publicCreatorVideo.count.mockResolvedValue(40); // backfilled (>= INSPIRATION_BACKFILL_TARGET)
     igScrapeMock.mockResolvedValue(
       [video("stale", 1)].map((v) => ({
         ...v,
@@ -610,7 +610,7 @@ describe("syncCreator — popularity + maxVideoViews recompute", () => {
       // this test would pass vacuously now that views never promote.
       creator({ lastScrapedAt: new Date(), promotedByAdmin: true, isPopular: true }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValue(3);
+    prismaMock.publicCreatorVideo.count.mockResolvedValue(40); // backfilled (>= INSPIRATION_BACKFILL_TARGET)
     // A non-empty (successful) scrape whose only video is OLDER than the
     // cursor window — filtered to empty `candidates`, which is syncCreator's
     // "healthy empty result" branch, distinct from a hard scrape failure

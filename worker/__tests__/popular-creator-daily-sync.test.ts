@@ -219,7 +219,7 @@ beforeEach(() => {
   // existing overlap-window assertions hold. The initial-full-backfill tests
   // override this to 0. The age-out helper's queries default to "nothing
   // stale / nothing referenced" so they're inert unless a test drives them.
-  prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.count.mockResolvedValue(40); // backfilled (>= INSPIRATION_BACKFILL_TARGET)
   prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
   prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
     _max: { viewCount: 0 },
@@ -740,11 +740,66 @@ describe("syncCreator — initial vs subsequent window", () => {
     expect(prismaMock.publicCreatorVideo.updateMany).not.toHaveBeenCalled();
   });
 
+  it("a creator seeded with ONE video (pasted reference) is still a full backfill: keeps old posts, asks for 50, retires nothing (owner 2026-10-17)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(1);
+    const yearsAgo = (y: number) => new Date(Date.now() - y * 365 * 24 * 60 * 60 * 1000);
+    igScrapeMock.mockResolvedValueOnce([
+      video("recent", { postedAt: new Date(Date.now() - 60 * 60 * 1000) }),
+      video("old1", { postedAt: yearsAgo(1) }),
+      video("old2", { postedAt: yearsAgo(2) }),
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+
+    expect(result.initialSync).toBe(true);
+    expect(result.newVideoCount).toBe(3);
+    expect(igScrapeMock.mock.calls[0][1]).toBe(50);
+    expect(prismaMock.publicCreatorVideo.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("29 stored is still backfilling; 30 is done (the gate is the stored count, never a flag)", async () => {
+    for (const [stored, initial] of [[29, true], [30, false]] as const) {
+      prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+        creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+      );
+      prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(stored);
+      igScrapeMock.mockResolvedValueOnce([video(`v${stored}`)]);
+      prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+      expect((await syncCreator("c1")).initialSync).toBe(initial);
+    }
+  });
+
+  it("a FAILED scrape does not mark the creator done: the next sync is still a backfill", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValue(
+      creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValue(2);
+    igScrapeMock.mockRejectedValueOnce(new Error("Looter2 /reels HTTP 429"));
+    const failed = await syncCreator("c1");
+    expect(failed.error).toMatch(/429/);
+    // The failure is visible, not silent.
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ scrapeError: expect.stringMatching(/429/) }) }),
+    );
+
+    igScrapeMock.mockResolvedValueOnce([
+      video("old", { postedAt: new Date(Date.now() - 400 * 24 * 60 * 60 * 1000) }),
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+    const retried = await syncCreator("c1");
+    expect(retried.initialSync).toBe(true);
+    expect(retried.newVideoCount).toBe(1);
+  });
+
   it("SUBSEQUENT sync (rows already exist) applies the 7-day window — drops a 30-day-old video", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(12); // already ingested
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(40); // already backfilled
     igScrapeMock.mockResolvedValueOnce([
       video("recent", { postedAt: new Date(Date.now() - 60 * 60 * 1000) }),
       video("old", { postedAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) }),
@@ -767,7 +822,7 @@ describe("retireStaleVideos — safe age-out", () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(10); // subsequent
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(40); // subsequent
     igScrapeMock.mockResolvedValueOnce([video("recent")]);
     // 1st findMany = new-vs-existing classifier (none exist).
     prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
@@ -816,7 +871,7 @@ describe("retireStaleVideos — safe age-out", () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(10);
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(40);
     igScrapeMock.mockResolvedValueOnce([video("recent")]);
     prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]); // classifier
     prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([
@@ -839,7 +894,7 @@ describe("retireStaleVideos — safe age-out", () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(10);
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(40);
     igScrapeMock.mockResolvedValueOnce([video("v1")]);
     // v1 already exists → update branch.
     prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([

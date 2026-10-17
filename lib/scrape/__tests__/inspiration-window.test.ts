@@ -179,7 +179,12 @@ describe("the window is one named constant, separate from the own-posts one", ()
 
 describe("shouldTakeForInspiration — discovery is bounded, refresh is not", () => {
   const cutoff = new Date(Date.now() - 14 * DAY);
-  const known = new Set(["known-old", "known-new"]);
+  // A BACKFILLED creator: at the 30-video target, so the 14-day rule applies.
+  const known = new Set([
+    "known-old",
+    "known-new",
+    ...Array.from({ length: 28 }, (_, i) => `filler-${i}`),
+  ]);
   const take = (id: string, ageDays: number, set = known) =>
     incremental.shouldTakeForInspiration(
       new Date(Date.now() - ageDays * DAY),
@@ -202,6 +207,14 @@ describe("shouldTakeForInspiration — discovery is bounded, refresh is not", ()
 
   it("first scrape of an unknown creator takes everything", () => {
     expect(take("brand-new", 400, new Set<string>())).toBe(true);
+  });
+
+  it("a creator under the 30-video target is still backfilling: one seeded video does not end it (owner 2026-10-17)", () => {
+    expect(incremental.INSPIRATION_BACKFILL_TARGET).toBe(30);
+    expect(take("brand-new", 400, new Set(["pasted-ref"]))).toBe(true);
+    const twentyNine = new Set(Array.from({ length: 29 }, (_, i) => `k${i}`));
+    expect(take("brand-new", 400, twentyNine)).toBe(true);
+    expect(take("brand-new", 400, new Set([...twentyNine, "k29"]))).toBe(false);
   });
 
   it("keeps a post whose postedAt is unparseable rather than dropping it", () => {
@@ -256,14 +269,39 @@ describe("TIKTOK — window applied on the way out of a date-blind provider", ()
     expect(ids.sort()).toEqual(["fresh", "known-old"]);
   });
 
+  const backfilled = [
+    "known-old",
+    ...Array.from({ length: 29 }, (_, i) => `filler-${i}`),
+  ];
+
   it("does not add a NEW post older than 14 days on a routine re-scrape", async () => {
-    const ids = await run(["known-old"], [video("known-old", 90), video("ancient", 90)]);
+    const ids = await run(backfilled, [video("known-old", 90), video("ancient", 90)]);
     expect(ids).not.toContain("ancient");
+    // A backfilled creator keeps the one default page — routine cost unchanged.
+    expect(tiktokScrape.mock.calls[0][1]).toBeUndefined();
   });
 
   it("first scrape of an unknown creator takes everything", async () => {
     const ids = await run([], [video("a", 2), video("b", 400)]);
     expect(ids.sort()).toEqual(["a", "b"]);
+  });
+
+  it("a creator added from ONE pasted video gets its whole first page of old posts on the next scrape, at the backfill size", async () => {
+    const scraped = Array.from({ length: 40 }, (_, i) => video(`p${i}`, 30 + i * 10));
+    const ids = await run(["pasted-ref"], scraped);
+    expect(ids).toHaveLength(40);
+    expect(tiktokScrape.mock.calls[0][1]).toBe(incremental.INSPIRATION_BACKFILL_FETCH);
+  });
+
+  it("a re-scrape never deletes: old rows missing from the page are left alone", async () => {
+    findUniqueMock.mockResolvedValueOnce(creatorRow("TIKTOK"));
+    findManyVideos.mockResolvedValueOnce(backfilled.map((platformVideoId) => ({ platformVideoId })));
+    tiktokScrape.mockResolvedValueOnce([video("fresh", 1)]);
+    const result = await refreshPublicCreator("c1");
+    // The prisma mock has no delete/deleteMany/update on publicCreatorVideo, so
+    // any prune would throw and surface as `error`. Upsert-only.
+    expect(result.error).toBeUndefined();
+    expect(Object.keys(upsertedViews())).toEqual(["fresh"]);
   });
 });
 
