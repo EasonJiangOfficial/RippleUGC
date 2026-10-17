@@ -67,6 +67,15 @@ function ok(body: unknown): Response {
 
 const patches: unknown[] = [];
 
+/**
+ * ⚠️ WAIT FOR THE LOADED PAGE, NEVER FOR "Loading" TO GO. The loader is a
+ * RippleLoader that prints "LOADING" in capitals, so `queryByText(/Loading/)`
+ * was null from the first frame: the wait resolved before the profile fetch
+ * did, and whether the next synchronous assertion saw the page depended on
+ * React's commit racing RTL's setTimeout(0) drain. Under load it lost (the
+ * HEAD_EDITOR case failed once in the full suite). The Profile card renders
+ * only once loading is over, success or failure, so it is the signal.
+ */
 async function renderWith(profile: Record<string, unknown>, expectVideo = true) {
   patches.length = 0;
   vi.stubGlobal(
@@ -107,7 +116,7 @@ async function renderWith(profile: Record<string, unknown>, expectVideo = true) 
   );
   render(<CreatorSettingsSections />);
   if (expectVideo) await screen.findByTestId("settings-onboarding-videos");
-  else await waitFor(() => expect(screen.queryByText(/Loading/)).toBeNull());
+  else await screen.findByText("Profile");
 }
 
 afterEach(() => {
@@ -120,7 +129,7 @@ describe("Settings -> Setup Guide -> the onboarding videos", () => {
   it("does not reveal creator setup when the current profile cannot be verified", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, text: async () => "unavailable" })));
     render(<CreatorSettingsSections />);
-    await waitFor(() => expect(screen.queryByText(/Loading/)).toBeNull());
+    await screen.findByText("Profile");
     expect(screen.queryByText("Setup Guide")).toBeNull();
   });
   it.each(["EDITOR", "HEAD_EDITOR"])("hides creator setup for a current %s seat while keeping account settings", async role => {
