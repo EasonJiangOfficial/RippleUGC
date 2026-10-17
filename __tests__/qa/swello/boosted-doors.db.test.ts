@@ -72,6 +72,7 @@ import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
 import { claimMatchingOpenSlot, resolveFillHashtags, resolveFillSchedule, rollbackSlotClaimArgs } from "@/lib/drive/slot-fill";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { cleanupUncommittedDriveVideo } from "@/lib/drive/credit-refusal-cleanup";
+import { deleteStorageObject } from "@/lib/storage"; // mocked above to fx.deleteObject, as the worker's own import is
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { getNextScheduleTime } from "@/lib/drive/schedule-time";
@@ -446,8 +447,8 @@ describe("5. Drive fill of a planned Boosted row (worker/index.ts fillPlannedSlo
   }>(
     ["driveSlotFillStore", "driveFolderRail", "resolveDriveNextScheduleTime", "fillPlannedSlot", "rollbackDriveSlotFill", "dispatchDriveImportedPost"],
     {
-      prisma: db, console, claimMatchingOpenSlot, resolveFillSchedule, resolveFillHashtags, rollbackSlotClaimArgs, isDriveFileDedupeViolation,
-      cleanupUncommittedDriveVideo, deleteStorageObject: fx.deleteObject, postNeedsApproval, hasExplicitSwelloIntent, getNextScheduleTime,
+      prisma: db, claimMatchingOpenSlot, resolveFillSchedule, resolveFillHashtags, rollbackSlotClaimArgs, isDriveFileDedupeViolation,
+      cleanupUncommittedDriveVideo, deleteStorageObject, postNeedsApproval, hasExplicitSwelloIntent, getNextScheduleTime,
       getBoostedLimits, moveBoostedSlotInTx, lockDriveImportSettingsInTx, DriveSwelloSettingsRefusal, buildDriveTargetSeeds,
       resolveDriveIngestCaption, syncReviewLinkForPostSafe, enqueueScheduledPublish, loadEffectivePlan, logDrivePublishOutcome,
       stampPremiumRail, CAMPAIGN_FULFILMENT,

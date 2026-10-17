@@ -6,11 +6,11 @@
  * (helpers/boosted-lifecycle.ts, read-only).
  */
 import { createHmac, generateKeyPairSync, sign } from "node:crypto";
-import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { NextRequest } from "next/server";
 import { prisma as db } from "@/lib/prisma";
 import { logs, notices, type World } from "./boosted-lifecycle";
+import { bind, findInWorker, freeIdentifiers } from "./lift-worker-callback";
 
 // ─── Discord: a real Ed25519 signature over `timestamp + body` ────────────
 
@@ -111,23 +111,21 @@ export function slideoutFinalizeBody(w: World, input: { videoId: string; at: Dat
 /**
  * worker/index.ts cannot be imported (it boots BullMQ workers and crons), and
  * its Drive fill is not exported. Like drive-consent.db.test.ts, run the ACTUAL
- * top-level declarations, transpiled from the source, with their imports bound
- * to the real modules. Never a mirrored copy: a renamed declaration throws.
+ * top-level declarations, transpiled from the source, never a mirrored copy.
+ * Their free identifiers are COMPUTED by helpers/lift-worker-callback (TypeScript
+ * checker), minus the declarations lifted together here; a name left over with
+ * no binding fails at load, ONE message naming every such name. Bind each to
+ * the real module export (the same name worker/index.ts imports).
  */
 export function workerDeclarations<T extends Record<string, unknown>>(names: readonly string[], bindings: Record<string, unknown>): T {
-  const source = ts.createSourceFile("worker.ts", readFileSync("worker/index.ts", "utf8"), ts.ScriptTarget.Latest, true);
-  const found = new Map<string, string>();
-  for (const statement of source.statements) {
-    if (ts.isFunctionDeclaration(statement) && statement.name && names.includes(statement.name.text)) found.set(statement.name.text, statement.getText(source));
-    if (ts.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name) && names.includes(declaration.name.text)) found.set(declaration.name.text, statement.getText(source));
-      }
-    }
-  }
-  const missing = names.filter(name => !found.has(name));
-  if (missing.length) throw Error(`worker/index.ts no longer declares ${missing.join(", ")}`);
-  const js = ts.transpileModule(names.map(name => found.get(name)).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const nodes = names.map(name => findInWorker(node => {
+    if (!node.parent || !ts.isSourceFile(node.parent)) return; // top level only
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name) return node;
+    if (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => ts.isIdentifier(d.name) && d.name.text === name)) return node;
+  }, `top-level declaration ${name}`));
+  const unbound = new Set(nodes.flatMap(node => freeIdentifiers(node)).filter(id => !names.includes(id) && !(id in bindings)));
+  if (unbound.size) throw Error(`${names.join(", ")} close over ${unbound.size} name(s) the harness does not bind: ${[...unbound].sort().join(", ")}. Bind each to the real export.`);
+  const js = ts.transpileModule(nodes.map(node => node.getText()).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return new Function(...Object.keys(bindings), `${js}\nreturn { ${names.join(", ")} };`)(...Object.values(bindings)) as T;
 }
 
@@ -136,20 +134,20 @@ export function workerDeclarations<T extends Record<string, unknown>>(names: rea
  * `anchor`, run with its free variables bound to the real modules (as
  * worker/__tests__/drive-instagram-consent.test.ts does). For the Drive
  * NEW-ROW import, which lives inside processDriveWatchFolder (a Drive poll
- * that cannot run here). A moved anchor throws, never a mirrored copy.
+ * that cannot run here). A moved anchor throws, never a mirrored copy; an
+ * unbound free name throws at load (lift-worker-callback `bind`).
  */
 export function workerTxCallback(anchor: string, bindings: Record<string, unknown>): (tx: unknown) => Promise<unknown> {
-  const source = ts.createSourceFile("worker.ts", readFileSync("worker/index.ts", "utf8"), ts.ScriptTarget.Latest, true);
-  const found: ts.ArrowFunction[] = [];
-  const visit = (node: ts.Node) => {
-    if (ts.isArrowFunction(node) && node.parameters[0]?.name.getText(source) === "tx" && node.getText(source).includes(anchor)) found.push(node);
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  const callback = found.sort((a, b) => a.getWidth(source) - b.getWidth(source))[0];
-  if (!callback) throw Error(`worker/index.ts has no tx callback holding ${anchor}`);
-  const js = ts.transpileModule(`const callback = ${callback.getText(source)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function(...Object.keys(bindings), `${js}\nreturn callback;`)(...Object.values(bindings));
+  const holdsAnchor = (node: ts.Node, src: ts.SourceFile) => ts.isArrowFunction(node) && node.parameters[0]?.name.getText(src) === "tx" && node.getText(src).includes(anchor);
+  const what = `tx callback holding ${anchor}`;
+  const node = findInWorker((candidate, src) => {
+    if (!holdsAnchor(candidate, src)) return;
+    let nested = false; // innermost wins: an enclosing tx callback also holds the anchor
+    const look = (child: ts.Node) => { if (holdsAnchor(child, src)) nested = true; else ts.forEachChild(child, look); };
+    ts.forEachChild(candidate, look);
+    return nested ? undefined : candidate;
+  }, what);
+  return bind(node, what, bindings).with(bindings) as (tx: unknown) => Promise<unknown>;
 }
 
 /** What these doors write beside the shared world (cleanupWorld covers the rest). */
