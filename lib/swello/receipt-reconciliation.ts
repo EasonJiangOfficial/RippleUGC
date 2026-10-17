@@ -4,6 +4,7 @@ import { SwelloClient } from "./client";
 import { swelloConfig, type SwelloConfig } from "./config";
 import { confirmSwelloScheduleReceiptInTx, lockSwelloOperationScopeInTx, SwelloJournalRefusal } from "./operation-journal";
 import { reconcileRemoteSwelloEdit } from "./remote-edit";
+import { refundOwedFacebookCrossposts } from "./remote-cancellation";
 import { reconcileUnknownSwelloSchedules, swelloFeedSince } from "./unknown-schedule-reconciliation";
 import { swelloReferenceAgrees, type SwelloPost } from "./types";
 
@@ -71,6 +72,9 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
       if (!current || current.state !== "RECEIPT_PENDING" || current.version !== operation.version || current.clientReference !== operation.clientReference || current.remoteAccountId !== operation.remoteAccountId || current.remoteContentId !== operation.remoteContentId || current.remotePostId !== operation.remotePostId) return "stale";
       if (scoped && matched) {
         const receipt = await confirmSwelloScheduleReceiptInTx(tx, { operationId: current.id, clientReference: current.clientReference, remoteAccountId: current.remoteAccountId, remoteContentId: current.remoteContentId!, remotePostId: current.remotePostId! }, new Date(), canContinue);
+        // K14: the row that confirms the receipt may say Facebook was skipped.
+        // Owed with the confirmation; the sweep below refunds it.
+        if (receipt.state === "RECEIPT_CONFIRMED" && !receipt.facebookSkip && (found.get(current.remotePostId!) as { facebook_crosspost?: unknown }).facebook_crosspost === false) await tx.swelloOperation.update({ where: { id: current.id }, data: { facebookSkip: "OWED" } });
         return receipt.state === "RECEIPT_CONFIRMED" ? "confirmed" : "pending";
       }
       // Rotate unresolved checks, so one missing receipt cannot starve later
@@ -123,9 +127,13 @@ export async function runSwelloReceiptReconciliation() {
     reconcileObservedSwelloReceipts(config, undefined, { shouldContinue }),
     reconcileUnknownSwelloSchedules(config, { shouldContinue }),
   ]);
+  // After both: a receipt either pass just adopted, or a refund that failed
+  // before, gets its owed Facebook unit back (K14). Local only, no provider I/O.
+  const facebookSkips = shouldContinue() ? await refundOwedFacebookCrossposts().catch(() => ({ failed: true as const })) : { skipped: "disabled" as const };
   if (receipts.status === "rejected" && unknownSchedules.status === "rejected") throw receipts.reason;
   return {
     receipts: receipts.status === "fulfilled" ? receipts.value : { failed: true as const },
     unknownSchedules: unknownSchedules.status === "fulfilled" ? unknownSchedules.value : { failed: true as const },
+    facebookSkips,
   };
 }

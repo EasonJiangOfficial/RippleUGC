@@ -158,10 +158,15 @@ export async function recordSwelloAttempt(input: {
   warningCodes?: string[]; expectedRequestHash?: string; expectedVersion?: number;
   /** A documented 429/503: park the uncertain attempt until `notBefore`. */
   retry?: { code: "RATE_LIMITED" | "TEMPORARILY_UNAVAILABLE"; notBefore: Date };
+  /** K14: the reply said the posting partner skipped the Facebook cross-post.
+   * Recorded as owed (facebookSkip) with the attempt, so the refund survives a
+   * crash and is retried once a receipt holds. */
+  facebookSkipped?: boolean;
 }, now = new Date()) {
   if (!["UNKNOWN", "REFUSED", "RECEIPT_PENDING", "CONFIRMATION_REQUIRED"].includes(input.outcome) || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   if (input.retry && (input.outcome !== "UNKNOWN" || !(input.retry.notBefore instanceof Date) || !Number.isFinite(input.retry.notBefore.getTime()) || !["RATE_LIMITED", "TEMPORARILY_UNAVAILABLE"].includes(input.retry.code))) return refuse("INVALID_INPUT");
   if (input.outcome === "CONFIRMATION_REQUIRED" && (input.remoteContentId !== undefined || input.remotePostId !== undefined)) return refuse("INVALID_INPUT");
+  if (input.facebookSkipped && !["RECEIPT_PENDING", "UNKNOWN"].includes(input.outcome)) return refuse("INVALID_INPUT");
   const codes = input.warningCodes === undefined ? null : normalizeConfirmationWarningCodes(input.warningCodes);
   const hasEvidence = input.warningCodes !== undefined || input.expectedRequestHash !== undefined || input.expectedVersion !== undefined;
   if (hasEvidence && (input.outcome !== "CONFIRMATION_REQUIRED" || !codes || !input.expectedRequestHash || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion! < 0)) return refuse("INVALID_INPUT");
@@ -179,7 +184,7 @@ export async function recordSwelloAttempt(input: {
     if (input.outcome === "RECEIPT_PENDING" && current.remoteContentId !== null && (input.remoteContentId !== current.remoteContentId || input.remotePostId !== current.remotePostId)) return refuse("RECEIPT_MISMATCH");
     if (input.outcome === "RECEIPT_PENDING" && current.remoteScheduledFor && input.remoteScheduledFor && current.remoteScheduledFor.getTime() !== input.remoteScheduledFor.getTime()) return refuse("RECEIPT_MISMATCH");
     const retry = input.retry && current.state === "ATTEMPTING" && current.remoteContentId === null && current.remotePostId === null ? input.retry : undefined;
-    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(retry ? { refusalCode: `${SWELLO_RETRY_PREFIX}${retry.code}`, leaseExpiresAt: retry.notBefore } : {}), ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION", ...(codes ? { confirmationWarningEvidence: { codes, requestHash: current.requestHash, attemptToken: current.attemptToken, version: current.version + 1 } } : {}) } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), version: { increment: 1 } } });
+    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: input.outcome, ...(retry ? { refusalCode: `${SWELLO_RETRY_PREFIX}${retry.code}`, leaseExpiresAt: retry.notBefore } : {}), ...(input.outcome === "CONFIRMATION_REQUIRED" ? { refusalCode: "NEEDS_CONFIRMATION", ...(codes ? { confirmationWarningEvidence: { codes, requestHash: current.requestHash, attemptToken: current.attemptToken, version: current.version + 1 } } : {}) } : {}), ...(input.outcome === "RECEIPT_PENDING" ? { remoteContentId: input.remoteContentId, remotePostId: input.remotePostId, receiptObservedAt: now, ...(input.remoteScheduledFor ? { remoteScheduledFor: input.remoteScheduledFor } : {}) } : {}), ...(input.facebookSkipped && !current.facebookSkip ? { facebookSkip: "OWED" } : {}), version: { increment: 1 } } });
   }, options);
 }
 
