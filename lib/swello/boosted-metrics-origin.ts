@@ -1,6 +1,6 @@
 import type { Prisma, SwelloOperation } from "@prisma/client";
 import { parseSwelloScheduleAuthorization } from "./authorization";
-import { isSettledSwelloEdit, isTiedToSwelloSchedule } from "./errors";
+import { isParkedSwelloEdit, isSettledSwelloEdit, isTiedToSwelloSchedule } from "./errors";
 import { swelloNativePostIdentity } from "./native-post-identity";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { createHash } from "node:crypto";
@@ -8,16 +8,20 @@ import { createHash } from "node:crypto";
 /** A non-SCHEDULE row that leaves a posted schedule's link and metrics alone:
  * a CANCEL Swello locked or left unchanged, or a SETTLED edit (REFUSED, which
  * includes SUPERSEDED, or RECEIPT_CONFIRMED) whose body names THIS schedule and
- * still matches its hash. An edit on the wire, untied or tampered blocks; the
- * link and metrics retry on a later tick. Edited posts never linked before
- * this (3 of 3 on production, 2026-10-17). */
+ * still matches its hash. An edit on the wire, parked for a 429/503 resend,
+ * untied or tampered blocks; the link and metrics retry on a later tick.
+ * Edited posts never linked before this (3 of 3 on production, 2026-10-17). */
 export function isInertSwelloMutation(
-  row: Pick<SwelloOperation, "action" | "state" | "requestBody" | "requestHash">,
+  row: Pick<SwelloOperation, "action" | "state" | "requestBody" | "requestHash" | "refusalCode" | "leaseExpiresAt">,
   scheduleId: string,
 ): boolean {
   if (row.action === "CANCEL")
     return ["CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(row.state);
-  if (!isSettledSwelloEdit(row) || !isTiedToSwelloSchedule(row, scheduleId))
+  if (
+    !isSettledSwelloEdit(row) ||
+    isParkedSwelloEdit(row) ||
+    !isTiedToSwelloSchedule(row, scheduleId)
+  )
     return false;
   try {
     return (

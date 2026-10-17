@@ -638,6 +638,7 @@ it("an edited post links once its edit settles, and stays on the feed metrics pa
   // A tampered body (hash no longer matches) is not proof of a settled edit.
   await db.swelloOperation.update({ where: { id: edit.id }, data: { requestBody: { ...requestBody, patch: { caption: "forged" } } } });
   expect(await db.$transaction((tx) => isVerifiedSwelloMetricsOriginInTx(tx, row.id))).toBe(false);
+  expect(await link()).toBe(false);
 });
 it("old linked rows freeze at their original date without rewriting pay or observations", async () => {
   const row = await tracked("fixture", {

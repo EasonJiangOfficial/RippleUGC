@@ -20,6 +20,11 @@ describe("isInertSwelloMutation", () => {
   it("a SUPERSEDED edit (REFUSED with that code) does not block", () => {
     expect(isInertSwelloMutation(patch("REFUSED", "s1", { refusalCode: "SUPERSEDED" }), "s1")).toBe(true);
   });
+  it.each(["RATE_LIMITED", "TEMPORARILY_UNAVAILABLE"])("a %s edit parked for a resend blocks: Swello may still apply it", refusalCode => {
+    expect(isInertSwelloMutation(patch("REFUSED", "s1", { refusalCode, leaseExpiresAt: new Date() }), "s1")).toBe(false);
+    // Once the resend pass settles it (lease cleared), it no longer blocks.
+    expect(isInertSwelloMutation(patch("REFUSED", "s1", { refusalCode, leaseExpiresAt: null }), "s1")).toBe(true);
+  });
   it.each(["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING"])("an unsettled %s edit blocks", state => {
     expect(isInertSwelloMutation(patch(state), "s1")).toBe(false);
   });
