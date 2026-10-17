@@ -221,15 +221,16 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
     // Every PATCH carries the full latest intent (a dead group is re-sent
     // from the post row as a new revision).
     const intent = group.dead ? edit : latestSwelloEditIntent(previous, edit);
-    const patch = patchSchema.parse({
+    const full = patchSchema.parse({
       ...(intent.description !== undefined || intent.hashtags !== undefined ? { caption: buildFinalCaption(intent.description !== undefined ? intent.description : group.post.description, intent.hashtags !== undefined ? intent.hashtags : group.post.hashtags, group.campaign!.defaultHashtags) } : {}),
       ...(intent.scheduledAt !== undefined ? { scheduled_for: intent.scheduledAt } : {}),
     });
-    const carried = Object.keys(patch).filter(key => key === "caption" ? edit.description === undefined && edit.hashtags === undefined : edit.scheduledAt === undefined);
-    const own = validateSwelloEdit(withoutCarried(patch, carried));
-    await assertRescheduleEntitlement(tx, scope.userId, own);
-    if (slotLimits && own.scheduled_for) await assertBoostedSlotInTx(tx, { connectedAccountIds: group.dead ? group.targets.map(target => target.connectedAccountId) : liveAccountIds(group), scheduledAt: new Date(own.scheduled_for), excludePostId: group.post.id, limits: slotLimits });
-    if (group.dead) return { reschedule: await reopenDeadGroupInTx(tx, scope, group, patch, edit) };
+    const carried = Object.keys(full).filter(key => key === "caption" ? edit.description === undefined && edit.hashtags === undefined : edit.scheduledAt === undefined);
+    // `patch`: what this edit changes itself, checked as before; `full` is sent.
+    const patch = validateSwelloEdit(withoutCarried(full, carried));
+    await assertRescheduleEntitlement(tx, scope.userId, patch);
+    if (slotLimits && patch.scheduled_for) await assertBoostedSlotInTx(tx, { connectedAccountIds: group.dead ? group.targets.map(target => target.connectedAccountId) : liveAccountIds(group), scheduledAt: new Date(patch.scheduled_for), excludePostId: group.post.id, limits: slotLimits });
+    if (group.dead) return { reschedule: await reopenDeadGroupInTx(tx, scope, group, full, edit) };
     const offAccounts = await offAccountsInTx(tx, group);
     // PATCH revisions are unique per account across every schedule revision.
     const revision = Math.max(0, ...group.all.filter(op => op.action === "PATCH").map(op => op.revision));
@@ -237,7 +238,7 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
     // The same edit replays its intent, unless Swello refused it for a reason
     // a resend can clear (400/401/404/429/503): then it is a fresh attempt
     // (B3), and a parked 429/503 of it is superseded. LOCKED replays.
-    if (latest.length && !latest.some(op => op.state === "REFUSED" && op.refusalCode !== "LOCKED") && latest.every(op => canonicalSwelloRequest((op.requestBody as Prisma.JsonObject).patch) === canonicalSwelloRequest(patch))) return { ids: latest.map(op => op.id), offAccounts };
+    if (latest.length && !latest.some(op => op.state === "REFUSED" && op.refusalCode !== "LOCKED") && latest.every(op => canonicalSwelloRequest((op.requestBody as Prisma.JsonObject).patch) === canonicalSwelloRequest(full))) return { ids: latest.map(op => op.id), offAccounts };
     // Only an edit that may still be on its way holds this one off, for a
     // known wait (swelloEditWaitMs).
     const wait = Math.max(0, ...previous.map(op => swelloEditWaitMs(op, new Date())));
@@ -255,7 +256,7 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
       if (!priorScheduledTimes.length) return refuse("MISSING_SCHEDULE_PROOF");
       if (Date.parse(priorScheduledTimes[priorScheduledTimes.length - 1]) - Date.now() <= LOCK_MS) return refuse("LOCKED");
       const priorCaptions = [(schedule.requestBody as Prisma.JsonObject).caption, ...previous.filter(op => op.accountMappingId === schedule.accountMappingId).map(op => ((op.requestBody as Prisma.JsonObject).patch as Prisma.JsonObject)?.caption)].filter((caption): caption is string => typeof caption === "string");
-      const op = await prepareSwelloOperationInTx(tx, { ...scope, accountMappingId: schedule.accountMappingId, action: "PATCH", revision: revision + 1, requestBody: { patch, ...(carried.length ? { carried } : {}), priorScheduledTimes, priorCaptions, platform: source.platform.toLowerCase(), scheduleOperationId: schedule.id, edit: JSON.parse(JSON.stringify(intent)) } });
+      const op = await prepareSwelloOperationInTx(tx, { ...scope, accountMappingId: schedule.accountMappingId, action: "PATCH", revision: revision + 1, requestBody: { patch: full, ...(carried.length ? { carried } : {}), priorScheduledTimes, priorCaptions, platform: source.platform.toLowerCase(), scheduleOperationId: schedule.id, edit: JSON.parse(JSON.stringify(intent)) } });
       result.push(op.id);
     }
     return { ids: result, offAccounts };
