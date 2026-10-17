@@ -107,8 +107,10 @@ export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOpe
     // A fresh revision is not permission to create a second remote
     // publication: it may replace only DEAD schedules (refused with nothing at
     // Swello, or cancelled there with proof), never a live or uncertain one.
+    // A cancel Swello answered locked or unchanged is settled (no money moves
+    // on it); one still in flight or holding unfinalized proof blocks (K4).
     if (rows.some(op => op.action === "SCHEDULE" && (op.revision > input.revision || !isDeadSwelloSchedule(op, rows))) ||
-        rows.some(op => (op.action === "PATCH" && !["REFUSED", "RECEIPT_CONFIRMED"].includes(op.state)) || (op.action === "CANCEL" && op.state !== "CANCEL_CONFIRMED"))) return refuse("OPERATION_PENDING");
+        rows.some(op => (op.action === "PATCH" && !["REFUSED", "RECEIPT_CONFIRMED"].includes(op.state)) || (op.action === "CANCEL" && !["CANCEL_CONFIRMED", "CANCEL_LOCKED", "CANCEL_UNCHANGED"].includes(op.state)))) return refuse("OPERATION_PENDING");
   } else {
     // An edit acts on the newest schedule's receipt, once nothing else is
     // pending on it. A validated POST receipt with remote IDs is enough (B4).

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-const m = vi.hoisted(() => ({ page: vi.fn(), notify: vi.fn(), email: vi.fn(), link: vi.fn(), fb: vi.fn(), ops: [] as any[], targets: [] as any[], post: null as any, opUpdates: [] as any[], targetUpdates: [] as any[], postUpdates: [] as any[], cancels: [] as any[] }));
+const m = vi.hoisted(() => ({ page: vi.fn(), notify: vi.fn(), email: vi.fn(), refund: vi.fn(), link: vi.fn(), fb: vi.fn(), ops: [] as any[], targets: [] as any[], post: null as any, opUpdates: [] as any[], targetUpdates: [] as any[], postUpdates: [] as any[], cancels: [] as any[] }));
 const stamp = (i: number) => ({ source: { userId: "owner", campaignId: "camp", scheduledPostId: `post${i}`, targets: [{ targetId: `t${i}`, accountMappingId: `m${i}`, connectedAccountId: `a${i}`, remoteAccountId: 700 + i, platform: "INSTAGRAM" }] }, operationIds: [`op${i}`], operationHashes: { [`op${i}`]: createHash("sha256").update("{}").digest("hex") } });
 vi.mock("../authorization", () => ({ parseSwelloScheduleAuthorization: (value: unknown) => value }));
 vi.mock("../config", () => ({ swelloConfig: () => ({ apiKey: "synthetic" }) }));
@@ -9,6 +9,8 @@ vi.mock("../platform-post-link", () => ({ linkSwelloPlatformPostInTx: m.link }))
 vi.mock("../publication-email", () => ({ enqueueSwelloPublicationEmailInTx: m.email }));
 vi.mock("../facebook-crosspost-link", () => ({ linkFacebookCrosspostInTx: m.fb }));
 vi.mock("@/lib/notification-service", () => ({ createNotification: m.notify }));
+// The share refund itself is proven on the QA database (edge-feed.db.test.ts).
+vi.mock("../remote-cancellation", () => ({ refundFailedSwelloShareInTx: m.refund }));
 const op = (i: number) => ({ id: `op${i}`, version: 1, scheduledPostId: `post${i}`, accountMappingId: `m${i}`, clientReference: `ref${i}`, remoteAccountId: 700 + i, remoteContentId: 50 + i, remotePostId: `instagram_${i}`, firstAttemptAt: new Date("2026-10-05T10:00:00Z"), action: "SCHEDULE", state: "RECEIPT_CONFIRMED", remoteStatus: null, remotePostedAt: null, remoteObservedAt: null, statusCheckedAt: null, requestBody: {}, requestHash: createHash("sha256").update("{}").digest("hex"), authorizationSnapshot: stamp(i), scheduledPost: { userId: "owner", campaignId: "camp" }, accountMapping: { platform: "INSTAGRAM", creatorMappingId: "cm", connectedAccountId: `a${i}` } });
 const tx = {
   $queryRaw: vi.fn(),
@@ -33,6 +35,7 @@ beforeEach(() => {
   m.ops = [op(1)]; m.targets = [{ id: "t1", scheduledPostId: "post1", connectedAccountId: "a1", status: "SCHEDULED", publishedAt: null, providerPostId: null, platformPostId: null }];
   m.cancels = []; m.opUpdates = []; m.targetUpdates = []; m.postUpdates = [];
   m.notify.mockResolvedValue({ ok: true });
+  m.refund.mockResolvedValue(0);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -46,6 +49,7 @@ describe("B10: status sync reads a since-bounded feed matched by remote post and
     expect(m.postUpdates).toEqual([{ status: "PUBLISHED", creativePhase: "POSTED" }]);
     expect(m.email).toHaveBeenCalledTimes(1);
     expect(m.notify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner", type: "POST_PUBLISHED", dedupeKey: "swello-posted:op1", skipEmail: true }));
+    expect(m.refund).not.toHaveBeenCalled();
   });
   it("account_id is optional", async () => {
     m.page.mockResolvedValue(page([row(1, { account_id: undefined })]));
@@ -75,6 +79,8 @@ describe("B10: status sync reads a since-bounded feed matched by remote post and
     const notice = m.notify.mock.calls[0][0];
     expect(notice).toMatchObject({ type: "POST_FAILED", dedupeKey: "swello-failed:op1" });
     expect(notice.body).toContain("rejected this video"); expect(notice.body).not.toContain("MEDIA_REJECTED");
+    // Nothing went out: the share comes back in the same transaction (K5).
+    expect(m.refund).toHaveBeenCalledWith(tx, expect.objectContaining({ id: "op1" }));
   });
   it("a post Swello cancelled on its own fails the target and tells the creator", async () => {
     m.page.mockResolvedValue(page([row(1, { status: "cancelled", posted_at: null, url: null })]));

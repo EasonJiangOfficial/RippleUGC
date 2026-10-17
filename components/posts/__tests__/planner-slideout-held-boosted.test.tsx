@@ -175,6 +175,20 @@ describe("the held chip and the approval banner", () => {
     expect(screen.queryByRole("button", { name: "Change Time" })).toBeNull();
   });
 
+  it("K17: a held post the deadline took off (every target cancelled) can still be cancelled; a cancelled one cannot", async () => {
+    answers.post = heldPost({ approvalDeadline: null, approvalTooLate: true, targets: [target({ status: "CANCELLED" })] });
+    await open();
+    await screen.findByTestId("self-held-banner");
+    expect(screen.getByRole("button", { name: "Cancel post" })).toBeInTheDocument();
+  });
+
+  it("K17: a cancelled post at the partner offers no Cancel", async () => {
+    answers.post = heldPost({ status: "CANCELLED", approvalDeadline: null, approvalTooLate: false, targets: [target({ status: "CANCELLED" })] });
+    await open();
+    await screen.findAllByText("iggy", { exact: false });
+    expect(screen.queryByRole("button", { name: "Cancel post" })).toBeNull();
+  });
+
   it("a normal (non-Boosted) held post has no chip", async () => {
     answers.post = heldPost({ premiumRail: false, publishTransport: null, approvalDeadline: undefined });
     await open();

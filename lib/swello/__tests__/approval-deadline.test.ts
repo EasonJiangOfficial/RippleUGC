@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), log: vi.fn(), notify: vi.fn(), cancel: vi.fn(), ops: vi.fn() }));
+const m = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), log: vi.fn(), notify: vi.fn(), cancel: vi.fn(), ops: vi.fn(), ledger: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   scheduledPost: { findMany: m.findMany, findFirst: m.findFirst, updateMany: m.updateMany },
   swelloOperation: { findMany: m.ops },
   postLog: { create: m.log },
+  creditLedgerEntry: { findMany: m.ledger },
 } }));
 vi.mock("@/lib/notification-service", () => ({ createNotification: m.notify }));
 vi.mock("../remote-cancellation", () => ({ cancelSwelloGroupAndRefund: m.cancel }));
 const e = vi.hoisted(() => ({ reconcile: vi.fn(), close: vi.fn() }));
 vi.mock("../remote-edit", () => ({ reconcileRemoteSwelloEdit: e.reconcile, closeUnsentSwelloEdit: e.close }));
-import { APPROVAL_DEADLINE_LEAD_MS, approvalDeadlineForPost, cancelHeldBoostedPastDeadline, isApprovalTooLate, isParkedSwelloEdit, isPendingSwelloEdit, swelloApprovalDeadline, SWELLO_MAX_JITTER_MS } from "../approval-deadline";
+import { APPROVAL_DEADLINE_LEAD_MS, APPROVAL_DEADLINE_RETRY_MS, approvalDeadlineForPost, cancelHeldBoostedPastDeadline, isApprovalTooLate, isParkedSwelloEdit, isPendingSwelloEdit, isSwelloCancelStarted, swelloApprovalDeadline, SWELLO_MAX_JITTER_MS } from "../approval-deadline";
 
 const slot = new Date("2026-10-20T18:00:00Z");
 const schedule = (over: Record<string, unknown> = {}) => ({ id: "s1", action: "SCHEDULE", state: "RECEIPT_CONFIRMED", revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: slot, receiptConfirmedAt: slot, requestBody: { scheduled_for: slot.toISOString() }, remoteScheduledFor: new Date(slot.getTime() - 20 * 60_000), ...over }) as any;
@@ -79,9 +80,15 @@ describe("the deadline follows a Change Time", () => {
     const to = new Date(slot.getTime() - 5 * H).toISOString();
     expect(swelloApprovalDeadline({ scheduledAt: slot }, [schedule(), edit({ to })])).toEqual(new Date(Date.parse(to) - SWELLO_MAX_JITTER_MS - APPROVAL_DEADLINE_LEAD_MS));
   });
-  it("moved LATER and still unconfirmed: the old (earlier) time still decides", () => {
+  it("moved LATER, outcome unknown (it may never land): the old (earlier) time still decides", () => {
     const to = new Date(slot.getTime() + 5 * H).toISOString();
-    expect(swelloApprovalDeadline({ scheduledAt: slot }, [schedule(), edit({ to })])).toEqual(new Date(jittered - APPROVAL_DEADLINE_LEAD_MS));
+    for (const state of ["INTENT", "ATTEMPTING", "UNKNOWN"]) expect(swelloApprovalDeadline({ scheduledAt: slot }, [schedule(), edit({ to, state })])).toEqual(new Date(jittered - APPROVAL_DEADLINE_LEAD_MS));
+  });
+  it("moved LATER and answered by Swello (2xx) while its cached readback still shows the old time: the new time decides (K10)", () => {
+    const to = new Date(slot.getTime() + 5 * H).toISOString();
+    const deadline = new Date(Date.parse(to) - SWELLO_MAX_JITTER_MS - APPROVAL_DEADLINE_LEAD_MS);
+    expect(swelloApprovalDeadline({ scheduledAt: slot }, [schedule(), edit({ to })])).toEqual(deadline);
+    expect(isApprovalTooLate({ scheduledAt: slot }, [schedule(), edit({ to })], new Date(jittered - APPROVAL_DEADLINE_LEAD_MS + 61_000))).toBe(false);
   });
   it("moved LATER and confirmed: Swello's new jittered time decides, so the old deadline no longer cancels it", () => {
     const to = new Date(slot.getTime() + 5 * H).toISOString();
@@ -106,6 +113,18 @@ describe("the deadline follows a Change Time", () => {
   });
 });
 
+describe("isSwelloCancelStarted (K15)", () => {
+  const cancel = (state: string, scheduleOperationId = "s1") => ({ id: `c-${state}`, action: "CANCEL", state, revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: null, receiptConfirmedAt: null, requestBody: { scheduleOperationId }, remoteScheduledFor: null }) as any;
+  it("is true from the first CANCEL row of the live group, whatever its state", () => {
+    expect(isSwelloCancelStarted([schedule()])).toBe(false);
+    for (const state of ["INTENT", "CANCEL_ATTEMPTING", "CANCEL_UNKNOWN", "CANCEL_CONFIRMED"]) expect(isSwelloCancelStarted([schedule(), cancel(state)])).toBe(true);
+  });
+  it("ignores an older revision's cancellation", () => {
+    const rev2 = schedule({ id: "s2", revision: 2 });
+    expect(isSwelloCancelStarted([schedule(), cancel("CANCEL_CONFIRMED"), rev2])).toBe(false);
+  });
+});
+
 describe("approvalDeadlineForPost (GET)", () => {
   it("tooLate reads like the approve doors: true from the deadline on, before the sweep cancels", async () => {
     m.ops.mockResolvedValue([schedule()]);
@@ -125,59 +144,84 @@ describe("approvalDeadlineForPost (GET)", () => {
 });
 
 describe("cancelHeldBoostedPastDeadline (the 2-minute sweep)", () => {
-  const row = (id: string, ops = [schedule()]) => ({ id, userId: "creator", scheduledAt: slot, swelloOperations: ops });
+  const row = (id: string, ops = [schedule()]) => ({ id, userId: "creator", scheduledAt: slot, swelloOperations: ops.map(op => ({ createdAt: slot, ...op })), logs: [] as Array<{ createdAt: Date }> });
   const deadline = new Date(slot.getTime() - 20 * 60_000 - APPROVAL_DEADLINE_LEAD_MS);
   const after = () => new Date(deadline.getTime() + 61_000);
+  const cancelRow = (state: string, over: Record<string, unknown> = {}) => ({ id: `c-${state}`, action: "CANCEL", state, revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: null, receiptConfirmedAt: slot, requestBody: { scheduleOperationId: "s1" }, remoteScheduledFor: null, createdAt: slot, ...over });
+  const takenOff = [schedule(), cancelRow("CANCEL_CONFIRMED")];
   beforeEach(() => {
     vi.clearAllMocks();
     m.findMany.mockResolvedValue([row("held")]);
     m.findFirst.mockResolvedValue({ id: "held" });
-    m.cancel.mockResolvedValue({ status: "CANCELLED", refundedCredits: 1 });
+    m.cancel.mockResolvedValue({ status: "PENDING", results: [] });
+    m.ops.mockResolvedValue(takenOff);
+    m.ledger.mockResolvedValue([{ amountCredits: { toNumber: () => 1 } }]);
     m.updateMany.mockResolvedValue({ count: 1 });
     m.log.mockResolvedValue({});
     m.notify.mockResolvedValue({ ok: true });
   });
-  it("cancels at Swello, refunds, keeps the post held off the schedule and tells the creator once", async () => {
+  it("cancels at Swello held-only, keeps the post held (no status write), and tells the creator once with the live group's refund", async () => {
     expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "held", status: "CANCELLED", refundedCredits: 1 }]);
-    expect(m.findMany.mock.calls[0][0].where).toMatchObject({ status: "PENDING_APPROVAL", premiumRail: true, publishTransport: "SWELLO", targets: { some: { status: "PENDING_APPROVAL" } } });
-    expect(m.cancel).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "held" }, { fetch: undefined });
-    expect(m.updateMany).toHaveBeenCalledWith({ where: { id: "held", status: "CANCELLED", publishTransport: "SWELLO" }, data: { status: "PENDING_APPROVAL" } });
+    expect(m.findMany.mock.calls[0][0].where).toMatchObject({ status: "PENDING_APPROVAL", premiumRail: true, publishTransport: "SWELLO" });
+    expect(m.findMany.mock.calls[0][0].where.OR[0]).toMatchObject({ targets: { some: { status: "PENDING_APPROVAL" } } });
+    expect(m.cancel).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "held", heldOnly: true }, { fetch: undefined });
+    // K16: no CANCELLED -> PENDING_APPROVAL re-hold write exists any more.
+    expect(m.updateMany).not.toHaveBeenCalled();
+    expect(m.ledger.mock.calls[0][0].where.idempotencyKey.in).toEqual(["swello:remote-cancel:c-CANCEL_CONFIRMED", "swello:pristine-cancel:held"]);
     expect(m.notify).toHaveBeenCalledOnce();
     expect(m.notify).toHaveBeenCalledWith(expect.objectContaining({ userId: "creator", dedupeKey: "swello-approval-deadline:held:1", body: expect.stringContaining("1 credits were returned") }));
     expect(m.notify.mock.calls[0][0].body).toMatch(/ET/);
+    // The PostLog (the announced marker) is written after the notice.
+    expect(m.log.mock.invocationCallOrder[0]).toBeGreaterThan(m.notify.mock.invocationCallOrder[0]);
   });
   it("leaves a post alone before its deadline (and inside the sweep grace)", async () => {
     await cancelHeldBoostedPastDeadline({ now: () => new Date(deadline.getTime() + 30_000) });
     expect(m.cancel).not.toHaveBeenCalled();
   });
-  it("never cancels a post approved since the read", async () => {
-    m.findFirst.mockResolvedValue(null);
+  it("never cancels or announces a post approved since the read (the cancel refuses NOT_HELD under the lock)", async () => {
+    m.cancel.mockResolvedValue({ status: "NOT_HELD" });
     expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([]);
-    expect(m.cancel).not.toHaveBeenCalled();
-  });
-  it("does not restore or announce a cancellation Swello has not proven", async () => {
-    m.cancel.mockResolvedValue({ status: "PENDING", results: [] });
-    m.ops.mockResolvedValue([schedule()]);
-    expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "held", status: "PENDING" }]);
-    expect(m.updateMany).not.toHaveBeenCalled();
     expect(m.notify).not.toHaveBeenCalled();
   });
-  it("announces a group taken off Swello whose refused sibling kept the post from CANCELLED", async () => {
-    m.cancel.mockResolvedValue({ status: "PENDING", results: [] });
-    m.ops.mockResolvedValue([schedule(), { id: "c1", action: "CANCEL", state: "CANCEL_CONFIRMED", revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: null, receiptConfirmedAt: slot, requestBody: { scheduleOperationId: "s1" }, remoteScheduledFor: null }]);
-    expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "held", status: "CANCELLED", refundedCredits: 0 }]);
-    expect(m.notify).toHaveBeenCalledOnce();
+  it("does not announce a cancellation Swello has not proven", async () => {
+    m.ops.mockResolvedValue([schedule()]);
+    expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "held", status: "PENDING" }]);
+    expect(m.notify).not.toHaveBeenCalled();
   });
-  it("finds a held post whose unconfirmed Change Time may have moved it earlier (its scheduledAt is still the old one)", async () => {
+  it("never announces a post someone else decided meanwhile (a creator Cancel, a denial)", async () => {
+    m.findFirst.mockResolvedValue(null);
+    expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([]);
+    expect(m.notify).not.toHaveBeenCalled();
+    expect(m.log).not.toHaveBeenCalled();
+  });
+  it("finds a held post whose unconfirmed Change Time may have moved it earlier, and one taken off but not announced", async () => {
     await cancelHeldBoostedPastDeadline({ now: after });
-    expect(m.findMany.mock.calls[0][0].where.OR).toEqual([
+    const where = m.findMany.mock.calls[0][0].where;
+    expect(where.OR[0].OR).toEqual([
       { scheduledAt: { lte: expect.any(Date) } },
       { swelloOperations: { some: { action: "PATCH", OR: [{ state: { in: ["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING"] } }, { state: "REFUSED", refusalCode: { in: ["RATE_LIMITED", "TEMPORARILY_UNAVAILABLE"] }, leaseExpiresAt: { not: null } }] } } },
     ]);
+    expect(where.OR[1]).toEqual({ targets: { none: { status: "PENDING_APPROVAL" } }, swelloOperations: { some: { action: "CANCEL", state: "CANCEL_CONFIRMED", updatedAt: { gte: expect.any(Date) } } } });
   });
-  it("reads an in-flight Change Time back before cancelling; confirmed later, the post is left alone", async () => {
+  it("K16: announces a take-off a failed notice left unannounced, once; never one already announced", async () => {
+    m.findMany.mockResolvedValue([row("off", takenOff)]);
+    expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "off", status: "CANCELLED", refundedCredits: 1 }]);
+    expect(m.cancel).not.toHaveBeenCalled();
+    expect(m.notify).toHaveBeenCalledOnce();
+    vi.clearAllMocks();
+    m.findMany.mockResolvedValue([{ ...row("off", takenOff), logs: [{ createdAt: new Date(slot.getTime() + 1) }] }]);
+    expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([]);
+    expect(m.notify).not.toHaveBeenCalled();
+  });
+  it("K16: a notice that was not recorded is an error, retried later (the PostLog marker is not written)", async () => {
+    m.notify.mockResolvedValue({ ok: false, error: "db" });
+    m.findMany.mockResolvedValue([row("silent")]);
+    expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "silent", status: "ERROR" }]);
+    expect(m.log).not.toHaveBeenCalled();
+  });
+  it("reads an in-flight Change Time (outcome unknown) back before cancelling; confirmed later, the post is left alone", async () => {
     const later = new Date(slot.getTime() + 6 * 3_600_000);
-    const pending = { id: "e1", action: "PATCH", state: "RECEIPT_PENDING", revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: null, receiptConfirmedAt: null, refusalCode: null, leaseExpiresAt: null, remoteScheduledFor: null, requestBody: { scheduleOperationId: "s1", patch: { scheduled_for: later.toISOString() } } };
+    const pending = { id: "e1", action: "PATCH", state: "UNKNOWN", revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: null, receiptConfirmedAt: null, refusalCode: null, leaseExpiresAt: null, remoteScheduledFor: null, requestBody: { scheduleOperationId: "s1", patch: { scheduled_for: later.toISOString() } } };
     m.findMany.mockResolvedValue([row("held", [schedule(), pending])]);
     m.ops.mockResolvedValue([schedule(), { ...pending, state: "RECEIPT_CONFIRMED", receiptConfirmedAt: slot, remoteScheduledFor: later }]);
     e.reconcile.mockResolvedValue({ status: "RECEIPT_CONFIRMED" });
@@ -185,20 +229,62 @@ describe("cancelHeldBoostedPastDeadline (the 2-minute sweep)", () => {
     expect(e.reconcile).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "held" }, "e1", { fetch: undefined });
     expect(m.cancel).not.toHaveBeenCalled();
   });
+  it("K10: a Change Time Swello answered (RECEIPT_PENDING) to a later time is not cancelled at the old deadline, and needs no readback", async () => {
+    const later = new Date(slot.getTime() + 6 * 3_600_000);
+    const answered = { id: "e1", action: "PATCH", state: "RECEIPT_PENDING", revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: null, receiptConfirmedAt: null, refusalCode: null, leaseExpiresAt: null, remoteScheduledFor: null, requestBody: { scheduleOperationId: "s1", patch: { scheduled_for: later.toISOString() } } };
+    m.findMany.mockResolvedValue([row("held", [schedule(), answered])]);
+    expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([]);
+    expect(e.reconcile).not.toHaveBeenCalled();
+    expect(m.cancel).not.toHaveBeenCalled();
+  });
   it("closes a Change Time journalled but never sent (death between journal and claim), then cancels on time", async () => {
     const stranded = { id: "e1", action: "PATCH", state: "INTENT", revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: null, receiptConfirmedAt: null, refusalCode: null, leaseExpiresAt: null, remoteScheduledFor: null, requestBody: { scheduleOperationId: "s1", patch: { caption: "new" } } };
     m.findMany.mockResolvedValue([row("held", [schedule(), stranded])]);
-    m.ops.mockResolvedValue([schedule(), { ...stranded, state: "REFUSED", refusalCode: "NOT_SENT" }]);
+    m.ops.mockResolvedValueOnce([schedule(), { ...stranded, state: "REFUSED", refusalCode: "NOT_SENT" }]).mockResolvedValue([...takenOff, { ...stranded, state: "REFUSED", refusalCode: "NOT_SENT" }]);
     e.close.mockResolvedValue(true);
     expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "held", status: "CANCELLED", refundedCredits: 1 }]);
     expect(e.close).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "held" }, "e1", new Date(after().getTime() - 60_000));
     expect(e.reconcile).not.toHaveBeenCalled();
     expect(m.cancel).toHaveBeenCalledOnce();
   });
+  it("counts a sibling the take-off retired unsent, never a refused sibling's share (returned and told at its refusal)", async () => {
+    m.ops.mockResolvedValue([schedule(), cancelRow("CANCEL_CONFIRMED"), schedule({ id: "s2", accountMappingId: "m2", state: "REFUSED", refusalCode: "CANCELLED_BEFORE_SEND", remoteContentId: null, remotePostId: null }), schedule({ id: "s3", accountMappingId: "m3", state: "REFUSED", refusalCode: "VIDEO_UNREACHABLE", remoteContentId: null, remotePostId: null })]);
+    await cancelHeldBoostedPastDeadline({ now: after });
+    expect(m.ledger.mock.calls[0][0].where.idempotencyKey.in).toEqual(["swello:remote-cancel:c-CANCEL_CONFIRMED", "swello:share:s2", "swello:pristine-cancel:held"]);
+  });
+  it("announces a pristine group (never sent) taken off at once, with no CANCEL rows", async () => {
+    m.cancel.mockResolvedValue({ status: "CANCELLED", refundedCredits: 1 });
+    m.ops.mockResolvedValue([schedule({ state: "INTENT", remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptConfirmedAt: null, receiptObservedAt: null })]);
+    expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "held", status: "CANCELLED", refundedCredits: 1 }]);
+    expect(m.notify).toHaveBeenCalledOnce();
+  });
   it("one refusal never blocks the next held post", async () => {
     m.findMany.mockResolvedValue([row("a"), row("b")]);
-    m.findFirst.mockImplementation(async ({ where }: any) => ({ id: where.id }));
     m.cancel.mockRejectedValueOnce(new Error("MUTATION_PENDING"));
     expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "a", status: "ERROR" }, { postId: "b", status: "CANCELLED", refundedCredits: 1 }]);
+  });
+  it("K1: a refusing row backs off; a stuck one (every live DELETE locked, waiting out its Retry-After, refused outright or already posted) is skipped; neither takes a batch slot from the next post", async () => {
+    const stuck = (state: string, over: Record<string, unknown> = {}, name = state) => row(`stuck-${name}`, [schedule(), cancelRow(state, { receiptConfirmedAt: null, ...over })]);
+    m.findMany.mockResolvedValue([
+      stuck("CANCEL_LOCKED"),
+      stuck("CANCEL_UNKNOWN", { leaseExpiresAt: new Date(after().getTime() + 30 * 60_000) }, "waiting"),
+      stuck("CANCEL_UNKNOWN", { refusalCode: "REFUSED:UNAUTHORIZED", leaseExpiresAt: null }, "refused"),
+      stuck("CANCEL_UNCHANGED"), row("refusing"), row("next"),
+    ]);
+    m.cancel.mockImplementation(async ({ scheduledPostId }: { scheduledPostId: string }) => { if (scheduledPostId === "refusing") throw new Error("INVALID_GROUP"); return { status: "PENDING", results: [] }; });
+    expect(await cancelHeldBoostedPastDeadline({ now: after, limit: 1 })).toEqual([{ postId: "refusing", status: "ERROR" }]);
+    expect(await cancelHeldBoostedPastDeadline({ now: after, limit: 1 })).toEqual([{ postId: "next", status: "CANCELLED", refundedCredits: 1 }]);
+    expect(m.cancel.mock.calls.map(([input]) => input.scheduledPostId)).toEqual(["refusing", "next"]);
+    // After the backoff the refusing row is tried again.
+    m.cancel.mockClear();
+    await cancelHeldBoostedPastDeadline({ now: () => new Date(after().getTime() + APPROVAL_DEADLINE_RETRY_MS + 1), limit: 1 });
+    expect(m.cancel.mock.calls.map(([input]) => input.scheduledPostId)).toEqual(["refusing"]);
+  });
+  it("K2: a DELETE with no clear answer is not stuck: once its lease or Retry-After ran out the sweep calls the cancel again, which re-sends it", async () => {
+    const lost = (name: string, over: Record<string, unknown>) => row(name, [schedule(), cancelRow("CANCEL_UNKNOWN", { receiptConfirmedAt: null, ...over })]);
+    m.findMany.mockResolvedValue([lost("no-lease", { leaseExpiresAt: null }), lost("lease-over", { leaseExpiresAt: new Date(after().getTime() - 1) }), lost("crashed", { state: "CANCEL_ATTEMPTING", leaseExpiresAt: new Date(after().getTime() - 1) })]);
+    m.cancel.mockResolvedValue({ status: "PENDING", results: [] });
+    await cancelHeldBoostedPastDeadline({ now: after });
+    expect(m.cancel.mock.calls.map(([input]) => input.scheduledPostId)).toEqual(["no-lease", "lease-over", "crashed"]);
   });
 });

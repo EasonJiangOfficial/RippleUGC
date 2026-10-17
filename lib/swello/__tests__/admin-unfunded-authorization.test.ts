@@ -119,6 +119,7 @@ const db: any = {
     findMany: async ({ where }: any) => s.ops.filter(o => o.scheduledPostId === where.scheduledPostId).sort((a, b) => (a.id < b.id ? -1 : 1)),
     findUnique: async ({ where }: any) => s.ops.find(o => o.id === where.id) ?? null,
     update: async ({ where, data }: any) => bump(s.ops.find(o => o.id === where.id), data),
+    create: async ({ data }: any) => { const row = { id: `retired_${s.ops.length}`, version: 0, firstAttemptAt: null, attemptToken: null, leaseExpiresAt: null, authorizationSnapshot: null, ...data }; s.ops.push(row); return row; },
     updateMany: async ({ where, data }: any) => {
       const rows = s.ops.filter(o => where.id.in.includes(o.id) && o.state === where.state && o.authorizationSnapshot === null);
       // Postgres stores JSON: every row gets its own round-tripped copy.

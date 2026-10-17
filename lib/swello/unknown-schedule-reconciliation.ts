@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { createNotification } from "@/lib/notification-service";
-import { SwelloClient } from "./client";
+import { SwelloClient, type SwelloUnparsedRow } from "./client";
 import type { SwelloConfig } from "./config";
 import type { SwelloPost } from "./types";
 import { parseSwelloScheduleAuthorization } from "./authorization";
@@ -10,6 +10,8 @@ import { refundUnpostedSwelloGroupInTx, swelloAccountLabels } from "./remote-can
 import { isDeadSwelloSchedule, isNotLiveSwelloSchedule, SWELLO_RETRY_PREFIX } from "./errors";
 import { swelloRefusalCopy } from "./refusal-copy";
 import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
 const TX = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 /** Swello resolves a stuck submission after 10 minutes (GET /v1/capabilities
@@ -27,7 +29,9 @@ export type UnknownScheduleResult = { checked: number; received: number; notRece
 
 /** What a SCHEDULE attempt with no remote IDs looks like in the feed. */
 export type UncertainSchedule = { id: string; firstAttemptAt: Date | null; remoteAccountId: number; requestBody: Prisma.JsonValue; accountMapping: { platform: string } };
-export type ScheduleFeed = { rows: SwelloPost[]; complete: boolean };
+/** `unparsed`: rows the strict schema could not read (raw identity fields
+ * only). One that could be the operation's post rules out absence. */
+export type ScheduleFeed = { rows: SwelloPost[]; complete: boolean; unparsed?: SwelloUnparsedRow[] };
 export type ScheduleEvidence = { verdict: "received"; match: { id: string; content_id: number; scheduledFor?: Date } } | { verdict: "not_received" } | { verdict: "unresolved" };
 
 /** UTC date one day before the earliest attempt: covers `since` read as a
@@ -41,18 +45,20 @@ export function swelloFeedSince(attempts: Array<Date | null>, now: Date): string
  * Rows that already belong to another of our operations are removed. */
 export async function readSwelloScheduleFeed(client: SwelloClient, query: { status: "all" | "scheduled"; since: string }, maxPages = MAX_PAGES): Promise<ScheduleFeed> {
   const rows: SwelloPost[] = [];
+  const unparsed: NonNullable<ScheduleFeed["unparsed"]> = [];
   const cursors = new Set<string>();
   let cursor: string | undefined, complete = false;
   for (let page = 0; page < maxPages; page++) {
     const result = await client.postsPage({ ...query, limit: 500, ...(cursor ? { cursor } : {}) });
     rows.push(...result.rows);
+    unparsed.push(...(result.unparsed ?? []));
     if (!result.hasMore) { complete = true; break; }
     if (!result.nextCursor || cursors.has(result.nextCursor)) break;
     cursors.add(result.nextCursor); cursor = result.nextCursor;
   }
   const known = rows.length ? await prisma.swelloOperation.findMany({ where: { remotePostId: { in: [...new Set(rows.map(row => row.id))] } }, select: { remotePostId: true } }) : [];
   const owned = new Set(known.map(row => row.remotePostId));
-  return { rows: rows.filter(row => !owned.has(row.id)), complete };
+  return { rows: rows.filter(row => !owned.has(row.id)), complete, unparsed };
 }
 
 /** Documented fields only (platform, account_id, requested/jittered time,
@@ -65,7 +71,19 @@ export function swelloScheduleEvidence(op: UncertainSchedule, feed: ScheduleFeed
   if (!Number.isFinite(requested) || !op.firstAttemptAt) return { verdict: "unresolved" };
   const platform = op.accountMapping.platform.toLowerCase();
   const exact: Array<{ id: string; content_id: number; scheduledFor?: Date }> = [];
-  let ambiguous = 0;
+  // A row Ripple could not read is this post unless its own platform, account
+  // or time says otherwise (K6: a 'processing' row read as absence was
+  // refunded and could be sent twice). The same time rule as a readable row,
+  // so one unreadable row of someone else's post never blocks every send on
+  // its platform. Unsupported platforms never match.
+  const time = (value: unknown) => typeof value === "string" ? Date.parse(value) : NaN;
+  let ambiguous = (feed.unparsed ?? []).filter(row => {
+    if (typeof row.platform === "string" && row.platform.toLowerCase() !== platform) return false;
+    if (Number.isInteger(row.account_id) && row.account_id !== op.remoteAccountId) return false;
+    const posted = time(row.posted_at), requestedFor = time(row.requested_for), scheduledFor = time(row.scheduled_for);
+    if (Number.isFinite(posted) && posted < op.firstAttemptAt!.getTime() - 60_000) return false;
+    return Number.isFinite(requestedFor) ? requestedFor === requested : !Number.isFinite(scheduledFor) || Math.abs(scheduledFor - requested) <= JITTER_MS;
+  }).length;
   for (const row of feed.rows) {
     const extra = row as Record<string, unknown>;
     if (row.platform !== platform || (row.account_id !== undefined && row.account_id !== op.remoteAccountId)) continue;
@@ -125,6 +143,7 @@ export async function reconcileUnknownSwelloSchedules(
     if (options.dryRun || evidence.verdict === "unresolved") {
       result.plan.push({ operationId: op.id, verdict: evidence.verdict, ...(match ? { remotePostId: match.id } : {}) });
       result[evidence.verdict === "not_received" ? "notReceived" : evidence.verdict]++;
+      if (!options.dryRun) await keepUnresolved(op, clock());
       continue;
     }
     const applied = await settleUncertainSwelloSchedule(op, evidence, clock);
@@ -132,6 +151,18 @@ export async function reconcileUnknownSwelloSchedules(
     result[applied === "not_received" ? "notReceived" : applied]++;
   }
   return result;
+}
+
+/** An attempt the feed could not settle goes to the back of the oldest-first
+ * page, so five that never settle cannot starve every newer one; once its slot
+ * (plus Swello's jitter) has passed, a person is told: nothing else will
+ * refund, notify or resend it (K6). */
+async function keepUnresolved(op: { id: string; version: number; requestBody: Prisma.JsonValue }, now: Date) {
+  await prisma.swelloOperation.updateMany({ where: { id: op.id, version: op.version }, data: { updatedAt: now } });
+  const body = op.requestBody && typeof op.requestBody === "object" && !Array.isArray(op.requestBody) ? op.requestBody as Record<string, unknown> : {};
+  const slot = typeof body.scheduled_for === "string" ? Date.parse(body.scheduled_for) : NaN;
+  // recordAlert never throws, and keeps one open row per operation.
+  if (Number.isFinite(slot) && now.getTime() > slot + JITTER_MS) await recordAlert({ severity: "ERROR", source: ALERT_SOURCES.SWELLO_RECONCILIATION, code: ALERT_CODES.BOOSTED_SEND_UNRESOLVED, message: "A Boosted send whose answer was lost is still unresolved after its posting time. Check the post at the posting partner.", entityType: "SwelloOperation", entityId: op.id });
 }
 
 /** Apply received / not_received evidence to one uncertain attempt under the

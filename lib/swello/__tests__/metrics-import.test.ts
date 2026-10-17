@@ -34,7 +34,11 @@ it("imports documented content and stable post identity without a GET account_id
   expect(await run(now.toISOString(), { observation: documented })).toEqual({ status: "APPLIED" });
   expect(update).toHaveBeenCalledWith({ where: { id: "platform-post" }, data: { swelloMetricsAsOf: now, viewCount: 8, viewsSyncedAt: now } });
 });
-it.each([{ account_id: 99 }, { content_id: 99 }, { content_id: undefined }, { id: "instagram_foreign" }, { url: "https://www.instagram.com/reel/foreign/" }])("refuses conflicting identity %j", async patch => {
+it.each([null, "REF"])("K19: an echoed client_reference of %j is no contradiction", async echo => {
+  const { documented } = publishedFixture();
+  expect(await run(now.toISOString(), { observation: { ...documented, client_reference: echo } })).toEqual({ status: "APPLIED" });
+});
+it.each([{ account_id: 99 }, { content_id: 99 }, { content_id: undefined }, { id: "instagram_foreign" }, { url: "https://www.instagram.com/reel/foreign/" }, { client_reference: "foreign" }])("refuses conflicting identity %j", async patch => {
   const { documented, update } = publishedFixture();
   expect(await run(now.toISOString(), { observation: { ...documented, ...patch } })).toEqual({ status: "REFUSED" });
   expect(update).not.toHaveBeenCalled();

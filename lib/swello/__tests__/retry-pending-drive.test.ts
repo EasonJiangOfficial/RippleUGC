@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ findMany: vi.fn(), updateMany: vi.fn(), submit: vi.fn(), postLogCreate: vi.fn(), targetUpdateMany: vi.fn(), lastBlock: vi.fn(), deadlineSweep: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { scheduledPost: { findMany: mocks.findMany, updateMany: mocks.updateMany }, postTarget: { updateMany: mocks.targetUpdateMany }, postLog: { create: mocks.postLogCreate } } }));
 vi.mock("../ready-post", () => ({ submitReadySwelloPost: mocks.submit, lastSwelloBlockReason: mocks.lastBlock, isLastingSwelloBlock: (reason: string) => !["SOURCE_CHANGED", "DISABLED"].includes(reason), isPostSettingsSwelloBlock: (reason: string) => ["UNSUPPORTED_SETTINGS", "UNSUPPORTED_FACEBOOK"].includes(reason) }));
-vi.mock("../approval-deadline", () => ({ cancelHeldBoostedPastDeadline: mocks.deadlineSweep }));
+vi.mock("../approval-deadline", async (original) => ({ ...(await original<typeof import("../approval-deadline")>()), cancelHeldBoostedPastDeadline: mocks.deadlineSweep }));
 const notify = vi.fn();
 vi.mock("@/lib/notification-service", () => ({ createNotification: (...args: unknown[]) => notify(...args) }));
 
@@ -164,4 +164,25 @@ it("a lasting block that clears outside the post (credits) keeps rotating", asyn
   await retryPendingDriveSwelloPosts();
   expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { updatedAt: expect.any(Date) } }));
   expect(mocks.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
+});
+
+// K8 (edge hunt 2026-10-17): sending a held row past its approval cutoff only
+// creates a post the deadline sweep must cancel again, racing Swello's lock.
+it("never sends a HELD row past its approval cutoff (its time minus the full jitter minus 3h): FAILED with the approval sentence", async () => {
+  mocks.findMany.mockResolvedValue([{ id: "held", userId: "creator", scheduledAt: new Date(Date.now() + 3.5 * 3_600_000), status: "PENDING_APPROVAL" }]);
+  mocks.lastBlock.mockResolvedValue("CREDIT_REFUSED");
+  await retryPendingDriveSwelloPosts();
+  expect(mocks.submit).not.toHaveBeenCalled();
+  expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
+  expect(notify.mock.calls[0][0].body).toMatch(/no longer be approved in time: approval was needed by .+ ET/);
+  expect(notify.mock.calls[0][0].body).not.toMatch(/credits/);
+});
+it("still sends a HELD row before its cutoff, and a SCHEDULED row at the same lead", async () => {
+  mocks.findMany.mockResolvedValue([
+    { id: "early", userId: "creator", scheduledAt: new Date(Date.now() + 5 * 3_600_000), status: "PENDING_APPROVAL" },
+    { id: "approved", userId: "creator", scheduledAt: new Date(Date.now() + 3.5 * 3_600_000), status: "SCHEDULED" },
+  ]);
+  await retryPendingDriveSwelloPosts();
+  expect(mocks.submit.mock.calls.map(([input]) => input.scheduledPostId)).toEqual(["early", "approved"]);
+  expect(notify).not.toHaveBeenCalled();
 });

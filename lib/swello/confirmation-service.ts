@@ -3,9 +3,10 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { validateSwelloScheduleClaimInTx } from "./authorized-claim";
-import { readConfirmationWarningCodes } from "./confirmation-warning-codes";
+import { normalizeConfirmationWarningCodes, readConfirmationWarningCodes } from "./confirmation-warning-codes";
 import { swelloScheduleDispatchConfig } from "./config";
 import { sendSwelloConfirmation, type ConfirmationSendResult } from "./confirmation-sender";
+import { refundSkippedFacebookCrosspost } from "./remote-cancellation";
 
 export class SwelloConfirmationRefusal extends Error {
   constructor(readonly reason: "NOT_FOUND" | "DISABLED" | "STALE_CONFIRMATION") { super(`Swello confirmation refused: ${reason}`); }
@@ -52,7 +53,14 @@ export async function confirmSwelloWarnings(input: ConfirmationInput, dependenci
   }
   if ("prior" in claim) return { status: displayState(claim.prior!, clock()) };
   const outcome = await sendSwelloConfirmation(claim.operation!, claim.platform!, claim.attempt!.idempotencyKey, dependencies);
-  return recordConfirmationResult(input, claim.attempt!.id, claim.attempt!.attemptToken, outcome, clock());
+  const result = await recordConfirmationResult(input, claim.attempt!.id, claim.attempt!.attemptToken, outcome, clock());
+  // K14: the receipt says Facebook was skipped, or says nothing after the
+  // creator confirmed facebook_not_linked. That Facebook unit comes back once.
+  const warned = normalizeConfirmationWarningCodes((claim.attempt!.warningEvidence as { codes?: unknown } | null)?.codes)?.includes("facebook_not_linked") === true;
+  if (result.status === "RECEIPT_PENDING" && outcome.status === "RECEIPT_PENDING" && (outcome.facebookCrosspost === false || (outcome.facebookCrosspost === undefined && warned))) {
+    await refundSkippedFacebookCrosspost({ userId: input.userId, operationId: input.operationId, remotePostId: outcome.remotePostId });
+  }
+  return result;
 }
 
 async function recordConfirmationResult(input: ConfirmationInput, attemptId: string, token: string, outcome: ConfirmationSendResult, now: Date) {

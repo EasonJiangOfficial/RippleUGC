@@ -114,6 +114,13 @@ const POSTS = [
   makePost("p-outside", "Boosted outside the window", BOOSTED_CHANGE_FREEZE_MS + 30 * MIN),
   // A NORMAL post inside the window is untouched — nobody is holding a phone.
   makePost("p-normal", "Normal inside the window", 30 * MIN, { premiumRail: false }),
+  // K20: a held post the approval-deadline sweep took off the partner's
+  // schedule (every target CANCELLED). The partner does not have it.
+  makePost("p-off", "Boosted taken off the schedule", 2 * 60 * MIN, {
+    status: "PENDING_APPROVAL",
+    publishTransport: "SWELLO",
+    targets: ["INSTAGRAM", "TIKTOK", "YOUTUBE"].map((platform) => ({ status: "CANCELLED", viewCount: null, connectedAccount: { platform } })),
+  }),
 ];
 
 const fetchMock = vi.fn();
@@ -157,6 +164,14 @@ describe("planner row delete — the boosted change freeze", () => {
     expect(btn).not.toBeNull();
     expect(btn!.disabled).toBe(false);
     expect(btn!.getAttribute("title")).toBeNull();
+  });
+
+  it("leaves the X live on a partner post with nothing still scheduled, and never says the partner has it", async () => {
+    const btn = await deleteButtonFor("Boosted taken off the schedule");
+    expect(btn).not.toBeNull();
+    expect(btn!.disabled).toBe(false);
+    expect(btn!.getAttribute("title")).toBeNull();
+    expect(document.body.textContent).not.toContain("Our partner already has it");
   });
 
   it("leaves a NORMAL post inside 3 hours fully deletable", async () => {
@@ -224,6 +239,19 @@ describe("boostedFreezeLockReason", () => {
     expect(
       boostedFreezeLockReason({ premiumRail: true, scheduledAt: at(-60 * MIN) }, now),
     ).toBeNull();
+  });
+
+  it("never locks a partner post with no target still scheduled; fails closed without statuses", () => {
+    const off = (statuses: Array<string | undefined>, publishTransport: string | null = "SWELLO") =>
+      boostedFreezeLockReason({ premiumRail: true, scheduledAt: at(MIN), publishTransport, targets: statuses.map((status) => ({ status })) }, now);
+    expect(off(["CANCELLED", "CANCELLED", "FAILED"])).toBeNull();
+    expect(off(["FAILED"], "SWELLO_PENDING")).toBeNull();
+    // Still scheduled at the partner, a status unknown, no targets, or not a partner post: locked.
+    expect(off(["CANCELLED", "SCHEDULED"])).toBe(BOOSTED_FREEZE_LOCK_COPY);
+    expect(off(["CANCELLED", "PENDING_APPROVAL"])).toBe(BOOSTED_FREEZE_LOCK_COPY);
+    expect(off(["CANCELLED", undefined])).toBe(BOOSTED_FREEZE_LOCK_COPY);
+    expect(off([])).toBe(BOOSTED_FREEZE_LOCK_COPY);
+    expect(off(["CANCELLED"], null)).toBe(BOOSTED_FREEZE_LOCK_COPY);
   });
 
   it("never locks a normal post, however close", () => {

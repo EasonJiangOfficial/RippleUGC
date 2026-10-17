@@ -14,6 +14,7 @@ import { validateSwelloScheduleInput } from "./client";
 import { swelloScheduleDispatchConfig } from "./config";
 import { readConfirmationWarningCodes } from "./confirmation-warning-codes";
 import { currentSwelloScheduleGroup, isDeadSwelloSchedule } from "./errors";
+import { facebookSkipRefundsInTx } from "./billing-allocation";
 
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const PROGRESS_STATES = new Set(["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED"]);
@@ -102,8 +103,12 @@ export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClie
       // The parser validated the immutable allocation against this source;
       // preserve legacy charges instead of repricing at dispatch/retry time.
       // An exempt stamp requires 0, so its funding must still net 0 here.
-      const required = stamp.credit.required;
-      if (freshAccount?.status === "FROZEN" || (await creditSpendRefusal(tx)).refused || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded !== funding.alreadyRefundedCredits || funding.chargedCredits - funding.alreadyRefundedCredits !== required) return refuse("FUNDING_CHANGED");
+      // K14: a Facebook unit Swello skipped came back at its receipt; it is the
+      // one refund a live group may carry. Refunds only add, so matching
+      // totals mean there is none to read. Any other refund is still drift.
+      const skipped = stamp.credit.refunded === funding.alreadyRefundedCredits ? 0 : [...(await facebookSkipRefundsInTx(tx, group.map(op => op.id))).values()].reduce((a, b) => a + b, 0);
+      const required = stamp.credit.required - skipped;
+      if (freshAccount?.status === "FROZEN" || (await creditSpendRefusal(tx)).refused || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded + skipped !== funding.alreadyRefundedCredits || funding.chargedCredits - funding.alreadyRefundedCredits !== required) return refuse("FUNDING_CHANGED");
       const beforeLease = clock();
       if (!Number.isFinite(beforeLease.getTime())) return refuse("INVALID_AUTHORIZATION");
       const lead = Date.parse(source.scheduledAt) - beforeLease.getTime();

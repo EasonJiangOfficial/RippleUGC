@@ -1,5 +1,5 @@
 import type { SwelloClient } from "./client";
-import type { SwelloPost, SwelloPlatform } from "./types";
+import { swelloReferenceAgrees, type SwelloPost, type SwelloPlatform } from "./types";
 
 export interface MetricsReadInput {
   client: Pick<SwelloClient, "posts">;
@@ -32,7 +32,7 @@ export async function readSwelloMetrics(input: MetricsReadInput): Promise<Metric
       ids.add(row.id);
       // This is a multi-account history feed, not an exact-reference lookup.
       if (row.id !== expected.remotePostId) continue;
-      if ((row.account_id !== undefined && row.account_id !== expected.remoteAccountId) || row.content_id !== expected.remoteContentId || row.platform.toUpperCase() !== expected.platform || ("client_reference" in row && row.client_reference !== expected.clientReference)) return result;
+      if ((row.account_id !== undefined && row.account_id !== expected.remoteAccountId) || row.content_id !== expected.remoteContentId || row.platform.toUpperCase() !== expected.platform || !swelloReferenceAgrees(row.client_reference, expected.clientReference)) return result;
       match = row;
       // Envelope observation time, not a per-post scrape freshness claim.
       measuredAt = page.data.metrics_as_of;

@@ -92,7 +92,8 @@ describe("B4: one posts page, every row parsed on its own", () => {
   };
   it("skips a malformed or unsupported row instead of failing the page, and bounds the query with since", async () => {
     const { client, fetcher } = setup({ data: { object: "list", has_more: false, next_cursor: null, posts: [good, { ...good, id: "snap_1", platform: "snapchat" }, { id: 7 }, { ...good, id: "instagram_2", status: "invented" }] } });
-    expect(await client.postsPage({ status: "all", since: "2026-10-04", limit: 500 })).toEqual({ rows: [expect.objectContaining({ id: "instagram_1" })], hasMore: false, nextCursor: null, skipped: 3 });
+    expect(await client.postsPage({ status: "all", since: "2026-10-04", limit: 500 })).toEqual({ rows: [expect.objectContaining({ id: "instagram_1" })], hasMore: false, nextCursor: null, skipped: 3,
+      unparsed: [{ platform: "snapchat", account_id: 1, posted_at: null }, { platform: undefined, account_id: undefined }, { platform: "instagram", account_id: 1, posted_at: null }] });
     expect(String(fetcher.mock.calls[0][0])).toBe("https://api.swello.ai/v1/posts?since=2026-10-04&limit=500&status=all");
   });
   it("accepts a list envelope without total or metrics_as_of", async () => {

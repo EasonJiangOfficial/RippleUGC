@@ -5,7 +5,8 @@ import { createNotification } from "@/lib/notification-service";
 import type { Prisma } from "@prisma/client";
 import { BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import { swelloRefusalCopy } from "./refusal-copy";
-import { cancelHeldBoostedPastDeadline } from "./approval-deadline";
+import { cancelHeldBoostedPastDeadline, easternLabel, swelloApprovalDeadline } from "./approval-deadline";
+import { recoverSwelloCancellations } from "./remote-cancellation";
 
 export interface PendingDriveRetryResult {
   postId: string;
@@ -47,7 +48,7 @@ export async function retryPendingDriveSwelloPosts(
       ...(options.userId ? { userId: options.userId } : {}),
       ...RETRYABLE_PENDING,
     },
-    select: { id: true, userId: true, scheduledAt: true },
+    select: { id: true, userId: true, scheduledAt: true, status: true },
     orderBy: [{ updatedAt: "asc" }, { scheduledAt: "asc" }],
     take: limit,
   });
@@ -68,14 +69,23 @@ export async function retryPendingDriveSwelloPosts(
       }).catch(() => undefined);
       return true;
     };
+    // A held post that never reached Swello is past its approval cutoff once
+    // its time minus Swello's full jitter is under 3h away (owner 2026-10-17).
+    // It can no longer be approved for this time, so sending it now would only
+    // create a post the deadline sweep must cancel again, racing Swello's lock
+    // (K8): it is not sent, and the creator picks a new time.
+    const cutoff = row.status === "PENDING_APPROVAL" ? swelloApprovalDeadline(row, []) : null;
+    const pastCutoff = !!cutoff && Date.now() >= cutoff.getTime();
     const failLeadTime = async () => {
       if (!(await failNeverSent())) return;
       // B7: say the REAL reason it never went out, when one was persisted.
-      const blocked = await lastSwelloBlockReason(row.id).catch(() => null);
+      const blocked = pastCutoff ? null : await lastSwelloBlockReason(row.id).catch(() => null);
       const cause = blocked && blocked !== "LEAD_TIME" && isLastingSwelloBlock(blocked) ? blocked : null;
       const body = cause
         ? `It could not be scheduled with the posting partner in time. ${swelloRefusalCopy(cause)} Then pick a new time at least 3 hours ahead.`
-        : "Boosted posting needs at least 3 hours of lead time. Pick a later time in the post to schedule it again.";
+        : pastCutoff
+          ? `It can no longer be approved in time: approval was needed by ${easternLabel(cutoff!)}, so it was not sent to the posting partner. Pick a later time in the post to schedule it again.`
+          : "Boosted posting needs at least 3 hours of lead time. Pick a later time in the post to schedule it again.";
       await prisma.postLog.create({ data: {
         scheduledPostId: row.id,
         level: "WARN",
@@ -91,7 +101,7 @@ export async function retryPendingDriveSwelloPosts(
         dedupeKey: `swello-drive-lead-time:${row.id}:${row.scheduledAt.getTime()}`,
       }).catch(() => undefined);
     };
-    if (row.scheduledAt.getTime() - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS) {
+    if (row.scheduledAt.getTime() - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS || pastCutoff) {
       try {
         await failLeadTime();
         results.push({ postId: row.id, result: { status: "BLOCKED", reason: "LEAD_TIME" } });
@@ -137,6 +147,11 @@ export async function retryPendingDriveSwelloPosts(
   // approved by its deadline is cancelled there, refunded and announced.
   await cancelHeldBoostedPastDeadline({ ...(options.userId ? { userId: options.userId } : {}), limit }).catch((err) => {
     console.error("[swello.approval_deadline] sweep failed; next tick retries", err);
+  });
+  // Same tick: a cancel or denial whose DELETE never got its answer, or whose
+  // sibling reached Swello after it, is finished here (K2/K3/K12).
+  await recoverSwelloCancellations({ ...(options.userId ? { userId: options.userId } : {}), limit }).catch((err) => {
+    console.error("[swello.cancel_recovery] sweep failed; next tick retries", err);
   });
   return results;
 }

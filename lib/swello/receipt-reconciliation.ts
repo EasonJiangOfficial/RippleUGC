@@ -5,7 +5,7 @@ import { swelloConfig, type SwelloConfig } from "./config";
 import { confirmSwelloScheduleReceiptInTx, lockSwelloOperationScopeInTx, SwelloJournalRefusal } from "./operation-journal";
 import { reconcileRemoteSwelloEdit } from "./remote-edit";
 import { reconcileUnknownSwelloSchedules, swelloFeedSince } from "./unknown-schedule-reconciliation";
-import type { SwelloPost } from "./types";
+import { swelloReferenceAgrees, type SwelloPost } from "./types";
 
 const txOptions = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const DEFAULT_BUDGET = { maxOperations: 10, maxRequests: 6, maxDurationMs: 30_000 };
@@ -42,7 +42,7 @@ export async function reconcileObservedSwelloReceipts(config: SwelloConfig, budg
       for (const post of page.rows) {
         const operation = batch.find(op => op.remotePostId === post.id);
         if (!operation) continue; // a foreign row says nothing about ours
-        const identical = (post.account_id === undefined || post.account_id === operation.remoteAccountId) && post.content_id === operation.remoteContentId && post.platform === operation.accountMapping.platform.toLowerCase() && (!("client_reference" in post) || post.client_reference === operation.clientReference);
+        const identical = (post.account_id === undefined || post.account_id === operation.remoteAccountId) && post.content_id === operation.remoteContentId && post.platform === operation.accountMapping.platform.toLowerCase() && swelloReferenceAgrees(post.client_reference, operation.clientReference);
         if (!identical || found.has(post.id)) conflicting.add(post.id); else found.set(post.id, post);
       }
       // IDs are globally unique by contract: stop once every receipt is seen.

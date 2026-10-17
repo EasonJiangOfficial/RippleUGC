@@ -10,10 +10,11 @@ vi.mock("../client", () => ({ SwelloClient: class { postsPage = m.page; } }));
 vi.mock("../operation-journal", () => ({ releaseSwelloRetryInTx: (...args: unknown[]) => { m.order.push("release"); return m.release(...args); } }));
 vi.mock("../unknown-schedule-reconciliation", async original => ({ ...await original<typeof import("../unknown-schedule-reconciliation")>(), settleUncertainSwelloSchedule: m.settle, refuseSwelloScheduleInTx: m.refuse, notifySwelloScheduleRefused: m.notify }));
 import { retryParkedSwelloSchedules, settleUnconfirmableSwelloWarnings } from "../recover-intents";
+import { SWELLO_FEED_CACHE_MS } from "../remote-edit";
 
 const NOW = new Date("2026-10-05T12:00:00Z");
 const SLOT = "2026-10-06T18:00:00.000Z";
-const parked = { id: "op", version: 3, state: "UNKNOWN", clientReference: "ref", remoteAccountId: 718, firstAttemptAt: new Date("2026-10-05T11:58:00Z"), requestBody: { scheduled_for: SLOT }, accountMapping: { platform: "INSTAGRAM" }, scheduledPost: { userId: "owner" } };
+const parked = { id: "op", version: 3, state: "UNKNOWN", clientReference: "ref", remoteAccountId: 718, firstAttemptAt: new Date("2026-10-05T11:50:00Z"), requestBody: { scheduled_for: SLOT }, accountMapping: { platform: "INSTAGRAM" }, scheduledPost: { userId: "owner" } };
 const ours = { id: "instagram_9", account_id: 718, content_id: 77, platform: "instagram", status: "queued", requested_for: SLOT, scheduled_for: SLOT };
 const page = (rows: unknown[], hasMore = false) => ({ rows, hasMore, nextCursor: hasMore ? "n" : null, skipped: 0 });
 const retry = () => retryParkedSwelloSchedules({}, { now: () => NOW });
@@ -57,6 +58,17 @@ describe("B3: a parked 429/503 is resent only after a GET check that no post exi
   it("a failed read is never evidence of absence", async () => {
     m.page.mockRejectedValue(new Error("503"));
     expect(await retry()).toEqual({ results: [{ operationId: "op", result: { status: "UNRESOLVED" } }] });
+    expect(m.release).not.toHaveBeenCalled(); expect(m.dispatch).not.toHaveBeenCalled();
+  });
+  it("an attempt inside Swello's ~5-minute feed cache: absence proves nothing yet, so nothing is resent", async () => {
+    m.parked.mockResolvedValue([{ ...parked, firstAttemptAt: new Date(+NOW - SWELLO_FEED_CACHE_MS + 1_000) }]);
+    expect(await retry()).toEqual({ results: [{ operationId: "op", result: { status: "UNRESOLVED" } }] });
+    expect(m.release).not.toHaveBeenCalled(); expect(m.dispatch).not.toHaveBeenCalled();
+  });
+  it("inside that window a row the feed already shows is still adopted at once", async () => {
+    m.parked.mockResolvedValue([{ ...parked, firstAttemptAt: new Date(+NOW - 60_000) }]);
+    m.page.mockResolvedValue(page([ours]));
+    expect(await retry()).toEqual({ results: [{ operationId: "op", result: { status: "RECEIVED" } }] });
     expect(m.release).not.toHaveBeenCalled(); expect(m.dispatch).not.toHaveBeenCalled();
   });
   it("a lost release (another writer moved it) never sends", async () => {

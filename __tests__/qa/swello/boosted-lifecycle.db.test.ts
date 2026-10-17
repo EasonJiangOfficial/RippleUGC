@@ -52,7 +52,7 @@ import { runSwelloReceiptReconciliation } from "@/lib/swello/receipt-reconciliat
 import { runSwelloAccountSync } from "@/lib/swello/account-sync";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
-import { reconcileRemoteSwelloEdit } from "@/lib/swello/remote-edit";
+import { reconcileRemoteSwelloEdit, SWELLO_FEED_CACHE_MS } from "@/lib/swello/remote-edit";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { APPROVAL_DEADLINE_LEAD_MS, BOOSTED_APPROVAL_TOO_LATE_COPY, easternLabel } from "@/lib/swello/approval-deadline";
 import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
@@ -991,12 +991,15 @@ describe("a held post's Change Time reaches Swello and moves its approval deadli
     const res = await read(await patch(pid, { scheduledAt: next.toISOString() }));
     expect(res.status, JSON.stringify(res.body)).toBe(202);
     expect(res.body.held).toBe(true);
-    // Unconfirmed: the old time is still the earlier one, so it decides.
-    expect(await deadlineOf(pid)).toBe(new Date(oldEarliest - APPROVAL_DEADLINE_LEAD_MS).toISOString());
+    // Answered (2xx) but its cached readback still shows the old time: Swello
+    // holds the new time, so the new requested time minus the full jitter
+    // decides (edge K10; it used to be the old, earlier time).
+    expect(await deadlineOf(pid)).toBe(new Date(next.getTime() - 60 * M - APPROVAL_DEADLINE_LEAD_MS).toISOString());
     travel(oldEarliest - APPROVAL_DEADLINE_LEAD_MS - Date.now() + 2 * M);
     await retryPendingDriveSwelloPosts({ userId: w.uid });
-    // The sweep read the change back before cancelling: confirmed later, nothing cancelled.
+    // Nothing cancelled at the old deadline; the receipt pass then confirms the change.
     expect(sim.deleteCalls).toEqual([]);
+    for (const op of edits((await row(pid)).swelloOperations)) await reconcileRemoteSwelloEdit({ userId: w.uid, scheduledPostId: pid }, op.id);
     let after = await row(pid);
     expect(after).toMatchObject({ status: "PENDING_APPROVAL", scheduledAt: next });
     expect(targetStatuses(after)).toEqual(["PENDING_APPROVAL"]);
@@ -1432,7 +1435,7 @@ describe("Swello's documented answers to POST /v1/schedule (spec §3, B3/B11): t
   }
   const firstRemote = () => (sim.scheduleCalls[0].body!.accounts as number[])[0];
 
-  it("429 rate_limited: parked, siblings still sent; after Retry-After a GET finds nothing, then exactly one resend", async () => {
+  it("429 rate_limited: parked, siblings still sent; after Retry-After and Swello's feed cache a GET finds nothing, then exactly one resend", async () => {
     const w = await useWorld();
     sim.once("POST", () => swelloError(429, "rate_limited", { "retry-after": "1" }), /^\/v1\/schedule$/);
     const { pid, res } = await saveScheduled(w);
@@ -1450,7 +1453,10 @@ describe("Swello's documented answers to POST /v1/schedule (spec §3, B3/B11): t
     // Before Retry-After: nothing at all.
     await retryParkedSwelloSchedules();
     expect(sim.scheduleCalls).toHaveLength(3);
+    // Past Retry-After, inside Swello's ~5-min feed cache: absence proves nothing yet.
     await retryParkedSwelloSchedules({}, { now: () => new Date(Date.now() + 2_000) });
+    expect(sim.scheduleCalls).toHaveLength(3);
+    await retryParkedSwelloSchedules({}, { now: () => new Date(Date.now() + SWELLO_FEED_CACHE_MS + 2_000) });
     const feedIndex = sim.calls.findIndex(call => call.method === "GET" && call.path === "/v1/posts");
     const resendIndex = sim.calls.lastIndexOf(sim.postsFor(remote).at(-1)!);
     expect(feedIndex).toBeGreaterThan(-1);
@@ -1687,7 +1693,9 @@ describe("worker sweeps", () => {
     expect(told.filter(n => n.title === "Your Boosted post is live on Instagram")).toHaveLength(1);
     const tiktok = told.filter(n => n.title === "Your Boosted post did not go out on TikTok");
     expect(tiktok).toHaveLength(1);
-    expect(tiktok[0].body).toBe(swelloRefusalCopy("MEDIA_REJECTED"));
+    // Nothing went out on TikTok, so its share came back (K5), said once.
+    expect(tiktok[0].body).toBe(`${swelloRefusalCopy("MEDIA_REJECTED")} Its ${UNIT} credits came back.`);
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: UNIT });
     const feed = sim.feedCalls.at(-1)!;
     expect(feed.query.get("since")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(feed.query.has("client_reference")).toBe(false);

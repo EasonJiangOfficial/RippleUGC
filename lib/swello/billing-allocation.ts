@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { priceCredits } from "@/lib/credits/rates";
 
@@ -45,4 +46,25 @@ export function readSwelloBillingAllocation(credit: { exempt?: boolean; required
   const expected = buildSwelloBillingAllocation(targets).targetCredits;
   if (Object.keys(allocation).length !== targets.length || targets.some(t => allocation[t.accountMappingId] !== expected[t.accountMappingId]) || Object.values(allocation).reduce((a, b) => a + b, 0) !== credit.required) return null;
   return allocation;
+}
+
+/** K14: when Swello skips an Instagram target's Facebook cross-post, the
+ * Facebook unit it was charged comes back once, under this key, at its receipt
+ * (refundSkippedFacebookCrosspost). Every funding check of a live group counts
+ * these refunds; any other refund since authorization is still drift. */
+const FACEBOOK_SKIP = "swello:facebook-skip:";
+export const facebookSkipKey = (operationId: string) => `${FACEBOOK_SKIP}${operationId}`;
+
+/** The Facebook unit this stamp charged the target, or 0. Legacy and exempt
+ * stamps price every target as one unit, so they never charged one; a valid
+ * per-target stamp charged it exactly when the target asked for Facebook. */
+export function facebookUnitCredits(credit: { exempt?: boolean; required: number; billing?: unknown }, targets: readonly BillingTarget[], accountMappingId: string): number {
+  const target = targets.find(t => t.accountMappingId === accountMappingId);
+  return target?.platform === "INSTAGRAM" && target.facebookCrosspost === true && credit.billing !== undefined && readSwelloBillingAllocation(credit, targets) ? priceCredits("PREMIUM_POST", 1, 3) : 0;
+}
+
+/** Credits already returned for skipped Facebook units, by operation id. */
+export async function facebookSkipRefundsInTx(db: Pick<Prisma.TransactionClient, "creditLedgerEntry">, operationIds: readonly string[]): Promise<Map<string, number>> {
+  const rows = operationIds.length ? await db.creditLedgerEntry.findMany({ where: { type: "REFUND", idempotencyKey: { in: operationIds.map(facebookSkipKey) } }, select: { idempotencyKey: true, amountCredits: true } }) : [];
+  return new Map(rows.map(row => [row.idempotencyKey.slice(FACEBOOK_SKIP.length), row.amountCredits.toNumber()]));
 }

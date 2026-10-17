@@ -8,7 +8,7 @@ import { prepareSwelloMetrics } from "./metrics-policy";
 import { linkSwelloPlatformPostInTx } from "./platform-post-link";
 import { isVerifiedSwelloMetricsOriginInTx } from "./boosted-metrics-origin";
 import { swelloNativePostIdentity } from "./native-post-identity";
-import type { SwelloPost } from "./types";
+import { swelloReferenceAgrees, type SwelloPost } from "./types";
 
 export type SwelloMetricsImportResult = { status: "APPLIED" | "STALE" | "REFUSED" };
 
@@ -34,7 +34,7 @@ export async function importSwelloPostMetrics(input: {
     if (!row || row.connectedAccount.userId !== input.userId || !await isVerifiedSwelloMetricsOriginInTx(tx, row.id) ||
         observed.status !== "posted" || observed.id !== op.remotePostId || (observed.account_id !== undefined && observed.account_id !== op.remoteAccountId) || observed.content_id !== op.remoteContentId ||
         observed.platform.toUpperCase() !== row.platform || !observed.posted_at || Date.parse(observed.posted_at) !== op.remotePostedAt?.getTime() ||
-        (observed.client_reference !== undefined && observed.client_reference !== op.clientReference) ||
+        !swelloReferenceAgrees(observed.client_reference, op.clientReference) ||
         !swelloNativePostIdentity(observed.url, row.platform) || swelloNativePostIdentity(observed.url, row.platform) !== swelloNativePostIdentity(op.remoteUrl, row.platform)) return { status: "REFUSED" };
     const site = await tx.siteSettings.findUnique({ where: { id: "default" }, select: { viewFreezeDays: true } });
     // All locking and eligibility reads have completed. A wait may cross the
