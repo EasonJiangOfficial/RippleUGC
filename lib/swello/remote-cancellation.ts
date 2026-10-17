@@ -29,6 +29,11 @@
  *     revision can be authorized (lib/swello/remote-edit.ts does this for B2;
  *     the approval model reuses it after a deadline cancel).
  *
+ *   refundSkippedFacebookCrosspost({ userId, operationId, remotePostId }) -> refunded credits
+ *     K14: a receipt shows the Facebook cross-post skipped, so its Facebook
+ *     unit comes back once (`swello:facebook-skip:<op>`). A later cancel of
+ *     that account returns only the rest of its share.
+ *
  * Rescheduling a dead group (refused, or cancelled for no approval) goes
  * through editRemoteSwelloPost(scope, { scheduledAt }) in remote-edit.ts.
  *
@@ -46,7 +51,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { refundableCredits, refundCreditsInTx } from "@/lib/credits/refund";
-import { readSwelloBillingAllocation } from "./billing-allocation";
+import { facebookSkipKey, facebookSkipRefundsInTx, facebookUnitCredits, readSwelloBillingAllocation } from "./billing-allocation";
 import { NO_SWELLO_FUNDING, parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { SwelloClient } from "./client";
@@ -54,6 +59,7 @@ import { classifySwelloMutationError, currentSwelloScheduleGroup, hasSwelloSched
 import { swelloScheduleDispatchConfig } from "./config";
 import { EDIT_HOLD_REQUEST_SELECT, hasOpenPaidEditRequest, isOutAtEditor } from "@/lib/posts/editor-hold";
 import { platformLabel } from "@/lib/community/platform-labels";
+import { createNotification } from "@/lib/notification-service";
 
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const proofSchema = z.object({ kind: z.literal("swello-cancel-proof-v1"), outcome: z.enum(["CANCELLED", "UNCHANGED", "LOCKED"]), remoteContentId: z.number().int().positive(), remotePostId: z.string().min(1), remoteStatus: z.string().nullable() }).strict();
@@ -184,9 +190,10 @@ async function lockedFunding(tx: Prisma.TransactionClient, input: Scope, stamp: 
 /** Refund each named sibling's share once (`swello:share:<op>`), bounded by
  * what this post still holds. "blocked" = the ledger drifted from the stamp:
  * nothing is guessed or refunded then. Caller holds the post lock.
- * `refundedIds` are the operations refunded by THIS call. */
-async function refundSharesInTx(tx: Prisma.TransactionClient, input: Scope, stamp: Stamp, due: Array<{ operationId: string; credits: number; memo: string }>): Promise<{ refunded: number; blocked: boolean; refundedIds: string[] }> {
-  const owed = due.filter(row => row.credits > 0);
+ * `refundedIds` are the operations refunded by THIS call. `key` replaces the
+ * share key (the skipped Facebook unit, K14). */
+async function refundSharesInTx(tx: Prisma.TransactionClient, input: Scope, stamp: Stamp, due: Array<{ operationId: string; credits: number; memo: string; key?: string }>): Promise<{ refunded: number; blocked: boolean; refundedIds: string[] }> {
+  const owed = due.filter(row => row.credits > 0).map(row => ({ ...row, key: row.key ?? `swello:share:${row.operationId}` }));
   if (!owed.length) return { refunded: 0, blocked: false, refundedIds: [] };
   const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
   if (!account || (stamp.credit.accountId !== undefined && account.id !== stamp.credit.accountId)) return { refunded: 0, blocked: true, refundedIds: [] };
@@ -194,7 +201,7 @@ async function refundSharesInTx(tx: Prisma.TransactionClient, input: Scope, stam
   const funding = await refundableCredits(tx, account.id, "SCHEDULED_POST", input.scheduledPostId);
   if (funding.chargedCredits !== stamp.credit.charged) return { refunded: 0, blocked: true, refundedIds: [] };
   const fresh: typeof owed = [];
-  for (const row of owed) if (!await tx.creditLedgerEntry.findUnique({ where: { idempotencyKey: `swello:share:${row.operationId}` } })) fresh.push(row);
+  for (const row of owed) if (!await tx.creditLedgerEntry.findUnique({ where: { idempotencyKey: row.key } })) fresh.push(row);
   if (fresh.reduce((sum, row) => sum + row.credits, 0) > funding.refundableCredits) return { refunded: 0, blocked: true, refundedIds: [] };
   if (!fresh.length) return { refunded: 0, blocked: false, refundedIds: [] };
   // NULL is private to this transaction, for the shared legacy refund guard.
@@ -202,7 +209,7 @@ async function refundSharesInTx(tx: Prisma.TransactionClient, input: Scope, stam
   await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: null } });
   let refunded = 0;
   for (const row of fresh) {
-    const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: input.scheduledPostId, credits: row.credits, idempotencyKey: `swello:share:${row.operationId}`, memo: row.memo });
+    const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: input.scheduledPostId, credits: row.credits, idempotencyKey: row.key, memo: row.memo });
     if (!refund.ok) return refuse("FUNDING_CHANGED");
     refunded += refund.refundedCredits;
   }
@@ -280,6 +287,51 @@ export async function refundFailedSwelloShareInTx(tx: Prisma.TransactionClient, 
   return money.refunded;
 }
 
+/** K14. A receipt shows Swello skipped an Instagram target's Facebook
+ * cross-post (`facebook_crosspost: false`, or a confirmed facebook_not_linked
+ * warning): the Facebook unit charged at authorization comes back once
+ * (facebookSkipKey), named on the ledger, with one PostLog and one notice.
+ * Runs after the receipt commits, under the post, target, operation and credit
+ * locks, and needs the receipt it names. A completed cancel already returned
+ * the account's whole share, so then nothing is left. Never throws: the send
+ * outcome stands whatever happens here.
+ * ponytail: the evidence lives only in the HTTP reply, so a failed refund is
+ * logged, not retried; keep the evidence on the operation if that ever matters. */
+export async function refundSkippedFacebookCrosspost(input: { userId: string; operationId: string; remotePostId: string }): Promise<number> {
+  try {
+    const done = await prisma.$transaction(async tx => {
+      const first = await tx.swelloOperation.findUnique({ where: { id: input.operationId }, select: { scheduledPostId: true } });
+      if (!first) return null;
+      const scheduledPostId = first.scheduledPostId;
+      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${scheduledPostId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${scheduledPostId} ORDER BY id FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${scheduledPostId} ORDER BY id FOR UPDATE`;
+      const all = await tx.swelloOperation.findMany({ where: { scheduledPostId }, orderBy: { id: "asc" } });
+      const op = all.find(row => row.id === input.operationId);
+      if (!op || !currentSwelloScheduleGroup(all).group.includes(op) || !hasSwelloScheduleReceipt(op) || op.remotePostId !== input.remotePostId || isDeadSwelloSchedule(op, all)) return null;
+      const stamp = parseSwelloScheduleAuthorization(op.authorizationSnapshot);
+      if (!stamp || stamp.source.userId !== input.userId || stamp.source.scheduledPostId !== scheduledPostId) return null;
+      const credits = facebookUnitCredits(stamp.credit, stamp.source.targets, op.accountMappingId);
+      if (!credits) return null;
+      const label = (await swelloAccountLabels(tx, [op.accountMappingId])).get(op.accountMappingId)!;
+      const money = await refundSharesInTx(tx, { userId: input.userId, scheduledPostId }, stamp, [{ operationId: op.id, key: facebookSkipKey(op.id), credits, memo: `Boosted post: the Facebook cross-post for ${label} was skipped` }]);
+      if (money.blocked) {
+        await tx.postLog.create({ data: { scheduledPostId, level: "WARN", message: `Boosted posting: the posting partner skipped the Facebook cross-post for ${label}, but this post's credits changed since it was scheduled, so its Facebook credits were not returned automatically. Message support in your private Discord channel to get them back.` } });
+        return null;
+      }
+      if (!money.refunded) return null;
+      await tx.postLog.create({ data: { scheduledPostId, level: "INFO", message: `Boosted posting: the posting partner skipped the Facebook cross-post for ${label}, so its ${money.refunded} credits for Facebook were returned.` } });
+      return { scheduledPostId, label, refunded: money.refunded };
+    }, options);
+    if (!done) return 0;
+    await createNotification({ userId: input.userId, type: "CREDITS_REFUNDED", title: "Facebook was skipped on your Boosted post", body: `The posting partner skipped the Facebook cross-post for ${done.label}, so Facebook will not get this post. Your ${done.refunded} credits for Facebook were returned.`, linkUrl: `/posts/${done.scheduledPostId}`, dedupeKey: `swello-facebook-skip:${input.operationId}` }).catch(() => undefined);
+    return done.refunded;
+  } catch {
+    console.warn(`[swello-facebook-skip] refund not applied op=${input.operationId}`);
+    return 0;
+  }
+}
+
 /** Entire paid group never attempted HTTP. Preserve its immutable journal;
  * terminal post/targets block every authorized dispatcher under the same locks.
  * No configuration/key needed, no remote cancellation or legacy fallback. */
@@ -339,9 +391,22 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     // flight), or a post Swello failed or cancelled itself (status sync).
     const refusedKeys = scope.group.filter(schedule => isDeadSwelloSchedule(schedule, []) && !completed.some(row => isTiedToSwelloSchedule(row, schedule.id))).map(schedule => `swello:share:${schedule.id}`);
     const returnedAtRefusal = refusedKeys.length ? await tx.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: refusedKeys } }, select: { idempotencyKey: true } }) : [];
-    const targetRefund = scope.targetRefunds[op.accountMappingId];
-    const completedRefunds = completed.reduce((total, row) => total + scope.targetRefunds[row.accountMappingId], 0) +
+    let targetRefund = scope.targetRefunds[op.accountMappingId];
+    let completedRefunds = completed.reduce((total, row) => total + scope.targetRefunds[row.accountMappingId], 0) +
       returnedAtRefusal.reduce((total, row) => total + scope.targetRefunds[scope.group.find(schedule => `swello:share:${schedule.id}` === row.idempotencyKey)!.accountMappingId], 0);
+    // K14: a Facebook unit skipped at its receipt is already back, so it is
+    // counted as returned and taken off its own account's cancel refund. Refunds
+    // only add, so totals that already match mean there is none to read.
+    if (funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + completedRefunds) {
+      const skipped = await facebookSkipRefundsInTx(tx, scope.group.map(schedule => schedule.id));
+      for (const schedule of scope.group) {
+        // A completed cancel already returned the rest of its account's share.
+        if (completed.some(row => row.accountMappingId === schedule.accountMappingId)) continue;
+        const credits = skipped.get(schedule.id) ?? 0;
+        completedRefunds += credits;
+        if (schedule.accountMappingId === op.accountMappingId) targetRefund -= credits;
+      }
+    }
     if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + completedRefunds || funding.refundableCredits < targetRefund) return refuse("FUNDING_CHANGED");
     // A target allocated 0 (an unfunded exempt stamp) has nothing to refund.
     if (targetRefund > 0) {
