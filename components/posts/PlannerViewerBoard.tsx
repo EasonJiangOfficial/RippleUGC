@@ -73,11 +73,42 @@ import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 // two planners can never disagree about how many rows "collapsed" means.
 import { sliceBrandPosts } from "@/lib/planner/brand-row-limit";
 import {
+  brandKey,
   isShowAll,
+  phaseKey,
   readShowAllSet,
+  readViewerCollapsedSet,
+  toggleKey,
   toggleShowAll,
   writeShowAllSet,
+  writeViewerCollapsedSet,
 } from "@/lib/planner/collapse-state";
+import {
+  applyDealOrder,
+  moveDeal,
+  moveDealByStep,
+  readDealOrder,
+  writeDealOrder,
+} from "@/lib/planner/deal-order";
+import { usePlannerStorageScope } from "@/lib/hooks/usePlannerStorageScope";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  dealAwareCollision,
+  DealDragGhost,
+  DealDropLine,
+  dealDndId,
+  DealGroupGrip,
+  dropEdgeFor,
+  parseDealDndId,
+  useDealGroupDrag,
+} from "@/components/posts/deal-group-dnd";
 import {
   decodeSnapshot,
   safeExternalHref,
@@ -485,6 +516,13 @@ interface PhaseSectionProps {
   /** Set of `showAllKey(phase, brandKey)` the viewer has expanded. */
   readonly showAllSet: ReadonlySet<string>;
   readonly onToggleShowAll: (phase: CreativePhase, brandKey: string) => void;
+  /** Persisted collapsed keys (`phase:X`, `brand:X:key`) — default open. */
+  readonly collapsed: ReadonlySet<string>;
+  readonly onToggleCollapsed: (key: string) => void;
+  /** Deal drag in progress (`deal:<phase>:<key>`) and its current target. */
+  readonly activeDealId: string | null;
+  readonly dealOverId: string | null;
+  readonly onDealMoveStep: (phase: string, brandKey: string, step: -1 | 1) => void;
 }
 
 function PhaseSection({
@@ -498,9 +536,15 @@ function PhaseSection({
   onOpen,
   showAllSet,
   onToggleShowAll,
+  collapsed,
+  onToggleCollapsed,
+  activeDealId,
+  dealOverId,
+  onDealMoveStep,
 }: PhaseSectionProps) {
   const t = useEditorT("workspace");
-  const [expanded, setExpanded] = useState(true);
+  const expanded = !collapsed.has(phaseKey(group.phase as CreativePhase));
+  const sectionKeys = group.brandGroups.map((b) => b.key);
   const pill = PHASE_PILL_STYLES[group.phase];
   // The phase word, if this locale has one. An unknown phase keeps the label
   // `PHASE_PILL_STYLES` already carries rather than rendering nothing.
@@ -510,7 +554,7 @@ function PhaseSection({
     <section aria-labelledby={`viewer-phase-${group.phase}`}>
       <button
         type="button"
-        onClick={() => setExpanded((v) => !v)}
+        onClick={() => onToggleCollapsed(phaseKey(group.phase as CreativePhase))}
         aria-expanded={expanded}
         id={`viewer-phase-${group.phase}`}
         className="group -mx-1 flex w-full items-center gap-2 rounded-control px-1 py-2 transition-colors hover:bg-[var(--surface-hover)]"
@@ -547,9 +591,44 @@ function PhaseSection({
               posts: brand.posts,
               isShowAll: expandedBrand,
             });
+            const id = dealDndId(group.phase, brand.key);
+            const brandOpen = !collapsed.has(
+              brandKey(group.phase as CreativePhase, brand.key),
+            );
+            const label =
+              brand.label === UNCATEGORIZED_BRAND_LABEL
+                ? t("planner.brand.uncategorized")
+                : brand.label;
             return (
-            <div key={brand.key} className="space-y-2">
-              <div className="flex items-center gap-2">
+            <ViewerDealGroup
+              key={brand.key}
+              id={id}
+              label={label}
+              dropEdge={
+                activeDealId && dealOverId === id
+                  ? dropEdgeFor(
+                      sectionKeys,
+                      parseDealDndId(activeDealId)?.key ?? "",
+                      brand.key,
+                    )
+                  : null
+              }
+              onMoveStep={(step) => onDealMoveStep(group.phase, brand.key, step)}
+              header={
+                <button
+                  type="button"
+                  onClick={() =>
+                    onToggleCollapsed(
+                      brandKey(group.phase as CreativePhase, brand.key),
+                    )
+                  }
+                  aria-expanded={brandOpen}
+                  className="-mx-1 flex items-center gap-2 rounded-control px-1 py-0.5 transition-colors hover:bg-[var(--surface-hover)]"
+                >
+                  <ChevronRight
+                    className={`h-3.5 w-3.5 text-themed-dim transition-transform duration-state ease-state ${brandOpen ? "rotate-90" : ""}`}
+                    aria-hidden="true"
+                  />
                 {/* The brand dot keeps its campaign colour — that is DATA, and
                     a dot is a circle, not an edge-scale step. The tinted plate
                     behind it is gone: depth is structural in V2.1. */}
@@ -559,14 +638,16 @@ function PhaseSection({
                     style={{ backgroundColor: brand.color }}
                     aria-hidden="true"
                   />
-                  {brand.label === UNCATEGORIZED_BRAND_LABEL
-                    ? t("planner.brand.uncategorized")
-                    : brand.label}
+                  {label}
                 </span>
                 <span className="font-mono text-micro nums text-themed-dim">
                   {brand.posts.length}
                 </span>
-              </div>
+                </button>
+              }
+            >
+              {brandOpen && (
+              <>
               <div className="space-y-2">
                 {slice.visible.map((p) => {
                   const full = byId.get(p.id);
@@ -605,12 +686,54 @@ function PhaseSection({
                     : t("planner.showAll", { count: slice.realCount })}
                 </button>
               )}
-            </div>
+              </>
+              )}
+            </ViewerDealGroup>
             );
           })}
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * One deal group: header drags (pointer) and its grip moves it with the arrow
+ * keys. View-only — see components/posts/deal-group-dnd.tsx.
+ */
+function ViewerDealGroup({
+  id,
+  label,
+  dropEdge,
+  onMoveStep,
+  header,
+  children,
+}: {
+  readonly id: string;
+  readonly label: string;
+  readonly dropEdge: "before" | "after" | null;
+  readonly onMoveStep: (step: -1 | 1) => void;
+  readonly header: React.ReactNode;
+  readonly children: React.ReactNode;
+}) {
+  const drag = useDealGroupDrag(id);
+  return (
+    <div
+      ref={drag.groupRef}
+      data-testid="viewer-deal-group"
+      className={`relative space-y-2 ${drag.isDragging ? "opacity-40" : ""}`}
+    >
+      {dropEdge && <DealDropLine edge={dropEdge} />}
+      <div
+        ref={drag.headerRef}
+        onPointerDown={drag.onPointerDown}
+        className="group relative flex w-fit"
+      >
+        <DealGroupGrip label={label} onMoveStep={onMoveStep} />
+        {header}
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -648,18 +771,45 @@ export function PlannerViewerBoard({
   const [selected, setSelected] = useState<ViewerPlannerPost | null>(null);
   // Lazy init reads localStorage on mount only — same persistence the creator
   // planner uses, so a refresh does not silently re-collapse the viewer's list.
+  // Per viewer (`u:<id>`), read once the session is known.
+  const storageScope = usePlannerStorageScope();
   const [showAllSet, setShowAllSet] = useState<Set<string>>(() => new Set());
-  useEffect(() => setShowAllSet(readShowAllSet()), []);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [dealOrder, setDealOrder] = useState<string[]>([]);
+  const [activeDealId, setActiveDealId] = useState<string | null>(null);
+  const [dealOverId, setDealOverId] = useState<string | null>(null);
+  useEffect(() => {
+    if (storageScope === null) return;
+    setShowAllSet(readShowAllSet(storageScope));
+    setCollapsed(readViewerCollapsedSet(storageScope));
+    setDealOrder(readDealOrder(storageScope));
+  }, [storageScope]);
 
   const handleToggleShowAll = useCallback(
     (phase: CreativePhase, groupKey: string) => {
       setShowAllSet((prev) => {
         const next = toggleShowAll(phase, groupKey, prev);
-        writeShowAllSet(next);
+        if (storageScope) writeShowAllSet(next, storageScope);
         return next;
       });
     },
-    [],
+    [storageScope],
+  );
+
+  const handleToggleCollapsed = useCallback(
+    (key: string) => {
+      setCollapsed((prev) => {
+        const next = toggleKey(prev, key);
+        if (storageScope) writeViewerCollapsedSet(next, storageScope);
+        return next;
+      });
+    },
+    [storageScope],
+  );
+
+  // Pointer only: deal headers move with their grip's arrow keys instead.
+  const dealSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
   );
 
   useEffect(() => {
@@ -694,13 +844,66 @@ export function PlannerViewerBoard({
     return map;
   }, [data]);
 
-  const grouped: PhaseGroup[] = useMemo(() => {
+  const defaultGrouped: PhaseGroup[] = useMemo(() => {
     if (!data) return [];
     return groupPosts(
       data.posts as unknown as PlannerPost[],
       data.campaigns as unknown as PlannerCampaign[],
     );
   }, [data]);
+
+  // The viewer's deal order, applied inside every phase.
+  const grouped: PhaseGroup[] = useMemo(
+    () =>
+      defaultGrouped.map((g) => ({
+        ...g,
+        brandGroups: applyDealOrder(g.brandGroups, dealOrder),
+      })),
+    [defaultGrouped, dealOrder],
+  );
+
+  const allDealKeys = useMemo(
+    () => [...new Set(defaultGrouped.flatMap((g) => g.brandGroups.map((b) => b.key)))],
+    [defaultGrouped],
+  );
+
+  const dealKeysIn = useCallback(
+    (phase: string) =>
+      grouped.find((g) => g.phase === phase)?.brandGroups.map((b) => b.key) ?? [],
+    [grouped],
+  );
+
+  const commitDealOrder = useCallback(
+    (next: string[] | null) => {
+      if (!next) return;
+      setDealOrder(next);
+      if (storageScope) writeDealOrder(next, storageScope);
+    },
+    [storageScope],
+  );
+
+  const handleDealMoveStep = useCallback(
+    (phase: string, key: string, step: -1 | 1) =>
+      commitDealOrder(
+        moveDealByStep(dealOrder, allDealKeys, dealKeysIn(phase), key, step),
+      ),
+    [commitDealOrder, dealOrder, allDealKeys, dealKeysIn],
+  );
+
+  // A deal drop changes the local order only — no request, no post touched.
+  const handleDealDragEnd = useCallback(
+    (evt: DragEndEvent) => {
+      setActiveDealId(null);
+      setDealOverId(null);
+      const a = parseDealDndId(evt.active.id);
+      const o = parseDealDndId(evt.over?.id);
+      if (!a || !o || a.section !== o.section) return;
+      const edge = dropEdgeFor(dealKeysIn(a.section), a.key, o.key);
+      if (!edge) return;
+      commitDealOrder(moveDeal(dealOrder, allDealKeys, a.key, o.key, edge === "after"));
+    },
+    [dealKeysIn, commitDealOrder, dealOrder, allDealKeys],
+  );
 
   const totalPosts = data?.posts.length ?? 0;
 
@@ -880,7 +1083,25 @@ export function PlannerViewerBoard({
     );
   }
 
+  const activeDeal = parseDealDndId(activeDealId);
+  const activeDealLabel = activeDeal
+    ? grouped
+        .find((g) => g.phase === activeDeal.section)
+        ?.brandGroups.find((b) => b.key === activeDeal.key)?.label ?? ""
+    : "";
+
   return (
+    <DndContext
+      sensors={dealSensors}
+      collisionDetection={dealAwareCollision}
+      onDragStart={(e) => setActiveDealId(String(e.active.id))}
+      onDragOver={(e) => setDealOverId(e.over ? String(e.over.id) : null)}
+      onDragEnd={handleDealDragEnd}
+      onDragCancel={() => {
+        setActiveDealId(null);
+        setDealOverId(null);
+      }}
+    >
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         <Clock className="h-4 w-4 text-themed-dim" aria-hidden />
@@ -901,6 +1122,11 @@ export function PlannerViewerBoard({
           onOpen={setSelected}
           showAllSet={showAllSet}
           onToggleShowAll={handleToggleShowAll}
+          collapsed={collapsed}
+          onToggleCollapsed={handleToggleCollapsed}
+          activeDealId={activeDealId}
+          dealOverId={dealOverId}
+          onDealMoveStep={handleDealMoveStep}
         />
       ))}
 
@@ -919,5 +1145,9 @@ export function PlannerViewerBoard({
         }
       />
     </div>
+    <DragOverlay dropAnimation={null}>
+      {activeDeal ? <DealDragGhost label={activeDealLabel} /> : null}
+    </DragOverlay>
+    </DndContext>
   );
 }

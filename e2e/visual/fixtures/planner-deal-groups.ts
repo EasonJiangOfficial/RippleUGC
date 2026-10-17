@@ -1,0 +1,65 @@
+/**
+ * Fixtures for the planner deal-groups harness (reorder + collapse).
+ *
+ * Owner, 2026-10-17: "I need to be able to move around the different ugc deals
+ * and reorder them and collapse and extend it". Six deals, as on the owner's
+ * screenshot, spread over two phases so the order shows up under both
+ * headings. Shaped as GET /api/campaigns and GET /api/posts return them.
+ */
+const deal = (id: string, name: string, color: string) => ({
+  id,
+  name,
+  color,
+  brandId: null,
+  brand: null,
+  dailyVideos: 0,
+  driveWatchFolder: null,
+});
+
+export const DEAL_GROUP_CAMPAIGNS = [
+  deal("c-higgsfield", "Higgsfield", "#3b82f6"),
+  deal("c-invo", "Invo", "#22c55e"),
+  deal("c-orthagonal", "Orthagonal", "#a855f7"),
+  deal("c-personal", "Personal Brand", "#f59e0b"),
+  deal("c-ripple", "Ripple", "#06b6d4"),
+  deal("c-tab", "Tab", "#ef4444"),
+];
+
+let n = 0;
+function row(campaignId: string, creativePhase: string, description: string) {
+  n += 1;
+  return {
+    id: `dg-${n}`,
+    status: "SCHEDULED",
+    creativePhase,
+    editorState: "NOT_STARTED",
+    description,
+    scheduledAt: `2026-11-${String(10 + (n % 15)).padStart(2, "0")}T15:00:00.000Z`,
+    campaignId,
+    sortOrder: 10_000 - n * 10,
+    video: { id: `v-${n}`, filename: "clip.mp4", thumbnailUrl: null },
+    targets: [{ viewCount: null, connectedAccount: { platform: "TIKTOK" } }],
+    referenceVideoType: null,
+    referenceVideoId: null,
+    referenceVideoSnapshot: null,
+    filledFromDriveAt: null,
+    reviewLink: null,
+  };
+}
+
+export const DEAL_GROUP_POSTS = [
+  row("c-higgsfield", "NOT_STARTED", "Higgsfield motion test — product reveal"),
+  row("c-higgsfield", "NOT_STARTED", "Higgsfield: day-in-the-life edit"),
+  row("c-invo", "NOT_STARTED", "Invo invoice in 30 seconds"),
+  row("c-orthagonal", "NOT_STARTED", "Orthagonal desk setup tour"),
+  row("c-personal", "NOT_STARTED", "Why I quit my 9-5 (part 2)"),
+  row("c-personal", "NOT_STARTED", "Morning routine, honest version"),
+  row("c-ripple", "NOT_STARTED", "Ripple: how I plan a week of posts"),
+  row("c-tab", "NOT_STARTED", "Tab — split the bill trick"),
+  row("c-higgsfield", "FILMING", "Higgsfield green-screen take"),
+  row("c-ripple", "FILMING", "Ripple batch filming day"),
+  row("c-tab", "FILMING", "Tab street interview"),
+];
+
+/** Personal Brand starts collapsed under Not started, as on the screenshot. */
+export const DEAL_GROUP_COLLAPSED = ["brand:NOT_STARTED:c-personal"];

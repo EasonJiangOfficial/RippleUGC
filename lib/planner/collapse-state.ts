@@ -23,7 +23,7 @@
 
 import { ACTIVE_PHASES, type CreativePhase } from "./creative-phase";
 
-const STORAGE_KEY = "planner-table-deviations-v2";
+export const DEVIATIONS_STORAGE_KEY = "planner-table-deviations-v2";
 
 /**
  * Storage key for FIX 3 — "Show all" per (phase, brandGroupKey).
@@ -32,7 +32,7 @@ const STORAGE_KEY = "planner-table-deviations-v2";
  * collapsed-to-first-10; presence in this set means "user clicked
  * Show all, render every row".
  */
-const SHOW_ALL_STORAGE_KEY = "planner-table-show-all-v1";
+export const SHOW_ALL_STORAGE_KEY = "planner-table-show-all-v1";
 
 /** Cap before the per-brand row list is truncated and the "Show all" link appears. */
 export const ROW_LIMIT_PER_BRAND = 10;
@@ -47,35 +47,76 @@ export function brandKey(phase: CreativePhase, brandGroupKey: string): string {
   return `brand:${phase}:${brandGroupKey}`;
 }
 
-// ─── Storage helpers ────────────────────────────────────────────────────────
+/**
+ * A flat-mode DATE section's key in the SAME deviation set ("date:posted").
+ * Date sections used to keep their toggles in component state only, so a
+ * reload re-collapsed whatever the user had opened.
+ */
+export function dateSectionKey(sectionKey: string): string {
+  return `date:${sectionKey}`;
+}
 
-export function readDeviationSet(): Set<string> {
-  if (typeof window === "undefined") return new Set();
+// ─── Storage helpers ────────────────────────────────────────────────────────
+//
+// PER-VIEWER KEYS. Every key is suffixed with the signed-in viewer's scope
+// (`lib/hooks/usePlannerStorageScope.ts`), so two accounts on one browser keep
+// their own layout. The un-suffixed key is the LEGACY, browser-wide value:
+// read once as a fallback when the viewer has no scoped value yet (migration,
+// not reset), and never written again.
+//
+// `scope` is optional only so a pre-scope caller still reads the legacy key.
+
+/** `${base}:${scope}`, or the legacy `base` when no scope is given. */
+export function scopedStorageKey(base: string, scope?: string | null): string {
+  return scope ? `${base}:${scope}` : base;
+}
+
+/**
+ * A string[] stored as JSON, or null when absent / corrupt / blocked. Every
+ * access is guarded: Safari private mode and blocked site data THROW on
+ * `localStorage` itself, not just on `setItem`.
+ */
+export function readStoredStringArray(key: string): string[] | null {
+  if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return new Set();
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    const out = new Set<string>();
-    for (const v of parsed) {
-      if (typeof v === "string") out.add(v);
-    }
-    return out;
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((v): v is string => typeof v === "string");
   } catch {
-    return new Set();
+    return null;
   }
 }
 
-export function writeDeviationSet(deviations: ReadonlySet<string>): void {
+/** Scoped value first, then the legacy browser-wide value, then empty. */
+function readScopedSet(base: string, scope?: string | null): Set<string> {
+  const scoped = readStoredStringArray(scopedStorageKey(base, scope));
+  if (scoped) return new Set(scoped);
+  return new Set(scope ? readStoredStringArray(base) ?? [] : []);
+}
+
+export function writeStoredStringArray(
+  key: string,
+  values: Iterable<string>,
+): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify([...deviations]),
-    );
+    window.localStorage.setItem(key, JSON.stringify([...values]));
   } catch {
     /* localStorage unavailable */
   }
+}
+
+export function readDeviationSet(scope?: string | null): Set<string> {
+  return readScopedSet(DEVIATIONS_STORAGE_KEY, scope);
+}
+
+export function writeDeviationSet(
+  deviations: ReadonlySet<string>,
+  scope?: string | null,
+): void {
+  writeStoredStringArray(scopedStorageKey(DEVIATIONS_STORAGE_KEY, scope), deviations);
 }
 
 // ─── Default lookup ─────────────────────────────────────────────────────────
@@ -154,35 +195,17 @@ export function showAllKey(phase: CreativePhase, groupKey: string): string {
   return `${phase}:${groupKey}`;
 }
 
-/** Read persisted "Show all" keys from localStorage. Empty set on SSR. */
-export function readShowAllSet(): Set<string> {
-  if (typeof window === "undefined") return new Set();
-  try {
-    const raw = window.localStorage.getItem(SHOW_ALL_STORAGE_KEY);
-    if (!raw) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    const out = new Set<string>();
-    for (const v of parsed) {
-      if (typeof v === "string") out.add(v);
-    }
-    return out;
-  } catch {
-    return new Set();
-  }
+/** Read persisted "Show all" keys (scoped, legacy fallback). Empty on SSR. */
+export function readShowAllSet(scope?: string | null): Set<string> {
+  return readScopedSet(SHOW_ALL_STORAGE_KEY, scope);
 }
 
 /** Persist the "Show all" set. No-op on SSR / inaccessible storage. */
-export function writeShowAllSet(set: ReadonlySet<string>): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(
-      SHOW_ALL_STORAGE_KEY,
-      JSON.stringify([...set]),
-    );
-  } catch {
-    /* localStorage unavailable */
-  }
+export function writeShowAllSet(
+  set: ReadonlySet<string>,
+  scope?: string | null,
+): void {
+  writeStoredStringArray(scopedStorageKey(SHOW_ALL_STORAGE_KEY, scope), set);
 }
 
 /** Returns true when the (phase, brand) section should render every row. */
@@ -204,4 +227,32 @@ export function toggleShowAll(
   current: ReadonlySet<string>,
 ): Set<string> {
   return toggleKey(current, showAllKey(phase, groupKey));
+}
+
+// ─── Viewer planner (VA / editor board) ─────────────────────────────────────
+
+/**
+ * `PlannerViewerBoard` opens EVERY phase and deal by default (Posted
+ * included — that board never collapsed anything), so its set means
+ * "collapsed" rather than "deviated", under its own key: sharing the creator
+ * planner's deviation set would flip Posted for a user who sees both.
+ * Same key builders (`phaseKey` / `brandKey`).
+ */
+export const VIEWER_COLLAPSED_STORAGE_KEY = "planner-viewer-collapsed-v1";
+
+export function readViewerCollapsedSet(scope?: string | null): Set<string> {
+  return new Set(
+    readStoredStringArray(scopedStorageKey(VIEWER_COLLAPSED_STORAGE_KEY, scope)) ??
+      [],
+  );
+}
+
+export function writeViewerCollapsedSet(
+  set: ReadonlySet<string>,
+  scope?: string | null,
+): void {
+  writeStoredStringArray(
+    scopedStorageKey(VIEWER_COLLAPSED_STORAGE_KEY, scope),
+    set,
+  );
 }
