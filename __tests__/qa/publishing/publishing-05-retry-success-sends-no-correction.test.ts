@@ -71,7 +71,7 @@ import { retryPublishTarget } from "@/lib/posts/retry-publish";
 beforeEach(() => {
   vi.clearAllMocks();
   store.account = { id: "acc_1", platform: "INSTAGRAM", username: "alice", provider: "POST_FOR_ME", providerAccountId: "sa_1", disconnectedAt: null, needsReauthAt: null };
-  store.post = { id: "sp_1", userId: "user-1", campaignId: null, hashtags: null, description: "d", creativePhase: "FILMED", videoId: "v1", editedVideoId: null, publishHandoff: null, video: { storagePath: "v/clip.mp4", thumbnailPath: null, coverImagePath: null, coverFrameMs: null } };
+  store.post = { id: "sp_1", userId: "user-1", campaignId: null, publishTransport: null, hashtags: null, description: "d", creativePhase: "FILMED", videoId: "v1", editedVideoId: null, publishHandoff: null, video: { storagePath: "v/clip.mp4", thumbnailPath: null, coverImagePath: null, coverFrameMs: null } };
   store.target = { id: "pt_1", scheduledPostId: "sp_1", status: "FAILED", providerPostId: null, platformPostId: null, autoRetryCount: 0, autoRetryAt: null, igTrialReelType: null, tiktokPrivacyLevel: null, youtubePrivacy: null, youtubeMadeForKids: null };
   mockPublishForAccount.mockResolvedValue({ platformPostId: "ig_live", providerPostId: "sp_pfm" });
 });

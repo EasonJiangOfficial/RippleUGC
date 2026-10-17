@@ -730,6 +730,11 @@ const SURFACES: Surface[] = [
       if (await posted.count()) await posted.first().click();
       await page.getByTestId("planner-row").first().waitFor();
       await page.mouse.move(0, 0);
+      // At 390 the expanded row lands under the pointer and hover-opens the
+      // phase picker; this capture is of the row, so close it.
+      const stray = page.getByRole("menu", { name: "Change creative phase" });
+      if (await stray.isVisible()) await page.keyboard.press("Escape");
+      await stray.waitFor({ state: "hidden" });
       await page.waitForTimeout(300);
     },
   },
@@ -743,8 +748,12 @@ const SURFACES: Surface[] = [
       const posted = page.getByRole("button", { name: /posted/i, expanded: false });
       if (await posted.count()) await posted.first().click();
       const row = page.getByTestId("planner-row").first();
-      await row.getByTestId("phase-pill").click();
-      await page.getByRole("menuitem", { name: /Feedback/ }).click();
+      // Hover opens it (StatusPicker): a click after the expand-click's hover
+      // already opened it would toggle it shut again.
+      await row.getByRole("button", { name: /Change creative phase/ }).hover();
+      const menu = page.getByRole("menu", { name: "Change creative phase" });
+      await menu.waitFor();
+      await menu.getByRole("menuitem", { name: /Feedback/ }).click();
       await page.locator("#date-section-posted").waitFor({ state: "detached" });
       await page.mouse.move(0, 0);
       await page.waitForTimeout(300);
