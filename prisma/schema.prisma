@@ -592,6 +592,11 @@ model User {
   /// reconnect to be re-added (components/DiscordRejoinBanner.tsx). Its OWN
   /// column; presentation only, default OFF, no backfill.
   discordRejoinBannerDismissed Boolean @default(false)
+  /// The "reconnect YouTube onto Ripple's own daily upload limit" prompt
+  /// (components/YouTubeDirectReconnectBanner.tsx). Its OWN column; dismissal
+  /// is permanent per user like every shell banner. Presentation only, default
+  /// OFF, no backfill.
+  youtubeDirectBannerDismissed Boolean @default(false)
 
   /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
   /// when they have never linked one (the default for every existing row — the

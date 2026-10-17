@@ -25,6 +25,8 @@ function installFetchStub(accounts: readonly unknown[]) {
   window.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     if (url.startsWith("/api/accounts")) return json(accounts);
+    // The dismissal column (useBannerDismissal): not dismissed, so it shows.
+    if (url.startsWith("/api/user/profile")) return json({ youtubeDirectBannerDismissed: false });
     return new Response("{}", { status: 404 });
   }) as typeof window.fetch;
 }

@@ -20,10 +20,11 @@
  * rollout off this renders nothing and fetches nothing. It disappears once the
  * account is YOUTUBE_DIRECT, because the server stops flagging it.
  *
- * DISMISSAL is per account, for {@link YOUTUBE_DIRECT_PROMPT_SNOOZE_MS} (7 days),
- * on this device. Deliberately NOT `useBannerDismissal`: that hook is permanent
- * per user by owner ruling (2026-08-23), and this prompt was specified as a
- * per-account snooze. Nothing here touches that hook or its other banners.
+ * DISMISSAL is the house rule (lib/hooks/useBannerDismissal.ts): PERMANENT and
+ * PER USER, no TTL, no return condition. Owner, 2026-08-23: "even the
+ * reconnect banner if I hit x it shouldnt show up for me again". Its own column,
+ * `User.youtubeDirectBannerDismissed`, so dismissing another banner never hides
+ * this one, plus the same-device localStorage echo.
  *
  * COPY: plain, never names a vendor or a "Google project".
  */
@@ -32,16 +33,12 @@ import { useEffect, useState } from "react";
 import { PlugZap } from "lucide-react";
 import { BannerRow } from "@/components/layout/BannerRow";
 import { InlineReconnectButton } from "@/components/accounts/InlineReconnectButton";
+import { useBannerDismissal } from "@/lib/hooks/useBannerDismissal";
 
 export const YOUTUBE_DIRECT_PROMPT_REASON =
   "YouTube posts were delayed by a shared daily limit.";
 export const YOUTUBE_DIRECT_PROMPT_ACTION =
   "Reconnect YouTube once to post on Ripple's own limit.";
-
-export const YOUTUBE_DIRECT_PROMPT_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
-
-const snoozeKey = (accountId: string) =>
-  `ripple:youtubeDirectPromptSnoozed:${accountId}`;
 
 interface PromptAccount {
   id: string;
@@ -49,33 +46,8 @@ interface PromptAccount {
   needsYouTubeDirectReconnect?: boolean;
 }
 
-/** True while this account's prompt is snoozed on this device. */
-export function isYouTubeDirectPromptSnoozed(
-  accountId: string,
-  now: number = Date.now(),
-): boolean {
-  try {
-    const at = Number(window.localStorage.getItem(snoozeKey(accountId)));
-    return Number.isFinite(at) && at > 0 && now - at < YOUTUBE_DIRECT_PROMPT_SNOOZE_MS;
-  } catch {
-    return false;
-  }
-}
-
-function snooze(accountIds: readonly string[], now: number = Date.now()): void {
-  try {
-    for (const id of accountIds) {
-      window.localStorage.setItem(snoozeKey(id), String(now));
-    }
-  } catch {
-    // Private mode / quota: the X still hides it for this page view.
-  }
-}
-
 export function YouTubeDirectReconnectBanner({ enabled }: { enabled: boolean }) {
   const [accounts, setAccounts] = useState<PromptAccount[]>([]);
-  // Bumped by a dismissal so the render below re-reads the snoozes.
-  const [, setSnoozedAt] = useState(0);
 
   useEffect(() => {
     if (!enabled) return;
@@ -108,17 +80,15 @@ export function YouTubeDirectReconnectBanner({ enabled }: { enabled: boolean }) 
     };
   }, [enabled]);
 
-  if (!enabled) return null;
-  const shown = accounts.filter(
-    (a) => a.needsYouTubeDirectReconnect === true && !isYouTubeDirectPromptSnoozed(a.id),
+  const flagged =
+    enabled && accounts.some((a) => a.needsYouTubeDirectReconnect === true);
+  const { dismissed, dismiss } = useBannerDismissal(
+    "ripple:bannerDismissed:youtubeDirect",
+    "youtubeDirectBannerDismissed",
+    flagged,
   );
-  if (shown.length === 0) return null;
 
-  const dismiss = () => {
-    const now = Date.now();
-    snooze(shown.map((a) => a.id), now);
-    setSnoozedAt(now);
-  };
+  if (!flagged || dismissed) return null;
 
   return (
     <BannerRow

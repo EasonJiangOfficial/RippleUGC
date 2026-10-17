@@ -3,20 +3,19 @@
  * YouTubeDirectReconnectBanner — the visibility rules.
  *
  *   1. Rollout off (`enabled={false}`): renders nothing and FETCHES nothing.
- *   2. Shown only for an account the server flagged (`needsYouTubeDirectReconnect`);
+ *   2. Shown only when the server flagged an account (`needsYouTubeDirectReconnect`);
  *      gone once the account is YOUTUBE_DIRECT (the server stops flagging it),
  *      including after a popup reconnect, without a reload.
  *   3. The exact copy, plus a Reconnect control that starts the YouTube connect.
- *   4. Dismiss snoozes THAT account for 7 days, on this device; a different
- *      flagged account still shows; after 7 days it comes back.
+ *   4. Dismissal is the house rule (lib/hooks/useBannerDismissal.ts): PERMANENT
+ *      and PER USER, its own column. Owner, 2026-08-23: "even the reconnect
+ *      banner if I hit x it shouldnt show up for me again". No TTL, and no
+ *      return when another channel is flagged later.
  *   5. Never names the vendor or a "Google project".
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import {
-  YouTubeDirectReconnectBanner,
-  YOUTUBE_DIRECT_PROMPT_SNOOZE_MS,
-} from "@/components/YouTubeDirectReconnectBanner";
+import { YouTubeDirectReconnectBanner } from "@/components/YouTubeDirectReconnectBanner";
 
 const TESTID = "youtube-direct-reconnect-banner";
 const COPY =
@@ -25,34 +24,53 @@ const COPY =
 const flagged = { id: "ca_shared", platform: "YOUTUBE", provider: "POST_FOR_ME", needsYouTubeDirectReconnect: true };
 const converted = { id: "ca_direct", platform: "YOUTUBE", provider: "YOUTUBE_DIRECT", needsYouTubeDirectReconnect: false };
 
-function serve(...responses: unknown[][]) {
-  const fetchMock = vi.fn();
-  for (const r of responses) fetchMock.mockResolvedValueOnce({ ok: true, json: async () => r });
-  fetchMock.mockResolvedValue({ ok: true, json: async () => responses[responses.length - 1] ?? [] });
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
+/** Stands in for the user's row: what a PATCH writes, a later GET reads back. */
+let userRow: Record<string, boolean>;
+/** What /api/accounts answers, call by call (the last one repeats). */
+let accountResponses: unknown[][];
+
+function calls(path: string, method = "GET"): number {
+  return (global.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter(
+    (c) =>
+      String(c[0]).startsWith(path) &&
+      ((c[1] as { method?: string } | undefined)?.method ?? "GET") === method,
+  ).length;
 }
 
 beforeEach(() => {
   window.localStorage.clear();
+  userRow = {};
+  accountResponses = [[flagged]];
+  let accountCall = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: { method?: string; body?: string }) => {
+      if (String(url).startsWith("/api/user/profile")) {
+        if (init?.method === "PATCH") Object.assign(userRow, JSON.parse(String(init.body)));
+        return Promise.resolve({ ok: true, json: async () => ({ ...userRow }) });
+      }
+      const body = accountResponses[Math.min(accountCall++, accountResponses.length - 1)];
+      return Promise.resolve({ ok: true, json: async () => body });
+    }),
+  );
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
 });
 
-describe("YouTubeDirectReconnectBanner", () => {
-  it("rollout off: renders nothing and never calls /api/accounts", async () => {
-    const fetchMock = serve([flagged]);
+describe("YouTubeDirectReconnectBanner — who sees it", () => {
+  it("rollout off: renders nothing and never calls the server", async () => {
     const { container } = render(<YouTubeDirectReconnectBanner enabled={false} />);
     await act(async () => {});
     expect(container.firstChild).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it("shows the exact copy and a YouTube Reconnect control for a flagged account", async () => {
-    serve([flagged, converted]);
+    accountResponses = [[flagged, converted]];
     render(<YouTubeDirectReconnectBanner enabled />);
     const banner = await screen.findByTestId(TESTID);
     expect(screen.getByTestId(`${TESTID}-message`).textContent?.replace(/\s+/g, " ").trim()).toContain(COPY);
@@ -63,15 +81,17 @@ describe("YouTubeDirectReconnectBanner", () => {
     expect(banner.textContent).not.toContain("—");
   });
 
-  it("shows nothing when every YouTube account is already YOUTUBE_DIRECT", async () => {
-    const fetchMock = serve([converted]);
+  it("shows nothing, and asks nothing about dismissal, when every channel is already direct", async () => {
+    accountResponses = [[converted]];
     const { container } = render(<YouTubeDirectReconnectBanner enabled />);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(calls("/api/accounts")).toBe(1));
+    await act(async () => {});
     expect(container.firstChild).toBeNull();
+    expect(calls("/api/user/profile")).toBe(0);
   });
 
   it("disappears after a popup reconnect converts the account, without a reload", async () => {
-    serve([flagged], [{ ...flagged, provider: "YOUTUBE_DIRECT", needsYouTubeDirectReconnect: false }]);
+    accountResponses = [[flagged], [{ ...flagged, provider: "YOUTUBE_DIRECT", needsYouTubeDirectReconnect: false }]];
     render(<YouTubeDirectReconnectBanner enabled />);
     await screen.findByTestId(TESTID);
     await act(async () => {
@@ -81,38 +101,54 @@ describe("YouTubeDirectReconnectBanner", () => {
     });
     await waitFor(() => expect(screen.queryByTestId(TESTID)).toBeNull());
   });
+});
 
-  it("dismiss snoozes that account for 7 days, then it returns", async () => {
-    serve([flagged]);
+describe("YouTubeDirectReconnectBanner — dismissal is permanent and per user", () => {
+  async function dismissOnce() {
     const first = render(<YouTubeDirectReconnectBanner enabled />);
     await screen.findByTestId(TESTID);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss YouTube reconnect notice" }));
     expect(screen.queryByTestId(TESTID)).toBeNull();
-    expect(window.localStorage.getItem("ripple:youtubeDirectPromptSnoozed:ca_shared")).toMatch(/^\d+$/);
+    await waitFor(() => expect(userRow.youtubeDirectBannerDismissed).toBe(true));
     first.unmount();
+  }
 
-    // Next page load, inside the window: still snoozed.
-    serve([flagged]);
-    const second = render(<YouTubeDirectReconnectBanner enabled />);
-    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
-    await act(async () => {});
-    expect(screen.queryByTestId(TESTID)).toBeNull();
-    second.unmount();
-
-    // 7 days later: back.
-    const at = Number(window.localStorage.getItem("ripple:youtubeDirectPromptSnoozed:ca_shared"));
-    window.localStorage.setItem(
-      "ripple:youtubeDirectPromptSnoozed:ca_shared",
-      String(at - YOUTUBE_DIRECT_PROMPT_SNOOZE_MS - 1),
-    );
-    serve([flagged]);
-    render(<YouTubeDirectReconnectBanner enabled />);
-    expect(await screen.findByTestId(TESTID)).toBeTruthy();
+  it("the X writes its OWN profile column", async () => {
+    await dismissOnce();
+    expect(userRow).toEqual({ youtubeDirectBannerDismissed: true });
+    expect(calls("/api/user/profile", "PATCH")).toBe(1);
   });
 
-  it("the snooze is per account: a second flagged channel still shows", async () => {
-    window.localStorage.setItem("ripple:youtubeDirectPromptSnoozed:ca_shared", String(Date.now()));
-    serve([flagged, { ...flagged, id: "ca_other" }]);
+  it("stays gone on remount in the same browser", async () => {
+    await dismissOnce();
+    render(<YouTubeDirectReconnectBanner enabled />);
+    await waitFor(() => expect(calls("/api/accounts")).toBe(2));
+    await act(async () => {});
+    expect(screen.queryByTestId(TESTID)).toBeNull();
+  });
+
+  it("stays gone in a fresh browser, because the profile says dismissed", async () => {
+    await dismissOnce();
+    window.localStorage.clear();
+    render(<YouTubeDirectReconnectBanner enabled />);
+    await waitFor(() => expect(calls("/api/accounts")).toBe(2));
+    await act(async () => {});
+    expect(screen.queryByTestId(TESTID)).toBeNull();
+  });
+
+  it("never comes back: not after time passes, not when another channel is flagged later", async () => {
+    await dismissOnce();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000));
+    accountResponses = [[flagged, { ...flagged, id: "ca_new_channel" }]];
+    render(<YouTubeDirectReconnectBanner enabled />);
+    await waitFor(() => expect(calls("/api/accounts")).toBe(2));
+    await act(async () => {});
+    expect(screen.queryByTestId(TESTID)).toBeNull();
+  });
+
+  it("another banner's dismissal does not hide this one", async () => {
+    userRow = { reconnectBannerDismissed: true, tiktokBusinessBannerDismissed: true };
     render(<YouTubeDirectReconnectBanner enabled />);
     expect(await screen.findByTestId(TESTID)).toBeTruthy();
   });
