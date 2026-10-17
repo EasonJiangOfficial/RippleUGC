@@ -662,10 +662,18 @@ describe("a held Boosted post needs 4 hours on PATCH (ruling 2026-10-17)", () =>
   });
 
   it("toggle ON at now+4h10 on a Boosted post holds it", async () => {
-    currentRow = scheduledRow({ scheduledAt: at(4 * H + 10 * 60_000), ...boosted });
-    const res = await PATCH(makeReq({ creatorRequireApproval: true }), { params });
-    expect(res.status).toBe(200);
-    expect(currentRow.status).toBe("PENDING_APPROVAL");
+    // Exactly the floor, so the route must read the same clock as the row: a
+    // real clock moves on between the two, and under load the row is then a
+    // few ms under 4h10 and refused (the full-suite flake, 2026-10-17).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      currentRow = scheduledRow({ scheduledAt: at(4 * H + 10 * 60_000), ...boosted });
+      const res = await PATCH(makeReq({ creatorRequireApproval: true }), { params });
+      expect(res.status).toBe(200);
+      expect(currentRow.status).toBe("PENDING_APPROVAL");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("control: toggle ON at now+3h30 on a NORMAL-rail post still holds it", async () => {
