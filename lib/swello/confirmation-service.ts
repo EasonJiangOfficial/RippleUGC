@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { validateSwelloScheduleClaimInTx } from "./authorized-claim";
-import { normalizeConfirmationWarningCodes, readConfirmationWarningCodes } from "./confirmation-warning-codes";
+import { confirmedFacebookNotLinked, facebookCrosspostSkipped, readConfirmationWarningCodes } from "./confirmation-warning-codes";
 import { swelloScheduleDispatchConfig } from "./config";
 import { sendSwelloConfirmation, type ConfirmationSendResult } from "./confirmation-sender";
 import { refundSkippedFacebookCrosspost } from "./remote-cancellation";
@@ -53,17 +53,18 @@ export async function confirmSwelloWarnings(input: ConfirmationInput, dependenci
   }
   if ("prior" in claim) return { status: displayState(claim.prior!, clock()) };
   const outcome = await sendSwelloConfirmation(claim.operation!, claim.platform!, claim.attempt!.idempotencyKey, dependencies);
-  const result = await recordConfirmationResult(input, claim.attempt!.id, claim.attempt!.attemptToken, outcome, clock());
   // K14: the receipt says Facebook was skipped, or says nothing after the
-  // creator confirmed facebook_not_linked. That Facebook unit comes back once.
-  const warned = normalizeConfirmationWarningCodes((claim.attempt!.warningEvidence as { codes?: unknown } | null)?.codes)?.includes("facebook_not_linked") === true;
-  if (result.status === "RECEIPT_PENDING" && outcome.status === "RECEIPT_PENDING" && (outcome.facebookCrosspost === false || (outcome.facebookCrosspost === undefined && warned))) {
+  // creator confirmed facebook_not_linked. The receipt write records the unit
+  // as owed (facebookSkip), so a refund that fails here is retried next tick.
+  const facebookSkipped = outcome.status === "RECEIPT_PENDING" && facebookCrosspostSkipped(outcome.facebookCrosspost, confirmedFacebookNotLinked(claim.attempt!.warningEvidence));
+  const result = await recordConfirmationResult(input, claim.attempt!.id, claim.attempt!.attemptToken, outcome, clock(), facebookSkipped);
+  if (result.status === "RECEIPT_PENDING" && outcome.status === "RECEIPT_PENDING" && facebookSkipped) {
     await refundSkippedFacebookCrosspost({ userId: input.userId, operationId: input.operationId, remotePostId: outcome.remotePostId });
   }
   return result;
 }
 
-async function recordConfirmationResult(input: ConfirmationInput, attemptId: string, token: string, outcome: ConfirmationSendResult, now: Date) {
+async function recordConfirmationResult(input: ConfirmationInput, attemptId: string, token: string, outcome: ConfirmationSendResult, now: Date, facebookSkipped: boolean) {
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE id=${input.operationId} FOR UPDATE`;
     const current = await tx.swelloOperation.findFirst({ where: scope(input) });
@@ -74,13 +75,15 @@ async function recordConfirmationResult(input: ConfirmationInput, attemptId: str
     // acceptance evidence, including evidence retained on an UNKNOWN row.
     const hasReceipt = current.remotePostId != null || current.remoteContentId != null || current.remoteScheduledFor != null || current.receiptObservedAt != null;
     if (hasReceipt || ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(current.state)) {
+      // The same post reconciliation adopted: this reply's Facebook word still counts.
+      if (facebookSkipped && outcome.status === "RECEIPT_PENDING" && current.remotePostId === outcome.remotePostId && !current.facebookSkip) await tx.swelloOperation.update({ where: { id: current.id }, data: { facebookSkip: "OWED" } });
       await tx.swelloConfirmationAttempt.update({ where: { id: attempt.id }, data: { state: "RECEIPT_PENDING", completedAt: now } });
       return { status: "RECEIPT_PENDING" as const };
     }
     if (!["ATTEMPTING", "UNKNOWN"].includes(current.state)) return { status: "UNKNOWN" as const };
     // A validated forced receipt carries the remote IDs: confirm from it, so
     // edit, cancel and status sync work at once (B4).
-    const receipt = outcome.status === "RECEIPT_PENDING" ? { remoteContentId: outcome.remoteContentId, remotePostId: outcome.remotePostId, remoteScheduledFor: outcome.remoteScheduledFor, receiptObservedAt: now, receiptConfirmedAt: now } : {};
+    const receipt = outcome.status === "RECEIPT_PENDING" ? { remoteContentId: outcome.remoteContentId, remotePostId: outcome.remotePostId, remoteScheduledFor: outcome.remoteScheduledFor, receiptObservedAt: now, receiptConfirmedAt: now, ...(facebookSkipped ? { facebookSkip: "OWED" } : {}) } : {};
     await tx.swelloOperation.update({ where: { id: current.id }, data: { state: outcome.status === "RECEIPT_PENDING" ? "RECEIPT_CONFIRMED" : outcome.status, ...receipt, version: { increment: 1 } } });
     await tx.swelloConfirmationAttempt.update({ where: { id: attempt.id }, data: { state: outcome.status, completedAt: now } });
     return { status: outcome.status };

@@ -322,8 +322,10 @@ export async function refundFailedSwelloShareInTx(tx: Prisma.TransactionClient, 
  * locks, and needs the receipt it names. A completed cancel already returned
  * the account's whole share, so then nothing is left. Never throws: the send
  * outcome stands whatever happens here.
- * ponytail: the evidence lives only in the HTTP reply, so a failed refund is
- * logged, not retried; keep the evidence on the operation if that ever matters. */
+ * Every path that adopts a receipt records the skip on the operation
+ * (facebookSkip OWED) in the receipt's own transaction; any answer reached
+ * here, under the locks, makes it SETTLED in this transaction. A throw rolls
+ * both back, so refundOwedFacebookCrossposts retries it next tick. */
 export async function refundSkippedFacebookCrosspost(input: { userId: string; operationId: string; remotePostId: string }): Promise<number> {
   try {
     const done = await prisma.$transaction(async tx => {
@@ -335,9 +337,12 @@ export async function refundSkippedFacebookCrosspost(input: { userId: string; op
       await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${scheduledPostId} ORDER BY id FOR UPDATE`;
       const all = await tx.swelloOperation.findMany({ where: { scheduledPostId }, orderBy: { id: "asc" } });
       const op = all.find(row => row.id === input.operationId);
-      if (!op || !currentSwelloScheduleGroup(all).group.includes(op) || !hasSwelloScheduleReceipt(op) || op.remotePostId !== input.remotePostId || isDeadSwelloSchedule(op, all)) return null;
+      if (!op || !hasSwelloScheduleReceipt(op) || op.remotePostId !== input.remotePostId) return null;
       const stamp = parseSwelloScheduleAuthorization(op.authorizationSnapshot);
       if (!stamp || stamp.source.userId !== input.userId || stamp.source.scheduledPostId !== scheduledPostId) return null;
+      // The owner's own receipt: whatever follows is the answer, so stop asking.
+      if (op.facebookSkip === "OWED") await tx.swelloOperation.update({ where: { id: op.id }, data: { facebookSkip: "SETTLED" } });
+      if (!currentSwelloScheduleGroup(all).group.includes(op) || isDeadSwelloSchedule(op, all)) return null;
       const credits = facebookUnitCredits(stamp.credit, stamp.source.targets, op.accountMappingId);
       if (!credits) return null;
       const label = (await swelloAccountLabels(tx, [op.accountMappingId])).get(op.accountMappingId)!;
@@ -357,6 +362,27 @@ export async function refundSkippedFacebookCrosspost(input: { userId: string; op
     console.warn(`[swello-facebook-skip] refund not applied op=${input.operationId}`);
     return 0;
   }
+}
+
+/** K14 retry, every receipt-reconciliation tick: each receipt still owed its
+ * Facebook unit (a refund that threw, or a receipt reconciliation adopted)
+ * goes through refundSkippedFacebookCrosspost once more. The ledger key makes
+ * a repeat a no-op. One that fails again moves to the back of the page, so a
+ * stuck row never starves the rest.
+ * ponytail: unindexed scan of a nullable column; add an index if the table grows. */
+export async function refundOwedFacebookCrossposts(limit = 10): Promise<{ checked: number; refunded: number }> {
+  const owed = await prisma.swelloOperation.findMany({
+    where: { action: "SCHEDULE", facebookSkip: "OWED", state: { in: ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"] }, remotePostId: { not: null } },
+    select: { id: true, remotePostId: true, scheduledPost: { select: { userId: true } } },
+    orderBy: [{ updatedAt: "asc" }, { id: "asc" }], take: limit,
+  });
+  let refunded = 0;
+  for (const op of owed) {
+    const credits = await refundSkippedFacebookCrosspost({ userId: op.scheduledPost.userId, operationId: op.id, remotePostId: op.remotePostId! });
+    refunded += credits;
+    if (!credits) await prisma.swelloOperation.updateMany({ where: { id: op.id, facebookSkip: "OWED" }, data: { updatedAt: new Date() } }).catch(() => undefined);
+  }
+  return { checked: owed.length, refunded };
 }
 
 /** Entire paid group never attempted HTTP. Preserve its immutable journal;

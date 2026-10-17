@@ -6,7 +6,8 @@ import { SwelloClient, type SwelloUnparsedRow } from "./client";
 import type { SwelloConfig } from "./config";
 import type { SwelloPost } from "./types";
 import { parseSwelloScheduleAuthorization } from "./authorization";
-import { refundUnpostedSwelloGroupInTx, swelloAccountLabels } from "./remote-cancellation";
+import { refundSkippedFacebookCrosspost, refundUnpostedSwelloGroupInTx, swelloAccountLabels } from "./remote-cancellation";
+import { confirmedFacebookNotLinked, facebookCrosspostSkipped } from "./confirmation-warning-codes";
 import { isDeadSwelloSchedule, isNotLiveSwelloSchedule, SWELLO_RETRY_PREFIX } from "./errors";
 import { swelloRefusalCopy } from "./refusal-copy";
 import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
@@ -32,7 +33,8 @@ export type UncertainSchedule = { id: string; firstAttemptAt: Date | null; remot
 /** `unparsed`: rows the strict schema could not read (raw identity fields
  * only). One that could be the operation's post rules out absence. */
 export type ScheduleFeed = { rows: SwelloPost[]; complete: boolean; unparsed?: SwelloUnparsedRow[] };
-export type ScheduleEvidence = { verdict: "received"; match: { id: string; content_id: number; scheduledFor?: Date } } | { verdict: "not_received" } | { verdict: "unresolved" };
+/** `facebookCrosspost`: the row's own word on the Facebook cross-post, when it gives one (K14). */
+export type ScheduleEvidence = { verdict: "received"; match: { id: string; content_id: number; scheduledFor?: Date; facebookCrosspost?: boolean } } | { verdict: "not_received" } | { verdict: "unresolved" };
 
 /** UTC date one day before the earliest attempt: covers `since` read as a
  * creation date or as a scheduled date (every attempt precedes its slot). */
@@ -70,7 +72,7 @@ export function swelloScheduleEvidence(op: UncertainSchedule, feed: ScheduleFeed
   const requested = typeof body.scheduled_for === "string" ? Date.parse(body.scheduled_for) : NaN;
   if (!Number.isFinite(requested) || !op.firstAttemptAt) return { verdict: "unresolved" };
   const platform = op.accountMapping.platform.toLowerCase();
-  const exact: Array<{ id: string; content_id: number; scheduledFor?: Date }> = [];
+  const exact: Array<{ id: string; content_id: number; scheduledFor?: Date; facebookCrosspost?: boolean }> = [];
   // A row Ripple could not read is this post unless its own platform, account
   // or time says otherwise (K6: a 'processing' row read as absence was
   // refunded and could be sent twice). The same time rule as a readable row,
@@ -93,7 +95,7 @@ export function swelloScheduleEvidence(op: UncertainSchedule, feed: ScheduleFeed
     const scheduledFor = typeof extra.scheduled_for === "string" ? Date.parse(extra.scheduled_for) : NaN;
     if (Number.isFinite(requestedFor) ? requestedFor !== requested : Number.isFinite(scheduledFor) && Math.abs(scheduledFor - requested) > JITTER_MS) continue;
     if (row.account_id === undefined || typeof row.content_id !== "number" || (!Number.isFinite(requestedFor) && !Number.isFinite(scheduledFor))) { ambiguous++; continue; }
-    exact.push({ id: row.id, content_id: row.content_id, ...(Number.isFinite(scheduledFor) ? { scheduledFor: new Date(scheduledFor) } : {}) });
+    exact.push({ id: row.id, content_id: row.content_id, ...(Number.isFinite(scheduledFor) ? { scheduledFor: new Date(scheduledFor) } : {}), ...(typeof extra.facebook_crosspost === "boolean" ? { facebookCrosspost: extra.facebook_crosspost } : {}) });
   }
   if (exact.length === 1 && ambiguous === 0) return { verdict: "received", match: exact[0] };
   if (exact.length === 0 && ambiguous === 0 && feed.complete) return { verdict: "not_received" };
@@ -185,15 +187,26 @@ export async function settleUncertainSwelloSchedule(
     // never "Swello" or a remote id (D4).
     const account = (await swelloAccountLabels(tx, [current.accountMappingId])).get(current.accountMappingId);
     if (evidence.verdict === "received") {
+      // K14: adopting the post adopts its Facebook evidence. The row's own word,
+      // or (silent) a confirmed facebook_not_linked: the forced resend landed.
+      // A skip the send reply already recorded stays owed unless the row says
+      // Facebook went. Owed is written with the receipt, so it survives a crash.
+      const attempt = await tx.swelloConfirmationAttempt.findUnique({ where: { operationId: current.id }, select: { warningEvidence: true } });
+      const word = evidence.match.facebookCrosspost;
+      const owed = word !== true && (current.facebookSkip === "OWED" || facebookCrosspostSkipped(word, confirmedFacebookNotLinked(attempt?.warningEvidence)));
       // The jittered time is the edit path's schedule proof (remote-edit).
-      await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_PENDING", remoteContentId: evidence.match.content_id, remotePostId: evidence.match.id, receiptObservedAt: clock(), ...(evidence.match.scheduledFor ? { remoteScheduledFor: evidence.match.scheduledFor } : {}), version: { increment: 1 } } });
+      await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_PENDING", remoteContentId: evidence.match.content_id, remotePostId: evidence.match.id, receiptObservedAt: clock(), ...(evidence.match.scheduledFor ? { remoteScheduledFor: evidence.match.scheduledFor } : {}), ...(owed ? { facebookSkip: "OWED" } : current.facebookSkip ? { facebookSkip: null } : {}), version: { increment: 1 } } });
       await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: "INFO", message: `Boosted posting: the posting partner did receive this post for ${account}; tracking it now.` } });
-      return { verdict: "received" as const };
+      const userId = owed ? (await tx.scheduledPost.findUnique({ where: { id: current.scheduledPostId }, select: { userId: true } }))?.userId : undefined;
+      return { verdict: "received" as const, facebook: userId ? { userId, remotePostId: evidence.match.id } : null };
     }
     const settled = await refuseSwelloScheduleInTx(tx, current, { refusalCode: NOT_RECEIVED, level: "ERROR", message: `Boosted posting: the posting partner never received this post for ${account}. It was not sent again. Reschedule it to try again.` });
     return { verdict: "not_received" as const, notice: { scheduledPostId: current.scheduledPostId, ...settled } };
   }, TX);
   if (applied.verdict === "not_received") await notifySwelloScheduleRefused({ operationId: op.id, code: NOT_RECEIVED, ...applied.notice });
+  // After commit, like every K14 refund. It never throws; a miss stays owed
+  // for the next receipt-reconciliation tick (refundOwedFacebookCrossposts).
+  if (applied.verdict === "received" && applied.facebook) await refundSkippedFacebookCrosspost({ operationId: op.id, ...applied.facebook });
   return applied.verdict;
 }
 

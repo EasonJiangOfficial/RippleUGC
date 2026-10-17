@@ -28,3 +28,17 @@ export function confirmationRequiredWarning(results: ReadonlyArray<{ status: str
   const nothingSent = results.every(result => result.status === "CONFIRMATION_REQUIRED" || (result.status === "SKIPPED" && result.reason === "NOT_AUTHORIZED"));
   return `The posting partner asked you to confirm this post first. Open the post in Ripple to review it and confirm, or pick a new time. ${nothingSent ? "Nothing posts until you confirm." : "The accounts waiting on your confirmation do not post until you confirm."}`;
 }
+
+/** K14: the creator confirmed a facebook_not_linked warning on this attempt
+ * (SwelloConfirmationAttempt.warningEvidence). */
+export function confirmedFacebookNotLinked(warningEvidence: unknown): boolean {
+  const codes = warningEvidence && typeof warningEvidence === "object" ? (warningEvidence as { codes?: unknown }).codes : undefined;
+  return normalizeConfirmationWarningCodes(codes)?.includes("facebook_not_linked") === true;
+}
+
+/** K14 evidence that the posting partner skipped the Facebook cross-post: the
+ * receipt's own word (`facebook_crosspost: false`), or, when it says nothing,
+ * a confirmed facebook_not_linked warning. An explicit `true` never is. */
+export function facebookCrosspostSkipped(word: unknown, warned: boolean): boolean {
+  return word === false || (typeof word !== "boolean" && warned);
+}
