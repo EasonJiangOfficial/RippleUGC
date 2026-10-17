@@ -65,6 +65,7 @@ it("a NULL Instagram target follows the deal: stamped at authorization, billed a
   expect(await balance()).toBe(8.5);
 });
 async function clear() {
+  await db.editRequest.deleteMany({ where: { creatorUserId: uid } });
   await db.swelloOperation.deleteMany({ where: { scheduledPostId: postId } });
   await db.scheduledPost.deleteMany({ where: { id: postId } });
   await db.video.deleteMany({ where: { id: videoId } });
@@ -218,12 +219,14 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(await balance()).toBe(9);
   });
-  it("review-link rotation, planner order and a non-holding board move preserve authority", async () => {
+  // Owner, 2026-10-13 (#1779): the Editing column is a label like any other, so
+  // a drag into Editing must not revoke the paid intent either.
+  it.each(["FEEDBACK", "EDITING"] as const)("review-link rotation, planner order and a %s board move preserve authority", async creativePhase => {
     const result = await prepare();
     const first = await syncReviewLinkForPost(postId);
     await db.scheduledPost.update({ where: { id: postId }, data: {
       reviewLinkExpiresAt: new Date(Date.now() - 1_000), sortOrder: 42,
-      creativePhase: "FEEDBACK", script: "display-only planning notes",
+      creativePhase, script: "display-only planning notes",
     } });
     const rotated = await syncReviewLinkForPost(postId);
     expect(rotated.outcome).toBe("ROTATED");
@@ -250,7 +253,7 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
   });
   it.each([
     "caption", "hashtags", "time", "media", "comment",
-    "editor deadline", "legacy editing hold",
+    "editor deadline", "open edit request",
     "campaign caption", "post owner", "video owner", "account disconnected", "mapping",
   ])("canonical source refuses %s even if the generic post clock is unchanged", async mode => {
     const result = await prepare();
@@ -261,7 +264,8 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     if (mode === "media") await db.video.update({ where: { id: videoId }, data: { storagePath: "fixtures/replaced.mp4" } });
     if (mode === "comment") await db.scheduledPost.update({ where: { id: postId }, data: { firstComment: "comment" } });
     if (mode === "editor deadline") await db.scheduledPost.update({ where: { id: postId }, data: { editDeliveryDueAt: new Date() } });
-    if (mode === "legacy editing hold") await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "EDITING" } });
+    // A pool job is a real editor hold; the Editing column alone is not (#1779).
+    if (mode === "open edit request") await db.editRequest.create({ data: { creatorUserId: uid, scheduledPostId: postId, referenceVideoId: "synthetic-reference", claimDeadlineAt: new Date(Date.now() + 86_400_000), status: "AVAILABLE", creditsCharged: 4 } });
     if (mode === "campaign caption") await db.campaign.update({ where: { id: cid }, data: { defaultHashtags: "#different" } });
     if (mode === "post owner") await db.scheduledPost.update({ where: { id: postId }, data: { userId: admin } });
     if (mode === "video owner") await db.video.update({ where: { id: videoId }, data: { userId: admin } });
