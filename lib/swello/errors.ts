@@ -136,6 +136,14 @@ export function currentSwelloScheduleGroup<T extends OpFacts>(all: readonly T[])
 /** refusalCode prefix of a 429/503 attempt parked for a documented retry. */
 export const SWELLO_RETRY_PREFIX = "RETRY:";
 
+/** A Change Time Swello answered 429/503 ("not processed"): REFUSED with that
+ * code and parked until `leaseExpiresAt` (its Retry-After) for the resend pass
+ * (remote-edit.ts resendParkedSwelloEdit). Settling it clears the lease. */
+export const SWELLO_PARKED_EDIT_CODES: readonly string[] = ["RATE_LIMITED", "TEMPORARILY_UNAVAILABLE"];
+export function isParkedSwelloEdit(op: { action: string; state: string; refusalCode?: string | null; leaseExpiresAt?: Date | null }): boolean {
+  return op.action === "PATCH" && op.state === "REFUSED" && !!op.leaseExpiresAt && SWELLO_PARKED_EDIT_CODES.includes(op.refusalCode ?? "");
+}
+
 /** Only a settled PATCH permits conflicting work on its schedule. */
 export function isSettledSwelloEdit(op: { action: string; state: string }) {
   return op.action === "PATCH" && ["REFUSED", "RECEIPT_CONFIRMED"].includes(op.state);

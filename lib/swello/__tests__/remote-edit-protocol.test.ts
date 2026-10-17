@@ -93,10 +93,38 @@ describe("B3: documented PATCH errors settle the edit, so the next edit is allow
     await editRemoteSwelloPost(scope, { description: "new" });
     expect(f.patch).toHaveBeenCalledTimes(1);
   });
-  it("a timeout still stays UNKNOWN and blocks a different edit until reconciled", async () => {
+  it("a timeout stays UNKNOWN and holds a different edit off for 2 minutes with the real wait, then the newer edit supersedes it", async () => {
     f.patch.mockRejectedValueOnce(new SwelloError("TIMEOUT", "UNKNOWN_COMMIT"));
-    expect(await editRemoteSwelloPost(scope, { description: "new" })).toMatchObject({ results: [{ status: "UNKNOWN" }] });
-    await expect(editRemoteSwelloPost(scope, { description: "different" })).rejects.toMatchObject({ reason: "MUTATION_PENDING" });
+    expect(await editRemoteSwelloPost(scope, { scheduledAt: later() })).toMatchObject({ results: [{ status: "UNKNOWN" }] });
+    const attempt = f.operations[1].firstAttemptAt.getTime();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(attempt + 30_000);
+      await expect(editRemoteSwelloPost(scope, { description: "different" })).rejects.toMatchObject({ reason: "MUTATION_PENDING", waitMs: 90_000 });
+      vi.setSystemTime(attempt + 2 * 60_000);
+      await editRemoteSwelloPost(scope, { description: "different" });
+    } finally { vi.useRealTimers(); }
+    expect(f.patch).toHaveBeenCalledTimes(2);
+    expect(f.operations[1]).toMatchObject({ state: "REFUSED", refusalCode: "SUPERSEDED" });
+    // The lost time rides on the newer PATCH.
+    expect(f.patch.mock.calls[1][1]).toEqual({ scheduled_for: f.operations[1].requestBody.patch.scheduled_for, caption: "different" });
+  });
+});
+
+describe("owner 2026-10-17: a newer edit supersedes an answered or lost one and carries its fields", () => {
+  it("the newer PATCH carries the older unconfirmed time; that carried time gets no new 3h lead check", async () => {
+    // A moved the post to just over 3h out; Swello answered, the GET still shows the old time.
+    const soon = new Date(Date.now() + 3 * 3_600_000 + 60_000).toISOString();
+    await editRemoteSwelloPost(scope, { scheduledAt: soon });
+    expect(f.operations[1]).toMatchObject({ state: "RECEIPT_PENDING" });
+    // Minutes later the creator fixes the caption: the carried time is now under 3h away.
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 5 * 60_000);
+    try {
+      await editRemoteSwelloPost(scope, { description: "fixed" });
+    } finally { vi.useRealTimers(); }
+    expect(f.patch.mock.calls[1][1]).toEqual({ scheduled_for: soon, caption: "fixed" });
+    expect(f.operations[2].requestBody).toMatchObject({ carried: ["scheduled_for"], edit: { scheduledAt: soon, description: "fixed" } });
+    expect(f.operations[1]).toMatchObject({ state: "REFUSED", refusalCode: "SUPERSEDED" });
   });
 });
 

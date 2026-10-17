@@ -58,12 +58,17 @@ it("concurrent identical edits share one send", async () => {
   await Promise.all([editRemoteSwelloPost(scope, edit), editRemoteSwelloPost(scope, edit)]);
   expect(f.patch).toHaveBeenCalledTimes(1);
 });
-it("refuses conflicting edit and cancellation markers without another HTTP", async () => {
+it("an edit Swello answered but has not shown yet is superseded by a different edit; a cancellation marker still refuses with no HTTP", async () => {
   await editRemoteSwelloPost(scope, edit);
-  await expect(editRemoteSwelloPost(scope, { description: "different" })).rejects.toThrow("MUTATION_PENDING");
+  expect(f.operations[1]).toMatchObject({ state: "RECEIPT_PENDING" });
+  // Owner, 2026-10-17: "An earlier change to this post is still being confirmed" on every later edit.
+  await editRemoteSwelloPost(scope, { description: "different" });
+  expect(f.patch).toHaveBeenCalledTimes(2);
+  expect(f.operations[1]).toMatchObject({ state: "REFUSED", refusalCode: "SUPERSEDED", leaseExpiresAt: null });
+  expect(f.patch.mock.calls[1][1]).toEqual({ caption: "different" });
   f.operations.push({ action: "CANCEL" });
   await expect(editRemoteSwelloPost(scope, edit)).rejects.toThrow("CANCELLATION_REQUESTED");
-  expect(f.patch).toHaveBeenCalledTimes(1);
+  expect(f.patch).toHaveBeenCalledTimes(2);
 });
 it("rechecks stale owner and capability before sending", async () => {
   f.post.userId = "other";
