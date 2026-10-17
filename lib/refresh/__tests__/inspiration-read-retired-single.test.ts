@@ -1,16 +1,8 @@
 /**
- * Tests for lib/refresh/inspiration-read.ts's getCampaignInspirationSourceByLinkId
- * — verifier round 1, item 7 (correctness F1).
+ * Tests for lib/refresh/inspiration-read.ts's getCampaignInspirationSourceByLinkId.
  *
- * listCampaignInspirationSourcesFromTargets (the list-getter, see
- * inspiration-read-retired.test.ts for its dedicated coverage) filters out
- * soft-retired videos via `where: { retiredAt: null }` on the videos
- * include. getCampaignInspirationSourceByLinkId (the single-link getter used
- * by the campaign inspiration GET-by-linkId surface) queried the SAME
- * publicCreator.videos relation WITHOUT that filter, so a single-source GET
- * could return a divergent DTO that surfaced stale-metric retired rows the
- * list surface deliberately excludes. This suite proves the getter now
- * mirrors the list-getter's filter exactly.
+ * Parity with the list-getter (inspiration-read-retired.test.ts): both read the
+ * SAME videos include, and neither hides soft-retired rows (owner 2026-10-17).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -29,24 +21,14 @@ beforeEach(() => {
   findFirstMock.mockResolvedValue(null);
 });
 
-describe("getCampaignInspirationSourceByLinkId — retiredAt parity with the list-getter (verifier round 1, item 7)", () => {
-  it("queries videos with a `where: { retiredAt: null }` filter inside the include, matching the list-getter", async () => {
+describe("getCampaignInspirationSourceByLinkId — parity with the list-getter", () => {
+  it("reads the same videos include as the list-getter: no retiredAt filter", async () => {
     await getCampaignInspirationSourceByLinkId("link-1");
 
     const call = findFirstMock.mock.calls[0][0];
     const videosInclude = call.include.target.include.publicCreator.include.videos;
-    expect(videosInclude.where).toEqual({ retiredAt: null });
-    expect(videosInclude.orderBy).toEqual({ postedAt: "desc" });
-  });
-
-  it("MUTATION SMOKE: dropping the where clause (the pre-fix shape) would fail the assertion above", async () => {
-    await getCampaignInspirationSourceByLinkId("link-1");
-    const call = findFirstMock.mock.calls[0][0];
-    const videosInclude = call.include.target.include.publicCreator.include.videos;
-    // The pre-fix shape was `{ orderBy: { postedAt: "desc" } }` with no
-    // `where` key at all — assert the key is present, not just falsy.
-    expect(videosInclude).toHaveProperty("where");
-    expect(Object.keys(videosInclude)).toContain("where");
+    expect(videosInclude).not.toHaveProperty("where");
+    expect(videosInclude).toEqual({ orderBy: { postedAt: "desc" }, take: 200 });
   });
 
   it("still scopes by campaignId and PUBLIC_CREATOR target kind when campaignId is passed", async () => {
@@ -78,7 +60,7 @@ describe("getCampaignInspirationSourceByLinkId — retiredAt parity with the lis
     expect(result).toBeNull();
   });
 
-  it("maps an already-filtered (retiredAt-excluded) video set through unchanged", async () => {
+  it("maps the returned video set through unchanged", async () => {
     const now = new Date("2026-07-01T00:00:00.000Z");
     findFirstMock.mockResolvedValueOnce({
       id: "link-1",

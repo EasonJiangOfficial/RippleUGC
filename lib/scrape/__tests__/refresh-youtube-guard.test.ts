@@ -234,7 +234,8 @@ describe("refreshPublicCreator — platform guard", () => {
     // resolves to "interactive".
     expect(tiktokScrape).toHaveBeenCalledWith(
       "khabylame",
-      undefined,
+      // No stored videos yet → a backfill scrape asks for INSPIRATION_BACKFILL_FETCH.
+      50,
       "interactive",
     );
   });

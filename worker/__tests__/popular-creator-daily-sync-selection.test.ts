@@ -180,7 +180,7 @@ beforeEach(() => {
     }) => ({ id: `row-${where.creatorId_platformVideoId.platformVideoId}` }),
   );
   prismaMock.publicCreator.update.mockResolvedValue({ id: "x" });
-  prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.count.mockResolvedValue(40); // backfilled (>= INSPIRATION_BACKFILL_TARGET)
   prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
     _max: { viewCount: 0 },
   });

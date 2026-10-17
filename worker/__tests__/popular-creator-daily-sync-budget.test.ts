@@ -150,7 +150,7 @@ beforeEach(() => {
   prismaMock.publicCreator.update.mockResolvedValue({ id: "x" });
   // Subsequent sync (already-ingested) so the budget tests stay on the normal
   // 7-day path. Age-out queries default to inert (no stale rows, no retire).
-  prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.count.mockResolvedValue(40); // backfilled (>= INSPIRATION_BACKFILL_TARGET)
   prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
     _max: { viewCount: 0 },
   });
