@@ -7,7 +7,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-import { evaluateSwelloEditReadback, latestSwelloEditIntent, SWELLO_EDIT_SETTLE_MS, swelloAccountPatch, swelloEditWaitMs } from "../remote-edit";
+import { evaluateSwelloEditReadback, latestSwelloEditIntent, SWELLO_EDIT_SETTLE_MS, swelloAccountCaptionIntent, swelloAccountPatch, swelloEditWaitMs } from "../remote-edit";
 import { swelloWaitCopy, swelloRefusalCopy } from "../refusal-copy";
 
 const T0 = Date.parse("2026-10-17T03:00:00.000Z");
@@ -116,5 +116,52 @@ describe("swelloAccountPatch: an older field goes only to the accounts that stil
     const time = { scheduled_for: timeA };
     expect(swelloAccountPatch(time, ["scheduled_for"], [op(1, "RECEIPT_CONFIRMED", { scheduled_for: "2026-10-17T21:00:00.000Z" })])).toEqual({ patch: time, carried: [] });
     expect(swelloAccountPatch(time, ["scheduled_for"], [])).toEqual({ patch: time, carried: [] });
+  });
+});
+
+describe("swelloAccountCaptionIntent: a later edit never reverts a caption an account confirmed", () => {
+  // Revision 1 changed the description: account A confirmed it, B refused it
+  // plainly (not superseded). The post row is written only when EVERY account
+  // confirms, so it still holds the old description.
+  const op = (revision: number, accountMappingId: string, state: string, body: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+    ({ action: "PATCH", accountMappingId, revision, state, refusalCode: null, leaseExpiresAt: null, requestBody: body, ...over }) as Parameters<typeof swelloAccountCaptionIntent>[0][number];
+  const rev1 = (account: string, state: string, over: Record<string, unknown> = {}) =>
+    op(1, account, state, { patch: { caption: "D1 #a" }, sent: { description: "D1", hashtags: "#a" }, edit: { description: "D1" }, change: { description: "D1" } }, over);
+  const previous = [rev1("A", "RECEIPT_CONFIRMED"), rev1("B", "REFUSED", { refusalCode: "INVALID_REQUEST" })];
+  it("the owner's case: a hashtags-only edit keeps A's confirmed description; B (refused) falls to the post row", () => {
+    expect(swelloAccountCaptionIntent(previous, { hashtags: "#b" }, "A")).toEqual({ description: "D1", hashtags: "#b" });
+    expect(swelloAccountCaptionIntent(previous, { hashtags: "#b" }, "B")).toEqual({ hashtags: "#b" });
+    // The group intent (the post row's next write) is unchanged.
+    expect(latestSwelloEditIntent(previous, { hashtags: "#b" })).toEqual({ hashtags: "#b" });
+  });
+  it("the newer edit still wins the field it sets", () => {
+    expect(swelloAccountCaptionIntent(previous, { description: "D2" }, "A")).toEqual({ description: "D2", hashtags: "#a" });
+  });
+  it("A's held description stays through a later edit A confirmed without a description of its own", () => {
+    const rev2 = (account: string, sent: Record<string, unknown>) => op(2, account, "RECEIPT_CONFIRMED", { patch: { caption: "x" }, sent, edit: { hashtags: "#b" }, change: { hashtags: "#b" } });
+    const later = [...previous, rev2("A", { description: "D1", hashtags: "#b" }), rev2("B", { description: "D0", hashtags: "#b" })];
+    expect(swelloAccountCaptionIntent(later, { hashtags: "#c" }, "A")).toEqual({ description: "D1", hashtags: "#c" });
+    expect(swelloAccountCaptionIntent(later, { hashtags: "#c" }, "B")).toEqual({ description: "D0", hashtags: "#c" });
+  });
+  it("an older in-flight revision never beats a newer one the account confirmed (its merged `edit` is not replayed)", () => {
+    const rows = [
+      op(1, "A", "REFUSED", { patch: { caption: "Dc" }, edit: { description: "Dc" }, change: { description: "Dc" } }, { refusalCode: "SUPERSEDED" }),
+      op(1, "B", "REFUSED", { patch: { caption: "Dc" }, edit: { description: "Dc" }, change: { description: "Dc" } }, { refusalCode: "SUPERSEDED" }),
+      op(2, "A", "RECEIPT_CONFIRMED", { patch: { caption: "Dx" }, sent: { description: "Dx", hashtags: null }, edit: { description: "Dx" }, change: { description: "Dx" } }),
+      op(2, "B", "REFUSED", { patch: { caption: "Dx" }, edit: { description: "Dx" }, change: { description: "Dx" } }, { refusalCode: "INVALID_REQUEST" }),
+      // Revision 3 (hashtags only) is still pending on both: its merged edit carried Dc.
+      op(3, "A", "RECEIPT_PENDING", { patch: { caption: "Dx #h" }, sent: { description: "Dx", hashtags: "#h" }, edit: { description: "Dc", hashtags: "#h" }, change: { hashtags: "#h" } }),
+      op(3, "B", "RECEIPT_PENDING", { patch: { caption: "Dc #h" }, sent: { description: "Dc", hashtags: "#h" }, edit: { description: "Dc", hashtags: "#h" }, change: { hashtags: "#h" } }),
+    ];
+    expect(swelloAccountCaptionIntent(rows, { hashtags: "#i" }, "A")).toEqual({ description: "Dx", hashtags: "#i" });
+    expect(swelloAccountCaptionIntent(rows, { hashtags: "#i" }, "B")).toEqual({ description: "Dc", hashtags: "#i" });
+  });
+  it("a confirmed time-only PATCH holds no caption: the older confirmed caption still counts", () => {
+    const rows = [...previous, op(2, "A", "RECEIPT_CONFIRMED", { patch: { scheduled_for: "2026-10-17T20:00:00.000Z" }, edit: { scheduledAt: "2026-10-17T20:00:00.000Z" }, change: { scheduledAt: "2026-10-17T20:00:00.000Z" } })];
+    expect(swelloAccountCaptionIntent(rows, { hashtags: "#b" }, "A")).toEqual({ description: "D1", hashtags: "#b" });
+  });
+  it("a row journalled before `sent` existed holds its edit's caption fields", () => {
+    const legacy = [op(1, "A", "RECEIPT_CONFIRMED", { patch: { caption: "D1" }, edit: { description: "D1" } }), op(1, "B", "REFUSED", { patch: { caption: "D1" }, edit: { description: "D1" } }, { refusalCode: "INVALID_REQUEST" })];
+    expect(swelloAccountCaptionIntent(legacy, { hashtags: "#b" }, "A")).toEqual({ description: "D1", hashtags: "#b" });
   });
 });

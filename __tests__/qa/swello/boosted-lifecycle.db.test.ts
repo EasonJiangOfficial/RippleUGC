@@ -1258,6 +1258,62 @@ describe("a newer Change Time is never blocked by an earlier one awaiting confir
 });
 
 // ════════════════════════════════════════════════════════════════════════
+describe("a later edit never reverts a caption an account already confirmed (edit-revert, #1799/#1801)", () => {
+  // Revision 1 (a new description) is confirmed on two accounts and refused
+  // plainly (400) on the third. The post row is written only when EVERY account
+  // confirms, so it keeps the old description. A later hashtags-only edit used
+  // to build every account's caption from the post row: the two accounts that
+  // took the new description were sent the OLD one, and Swello reverted it.
+  const D1 = "edit revert: the new description";
+  const TAGS = "#freshtags";
+  it("a hashtags-only edit keeps each account's own confirmed description at Swello", async () => {
+    const w = await useWorld();
+    const pid = await scheduledAtSwelloPost(w, boostedSlot(5 * H));
+    const original = (await row(pid)).description;
+    const refusedContent = schedules((await row(pid)).swelloOperations)[2].remoteContentId!;
+    sim.once("PATCH", () => swelloError(400, "caption_rejected"), new RegExp(`^/v1/schedule/${refusedContent}$`));
+    const first = await read(await patch(pid, { description: D1 }));
+    expect(first.status, JSON.stringify(first.body)).toBe(202);
+    const afterFirst = await row(pid);
+    expect(edits(afterFirst.swelloOperations).map(op => [op.remoteContentId === refusedContent, op.state, op.refusalCode]).sort()).toEqual([[false, "RECEIPT_CONFIRMED", null], [false, "RECEIPT_CONFIRMED", null], [true, "REFUSED", "CAPTION_REJECTED"]]);
+    // Not every account confirmed: the post row keeps the old description.
+    expect(afterFirst.description).toBe(original);
+    for (const post of sim.posts) expect(post.caption.includes(D1)).toBe(post.content_id !== refusedContent);
+
+    const sent = sim.patchCalls.length;
+    const second = await read(await patch(pid, { hashtags: TAGS }));
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    const calls = sim.patchCalls.slice(sent);
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      const caption = String(call.body?.caption);
+      expect(caption).toContain(TAGS);
+      // The two accounts that confirmed D1 keep it; the refused one gets the post row's description.
+      if (call.path === `/v1/schedule/${refusedContent}`) { expect(caption).toContain(original); expect(caption).not.toContain(D1); }
+      else { expect(caption).toContain(D1); expect(caption).not.toContain(original); }
+      expect(call.body).not.toHaveProperty("scheduled_for");
+    }
+    // Swello ends with D1 on the two accounts that took it, never reverted.
+    for (const post of sim.posts) {
+      expect(post.caption).toContain(TAGS);
+      expect(post.caption.includes(D1), `account ${post.account_id}`).toBe(post.content_id !== refusedContent);
+    }
+    const afterSecond = await row(pid);
+    expect(edits(afterSecond.swelloOperations).filter(op => op.revision > edits(afterFirst.swelloOperations)[0].revision).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    expect(afterSecond).toMatchObject({ status: "SCHEDULED", hashtags: TAGS });
+
+    // A third hashtags edit: the accounts that confirmed D1 still keep it (their `sent` record).
+    const before = new Map(sim.posts.map(post => [post.content_id, post.caption]));
+    const third = await read(await patch(pid, { hashtags: `${TAGS} #again` }));
+    expect(third.status, JSON.stringify(third.body)).toBe(200);
+    for (const post of sim.posts) {
+      expect(post.caption.includes(D1)).toBe(post.content_id !== refusedContent);
+      expect(post.caption).toContain("#again");
+      expect(post.caption).not.toBe(before.get(post.content_id));
+    }
+  });
+});
+
 describe("a Change Time Swello answered 429/503 is sent again by the 2-minute tick (Defect B: 'Ripple sends it again in a few minutes' is true)", () => {
   const busy = () => swelloError(503, "temporarily_unavailable", { "retry-after": "30" });
   async function parkedEdit(pid: string, at: Date, accounts = 3) {
