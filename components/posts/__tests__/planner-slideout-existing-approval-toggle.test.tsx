@@ -381,3 +381,49 @@ describe("PlannerSlideout — the toggle is HIDDEN where it cannot work", () => 
     expect(screen.queryByTestId(TOGGLE)).toBeNull();
   });
 });
+
+/**
+ * Owner, 2026-10-17, on a scheduled post with the toggle ON and live: "this
+ * should be greyed out if the vid is already schedueld becuase part that point
+ * it's already approved". The lock is the PATCH route's own predicate
+ * (`approvalToggleOffLockReason`: a stamped `reviewDecidedVideoId`), so the UI
+ * never offers what the route 409s and never locks what it allows.
+ */
+describe("the toggle locks once the post was approved", () => {
+  it("approved + scheduled: ON, disabled, with the approved line", async () => {
+    const post = makePost({ creatorRequireApproval: true, reviewDecidedVideoId: "vid-1" });
+    stubFetch(post);
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    const toggle = await screen.findByTestId(TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText("Approved. This post is scheduled to go out.")).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(fetchCalls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+
+  it("never required approval + scheduled: OFF and usable, no helper line", async () => {
+    const post = makePost({ creatorRequireApproval: false, reviewDecidedVideoId: null });
+    stubFetch(post);
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    const toggle = await screen.findByTestId(TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(toggle).not.toBeDisabled();
+    expect(screen.queryByText(/Approved\. This post/)).toBeNull();
+  });
+
+  it("held (PENDING_APPROVAL, nobody decided): ON and usable", async () => {
+    const post = makePost({
+      status: "PENDING_APPROVAL",
+      creatorRequireApproval: true,
+      reviewDecidedVideoId: null,
+      targets: [{ ...makePost().targets[0], status: "PENDING_APPROVAL" }],
+    });
+    stubFetch(post);
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    const toggle = await screen.findByTestId(TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).not.toBeDisabled();
+    expect(screen.queryByText(/Approved\. This post/)).toBeNull();
+  });
+});
