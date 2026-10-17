@@ -177,7 +177,8 @@ const ACCOUNT_ID = "acct-ig-1";
 // 2026-08-31 requires 3 hours of lead time (`lib/scheduling/lead-time.ts`) —
 // the partner posts these by hand off the Sheet. At 2 hours every case here
 // would 400 on the lead time and never reach the handoff behaviour under test.
-const SCHEDULED_ISO = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
+// A HELD Boosted post needs 4 hours (ruling 2026-10-17), so 5 clears both.
+const SCHEDULED_ISO = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString();
 const ORIGINAL_ENV = { ...process.env };
 
 /**
@@ -414,9 +415,9 @@ describe("POST /api/posts — the ordinary responses are untouched", () => {
 // schedule it with Swello, and then, obviously, if it's not approved, don't
 // post it." A held Boosted save used to wait for approval to send anything.
 describe("POST /api/posts — a HELD Boosted post is scheduled with Swello at save (B8 outcome)", () => {
-  const heldReq = () => new NextRequest("http://localhost/api/posts", {
+  const heldReq = (scheduledAt = SCHEDULED_ISO, creatorRequireApproval = true) => new NextRequest("http://localhost/api/posts", {
     method: "POST",
-    body: JSON.stringify({ videoId: "vid-1", description: "hello", scheduledAt: SCHEDULED_ISO, accountIds: [ACCOUNT_ID], premiumRail: true, campaignId: "camp-1", creatorRequireApproval: true }),
+    body: JSON.stringify({ videoId: "vid-1", description: "hello", scheduledAt, accountIds: [ACCOUNT_ID], premiumRail: true, campaignId: "camp-1", creatorRequireApproval }),
     headers: { "content-type": "application/json" },
   });
   beforeEach(async () => {
@@ -441,6 +442,32 @@ describe("POST /api/posts — a HELD Boosted post is scheduled with Swello at sa
     expect(swelloSubmitMock).toHaveBeenCalledWith({ userId: USER_ID, scheduledPostId: body.id });
     expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
     expect(sheetWriteMock).not.toHaveBeenCalled();
+  });
+  // Ruling 2026-10-17: approval closes 3h before a Boosted post goes out, so a
+  // held save under 4 hours is refused before anything is written, sent or charged.
+  it("a held save at now+3h05 is refused: 400 with the rule, no row, nothing sent", async () => {
+    const res = await POST(heldReq(new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString()));
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.code).toBe("BOOSTED_HELD_MIN_LEAD_TIME");
+    expect(body.error).toMatch(/^Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away\. Pick .+ or later\.$/);
+    expect(db.scheduledPost.create).not.toHaveBeenCalled();
+    expect(swelloSubmitMock).not.toHaveBeenCalled();
+    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
+  });
+  it("a held save at now+4h10 is accepted", async () => {
+    swelloSubmitMock.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
+    const res = await POST(heldReq(new Date(Date.now() + 4 * 3_600_000 + 10 * 60_000).toISOString()));
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ held: true, status: "PENDING_APPROVAL" });
+  });
+  it("an unheld save at now+3h05 keeps the 3-hour minimum and is accepted", async () => {
+    const gate = await import("@/lib/approval/gate");
+    vi.mocked(gate.postNeedsApproval).mockReturnValue(false);
+    swelloSubmitMock.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
+    const res = await POST(heldReq(new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString(), false));
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ held: false, status: "SCHEDULED" });
   });
   it("a BLOCKED submit is never a silent success: the warning names the reason", async () => {
     swelloSubmitMock.mockResolvedValue({ status: "BLOCKED", reason: "CREDIT_REFUSED" });

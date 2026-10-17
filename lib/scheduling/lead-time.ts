@@ -55,6 +55,22 @@ export const SWELLO_MAX_JITTER_MS = 60 * 60_000;
 export const BOOSTED_MIN_LEAD_MINUTES = BOOSTED_MIN_LEAD_MS / 60_000;
 
 /**
+ * A HELD Boosted post (creator's "Require approval", or a brand gate) must be
+ * at least this far away when a save creates it or moves it: 4 hours.
+ *
+ * Approval closes APPROVAL_DEADLINE_LEAD_MS before the earliest posting time,
+ * and Swello may post up to SWELLO_MAX_JITTER_MS early, so a held post nearer
+ * than this has its cutoff already passed at save. It used to be sent,
+ * charged, then cancelled and refunded about 3 minutes later (#1795 only made
+ * that honest). Ruling 2026-10-17: refuse it up front instead, before anything
+ * is sent or charged. Unheld Boosted posts keep the 3-hour minimum.
+ */
+export const HELD_BOOSTED_MIN_LEAD_MS = APPROVAL_DEADLINE_LEAD_MS + SWELLO_MAX_JITTER_MS;
+export const HELD_BOOSTED_MIN_LEAD_MINUTES = HELD_BOOSTED_MIN_LEAD_MS / 60_000;
+/** The refusal code for a held Boosted time under HELD_BOOSTED_MIN_LEAD_MS. */
+export const BOOSTED_HELD_MIN_LEAD_CODE = "BOOSTED_HELD_MIN_LEAD_TIME";
+
+/**
  * How much of the 3 hours the steps AFTER the door may see used up: Swello
  * authorization, the dispatcher's send, and the pending retry sweep.
  *
@@ -85,6 +101,8 @@ export interface LeadTime {
   readonly ms: number;
   /** Human phrase for the refusal, e.g. "3 hours". */
   readonly label: string;
+  /** True for a HELD Boosted post: the refusal names the approval cutoff. */
+  readonly heldBoosted?: boolean;
 }
 
 /**
@@ -97,7 +115,9 @@ export interface LeadTime {
  */
 export function scheduleLeadTime(input: LeadTimeInput): LeadTime {
   if (input.boosted) {
-    return { ms: BOOSTED_MIN_LEAD_MS, label: "3 hours" };
+    return input.needsApproval
+      ? { ms: HELD_BOOSTED_MIN_LEAD_MS, label: "4 hours", heldBoosted: true }
+      : { ms: BOOSTED_MIN_LEAD_MS, label: "3 hours" };
   }
   // Approval reserves real lead time up front and ignores postNow.
   if (input.needsApproval) return { ms: 5 * 60 * 1000, label: "5 minutes" };
@@ -129,11 +149,37 @@ export function leadTimeRefusal(
   const when = formatInstant
     ? formatInstant(earliest)
     : new Date(earliest).toISOString();
+  if (lead.heldBoosted) return HELD_BOOSTED_LEAD_RULE + ` Pick ${when} or later.`;
   return lead.ms >= BOOSTED_MIN_LEAD_MS
     ? `Boosted posts are delivered by a partner, so they need ${lead.label} of ` +
         `lead time. Pick ${when} or later.`
     : `Posts must be scheduled at least ${lead.label} in the future. ` +
         `Pick ${when} or later.`;
+}
+
+/** The rule, in the creator's words. Never names the posting partner. */
+export const HELD_BOOSTED_LEAD_RULE =
+  "Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away.";
+
+/**
+ * THE ONE SERVER CHECK for a held Boosted time, shared by every save door
+ * (POST /api/posts, PATCH /api/posts/[id] and its Change Time / approval
+ * toggle branches, the never-sent reschedule). The composer and the slideout
+ * reach the same number through `scheduleLeadTime({ boosted, needsApproval })`.
+ * Returns the 400 body when `atMs` is under 4 hours from `nowMs`, else null.
+ * Exactly 4 hours is accepted, like the 3-hour door.
+ */
+export function heldBoostedLeadRefusal(
+  atMs: number,
+  nowMs: number,
+): { error: string; code: typeof BOOSTED_HELD_MIN_LEAD_CODE; earliestAt: string } | null {
+  if (atMs - nowMs >= HELD_BOOSTED_MIN_LEAD_MS) return null;
+  const lead = scheduleLeadTime({ boosted: true, needsApproval: true });
+  return {
+    error: leadTimeRefusal(lead, nowMs),
+    code: BOOSTED_HELD_MIN_LEAD_CODE,
+    earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
+  };
 }
 
 /**

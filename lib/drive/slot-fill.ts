@@ -36,7 +36,7 @@
  */
 
 import { VIDEO_EXTENSIONS } from "./video-file";
-import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -566,14 +566,16 @@ export function resolveFillHashtags(
  *     Drive scheduler's next slot time (getNextScheduleTime).
  * A BOOSTED folder keeps a time only when it is at least the 3-hour boosted
  * floor ahead (BOOSTED_MIN_LEAD_MS); a nearer time could never reach Swello,
- * so it moves to the next valid slot, as the new-row import does.
+ * so it moves to the next valid slot, as the new-row import does. A HELD
+ * Boosted row needs the 4-hour held floor (HELD_BOOSTED_MIN_LEAD_MS), so its
+ * approval window is still open when it is filled.
  */
 export function resolveFillSchedule(
   rowScheduledAt: Date,
   now: Date,
-  opts: { boosted?: boolean } = {},
+  opts: { boosted?: boolean; held?: boolean } = {},
 ): "keep" | "move" {
   const lead = rowScheduledAt.getTime() - now.getTime();
   if (lead <= 0) return "move";
-  return opts.boosted && lead < BOOSTED_MIN_LEAD_MS ? "move" : "keep";
+  return opts.boosted && lead < scheduleLeadTime({ boosted: true, needsApproval: opts.held }).ms ? "move" : "keep";
 }

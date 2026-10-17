@@ -14,11 +14,18 @@
 import { describe, it, expect } from "vitest";
 
 import {
+  APPROVAL_DEADLINE_LEAD_MS,
+  BOOSTED_HELD_MIN_LEAD_CODE,
   BOOSTED_MIN_LEAD_MS,
   BOOSTED_MIN_LEAD_MINUTES,
+  HELD_BOOSTED_MIN_LEAD_MINUTES,
+  HELD_BOOSTED_MIN_LEAD_MS,
+  SWELLO_MAX_JITTER_MS,
+  heldBoostedLeadRefusal,
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
+import { swelloApprovalDeadline } from "@/lib/swello/approval-deadline";
 
 /**
  * ⚠️ NO LONGER A MIRROR (2026-08-31). This file used to RE-IMPLEMENT the
@@ -134,10 +141,12 @@ describe("boosted rail — 3-hour minimum lead time", () => {
     );
   });
 
+  // Approval GROWS it: a held Boosted post needs 4 hours (see below).
   it("⛔ approval does not shrink it either", () => {
     expect(scheduleLeadTime({ boosted: true, needsApproval: true }).ms).toBe(
-      BOOSTED_MIN_LEAD_MS,
+      HELD_BOOSTED_MIN_LEAD_MS,
     );
+    expect(HELD_BOOSTED_MIN_LEAD_MS).toBeGreaterThan(BOOSTED_MIN_LEAD_MS);
   });
 
   it("accepts exactly 3 hours out, refuses one minute inside it", () => {
@@ -201,5 +210,57 @@ describe("boosted rail — 3-hour minimum lead time", () => {
     expect(
       isScheduleAllowed(beforeDst + BOOSTED_MIN_LEAD_MS - 1, lead.ms, beforeDst),
     ).toBe(false);
+  });
+});
+
+/**
+ * ⛳ A HELD BOOSTED POST NEEDS 4 HOURS (ruling 2026-10-17). Approval closes 3h
+ * before the earliest posting time, and Swello may post up to 60 min early,
+ * so a held save under 4h had its cutoff already passed: it was sent, charged,
+ * then cancelled and refunded minutes later. The doors refuse it up front.
+ */
+describe("held Boosted post: 4-hour minimum lead time", () => {
+  const now = Date.UTC(2026, 9, 17, 12, 0, 0);
+
+  it("is the approval cutoff plus the jitter, in both units", () => {
+    expect(HELD_BOOSTED_MIN_LEAD_MS).toBe(APPROVAL_DEADLINE_LEAD_MS + SWELLO_MAX_JITTER_MS);
+    expect(HELD_BOOSTED_MIN_LEAD_MS).toBe(4 * 60 * 60 * 1000);
+    expect(HELD_BOOSTED_MIN_LEAD_MINUTES).toBe(240);
+  });
+
+  it("only a held Boosted post gets it: unheld Boosted keeps 3h, held normal keeps 5 min", () => {
+    expect(scheduleLeadTime({ boosted: true, needsApproval: true })).toEqual({ ms: HELD_BOOSTED_MIN_LEAD_MS, label: "4 hours", heldBoosted: true });
+    expect(scheduleLeadTime({ boosted: true, needsApproval: false }).ms).toBe(BOOSTED_MIN_LEAD_MS);
+    expect(scheduleLeadTime({ boosted: false, needsApproval: true }).ms).toBe(5 * 60 * 1000);
+    expect(scheduleLeadTime({ boosted: true, needsApproval: true, postNow: true }).ms).toBe(HELD_BOOSTED_MIN_LEAD_MS);
+  });
+
+  it("exact boundary: 4h accepted, 4h minus 1 ms refused, with an injected now", () => {
+    expect(heldBoostedLeadRefusal(now + HELD_BOOSTED_MIN_LEAD_MS, now)).toBeNull();
+    expect(heldBoostedLeadRefusal(now + HELD_BOOSTED_MIN_LEAD_MS + 1, now)).toBeNull();
+    const refused = heldBoostedLeadRefusal(now + HELD_BOOSTED_MIN_LEAD_MS - 1, now);
+    expect(refused).toEqual({
+      error: "Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away. Pick 2026-10-17T16:00:00.000Z or later.",
+      code: BOOSTED_HELD_MIN_LEAD_CODE,
+      earliestAt: "2026-10-17T16:00:00.000Z",
+    });
+    // The cases the QA lane drives: 3h05 refused, 4h10 accepted, past refused.
+    expect(heldBoostedLeadRefusal(now + 3 * 3_600_000 + 5 * 60_000, now)).not.toBeNull();
+    expect(heldBoostedLeadRefusal(now + 4 * 3_600_000 + 10 * 60_000, now)).toBeNull();
+    expect(heldBoostedLeadRefusal(now - 1, now)).not.toBeNull();
+  });
+
+  it("the copy names the rule and the earliest time, never the posting partner", () => {
+    const msg = leadTimeRefusal(scheduleLeadTime({ boosted: true, needsApproval: true }), now, () => "Sat 4:00 PM");
+    expect(msg).toBe("Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away. Pick Sat 4:00 PM or later.");
+    expect(msg).not.toMatch(/swello/i);
+  });
+
+  it("at exactly 4h the approval deadline of a never-sent post is not yet past; 1 ms less and it is", () => {
+    // The door and the deadline agree: anything the door accepts can still be approved at save.
+    const at4h = { scheduledAt: new Date(now + HELD_BOOSTED_MIN_LEAD_MS) };
+    expect(swelloApprovalDeadline(at4h, [])!.getTime()).toBe(now);
+    const under = { scheduledAt: new Date(now + HELD_BOOSTED_MIN_LEAD_MS - 1) };
+    expect(swelloApprovalDeadline(under, [])!.getTime()).toBeLessThan(now);
   });
 });

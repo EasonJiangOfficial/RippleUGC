@@ -28,7 +28,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { getNextScheduleTime } from "@/lib/drive/schedule-time";
-import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { BOOSTED_MIN_LEAD_MS, HELD_BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 
 const TZ = "UTC";
 /** A Sunday, 08:00 UTC — before the default window opens. */
@@ -71,6 +71,20 @@ describe("getNextScheduleTime — the boosted lead time", () => {
       BOOSTED_MIN_LEAD_MS,
     );
     expect(t.toISOString()).toBe("2026-09-06T12:00:00.000Z");
+  });
+
+  // Ruling 2026-10-17: a Drive import HELD by a brand gate needs the 4-hour
+  // held floor, so its approval window is open. Nobody is there to read a
+  // refusal, so the slot moves instead.
+  it("a held boosted import skips slots inside the 4-hour held floor; unheld keeps 3h", () => {
+    const args = ['["09:00","11:30","12:00","18:00"]', null, null, NOW, 4, 0, TZ, NOW, new Set<number>()] as const;
+    const held = getNextScheduleTime(...args, { boosted: true, held: true })!;
+    expect(held.getTime() - NOW.getTime()).toBeGreaterThanOrEqual(HELD_BOOSTED_MIN_LEAD_MS);
+    expect(held.toISOString()).toBe("2026-09-06T12:00:00.000Z");
+    const unheld = getNextScheduleTime(...args, { boosted: true, held: false })!;
+    expect(unheld.toISOString()).toBe("2026-09-06T11:30:00.000Z");
+    // held on the normal rail is the short buffer, as before.
+    expect(getNextScheduleTime(...args, { boosted: false, held: true })!.toISOString()).toBe("2026-09-06T09:00:00.000Z");
   });
 
   it("interval mode honours the same floor", () => {

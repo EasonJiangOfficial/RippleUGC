@@ -28,7 +28,7 @@ import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalida
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
-import { BOOSTED_MIN_LEAD_MINUTES, boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
+import { BOOSTED_MIN_LEAD_MINUTES, boostedFreezeLockReason, HELD_BOOSTED_MIN_LEAD_MINUTES } from "@/lib/scheduling/lead-time";
 import { isSwelloEditUnconfirmed, SWELLO_EDIT_LOCKED, SWELLO_EDIT_UNCONFIRMED } from "@/lib/swello/edit-response";
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
@@ -747,6 +747,8 @@ export default function PostDetailPage() {
   // A HELD Boosted post is already at Swello and stays held through a new time
   // (spec §2.4), so it can be rescheduled.
   const canReschedule = post?.status === "FAILED" || canEdit || (post ? heldApproval(post) !== null : false);
+  // The server's floor: 3 hours on Boosted, 4 when held (approval closes 3h before it goes out).
+  const rescheduleLeadMinutes = !post?.premiumRail ? 0 : post.status === "PENDING_APPROVAL" ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES;
   // ─── Replacing the VIDEO is broader than editing the post ─────────────────
   // Owner 2026-07-30 ("on this page you should be able to resubmit for feedback
   // and reupload your video"): a denied post must be re-uploadable — replacing
@@ -1362,8 +1364,8 @@ export default function PostDetailPage() {
                   <DateTimePicker
                     value={rescheduleDate}
                     onChange={(v) => setRescheduleDate(v)}
-                    min={format(new Date(Date.now() + (post.premiumRail ? BOOSTED_MIN_LEAD_MINUTES * 60_000 : 0)), "yyyy-MM-dd'T'HH:mm")}
-                    minLeadMinutes={post.premiumRail ? BOOSTED_MIN_LEAD_MINUTES : 0}
+                    min={format(new Date(Date.now() + rescheduleLeadMinutes * 60_000), "yyyy-MM-dd'T'HH:mm")}
+                    minLeadMinutes={rescheduleLeadMinutes}
                     size="sm"
                     className="flex-1"
                   />
