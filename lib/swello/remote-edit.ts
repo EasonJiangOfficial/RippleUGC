@@ -350,12 +350,17 @@ async function sendClaimedEdit(claimed: SwelloOperation, dependencies: { fetch?:
  * it, then re-open the post at the new time. Returns the next revision. */
 async function reopenDeadGroupInTx(tx: Prisma.TransactionClient, scope: Scope, group: Group, patch: Patch, edit: Edit) {
   if (!patch.scheduled_for) return refuse("RESCHEDULE_REQUIRED");
+  // A dead group's targets are all FAILED or CANCELLED. One already re-opened
+  // means a concurrent new time re-opened it first (its revision is not
+  // authorized yet, so the group still reads dead): this one joins that
+  // revision and must not log the reschedule a second time.
+  const reopenedAlready = group.targets.some(target => target.status === "SCHEDULED" || target.status === "PENDING_APPROVAL");
   await retireDeadSwelloGroupInTx(tx, scope);
   // A held post stays held: approval is the posting gate, not the schedule.
   const status = group.post.status === "PENDING_APPROVAL" ? "PENDING_APPROVAL" : "SCHEDULED";
   await tx.scheduledPost.update({ where: { id: scope.scheduledPostId }, data: { scheduledAt: new Date(patch.scheduled_for), status, ...(edit.description !== undefined ? { description: edit.description } : {}), ...(edit.hashtags !== undefined ? { hashtags: edit.hashtags } : {}) } });
   await tx.postTarget.updateMany({ where: { scheduledPostId: scope.scheduledPostId, providerPostId: null, platformPostId: null, publishedAt: null }, data: { status } });
-  await tx.postLog.create({ data: { scheduledPostId: scope.scheduledPostId, level: "INFO", message: "Boosted posting: rescheduled after Swello did not take it. Credits were returned and it is being sent to Swello again at the new time." } });
+  if (!reopenedAlready) await tx.postLog.create({ data: { scheduledPostId: scope.scheduledPostId, level: "INFO", message: "Boosted posting: rescheduled after the posting partner did not take it. Credits were returned and it is being sent to the posting partner again at the new time." } });
   return group.revision + 1;
 }
 
@@ -371,7 +376,7 @@ async function resendRescheduledGroup(scope: Scope, revision: number, dependenci
       await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${scope.scheduledPostId} FOR UPDATE`;
       await tx.scheduledPost.updateMany({ where: { id: scope.scheduledPostId, publishTransport: "SWELLO", status: { in: ["SCHEDULED", "PENDING_APPROVAL"] } }, data: { status: "FAILED" } });
       await tx.postTarget.updateMany({ where: { scheduledPostId: scope.scheduledPostId, status: { in: ["SCHEDULED", "PENDING_APPROVAL"] }, providerPostId: null }, data: { status: "FAILED" } });
-      await tx.postLog.create({ data: { scheduledPostId: scope.scheduledPostId, level: "WARN", message: `Boosted posting: the new time is saved, but it could not be sent to Swello (${error.reason}). ${swelloRefusalCopy(error.reason)}` } });
+      await tx.postLog.create({ data: { scheduledPostId: scope.scheduledPostId, level: "WARN", message: `Boosted posting: the new time is saved, but it could not be sent to the posting partner. ${swelloRefusalCopy(error.reason)}` } });
     }, TX);
     return refuse(error.reason);
   }

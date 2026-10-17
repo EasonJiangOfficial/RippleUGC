@@ -341,6 +341,10 @@ const TEMPLATES: readonly {
   { re: /^Retry failed for\s+([^:\n]{1,120}):\s*([\s\S]*)$/i, label: 1, rest: 2 },
 ];
 
+/** lib/swello/ready-post.ts's Boosted block line. Its "[CODE]" is the machine
+ * field `lastSwelloBlockReason` reads back, never creator text (K20). */
+const BOOSTED_BLOCK_CODE = /^(Boosted posting: not sent to the posting partner yet) \[[A-Z0-9_]{1,64}\]/;
+
 /** worker/index.ts's benign 409 line — an internal id on a NON-failure. */
 const SKIPPED = /^Retry skipped for target\s+\S+:\s*([\s\S]*)$/i;
 
@@ -365,6 +369,7 @@ function stripTails(text: string): string {
 export function summarizePostLogMessage(message: string): PostLogSummary {
   const unchanged: PostLogSummary = { summary: message, detail: null };
   if (!message) return unchanged;
+  if (BOOSTED_BLOCK_CODE.test(message)) return { summary: message.replace(BOOSTED_BLOCK_CODE, "$1"), detail: message };
 
   const skipped = SKIPPED.exec(message);
   if (skipped) {

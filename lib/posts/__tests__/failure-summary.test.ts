@@ -268,3 +268,14 @@ describe("the deferred-to-reconciliation rows", () => {
     expect(out.detail).toBe(row);
   });
 });
+
+describe("the Boosted block line (K20)", () => {
+  it("never shows the machine reason code the retry sweep reads back", async () => {
+    const { SWELLO_BLOCK_LOG_PREFIX } = await import("@/lib/swello/ready-post");
+    const row = `${SWELLO_BLOCK_LOG_PREFIX} [VIDEO_NOT_READY]. This post's video is not ready yet.`;
+    const out = summarizePostLogMessage(row);
+    expect(out.summary).toBe(`${SWELLO_BLOCK_LOG_PREFIX}. This post's video is not ready yet.`);
+    expect(out.summary).not.toMatch(/[A-Z_]{6,}/);
+    expect(out.detail).toBe(row);
+  });
+});
