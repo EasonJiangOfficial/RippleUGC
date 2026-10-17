@@ -1258,7 +1258,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-held-boosted?state=board",
     settleMs: 900,
   },
-  ...(["held", "too-late", "at-swello", "refused"] as const).map((state) => ({
+  ...(["held", "too-late", "closing", "at-swello", "refused"] as const).map((state) => ({
     slug: `planner-held-boosted-${state}`,
     path: `/review/harness/planner-held-boosted?state=${state}`,
     settleMs: 1200,

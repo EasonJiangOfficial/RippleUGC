@@ -90,10 +90,16 @@ describe("the planner row of a held Boosted post", () => {
     expect((await screen.findByTestId("row-waiting-for-approval-chip")).textContent).toBe(`Waiting for approval · approve by ${easternDeadlineLabel(served)}`);
   });
 
-  it("says too late when the list says so", async () => {
+  it("says too late when the list says so: still at the partner, it is coming off", async () => {
     posts = [post({ approvalDeadline: new Date().toISOString(), approvalTooLate: true })];
     await rows();
-    expect((await screen.findByTestId("row-waiting-for-approval-chip")).textContent).toMatch(/taken off the schedule/i);
+    expect((await screen.findByTestId("row-waiting-for-approval-chip")).textContent).toBe("Too late to approve · coming off the schedule");
+  });
+
+  it("says taken off the schedule once nothing is left at the partner", async () => {
+    posts = [post({ approvalDeadline: null, approvalTooLate: true })];
+    await rows();
+    expect((await screen.findByTestId("row-waiting-for-approval-chip")).textContent).toBe("Taken off the schedule · not approved in time");
   });
 
   it("gives the chip the row's width on a phone and moves the date to its own line", async () => {

@@ -63,11 +63,11 @@ async function renderTable() {
 }
 
 describe("the held chip on the planner row", () => {
-  it("says 'Waiting for approval' with the deadline in ET, from Swello's time minus 2h15m", async () => {
+  it("says 'Waiting for approval' with the deadline in ET, from Swello's time minus 3h", async () => {
     posts = [post({ publishTransport: "SWELLO", targets: [target({ remoteScheduledFor: SWELLO_TIME })] })];
     await renderTable();
     const chip = await screen.findByTestId("row-waiting-for-approval-chip");
-    const deadline = new Date(Date.parse(SWELLO_TIME) - 135 * 60_000);
+    const deadline = new Date(Date.parse(SWELLO_TIME) - 180 * 60_000);
     expect(chip.textContent).toBe(`Waiting for approval · approve by ${easternDeadlineLabel(deadline)}`);
     expect(chip.textContent).toMatch(/ET$/);
   });
@@ -75,7 +75,7 @@ describe("the held chip on the planner row", () => {
   it("before Swello has returned a time, assumes the earliest jitter like the server", async () => {
     await renderTable();
     const chip = await screen.findByTestId("row-waiting-for-approval-chip");
-    const deadline = new Date(Date.parse(SCHEDULED_AT) - 60 * 60_000 - 135 * 60_000);
+    const deadline = new Date(Date.parse(SCHEDULED_AT) - 60 * 60_000 - 180 * 60_000);
     expect(chip.textContent).toBe(`Waiting for approval · approve by ${easternDeadlineLabel(deadline)}`);
   });
 

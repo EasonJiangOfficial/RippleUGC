@@ -14,6 +14,8 @@
  *                     approve by <deadline, ET>" chip, an Approve button with no
  *                     cost, Swello's time on each account.
  *   ?state=too-late   a held post taken off the schedule for want of approval.
+ *   ?state=closing    a held post past its 3h approval cutoff, still at Swello
+ *                     (coming off the schedule within minutes).
  *   ?state=at-swello  an approved post at Swello with each platform's time.
  *   ?state=refused    a FAILED post: no per-target Retry, Reschedule offered.
  *   ?state=held-resave | blocked-resave | refused-resave

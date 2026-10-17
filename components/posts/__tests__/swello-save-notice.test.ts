@@ -4,7 +4,8 @@
  * the planner date cell and /posts/[id].
  */
 import { describe, expect, it } from "vitest";
-import { boostedBatchSummaryLine, boostedSaveNotice, easternDeadlineLabel, heldApproval, heldApprovalText, tapBoostedSaveNotices, type BoostedSaveNotice } from "../SwelloSubmissionStatus";
+import { boostedBatchSummaryLine, boostedSaveNotice, easternDeadlineLabel, HELD_TOO_LATE_SENTENCE, heldApproval, heldApprovalText, tapBoostedSaveNotices, type BoostedSaveNotice } from "../SwelloSubmissionStatus";
+import { APPROVAL_DEADLINE_LEAD_MS } from "@/lib/scheduling/lead-time";
 
 const OK = "Post rescheduled!";
 
@@ -69,8 +70,22 @@ describe("boostedSaveNotice", () => {
   });
 });
 
+describe("a held save past its approval cutoff", () => {
+  it("is a plain warning, never the held 'success', even beside an unconfirmed edit", () => {
+    expect(boostedSaveNotice(201, { held: true, swello: "RECEIPT_PENDING", approvalDeadline: "2026-10-20T10:00:00.000Z", approvalTooLate: true }, OK)).toEqual({ tone: "warning", kind: "warning", message: HELD_TOO_LATE_SENTENCE });
+    expect(boostedSaveNotice(202, { swelloEdit: { status: "RESULTS", results: [{ status: "RECEIPT_PENDING" }] }, held: true, swello: "RESULTS", approvalTooLate: true }, OK).message).toBe(HELD_TOO_LATE_SENTENCE);
+    expect(HELD_TOO_LATE_SENTENCE).toMatch(/3 hours before it posts/);
+    expect(HELD_TOO_LATE_SENTENCE).toMatch(/taken off the schedule within minutes/);
+  });
+  it("a held save inside the cutoff still says on hold", () => {
+    expect(boostedSaveNotice(201, { held: true, swello: "RECEIPT_PENDING", approvalTooLate: false }, OK).kind).toBe("held");
+  });
+});
+
 describe("heldApproval", () => {
   const base = { status: "PENDING_APPROVAL", publishTransport: "SWELLO", scheduledAt: "2026-10-20T18:00:00.000Z" };
+  // A fixed clock, well before every deadline below.
+  const NOW = Date.parse("2026-10-19T00:00:00.000Z");
 
   it("is null for anything that is not a held post at Swello", () => {
     expect(heldApproval({ ...base, status: "SCHEDULED" })).toBeNull();
@@ -79,16 +94,35 @@ describe("heldApproval", () => {
   });
 
   it("uses the server's deadline when it sent one", () => {
-    const held = heldApproval({ ...base, approvalDeadline: "2026-10-20T10:00:00.000Z" });
+    const held = heldApproval({ ...base, approvalDeadline: "2026-10-20T10:00:00.000Z" }, NOW);
     expect(held).toEqual({ kind: "deadline", at: new Date("2026-10-20T10:00:00.000Z") });
   });
 
-  it("a server null deadline, or approvalTooLate, means it was taken off the schedule", () => {
-    expect(heldApproval({ ...base, approvalDeadline: null })).toEqual({ kind: "too-late" });
-    expect(heldApproval({ ...base, approvalDeadline: "2026-10-20T10:00:00.000Z", approvalTooLate: true })).toEqual({ kind: "too-late" });
+  it("a server null deadline means it was taken off the schedule", () => {
+    expect(heldApproval({ ...base, approvalDeadline: null }, NOW)).toEqual({ kind: "too-late" });
+    expect(heldApproval({ ...base, approvalDeadline: null, approvalTooLate: true }, NOW)).toEqual({ kind: "too-late" });
   });
 
-  it("derives the deadline from the earliest live Swello time minus 2h15m", () => {
+  it("approvalTooLate with a deadline: too late, still at the partner, coming off", () => {
+    expect(heldApproval({ ...base, approvalDeadline: "2026-10-20T10:00:00.000Z", approvalTooLate: true }, NOW)).toEqual({ kind: "too-late", live: true });
+  });
+
+  it("never an 'approve by' time in the past: a served or derived deadline that passed is too late", () => {
+    const served = Date.parse("2026-10-20T10:00:00.000Z");
+    expect(heldApproval({ ...base, approvalDeadline: "2026-10-20T10:00:00.000Z", approvalTooLate: false }, served)).toEqual({ kind: "too-late", live: true });
+    // Saved at the 3h minimum lead with Swello's time still unknown: the cutoff (time - 1h jitter - 3h) passed at save.
+    const scheduledAt = Date.parse(base.scheduledAt);
+    const savedAt = scheduledAt - 3 * 3_600_000;
+    expect(heldApproval({ ...base, publishTransport: "SWELLO_PENDING", targets: [{ remoteScheduledFor: null, status: "PENDING_APPROVAL" }] }, savedAt)).toEqual({ kind: "too-late", live: true });
+    // Swello jittered it 40 min early: the cutoff is that time minus exactly 3h.
+    const jittered = scheduledAt - 40 * 60_000;
+    const at = (now: number) => heldApproval({ ...base, targets: [{ remoteScheduledFor: new Date(jittered).toISOString(), status: "PENDING_APPROVAL" }] }, now);
+    expect(at(jittered - APPROVAL_DEADLINE_LEAD_MS - 1)).toEqual({ kind: "deadline", at: new Date(jittered - 3 * 3_600_000) });
+    expect(at(jittered - APPROVAL_DEADLINE_LEAD_MS)).toEqual({ kind: "too-late", live: true });
+    expect(heldApprovalText({ kind: "too-late", live: true })).toBe("Too late to approve · coming off the schedule");
+  });
+
+  it("derives the deadline from the earliest live Swello time minus 3h", () => {
     const held = heldApproval({
       ...base,
       targets: [
@@ -96,13 +130,13 @@ describe("heldApproval", () => {
         { remoteScheduledFor: "2026-10-20T17:40:00.000Z", status: "PENDING_APPROVAL" },
         { remoteScheduledFor: "2026-10-20T10:00:00.000Z", status: "FAILED" },
       ],
-    });
-    expect(held).toEqual({ kind: "deadline", at: new Date("2026-10-20T15:25:00.000Z") });
+    }, NOW);
+    expect(held).toEqual({ kind: "deadline", at: new Date("2026-10-20T14:40:00.000Z") });
   });
 
   it("with no Swello time yet, assumes the earliest jitter (an hour early) as the server does", () => {
-    const held = heldApproval({ ...base, publishTransport: "SWELLO_PENDING", targets: [{ remoteScheduledFor: null, status: "PENDING_APPROVAL" }] });
-    expect(held).toEqual({ kind: "deadline", at: new Date("2026-10-20T14:45:00.000Z") });
+    const held = heldApproval({ ...base, publishTransport: "SWELLO_PENDING", targets: [{ remoteScheduledFor: null, status: "PENDING_APPROVAL" }] }, NOW);
+    expect(held).toEqual({ kind: "deadline", at: new Date("2026-10-20T14:00:00.000Z") });
   });
 });
 

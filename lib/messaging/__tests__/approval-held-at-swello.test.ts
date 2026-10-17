@@ -93,7 +93,7 @@ describe("APPROVE a held Boosted post that is at Swello", () => {
     expect(store.post.scheduledAt).toBe(before);
   });
   it("refuses after the deadline with BOOSTED_APPROVAL_TOO_LATE and the spec's sentence; the post stays held", async () => {
-    // Swello's jittered time is 2h10m out: the 2h15m deadline already passed.
+    // Swello's jittered time is 2h10m out: the 3h deadline already passed.
     seed({}, at(2 * H + 10 * 60_000));
     const res = await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator");
     expect(res).toEqual({ success: false, error: "Approval came after the deadline, so this post was taken off the schedule. Pick a new time.", code: "BOOSTED_APPROVAL_TOO_LATE" });
