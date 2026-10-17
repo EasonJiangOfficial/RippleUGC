@@ -69,13 +69,12 @@ const accountDefaults = { mode: "SWELLO_ACCOUNT_DEFAULTS" };
 const selectedSound = "https://www.tiktok.com/music/synthetic-1234567890";
 // Spec §2.1 (2203c385a): a Swello settings save now SELECTS a held Boosted post
 // for Swello (it is scheduled there at once; the 2-minute pending sweep submits
-// it), so a later Ripple settings save on that row is transport-owned. Prove
-// the selection, then hand the never-sent row back to Ripple so the next save
-// exercises the settings path again.
+// it). Prove the selection. The next settings save on the never-sent row goes
+// through as-is: the route hands a SWELLO_PENDING post with no operations back
+// for that save (5fe237a45), so no test-side reset is needed.
 async function handBackHeldSelection() {
   expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: pid } })).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
   expect(await db.swelloOperation.count({ where: { scheduledPostId: pid } })).toBe(0);
-  await db.scheduledPost.update({ where: { id: pid }, data: { publishTransport: null } });
 }
 it("TikTok replacement account never inherits another account's sound", async () => {
   await tikTokFixture();
@@ -129,7 +128,7 @@ it.each([false,true].flatMap(choice => ["footage", "campaign"].map(action => ({ 
   const revisions = await db.postRevisionEvent.count({ where: { scheduledPostId: pid } });
   const response = await PATCH(request({ instagramSettings: { [ttId]: instagramChoice(choice) }, ...(action === "footage" ? { footageAction: "REQUEST_REVISION" } : { campaignId: "synthetic-other-campaign" }) }), { params });
   expect(response.status).toBe(400);
-  expect(await response.json()).toMatchObject({ error: action === "footage" ? "Save Swello posting settings separately from a footage workflow action." : "Save Swello posting settings after moving this post to its campaign." });
+  expect(await response.json()).toMatchObject({ error: action === "footage" ? "Save Boosted posting settings separately from a footage workflow action." : "Save Boosted posting settings after moving this post to its campaign." });
   expect(await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } })).toEqual(before);
   expect(await db.postRevisionEvent.count({ where: { scheduledPostId: pid } })).toBe(revisions);
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);

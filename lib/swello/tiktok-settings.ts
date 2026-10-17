@@ -26,7 +26,7 @@ export function tikTokTargetFields(value: TikTokPostInput) {
   };
 }
 export class SwelloTikTokSettingsRefusal extends Error {
-  constructor() { super("Swello account defaults require a current, owned matching Swello account on the boosted rail, without a commercial disclosure selection."); }
+  constructor() { super("Account defaults need this TikTok account connected for Boosted posting on this deal, with no commercial content disclosure selected."); }
 }
 /** The post moved off the caller's read (a concurrent save of it won): a
  * conflict to reload, never a problem with the creator's accounts. */

@@ -57,17 +57,22 @@ const findFill = (node: ts.Node) => {
 findFill(source);
 if (!fillCallback) throw Error("Drive fill callback missing");
 const fillJs = ts.transpileModule(`const callback = ${fillCallback.getText(source)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const noSlotMove = () => { throw Error("slot move must not run with null boosted limits"); };
 async function folderSnapshot() { return db.driveWatchFolder.findUniqueOrThrow({ where: { campaignId: cid }, include: { campaign: true } }); }
 async function importPost(folder: Awaited<ReturnType<typeof folderSnapshot>>, held = false, failAfter = false) {
   const bindings = { folder, video: { id: vid }, needsApproval: held, status: held ? "PENDING_APPROVAL" : "SCHEDULED", youtubeTitle: "Synthetic", label: "[Drive test]", autoCaption: "Synthetic", scheduleTime, INITIAL_TOP_SORT_ORDER: 1, fileIndex: 0,
-    lockDriveImportSettingsInTx, buildDriveTargetSeeds, stampPremiumRail, createScheduledPostRow, loadEffectivePlan, CAMPAIGN_FULFILMENT: { BOOSTED: "BOOSTED" } };
+    lockDriveImportSettingsInTx, buildDriveTargetSeeds, stampPremiumRail, createScheduledPostRow, loadEffectivePlan, CAMPAIGN_FULFILMENT: { BOOSTED: "BOOSTED" },
+    // The slot-fill names the callback closes over (B14). Null limits skip the
+    // slot move: these tests are about consent, and the stub proves it never runs.
+    driveBoostedLimits: null, plannedScheduleTime: scheduleTime, slot: { at: scheduleTime }, targetSeeds: [], moveBoostedSlotInTx: noSlotMove };
   const run = new Function(...Object.keys(bindings), `${callbackJs}; return callback;`)(...Object.values(bindings));
   return db.$transaction(async tx => { const post = await run(tx); if (failAfter) throw Error("synthetic rollback"); return post; });
 }
 async function fillPost(consent: boolean | null, held = false) {
   const folder = await folderSnapshot();
   const claimed = await db.scheduledPost.create({ data: { userId: uid, campaignId: cid, videoId: vid, description: "Synthetic", scheduledAt: scheduleTime, status: "SCHEDULED", ...(consent === null ? {} : { targets: { create: { connectedAccountId: aid, swelloUseAccountDefaults: consent, tiktokPrivacyLevel: consent ? null : "SELF_ONLY" } } }) }, include: { targets: true } });
-  const bindings = { folder, claimed, args: { videoId: vid, fileName: "synthetic.mp4" }, rowStatus: held ? "PENDING_APPROVAL" : "SCHEDULED", needsApproval: held, moved: false, scheduledAt: scheduleTime, hasOwnTargets: claimed.targets.length > 0, label: "[Drive fill test]", lockDriveImportSettingsInTx, buildDriveTargetSeeds, DriveSwelloSettingsRefusal, resolveDriveIngestCaption, resolveFillHashtags, driveFolderRail: () => true };
+  const bindings = { folder, claimed, args: { videoId: vid, fileName: "synthetic.mp4" }, rowStatus: held ? "PENDING_APPROVAL" : "SCHEDULED", needsApproval: held, moved: false, scheduledAt: scheduleTime, hasOwnTargets: claimed.targets.length > 0, label: "[Drive fill test]", lockDriveImportSettingsInTx, buildDriveTargetSeeds, DriveSwelloSettingsRefusal, resolveDriveIngestCaption, resolveFillHashtags, driveFolderRail: () => true,
+    fillBoostedLimits: null, fillAccountIds: [], moveBoostedSlotInTx: noSlotMove };
   const run = new Function(...Object.keys(bindings), `${fillJs}; return callback;`)(...Object.values(bindings));
   await db.$transaction(tx => run(tx));
   return db.scheduledPost.findUniqueOrThrow({ where: { id: claimed.id }, include: { targets: true } });
