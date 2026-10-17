@@ -123,7 +123,8 @@ export class SwelloSim {
     return this.defaultAnswer(call);
   };
 
-  private defaultAnswer(call: SimCall): Response {
+  /** What Swello answers when no script matches (a script may finish with it). */
+  defaultAnswer(call: SimCall): Response {
     const { method, path } = call;
     if (method === "GET" && path === "/v1/capabilities") {
       return json({ data: { limits: { spacing_warning_hours: 6, min_lead_hours: 2, max_days_out: 120, posting_window_et: { open: "08:00", close: "02:00" }, timezone: "America/New_York" } } });
