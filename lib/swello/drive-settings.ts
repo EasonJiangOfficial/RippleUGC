@@ -8,13 +8,13 @@ import { hasExplicitSwelloIntent, instagramTargetFields, lockSwelloInstagramInTx
 
 const nativeFields = ["tiktokPrivacyLevel", "tiktokAllowComment", "tiktokAllowDuet", "tiktokAllowStitch", "tiktokIsBrandOrganic", "tiktokIsBrandedContent"] as const;
 export class DriveSwelloSettingsRefusal extends Error {
-  constructor(message = "Swello TikTok defaults require current owned Swello TikTok accounts on the boosted rail. Native and Swello TikTok accounts cannot share one folder mode.") { super(message); }
+  constructor(message = "A selected account isn't ready for Boosted posting on this deal. Refresh the page and check the folder's accounts, or switch this folder to normal posting.") { super(message); }
 }
 
 /** Only an explicit request changes consent; omitted settings preserve NULL. */
 export function driveTikTokFields(input: Record<string, unknown> & { tiktokSettings?: z.infer<typeof manualTikTokSettingsSchema> }) {
   const hasNative = nativeFields.some(key => input[key] !== undefined);
-  if (input.tiktokSettings !== undefined && hasNative) throw new DriveSwelloSettingsRefusal("Choose either TikTok account defaults or native TikTok settings, not both.");
+  if (input.tiktokSettings !== undefined && hasNative) throw new DriveSwelloSettingsRefusal("Choose either the account's posting defaults or your own TikTok settings, not both.");
   if (input.tiktokSettings !== undefined) {
     return manualTikTokTargetFields(input.tiktokSettings);
   }
@@ -22,7 +22,7 @@ export function driveTikTokFields(input: Record<string, unknown> & { tiktokSetti
 }
 
 export function driveInstagramFields(input: Record<string, unknown> & { instagramSettings?: InstagramPostInput }) {
-  if (input.instagramSettings !== undefined && input.igTrialReelType !== undefined) throw new DriveSwelloSettingsRefusal("Choose either Swello Instagram settings or native Trial Reel settings, not both.");
+  if (input.instagramSettings !== undefined && input.igTrialReelType !== undefined) throw new DriveSwelloSettingsRefusal("Choose either the Boosted posting Instagram settings or Trial Reel settings, not both.");
   if (input.instagramSettings !== undefined) {
     return instagramTargetFields(input.instagramSettings, {
       boosted: input.premiumRail === true,
@@ -82,7 +82,7 @@ export async function validateDriveSwelloSettingsInTx(tx: Prisma.TransactionClie
   const current = await lockDriveFolderInTx(tx, input);
   const effective = { ...current, ...input.data };
   if (effective.tiktokSoundUrl != null) {
-    if (effective.swelloUseAccountDefaults !== true || !tikTokSoundUrlSchema.safeParse(effective.tiktokSoundUrl).success) throw new DriveSwelloSettingsRefusal("A TikTok sound requires explicit Swello TikTok defaults and a canonical music URL.");
+    if (effective.swelloUseAccountDefaults !== true || !tikTokSoundUrlSchema.safeParse(effective.tiktokSoundUrl).success) throw new DriveSwelloSettingsRefusal("A TikTok sound needs \"Use this account's posting defaults\" turned on and a TikTok music link.");
     if (current?.tiktokSoundUrl && input.data.tiktokSoundUrl === undefined) {
       const scopeChanged = ["folderId", "readyFolderId", "rawFolderId", "premiumRail"].some(key => key in input.data && input.data[key] !== current[key as keyof typeof current]) ||
         (input.data.postToAccountIds !== undefined && JSON.stringify([...(input.data.postToAccountIds as string[])].sort()) !== JSON.stringify([...current.postToAccountIds].sort()));
@@ -92,7 +92,7 @@ export async function validateDriveSwelloSettingsInTx(tx: Prisma.TransactionClie
   if (!hasExplicitSwelloIntent(effective)) return;
   // Stopping imports must remain possible after capability loss.
   if (current && hasExplicitSwelloIntent(current) && input.data.isActive === false && Object.keys(input.data).every(key => key === "isActive")) return;
-  if (effective.swelloUseAccountDefaults === true && (effective.tiktokIsBrandOrganic === true || effective.tiktokIsBrandedContent === true)) throw new DriveSwelloSettingsRefusal("Clear commercial disclosures before choosing Swello account defaults.");
+  if (effective.swelloUseAccountDefaults === true && (effective.tiktokIsBrandOrganic === true || effective.tiktokIsBrandedContent === true)) throw new DriveSwelloSettingsRefusal("Turn off the commercial disclosures before you turn on \"Use this account's posting defaults\".");
   const campaign = await tx.campaign.findUnique({ where: { id: input.campaignId } });
   const premiumRail = stampPremiumRail(campaign?.fulfilment === "BOOSTED", effective.premiumRail as boolean | null);
   const ids = effective.postToAccountIds as string[];
@@ -100,7 +100,7 @@ export async function validateDriveSwelloSettingsInTx(tx: Prisma.TransactionClie
   if (accounts.length !== new Set(ids).size) throw new DriveSwelloSettingsRefusal();
   const tiktok = effective.swelloUseAccountDefaults === true ? accounts.filter(account => account.platform === "TIKTOK") : [];
   const instagram = typeof effective.igFacebookCrosspost === "boolean" ? accounts.filter(account => account.platform === "INSTAGRAM") : [];
-  if ((effective.swelloUseAccountDefaults === true && !tiktok.length) || (typeof effective.igFacebookCrosspost === "boolean" && !instagram.length) || [...tiktok, ...instagram].some(account => account.provider !== "PARTNER")) throw new DriveSwelloSettingsRefusal("All selected accounts for each Swello folder mode must be verified Swello accounts on the boosted rail; mixed native accounts are not supported.");
+  if ((effective.swelloUseAccountDefaults === true && !tiktok.length) || (typeof effective.igFacebookCrosspost === "boolean" && !instagram.length) || [...tiktok, ...instagram].some(account => account.provider !== "PARTNER")) throw new DriveSwelloSettingsRefusal("Every selected account must be connected for Boosted posting. One folder can't mix Boosted posting and normal posting accounts. Remove the other accounts, or switch this folder to normal posting.");
   try {
     await lockSwelloTikTokDefaultsInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: tiktok.map(account => account.id) });
     await lockSwelloInstagramInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: instagram.map(account => account.id), settings: Object.fromEntries(instagram.map(account => [account.id, { mode: "SWELLO", facebookCrosspost: effective.igFacebookCrosspost as boolean }])) });

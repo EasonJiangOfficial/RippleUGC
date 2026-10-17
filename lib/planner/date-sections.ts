@@ -67,14 +67,21 @@ const UP_NEXT_WINDOW_MS = 48 * 60 * 60 * 1000;
 const THIS_WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * A post counts as posted when the creative phase says so, or when the
- * publishing pipeline already published it. Both are checked because the two
- * are independent: a row can be PUBLISHED while its phase lags behind, and a
- * creator can mark a row POSTED manually.
+ * The phase decides. Owner, 2026-10-17: "Once a post has gone up move the post
+ * to posted status but dont force to be there, if the user tries to move it
+ * out that should be allowed". Every publish path moves the phase to POSTED on
+ * the transition (lib/planner/publish-creative-phase.ts), so a PUBLISHED row
+ * whose phase is not POSTED is one the creator moved out, and it must leave
+ * this section. Forcing it here by status was the "force".
+ *
+ * A partial publish is the one exception: its auto-assigned phase is ERROR
+ * (571 rows on production, 2026-10-17), and those stay in Posted as before.
+ * A creator move to any other phase takes it out too.
  */
 function isPosted(post: PlannerPost): boolean {
-  if (coerceCreativePhase(post.creativePhase) === "POSTED") return true;
-  return post.status === "PUBLISHED" || post.status === "PARTIALLY_PUBLISHED";
+  const phase = coerceCreativePhase(post.creativePhase);
+  if (phase === "POSTED") return true;
+  return post.status === "PARTIALLY_PUBLISHED" && phase === "ERROR";
 }
 
 export function sectionKeyForPost(

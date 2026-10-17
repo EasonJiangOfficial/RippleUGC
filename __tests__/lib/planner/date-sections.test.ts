@@ -61,16 +61,37 @@ describe("sectionKeyForPost", () => {
     ).toBe("posted");
   });
 
-  it("routes a PUBLISHED status to Posted even when the phase lags behind", () => {
-    // The two are independent: the worker publishes, the phase is a creator
-    // label. A published row must not sit in "Up next" because nobody dragged
-    // its phase across.
+  it("lets a creator move a PUBLISHED row out of Posted", () => {
+    // Owner, 2026-10-17: "dont force to be there". Publishing moves the phase
+    // to POSTED once; a PUBLISHED row with another phase was moved out by the
+    // creator and goes back to its date section.
     expect(
       sectionKeyForPost(
-        post({ id: "a", status: "PUBLISHED", creativePhase: "EDITING" }),
+        post({ id: "a", status: "PUBLISHED", creativePhase: "FEEDBACK", scheduledAt: hours(-24) }),
+        NOW,
+      ),
+    ).toBe("upNext");
+    expect(
+      sectionKeyForPost(
+        post({ id: "b", status: "PUBLISHED", creativePhase: "EDITING", scheduledAt: hours(72) }),
+        NOW,
+      ),
+    ).toBe("thisWeek");
+  });
+
+  it("keeps a partial publish (auto ERROR) in Posted, and lets the creator move it out", () => {
+    expect(
+      sectionKeyForPost(
+        post({ id: "a", status: "PARTIALLY_PUBLISHED", creativePhase: "ERROR", scheduledAt: hours(-24) }),
         NOW,
       ),
     ).toBe("posted");
+    expect(
+      sectionKeyForPost(
+        post({ id: "b", status: "PARTIALLY_PUBLISHED", creativePhase: "FILMING", scheduledAt: hours(-24) }),
+        NOW,
+      ),
+    ).toBe("upNext");
   });
 
   it("surfaces an unparseable date at the TOP rather than burying it", () => {

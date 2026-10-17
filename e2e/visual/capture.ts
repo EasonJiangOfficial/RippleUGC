@@ -730,6 +730,32 @@ const SURFACES: Surface[] = [
       if (await posted.count()) await posted.first().click();
       await page.getByTestId("planner-row").first().waitFor();
       await page.mouse.move(0, 0);
+      // At 390 the expanded row lands under the pointer and hover-opens the
+      // phase picker; this capture is of the row, so close it.
+      const stray = page.getByRole("menu", { name: "Change creative phase" });
+      if (await stray.isVisible()) await page.keyboard.press("Escape");
+      await stray.waitFor({ state: "hidden" });
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // After the move: the row leaves the Posted section ("dont force to be
+    // there") and sits in its date section with the Feedback pill.
+    slug: "planner-published-row-moved-out",
+    path: "/review/harness/auto-poster?world=boostedPublished&tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      const posted = page.getByRole("button", { name: /posted/i, expanded: false });
+      if (await posted.count()) await posted.first().click();
+      const row = page.getByTestId("planner-row").first();
+      // Hover opens it (StatusPicker): a click after the expand-click's hover
+      // already opened it would toggle it shut again.
+      await row.getByRole("button", { name: /Change creative phase/ }).hover();
+      const menu = page.getByRole("menu", { name: "Change creative phase" });
+      await menu.waitFor();
+      await menu.getByRole("menuitem", { name: /Feedback/ }).click();
+      await page.locator("#date-section-posted").waitFor({ state: "detached" });
+      await page.mouse.move(0, 0);
       await page.waitForTimeout(300);
     },
   },
@@ -1255,6 +1281,82 @@ const SURFACES: Surface[] = [
     slug: "planner-boosted-delete-lock",
     path: "/review/harness/planner-boosted-delete-lock",
     settleMs: 700,
+  },
+  // ═══ UGC deal groups: reorder + collapse (owner, 2026-10-17) ═══════════════
+  // *"I need to be able to move around the different ugc deals and reorder
+  // them and collapse and extend it"*. Six deals over two phases, Personal
+  // Brand collapsed. The drag and the keyboard move are DRIVEN, not faked.
+  {
+    slug: "planner-deal-groups",
+    path: "/review/harness/planner-deal-groups",
+    settleMs: 700,
+  },
+  {
+    slug: "planner-deal-groups-hovered",
+    path: "/review/harness/planner-deal-groups",
+    settleMs: 700,
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.locator('[data-deal-key="c-invo"] > div.group').first().hover();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // A REAL pointer drag: Higgsfield picked up and carried over Orthagonal.
+    // The mid-drag frame is a VIEWPORT shot taken inside the action
+    // (`planner-deal-groups-dragging-held--<viewport>--<theme>.png`): the
+    // runner's fullPage screenshot resizes the page, and dnd-kit cancels a
+    // drag on resize. The runner's own capture is then the board AFTER the
+    // drop, so both halves of the gesture are evidence.
+    slug: "planner-deal-groups-dropped",
+    path: "/review/harness/planner-deal-groups",
+    settleMs: 700,
+    action: async (page) => {
+      const from = await page.locator('[data-deal-key="c-higgsfield"] > div.group').first().boundingBox();
+      const to = await page.locator('[data-deal-key="c-orthagonal"]').first().boundingBox();
+      if (!from || !to) throw new Error("deal headers not found");
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 12, { steps: 3 });
+      await page.mouse.move(to.x + 40, to.y + to.height / 2, { steps: 8 });
+      await page.waitForTimeout(250);
+      if ((await page.getByTestId("deal-drop-line").count()) !== 1) {
+        throw new Error("deal drag did not start: no drop line on the target");
+      }
+      const vp = (page.viewportSize()?.width ?? 0) < 768 ? "mobile" : "desktop";
+      const theme = (await page.evaluate(() => document.documentElement.classList.contains("dark")))
+        ? "dark"
+        : "light";
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, `planner-deal-groups-dragging-held--${vp}--${theme}.png`),
+      });
+      await page.mouse.up();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The VA / editor planner: same reorder + collapse, Personal Brand
+    // collapsed, grip revealed by hovering Invo.
+    slug: "planner-viewer-deal-groups",
+    path: "/review/harness/planner-viewer-deal-groups",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByTestId("viewer-deal-group").nth(1).locator(":scope > div.group").hover();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // Keyboard path: focus Higgsfield's grip, ArrowDown twice.
+    slug: "planner-deal-groups-keyboard",
+    path: "/review/harness/planner-deal-groups",
+    settleMs: 700,
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.locator('[data-deal-key="c-higgsfield"] [data-testid="deal-group-grip"]').first().focus();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowDown");
+      await page.waitForTimeout(250);
+    },
   },
   // Campaign picker dropdown (owner: "what happened to this being a
   // dropdown"), backported from V2's shadcn Select. Real PlannerSlideout,

@@ -27,7 +27,6 @@ import {
   KeyboardSensor,
   useSensor,
   useSensors,
-  closestCenter,
   useDroppable,
   type DragEndEvent,
   type DragStartEvent,
@@ -38,7 +37,6 @@ import {
   SortableContext,
   useSortable,
   verticalListSortingStrategy,
-  sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
@@ -108,7 +106,29 @@ import {
   readShowAllSet,
   toggleShowAll,
   writeShowAllSet,
+  dateSectionKey,
+  toggleKey,
 } from "@/lib/planner/collapse-state";
+import {
+  applyDealOrder,
+  defaultDealKeys,
+  moveDeal,
+  moveDealByStep,
+  readDealOrder,
+  writeDealOrder,
+} from "@/lib/planner/deal-order";
+import { usePlannerStorageScope } from "@/lib/hooks/usePlannerStorageScope";
+import {
+  dealAwareCollision,
+  DealDropLine,
+  dealDndId,
+  DealDragGhost,
+  DealGroupGrip,
+  dropEdgeFor,
+  parseDealDndId,
+  rowKeyboardCoordinates,
+  useDealGroupDrag,
+} from "@/components/posts/deal-group-dnd";
 import { isOrphanDraft } from "@/lib/planner/orphan-filter";
 import {
   sliceBrandPosts,
@@ -161,7 +181,7 @@ import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
 import { PLANNER_UNDO_MS } from "@/lib/planner/deferred-delete";
 import { usePlannerDeferredDelete } from "@/lib/hooks/usePlannerDeferredDelete";
 import { PlannerUndoSnackbar } from "@/components/posts/PlannerUndoSnackbar";
-import { canRescheduleInline } from "@/lib/planner/inline-reschedule";
+import { canRescheduleInline, inlineRescheduleMinLeadMinutes } from "@/lib/planner/inline-reschedule";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -482,23 +502,12 @@ export function PostPlannerTable({
     groupModeRef.current = groupMode;
   }, [groupMode]);
   /**
-   * Date sections the user has explicitly toggled AWAY from their default.
-   * Storing DEVIATIONS (rather than "which are open") is what lets `Posted`
-   * default to collapsed — "▸ POSTED (139) ▾ expand" — without the set having
-   * to be pre-seeded before the first fetch resolves. Same trick
-   * lib/planner/collapse-state.ts uses for phases.
+   * Whose layout this is (`u:<id>` / `anon`; null while the session loads).
+   * Collapse state, "Show all" and the deal order are stored per viewer, so
+   * two accounts on one browser never share a layout. Nothing is read or
+   * written until it resolves.
    */
-  const [dateSectionDeviations, setDateSectionDeviations] = useState<
-    ReadonlySet<string>
-  >(() => new Set());
-  const toggleDateSection = useCallback((key: string) => {
-    setDateSectionDeviations((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }, []);
+  const storageScope = usePlannerStorageScope();
   const [pendingPhase, setPendingPhase] = useState<
     ReadonlyMap<string, CreativePhase>
   >(() => new Map());
@@ -561,8 +570,27 @@ export function PostPlannerTable({
   const [pendingAdds, setPendingAdds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  /**
+   * Every collapse toggle the user moved AWAY from its default: phases
+   * (`phase:X`), deal groups per section (`brand:X:key`) and flat date
+   * sections (`date:key`). Storing DEVIATIONS (rather than "which are open")
+   * is what lets `Posted` default to collapsed without pre-seeding the set
+   * before the first fetch resolves. See lib/planner/collapse-state.ts.
+   */
   const [deviations, setDeviations] = useState<Set<string>>(() => new Set());
   const [showAllSet, setShowAllSet] = useState<Set<string>>(() => new Set());
+  /** The viewer's global UGC-deal order (lib/planner/deal-order.ts). */
+  const [dealOrder, setDealOrder] = useState<string[]>([]);
+  /**
+   * False until the saved layout above has been read for the resolved viewer.
+   * The board stays on its loader until then: the session can resolve AFTER
+   * the posts fetch, and rendering in between would paint the default layout
+   * and then jump to the saved one (and drop any toggle made in that window).
+   */
+  const [layoutReady, setLayoutReady] = useState(false);
+  /** A deal-group drag in progress, and the deal it is over. Never a row. */
+  const [activeDealId, setActiveDealId] = useState<string | null>(null);
+  const [dealOverId, setDealOverId] = useState<string | null>(null);
   const [today, setToday] = useState<string>(() => format(new Date(), "yyyy-MM-dd"));
   const prevRefreshKey = useRef(refreshKey);
 
@@ -761,9 +789,18 @@ export function PostPlannerTable({
 
   useEffect(() => {
     fetchData();
-    setDeviations(readDeviationSet());
-    setShowAllSet(readShowAllSet());
   }, [fetchData]);
+
+  // Persisted layout, read AFTER mount (SSR-safe) and once the viewer is
+  // known. Every helper falls back to defaults on empty / corrupt / blocked
+  // storage, so this can only ever restore, never crash.
+  useEffect(() => {
+    if (storageScope === null) return;
+    setDeviations(readDeviationSet(storageScope));
+    setShowAllSet(readShowAllSet(storageScope));
+    setDealOrder(readDealOrder(storageScope));
+    setLayoutReady(true);
+  }, [storageScope]);
 
   useEffect(() => {
     if (prevRefreshKey.current !== refreshKey) {
@@ -848,9 +885,44 @@ export function PostPlannerTable({
     }));
   }, [filtered, sortMode]);
 
+  // The viewer's deal order, applied inside EVERY phase section.
   const sections = useMemo(
-    () => buildSections(sorted, query),
-    [sorted, query],
+    () =>
+      buildSections(sorted, query).map((section) => ({
+        ...section,
+        brandGroups: applyDealOrder(section.brandGroups, dealOrder),
+      })),
+    [sorted, query, dealOrder],
+  );
+
+  /** Every deal on the board, in default order — the base a move acts on. */
+  const allDealKeys = useMemo(() => defaultDealKeys(grouped), [grouped]);
+
+  /** The deal keys a phase section shows, in the order it shows them. */
+  const dealKeysIn = useCallback(
+    (phase: string): string[] =>
+      sections.find((s) => s.phase === phase)?.brandGroups.map((b) => b.key) ??
+      [],
+    [sections],
+  );
+
+  /** Commit a new deal order: state + this viewer's localStorage. Local only. */
+  const commitDealOrder = useCallback(
+    (next: string[] | null) => {
+      if (!next) return;
+      setDealOrder(next);
+      if (storageScope) writeDealOrder(next, storageScope);
+    },
+    [storageScope],
+  );
+
+  const handleDealMoveStep = useCallback(
+    (phase: CreativePhase, brandKey: string, step: -1 | 1) => {
+      commitDealOrder(
+        moveDealByStep(dealOrder, allDealKeys, dealKeysIn(phase), brandKey, step),
+      );
+    },
+    [commitDealOrder, dealOrder, allDealKeys, dealKeysIn],
   );
 
   /**
@@ -1010,20 +1082,31 @@ export function PostPlannerTable({
   const handleTogglePhase = useCallback((phase: CreativePhase) => {
     setDeviations((prev) => {
       const next = togglePhaseKey(phase, prev);
-      writeDeviationSet(next);
+      if (storageScope) writeDeviationSet(next, storageScope);
       return next;
     });
-  }, []);
+  }, [storageScope]);
 
   const handleToggleBrand = useCallback(
     (phase: CreativePhase, groupKey: string) => {
       setDeviations((prev) => {
         const next = toggleBrandKey(phase, groupKey, prev);
-        writeDeviationSet(next);
+        if (storageScope) writeDeviationSet(next, storageScope);
         return next;
       });
     },
-    [],
+    [storageScope],
+  );
+
+  const toggleDateSection = useCallback(
+    (key: string) => {
+      setDeviations((prev) => {
+        const next = toggleKey(prev, dateSectionKey(key));
+        if (storageScope) writeDeviationSet(next, storageScope);
+        return next;
+      });
+    },
+    [storageScope],
   );
 
   /**
@@ -1035,11 +1118,11 @@ export function PostPlannerTable({
     (phase: CreativePhase, groupKey: string) => {
       setShowAllSet((prev) => {
         const next = toggleShowAll(phase, groupKey, prev);
-        writeShowAllSet(next);
+        if (storageScope) writeShowAllSet(next, storageScope);
         return next;
       });
     },
-    [],
+    [storageScope],
   );
 
   /**
@@ -1127,7 +1210,9 @@ export function PostPlannerTable({
       activationConstraint: { distance: 6 },
     }),
     useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
+      // The rows' sortable keyboard model, blind to deal headers (which move
+      // with their own arrow keys — see components/posts/deal-group-dnd.tsx).
+      coordinateGetter: rowKeyboardCoordinates,
     }),
   );
   // Drag-to-reorder is enabled in EVERY sort mode. Grabbing a row while a date
@@ -1568,6 +1653,12 @@ export function PostPlannerTable({
 
   const handleDragStart = useCallback(
     (evt: DragStartEvent) => {
+      // A DEAL-GROUP drag: view-only. It must not reach the row path below,
+      // which seeds custom order and POSTs a rebalance.
+      if (parseDealDndId(evt.active.id)) {
+        setActiveDealId(String(evt.active.id));
+        return;
+      }
       setActiveId(String(evt.active.id));
       // Grabbing a row while a date sort is active means "I want to arrange
       // these manually" — transparently switch to (and persist) custom order,
@@ -1583,6 +1674,10 @@ export function PostPlannerTable({
 
   const handleDragOver = useCallback(
     (evt: DragOverEvent) => {
+      if (parseDealDndId(evt.active.id)) {
+        setDealOverId(evt.over ? String(evt.over.id) : null);
+        return;
+      }
       if (!evt.over) {
         setActiveOverPhase(null);
         return;
@@ -1614,6 +1709,25 @@ export function PostPlannerTable({
 
   const handleDragEnd = useCallback(
     async (evt: DragEndEvent) => {
+      // ⛔ DEAL-GROUP DROP: reorder the viewer's local deal order and STOP.
+      // No post is touched, no request is sent.
+      const activeDeal = parseDealDndId(evt.active.id);
+      if (activeDeal) {
+        setActiveDealId(null);
+        setDealOverId(null);
+        const overDeal = parseDealDndId(evt.over?.id);
+        if (!overDeal || overDeal.section !== activeDeal.section) return;
+        const edge = dropEdgeFor(
+          dealKeysIn(activeDeal.section),
+          activeDeal.key,
+          overDeal.key,
+        );
+        if (!edge) return;
+        commitDealOrder(
+          moveDeal(dealOrder, allDealKeys, activeDeal.key, overDeal.key, edge === "after"),
+        );
+        return;
+      }
       const draggedId = String(evt.active.id);
       const overId = evt.over ? String(evt.over.id) : null;
       setActiveId(null);
@@ -1864,6 +1978,10 @@ export function PostPlannerTable({
       fetchData,
       toast,
       updatePosts,
+      dealKeysIn,
+      commitDealOrder,
+      dealOrder,
+      allDealKeys,
     ],
   );
 
@@ -2448,7 +2566,7 @@ export function PostPlannerTable({
   );
 
 
-  if (isLoading) {
+  if (isLoading || !layoutReady) {
     /* Loads INTO the planner's chrome, not in front of it. This used to be a
        bare 40vh centred loader, so the first paint after a load was: a tall
        empty plate, then the whole grid arriving at once — and with the empty
@@ -2477,13 +2595,15 @@ export function PostPlannerTable({
     <PlannerDragEnabledContext.Provider value={true}>
     <DndContext
       sensors={activeSensors}
-      collisionDetection={closestCenter}
+      collisionDetection={dealAwareCollision}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDragEnd={handleDragEnd}
       onDragCancel={() => {
         setActiveId(null);
         setActiveOverPhase(null);
+        setActiveDealId(null);
+        setDealOverId(null);
       }}
     >
     <div className="space-y-4">
@@ -2566,9 +2686,8 @@ export function PostPlannerTable({
       {/* ── FLAT (default): light date headings over one ungrouped list ── */}
       {groupMode === "none" &&
         dateSections.map((section) => {
-          const expanded = section.defaultCollapsed
-            ? dateSectionDeviations.has(section.key)
-            : !dateSectionDeviations.has(section.key);
+          const deviated = deviations.has(dateSectionKey(section.key));
+          const expanded = section.defaultCollapsed ? deviated : !deviated;
           /* ⚠️ ONE binding, read by BOTH `isPending` and `onAdd` below. The
              pending lookup and the draft POST must never be able to name two
              different deals — that drift is the bug this fixes, and computing
@@ -2798,6 +2917,19 @@ export function PostPlannerTable({
                     key={brand.key}
                     phase={phaseGroup.phase}
                     brand={brand}
+                    dndId={dealDndId(phaseGroup.phase, brand.key)}
+                    dropEdge={
+                      activeDealId && dealOverId === dealDndId(phaseGroup.phase, brand.key)
+                        ? dropEdgeFor(
+                            phaseGroup.brandGroups.map((b) => b.key),
+                            parseDealDndId(activeDealId)?.key ?? "",
+                            brand.key,
+                          )
+                        : null
+                    }
+                    onMoveStep={(step) =>
+                      handleDealMoveStep(phaseGroup.phase, brand.key, step)
+                    }
                     expanded={isBrandExpanded(
                       phaseGroup.phase,
                       brand.key,
@@ -2852,7 +2984,18 @@ export function PostPlannerTable({
     {/* FIX 4 — DragOverlay: faded clone follows the cursor while the
         original snaps back into place via the sortable transform. */}
     <DragOverlay dropAnimation={null}>
-      {activePost ? (
+      {activeDealId ? (
+        <DealDragGhost
+          label={(() => {
+            const d = parseDealDndId(activeDealId);
+            return (
+              sections
+                .find((s) => s.phase === d?.section)
+                ?.brandGroups.find((b) => b.key === d?.key)?.label ?? ""
+            );
+          })()}
+        />
+      ) : activePost ? (
         <DragGhost
           title={
             isPlaceholderRow(activePost.id)
@@ -3072,6 +3215,12 @@ function DragGhost({ title }: { title: string }) {
 interface BrandTableProps {
   phase: CreativePhase;
   brand: BrandGroup;
+  /** dnd-kit id of this deal group (`deal:<phase>:<key>`). View-only drag. */
+  dndId: string;
+  /** Where a deal being dragged over this group would land; null otherwise. */
+  dropEdge: "before" | "after" | null;
+  /** Keyboard reorder from the header grip (ArrowUp / ArrowDown). */
+  onMoveStep: (step: -1 | 1) => void;
   expanded: boolean;
   onToggle: () => void;
   onRowClick: (post: ApiPost) => void;
@@ -3100,6 +3249,9 @@ interface BrandTableProps {
 function BrandTable({
   phase,
   brand,
+  dndId,
+  dropEdge,
+  onMoveStep,
   expanded,
   onToggle,
   onRowClick,
@@ -3114,13 +3266,29 @@ function BrandTable({
   isShowAll: isShowAllProp,
   onToggleShowAll,
 }: BrandTableProps) {
+  const dealDrag = useDealGroupDrag(dndId);
   return (
-    <div>
+    <div
+      ref={dealDrag.groupRef}
+      data-testid="planner-deal-group"
+      data-deal-key={brand.key}
+      className={`relative ${dealDrag.isDragging ? "opacity-40" : ""}`}
+    >
+      {dropEdge && <DealDropLine edge={dropEdge} />}
+      {/* The header is the drag source (pointer: anywhere on it, 6px to
+          start, so a plain click still collapses). The grip is the row
+          grip's look plus the keyboard path. */}
+      <div
+        ref={dealDrag.headerRef}
+        onPointerDown={dealDrag.onPointerDown}
+        className="group relative mb-1.5 flex w-fit"
+      >
+      <DealGroupGrip label={brand.label} onMoveStep={onMoveStep} />
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="group flex items-center gap-2 mb-1.5 hover:bg-[var(--surface-hover)] rounded-md px-1 -mx-1 py-0.5 transition-colors"
+        className="group flex items-center gap-2 hover:bg-[var(--surface-hover)] rounded-md px-1 -mx-1 py-0.5 transition-colors"
       >
         <motion.span
           animate={{ rotate: expanded ? 90 : 0 }}
@@ -3143,6 +3311,7 @@ function BrandTable({
         </span>
         <span className="text-micro font-mono nums text-themed-dim">{brand.posts.length}</span>
       </button>
+      </div>
 
       <AnimatePresence initial={false}>
         {expanded && (
@@ -3421,6 +3590,8 @@ function Row({
     <DateTimePicker
       value={toLocalDatetimeValue(post.scheduledAt)}
       onChange={onScheduleChange}
+      // A held Boosted row needs the held floor (lead-time.ts), Boosted 3h.
+      minLeadMinutes={isPlaceholder ? 0 : inlineRescheduleMinLeadMinutes(post)}
       // This onChange SAVES (a reschedule). Owner, 2026-10-16: "it's
       // changing and confirming without me clicking done".
       commitOnDone

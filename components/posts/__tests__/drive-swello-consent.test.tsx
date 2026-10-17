@@ -96,8 +96,13 @@ it("on the Boosted rail, an account not ready for posting defaults never offers 
   expect(consent).toBeDisabled(); expect(consent).not.toBeChecked();
   expect(f.native).not.toHaveBeenCalled();
   expect(screen.getByTestId("drive-boosted-tiktok-required")).toHaveTextContent("Required for Boosted posting: TikTok goes out with the account's own posting settings.");
-  fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
-  expect(f.bodies).toHaveLength(0); expect(f.error).toHaveBeenCalledWith(expect.stringContaining("eligible accounts for every selected TikTok account"));
+  // The save's refusal now shows before the click: Save is disabled with its reason beside it.
+  const save = screen.getByRole("button", { name: /Save Settings/ });
+  expect(save).toBeDisabled(); expect(save).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByTestId("drive-save-blocked-reason")).toHaveTextContent("These TikTok accounts aren’t ready for Boosted posting yet.");
+  expect(screen.getByRole("alert")).toHaveTextContent("eligible accounts for every selected TikTok account");
+  fireEvent.click(save);
+  expect(f.bodies).toHaveLength(0);
 });
 it("the Boosted requirement is the rail's, not a saved intent: normal posting gets native TikTok settings back", async () => {
   await open({ marker: false, capable: false });
@@ -106,4 +111,35 @@ it("the Boosted requirement is the rail's, not a saved intent: normal posting ge
   expect(screen.queryByTestId("drive-boosted-tiktok-required")).toBeNull();
   expect(screen.queryByRole("checkbox", { name: "Use this account’s posting defaults" })).toBeNull();
   expect(f.native).toHaveBeenCalled();
+});
+// 2026-10-16: on the Boosted rail an unticked TikTok "posting defaults" box left
+// Save looking enabled (solid primary) while every click was refused.
+it("on the Boosted rail, Save is visibly disabled until the posting-defaults box is ticked", async () => {
+  await open();
+  const save = screen.getByRole("button", { name: /Save Settings/ });
+  expect(save).toBeDisabled(); expect(save).toHaveAttribute("aria-disabled", "true");
+  expect(save).toHaveAttribute("aria-describedby", "drive-save-blocked-reason");
+  const reason = screen.getByTestId("drive-save-blocked-reason");
+  expect(reason).toHaveAttribute("id", "drive-save-blocked-reason");
+  expect(reason).toHaveTextContent("Turn on “Use this account’s posting defaults” to save.");
+  expect(reason.textContent).not.toMatch(/swello/i);
+  fireEvent.click(save); expect(f.bodies).toHaveLength(0);
+  const consent = screen.getByRole("checkbox", { name: "Use this account’s posting defaults" });
+  fireEvent.click(consent);
+  expect(save).not.toBeDisabled(); expect(save).not.toHaveAttribute("aria-disabled"); expect(save).not.toHaveAttribute("aria-describedby");
+  expect(screen.queryByTestId("drive-save-blocked-reason")).toBeNull();
+  fireEvent.click(consent);
+  expect(save).toBeDisabled(); expect(screen.getByTestId("drive-save-blocked-reason")).toBeInTheDocument();
+  fireEvent.click(consent); fireEvent.click(save);
+  await waitFor(() => expect(f.bodies).toHaveLength(1));
+});
+it("switching a not-ready Boosted folder to normal posting re-enables Save", async () => {
+  await open({ marker: false, capable: false });
+  const save = screen.getByRole("button", { name: /Save Settings/ });
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio", { name: /Normal posting/ }));
+  expect(save).not.toBeDisabled(); expect(save).not.toHaveAttribute("aria-disabled");
+  expect(screen.queryByTestId("drive-save-blocked-reason")).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: /^Boosted/ }));
+  expect(save).toBeDisabled(); expect(screen.getByTestId("drive-save-blocked-reason")).toHaveTextContent("aren’t ready for Boosted posting");
 });

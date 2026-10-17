@@ -33,6 +33,7 @@ import {
   schedules, seedPost, seedWorld, swelloError, SwelloSim, targetStatuses, UNIT, type World,
 } from "./helpers/boosted-lifecycle";
 import { cancelAnswer } from "./helpers/boosted-money";
+import { HELD_BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import {
   approvalRecords, cleanupDoors, creatorText, decisionEmails, discordApprove, discordRejectButton, discordRejectModal, discordSigner,
   namesSwello, routeApproval, SLACK_SECRET, slackApprove, slackRejectModal, slackRequest, slideoutFinalizeBody, workerDeclarations, workerTxCallback,
@@ -72,6 +73,7 @@ import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
 import { claimMatchingOpenSlot, resolveFillHashtags, resolveFillSchedule, rollbackSlotClaimArgs } from "@/lib/drive/slot-fill";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { cleanupUncommittedDriveVideo } from "@/lib/drive/credit-refusal-cleanup";
+import { deleteStorageObject } from "@/lib/storage"; // mocked above to fx.deleteObject, as the worker's own import is
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { getNextScheduleTime } from "@/lib/drive/schedule-time";
@@ -446,8 +448,8 @@ describe("5. Drive fill of a planned Boosted row (worker/index.ts fillPlannedSlo
   }>(
     ["driveSlotFillStore", "driveFolderRail", "resolveDriveNextScheduleTime", "fillPlannedSlot", "rollbackDriveSlotFill", "dispatchDriveImportedPost"],
     {
-      prisma: db, console, claimMatchingOpenSlot, resolveFillSchedule, resolveFillHashtags, rollbackSlotClaimArgs, isDriveFileDedupeViolation,
-      cleanupUncommittedDriveVideo, deleteStorageObject: fx.deleteObject, postNeedsApproval, hasExplicitSwelloIntent, getNextScheduleTime,
+      prisma: db, claimMatchingOpenSlot, resolveFillSchedule, resolveFillHashtags, rollbackSlotClaimArgs, isDriveFileDedupeViolation,
+      cleanupUncommittedDriveVideo, deleteStorageObject, postNeedsApproval, hasExplicitSwelloIntent, getNextScheduleTime,
       getBoostedLimits, moveBoostedSlotInTx, lockDriveImportSettingsInTx, DriveSwelloSettingsRefusal, buildDriveTargetSeeds,
       resolveDriveIngestCaption, syncReviewLinkForPostSafe, enqueueScheduledPublish, loadEffectivePlan, logDrivePublishOutcome,
       stampPremiumRail, CAMPAIGN_FULFILMENT,
@@ -890,11 +892,16 @@ describe("8. 'Require approval' off then on around the deadline (spec §2.8, B5)
     expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 0 });
   });
 
-  it("off, then on again 10 minutes before the deadline: the deadline applies again; cancelled once, refunded once, told once", async () => {
+  // Ruling 2026-10-17: a post can be held again only while it is at least 4
+  // hours (+10 min margin) away (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS). Under that, ON is
+  // refused up front; the lifecycle suite pins that refusal.
+  it("off, then on again just over the 4h10 held floor before posting: the deadline applies again; cancelled once, refunded once, told once", async () => {
     const w = await useWorld();
-    const { pid } = await heldAtSwello(w, boostedSlot(4 * H));
+    const at = boostedSlot(5 * H);
+    const { pid } = await heldAtSwello(w, at);
     expect((await toggle(pid, false)).status).toBe(200);
-    travel(deadline() - Date.now() - 10 * M);
+    travel(at.getTime() - Date.now() - HELD_BOOSTED_MIN_LEAD_MS - M);
+    expect(deadline()).toBeGreaterThan(Date.now());
     const held = await toggle(pid, true);
     neverTransportOwned(held);
     expect(held.status, JSON.stringify(held.body)).toBe(200);

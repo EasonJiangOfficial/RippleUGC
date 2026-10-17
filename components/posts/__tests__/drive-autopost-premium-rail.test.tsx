@@ -207,6 +207,7 @@ function wireFetch(opts: {
   extraAccounts?: Array<{ id: string; platform: string; username: string; provider: string; tokenExpiresAt: null }>;
   gate?: typeof GATE_OK;
   config?: ReturnType<typeof watchConfig>;
+  campaignExtra?: Record<string, unknown>;
 }) {
   const config = opts.config ?? watchConfig();
   global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -224,7 +225,7 @@ function wireFetch(opts: {
         softwareFeaturesAvailable: true,
       });
     }
-    if (url === "/api/campaigns") return jsonRes(200, campaigns(opts.fulfilment).map(campaign => ({ ...campaign, connectedAccounts: [...campaign.connectedAccounts, ...(opts.extraAccounts ?? [])] })));
+    if (url === "/api/campaigns") return jsonRes(200, campaigns(opts.fulfilment).map(campaign => ({ ...campaign, ...opts.campaignExtra, connectedAccounts: [...campaign.connectedAccounts, ...(opts.extraAccounts ?? [])] })));
     if (url === "/api/posts/premium-rail") {
       return jsonRes(200, opts.gate ?? GATE_OK);
     }
@@ -561,6 +562,16 @@ describe("Drive auto-post — the boosted lead time is stated, not duplicated", 
     await openPanel({ fulfilment: "BOOSTED" });
     const note = screen.getByTestId("drive-rail-scope-note");
     expect(note.textContent).toContain(scheduleLeadTime({ boosted: true }).label);
+  });
+
+  // Ruling 2026-10-17: a held Boosted import needs 4 hours (lead-time.ts), and
+  // a brand gate holds every import, so the note states that rule instead.
+  it("a brand-gated deal states the 4-hour approval rule, never the partner's name", async () => {
+    await openPanel({ fulfilment: "BOOSTED", campaignExtra: { brandId: "brand-1", brand: { id: "brand-1", brandName: "Acme", orgType: "BRAND" }, requireApproval: true, approvalMode: "ON_SITE" } });
+    const note = screen.getByTestId("drive-rail-scope-note");
+    expect(note.textContent).toMatch(/needs approval, and approval closes 3 hours before a boosted post goes out, so its posts are scheduled at least 4 hours ahead\./);
+    expect(note.textContent).not.toMatch(/swello/i);
+    expect(note.textContent).not.toContain("3 hours ahead");
   });
 
   it("reacts to the toggle: the boosted-only line goes when Normal is picked", async () => {

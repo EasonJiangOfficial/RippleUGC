@@ -114,7 +114,11 @@ async function postHandler(
   }
 
   // Only the atomic-claim winner reaches here, so this fires at most once.
-  createNotification({
+  // AWAITED, not fire-and-forget: a serverless function can be frozen the moment
+  // the response is returned, and under load the unawaited insert landed after
+  // the caller had already read the inbox. Still best-effort: a failed
+  // notification must never turn a decision that WAS applied into an error.
+  await createNotification({
     userId: post.userId,
     type: "BRAND_APPROVED",
     title: "Your post was approved",

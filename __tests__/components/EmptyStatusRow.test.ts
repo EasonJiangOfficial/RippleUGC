@@ -220,7 +220,7 @@ describe("THE FLAT PLANNER RENDERS A QUICK-ADD AT ALL", () => {
       // paint earlier.
       const loading = stripComments(
         src.slice(
-          src.indexOf("if (isLoading) {"),
+          src.indexOf("if (isLoading || !layoutReady) {"),
           src.indexOf("<PlannerDragEnabledContext.Provider"),
         ),
       );

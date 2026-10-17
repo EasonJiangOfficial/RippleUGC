@@ -43,7 +43,7 @@ vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: ()
 const CAMPAIGNS = [{ id: "camp-1", name: "Main Program", color: "#3366ff", brandId: null, brand: null, dailyVideos: 0, driveWatchFolder: null }];
 const POSTS = [{
   id: "p-live", status: "PUBLISHED", creativePhase: "POSTED", publishTransport: "SWELLO", description: "No more hunting",
-  scheduledAt: "2026-10-16T15:00:00.000Z", campaignId: "camp-1", video: { id: "v-1", filename: "a.mp4", thumbnailUrl: null },
+  scheduledAt: new Date(Date.now() - 24 * 3_600_000).toISOString(), campaignId: "camp-1", video: { id: "v-1", filename: "a.mp4", thumbnailUrl: null },
   targets: [{ id: "t-1", status: "PUBLISHED", connectedAccount: { id: "a-1", platform: "INSTAGRAM", username: "creator1" } }],
   referenceVideoType: null, referenceVideoId: null, referenceVideoSnapshot: null, sortOrder: 1000, filledFromDriveAt: null,
 }];
@@ -83,6 +83,14 @@ describe("a published row in Posted", () => {
     await user.click(await screen.findByRole("menuitem", { name: /Feedback/ }));
     await waitFor(() => expect(patches).toEqual([{ url: "/api/posts/p-live", body: { creativePhase: "FEEDBACK" } }]));
     expect(toast.error).not.toHaveBeenCalled();
+
+    // "dont force to be there": the row LEAVES the Posted section for its date
+    // section (yesterday -> Up next), it does not sit under POSTED with a
+    // Feedback pill.
+    await waitFor(() => expect(document.getElementById("date-section-posted")).toBeNull());
+    const upNext = document.getElementById("date-section-content-upNext")!;
+    expect(upNext).not.toBeNull();
+    expect(upNext.querySelectorAll('[data-testid="planner-row"]').length).toBe(1);
   });
 });
 
