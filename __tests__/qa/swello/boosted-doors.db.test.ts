@@ -35,7 +35,7 @@ import {
 import { cancelAnswer } from "./helpers/boosted-money";
 import {
   approvalRecords, cleanupDoors, creatorText, decisionEmails, discordApprove, discordRejectButton, discordRejectModal, discordSigner,
-  namesSwello, routeApproval, SLACK_SECRET, slackApprove, slackRejectModal, slackRequest, slideoutFinalizeBody, workerDeclarations,
+  namesSwello, routeApproval, SLACK_SECRET, slackApprove, slackRejectModal, slackRequest, slideoutFinalizeBody, workerDeclarations, workerTxCallback,
 } from "./helpers/boosted-doors";
 
 const fx = vi.hoisted(() => ({ uid: "", brand: "", va: "", queue: vi.fn(), sheet: vi.fn(), deleteObject: vi.fn() }));
@@ -86,6 +86,9 @@ import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { logDrivePublishOutcome } from "@/worker/drive-publish-outcome";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+import { grantCycleCredits } from "@/lib/credits/cycle";
 
 assertQaDatabase();
 
@@ -326,12 +329,23 @@ describe("2. Slack approval webhook (app/api/webhooks/slack, handleApprovalDecis
     expect(namesSwello([...(await creatorText(w.uid, pid)), emails[0].htmlBody])).toEqual([]);
   });
 
-  it("Approve after the deadline cancel: not applied, nothing sent, still held and off the schedule", async () => {
+  it("Approve after the deadline cancel: not applied, nothing sent, still held and off the schedule, the clicker told why", async () => {
     const { w, pid } = await brandHeldAtSwello("SLACK");
     await deadlineCancel(w, pid);
     const writes = sim.writes.length;
-    const res = await slack(slackApprove(pid));
+    // Slack ignores a block_actions ack body: the clicker is answered through
+    // the signed payload's response_url (spec §2.4, as Discord's ephemeral).
+    const responseUrl = "https://hooks.slack.com/actions/T0SYNTHETIC/1/synthetic";
+    const told: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.startsWith("https://hooks.slack.com/")) return sim.fetch(input, init);
+      told.push({ url, body: JSON.parse(String(init?.body)) });
+      return new Response(null, { status: 200 });
+    });
+    const res = await slack({ ...slackApprove(pid), response_url: responseUrl });
     expect(res).toEqual({ status: 200, body: { ok: true } });
+    expect(told).toEqual([{ url: responseUrl, body: { response_type: "ephemeral", replace_original: false, text: BOOSTED_APPROVAL_TOO_LATE_COPY } }]);
     const after = await row(pid);
     expect(after).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO" });
     expect(targetStatuses(after)).toEqual(["CANCELLED"]);
@@ -425,7 +439,11 @@ describe("4. the slideout create door: blank draft, then the finalize PATCH (spe
 // ════════════════════════════════════════════════════════════════════════
 describe("5. Drive fill of a planned Boosted row (worker/index.ts fillPlannedSlot, lib/drive/slot-fill.ts)", () => {
   const LABEL = "[drive-doors]";
-  const drive = workerDeclarations<{ fillPlannedSlot: (args: Record<string, unknown>) => Promise<{ postId: string; status: string } | null> }>(
+  const drive = workerDeclarations<{
+    fillPlannedSlot: (args: Record<string, unknown>) => Promise<{ postId: string; status: string } | null>;
+    dispatchDriveImportedPost: (args: Record<string, unknown>) => Promise<void>;
+    driveFolderRail: (folder: unknown) => boolean;
+  }>(
     ["driveSlotFillStore", "driveFolderRail", "resolveDriveNextScheduleTime", "fillPlannedSlot", "rollbackDriveSlotFill", "dispatchDriveImportedPost"],
     {
       prisma: db, console, claimMatchingOpenSlot, resolveFillSchedule, resolveFillHashtags, rollbackSlotClaimArgs, isDriveFileDedupeViolation,
@@ -481,6 +499,54 @@ describe("5. Drive fill of a planned Boosted row (worker/index.ts fillPlannedSlo
     expect(sim.writes).toHaveLength(3);
     expect(fx.deleteObject).not.toHaveBeenCalled();
     expect(namesSwello(await creatorText(w.uid, pid))).toEqual([]);
+  });
+
+  // D2: worker/index.ts's NEW-ROW import (no planned row to fill) reserved
+  // Swello only when unheld, so a held import waited for approval.
+  it.each([["held (brand gate)", true], ["unheld", false]] as const)("new-row import, %s: the new post reaches Swello at save or within one pending tick, exactly once", async (_label, held) => {
+    const w = await useWorld({ brand: held });
+    const ids = [w.accounts.INSTAGRAM.id, w.accounts.TIKTOK.id, w.accounts.YOUTUBE.id];
+    await db.driveWatchFolder.create({ data: {
+      userId: w.uid, campaignId: w.cid, folderId: `${w.prefix}-folder`, folderName: "Boosted drops", isActive: true, postToAccountIds: ids,
+      premiumRail: true, swelloUseAccountDefaults: true, igFacebookCrosspost: false, youtubePrivacy: "public", youtubeMadeForKids: false,
+    } });
+    const folder = await db.driveWatchFolder.findUniqueOrThrow({ where: { campaignId: w.cid }, include: { campaign: { include: { brand: { select: { orgType: true } } } }, user: true } });
+    // The worker's own hold rule for a new row.
+    const needsApproval = postNeedsApproval(folder.campaign);
+    expect(needsApproval).toBe(held);
+    const status = held ? "PENDING_APPROVAL" : "SCHEDULED";
+    // The poller downloaded the file into an unmarked Video row; the import claims it.
+    const video = await db.video.create({ data: { id: `${w.prefix}-drive-new`, userId: w.uid, filename: "Drive new clip.mp4", storagePath: `${w.prefix}/drive-new.mp4`, sizeBytes: BigInt(1000), mimeType: "video/mp4" } });
+    const accounts = await db.connectedAccount.findMany({ where: { id: { in: ids } }, select: { id: true, platform: true, username: true } });
+    const at = boostedSlot(6 * H);
+    const slot = { at };
+    const create = workerTxCallback("const driveCampaignBoosted", {
+      driveBoostedLimits: await getBoostedLimits(), moveBoostedSlotInTx, plannedScheduleTime: at, slot,
+      targetSeeds: buildDriveTargetSeeds({ ...folder, premiumRail: true }, accounts, status, "Drive new clip", LABEL),
+      lockDriveImportSettingsInTx, folder, video: { id: video.id }, storagePath: video.storagePath, file: { id: `${w.prefix}-drive-file-new` },
+      buildDriveTargetSeeds, driveFolderRail: drive.driveFolderRail, status, youtubeTitle: "Drive new clip", label: LABEL, autoCaption: "Drive new clip",
+      CAMPAIGN_FULFILMENT, stampPremiumRail, createScheduledPostRow, needsApproval, hasExplicitSwelloIntent, loadEffectivePlan, INITIAL_TOP_SORT_ORDER, fileIndex: 0,
+    });
+    const post = await db.$transaction(tx => create(tx), { maxWait: 5_000, timeout: 10_000 }) as { id: string };
+    await drive.dispatchDriveImportedPost({ post, folder, needsApproval, scheduleTime: slot.at, label: LABEL });
+    const saved = await row(post.id);
+    expect(saved).toMatchObject({ videoId: video.id, premiumRail: true, status });
+    expect(saved.targets).toHaveLength(3);
+
+    // At save, or by the 2-minute pending sweep within one tick.
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    const after = await row(post.id);
+    expect(after.publishTransport, "a new Drive Boosted post must be scheduled with Swello whether or not it is held (spec §2.1)").toBe("SWELLO");
+    expect(after.status).toBe(status);
+    expect(targetStatuses(after)).toEqual([status]);
+    expect(sim.scheduleCalls).toHaveLength(3);
+    expect(sim.scheduleCalls.every(call => call.body!.scheduled_for === at.toISOString() && String(call.body!.video_url).includes(encodeURIComponent(video.storagePath)))).toBe(true);
+    expect(schedules(after.swelloOperations).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    expect(await money(w, post.id)).toEqual({ charged: 3 * UNIT, refunded: 0 });
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    expect(sim.writes).toHaveLength(3);
+    expect(fx.deleteObject).not.toHaveBeenCalled();
+    expect(namesSwello(await creatorText(w.uid, post.id))).toEqual([]);
   });
 });
 
@@ -702,6 +768,65 @@ describe("7. races (Promise.all): one consistent state, no duplicate POST, no do
       expect(loser.body.code, seen).not.toBe("POST_TRANSPORT_OWNED");
     }
   });
+
+  it("two finalize PATCHes of the same batch-plan row at once (held): one wins, the loser is told the post changed", async () => {
+    const w = await useWorld();
+    const video = await ownVideo(w, "double-batch");
+    const planned = await read(await batchPlan(request("/api/posts/batch-plan", "POST", {
+      batchRunId: randomUUID(), campaignId: w.cid,
+      items: [{ ref: "row-1", videoId: video.id, description: "Batch row", scheduledAt: boostedSlot(26 * H).toISOString(), premiumRail: true }],
+    })));
+    const pid = (planned.body.outcomes as Array<{ postId: string }>)[0].postId;
+    const at = boostedSlot(5 * H);
+    const body = slideoutFinalizeBody(w, { videoId: video.id, at, held: true, description: "Batch row" });
+    const results = await Promise.all([patch(pid, body).then(read), patch(pid, body).then(read)]);
+    const seen = JSON.stringify(results.map(r => [r.status, r.body.error, r.body.code]));
+    expect(results.map(r => r.status).sort(), seen).toEqual([200, 409]);
+    const loser = results.find(r => r.status === 409)!;
+    expect(loser.body, seen).toEqual({ error: swelloRefusalCopy("STATE_CHANGED"), code: "STATE_CHANGED" });
+    const after = await row(pid);
+    expect(after).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO", scheduledAt: at });
+    expect(after.targets).toHaveLength(3);
+    expect(schedules(after.swelloOperations)).toHaveLength(3);
+    expect(sim.writes).toHaveLength(3);
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 0 });
+  });
+
+  it("held finalize vs the 2-minute pending sweep at once: sent exactly once, one charge, the save answers 200 held", async () => {
+    const w = await useWorld();
+    const draft = await read(await createDraft(request("/api/posts/draft", "POST", { campaignId: w.cid })));
+    const pid = String(draft.body.id);
+    const video = await ownVideo(w, "sweep-race");
+    const at = boostedSlot(5 * H);
+    // The sweep starts the moment this save has selected Swello (SWELLO_PENDING,
+    // no operation yet) and runs alongside the rest of the save.
+    const sweepOnceSelected = async () => {
+      for (let i = 0; i < 5000; i++) {
+        if ((await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, select: { publishTransport: true } })).publishTransport !== null) break;
+      }
+      return retryPendingDriveSwelloPosts({ userId: w.uid });
+    };
+    const [res] = await Promise.all([patch(pid, slideoutFinalizeBody(w, { videoId: video.id, at, held: true })).then(read), sweepOnceSelected()]);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ held: true });
+    expect(res.body.code).toBeUndefined();
+    // Whoever sent it, the save says so honestly: taken, or (the sweep's send
+    // still in flight) not confirmed yet, in words.
+    expect(["RECEIPT_PENDING", "PENDING_CONFIRMATION"]).toContain(res.body.swello);
+    expect(String(res.body.scheduleWarning ?? "")).not.toMatch(RAW_CODE);
+    const after = await row(pid);
+    expect(after).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO", scheduledAt: at });
+    expect(targetStatuses(after)).toEqual(["PENDING_APPROVAL"]);
+    expect(schedules(after.swelloOperations).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    expect(sim.scheduleCalls).toHaveLength(3);
+    expect(sim.writes).toHaveLength(3);
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 0 });
+    // Neither side tells the creator it failed or was not sent.
+    expect((await notices(w.uid)).filter(n => n.type === "POST_FAILED" || n.type === "POST_NEEDS_RESCHEDULE"), JSON.stringify(res.body)).toEqual([]);
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    expect(sim.writes).toHaveLength(3);
+    expect(namesSwello(await creatorText(w.uid, pid, res.body.scheduleWarning, res.body.error))).toEqual([]);
+  });
 });
 
 // ════════════════════════════════════════════════════════════════════════
@@ -855,5 +980,88 @@ describe("9. a held post whose video is the editor's accepted cut (lib/swello/po
     expect(late.body).toEqual({ error: BOOSTED_APPROVAL_TOO_LATE_COPY, code: "BOOSTED_APPROVAL_TOO_LATE" });
     expect(sim.scheduleCalls).toHaveLength(3);
     expect(namesSwello(await creatorText(w.uid, pid))).toEqual([]);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+describe("10. a held post the save could not send (SWELLO_PENDING, no operation) stays editable (D1)", () => {
+  /** A slideout save Swello authorization BLOCKED (no credits yet): the post
+   * is SWELLO_PENDING with no operation, waiting for the pending sweep. */
+  async function blockedAtSave(held = true) {
+    const w = await useWorld({ credits: false });
+    const draft = await read(await createDraft(request("/api/posts/draft", "POST", { campaignId: w.cid })));
+    const pid = String(draft.body.id);
+    const video = await ownVideo(w, "blocked");
+    const at = boostedSlot(5 * H);
+    const saved = await read(await patch(pid, slideoutFinalizeBody(w, { videoId: video.id, at, held })));
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body).toMatchObject({ held, swello: "BLOCKED" });
+    expect(await row(pid)).toMatchObject({ status: held ? "PENDING_APPROVAL" : "SCHEDULED", publishTransport: "SWELLO_PENDING", swelloOperations: [] });
+    expect(sim.writes).toEqual([]);
+    await grantCycleCredits({ userId: w.uid, plan: "MAX", cycleKey: `${w.prefix}-topup` });
+    return { w, pid, at };
+  }
+  const SOUND = "https://www.tiktok.com/music/synthetic-sound-12345";
+
+  it.each([["held", true], ["unheld", false]] as const)("%s: a settings-only PATCH (TikTok sound) is 200, never the transport-owned 409, and sent at save once with the new sound, one charge", async (_label, held) => {
+    const { w, pid, at } = await blockedAtSave(held);
+    const status = held ? "PENDING_APPROVAL" : "SCHEDULED";
+    const res = await read(await patch(pid, { tiktokSettings: { [w.accounts.TIKTOK.id]: { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: SOUND } } }));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.code).toBeUndefined();
+    expect(res.body).toMatchObject({ held, swello: "RECEIPT_PENDING", status, publishTransport: "SWELLO" });
+    expect(res.body.scheduleWarning).toBeUndefined();
+    const after = await row(pid);
+    expect(after).toMatchObject({ status, publishTransport: "SWELLO", scheduledAt: at });
+    expect(targetStatuses(after)).toEqual([status]);
+    expect(schedules(after.swelloOperations).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    expect(sim.scheduleCalls).toHaveLength(3);
+    const tiktok = sim.postsFor(w.accounts.TIKTOK.remote);
+    expect(tiktok).toHaveLength(1);
+    expect(tiktok[0].body).toMatchObject({ sound_url: SOUND, scheduled_for: at.toISOString() });
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 0 });
+    // The sweep sends nothing more.
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    expect(sim.writes).toHaveLength(3);
+    expect(namesSwello(await creatorText(w.uid, pid, res.body.scheduleWarning, res.body.error))).toEqual([]);
+  });
+
+  it("an edit with no sending step (a new video): 200, re-reserved for the sweep, which sends it once", async () => {
+    const { w, pid, at } = await blockedAtSave();
+    const next = await ownVideo(w, "blocked-recut");
+    const res = await read(await patch(pid, { videoId: next.id }));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.code).toBeUndefined();
+    const saved = await row(pid);
+    expect(saved).toMatchObject({ status: "PENDING_APPROVAL", videoId: next.id });
+    // Sent at save, or reserved again for the sweep: never left unowned.
+    expect(["SWELLO", "SWELLO_PENDING"]).toContain(saved.publishTransport);
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    const after = await row(pid);
+    expect(after).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO", scheduledAt: at });
+    expect(sim.scheduleCalls).toHaveLength(3);
+    expect(sim.scheduleCalls.every(call => String(call.body!.video_url).includes(encodeURIComponent(next.storagePath)))).toBe(true);
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 0 });
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    expect(sim.writes).toHaveLength(3);
+  });
+
+  it("a refused edit hands nothing over: the post stays reserved for the sweep", async () => {
+    const { w, pid } = await blockedAtSave();
+    const res = await read(await patch(pid, { postToAccountIds: [w.accounts.INSTAGRAM.id], scheduledAt: new Date(Date.now() + 30 * M).toISOString() }));
+    expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+    expect(res.body.code).not.toBe("POST_TRANSPORT_OWNED");
+    expect(await row(pid)).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO_PENDING", swelloOperations: [] });
+    expect(sim.writes).toEqual([]);
+  });
+
+  it("a held post already at Swello (live operations) still refuses a settings change, and nothing is sent", async () => {
+    const w = await useWorld();
+    const { pid } = await heldAtSwello(w, boostedSlot(5 * H));
+    const before = await row(pid);
+    const res = await read(await patch(pid, { tiktokSettings: { [w.accounts.TIKTOK.id]: { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: SOUND } } }));
+    expect(res.status).toBe(409);
+    expect(await row(pid)).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO", scheduledAt: before.scheduledAt });
+    expect(sim.writes).toHaveLength(3);
   });
 });

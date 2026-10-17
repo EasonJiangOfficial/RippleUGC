@@ -149,13 +149,16 @@ export async function settleUncertainSwelloSchedule(
     await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${row.scheduledPostId} ORDER BY id FOR UPDATE`;
     const current = await tx.swelloOperation.findUnique({ where: { id: op.id } });
     if (!current || current.version !== op.version || current.state !== op.state || current.remoteContentId !== null || current.remotePostId !== null || current.clientReference !== op.clientReference) return { verdict: "stale" as const };
+    // The slideout's Activity Log shows these lines: the account by name,
+    // never "Swello" or a remote id (D4).
+    const account = (await swelloAccountLabels(tx, [current.accountMappingId])).get(current.accountMappingId);
     if (evidence.verdict === "received") {
       // The jittered time is the edit path's schedule proof (remote-edit).
       await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_PENDING", remoteContentId: evidence.match.content_id, remotePostId: evidence.match.id, receiptObservedAt: clock(), ...(evidence.match.scheduledFor ? { remoteScheduledFor: evidence.match.scheduledFor } : {}), version: { increment: 1 } } });
-      await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: "INFO", message: `Boosted posting: Swello did receive this post (${evidence.match.id}); tracking it now.` } });
+      await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: "INFO", message: `Boosted posting: the posting partner did receive this post for ${account}; tracking it now.` } });
       return { verdict: "received" as const };
     }
-    const settled = await refuseSwelloScheduleInTx(tx, current, { refusalCode: NOT_RECEIVED, level: "ERROR", message: `Boosted posting: Swello never received this post for one account (Swello account ${current.remoteAccountId}). It was not sent again. Reschedule it to try again.` });
+    const settled = await refuseSwelloScheduleInTx(tx, current, { refusalCode: NOT_RECEIVED, level: "ERROR", message: `Boosted posting: the posting partner never received this post for ${account}. It was not sent again. Reschedule it to try again.` });
     return { verdict: "not_received" as const, notice: { scheduledPostId: current.scheduledPostId, ...settled } };
   }, TX);
   if (applied.verdict === "not_received") await notifySwelloScheduleRefused({ operationId: op.id, code: NOT_RECEIVED, ...applied.notice });

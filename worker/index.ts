@@ -6261,9 +6261,10 @@ async function fillPlannedSlot(args: {
         });
       }
       const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(hasExplicitSwelloIntent);
-      // Held rows normally retain intent on their targets. When none carries
-      // consent, reserve transport now so future folder edits cannot erase it.
-      if ((hasExplicitSwelloIntent(folder) && (!needsApproval || !hasPersistedConsent)) || (!needsApproval && hasPersistedConsent)) {
+      // Spec §2.1 (owner, 2026-10-16: "Even without approval, it should still
+      // schedule it with Swello"): a HELD Boosted row reserves the transport
+      // too, so the pending sweep sends it now and approval only gates posting.
+      if (needsApproval ? driveFolderRail(folder) : hasExplicitSwelloIntent(folder) || hasPersistedConsent) {
         await tx.scheduledPost.update({ where: { id: row.id, publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" } });
       }
       return row;
