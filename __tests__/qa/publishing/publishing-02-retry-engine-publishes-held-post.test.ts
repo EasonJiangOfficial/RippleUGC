@@ -73,7 +73,11 @@ beforeEach(() => {
   store.logs = [];
   store.account = { id: "acc_1", platform: "INSTAGRAM", username: "alice", provider: "POST_FOR_ME", providerAccountId: "sa_1", disconnectedAt: null, needsReauthAt: null };
   store.post = {
-    id: "sp_1", userId: "user-1", campaignId: null, hashtags: null, description: "raw clips",
+    // A real row always carries `publishTransport` (null = native publishing).
+    // a60969233 (#1637) made retryPublishTarget refuse anything but an exact
+    // null, so a fixture without the column answered the transport-owned 409
+    // before any hold below was ever evaluated.
+    id: "sp_1", userId: "user-1", campaignId: null, publishTransport: null, hashtags: null, description: "raw clips",
     // Out at the editor = the named job's claim clock (2026-10-13); the
     // Editing column alone is a planner label.
     creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z"), videoId: "raw-clips", editedVideoId: null, publishHandoff: null,
