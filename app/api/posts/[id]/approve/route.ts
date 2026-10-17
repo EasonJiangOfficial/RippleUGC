@@ -11,7 +11,18 @@
  * via requireBrandSession and compare it to `post.campaign.brandId` — never
  * trust a client-supplied brand/campaign id. The post's campaign must also be
  * brand-sponsored (it is by construction once brandId matches a non-community
- * brand, but we still verify the post is genuinely PENDING_APPROVAL).
+ * brand, but we still verify the post is genuinely PENDING_APPROVAL). *
+ * RESPONSE (B8, the boosted outcome the UI branches on):
+ *   200 { ok: true } plus, for a Boosted post, { held: false, swello, scheduleWarning? }
+ *       swello: "AT_SWELLO" (already scheduled there; nothing new was sent)
+ *               | the submit status for a post that was not at Swello yet
+ *               (RECEIPT_PENDING / PENDING_CONFIRMATION / REFUSED / BLOCKED /
+ *               DISABLED / ERROR). scheduleWarning is a sentence when the
+ *               outcome is not a plain success.
+ *   409 { error, code: "BOOSTED_APPROVAL_TOO_LATE" } after the approval
+ *       deadline (the post is taken off Swello's schedule; pick a new time).
+ *   400 { error, code: "BOOSTED_MIN_LEAD_TIME", earliestAt } for a boosted
+ *       post not yet at Swello and under 3 hours from its slot.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -88,10 +99,16 @@ async function postHandler(
 
   if (!result.success) {
     const isConflict =
-      typeof result.error === "string" &&
-      result.error.startsWith("Post is already");
+      (typeof result.error === "string" &&
+        result.error.startsWith("Post is already")) ||
+      result.code === "BOOSTED_APPROVAL_TOO_LATE";
     return NextResponse.json(
-      { error: result.error },
+      {
+        error: result.error,
+        // B8: BOOSTED_APPROVAL_TOO_LATE / BOOSTED_MIN_LEAD_TIME (+ earliestAt).
+        ...(result.code ? { code: result.code } : {}),
+        ...(result.earliestAt ? { earliestAt: result.earliestAt } : {}),
+      },
       { status: isConflict ? 409 : 400 },
     );
   }
@@ -105,7 +122,11 @@ async function postHandler(
     linkUrl: `/posts/${id}`,
   }).catch(() => {});
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({
+    ok: true,
+    ...(result.swello ? { held: false, swello: result.swello } : {}),
+    ...(result.scheduleWarning ? { scheduleWarning: result.scheduleWarning } : {}),
+  });
 }
 
 export const POST = routeHandler("posts/[id]/approve POST", postHandler);

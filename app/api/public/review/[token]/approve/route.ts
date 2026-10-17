@@ -123,7 +123,9 @@ async function approveHandler(
 
   if (!result.ok) {
     return NextResponse.json(
-      { error: result.error },
+      // `code` (B8): a boosted refusal the page can name, e.g.
+      // BOOSTED_APPROVAL_TOO_LATE after the approval deadline.
+      { error: result.error, ...(result.code ? { code: result.code } : {}) },
       { status: result.status, headers: NO_STORE },
     );
   }

@@ -287,6 +287,7 @@ import { monitoredCron as cron, markCronsDisabled } from "@/lib/worker/monitored
 // ensures exactly one replica runs each tick across the whole deployment.
 import { withCronLock } from "@/lib/cron-lock";
 import { runSwelloAccountSync } from "@/lib/swello/account-sync";
+import { runSwelloReceiptReconciliation } from "@/lib/swello/receipt-reconciliation";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
 import { heartbeatMonitorService, runHeartbeatMonitor } from "@/lib/alerts/heartbeat-monitor";
 import type { ServiceName } from "@/lib/worker-heartbeat";
@@ -4272,6 +4273,14 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   });
 }, { name: "swello-account-sync" });
 
+// Receipts and uncertain sends, on their own cron: GET-only, never behind the
+// creators import (a creators failure used to skip both). Default-off unless
+// its own switch or Swello dispatch is on.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  // A failed tick is filed as an alert by safeWithCronLock.
+  void safeWithCronLock("swello-receipt-reconciliation", 5 * 60 * 1000, () => runSwelloReceiptReconciliation());
+}, { name: "swello-receipt-reconciliation" });
+
 // Each deployed service samples its own cgroup. Shared queue/database pressure
 // is sampled only by housekeeping; the stable service lock spans rolling deploys.
 const runtimeCapacityWorker = roles.has("housekeeping") ? "scheduler" : "inspiration";
@@ -6252,9 +6261,10 @@ async function fillPlannedSlot(args: {
         });
       }
       const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(hasExplicitSwelloIntent);
-      // Held rows normally retain intent on their targets. When none carries
-      // consent, reserve transport now so future folder edits cannot erase it.
-      if ((hasExplicitSwelloIntent(folder) && (!needsApproval || !hasPersistedConsent)) || (!needsApproval && hasPersistedConsent)) {
+      // Spec §2.1 (owner, 2026-10-16: "Even without approval, it should still
+      // schedule it with Swello"): a HELD Boosted row reserves the transport
+      // too, so the pending sweep sends it now and approval only gates posting.
+      if (needsApproval ? driveFolderRail(folder) : hasExplicitSwelloIntent(folder) || hasPersistedConsent) {
         await tx.scheduledPost.update({ where: { id: row.id, publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" } });
       }
       return row;

@@ -46,7 +46,8 @@ it("covers every actual active cron registration, including delegated and per-se
   expect(found.sort()).toEqual(Object.keys(CRON_REGISTRY).sort());
   // 61 -> 62: the default-off, 15-minute Swello terminal-status observer.
   // 62 -> 63: bounded publish-role retry for credit-blocked Drive posts.
-  expect(found).toHaveLength(63);
+  // 63 -> 64: Swello receipt reconciliation on its own housekeeping cron (B4, 2026-10-16).
+  expect(found).toHaveLength(64);
   expect(found).not.toContain("portfolio-lifecycle-sweep"); // Explicitly unhosted product.
 });
 

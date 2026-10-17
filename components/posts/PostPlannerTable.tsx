@@ -1,5 +1,6 @@
 "use client";
 import { ProviderScheduleTimes, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
+import { boostedSaveNotice, heldApproval, WaitingForApprovalChip } from "@/components/posts/SwelloSubmissionStatus";
 
 /**
  * PostPlannerTable — Notion-style database table for the post planner.
@@ -253,6 +254,8 @@ interface ApiTarget {
 interface ApiPost {
   id: string;
   status: string;
+  /** Raw column (GET /api/posts uses `include`): SWELLO / SWELLO_PENDING = a Boosted post owned by the posting partner. */
+  publishTransport?: string | null;
   /** Server-default NOT_STARTED — see prisma/schema.prisma CreativePhase. */
   creativePhase: string;
   editorState?: string;
@@ -2050,15 +2053,25 @@ export function PostPlannerTable({
           } catch {
             /* ignore */
           }
-          setPosts((prev) =>
-            prev.map((p) =>
-              p.id === postId ? { ...p, scheduledAt: previous } : p,
-            ),
-          );
-          toast.error(toastMessageForError(body));
+          // A Boosted post refused at Swello (or held) still SAVED its new time
+          // (`swello` rides the answer): keep it, and say what happened.
+          const timeSaved = !!body && typeof body === "object" && typeof (body as { swello?: unknown }).swello === "string";
+          if (!timeSaved) {
+            setPosts((prev) =>
+              prev.map((p) =>
+                p.id === postId ? { ...p, scheduledAt: previous } : p,
+              ),
+            );
+          }
+          // toastMessageForError's fallback is the PHASE picker's sentence.
+          const refusal = toastMessageForError(body);
+          toast.error(refusal === "Couldn't change phase" ? "Couldn't reschedule" : refusal);
           return;
         }
-        toast.success("Rescheduled");
+        // B8: never a plain "Rescheduled" for a held, blocked, refused or
+        // unconfirmed Boosted save; the server's sentence says which.
+        const notice = boostedSaveNotice(res.status, await safeJson<unknown>(res), "Rescheduled");
+        toast[notice.tone](notice.message);
       } catch (err) {
         setPosts((prev) =>
           prev.map((p) =>
@@ -3383,6 +3396,9 @@ function Row({
     description: post.description,
   });
   const scheduledLabel = formatScheduled(post.scheduledAt);
+  // A HELD Boosted post is already scheduled with Swello; approval is only the
+  // posting gate, and it has a deadline (spec §2.7). null for every other row.
+  const heldNow = isPlaceholder ? null : heldApproval(post);
   const providerTimes = (post.targets ?? []).flatMap(target => {
     const terminalStatus = target.status && ["FAILED", "CANCELLED"].includes(target.status) ? target.status.toLowerCase() : null;
     const hasTime = !!target.remoteScheduledFor && Number.isFinite(Date.parse(target.remoteScheduledFor));
@@ -3624,7 +3640,12 @@ function Row({
         // share a line whenever the column is wide enough (it is, at every
         // width the 4-column grid applies) and fall back to today's stack
         // when it is not.
-        className="col-start-2 flex min-w-0 flex-wrap items-center gap-1.5 sm:col-start-3"
+        // A held row's chip ("Waiting for approval · approve by ...") takes
+        // the row's full width on a phone; its date moves to its own line
+        // below (B13: at 320px the chip had ~100px and its text spilled).
+        // On that line the date sits flush under the chip: `-ml-4` cancels the
+        // trigger's hover-only calendar icon, which is invisible but 16px wide.
+        className={`col-start-2 flex min-w-0 flex-wrap items-center gap-1.5 sm:col-start-3 ${heldNow ? "col-span-2 sm:col-span-1" : ""}`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -3686,6 +3707,7 @@ function Row({
                 With editors
               </span>
             ) : null}
+            {heldNow ? <WaitingForApprovalChip held={heldNow} testId="row-waiting-for-approval-chip" /> : null}
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
               /* Status TAG per spec: 1px current-colour border, 2px radius,
                  transparent fill — never a filled pill. `--color-success` is
@@ -3730,7 +3752,9 @@ function Row({
         data-testid="planner-date-cell"
         className={providerTimes.length
           ? "col-start-2 col-span-2 row-start-3 sm:col-start-2 sm:col-span-3 sm:row-start-2 min-w-0 flex flex-col gap-1"
-          : "col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"}
+          : heldNow
+            ? "col-start-2 col-span-2 row-start-3 -ml-4 sm:col-start-4 sm:col-span-1 sm:row-start-auto sm:ml-0 min-w-0 flex justify-start"
+            : "col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"}
         // The row spreads dnd-kit's drag listeners on itself, so a press that
         // starts in this cell would otherwise arm a row drag.
         onPointerDown={(e) => e.stopPropagation()}

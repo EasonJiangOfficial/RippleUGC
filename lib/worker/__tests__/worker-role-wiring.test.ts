@@ -303,7 +303,8 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // +1: default-off, publish-role Swello authorized-intent recovery.
     // +1: bounded default-off Swello terminal status observer.
     // +1: bounded publish-role retry for credit-blocked Drive posts.
-    expect(cronLineIdxs.length).toBe(60);
+    // 60 -> 61: swello-receipt-reconciliation (B4, 2026-10-16).
+    expect(cronLineIdxs.length).toBe(61);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {

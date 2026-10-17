@@ -1,9 +1,11 @@
 import { prisma } from "@/lib/prisma";
-import { submitReadySwelloPost, type SwelloReadyPostResult } from "./ready-post";
+import { isLastingSwelloBlock, lastSwelloBlockReason, submitReadySwelloPost, type SwelloReadyPostResult } from "./ready-post";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
 import { createNotification } from "@/lib/notification-service";
 import type { Prisma } from "@prisma/client";
 import { BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { swelloRefusalCopy } from "./refusal-copy";
+import { cancelHeldBoostedPastDeadline } from "./approval-deadline";
 
 export interface PendingDriveRetryResult {
   postId: string;
@@ -18,7 +20,9 @@ export interface PendingDriveRetryResult {
  * SWELLO_PENDING with nothing retrying it and nothing telling anyone.
  */
 const RETRYABLE_PENDING = {
-  status: "SCHEDULED",
+  // A HELD Boosted post is scheduled with Swello too (spec §2.1): approval
+  // only gates posting, so a held row that never reached Swello is retried.
+  status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
   publishTransport: SWELLO_PENDING_TRANSPORT,
   publishJobId: null,
   publishHandoff: null,
@@ -56,16 +60,27 @@ export async function retryPendingDriveSwelloPosts(
         data: { status: "FAILED" },
       });
       if (failed.count !== 1) return;
+      // Nothing was sent: no target has a provider id (B6 cancels from here).
+      await prisma.postTarget.updateMany({
+        where: { scheduledPostId: row.id, status: { in: ["SCHEDULED", "PENDING_APPROVAL"] }, providerPostId: null, platformPostId: null, publishedAt: null },
+        data: { status: "FAILED" },
+      }).catch(() => undefined);
+      // B7: say the REAL reason it never went out, when one was persisted.
+      const blocked = await lastSwelloBlockReason(row.id).catch(() => null);
+      const cause = blocked && blocked !== "LEAD_TIME" && isLastingSwelloBlock(blocked) ? blocked : null;
+      const body = cause
+        ? `It could not be scheduled with the posting partner in time. ${swelloRefusalCopy(cause)} Then pick a new time at least 3 hours ahead.`
+        : "Boosted posting needs at least 3 hours of lead time. Pick a later time in the post to schedule it again.";
       await prisma.postLog.create({ data: {
         scheduledPostId: row.id,
         level: "WARN",
-        message: "Boosted posting still needs at least 3 hours of lead time. Pick a later time to retry this post.",
+        message: `Boosted posting: not sent, and now too close to its time. ${body}`,
       } }).catch(() => undefined);
       await createNotification({
         userId: row.userId,
         type: "POST_FAILED",
-        title: "Choose a later time for your Boosted post",
-        body: "Boosted posting needs at least 3 hours of lead time. Open the post and pick a later time to retry it.",
+        title: cause ? "Your Boosted post was not sent" : "Choose a later time for your Boosted post",
+        body,
         linkUrl: `/posts/${row.id}`,
         // Per slot: a later time that also runs out must notify again.
         dedupeKey: `swello-drive-lead-time:${row.id}:${row.scheduledAt.getTime()}`,
@@ -89,8 +104,9 @@ export async function retryPendingDriveSwelloPosts(
         // the row leaves SCHEDULED, so this sweep never picks it again.
       } else if (result.status === "BLOCKED" || result.status === "DISABLED") {
         // Rotate a still-retryable refusal behind the rest of the bounded batch.
+        // The block itself was persisted and announced once by the submit.
         await prisma.scheduledPost.updateMany({
-          where: { id: row.id, status: "SCHEDULED", publishTransport: SWELLO_PENDING_TRANSPORT },
+          where: { id: row.id, status: RETRYABLE_PENDING.status, publishTransport: SWELLO_PENDING_TRANSPORT },
           data: { updatedAt: new Date() },
         });
       }
@@ -101,11 +117,16 @@ export async function retryPendingDriveSwelloPosts(
     } catch {
       // One row must not prevent independently owned siblings from retrying.
       await prisma.scheduledPost.updateMany({
-        where: { id: row.id, status: "SCHEDULED", publishTransport: SWELLO_PENDING_TRANSPORT },
+        where: { id: row.id, status: RETRYABLE_PENDING.status, publishTransport: SWELLO_PENDING_TRANSPORT },
         data: { updatedAt: new Date() },
       }).catch(() => undefined);
       results.push({ postId: row.id, result: { status: "ERROR" } });
     }
   }
+  // Same 2-minute tick (spec §2.3): a held Boosted post at Swello that was not
+  // approved by its deadline is cancelled there, refunded and announced.
+  await cancelHeldBoostedPastDeadline({ ...(options.userId ? { userId: options.userId } : {}), limit }).catch((err) => {
+    console.error("[swello.approval_deadline] sweep failed; next tick retries", err);
+  });
   return results;
 }

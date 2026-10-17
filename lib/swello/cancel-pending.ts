@@ -7,6 +7,11 @@ export type CancelPendingSwelloResult =
   | { status: "CANCELLED"; duplicate: boolean; refundedCredits: number }
   | { status: "BLOCKED"; reason: "NOT_FOUND" | "NOT_PENDING" | "OPERATIONS_EXIST" | "EDITOR_ACTIVE" | "STATE_CHANGED" | "HAS_FOOTAGE" };
 
+/** Statuses a never-sent selected post can be cancelled from: scheduled, held
+ * for approval (it is scheduled with Swello while held), or FAILED because it
+ * never reached Swello in time (B6: "2099 format" could not be cancelled). */
+const CANCELLABLE = new Set(["SCHEDULED", "PENDING_APPROVAL", "FAILED"]);
+
 /** Local-only cancellation of selected posts that never obtained a journal.
  * No provider call and no release to legacy transport, even while disabled. */
 export async function cancelPendingSwelloPost(input: { userId: string; scheduledPostId: string; emptyOnly?: boolean }): Promise<CancelPendingSwelloResult> {
@@ -26,10 +31,10 @@ export async function cancelPendingSwelloPost(input: { userId: string; scheduled
     }
     if (await tx.swelloOperation.count({ where: { scheduledPostId: post.id } })) return { status: "BLOCKED", reason: "OPERATIONS_EXIST" };
     if (post.status === "CANCELLED") return { status: "CANCELLED", duplicate: true, refundedCredits: 0 };
-    if (post.status !== "SCHEDULED") return { status: "BLOCKED", reason: "STATE_CHANGED" };
+    if (!CANCELLABLE.has(post.status)) return { status: "BLOCKED", reason: "STATE_CHANGED" };
     await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
     const targets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, select: { status: true, providerPostId: true, platformPostId: true, publishedAt: true } });
-    if (targets.some(target => target.status !== "SCHEDULED" || target.providerPostId || target.platformPostId || target.publishedAt)) return { status: "BLOCKED", reason: "STATE_CHANGED" };
+    if (targets.some(target => !CANCELLABLE.has(target.status) || target.providerPostId || target.platformPostId || target.publishedAt)) return { status: "BLOCKED", reason: "STATE_CHANGED" };
     await tx.$queryRaw`SELECT id FROM "EditRequest" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;
     const requests = await tx.editRequest.findMany({ where: { scheduledPostId: post.id }, select: EDIT_HOLD_REQUEST_SELECT });
     const batchEditRequest = post.batchEditRequestId

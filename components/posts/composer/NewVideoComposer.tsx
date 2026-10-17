@@ -194,6 +194,7 @@ import {
 } from "@/lib/planner/batch-handoff";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { safeJson } from "@/lib/safe-json";
+import { boostedBatchSummaryLine, boostedSaveNotice, type BoostedSaveNotice } from "@/components/posts/SwelloSubmissionStatus";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import { startCreditTopup } from "@/components/credits/start-topup";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
@@ -747,6 +748,8 @@ export function NewVideoComposer({
 
 
   /** Non-null once the run has finished: the results screen replaces the step. */
+  // ref → what the posting partner did with that batch row (spec §2.7, B8).
+  const [batchNotices, setBatchNotices] = useState<Readonly<Record<string, BoostedSaveNotice>>>({});
   const [outcomes, setOutcomes] = useState<readonly BatchHandoffOutcome[] | null>(
     null,
   );
@@ -2415,6 +2418,7 @@ export function NewVideoComposer({
     setSwelloSoundByAccount({});
     setFacebookByAccount({});
     setOutcomes(null);
+    setBatchNotices({});
     // ⛳ A FRESH BATCH IS A FRESH IDENTITY. Every staged item is gone, so the
     // next batch's refs are new and could not collide with the old claims
     // anyway — but carrying a spent id forward would make "which run is this"
@@ -2869,6 +2873,10 @@ export function NewVideoComposer({
           notifyCreditsChanged();
           const created = await safeJson<{ id?: string }>(res);
           const postId = created?.id ?? "";
+          // B8: a held, refused, blocked or unconfirmed Boosted save is never
+          // reported on its row as a plain success.
+          const notice = boostedSaveNotice(res.status, created, "");
+          setBatchNotices(prev => ({ ...prev, [item.ref]: notice }));
           // The reference was picked before any row existed, so it attaches
           // here — the same replay the Plan path does. A failure is carried on
           // the row, never returned as `failed`: the post is committed, and a
@@ -3691,6 +3699,11 @@ export function NewVideoComposer({
         return;
       }
       setPlanRefusal(null);
+      // ⛳ B8: a Boosted save answers with its outcome beside the row. Read it
+      // before anything below can fail, so a held, blocked, refused or
+      // unconfirmed save is never announced as "Scheduled".
+      const savedBody = await safeJson<unknown>(res);
+      const savedNotice = boostedSaveNotice(res.status, savedBody, "");
       // ⛳ SCHEDULED — AND CHARGED, if this is a boosted deal. The
       // `PREMIUM_POST` debit lands in the same transaction as the targets, so
       // every credit readout is stale from this instant until it is told.
@@ -3722,11 +3735,17 @@ export function NewVideoComposer({
         handoffNote = " Your material is with the editors.";
       }
 
-      toast.success(
-        videoId
-          ? "Scheduled. Ripple will post it for you."
-          : `Added to your planner.${handoffNote}`,
-      );
+      if (videoId && savedNotice.tone !== "success") {
+        // The honest sentence, not "Scheduled": held / sent and unconfirmed /
+        // blocked / refused. The post and its row exist either way.
+        toast[savedNotice.tone](savedNotice.message);
+      } else {
+        toast.success(
+          videoId
+            ? "Scheduled. Ripple will post it for you."
+            : `Added to your planner.${handoffNote}`,
+        );
+      }
       resetAll();
       onCreated();
     } catch (err) {
@@ -4210,6 +4229,12 @@ export function NewVideoComposer({
             <BatchResults
               outcomes={outcomes}
               labels={batchLabels}
+              notices={batchNotices}
+              summaryLine={boostedBatchSummaryLine(
+                outcomes.flatMap(o => (o.status === "created" ? [batchNotices[o.ref]] : [])),
+                outcomes.filter(o => o.status === "failed").length,
+                path === "post" ? "scheduled" : "planned",
+              )}
               /* ⛳ "COULD hand off", not "did". A creator with an editor who
                  planned two videos and filmed neither needs to be told to add
                  the footage, which is the sentence this selects. Whether the

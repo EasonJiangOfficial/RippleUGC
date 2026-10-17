@@ -27,13 +27,18 @@ export type BatchPostHarnessWorld =
   /** ② Schedule — the deal is brand-owned, so there is no toggle to defeat. */
   | "brandManaged"
   /** ③ Results — committed, each row showing its own review link. */
-  | "results";
+  | "results"
+  /** ③ Results — a Boosted batch whose rows the posting partner answered
+   *  differently: scheduled, sent, held, refused, not sent (B8, spec §2.7). */
+  | "boostedResults";
 
 interface World {
   readonly label: string;
   readonly files: number;
   readonly brandOwned: boolean;
   readonly run?: boolean;
+  /** Per file (by position), the POST /api/posts answer beside `id`. */
+  readonly answers?: ReadonlyArray<{ status: number; body: Record<string, unknown> }>;
 }
 
 const WORLDS: Record<BatchPostHarnessWorld, World> = {
@@ -53,9 +58,23 @@ const WORLDS: Record<BatchPostHarnessWorld, World> = {
     brandOwned: false,
     run: true,
   },
+  boostedResults: {
+    label: "③ Results — Boosted: each row says what the posting partner did",
+    files: 5,
+    brandOwned: false,
+    run: true,
+    answers: [
+      { status: 201, body: {} },
+      { status: 201, body: { held: false, swello: "RECEIPT_PENDING" } },
+      { status: 201, body: { held: true, swello: "RECEIPT_PENDING" } },
+      { status: 201, body: { held: false, swello: "REFUSED", scheduleWarning: "Saved in Ripple, but the posting partner refused this time: it is outside their 8 AM to 2 AM Eastern posting window. Pick a new time." } },
+      { status: 201, body: { held: false, swello: "BLOCKED", scheduleWarning: "Your post was saved, but it is not confirmed with the posting partner yet. Boosted posts need at least 3 hours' notice. Pick a later time." } },
+    ],
+  },
 };
 
-function installStubFetch() {
+function installStubFetch(world: World) {
+  let created = 0;
   const real = window.fetch;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(
@@ -78,21 +97,20 @@ function installStubFetch() {
     }
     if (url.endsWith("/api/posts") && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as { videoId?: string };
-      return {
-        ok: true,
-        status: 201,
-        json: async () => ({ id: `post-${body.videoId ?? "x"}` }),
-      } as unknown as Response;
+      const answer = world.answers?.[created++ % world.answers.length] ?? { status: 201, body: {} };
+      return new Response(JSON.stringify({ id: `post-${body.videoId ?? "x"}`, ...answer.body }), { status: answer.status });
     }
     return real(input, init);
   }) as typeof fetch;
 }
 
 /** Poll for a node rather than guessing a frame count — see BatchPlanHarness. */
-function whenPresent(selector: string, then: (el: HTMLElement) => void): void {
+function whenPresent(selector: string, then: (el: HTMLElement) => void, text?: RegExp): void {
   let tries = 0;
   const tick = () => {
-    const el = document.querySelector<HTMLElement>(selector);
+    const el = text
+      ? [...document.querySelectorAll<HTMLElement>(selector)].find((node) => text.test(node.textContent ?? ""))
+      : document.querySelector<HTMLElement>(selector);
     if (el) {
       then(el);
       return;
@@ -116,7 +134,8 @@ function seed(world: World) {
     input.files = dt.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));
 
-    whenPresent("[data-batch-continue]", (btn) => {
+    // The source screen's Continue carries no data attribute; find it by name.
+    whenPresent("button", (btn) => {
       btn.click();
       // Pick the batch's deal for real: with two deals the panel starts with
       // none chosen (and therefore no accounts), which is a legitimate state
@@ -126,7 +145,7 @@ function seed(world: World) {
         sel.dispatchEvent(new Event("change", { bubbles: true }));
         if (world.run) whenPresent("[data-batch-post-run]", (b) => b.click());
       });
-    });
+    }, /^Continue$/);
   });
 }
 
@@ -158,7 +177,7 @@ export function BatchPostHarness({
 
   useState(() => {
     if (typeof window !== "undefined") {
-      installStubFetch();
+      installStubFetch(w);
       seed(w);
     }
     return null;

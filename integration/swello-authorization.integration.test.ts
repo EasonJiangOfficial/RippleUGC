@@ -233,9 +233,24 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     expect((await dispatch(result.operationIds[0], fetcher)).status).toBe("RECEIPT_PENDING");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+  // Spec §2.2/§2.8 (2203c385a): approval facts left the canonical source.
+  // Approving, denying or toggling "Require approval" must never revoke a paid
+  // intent, so these two now DISPATCH the authorized schedule exactly once.
+  it.each(["creator approval", "reviewed cut"])("approval fact %s does not revoke the paid intent", async mode => {
+    const result = await prepare();
+    const original = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+    if (mode === "creator approval") await db.scheduledPost.update({ where: { id: postId }, data: { creatorRequireApproval: true } });
+    if (mode === "reviewed cut") await db.scheduledPost.update({ where: { id: postId }, data: { reviewDecidedVideoId: "other-cut" } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { updatedAt: original.updatedAt } });
+    const fetcher = provider();
+    expect((await dispatch(result.operationIds[0], fetcher)).status).toBe("RECEIPT_PENDING");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await balance()).toBe(9);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+  });
   it.each([
     "caption", "hashtags", "time", "media", "comment",
-    "creator approval", "reviewed cut", "editor deadline", "legacy editing hold",
+    "editor deadline", "legacy editing hold",
     "campaign caption", "post owner", "video owner", "account disconnected", "mapping",
   ])("canonical source refuses %s even if the generic post clock is unchanged", async mode => {
     const result = await prepare();
@@ -245,8 +260,6 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     if (mode === "time") await db.scheduledPost.update({ where: { id: postId }, data: { scheduledAt: new Date(+original.scheduledAt + 60_000) } });
     if (mode === "media") await db.video.update({ where: { id: videoId }, data: { storagePath: "fixtures/replaced.mp4" } });
     if (mode === "comment") await db.scheduledPost.update({ where: { id: postId }, data: { firstComment: "comment" } });
-    if (mode === "creator approval") await db.scheduledPost.update({ where: { id: postId }, data: { creatorRequireApproval: true } });
-    if (mode === "reviewed cut") await db.scheduledPost.update({ where: { id: postId }, data: { reviewDecidedVideoId: "other-cut" } });
     if (mode === "editor deadline") await db.scheduledPost.update({ where: { id: postId }, data: { editDeliveryDueAt: new Date() } });
     if (mode === "legacy editing hold") await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "EDITING" } });
     if (mode === "campaign caption") await db.campaign.update({ where: { id: cid }, data: { defaultHashtags: "#different" } });
@@ -300,7 +313,7 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
     const fetcher = provider(); expect((await dispatch(op.id, fetcher)).status).toBe("SKIPPED");
     expect(fetcher).not.toHaveBeenCalled(); expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: op.id } })).state).toBe("INTENT");
   });
-  it.each(["source", "administrative funding corruption", "plan", "expired media"])("%s changed before claim cannot dispatch or refund", async mode => {
+  it.each(["source", "administrative funding corruption", "plan"])("%s changed before claim cannot dispatch or refund", async mode => {
     const result = await prepare();
     if (mode === "source") await db.scheduledPost.update({ where: { id: postId }, data: { description: "changed" } });
     if (mode === "administrative funding corruption") {
@@ -311,23 +324,41 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
       await db.$transaction(tx => postCreditEntryInTx(tx, { creditAccountId: account.id, type: "REFUND", amountCredits: 0.5, refType: "SCHEDULED_POST", refId: postId, idempotencyKey: `${postId}:admin-corruption-fixture` }));
     }
     if (mode === "plan") await db.user.update({ where: { id: uid }, data: { plan: "FREE" } });
-    if (mode === "expired media") {
-      const op = await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } });
-      const stamp = JSON.parse(JSON.stringify(op.authorizationSnapshot));
-      stamp.media.issuedAt = new Date(Date.now() - 3_601_000).toISOString(); stamp.media.expiresAt = new Date(Date.now() - 1_000).toISOString();
-      await db.swelloOperation.updateMany({ where: { id: { in: result.operationIds } }, data: { authorizationSnapshot: stamp } });
-    }
     const startingBalance = await balance(); const fetcher = provider();
     expect((await dispatch(result.operationIds[0], fetcher)).status).toBe("SKIPPED");
     expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(startingBalance);
     expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).state).toBe("INTENT");
+  });
+  // B9 (1ac9da9bf): an intent whose signed media expired can never be sent (a
+  // dispatch cannot re-sign), so it is SETTLED, not looped: REFUSED, nothing
+  // sent, and exactly its own 0.5-credit share refunded once.
+  async function expectMediaSettled(operationId: string, startingBalance: number, fetcher: ReturnType<typeof provider>) {
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: operationId } })).toMatchObject({ state: "REFUSED", refusalCode: "MEDIA_EXPIRED", remoteContentId: null, remotePostId: null });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, state: "INTENT" } })).toBe(1);
+    expect(await balance()).toBe(startingBalance + 0.5);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND" } })).toBe(1);
+    // A second dispatch of the settled intent is a no-op: no send, no refund.
+    await dispatch(operationId, fetcher);
+    expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(startingBalance + 0.5);
+  }
+  it("expired media changed before claim cannot dispatch and settles its own share", async () => {
+    const result = await prepare();
+    const op = await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } });
+    const stamp = JSON.parse(JSON.stringify(op.authorizationSnapshot));
+    stamp.media.issuedAt = new Date(Date.now() - 3_601_000).toISOString(); stamp.media.expiresAt = new Date(Date.now() - 1_000).toISOString();
+    await db.swelloOperation.updateMany({ where: { id: { in: result.operationIds } }, data: { authorizationSnapshot: stamp } });
+    const startingBalance = await balance(); const fetcher = provider();
+    expect(await dispatch(result.operationIds[0], fetcher)).toMatchObject({ status: "REFUSED", reason: "MEDIA_EXPIRED" });
+    await expectMediaSettled(result.operationIds[0], startingBalance, fetcher);
   });
   it("two dispatch instances competing for the same real-DB lease produce one POST", async () => {
     const result = await prepare(); const fetcher = provider();
     const outcomes = await Promise.all([dispatch(result.operationIds[0], fetcher), dispatch(result.operationIds[0], fetcher)]);
     expect(outcomes.map(o => o.status).sort()).toEqual(["RECEIPT_PENDING", "SKIPPED"]);
     expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9);
-    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).state).toBe("RECEIPT_PENDING");
+    // B4 (1ac9da9bf): the validated POST receipt confirms the operation at once.
+    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).state).toBe("RECEIPT_CONFIRMED");
   });
   it("network runs after lock release, and a sibling ATTEMPTING target does not block the next target", async () => {
     const result = await prepare(); const respond = provider();
@@ -396,11 +427,12 @@ describe("authorized dispatcher claims, real disposable PostgreSQL", () => {
       const account = await tx.creditAccount.findUniqueOrThrow({ where: { userId: uid } }); await acquireCreditAccountLock(tx, account.id);
       held(); await gate;
     });
-    await locked; let now = new Date(); const fetcher = provider();
+    await locked; let now = new Date(); const fetcher = provider(); const startingBalance = await balance();
     const sending = dispatchSwelloSchedule({ operationId: result.operationIds[0], userId: uid }, { fetch: fetcher, now: () => now });
     await new Promise(resolve => setTimeout(resolve, 30)); now = new Date(+now + 3_600_000); release(); await holder;
-    expect((await sending).status).toBe("SKIPPED"); expect(fetcher).not.toHaveBeenCalled();
-    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: result.operationIds[0] } })).state).toBe("INTENT");
+    // B9: the wait used up the media life, so the intent is settled (above).
+    expect(await sending).toMatchObject({ status: "REFUSED", reason: "MEDIA_EXPIRED" });
+    await expectMediaSettled(result.operationIds[0], startingBalance, fetcher);
   });
   it("a valid trial schedule expiring during a credit-lock wait is re-evaluated before lease", async () => {
     const initialNow = new Date();

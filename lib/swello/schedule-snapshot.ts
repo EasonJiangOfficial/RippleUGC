@@ -18,6 +18,7 @@ export class SwelloScheduleRefusal extends Error {
 export const SWELLO_SOURCE_KIND = "ripple-swello-source-v2";
 
 const refuse = (reason: SwelloScheduleRefusal["reason"]): never => { throw new SwelloScheduleRefusal(reason); };
+const HELD_OR_SCHEDULED = new Set(["SCHEDULED", "PENDING_APPROVAL"]);
 
 /** Internal immutable source snapshot, NOT a provider payload or authorization
  * to dispatch. No transport, signing, debit or journal writes happen here.
@@ -36,7 +37,9 @@ export async function buildSwelloScheduleSnapshotInTx(
   await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${input.scheduledPostId} FOR UPDATE`;
   const post = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId } });
   if (!post || post.userId !== input.userId || post.campaignId !== initial.campaignId) return refuse("SCOPE_CHANGED");
-  if (!post.premiumRail || post.status !== "SCHEDULED" || post.publishHandoff || post.publishJobId || post.scheduledAt <= now) return refuse("POST_NOT_READY");
+  // A held (PENDING_APPROVAL) post is scheduled with Swello too: approval is the
+  // posting gate, never the send (owner, 2026-10-16, spec §2.1).
+  if (!post.premiumRail || !HELD_OR_SCHEDULED.has(post.status) || post.publishHandoff || post.publishJobId || post.scheduledAt <= now) return refuse("POST_NOT_READY");
   // Match the creator API's boosted scheduling rule, evaluated against the
   // locked current user at the intended posting time, not just today's plan.
   const user = await tx.user.findUnique({ where: { id: input.userId }, select: { ...CREDIT_EFFECTIVE_PLAN_SELECT, adminRole: true } });
@@ -66,7 +69,8 @@ export async function buildSwelloScheduleSnapshotInTx(
   if (targets.some(t => t.connectedAccount.platform === "FACEBOOK")) return refuse("UNSUPPORTED_FACEBOOK");
   const snapshots = [];
   for (const target of targets) {
-    if (target.status !== "SCHEDULED" || target.providerPostId || target.platformPostId || target.publishedAt) return refuse("TARGET_NOT_READY");
+    // Targets move with their post: all held, or all scheduled.
+    if (target.status !== post.status || target.providerPostId || target.platformPostId || target.publishedAt) return refuse("TARGET_NOT_READY");
     const platform = target.connectedAccount.platform;
     if (platform !== "INSTAGRAM" && target.igTrialReelType) return refuse("UNSUPPORTED_SETTINGS");
     const swelloTikTok = platform === "TIKTOK" && target.swelloUseAccountDefaults === true;
@@ -108,7 +112,11 @@ export async function buildSwelloScheduleSnapshotInTx(
     userId: input.userId, scheduledPostId: post.id, campaignId: post.campaignId,
     effectivePlan: plan, scheduledAt: post.scheduledAt.toISOString(),
     description: post.description, hashtags: post.hashtags,
-    approval: Object.freeze({ creatorRequireApproval: post.creatorRequireApproval, reviewDecidedVideoId: post.reviewDecidedVideoId }),
+    // NO approval facts. Approval is the posting gate, not a Swello source fact:
+    // approving, denying or toggling "Require approval" must never revoke a
+    // paid intent or a pending confirmation (spec §2.2/§2.8). Removed
+    // 2026-10-16; a stamp minted before then rebuilds to a different hash, so
+    // an unsent INTENT of that era is settled at its lead time like any other.
     editing: Object.freeze({
       editedVideoId: post.editedVideoId,
       editClaimDueAt: post.editClaimDueAt?.toISOString() ?? null,

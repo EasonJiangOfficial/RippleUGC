@@ -409,3 +409,44 @@ describe("POST /api/posts — the ordinary responses are untouched", () => {
     expect(recordAlertMock).not.toHaveBeenCalled();
   });
 });
+
+// Spec §2.1 (owner, 2026-10-16): "Even without approval, it should still
+// schedule it with Swello, and then, obviously, if it's not approved, don't
+// post it." A held Boosted save used to wait for approval to send anything.
+describe("POST /api/posts — a HELD Boosted post is scheduled with Swello at save (B8 outcome)", () => {
+  const heldReq = () => new NextRequest("http://localhost/api/posts", {
+    method: "POST",
+    body: JSON.stringify({ videoId: "vid-1", description: "hello", scheduledAt: SCHEDULED_ISO, accountIds: [ACCOUNT_ID], premiumRail: true, campaignId: "camp-1", creatorRequireApproval: true }),
+    headers: { "content-type": "application/json" },
+  });
+  beforeEach(async () => {
+    const gate = await import("@/lib/approval/gate");
+    vi.mocked(gate.postNeedsApproval).mockReturnValue(true);
+    db.postTarget.findMany.mockImplementation(async ({ where }) => store.posts.has(where.scheduledPostId)
+      ? [{ id: "target-1", connectedAccountId: ACCOUNT_ID, connectedAccount: { swelloAccountMapping: null } }]
+      : []);
+  });
+  afterEach(async () => {
+    const gate = await import("@/lib/approval/gate");
+    vi.mocked(gate.postNeedsApproval).mockReturnValue(false);
+  });
+  it("selects Swello, submits at once, and answers held:true with the Swello status", async () => {
+    swelloSubmitMock.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
+    const res = await POST(heldReq());
+    const body = await res.json();
+    expect(res.status).toBe(201);
+    expect(body).toMatchObject({ status: "PENDING_APPROVAL", held: true, swello: "RECEIPT_PENDING" });
+    expect("scheduleWarning" in body).toBe(false);
+    expect(store.posts.get(body.id)!.publishTransport).toBe("SWELLO_PENDING");
+    expect(swelloSubmitMock).toHaveBeenCalledWith({ userId: USER_ID, scheduledPostId: body.id });
+    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+  });
+  it("a BLOCKED submit is never a silent success: the warning names the reason", async () => {
+    swelloSubmitMock.mockResolvedValue({ status: "BLOCKED", reason: "CREDIT_REFUSED" });
+    const body = await (await POST(heldReq())).json();
+    expect(body).toMatchObject({ held: true, swello: "BLOCKED" });
+    expect(body.scheduleWarning).toMatch(/credits/);
+    expect(body.scheduleWarning).not.toMatch(/CREDIT_REFUSED/);
+  });
+});

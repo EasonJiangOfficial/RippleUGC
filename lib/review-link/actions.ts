@@ -77,7 +77,13 @@ export type ReviewActionResult =
       readonly ok: false;
       readonly status: number;
       readonly error: string;
+      /** A boosted refusal code (BOOSTED_APPROVAL_TOO_LATE, BOOSTED_MIN_LEAD_TIME). */
+      readonly code?: string;
     };
+
+/** A held Boosted post already scheduled with Swello is decidable here too
+ * (spec §2.2): approval is only the posting gate. */
+const HELD_AT_SWELLO_TRANSPORTS = ["SWELLO", "SWELLO_PENDING"];
 
 /** Post statuses that mean "approved" for idempotency purposes. */
 const APPROVED_STATUSES = new Set([
@@ -178,7 +184,7 @@ export async function applyReviewLinkDecision(
     }
   }
 
-  if (!isLegacyPublishTransport(current)) {
+  if (!isLegacyPublishTransport(current) && !HELD_AT_SWELLO_TRANSPORTS.includes(current.publishTransport ?? "")) {
     return { ok: false, status: 409, error: "This post cannot be changed through this review link." };
   }
 
@@ -219,7 +225,9 @@ export async function applyReviewLinkDecision(
   const stamp = await prisma.scheduledPost.updateMany({
     where: {
       id: postId,
-      publishTransport: null,
+      // The transport read above, pinned: a legacy row stays legacy, a held
+      // Boosted row stays with Swello.
+      publishTransport: current.publishTransport,
       status: "PENDING_APPROVAL",
       // Token IDENTITY: this must still be the very link the caller presented.
       // A rotation (which mints a new token) invalidates this decision.
@@ -341,8 +349,9 @@ export async function applyReviewLinkDecision(
       typeof result.error === "string" && result.error.startsWith("Post is already");
     return {
       ok: false,
-      status: conflict ? 409 : 400,
+      status: conflict || result.code === "BOOSTED_APPROVAL_TOO_LATE" ? 409 : 400,
       error: conflict ? "This video is no longer awaiting review." : (result.error ?? "Could not apply your decision."),
+      ...(result.code ? { code: result.code } : {}),
     };
   }
 

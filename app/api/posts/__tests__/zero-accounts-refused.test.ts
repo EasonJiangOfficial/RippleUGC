@@ -119,6 +119,9 @@ vi.mock("@/lib/prisma", () => {
           ? [{ id: "target-1", connectedAccount: { swelloAccountMapping: null } }]
           : []),
     },
+    // A held Boosted post is selected for Swello at creation (spec §2.1),
+    // which takes the post's row lock.
+    $queryRaw: vi.fn(async () => []),
     $transaction: async (fn: (tx: unknown) => unknown) => fn(prismaStub),
   };
   return { prisma: prismaStub };

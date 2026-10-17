@@ -1,26 +1,93 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
+import { createNotification } from "@/lib/notification-service";
 import { SwelloClient } from "./client";
 import type { SwelloConfig } from "./config";
+import type { SwelloPost } from "./types";
 import { parseSwelloScheduleAuthorization } from "./authorization";
+import { refundUnpostedSwelloGroupInTx, swelloAccountLabels } from "./remote-cancellation";
+import { isDeadSwelloSchedule, isNotLiveSwelloSchedule, SWELLO_RETRY_PREFIX } from "./errors";
+import { swelloRefusalCopy } from "./refusal-copy";
 
-const TX = { maxWait: 1_000, timeout: 3_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
+const TX = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 /** Swello resolves a stuck submission after 10 minutes (GET /v1/capabilities
  * `submissions.stuck_after_minutes`). Absence is only read as "never received"
  * well after that, so an in-flight or still-processing POST is never settled. */
 export const SWELLO_UNKNOWN_SETTLE_MS = 30 * 60 * 1000;
 const MAX_OPERATIONS = 5;
+const MAX_PAGES = 3;
+/** Swello jitters each account up to +/-60 minutes around the requested time. */
+const JITTER_MS = 61 * 60 * 1000;
 export const NOT_RECEIVED = "NOT_RECEIVED";
 
 export type UnknownScheduleVerdict = "received" | "not_received" | "unresolved" | "stale";
 export type UnknownScheduleResult = { checked: number; received: number; notReceived: number; unresolved: number; stale: number; plan: Array<{ operationId: string; verdict: UnknownScheduleVerdict; remotePostId?: string }> };
 
+/** What a SCHEDULE attempt with no remote IDs looks like in the feed. */
+export type UncertainSchedule = { id: string; firstAttemptAt: Date | null; remoteAccountId: number; requestBody: Prisma.JsonValue; accountMapping: { platform: string } };
+export type ScheduleFeed = { rows: SwelloPost[]; complete: boolean };
+export type ScheduleEvidence = { verdict: "received"; match: { id: string; content_id: number; scheduledFor?: Date } } | { verdict: "not_received" } | { verdict: "unresolved" };
+
+/** UTC date one day before the earliest attempt: covers `since` read as a
+ * creation date or as a scheduled date (every attempt precedes its slot). */
+export function swelloFeedSince(attempts: Array<Date | null>, now: Date): string {
+  const times = attempts.filter((date): date is Date => !!date).map(date => date.getTime());
+  return new Date((times.length ? Math.min(...times) : now.getTime()) - 86_400_000).toISOString().slice(0, 10);
+}
+
+/** GET /v1/posts with `since`, every row parsed on its own, bounded pages.
+ * Rows that already belong to another of our operations are removed. */
+export async function readSwelloScheduleFeed(client: SwelloClient, query: { status: "all" | "scheduled"; since: string }, maxPages = MAX_PAGES): Promise<ScheduleFeed> {
+  const rows: SwelloPost[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined, complete = false;
+  for (let page = 0; page < maxPages; page++) {
+    const result = await client.postsPage({ ...query, limit: 500, ...(cursor ? { cursor } : {}) });
+    rows.push(...result.rows);
+    if (!result.hasMore) { complete = true; break; }
+    if (!result.nextCursor || cursors.has(result.nextCursor)) break;
+    cursors.add(result.nextCursor); cursor = result.nextCursor;
+  }
+  const known = rows.length ? await prisma.swelloOperation.findMany({ where: { remotePostId: { in: [...new Set(rows.map(row => row.id))] } }, select: { remotePostId: true } }) : [];
+  const owned = new Set(known.map(row => row.remotePostId));
+  return { rows: rows.filter(row => !owned.has(row.id)), complete };
+}
+
+/** Documented fields only (platform, account_id, requested/jittered time,
+ * posted_at, content_id), never the undocumented client_reference filter. One
+ * exact row is receipt; none in a complete feed is absence; anything a row
+ * cannot rule out (no account_id, no time) leaves it unresolved. */
+export function swelloScheduleEvidence(op: UncertainSchedule, feed: ScheduleFeed): ScheduleEvidence {
+  const body = op.requestBody && typeof op.requestBody === "object" && !Array.isArray(op.requestBody) ? op.requestBody as Record<string, unknown> : {};
+  const requested = typeof body.scheduled_for === "string" ? Date.parse(body.scheduled_for) : NaN;
+  if (!Number.isFinite(requested) || !op.firstAttemptAt) return { verdict: "unresolved" };
+  const platform = op.accountMapping.platform.toLowerCase();
+  const exact: Array<{ id: string; content_id: number; scheduledFor?: Date }> = [];
+  let ambiguous = 0;
+  for (const row of feed.rows) {
+    const extra = row as Record<string, unknown>;
+    if (row.platform !== platform || (row.account_id !== undefined && row.account_id !== op.remoteAccountId)) continue;
+    const posted = row.posted_at ? Date.parse(row.posted_at) : NaN;
+    if (Number.isFinite(posted) && posted < op.firstAttemptAt.getTime() - 60_000) continue;
+    const requestedFor = typeof extra.requested_for === "string" ? Date.parse(extra.requested_for) : NaN;
+    const scheduledFor = typeof extra.scheduled_for === "string" ? Date.parse(extra.scheduled_for) : NaN;
+    if (Number.isFinite(requestedFor) ? requestedFor !== requested : Number.isFinite(scheduledFor) && Math.abs(scheduledFor - requested) > JITTER_MS) continue;
+    if (row.account_id === undefined || typeof row.content_id !== "number" || (!Number.isFinite(requestedFor) && !Number.isFinite(scheduledFor))) { ambiguous++; continue; }
+    exact.push({ id: row.id, content_id: row.content_id, ...(Number.isFinite(scheduledFor) ? { scheduledFor: new Date(scheduledFor) } : {}) });
+  }
+  if (exact.length === 1 && ambiguous === 0) return { verdict: "received", match: exact[0] };
+  if (exact.length === 0 && ambiguous === 0 && feed.complete) return { verdict: "not_received" };
+  return { verdict: "unresolved" };
+}
+
 /** GET-only resolution of a SCHEDULE attempt whose POST outcome is uncertain
  * (UNKNOWN, or ATTEMPTING with a long-expired lease) and that holds no remote
- * IDs. The exact client_reference feed is the evidence:
+ * IDs. A since-bounded feed matched on documented fields is the evidence:
  *   one matching post -> RECEIPT_PENDING with its IDs (the receipt pass confirms);
- *   no post, settled  -> REFUSED/NOT_RECEIVED and the target FAILED.
- * Never POSTs, never re-sends, never refunds. Anything else stays unresolved. */
+ *   no post, settled  -> REFUSED/NOT_RECEIVED, the target FAILED, the creator
+ *                        told, and an unposted group refunded.
+ * Never POSTs, never re-sends. Anything else stays unresolved. */
 export async function reconcileUnknownSwelloSchedules(
   config: SwelloConfig,
   options: { shouldContinue?: () => boolean; dryRun?: boolean; operationIds?: string[]; now?: () => Date; fetch?: typeof fetch } = {},
@@ -32,57 +99,70 @@ export async function reconcileUnknownSwelloSchedules(
   const candidates = await prisma.swelloOperation.findMany({
     where: {
       action: "SCHEDULE", remoteContentId: null, remotePostId: null, firstAttemptAt: { lte: settledBefore },
-      OR: [{ state: "UNKNOWN" }, { state: "ATTEMPTING", leaseExpiresAt: { lte: settledBefore } }],
+      AND: [
+        { OR: [{ state: "UNKNOWN" }, { state: "ATTEMPTING", leaseExpiresAt: { lte: settledBefore } }] },
+        // A parked 429/503 belongs to the checked retry pass (recover-intents).
+        { OR: [{ refusalCode: null }, { NOT: { refusalCode: { startsWith: SWELLO_RETRY_PREFIX } } }] },
+      ],
       ...(options.operationIds ? { id: { in: options.operationIds } } : {}),
     },
-    select: { id: true, version: true, state: true, clientReference: true, remoteAccountId: true, accountMapping: { select: { platform: true } } },
+    select: { id: true, version: true, state: true, clientReference: true, remoteAccountId: true, firstAttemptAt: true, requestBody: true, accountMapping: { select: { platform: true } } },
     orderBy: [{ updatedAt: "asc" }, { id: "asc" }], take: MAX_OPERATIONS,
   });
+  if (!candidates.length || !go()) return result;
+  let feed: ScheduleFeed | null = null;
+  try {
+    feed = await readSwelloScheduleFeed(new SwelloClient({ ...config, timeoutMs: 10_000 }, { fetch: options.fetch }), { status: "all", since: swelloFeedSince(candidates.map(op => op.firstAttemptAt), clock()) });
+  } catch {
+    feed = null; // a failed read is never evidence of absence
+  }
   for (const op of candidates) {
     if (!go()) break;
-    let verdict: UnknownScheduleVerdict = "unresolved";
-    let match: { id: string; content_id: number } | undefined;
-    try {
-      const client = new SwelloClient({ ...config, timeoutMs: 10_000 }, { fetch: options.fetch });
-      const page = await client.posts({ client_reference: op.clientReference, status: "all", limit: 500 });
-      const rows = page.data.posts;
-      const exact = (row: typeof rows[number]) => row.account_id === op.remoteAccountId && row.platform.toUpperCase() === op.accountMapping.platform &&
-        typeof row.content_id === "number" && (!("client_reference" in row) || row.client_reference === op.clientReference);
-      if (page.data.has_more) verdict = "unresolved";
-      else if (rows.length === 0) verdict = "not_received";
-      else if (rows.length === 1 && exact(rows[0])) { verdict = "received"; match = { id: rows[0].id, content_id: rows[0].content_id! }; }
-    } catch {
-      verdict = "unresolved"; // a failed read is never evidence of absence
-    }
+    const evidence: ScheduleEvidence = feed ? swelloScheduleEvidence(op, feed) : { verdict: "unresolved" };
+    const match = evidence.verdict === "received" ? evidence.match : undefined;
     result.checked++;
-    if (!go()) break;
-    if (options.dryRun || verdict === "unresolved") {
-      result.plan.push({ operationId: op.id, verdict, ...(match ? { remotePostId: match.id } : {}) });
-      result[verdict === "not_received" ? "notReceived" : verdict]++;
+    if (options.dryRun || evidence.verdict === "unresolved") {
+      result.plan.push({ operationId: op.id, verdict: evidence.verdict, ...(match ? { remotePostId: match.id } : {}) });
+      result[evidence.verdict === "not_received" ? "notReceived" : evidence.verdict]++;
       continue;
     }
-    const applied = await prisma.$transaction(async tx => {
-      const row = await tx.swelloOperation.findUnique({ where: { id: op.id }, select: { scheduledPostId: true } });
-      if (!row) return "stale" as const;
-      // Same lock order as status-sync: post, targets, then operations.
-      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${row.scheduledPostId} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${row.scheduledPostId} ORDER BY id FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${row.scheduledPostId} ORDER BY id FOR UPDATE`;
-      const current = await tx.swelloOperation.findUnique({ where: { id: op.id } });
-      if (!current || current.version !== op.version || current.state !== op.state || current.remoteContentId !== null || current.remotePostId !== null || current.clientReference !== op.clientReference) return "stale" as const;
-      const now = clock();
-      if (verdict === "received") {
-        await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_PENDING", remoteContentId: match!.content_id, remotePostId: match!.id, receiptObservedAt: now, version: { increment: 1 } } });
-        await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: "INFO", message: `Boosted posting: Swello did receive this post (${match!.id}); tracking it now.` } });
-        return "received" as const;
-      }
-      await refuseSwelloScheduleInTx(tx, current, { refusalCode: NOT_RECEIVED, level: "ERROR", message: `Boosted posting: Swello never received this post for one account (Swello account ${current.remoteAccountId}). It was not sent again. Reschedule it to try again.` });
-      return "not_received" as const;
-    }, TX);
+    const applied = await settleUncertainSwelloSchedule(op, evidence, clock);
     result.plan.push({ operationId: op.id, verdict: applied, ...(match ? { remotePostId: match.id } : {}) });
     result[applied === "not_received" ? "notReceived" : applied]++;
   }
   return result;
+}
+
+/** Apply received / not_received evidence to one uncertain attempt under the
+ * post, target and operation locks, CAS on the version read before HTTP. */
+export async function settleUncertainSwelloSchedule(
+  op: { id: string; version: number; state: string; clientReference: string },
+  evidence: Exclude<ScheduleEvidence, { verdict: "unresolved" }>,
+  clock: () => Date = () => new Date(),
+): Promise<"received" | "not_received" | "stale"> {
+  const applied = await prisma.$transaction(async tx => {
+    const row = await tx.swelloOperation.findUnique({ where: { id: op.id }, select: { scheduledPostId: true } });
+    if (!row) return { verdict: "stale" as const };
+    // Same lock order as status-sync: post, targets, then operations.
+    await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${row.scheduledPostId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${row.scheduledPostId} ORDER BY id FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${row.scheduledPostId} ORDER BY id FOR UPDATE`;
+    const current = await tx.swelloOperation.findUnique({ where: { id: op.id } });
+    if (!current || current.version !== op.version || current.state !== op.state || current.remoteContentId !== null || current.remotePostId !== null || current.clientReference !== op.clientReference) return { verdict: "stale" as const };
+    // The slideout's Activity Log shows these lines: the account by name,
+    // never "Swello" or a remote id (D4).
+    const account = (await swelloAccountLabels(tx, [current.accountMappingId])).get(current.accountMappingId);
+    if (evidence.verdict === "received") {
+      // The jittered time is the edit path's schedule proof (remote-edit).
+      await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "RECEIPT_PENDING", remoteContentId: evidence.match.content_id, remotePostId: evidence.match.id, receiptObservedAt: clock(), ...(evidence.match.scheduledFor ? { remoteScheduledFor: evidence.match.scheduledFor } : {}), version: { increment: 1 } } });
+      await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: "INFO", message: `Boosted posting: the posting partner did receive this post for ${account}; tracking it now.` } });
+      return { verdict: "received" as const };
+    }
+    const settled = await refuseSwelloScheduleInTx(tx, current, { refusalCode: NOT_RECEIVED, level: "ERROR", message: `Boosted posting: the posting partner never received this post for ${account}. It was not sent again. Reschedule it to try again.` });
+    return { verdict: "not_received" as const, notice: { scheduledPostId: current.scheduledPostId, ...settled } };
+  }, TX);
+  if (applied.verdict === "not_received") await notifySwelloScheduleRefused({ operationId: op.id, code: NOT_RECEIVED, ...applied.notice });
+  return applied.verdict;
 }
 
 /**
@@ -90,27 +170,82 @@ export async function reconcileUnknownSwelloSchedules(
  * transaction (which must already hold the post, target and operation locks):
  * the operation becomes REFUSED with `refusalCode`, its target FAILED, the post
  * rolls up once every target is terminal (all-cancelled stays with the
- * cancellation flow), and the post gets one PostLog. Never sends, never
- * refunds. Shared by NOT_RECEIVED reconciliation and the dispatcher's
- * send-time slot refusal.
+ * cancellation flow), and the post gets one PostLog. Never sends. The refused
+ * account's credit share is returned in this same transaction, even while its
+ * siblings stay live (refundUnpostedSwelloGroupInTx), so a crash anywhere in
+ * it rolls back the refund with the state, and a retry does both once.
+ * Shared by NOT_RECEIVED reconciliation, the dispatcher's send-time slot
+ * refusal and documented Swello errors, and settled skipped intents.
+ * The caller sends `notifySwelloScheduleRefused` after commit.
  */
 export async function refuseSwelloScheduleInTx(
   tx: Prisma.TransactionClient,
   current: { id: string; scheduledPostId: string; accountMappingId: string; authorizationSnapshot: Prisma.JsonValue },
   outcome: { refusalCode: string; level: "ERROR" | "WARN"; message: string },
-): Promise<void> {
+): Promise<{ userId: string | null; refundedCredits: number }> {
   await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "REFUSED", refusalCode: outcome.refusalCode, version: { increment: 1 } } });
   const stamp = parseSwelloScheduleAuthorization(current.authorizationSnapshot);
   const targetId = stamp?.source.targets.find(t => t.accountMappingId === current.accountMappingId)?.targetId;
   const target = targetId ? await tx.postTarget.findUnique({ where: { id: targetId }, select: { id: true, status: true, scheduledPostId: true } }) : null;
-  if (target && target.scheduledPostId === current.scheduledPostId && ["SCHEDULED", "PUBLISHING"].includes(target.status)) {
+  if (target && target.scheduledPostId === current.scheduledPostId && ["SCHEDULED", "PUBLISHING", "PENDING_APPROVAL"].includes(target.status)) {
     await tx.postTarget.update({ where: { id: target.id }, data: { status: "FAILED" } });
   }
-  const post = await tx.scheduledPost.findUnique({ where: { id: current.scheduledPostId }, select: { status: true } });
+  const post = await tx.scheduledPost.findUnique({ where: { id: current.scheduledPostId }, select: { status: true, userId: true } });
   const targets = await tx.postTarget.findMany({ where: { scheduledPostId: current.scheduledPostId }, select: { status: true } });
   if (post && targets.length && post.status !== "PUBLISHED" && targets.every(t => ["PUBLISHED", "FAILED", "CANCELLED"].includes(t.status)) && targets.some(t => t.status !== "CANCELLED")) {
     const published = targets.filter(t => t.status === "PUBLISHED").length;
     await tx.scheduledPost.update({ where: { id: current.scheduledPostId }, data: { status: published === targets.length ? "PUBLISHED" : published > 0 ? "PARTIALLY_PUBLISHED" : "FAILED" } });
   }
   await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: outcome.level, message: outcome.message } });
+  const refundedCredits = await refundUnpostedSwelloGroupInTx(tx, current.scheduledPostId);
+  return { userId: post?.userId ?? null, refundedCredits };
+}
+
+/** The creator's notice for refused sends (in-app + email): ONE per post and
+ * revision, however many of its accounts are refused (the cause, then each
+ * SIBLING_REFUSED). A later refusal in the same revision rewrites that one
+ * notice in place with the whole story: no second row, no second email. The
+ * PostLog keeps one line per operation.
+ * Built after commit from committed facts only: REFUSED is terminal and a
+ * refund is permanent, so a later read only ever sees more, and the rewrite
+ * after a dedupe re-reads so it never shows less than the winner wrote.
+ * Credits come from the ledger (`swello:share:<op>`), so `refundedCredits` is
+ * ignored. Best effort: a failed notification never undoes the settlement. */
+export async function notifySwelloScheduleRefused(input: { userId: string | null; scheduledPostId: string; operationId: string; code: string; refundedCredits?: number; detail?: string }) {
+  const userId = input.userId;
+  if (!userId) return;
+  try {
+    const notice = await refusalNotice(input);
+    if (!notice) return;
+    const sent = await createNotification({ userId, type: "POST_FAILED", title: notice.title, body: notice.body, linkUrl: `/posts/${input.scheduledPostId}`, dedupeKey: notice.dedupeKey });
+    if (!sent.deduped) return;
+    const fresh = await refusalNotice(input);
+    if (fresh) await prisma.notification.updateMany({ where: { dedupeKey: fresh.dedupeKey, userId }, data: { title: fresh.title, body: fresh.body } });
+  } catch { /* best effort */ }
+}
+
+const SIBLING_COPY = swelloRefusalCopy("SIBLING_REFUSED");
+
+/** The one notice for this operation's revision, from committed facts. */
+async function refusalNotice(input: { scheduledPostId: string; operationId: string; detail?: string }) {
+  const all = await prisma.swelloOperation.findMany({ where: { scheduledPostId: input.scheduledPostId }, orderBy: { id: "asc" } });
+  const op = all.find(row => row.id === input.operationId);
+  if (!op) return null;
+  const group = all.filter(row => row.action === "SCHEDULE" && row.revision === op.revision);
+  const refused = group.filter(row => row.state === "REFUSED" && row.remoteContentId === null && row.remotePostId === null);
+  if (!refused.length) return null;
+  const returned = await prisma.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: refused.map(row => `swello:share:${row.id}`) } }, select: { amountCredits: true } });
+  const credits = returned.reduce((sum, row) => sum + row.amountCredits.toNumber(), 0);
+  const sentences = [...new Set(refused.map(row => row.id === op.id && input.detail ? input.detail : swelloRefusalCopy(row.refusalCode)))];
+  const reasons = (sentences.length > 1 ? sentences.filter(sentence => sentence !== SIBLING_COPY) : sentences).join(" ");
+  const dedupeKey = `swello-refused:${input.scheduledPostId}:r${op.revision}`;
+  // Live = at the partner or in flight. Anything else left in the revision is
+  // dead, or stranded for good by a refused sibling (authorized-claim).
+  if (!group.some(row => !isNotLiveSwelloSchedule(row) && !isDeadSwelloSchedule(row, all))) {
+    return { dedupeKey, title: "Choose a new time for your Boosted post", body: `${reasons} Nothing was posted.${credits > 0 ? ` Your ${credits} credits were returned.` : ""}` };
+  }
+  const labels = await swelloAccountLabels(prisma, refused.map(row => row.accountMappingId));
+  const one = refused.length === 1;
+  const names = new Intl.ListFormat("en", { type: "conjunction" }).format(refused.map(row => labels.get(row.accountMappingId)!));
+  return { dedupeKey, title: "Part of your Boosted post was not scheduled", body: `${names} ${one ? "was" : "were"} not scheduled. ${reasons}${credits > 0 ? ` ${one ? "Its" : "Their"} ${credits} credits came back.` : ""}` };
 }

@@ -162,7 +162,7 @@ describe("PostCalendar — reschedule via drag/drop", () => {
   it("surfaces a frozen Swello post with contact guidance", async () => {
     stubFetch({ ok: false, status: 423, text: async () => JSON.stringify({ code: "LOCKED" }) });
     await renderAndDragToDrop();
-    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith("This post is locked by Swello. Contact support to change it."));
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith("This post is locked by the posting partner. Contact support to change it."));
     expect(toastSuccessMock).not.toHaveBeenCalled();
   });
   it.each([

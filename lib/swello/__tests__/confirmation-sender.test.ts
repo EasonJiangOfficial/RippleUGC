@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+const sign = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: sign }));
 import { canonicalSwelloRequest } from "../operation-journal";
 import { sendSwelloConfirmation } from "../confirmation-sender";
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const now = new Date("2026-09-10T12:00:00Z");
 const body = { accounts: [287], caption: "Exact caption", video_url: "https://example.invalid/video", scheduled_for: "2026-09-11T12:00:00Z" };
-const source = { kind: "ripple-swello-source-v2", video: { id: "video" }, targets: [{ targetId: "target", connectedAccountId: "account", accountMappingId: "mapping", remoteAccountId: 287, platform: "INSTAGRAM" }] };
+const source = { kind: "ripple-swello-source-v2", video: { id: "video", storagePath: "videos/owner/final.mp4" }, targets: [{ targetId: "target", connectedAccountId: "account", accountMappingId: "mapping", remoteAccountId: 287, platform: "INSTAGRAM" }] };
 const operation = { id: "op", remoteAccountId: 287, clientReference: "original-reference", requestBody: body, authorizationSnapshot: { kind: "ripple-swello-authorized-v1", groupId: "625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1", revision: 1, source, sourceHash: hash(source), expectedOperationCount: 1, operationIds: ["op"], operationHashes: { op: hash(body) }, media: { issuedAt: now.toISOString(), expiresAt: new Date(+now + 3_600_000).toISOString(), sourceHash: hash(source.video) }, credit: { accountId: "credit", required: 0.5, charged: 0.5, refunded: 0 } } };
-beforeEach(() => { vi.stubEnv("SWELLO_API_KEY", "synthetic"); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); });
+const FRESH = "https://media.example.invalid/final.mp4?signature=fresh";
+beforeEach(() => { vi.stubEnv("SWELLO_API_KEY", "synthetic"); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); sign.mockReset().mockResolvedValue(FRESH); });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 const receipt = () => ({ data: { object: "schedule", content_id: 993, video: { url: body.video_url, bytes: 100, source_url: null }, posts: [{ id: "instagram_synthetic", platform: "instagram", account: "synthetic", account_id: 287, status: "queued", scheduled_for: "2026-09-11T12:17:00Z", requested_for: body.scheduled_for, jitter_minutes: 17, post_date: "2026-09-11" }], warnings: [] } });
 const run = (fetcher: typeof fetch, at = now) => sendSwelloConfirmation(operation as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => at });
@@ -21,13 +24,25 @@ it.each(["missing targets", "repriced legacy"])("refuses malformed %s authorizat
   expect(await sendSwelloConfirmation(candidate as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => now })).toEqual({ status: "UNKNOWN" });
   expect(fetcher).not.toHaveBeenCalled();
 });
-it("sends the identical stored wire body with only force changed", async () => {
+it("B11: sends the stored wire body with force and a freshly signed video_url of the stamped video, nothing else", async () => {
   vi.stubEnv("SWELLO_API_KEY", "synthetic"); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
   const fetcher = vi.fn<typeof fetch>(async () => new Response("{}", { status: 409 }));
   expect(await sendSwelloConfirmation(operation as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => now })).toEqual({ status: "UNKNOWN" });
   expect(fetcher).toHaveBeenCalledOnce();
-  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ ...body, client_reference: "original-reference", force: true });
+  expect(sign).toHaveBeenCalledWith("videos/owner/final.mp4", 3600);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ ...body, video_url: FRESH, client_reference: "original-reference", force: true });
   expect(operation.requestBody).toEqual(body);
+});
+it("B11: a confirm an hour after the warning re-signs instead of failing for good on the dead link", async () => {
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(receipt()));
+  const later = new Date(+now + 3_600_000);
+  expect(await run(fetcher, later)).toMatchObject({ status: "RECEIPT_PENDING", remotePostId: "instagram_synthetic" });
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).video_url).toBe(FRESH);
+});
+it("B11: a failed signature never sends", async () => {
+  sign.mockRejectedValue(new Error("storage down"));
+  const fetcher = vi.fn<typeof fetch>();
+  expect(await run(fetcher)).toEqual({ status: "UNKNOWN" }); expect(fetcher).not.toHaveBeenCalled();
 });
 it("consumes a strict needs_confirmation 409 without another forced request", async () => {
   const fetcher = vi.fn<typeof fetch>(async () => Response.json({
@@ -36,7 +51,7 @@ it("consumes a strict needs_confirmation 409 without another forced request", as
   }, { status: 409 }));
   expect(await run(fetcher)).toEqual({ status: "UNKNOWN" });
   expect(fetcher).toHaveBeenCalledOnce();
-  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ ...body, client_reference: "original-reference", force: true });
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ ...body, video_url: FRESH, client_reference: "original-reference", force: true });
 });
 it.each(["scheduled", "queued", "assigned", "in progress"])("accepts the exact bound %s receipt and preserves provider IDs/time", async status => {
   const payload = receipt(); payload.data.posts[0].status = status;
@@ -71,10 +86,10 @@ it("timeout aborts the one request without retry", async () => {
   const result = run(fetcher); await vi.advanceTimersByTimeAsync(10_001);
   expect(await result).toEqual({ status: "UNKNOWN" }); expect(fetcher).toHaveBeenCalledOnce();
 });
-it.each(["disabled", "media-expired", "lead-passed"])("%s never accesses the network", async variant => {
+it.each(["disabled", "lead-passed"])("%s never accesses the network", async variant => {
   if (variant === "disabled") vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
   const fetcher = vi.fn<typeof fetch>();
-  const at = variant === "media-expired" ? new Date(+now + 3_600_000) : variant === "lead-passed" ? new Date(body.scheduled_for) : now;
+  const at = variant === "lead-passed" ? new Date(body.scheduled_for) : now;
   const candidate = structuredClone(operation);
   if (variant === "lead-passed") candidate.authorizationSnapshot.media.expiresAt = new Date(+at + 3_600_000).toISOString();
   expect(await sendSwelloConfirmation(candidate as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => at })).toEqual({ status: "UNKNOWN" }); expect(fetcher).not.toHaveBeenCalled();

@@ -22,6 +22,8 @@ import {
 } from "@/lib/scheduling/lead-time";
 import { getBoostedLimits } from "@/lib/swello/capabilities";
 import { assertBoostedSlotInTx, BoostedSlotRefusal } from "@/lib/swello/boosted-slot-guard";
+import { submitReadySwelloPost, type SwelloReadyPostResult } from "@/lib/swello/ready-post";
+import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
 
 import { resolveActingUserId } from "@/lib/community";
 import {
@@ -970,6 +972,19 @@ export async function POST(req: NextRequest) {
   // exists but its schedule is unconfirmed. Null on every ordinary create, so
   // the response body is byte-identical to before for every non-handoff post.
   let scheduleWarning: string | null = null;
+  // ⛳ B8: the boosted outcome the composer branches on, documented at the
+  // response below. `swello` is the Swello submit status; `held` is true when
+  // the post waits for approval (it is scheduled with Swello either way).
+  let swelloOutcome: SwelloReadyPostResult["status"] | "ERROR" | null = null;
+  const swelloWarning = (result: SwelloReadyPostResult | { status: "ERROR" }): string =>
+    result.status === "REFUSED"
+      ? result.message
+      : result.status === "RECEIPT_PENDING"
+      ? "Your post was saved and is awaiting publishing confirmation. Check back before its scheduled time."
+      : result.status === "BLOCKED"
+      // B7: the real reason, never a promise to retry a lead-time block.
+      ? `Your post was saved, but it is not confirmed with the posting partner yet. ${swelloRefusalCopy(result.reason)}`
+      : "Your post was saved, but its publishing schedule is not confirmed. It will not be sent through another service. Please contact support before changing or resubmitting it.";
 
   // Enqueue jobs after post creation — failures here shouldn't return 500
   // since the post is already saved in the database.
@@ -999,6 +1014,26 @@ export async function POST(req: NextRequest) {
         }).catch((err) => {
           console.error("[posts] notifyApprovalRequest failed (post still held):", err);
         });
+      }
+      // ⛳ SPEC §2.1 (owner, 2026-10-16): "Even without approval, it should
+      // still schedule it with Swello, and then, obviously, if it's not
+      // approved, don't post it." Creation selected a held Boosted post for
+      // Swello (lib/scheduling/create.ts); it is scheduled there NOW, so a long
+      // approval can no longer run it past the 3-hour window. Approval later
+      // only flips the row. A BLOCKED submit is persisted and announced by the
+      // submit itself; the pending sweep retries it.
+      if (stampedPremiumRail) {
+        const owner = await prisma.scheduledPost.findUnique({ where: { id: post.id }, select: { publishTransport: true } });
+        if (owner?.publishTransport === "SWELLO_PENDING") {
+          let held: SwelloReadyPostResult | { status: "ERROR" };
+          try {
+            held = await submitReadySwelloPost({ userId: userId!, scheduledPostId: post.id });
+          } catch {
+            held = { status: "ERROR" };
+          }
+          swelloOutcome = held.status;
+          if (held.status !== "RECEIPT_PENDING") scheduleWarning = swelloWarning(held);
+        }
       }
     } else if (isPostingPaused()) {
       // POSTING MAINTENANCE MODE. Deliberately placed AFTER the row is
@@ -1050,11 +1085,8 @@ export async function POST(req: NextRequest) {
       if (delivery.destination === "SWELLO") {
         // The saved post and local credit debit are not confirmed publication.
         // Do not promise automatic retry of an unknown provider outcome.
-        scheduleWarning = delivery.swello?.status === "REFUSED"
-          ? delivery.swello.message
-          : delivery.swello?.status === "RECEIPT_PENDING"
-          ? "Your post was saved and is awaiting publishing confirmation. Check back before its scheduled time."
-          : "Your post was saved, but its publishing schedule is not confirmed. It will not be sent through another service. Please contact support before changing or resubmitting it.";
+        swelloOutcome = delivery.swello?.status ?? "ERROR";
+        scheduleWarning = swelloWarning(delivery.swello ?? { status: "ERROR" });
       }
 
       // ⛔ NO `enqueuePostReminder` HERE — `enqueueScheduledPublish` ALREADY
@@ -1154,9 +1186,17 @@ export async function POST(req: NextRequest) {
     // null — but stripping the raw link columns makes that a structural
     // guarantee rather than an ordering coincidence. The token reaches a client
     // only as the derived `reviewLink` URL on the post-detail GET.
+    //
+    // ⛳ B8 — THE BOOSTED OUTCOME (201), for every save the UI must not toast
+    // as plain success. Present only on a Boosted (Swello) save:
+    //   held     true: waiting for approval (still scheduled with Swello)
+    //   swello   RECEIPT_PENDING (Swello took it) | PENDING_CONFIRMATION |
+    //            REFUSED | BLOCKED | DISABLED | ERROR
+    //   scheduleWarning  the sentence to show instead of "Locked in"
     {
       ...serializedPost,
       ...REVIEW_LINK_RAW_COLUMNS,
+      ...(swelloOutcome ? { held: needsApproval, swello: swelloOutcome } : {}),
       ...(scheduleWarning ? { scheduleWarning } : {}),
     },
     { status: 201 },
@@ -1462,6 +1502,19 @@ export async function GET(req: NextRequest) {
     : false;
 
   const providerTimes = await loadSwelloTargetDetails(scopedPosts.map(post => ({ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) })));
+  // Held Boosted rows carry the SAME approval deadline the post GET serves
+  // (spec §2.7), from ONE batched journal read for the whole page, so the
+  // planner row and the slideout never disagree.
+  const heldBoosted = scopedPosts.filter(post => post.status === "PENDING_APPROVAL" && post.premiumRail && (post.publishTransport === "SWELLO" || post.publishTransport === "SWELLO_PENDING"));
+  const heldOps = heldBoosted.length
+    ? await prisma.swelloOperation.findMany({ where: { scheduledPostId: { in: heldBoosted.map(post => post.id) } }, select: { ...APPROVAL_DEADLINE_OP_SELECT, scheduledPostId: true }, orderBy: { id: "asc" } })
+    : [];
+  const listNow = new Date();
+  const approvalByPost = new Map(heldBoosted.map(post => {
+    const ops = heldOps.filter(op => op.scheduledPostId === post.id);
+    const deadline = swelloApprovalDeadline(post, ops);
+    return [post.id, { approvalDeadline: deadline?.toISOString() ?? null, approvalTooLate: isApprovalTooLate(post, ops, listNow) }] as const;
+  }));
   const postsWithThumbnails = scopedPosts.map((post) => {
     // getPublicUrlSafe, not getPublicUrl: this maps EVERY planner row, so a
     // single unresolvable thumbnail used to throw out of the map and 500 the
@@ -1471,6 +1524,7 @@ export async function GET(req: NextRequest) {
     return {
       ...post,
       targets: post.targets.map(target => ({ ...target, ...(providerTimes.get(post.id)?.get(target.connectedAccount.id) ?? { remoteScheduledFor: null }) })),
+      ...approvalByPost.get(post.id),
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
@@ -1526,3 +1580,4 @@ export async function GET(req: NextRequest) {
   });
 }
 import { loadSwelloTargetDetails } from "@/lib/swello/target-schedule";
+import { APPROVAL_DEADLINE_OP_SELECT, isApprovalTooLate, swelloApprovalDeadline } from "@/lib/swello/approval-deadline";

@@ -1218,6 +1218,59 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-campaign-reassign?case=locked",
     settleMs: 700,
   },
+  // ═══ Boosted posts under the approval model (spec 2.7, B8, B13) ═══════════
+  // A HELD Boosted post is already scheduled with Swello; approval only opens
+  // the posting gate. `board` = the planner rows (held with Swello's times, held
+  // about to lapse, held but not at Swello yet, at Swello, refused, an ordinary
+  // post). The slideout states are the same posts opened: the "Waiting for
+  // approval · approve by <ET>" chip, Approve with no cost, the per-platform
+  // times, and a FAILED post with no per-target Retry. The `-resave` captures
+  // DRIVE the real Change Time -> Update, so the toast on screen is the one a
+  // held, blocked or refused save really produces.
+  {
+    slug: "planner-held-boosted-board",
+    path: "/review/harness/planner-held-boosted?state=board",
+    settleMs: 900,
+  },
+  ...(["held", "too-late", "at-swello", "refused"] as const).map((state) => ({
+    slug: `planner-held-boosted-${state}`,
+    path: `/review/harness/planner-held-boosted?state=${state}`,
+    settleMs: 1200,
+  })),
+  ...(["held", "at-swello", "refused"] as const).map((state) => ({
+    slug: `planner-held-boosted-${state}-accounts`,
+    path: `/review/harness/planner-held-boosted?state=${state}`,
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.locator("label", { hasText: /^Accounts$/ }).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  })),
+  ...(["held-resave", "blocked-resave", "refused-resave"] as const).map((state) => ({
+    slug: `planner-held-boosted-${state}`,
+    path: `/review/harness/planner-held-boosted?state=${state}`,
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.getByRole("button", { name: "Change Time" }).click();
+      await page.getByRole("button", { name: "Update" }).click();
+      await page.waitForTimeout(500);
+    },
+  })),
+  // The batch POST results (B8 on the batch path): every row of a Boosted batch
+  // says what the posting partner did with it, and the summary never says
+  // "All N scheduled" while one is held, refused or not sent. The panel is
+  // DRIVEN (files staged, deal picked, Schedule pressed) against a stub.
+  ...([["results", false], ["boostedResults", false], ["boostedResults", true]] as const).map(([world, end]) => ({
+    slug: `batch-post-${world}${end ? "-end" : ""}`,
+    path: `/review/harness/batch-post?world=${world}`,
+    settleMs: 2500,
+    action: async (page: Page) => {
+      await page.getByTestId("batch-summary").filter({ hasNotText: / of \d+ done\./ }).waitFor({ timeout: 15_000 });
+      // `-end`: the list scrolls inside its own box; show the last rows too.
+      if (end) await page.locator('[data-testid^="batch-row-"]').last().scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+    },
+  })),
   // Planner phase pills — the six-state style map, on both bases, both themes.
   // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
   // ═══ System Health tab badge — the four states an operator must tell apart ═══

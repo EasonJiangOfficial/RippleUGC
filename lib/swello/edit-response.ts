@@ -7,5 +7,5 @@ export function isSwelloEditUnconfirmed(httpStatus: number, body: unknown): bool
     edit.results.length === 0 || !edit.results.every(result =>
       result && typeof result === "object" && result.status === "RECEIPT_CONFIRMED");
 }
-export const SWELLO_EDIT_UNCONFIRMED = "Swello has not confirmed all changes yet. Check the post status before trying again.";
-export const SWELLO_EDIT_LOCKED = "This post is locked by Swello. Contact support to change it.";
+export const SWELLO_EDIT_UNCONFIRMED = "The posting partner has not confirmed all changes yet. Check the post status before trying again.";
+export const SWELLO_EDIT_LOCKED = "This post is locked by the posting partner. Contact support to change it.";

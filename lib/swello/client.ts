@@ -7,6 +7,7 @@ import {
 import { SwelloError, swelloRetryAfter } from "./errors";
 import {
   swelloCreatorsSchema,
+  swelloPostSchema,
   swelloPostsPageSchema,
   swelloScheduleSchema,
   swelloCancellationSchema,
@@ -81,10 +82,39 @@ const queryInput = z
   })
   .strict();
 
+const lenientPostsPageSchema = z
+  .object({
+    data: z
+      .object({
+        object: z.literal("list"),
+        has_more: z.boolean(),
+        next_cursor: z.string().nullable().optional(),
+        posts: z.array(z.unknown()),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+export type SwelloPostRows = {
+  rows: SwelloPost[];
+  hasMore: boolean;
+  nextCursor: string | null;
+  /** Rows that failed the strict post schema and were ignored. */
+  skipped: number;
+};
+
 function input<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) throw new SwelloError("INVALID_INPUT", "REFUSED");
   return result.data;
+}
+
+function postsPath(query: SwelloPostsQuery): string {
+  const checked = input(queryInput, query);
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(checked))
+    if (value !== undefined)
+      params.set(key, Array.isArray(value) ? value.join(",") : String(value));
+  return `/v1/posts${params.size ? `?${params}` : ""}`;
 }
 
 /** Pure payload validation for producers before credit authorization. Preserves
@@ -238,18 +268,35 @@ export class SwelloClient {
   }
 
   async posts(query: SwelloPostsQuery = {}): Promise<SwelloPostsPage> {
-    const checked = input(queryInput, query);
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(checked))
-      if (value !== undefined)
-        params.set(key, Array.isArray(value) ? value.join(",") : String(value));
     const result = this.decode(
       swelloPostsPageSchema,
-      await this.request("GET", `/v1/posts${params.size ? `?${params}` : ""}`),
+      await this.request("GET", postsPath(query)),
     );
     if (result.data.has_more && !result.data.next_cursor)
       throw new SwelloError("PAGINATION", "READ_FAILED", null, null, result);
     return result;
+  }
+
+  /** One page of GET /v1/posts with every row parsed on its own. A malformed
+   * or foreign row is skipped (counted), never a reason to drop the page; only
+   * the list envelope itself must be valid. Callers match rows by documented
+   * identity (id, content_id, platform, account_id when present). */
+  async postsPage(query: SwelloPostsQuery = {}): Promise<SwelloPostRows> {
+    const envelope = this.decode(
+      lenientPostsPageSchema,
+      await this.request("GET", postsPath(query)),
+    );
+    const { has_more: hasMore, next_cursor: nextCursor, posts } = envelope.data;
+    if (hasMore && !nextCursor)
+      throw new SwelloError("PAGINATION", "READ_FAILED");
+    const rows: SwelloPost[] = [];
+    let skipped = 0;
+    for (const row of posts) {
+      const parsed = swelloPostSchema.safeParse(row);
+      if (parsed.success) rows.push(parsed.data);
+      else skipped++;
+    }
+    return { rows, hasMore, nextCursor: nextCursor ?? null, skipped };
   }
 
   async *postPages(

@@ -15,10 +15,11 @@
  * The two flows differ ONLY in their verbs ("planning"/"planned" vs
  * "scheduling"/"scheduled"), which arrive as props.
  */
-import { AlertCircle, Check } from "lucide-react";
+import { AlertCircle, Check, Clock } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
+import type { BoostedSaveNotice } from "@/components/posts/SwelloSubmissionStatus";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import type { BatchOutcome } from "@/lib/planner/batch-plan";
@@ -40,6 +41,7 @@ export function BatchResultsScreen({
   onStop,
   onDone,
   reviewLinks,
+  notices,
 }: {
   readonly items: readonly StagedItem[];
   readonly outcomes: readonly BatchOutcome[];
@@ -74,6 +76,8 @@ export function BatchResultsScreen({
    *                     answers. That honesty rule is 16a96fa6's.
    */
   readonly reviewLinks?: Readonly<Record<string, ReviewLinkSurface>>;
+  /** ref → what the posting partner did with this row (held, refused, ...). */
+  readonly notices?: Readonly<Record<string, BoostedSaveNotice>>;
 }) {
   const byRef = new Map(outcomes.map((o) => [o.ref, o]));
 
@@ -95,6 +99,8 @@ export function BatchResultsScreen({
         {items.map((item) => {
           const outcome = byRef.get(item.ref);
           const p = progress[item.ref];
+          // A landed row the posting partner did not (yet) schedule is never a green check.
+          const notice = outcome?.status === "planned" && notices?.[item.ref]?.kind !== "success" ? notices?.[item.ref] : undefined;
           return (
             <li
               key={item.ref}
@@ -102,7 +108,11 @@ export function BatchResultsScreen({
               className="flex items-start gap-2 px-3 py-2"
             >
               <span className="mt-0.5 shrink-0">
-                {outcome?.status === "planned" ? (
+                {notice ? (
+                  notice.kind === "held" || notice.kind === "sent"
+                    ? <Clock className="h-3.5 w-3.5 text-[var(--color-warning)]" aria-hidden />
+                    : <AlertCircle className="h-3.5 w-3.5 text-[var(--color-warning)]" aria-hidden />
+                ) : outcome?.status === "planned" ? (
                   <Check className="h-3.5 w-3.5 text-[var(--color-success)]" aria-hidden />
                 ) : outcome?.status === "failed" ? (
                   <AlertCircle className="h-3.5 w-3.5 text-[var(--color-danger)]" aria-hidden />
@@ -127,6 +137,14 @@ export function BatchResultsScreen({
                 {outcome?.status === "failed" && (
                   <span className="mt-0.5 block text-control text-[var(--color-danger)]">
                     {outcome.message}
+                  </span>
+                )}
+                {notice && (
+                  <span
+                    data-testid={`batch-boosted-${item.ref}`}
+                    className={`mt-0.5 block text-control ${notice.tone === "warning" ? "text-[var(--color-warning)]" : "text-themed-muted"}`}
+                  >
+                    {notice.message}
                   </span>
                 )}
                 {/* The row landed; its editor handoff is its own outcome. Both

@@ -1,4 +1,7 @@
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
+
+/** Shown wherever a retry of a posting-partner (Boosted) post is refused. */
+export const TRANSPORT_OWNED_RETRY_COPY = "This Boosted post is handled by the posting partner, so it can't be retried from here. Pick a new time to send it again.";
 /**
  * Shared core for retrying a single FAILED PostTarget.
  *
@@ -151,7 +154,7 @@ export async function retryPublishTarget(params: {
     },
   });
   if (!post) return { ok: false, status: 404, error: "Post not found" };
-  if (!isLegacyPublishTransport(post)) return { ok: false, status: 409, error: "This post belongs to another publishing transport." };
+  if (!isLegacyPublishTransport(post)) return { ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY };
 
   // ⛔ Ripple V2 (spec Q4) — HANDED OFF TO STAFF, NEVER AUTO-PUBLISH.
   //

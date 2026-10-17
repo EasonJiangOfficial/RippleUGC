@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
+import type { SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { SwelloClient } from "./client";
-import { SwelloError } from "./errors";
+import { classifySwelloMutationError, currentSwelloScheduleGroup, SwelloError } from "./errors";
 import { swelloScheduleDispatchConfig } from "./config";
-import { canonicalSwelloRequest, recordSwelloAttempt } from "./operation-journal";
+import { canonicalSwelloRequest, confirmSwelloScheduleReceipt, recordSwelloAttempt } from "./operation-journal";
 import type { SwelloScheduleInput } from "./types";
 import { claimAuthorizedSwelloSchedule, SwelloAuthorizedClaimRefusal } from "./authorized-claim";
 import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
@@ -12,13 +14,17 @@ import { BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import { formatBoostedInstant, type BoostedLimits, type BoostedSlotCode } from "@/lib/scheduling/boosted-window";
 import { getBoostedLimits } from "./capabilities";
 import { boostedSlotRefusalNow, sendTimeRefusalLog } from "./boosted-slot-guard";
-import { refuseSwelloScheduleInTx } from "./unknown-schedule-reconciliation";
+import { notifySwelloScheduleRefused, refuseSwelloScheduleInTx } from "./unknown-schedule-reconciliation";
 import { createNotification } from "@/lib/notification-service";
+import { swelloRefusalCopy } from "./refusal-copy";
 
+/** SETTLED: this intent can never be sent (its slot or media is gone, or a
+ * sibling was refused), so it was REFUSED with `reason`, its target FAILED and
+ * the creator told (B9). REFUSED: Swello (or its slot rule) refused it. */
 export type SwelloDispatchResult =
-  | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" | "NOT_AUTHORIZED" }
+  | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" | "NOT_AUTHORIZED"; detail?: SwelloAuthorizedClaimRefusal["reason"] }
   | { status: "RECEIPT_PENDING" | "UNKNOWN" | "CONFIRMATION_REQUIRED" }
-  | { status: "REFUSED"; reason: BoostedSlotCode; message: string };
+  | { status: "REFUSED"; reason: BoostedSlotCode | string; message: string };
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 /** The reference guarantees no writes for needs_confirmation, but does not
@@ -52,12 +58,43 @@ export function uncertainAttemptTelemetry(error: unknown): string {
 // Past the door: allows the time a saved post takes to get here.
 const MIN_LEAD_MS = BOOSTED_PIPELINE_MIN_LEAD_MS;
 const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
+const TX = CREDIT_TX_OPTIONS;
+const LEAD_LOG = "Boosted posting: this post was not sent before its slot needed it (Boosted posts need 3 hours of lead time). Nothing was posted. Pick a new time.";
+const MEDIA_LOG = "Boosted posting: the video link expired before this post could be sent. Nothing was posted. Pick a new time.";
+const SIBLING_LOG = "Boosted posting: another account on this post was refused, so this account was not sent either. Nothing was posted here. Pick a new time.";
 
-/** One committed intent, one bounded attempt. No sweep, routes or workers call
- * this yet. The claim checks atomic source authorization and credit lineage
- * under locks; unclaimed generic journal intents cannot dispatch.
- * No HTTP runs inside a database transaction. An uncertain attempt never sends
- * again automatically, refunds money, or changes publication/earnings state. */
+/** Settle one operation that will never reach Swello, under the post, target
+ * and operation locks. `holder` is the lease this call owns, or "INTENT" for
+ * an unclaimed intent at the version read before. Only that exact row state
+ * may settle, so a second dispatch or tick is a no-op. */
+async function settleNeverSent(
+  op: Pick<SwelloOperation, "id" | "version" | "scheduledPostId">,
+  holder: { attemptToken: string } | "INTENT",
+  outcome: { refusalCode: string; level: "ERROR" | "WARN"; message: string },
+  options: { onlyWithRefusedSibling?: boolean } = {},
+) {
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${op.scheduledPostId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${op.scheduledPostId} ORDER BY id FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${op.scheduledPostId} ORDER BY id FOR UPDATE`;
+    const current = await tx.swelloOperation.findUnique({ where: { id: op.id } });
+    if (!current || current.remoteContentId !== null || current.remotePostId !== null) return null;
+    if (holder === "INTENT" ? current.state !== "INTENT" || current.version !== op.version || current.firstAttemptAt || current.attemptToken || current.leaseExpiresAt : current.state !== "ATTEMPTING" || current.attemptToken !== holder.attemptToken) return null;
+    if (options.onlyWithRefusedSibling) {
+      const { group } = currentSwelloScheduleGroup(await tx.swelloOperation.findMany({ where: { scheduledPostId: op.scheduledPostId }, orderBy: { id: "asc" } }));
+      if (!group.some(row => row.id !== current.id && row.state === "REFUSED")) return null;
+    }
+    return refuseSwelloScheduleInTx(tx, current, outcome);
+  }, TX);
+}
+
+/** One committed intent, one bounded attempt. The claim checks atomic source
+ * authorization and credit lineage under locks; unclaimed generic journal
+ * intents cannot dispatch. No HTTP runs inside a database transaction.
+ * Outcomes (spec §3): a documented definitive error is REFUSED with its code,
+ * the target FAILED, the creator told and an unposted group refunded; 429/503
+ * is parked for a checked retry; only timeouts and transport loss stay
+ * UNKNOWN. An intent that can never be sent is settled, never looped (B9). */
 export async function dispatchSwelloSchedule(
   input: { operationId: string; userId: string },
   dependencies: { fetch?: typeof fetch; now?: () => Date; limits?: () => Promise<BoostedLimits> } = {},
@@ -82,9 +119,17 @@ export async function dispatchSwelloSchedule(
       (body.facebook_crosspost !== undefined && first.accountMapping.platform !== "INSTAGRAM") || body.force === true || first.accountMapping.platform === "FACEBOOK") {
     return { status: "SKIPPED", reason: "INVALID_BINDING" };
   }
+  const settled = async (holder: { attemptToken: string } | "INTENT", refusalCode: string, message: string, options?: { onlyWithRefusedSibling?: boolean }): Promise<SwelloDispatchResult | null> => {
+    const done = await settleNeverSent(first, holder, { refusalCode, level: "WARN", message }, options);
+    if (!done) return null;
+    await notifySwelloScheduleRefused({ userId: input.userId, scheduledPostId: first.scheduledPostId, operationId: first.id, code: refusalCode, refundedCredits: done.refundedCredits, ...(refusalCode.startsWith("BOOSTED_") ? { detail: message } : {}) });
+    return { status: "REFUSED", reason: refusalCode, message };
+  };
   const now = clock();
   const scheduled = typeof body.scheduled_for === "string" ? Date.parse(body.scheduled_for) : NaN;
   const lead = scheduled - now.getTime();
+  // Time only runs down: a slot under the lead can never be sent (B9).
+  if (Number.isFinite(lead) && lead < MIN_LEAD_MS && first.state === "INTENT") return await settled("INTENT", "LEAD_TIME", LEAD_LOG) ?? { status: "SKIPPED", reason: "LEAD_TIME" };
   if (!Number.isFinite(lead) || lead < MIN_LEAD_MS || lead > MAX_LEAD_MS) return { status: "SKIPPED", reason: "LEAD_TIME" };
   // Read Swello's live limits BEFORE the claim: no network inside a lock.
   const limits = await (dependencies.limits ?? getBoostedLimits)();
@@ -92,10 +137,18 @@ export async function dispatchSwelloSchedule(
   try {
     claimed = await claimAuthorizedSwelloSchedule(first.id, input.userId, clock, { version: first.version, requestHash: first.requestHash, action: "SCHEDULE" });
   } catch (error) {
-    if (error instanceof SwelloAuthorizedClaimRefusal) return { status: "SKIPPED", reason: "NOT_AUTHORIZED" };
-    throw error;
+    if (!(error instanceof SwelloAuthorizedClaimRefusal)) throw error;
+    // Permanent refusals settle; anything that may still clear (funding,
+    // source, a sibling awaiting confirmation) stays an intent until it does
+    // or its slot runs out. A refused sibling strands the rest for good.
+    const permanent = error.reason === "LEAD_TIME" ? await settled("INTENT", "LEAD_TIME", LEAD_LOG)
+      : error.reason === "MEDIA_EXPIRED" ? await settled("INTENT", "MEDIA_EXPIRED", MEDIA_LOG)
+      : ["SOURCE_CHANGED", "INVALID_AUTHORIZATION"].includes(error.reason) ? await settled("INTENT", "SIBLING_REFUSED", SIBLING_LOG, { onlyWithRefusedSibling: true })
+      : null;
+    return permanent ?? { status: "SKIPPED", reason: "NOT_AUTHORIZED", detail: error.reason };
   }
   if (!claimed) return { status: "SKIPPED", reason: "NOT_CLAIMED" };
+  const lease = { attemptToken: claimed.attemptToken! };
   // ⛳ SEND-TIME RE-CHECK (incident 2026-10-04). The write paths refuse a slot
   // Swello would refuse or question, but a sibling or Swello's limits may have
   // changed since. Same rule, same guard (BOOSTED_SLOT_LOCK). On a refusal
@@ -113,39 +166,23 @@ export async function dispatchSwelloSchedule(
     // ONE transaction, the same settlement NOT_RECEIVED uses: operation
     // REFUSED, target FAILED, post rolled up, WARN PostLog. Only the lease this
     // call holds may settle it, so a second dispatch or tick is a no-op.
-    const applied = await prisma.$transaction(async tx => {
-      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${first.scheduledPostId} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${first.scheduledPostId} ORDER BY id FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${first.scheduledPostId} ORDER BY id FOR UPDATE`;
-      const current = await tx.swelloOperation.findUnique({ where: { id: claimed.id } });
-      if (!current || current.state !== "ATTEMPTING" || current.attemptToken !== claimed.attemptToken || current.remoteContentId !== null || current.remotePostId !== null) return false;
-      await refuseSwelloScheduleInTx(tx, current, { refusalCode: refusal.code, level: "WARN", message });
-      return true;
-    });
-    if (applied) {
-      // The existing boosted failure notice (in-app + email), deduped per operation.
-      await createNotification({
-        userId: input.userId,
-        type: "POST_FAILED",
-        title: "Choose a new time for your Boosted post",
-        body: message,
-        linkUrl: `/posts/${first.scheduledPostId}`,
-        dedupeKey: `swello-slot-refused:${claimed.id}`,
-      }).catch(() => undefined);
-    }
+    await settled(lease, refusal.code, message);
     return { status: "REFUSED", reason: refusal.code, message };
   }
   let outcome: "UNKNOWN" | "RECEIPT_PENDING" | "CONFIRMATION_REQUIRED" = "UNKNOWN";
   let remoteContentId: number | undefined, remotePostId: string | undefined;
   let remoteScheduledFor: Date | undefined;
   let warningCodes: string[] | undefined;
+  let retry: { code: "RATE_LIMITED" | "TEMPORARILY_UNAVAILABLE"; notBefore: Date } | undefined;
+  const sendAt = clock().getTime();
+  const remaining = scheduled - sendAt;
+  const authorization = parseSwelloScheduleAuthorization(claimed.authorizationSnapshot);
+  // A lock wait may consume the lead or the media window. Nothing was sent,
+  // so this is a definite no-send, settled at once (B9).
+  if (authorization && remaining < MIN_LEAD_MS) return await settled(lease, "LEAD_TIME", LEAD_LOG) ?? { status: "UNKNOWN" };
+  if (authorization && Date.parse(authorization.media.expiresAt) - sendAt <= SWELLO_MEDIA_MIN_REMAINING_MS) return await settled(lease, "MEDIA_EXPIRED", MEDIA_LOG) ?? { status: "UNKNOWN" };
   try {
-    // A lock wait may consume the lead window. No network in that case, but
-    // keep the claimed attempt uncertain instead of minting a fresh retry.
-    const sendAt = clock().getTime();
-    const remaining = scheduled - sendAt;
-    const authorization = parseSwelloScheduleAuthorization(claimed.authorizationSnapshot);
-    if (authorization && Date.parse(authorization.media.expiresAt) - sendAt > SWELLO_MEDIA_MIN_REMAINING_MS && remaining >= MIN_LEAD_MS && remaining <= MAX_LEAD_MS &&
+    if (authorization && remaining <= MAX_LEAD_MS &&
         canonicalSwelloRequest(claimed.requestBody) === canonicalSwelloRequest(body) &&
         claimed.clientReference === first.clientReference && claimed.idempotencyKey === first.idempotencyKey) {
       const wire = { ...body, client_reference: claimed.clientReference } as unknown as SwelloScheduleInput;
@@ -167,18 +204,48 @@ export async function dispatchSwelloSchedule(
       } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=RECEIPT_MISMATCH posts=${response.data.posts.length} status=${/^[a-z ]{1,32}$/.test(post?.status ?? "") ? post.status : "?"}`);
     } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=SEND_SKIPPED_AFTER_CLAIM`);
   } catch (error) {
+    const verdict = classifySwelloMutationError(error);
     if (isConfirmationRequired(error)) {
       outcome = "CONFIRMATION_REQUIRED";
       warningCodes = normalizeConfirmationWarningCodes(((error as SwelloError).response as { warnings: { code: string }[] }).warnings.map(warning => warning.code))!;
+    } else if (verdict.kind === "REFUSED" && error instanceof SwelloError && error.kind === "HTTP") {
+      // Documented: Swello wrote nothing. No raw envelope is kept. (A local
+      // input refusal after a validated claim means corruption: it stays
+      // UNKNOWN for review, never a refund.)
+      // The code stays in refusalCode; the creator reads only the sentence.
+      // This sentence is also the save's scheduleWarning toast: no "Swello".
+      const message = `Boosted posting: the posting partner refused this post for one account. ${swelloRefusalCopy(verdict.code)}`;
+      return await settled(lease, verdict.code, message) ?? { status: "UNKNOWN" };
+    } else if (verdict.kind === "RETRYABLE") {
+      // Not processed. A resend still waits for Retry-After and a feed check.
+      retry = { code: verdict.code, notBefore: new Date(clock().getTime() + verdict.retryAfterMs) };
+      console.warn(`[swello-dispatch] parked attempt op=${claimed.id} ${uncertainAttemptTelemetry(error)}`);
     }
-    // All other errors remain uncertain. No raw envelope, force or refund.
+    // Timeouts, transport loss and undocumented replies remain uncertain.
     else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} ${uncertainAttemptTelemetry(error)}`);
   }
   // Do not catch persistence failure and invent success. The durable lease
   // survives; a later invocation makes it UNKNOWN and never re-POSTs it.
-  const saved = await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(warningCodes ? { warningCodes, expectedRequestHash: claimed.requestHash, expectedVersion: claimed.version } : {}), ...(remoteScheduledFor ? { remoteScheduledFor } : {}) }, clock());
+  const saved = await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId, ...(warningCodes ? { warningCodes, expectedRequestHash: claimed.requestHash, expectedVersion: claimed.version } : {}), ...(remoteScheduledFor ? { remoteScheduledFor } : {}), ...(retry ? { retry } : {}) }, clock());
+  if (outcome === "RECEIPT_PENDING") {
+    // The validated POST receipt carries the remote IDs: confirm from it now,
+    // so edit, cancel and status sync work at once (B4). A mismatch keeps the
+    // receipt pending for the GET pass; it never changes the send outcome.
+    await confirmSwelloScheduleReceipt({ operationId: claimed.id, clientReference: claimed.clientReference, remoteAccountId: claimed.remoteAccountId, remoteContentId: remoteContentId!, remotePostId: remotePostId! }, clock()).catch(() => undefined);
+  }
   // A concurrent receipt wins over a late warning; never claim no remote write
   // when the journal retained stronger acceptance evidence.
   if (outcome === "CONFIRMATION_REQUIRED" && saved.state !== "CONFIRMATION_REQUIRED") return { status: ["RECEIPT_PENDING", "RECEIPT_CONFIRMED"].includes(saved.state) ? "RECEIPT_PENDING" : "UNKNOWN" };
+  if (outcome === "CONFIRMATION_REQUIRED") {
+    // Once per operation (B11): the creator must review and confirm.
+    await createNotification({
+      userId: input.userId,
+      type: "POST_NEEDS_RESCHEDULE",
+      title: "Confirm your Boosted post",
+      body: `${warningCodes!.map(code => swelloRefusalCopy(code)).join(" ")} Open the post to review it and confirm, or pick a new time.`,
+      linkUrl: `/posts/${first.scheduledPostId}`,
+      dedupeKey: `swello-needs-confirmation:${claimed.id}`,
+    }).catch(() => undefined);
+  }
   return { status: outcome };
 }

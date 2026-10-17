@@ -4,19 +4,23 @@
  * DELETE /api/posts/[id] — cancel a scheduled post
  */
 import { NextRequest, NextResponse } from "next/server";
-import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal, SwelloSettingsStaleRefusal } from "@/lib/swello/tiktok-settings";
 import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
 import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
 import { instagramSettingsSchema, instagramTargetFields, usesSwelloInstagram, swelloInstagramAccountIds, lockSwelloInstagramInTx, explicitSwelloIntentWhere, hasExplicitSwelloIntent, type InstagramPostInput } from "@/lib/swello/instagram-settings";
 import { z } from "zod";
 import { isPlannerOnlyPostMutation, isSwelloRemoteEdit, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
 import { rescheduleNeverSentPending } from "@/lib/swello/reschedule-never-sent";
-import { editRemoteSwelloPost, SwelloEditRefusal } from "@/lib/swello/remote-edit";
+import { editRemoteSwelloPost, SwelloEditRefusal, swelloOffAccountsCopy } from "@/lib/swello/remote-edit";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
 import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
+import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
+import { currentSwelloScheduleGroup, isDeadSwelloSchedule } from "@/lib/swello/errors";
+import { APPROVAL_DEADLINE_OP_SELECT, approvalDeadlineForPost, BOOSTED_APPROVAL_TOO_LATE, easternLabel, isApprovalTooLate } from "@/lib/swello/approval-deadline";
 import {
+  BOOSTED_PIPELINE_MIN_LEAD_MS,
   earliestScheduleMs,
   leadTimeRefusal,
   scheduleLeadTime,
@@ -105,7 +109,7 @@ import {
   revisionEventCreateData,
   isDuplicateRevisionRound,
 } from "@/lib/editor/revisions";
-import { notifyApprovalRequest } from "@/lib/messaging";
+import { handleApprovalDecision, notifyApprovalRequest } from "@/lib/messaging";
 import {
   notifyEditorsRevisionRequested,
   notifyEditorsVideoHandedOff,
@@ -832,8 +836,15 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       })
     : null;
 
+  // Spec §2.3/§2.7: a held Boosted post at Swello must be approved by this
+  // instant (earliest jittered Swello time - 2h15m), shown as "approve by
+  // <deadline ET>". `approvalTooLate`: an approval is refused now (the
+  // deadline passed, or it was already taken off the schedule), as the list.
+  const approval = await approvalDeadlineForPost(post).catch(() => null);
+
   return NextResponse.json({
     ...post,
+    ...(approval ? { approvalDeadline: approval.approvalDeadline, approvalTooLate: approval.tooLate } : {}),
     trendingFormat,
     // ⛳ THE AUTO-EDIT HOLD, AS ONE OBJECT — the seam the planner slide-out and
     // this page render. `null` for every post the gates do not govern and for
@@ -1621,6 +1632,9 @@ type PromotionChargeReceipt = {
   // gets settlement attempted, and `refundUnplaceableScheduledPost`'s own row
   // read is what keeps that a no-op when the row actually did land.
   legitimatelyDeferred?: boolean;
+  /** D1: a never-sent Boosted post handed back to Ripple for this save; the
+   * wrapper re-reserves it for the pending sweep if the save did not. */
+  swelloHandedBackPostId?: string;
 };
 
 async function settlePromotionCharge(
@@ -1634,6 +1648,145 @@ async function settlePromotionCharge(
 
 function postTransportConflictResponse(): NextResponse {
   return NextResponse.json({ error: new PostTransportOwnedError().message, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
+}
+
+/** Creator copy: a remote edit not confirmed yet (sent and not shown back,
+ * uncertain, or stopped part-way), and a schedule whose outcome is unknown.
+ * Never "Swello" to a creator. */
+const EDIT_UNCONFIRMED_COPY = "The posting partner has not confirmed your change yet. Check the post again in a few minutes before changing it again.";
+const SCHEDULE_UNCONFIRMED_COPY = "Your change was saved, but its schedule with the posting partner is not confirmed yet. This post will not be sent through another publisher.";
+
+/** B11: Swello answered 409 needs_confirmation. The creator must confirm, and
+ * the other accounts were not sent behind the warning, so never "sent".
+ * ⚠️ Inline until integration swaps in confirmationRequiredWarning(results)
+ * (lib/swello/confirmation-warning-codes.ts, commit 723971b4c). */
+function confirmationRequiredCopy(operations: ReadonlyArray<{ result: { status: string } }>): string | null {
+  if (!operations.some((op) => op.result.status === "CONFIRMATION_REQUIRED")) return null;
+  const accepted = operations.some((op) => op.result.status === "RECEIPT_PENDING");
+  return `The posting partner asked you to confirm this post first. Open the post in Ripple to review it and confirm, or pick a new time.${accepted ? "" : " Nothing posts until you confirm."}`;
+}
+
+const APPROVAL_CAMPAIGN_SELECT = { id: true, brandId: true, requireApproval: true, approvalMode: true, brand: { select: { orgType: true } } } as const;
+
+/** B8: the toggle's answer, the fresh row plus the boosted outcome. */
+async function swelloToggleResponse(id: string, outcome: { swello?: string; scheduleWarning?: string } = {}): Promise<NextResponse> {
+  const row = await prisma.scheduledPost.findUnique({ where: { id } });
+  if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS, held: row.status === "PENDING_APPROVAL", ...outcome });
+}
+
+/**
+ * Spec §2.8 (owner, 2026-10-16): "'Require Approval' is not tied to Swello at
+ * all." The toggle on a Boosted post owned by Swello (selected or scheduled
+ * there) is a Ripple setting and never answers the transport-owned 409:
+ *   OFF on a held post        releases it exactly like Approve
+ *                             (handleApprovalDecision sends nothing new to a
+ *                             post at Swello, and refuses after the approval
+ *                             deadline), unless a brand still gates it;
+ *   ON  on a scheduled post   holds it (PENDING_APPROVAL, targets too) WITHOUT
+ *                             touching Swello, unless the approval deadline
+ *                             has passed: then an honest refusal;
+ *   anything else             saves the flag only.
+ */
+async function toggleSwelloPostApproval(post: ScheduledPost, next: boolean, userId: string): Promise<NextResponse> {
+  const id = post.id;
+  // The same editable statuses the legacy path guards: a published, publishing
+  // or cancelled post has no approval left to change.
+  if (!["SCHEDULED", "FAILED", "PENDING_APPROVAL", "REJECTED"].includes(post.status)) {
+    return NextResponse.json({ error: post.status === "PUBLISHING" ? "This post is currently being published and cannot be edited" : "Only scheduled, pending, failed, or rejected posts can be edited" }, { status: 409 });
+  }
+  if (next === (post.creatorRequireApproval === true)) return swelloToggleResponse(id);
+  const campaign = post.campaignId ? await prisma.campaign.findUnique({ where: { id: post.campaignId }, select: APPROVAL_CAMPAIGN_SELECT }) : null;
+  let outcome: { swello?: string; scheduleWarning?: string } = {};
+  if (!next) {
+    // Same lock as the legacy path: a decided post keeps its approval.
+    const locked = approvalToggleOffLockReason(post);
+    if (locked) return NextResponse.json({ error: locked }, { status: 409 });
+    if (post.status === "PENDING_APPROVAL" && !postNeedsApproval(campaign, { creatorRequireApproval: false })) {
+      const actor = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
+      const released = await handleApprovalDecision(id, null, "APPROVED", userId, actor?.name ?? "Creator");
+      if (!released.success) {
+        return NextResponse.json(
+          { error: released.error, ...(released.code ? { code: released.code } : {}), ...(released.earliestAt ? { earliestAt: released.earliestAt } : {}) },
+          { status: released.code === "BOOSTED_MIN_LEAD_TIME" ? 400 : 409 },
+        );
+      }
+      outcome = { ...(released.swello ? { swello: released.swello } : {}), ...(released.scheduleWarning ? { scheduleWarning: released.scheduleWarning } : {}) };
+    }
+  } else if (post.status === "SCHEDULED" && postNeedsApproval(campaign, { creatorRequireApproval: true })) {
+    const held = await prisma.$transaction(async (tx) => {
+      // This file's lock order: User → Campaign → ScheduledPost.
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
+      if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+      const fresh = await tx.scheduledPost.findUnique({ where: { id }, select: { status: true, publishTransport: true, scheduledAt: true } });
+      if (!fresh || fresh.status !== "SCHEDULED" || fresh.publishTransport !== post.publishTransport) return "stale" as const;
+      const ops = await tx.swelloOperation.findMany({ where: { scheduledPostId: id }, select: APPROVAL_DEADLINE_OP_SELECT, orderBy: { id: "asc" } });
+      if (isApprovalTooLate(fresh, ops)) return "tooLate" as const;
+      await tx.scheduledPost.updateMany({ where: { id, status: "SCHEDULED", publishTransport: post.publishTransport }, data: { status: "PENDING_APPROVAL", creatorRequireApproval: true } });
+      await tx.postTarget.updateMany({ where: { scheduledPostId: id, status: "SCHEDULED", providerPostId: null, publishedAt: null }, data: { status: "PENDING_APPROVAL" } });
+      return "held" as const;
+    });
+    if (held === "tooLate") {
+      return NextResponse.json({
+        error: "This post goes out too soon to hold it for approval now: the posting partner needs approval at least 2 hours 15 minutes before it posts. It stays scheduled.",
+        code: BOOSTED_APPROVAL_TOO_LATE,
+      }, { status: 409 });
+    }
+    if (held === "stale") return NextResponse.json({ error: swelloRefusalCopy("STATE_CHANGED"), code: "STATE_CHANGED" }, { status: 409 });
+    publishPostEvent(id, { status: "PENDING_APPROVAL" });
+  }
+  await prisma.scheduledPost.updateMany({ where: { id, userId: post.userId }, data: { creatorRequireApproval: next } });
+  await applyApprovalToggleToReviewLinkSafe(id, next);
+  return swelloToggleResponse(id, outcome);
+}
+
+/**
+ * A new time on a post whose Swello group is dead (refused, or cancelled) is
+ * sent again as a new revision, and that re-open keeps a HELD post held
+ * (lib/swello/remote-edit.ts). So a FAILED or CANCELLED post that still needs
+ * approval is held FIRST. Returns the status it was held from, else null.
+ */
+async function holdDeadSwelloGroupForApproval(post: ScheduledPost): Promise<ScheduledPost["status"] | null> {
+  const ops = await prisma.swelloOperation.findMany({ where: { scheduledPostId: post.id }, select: APPROVAL_DEADLINE_OP_SELECT, orderBy: { id: "asc" } });
+  const { group } = currentSwelloScheduleGroup(ops);
+  if (!group.length || !group.every((op) => isDeadSwelloSchedule(op, ops))) return null;
+  const campaign = post.campaignId ? await prisma.campaign.findUnique({ where: { id: post.campaignId }, select: APPROVAL_CAMPAIGN_SELECT }) : null;
+  if (!postNeedsApproval(campaign, { creatorRequireApproval: post.creatorRequireApproval })) return null;
+  const held = await prisma.scheduledPost.updateMany({ where: { id: post.id, status: post.status, publishTransport: "SWELLO" }, data: { status: "PENDING_APPROVAL" } });
+  return held.count === 1 ? post.status : null;
+}
+
+/** D1: where a never-sent Boosted post (SWELLO_PENDING, no SwelloOperation)
+ * stays editable, the same statuses as the never-sent reschedule (B5). */
+const SWELLO_HAND_BACK_STATUSES: PostStatus[] = ["SCHEDULED", "PENDING_APPROVAL", "FAILED"];
+
+/** Hand a never-sent Boosted post back to Ripple for one save: SWELLO_PENDING
+ * -> null under this file's lock order (User → Campaign → ScheduledPost), only
+ * while no SwelloOperation exists. Swello authorization takes the same post
+ * lock before it writes operations, and the pending sweep only picks
+ * SWELLO_PENDING rows, so nothing can send it while this save holds it. */
+async function handBackNeverSentSwelloPost(post: ScheduledPost): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
+    if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${post.id} FOR UPDATE`;
+    const handed = await tx.scheduledPost.updateMany({
+      where: { id: post.id, status: post.status, publishTransport: SWELLO_PENDING_TRANSPORT, publishJobId: null, publishHandoff: null, swelloOperations: { none: {} } },
+      data: { publishTransport: null },
+    });
+    return handed.count === 1;
+  });
+}
+
+/** The other half: a handed-back Boosted post the save did not select again
+ * (a refusal, or an edit with no sending step) is reserved for the pending
+ * sweep once more, so it never sits unowned. A no-op once it is selected. */
+async function restoreHandedBackSwelloPost(id: string): Promise<void> {
+  await prisma.scheduledPost.updateMany({
+    where: { id, publishTransport: null, premiumRail: true, publishJobId: null, publishHandoff: null, status: { in: SWELLO_HAND_BACK_STATUSES }, swelloOperations: { none: {} } },
+    data: { publishTransport: SWELLO_PENDING_TRANSPORT },
+  }).catch(() => undefined);
 }
 
 /** A HAND_OFF lost to a job that committed while it waited for the row lock. */
@@ -1827,72 +1980,191 @@ async function patchHandler(
 
   const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, handOffEditorUserId, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview, premiumRail: requestedPremiumRail } = parsed.data;
   const requestsExplicitSwello = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults) || Object.values(instagramSettings ?? {}).some(usesSwelloInstagram);
-  if (footageAction && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings separately from a footage workflow action." }, { status: 400 });
-  if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && requestsExplicitSwello) return NextResponse.json({ error: "Save Swello posting settings after moving this post to its campaign." }, { status: 400 });
+  if (footageAction && requestsExplicitSwello) return NextResponse.json({ error: "Save Boosted posting settings separately from a footage workflow action." }, { status: 400 });
+  if (nextCampaignId !== undefined && nextCampaignId !== post.campaignId && requestsExplicitSwello) return NextResponse.json({ error: "Save Boosted posting settings after moving this post to its campaign." }, { status: 400 });
 
-  // A FAILED Boosted post that never reached Swello: "Reschedule" runs its own
-  // checks and CAS without ever clearing SWELLO_PENDING (see the helper).
+  // ═══ BOOSTED POSTS OWNED BY SWELLO (SWELLO_PENDING / SWELLO) ═════════════
+  //
+  // ⛳ B8: THE BOOSTED OUTCOME OF EVERY SAVE, RESCHEDULE AND TOGGLE BELOW. A
+  // response for a post owned by Swello carries, beside its own fields:
+  //   held             true = waiting for approval. It is STILL scheduled with
+  //                    Swello: approval only gates posting (spec §2.1).
+  //   swello           the Swello outcome: RECEIPT_PENDING (Swello took it) |
+  //                    PENDING_CONFIRMATION | REFUSED | BLOCKED | DISABLED |
+  //                    ERROR (a submit) | AT_SWELLO (unchanged there; nothing
+  //                    new sent) | RESULTS (a remote edit, see swelloEdit)
+  //   scheduleWarning  the sentence to show INSTEAD of a success toast; absent
+  //                    when the outcome is a plain success
+  // A refusal is { error: <a sentence>, code: <machine code> }. `error` is
+  // never a raw code (B12: swelloRefusalCopy).
+  const swelloOwned = post.publishTransport === "SWELLO" || post.publishTransport === SWELLO_PENDING_TRANSPORT;
+  const sentKeys = Object.keys(parsed.data).filter((key) => parsed.data[key as keyof typeof parsed.data] !== undefined);
+  // D1: true once a never-sent Boosted post was handed back for this save.
+  let swelloHandedBack = false;
+
+  // ⛳ SPEC §2.8 / B5 (owner, 2026-10-16: *"When I hit 'Require Approval,' it
+  // gives me this toast notification error for some reason, but 'Require
+  // Approval' is not tied to Swello at all."*). The toggle is a Ripple setting
+  // and never answers the transport-owned 409.
+  if (swelloOwned && nextCreatorRequireApproval !== undefined && sentKeys.every((key) => key === "creatorRequireApproval")) {
+    return toggleSwelloPostApproval(post, nextCreatorRequireApproval, userId!);
+  }
+
+  // B5: a Boosted post that never reached Swello (SWELLO_PENDING, zero
+  // operations): FAILED, still SCHEDULED, or held. "Reschedule" runs its own
+  // checks and CAS without ever clearing SWELLO_PENDING, and schedules it with
+  // Swello now; a held post stays held (see the helper).
   if (
     post.publishTransport === SWELLO_PENDING_TRANSPORT &&
-    post.status === "FAILED" &&
+    ["FAILED", "SCHEDULED", "PENDING_APPROVAL"].includes(post.status) &&
     scheduledAt &&
-    Object.keys(parsed.data).every((key) => key === "scheduledAt" || parsed.data[key as keyof typeof parsed.data] === undefined)
+    sentKeys.every((key) => key === "scheduledAt")
   ) {
     const outcome = await rescheduleNeverSentPending({ scheduledPostId: id, userId: userId!, scheduledAt: new Date(scheduledAt) });
     if (outcome.status === "REFUSED") return NextResponse.json(outcome.body, { status: outcome.httpStatus });
-    if (outcome.status === "HELD") {
-      publishPostEvent(id, { status: "PENDING_APPROVAL" });
-      return NextResponse.json({ success: true, rescheduled: true, held: true });
-    }
-    if (outcome.status === "RESCHEDULED") {
-      publishPostEvent(id, { status: "SCHEDULED" });
-      const submit = outcome.submit;
-      if (submit.status === "RECEIPT_PENDING") return NextResponse.json({ success: true, rescheduled: true, swello: submit.status });
-      // Say what happened: the time is saved either way.
-      if (submit.status === "REFUSED") return NextResponse.json({ error: submit.message, code: "SWELLO_REFUSED", swello: submit.status }, { status: 409 });
-      if (submit.status === "DISABLED") return NextResponse.json({ error: "Your new time is saved, but sending to the posting partner is switched off right now.", code: "SWELLO_DISABLED", swello: submit.status }, { status: 503 });
-      const scheduleWarning = submit.status === "PENDING_CONFIRMATION"
-        ? "Sent to the posting partner. Waiting for them to confirm."
-        : `Your new time is saved, but it was not sent yet${submit.status === "BLOCKED" ? ` (${submit.reason})` : ""}. Ripple retries it automatically.`;
-      return NextResponse.json({ success: true, rescheduled: true, swello: submit.status, scheduleWarning }, { status: 202 });
-    }
+    // Swello saw it since the read: say so plainly, never "managed by its provider".
+    if (outcome.status === "NOT_ELIGIBLE") return NextResponse.json({ error: swelloRefusalCopy("STATE_CHANGED"), code: "STATE_CHANGED" }, { status: 409 });
+    const held = outcome.held;
+    publishPostEvent(id, { status: held ? "PENDING_APPROVAL" : "SCHEDULED" });
+    const submit = outcome.submit;
+    if (submit.status === "RECEIPT_PENDING") return NextResponse.json({ success: true, rescheduled: true, held, swello: submit.status });
+    // Say what happened: the time is saved either way.
+    if (submit.status === "REFUSED") return NextResponse.json({ error: submit.message, code: "SWELLO_REFUSED", held, swello: submit.status }, { status: 409 });
+    if (submit.status === "DISABLED") return NextResponse.json({ error: "Your new time is saved, but sending to the posting partner is switched off right now.", code: "SWELLO_DISABLED", held, swello: submit.status }, { status: 503 });
+    // B7: a BLOCKED reason in its own words; only a real retry says "tries again".
+    // B11: a 409 needs_confirmation sent nothing for the other accounts: the
+    // creator must confirm, so never say it was sent.
+    const confirmFirst = submit.status === "PENDING_CONFIRMATION" ? confirmationRequiredCopy(submit.operations) : null;
+    const scheduleWarning = confirmFirst
+      ? `Your new time is saved. ${confirmFirst}`
+      : submit.status === "PENDING_CONFIRMATION"
+      ? "Sent to the posting partner. Waiting for them to confirm."
+      : submit.status === "BLOCKED"
+      ? `Your new time is saved, but it was not sent to the posting partner yet. ${swelloRefusalCopy(submit.reason)}`
+      : "Your new time is saved, but it was not sent to the posting partner yet. Ripple tries again in a few minutes.";
+    return NextResponse.json({ success: true, rescheduled: true, held, swello: submit.status, scheduleWarning }, { status: 202 });
   }
 
   // Stored ownership, never the rollout flag, decides whether legacy mutation
   // code may run. Harmless board edits have no release/enqueue fallthrough.
   if (post.publishTransport !== null) {
     if (post.publishTransport === "SWELLO" && isSwelloRemoteEdit(parsed.data)) {
+      // A denied post is never sent again by a new time: a reviewer saw THIS
+      // cut and said no, and Swello posts cannot change their video here.
+      if (scheduledAt && post.status === "REJECTED") {
+        return NextResponse.json({ error: "This post was denied, so it cannot be scheduled again. Put a new cut in a new post to send it for review.", code: "POST_REJECTED" }, { status: 409 });
+      }
+      // A dead group (refused, or cancelled) is re-sent as a NEW revision by a
+      // new time (remote-edit.ts). A post that still needs approval is held
+      // FIRST, so the re-sent post stays behind its gate (spec §2.4).
+      const preHeldFrom = scheduledAt && (post.status === "FAILED" || post.status === "CANCELLED") ? await holdDeadSwelloGroupForApproval(post) : null;
       try {
         const result = await editRemoteSwelloPost({ userId: userId!, scheduledPostId: id }, { ...(description !== undefined ? { description } : {}), ...(hashtags !== undefined ? { hashtags } : {}), ...(scheduledAt ? { scheduledAt } : {}) });
-        const responseStatus = result.results.length > 0 && result.results.every(row => row.reason === "LOCKED") ? 423
-          : result.results.length > 0 && result.results.every(row => row.status === "RECEIPT_CONFIRMED") ? 200 : 202;
-        return NextResponse.json({ swelloEdit: result, ...(responseStatus === 423 ? { error: "This post is locked by Swello. Contact support to change it.", code: "LOCKED" } : {}) }, { status: responseStatus });
+        const rows = result.results as Array<{ status: string; reason?: string }>;
+        const accepted = rows.length > 0 && rows.every(row => row.status === "RECEIPT_CONFIRMED" || ("rescheduled" in result && row.status === "RECEIPT_PENDING"));
+        const responseStatus = rows.length > 0 && rows.every(row => row.reason === "LOCKED") ? 423 : accepted ? 200 : 202;
+        const refused = rows.find(row => row.status === "REFUSED" && row.reason);
+        // An account Swello refused earlier stays off the post: say which.
+        const off = "offAccounts" in result && result.offAccounts?.length ? swelloOffAccountsCopy(result.offAccounts) : null;
+        const scheduleWarning = responseStatus === 200
+          ? (off ? `${off}; the other accounts ${scheduledAt ? `moved to ${easternLabel(new Date(scheduledAt))}` : "got the change"}.` : undefined)
+          : `${result.status === "DISABLED" ? swelloRefusalCopy("DISABLED")
+            : refused ? swelloRefusalCopy(refused.reason)
+            : EDIT_UNCONFIRMED_COPY}${off ? ` ${off}.` : ""}`;
+        return NextResponse.json({
+          swelloEdit: result,
+          // A held post stays held, and a dead group re-sent for a post that
+          // needs approval was held first (no extra read: both are known).
+          held: post.status === "PENDING_APPROVAL" || preHeldFrom !== null,
+          swello: result.status,
+          ...(scheduleWarning && responseStatus !== 423 ? { scheduleWarning } : {}),
+          ...(responseStatus === 423 ? { error: swelloRefusalCopy("LOCKED"), code: "LOCKED" } : {}),
+        }, { status: responseStatus });
       } catch (error) {
-        if (error instanceof SwelloEditRefusal) return NextResponse.json({ error: error.message, code: error.reason }, { status: error.reason === "LOCKED" ? 423 : 409 });
+        if (preHeldFrom) await prisma.scheduledPost.updateMany({ where: { id, status: "PENDING_APPROVAL", publishTransport: "SWELLO" }, data: { status: preHeldFrom } });
+        if (error instanceof SwelloEditRefusal) {
+          // B12: one reason-to-copy map, never "Swello edit refused: <CODE>".
+          // A held post at Swello is edited like a scheduled one (it stays
+          // held), so TERMINAL here means it really went out, failed or ended.
+          return NextResponse.json({ error: swelloRefusalCopy(error.reason), code: error.reason }, { status: error.reason === "LOCKED" ? 423 : 409 });
+        }
         throw error;
       }
     }
     if (post.publishTransport === SWELLO_PENDING_TRANSPORT && nextStatus === "CANCELLED" && Object.keys(parsed.data).length === 1) {
       const cancelled = await cancelPendingSwelloPost({ userId: userId!, scheduledPostId: id });
-      if (cancelled.status !== "CANCELLED") return postTransportConflictResponse();
+      // B6/B12: each refusal in its own words, never the transport-owned 409.
+      if (cancelled.status !== "CANCELLED") return NextResponse.json({ error: swelloRefusalCopy(cancelled.reason), code: cancelled.reason }, { status: cancelled.reason === "NOT_FOUND" ? 404 : 409 });
       publishPostEvent(id, { status: "CANCELLED" });
       return NextResponse.json({ success: true, cancelled: true, ...cancelled });
     }
-    if (!isPlannerOnlyPostMutation(parsed.data)) return postTransportConflictResponse();
-    const changed = await prisma.scheduledPost.updateMany({
-      where: { id, userId: userId! },
-      data: {
-        ...(script !== undefined ? { script: script ?? null } : {}),
-        ...(sortOrder !== undefined ? { sortOrder } : {}),
-        ...(creativePhase !== undefined ? { creativePhase } : {}),
-        ...(manualPostUrls !== undefined ? { manualPostUrls: manualPostUrls as Prisma.InputJsonValue } : {}),
-      },
-    });
-    if (changed.count !== 1) return await legacyPostMutationConflict(id);
-    const row = await prisma.scheduledPost.findFirst({ where: { id, userId: userId! } });
-    if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    publishPostEvent(id, { status: row.status, creativePhase: row.creativePhase, sortOrder: row.sortOrder });
-    return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS });
+    // B5: the caption of a post that never reached Swello (SWELLO_PENDING, no
+    // operation) is still Ripple's to change: saved under the post lock while
+    // no Swello operation exists, and the next submit (or the pending sweep)
+    // sends the new caption. Held posts are the common case: approval no
+    // longer waits to send them, so their captions must stay editable.
+    if (
+      post.publishTransport === SWELLO_PENDING_TRANSPORT &&
+      (description !== undefined || hashtags !== undefined) &&
+      sentKeys.every((key) => ["description", "hashtags", "script", "sortOrder", "creativePhase", "manualPostUrls"].includes(key))
+    ) {
+      if (typeof description === "string" && description.startsWith("[Tutorial] ")) {
+        return NextResponse.json({ error: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." }, { status: 400 });
+      }
+      const saved = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
+        if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+        if ((await tx.swelloOperation.count({ where: { scheduledPostId: id } })) > 0) return 0;
+        return (await tx.scheduledPost.updateMany({
+          where: { id, userId: userId!, publishTransport: SWELLO_PENDING_TRANSPORT },
+          data: {
+            ...(description !== undefined ? { description } : {}),
+            ...(hashtags !== undefined ? { hashtags } : {}),
+            ...(script !== undefined ? { script: script ?? null } : {}),
+            ...(sortOrder !== undefined ? { sortOrder } : {}),
+            ...(creativePhase !== undefined ? { creativePhase } : {}),
+            ...(manualPostUrls !== undefined ? { manualPostUrls: manualPostUrls as Prisma.InputJsonValue } : {}),
+          },
+        })).count;
+      });
+      if (saved !== 1) return NextResponse.json({ error: swelloRefusalCopy("OPERATIONS_EXIST"), code: "OPERATIONS_EXIST" }, { status: 409 });
+      const row = await prisma.scheduledPost.findFirst({ where: { id, userId: userId! } });
+      if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      publishPostEvent(id, { status: row.status, creativePhase: row.creativePhase, sortOrder: row.sortOrder });
+      return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS, held: row.status === "PENDING_APPROVAL" });
+    }
+    if (!isPlannerOnlyPostMutation(parsed.data)) {
+      // D1 (owner hit "This post is managed by its publishing provider" on a
+      // held post's settings): SWELLO_PENDING with no SwelloOperation never
+      // reached Swello, so it is still the creator's to edit (settings,
+      // accounts, video, time with other fields). It is handed back to Ripple
+      // for THIS save, which selects Swello again and sends it at save
+      // (heldToSwello / rescheduleToSwello); the PATCH wrapper re-reserves it
+      // for the pending sweep if the save did not. Live operations go through
+      // the remote edit above; any other transport still refuses. A status
+      // change keeps its own door (the never-sent cancel above).
+      if (post.publishTransport !== SWELLO_PENDING_TRANSPORT || !SWELLO_HAND_BACK_STATUSES.includes(post.status) || nextStatus !== undefined) return postTransportConflictResponse();
+      if (!(await handBackNeverSentSwelloPost(post))) return NextResponse.json({ error: swelloRefusalCopy("STATE_CHANGED"), code: "STATE_CHANGED" }, { status: 409 });
+      post.publishTransport = null;
+      swelloHandedBack = true;
+      receipt.swelloHandedBackPostId = id;
+    } else {
+      const changed = await prisma.scheduledPost.updateMany({
+        where: { id, userId: userId! },
+        data: {
+          ...(script !== undefined ? { script: script ?? null } : {}),
+          ...(sortOrder !== undefined ? { sortOrder } : {}),
+          ...(creativePhase !== undefined ? { creativePhase } : {}),
+          ...(manualPostUrls !== undefined ? { manualPostUrls: manualPostUrls as Prisma.InputJsonValue } : {}),
+        },
+      });
+      if (changed.count !== 1) return await legacyPostMutationConflict(id);
+      const row = await prisma.scheduledPost.findFirst({ where: { id, userId: userId! } });
+      if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      publishPostEvent(id, { status: row.status, creativePhase: row.creativePhase, sortOrder: row.sortOrder });
+      return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS });
+    }
   }
 
   // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ────────────────
@@ -3378,13 +3650,16 @@ async function patchHandler(
           limits: await getBoostedLimits(),
         }
       : null;
-  // ⛳ A PAST-DUE BOOSTED RELEASE FROM HOLD, judged before any write. Dropping
+  // ⛳ A TOO-SOON BOOSTED RELEASE FROM HOLD, judged before any write. Dropping
   // the hold on a held post whose slot has passed re-times it to now + 5 min
-  // (the release block far below). On the boosted rail that slot is always
-  // inside the 3-hour lead floor, and Swello would never take it, so the
-  // release is refused HERE, with the next slot that clears every rule, and
-  // nothing (hold, flag, campaign, charge) is written. Same predicate as
-  // `releaseFromHold` below, read from inputs that are final at this line.
+  // (the release block far below); a slot under 3 hours away keeps its time.
+  // On the boosted rail both are inside the lead Swello needs, so the post was
+  // released into a certain FAIL (B1, owner 2026-10-16: "I already approved it
+  // but it went back into this state"). The release is refused HERE, with the
+  // next slot that clears every rule, and nothing (hold, flag, campaign,
+  // charge) is written. Same predicate as `releaseFromHold` below, read from
+  // inputs that are final at this line.
+  const releaseAt = newDate ?? post.scheduledAt;
   const releasesBoostedPastDue =
     effectivePremiumRail &&
     post.status === "PENDING_APPROVAL" &&
@@ -3393,7 +3668,7 @@ async function patchHandler(
       (post.creatorRequireApproval === true && nextCreatorRequireApproval === false)) &&
     !isPostingPaused() &&
     Boolean(videoId ?? post.videoId) &&
-    (newDate ?? post.scheduledAt).getTime() <= Date.now();
+    releaseAt.getTime() - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS;
   if (releasesBoostedPastDue) {
     const nowMs = Date.now();
     const lead = scheduleLeadTime({ boosted: true });
@@ -3408,7 +3683,9 @@ async function patchHandler(
     });
     return NextResponse.json(
       {
-        error: `This boosted post's time has passed, so releasing it would send it now. ${leadTimeRefusal(lead, nowMs)} Pick a new time, then release it.`,
+        error: releaseAt.getTime() <= nowMs
+          ? `This boosted post's time has passed, so releasing it would send it now. ${leadTimeRefusal(lead, nowMs)} Pick a new time, then release it.`
+          : `This boosted post is due in under 3 hours, so releasing it now would miss the posting partner. ${leadTimeRefusal(lead, nowMs)} Pick a new time, then release it.`,
         code: "BOOSTED_MIN_LEAD_TIME",
         earliestAt: earliest.toISOString(),
         nextAllowedAt: next?.nextAllowedAt ?? earliest.toISOString(),
@@ -4004,26 +4281,30 @@ async function patchHandler(
   let updated: ScheduledPost;
   let tikTokSettingsApplied = false;
   let scheduleWarning: string | undefined;
+  // B8: the Swello outcome of this save, reported with `held` (see the
+  // boosted-outcome note at the top of this handler).
+  let swelloSubmitStatus: string | undefined;
   const submitSelectedSwello = async () => {
     // This marker already excludes every legacy publisher. Neither a refusal
     // nor an uncertain persistence result grants permission to fall back.
+    // A BLOCKED reason is persisted and announced once by the submit itself
+    // (lib/swello/ready-post.ts, B7); the pending sweep retries the row.
     try {
       const result = await submitReadySwelloPost({ userId: updated.userId, scheduledPostId: id });
-      // A BLOCKED submit used to leave no trace at all (owner, 2026-10-16:
-      // "nothing was sent to swello"). The pending sweep retries it; this
-      // says so on the post.
-      if (result.status === "BLOCKED") {
-        await prisma.postLog.create({ data: {
-          scheduledPostId: id,
-          level: "WARN",
-          message: `Not sent to the posting partner yet (${result.reason}). Ripple retries it automatically.`,
-        } }).catch(() => undefined);
-      }
+      swelloSubmitStatus = result.status;
+      // Same as POST /api/posts: a plain receipt is a plain success (no
+      // warning), and creator copy names the posting partner, never Swello.
+      const confirmFirst = result.status === "PENDING_CONFIRMATION" ? confirmationRequiredCopy(result.operations) : null;
       scheduleWarning = result.status === "REFUSED" ? result.message : result.status === "RECEIPT_PENDING"
-        ? "Swello received the schedule; publishing is pending confirmation."
-        : "Your change was saved, but Swello scheduling is not confirmed. This post will not be sent through another publisher.";
+        ? undefined
+        : result.status === "BLOCKED"
+        ? `Your change was saved, but it is not confirmed with the posting partner yet. ${swelloRefusalCopy(result.reason)}`
+        : confirmFirst
+        ? `Your change was saved. ${confirmFirst}`
+        : SCHEDULE_UNCONFIRMED_COPY;
     } catch {
-      scheduleWarning = "Your change was saved, but Swello scheduling is not confirmed. This post will not be sent through another publisher.";
+      swelloSubmitStatus = "ERROR";
+      scheduleWarning = SCHEDULE_UNCONFIRMED_COPY;
     }
     updated = await prisma.scheduledPost.findUnique({ where: { id } }) ?? updated;
   };
@@ -4521,7 +4802,9 @@ async function patchHandler(
         select: { status: true, publishJobId: true, publishTransport: true },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
-      if (locked.publishTransport !== null) throw new PostTransportOwnedError();
+      // Ripple's at this request's read (owned posts returned above), owned
+      // now: a concurrent save of the same post won (D6). A conflict to reload.
+      if (locked.publishTransport !== null) throw new SwelloSettingsStaleRefusal();
       const freshInstagramTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "INSTAGRAM" } }, select: { connectedAccountId: true, igTrialReelType: true, igFacebookCrosspost: true } });
       for (const account of ownedAccounts.filter(a => a.platform === "INSTAGRAM")) {
         if (instagramSettings?.[account.id] !== undefined) continue;
@@ -4757,6 +5040,11 @@ async function patchHandler(
   ) {
     effectiveScheduledAt = updated.scheduledAt ?? undefined;
   }
+  // D1: a never-sent Boosted post handed back for this save is sent by it at
+  // its current time, like the two re-arms above (rescheduleToSwello below).
+  if (swelloHandedBack && updated.status === "SCHEDULED" && effectiveScheduledAt === undefined) {
+    effectiveScheduledAt = updated.scheduledAt;
+  }
 
   // Settings-only update path. When the caller sends tiktokSettings /
   // youtubeSettings / instagramSettings WITHOUT changing accounts
@@ -4946,7 +5234,12 @@ async function patchHandler(
         select: { status: true, publishJobId: true, publishTransport: true },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
-      if (locked.publishTransport !== null) throw new PostTransportOwnedError();
+      // Spec §2.1: the targets transaction of THIS save selected Swello for the
+      // held post (and the pending sweep may have sent it since). That is this
+      // save's own post, not another transport's: its targets were created
+      // PENDING_APPROVAL there, so the demote below matches nothing.
+      const selectedByThisSave = updated.publishTransport === SWELLO_PENDING_TRANSPORT && (locked.publishTransport === SWELLO_PENDING_TRANSPORT || locked.publishTransport === "SWELLO");
+      if (locked.publishTransport !== null && !selectedByThisSave) throw new PostTransportOwnedError();
       // The parent write committed (resolvedStatus, post.publishJobId — untouched).
       // A mismatch means a concurrent writer re-armed the row (e.g. /approve
       // released it to SCHEDULED under a fresh job) — abort so we never null a live
@@ -5648,6 +5941,35 @@ async function patchHandler(
     // request the snapshot is still true at this line.
     !hasOpenPaidEditRequest(post) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
+  // ⛳ SPEC §2.1 (owner, 2026-10-16: "Even without approval, it should still
+  // schedule it with Swello, and then, obviously, if it's not approved, don't
+  // post it"). A Boosted post this save leaves HELD (the planner's draft
+  // finalize, a re-queue that re-holds, a new time on a held row) is selected
+  // and scheduled with Swello NOW instead of at approval, so a long approval
+  // can no longer run it past the 3-hour window. Approval later only flips
+  // the row (lib/messaging handleApprovalDecision). Same editor and target
+  // gates as `canEnqueue`; same locked re-read as `rescheduleToSwello`.
+  // A finalize that set the accounts already selected Swello in its targets
+  // transaction (SWELLO_PENDING): submit it, exactly like rescheduleToSwello.
+  const heldToSwello = !isTutorialPost && updated.status === "PENDING_APPROVAL" && updated.premiumRail && (updated.publishTransport === null || updated.publishTransport === SWELLO_PENDING_TRANSPORT) &&
+      !updated.publishJobId && !updated.publishHandoff && Boolean(updated.videoId) &&
+      (isDraftFinalize || isRequeueToScheduled || reHoldForApproval || newDate !== undefined || swelloHandedBack) &&
+      !editorHoldReason(updated) && !hasOpenPaidEditRequest(post) &&
+      (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0 &&
+      (updated.publishTransport === SWELLO_PENDING_TRANSPORT || await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
+        if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${id} FOR UPDATE`;
+        const fresh = await tx.scheduledPost.findUnique({ where: { id } });
+        if (!fresh || fresh.publishTransport !== null || fresh.status !== "PENDING_APPROVAL" || fresh.userId !== updated.userId ||
+            fresh.campaignId !== updated.campaignId || fresh.publishJobId || fresh.publishHandoff ||
+            fresh.scheduledAt.getTime() !== updated.scheduledAt.getTime()) return false;
+        return selectSwelloTransportInTx(tx, { scheduledPostId: id, userId: updated.userId });
+      }));
+  if (heldToSwello) {
+    updated = { ...updated, publishTransport: SWELLO_PENDING_TRANSPORT };
+    await submitSelectedSwello();
+  }
   const rescheduleToSwello = canEnqueue && effectiveScheduledAt &&
       (updated.publishTransport === SWELLO_PENDING_TRANSPORT || ((updated.premiumRail || process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true") &&
       !updated.publishJobId && !updated.publishHandoff && await prisma.$transaction(async tx => {
@@ -6364,6 +6686,7 @@ async function patchHandler(
     return NextResponse.json({
       ...updated,
       ...REVIEW_LINK_RAW_COLUMNS,
+      ...(swelloSubmitStatus ? { held: updated.status === "PENDING_APPROVAL", swello: swelloSubmitStatus } : {}),
       ...(scheduleWarning ? { scheduleWarning } : {}),
       ...(handoffSheetStale ? { handoffSheetStale } : {}),
       ...(creditsAdjustment ? { creditsAdjustment } : {}),
@@ -6391,6 +6714,7 @@ async function patchHandler(
   return NextResponse.json({
     ...updated,
     ...REVIEW_LINK_RAW_COLUMNS,
+    ...(swelloSubmitStatus ? { held: updated.status === "PENDING_APPROVAL", swello: swelloSubmitStatus } : {}),
     ...(scheduleWarning ? { scheduleWarning } : {}),
     ...(handoffSheetStale ? { handoffSheetStale } : {}),
     ...(creditsAdjustment ? { creditsAdjustment } : {}),
@@ -6430,12 +6754,16 @@ export const PATCH = routeHandler(
     } catch (err) {
       await settlePromotionCharge(receipt);
       if (err instanceof PostTransportOwnedError) return postTransportConflictResponse();
+      // A concurrent save of this post won (D6): say so, never blame the accounts.
+      if (err instanceof SwelloSettingsStaleRefusal) return NextResponse.json({ error: swelloRefusalCopy("STATE_CHANGED"), code: "STATE_CHANGED" }, { status: 409 });
       if (err instanceof SwelloTikTokSettingsRefusal) return NextResponse.json({ error: err.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
       if (err instanceof BoostedSlotRefusal) return NextResponse.json(err.body(), { status: err.status });
       // A HAND_OFF lost to a job committed under the row lock: rolled back,
       // nothing written, nobody notified.
       if (err instanceof HandOffJobTakenError) return NextResponse.json({ error: err.message }, { status: 409 });
       throw err;
+    } finally {
+      if (receipt.swelloHandedBackPostId) await restoreHandedBackSwelloPost(receipt.swelloHandedBackPostId);
     }
   },
 );
@@ -6495,7 +6823,8 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     if (cancelled.status === "BLOCKED" && cancelled.reason === "HAS_FOOTAGE") {
       return NextResponse.json({ error: "This row has footage now, so it was left alone." }, { status: 403 });
     }
-    if (cancelled.status !== "CANCELLED") return postTransportConflictResponse();
+    // B6/B12: each refusal in its own words, never the transport-owned 409.
+    if (cancelled.status !== "CANCELLED") return NextResponse.json({ error: swelloRefusalCopy(cancelled.reason), code: cancelled.reason }, { status: cancelled.reason === "NOT_FOUND" ? 404 : 409 });
     publishPostEvent(id, { status: "CANCELLED" });
     return NextResponse.json({ success: true, cancelled: true, ...cancelled });
   }
@@ -6539,7 +6868,8 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: `${cancelledCount} of ${expected} targets cancelled. Other targets were not confirmed cancelled; refresh this post before taking further action.`, code, cancelled: false, cancelledCount, refreshRequired: true }, { status: 409 });
     } catch (error) {
       if (!(error instanceof SwelloCancellationRefusal)) return NextResponse.json({ error: "Partner cancellation could not finish. Some targets may have changed; refresh this post before trying again.", code: "SWELLO_CANCEL_RECOVERY_REQUIRED", cancelled: false, refreshRequired: true }, { status: 500 });
-      return NextResponse.json({ error: `Partner cancellation could not finish (${error.reason}). Your video was kept.`, code: `SWELLO_CANCEL_${error.reason}`, cancelled: false, refreshRequired: true }, { status: error.reason === "NOT_FOUND" ? 404 : error.reason === "HAS_FOOTAGE" ? 403 : 409 });
+      // B12: the reason in words; the code stays a machine field.
+      return NextResponse.json({ error: `${swelloRefusalCopy(error.reason)} Your video was kept.`, code: `SWELLO_CANCEL_${error.reason}`, cancelled: false, refreshRequired: true }, { status: error.reason === "NOT_FOUND" ? 404 : error.reason === "HAS_FOOTAGE" ? 403 : 409 });
     }
   }
   if (post.publishTransport !== null) return postTransportConflictResponse();

@@ -35,7 +35,7 @@ beforeEach(() => {
   m.limits.mockResolvedValue({});
   m.submit.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
   m.postLog.mockResolvedValue({});
-  m.gate = { creatorRequireApproval: false, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
+  m.gate = { status: "FAILED", creatorRequireApproval: false, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
   m.tx.scheduledPost.findUnique.mockImplementation(async (args: { select: Record<string, unknown> }) => ("creatorRequireApproval" in args.select ? m.gate : { campaignId: "c1" }));
   m.tx.$queryRaw.mockResolvedValue([]);
   m.tx.swelloOperation.count.mockResolvedValue(0);
@@ -45,7 +45,7 @@ beforeEach(() => {
 
 it("writes the new time FAILED -> SCHEDULED under the lock, keeps SWELLO_PENDING, then submits", async () => {
   const at = LATER();
-  await expect(run(at)).resolves.toMatchObject({ status: "RESCHEDULED", submit: { status: "RECEIPT_PENDING" } });
+  await expect(run(at)).resolves.toMatchObject({ status: "RESCHEDULED", held: false, submit: { status: "RECEIPT_PENDING" } });
   expect(m.tx.$queryRaw).toHaveBeenCalledTimes(3); // User, Campaign, ScheduledPost
   expect(m.assert).toHaveBeenCalledOnce();
   const cas = m.tx.scheduledPost.updateMany.mock.calls[0][0];
@@ -94,22 +94,52 @@ it("is not eligible once Swello has any operation, or the row changed under the 
   expect(m.submit).not.toHaveBeenCalled();
 });
 
-it("logs a BLOCKED submit on the post (the sweep retries it)", async () => {
+// B7: the BLOCKED reason is persisted by the submit itself (ready-post.ts),
+// and "retries automatically" is never said for LEAD_TIME.
+it("does not write its own 'retries automatically' log for a BLOCKED submit", async () => {
   m.submit.mockResolvedValue({ status: "BLOCKED", reason: "LEAD_TIME" });
   await expect(run()).resolves.toMatchObject({ status: "RESCHEDULED", submit: { status: "BLOCKED" } });
-  expect(m.postLog).toHaveBeenCalledWith({ data: expect.objectContaining({ scheduledPostId: "p1", level: "WARN", message: expect.stringContaining("LEAD_TIME") }) });
+  expect(m.postLog).not.toHaveBeenCalled();
+});
+it("an unexpected submit failure is logged as a real automatic retry", async () => {
+  m.submit.mockRejectedValue(new Error("db"));
+  await expect(run()).resolves.toMatchObject({ status: "RESCHEDULED", submit: { status: "ERROR" } });
+  expect(m.postLog).toHaveBeenCalledWith({ data: expect.objectContaining({ scheduledPostId: "p1", message: expect.stringContaining("tries again") }) });
 });
 
-// Owner's own post has "Require approval before publishing" on.
-it("re-holds a post that needs approval: PENDING_APPROVAL, held-boosted shape, no submit", async () => {
-  m.gate = { creatorRequireApproval: true, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
+// Spec §2.1 (owner, 2026-10-16): "Even without approval, it should still
+// schedule it with Swello". The old re-hold dropped to a null transport and
+// waited for approval to send, so a long approval missed the 3-hour window.
+it("re-holds a FAILED post that needs approval AND schedules it with Swello: stays SWELLO_PENDING", async () => {
+  m.gate = { status: "FAILED", creatorRequireApproval: true, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
   const at = LATER();
-  await expect(run(at)).resolves.toEqual({ status: "HELD" });
+  await expect(run(at)).resolves.toMatchObject({ status: "RESCHEDULED", held: true, submit: { status: "RECEIPT_PENDING" } });
   const cas = m.tx.scheduledPost.updateMany.mock.calls[0][0];
   expect(cas.where).toMatchObject({ status: "FAILED", publishTransport: "SWELLO_PENDING" });
-  expect(cas.data).toEqual({ scheduledAt: at, status: "PENDING_APPROVAL", publishTransport: null });
+  expect(cas.data).toEqual({ scheduledAt: at, status: "PENDING_APPROVAL" });
+  expect(cas.data).not.toHaveProperty("publishTransport");
   expect(m.tx.postTarget.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "PENDING_APPROVAL" } }));
-  expect(m.submit).not.toHaveBeenCalled();
+  expect(m.submit).toHaveBeenCalledWith({ userId: "u1", scheduledPostId: "p1" });
+});
+
+// B5: a SCHEDULED or held SWELLO_PENDING row with zero operations could not be
+// rescheduled at all ("even when I try to schedule ahead").
+it.each([
+  ["SCHEDULED", false],
+  ["PENDING_APPROVAL", true],
+])("reschedules a never-sent %s row in place and submits it", async (status, held) => {
+  m.gate = { status, creatorRequireApproval: true, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
+  const at = LATER();
+  await expect(run(at)).resolves.toMatchObject({ status: "RESCHEDULED", held });
+  const cas = m.tx.scheduledPost.updateMany.mock.calls[0][0];
+  expect(cas.where).toMatchObject({ status, publishTransport: "SWELLO_PENDING" });
+  expect(cas.data).toEqual({ scheduledAt: at, status: held ? "PENDING_APPROVAL" : "SCHEDULED" });
+  expect(m.submit).toHaveBeenCalledOnce();
+});
+it("is not eligible from a terminal status", async () => {
+  m.gate = { status: "PUBLISHED", creatorRequireApproval: false, campaign: null };
+  await expect(run()).resolves.toEqual({ status: "NOT_ELIGIBLE" });
+  expect(m.tx.scheduledPost.updateMany).not.toHaveBeenCalled();
 });
 
 it("refuses a time past the 120-day horizon before any write", async () => {

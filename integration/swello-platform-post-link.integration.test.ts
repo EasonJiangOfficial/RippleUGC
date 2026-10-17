@@ -183,37 +183,41 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 type Row = Record<string, unknown>;
+// B10 (spec §4, 1ac9da9bf): status sync reads ONE since-bounded feed for the
+// whole batch and never sends the undocumented client_reference filter. The
+// fake is that feed: every schedule of the fixture post, one row each.
 function provider(change: (row: Row) => Row = (row) => row) {
   return vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
     expect(init?.method).toBe("GET");
-    const reference = new URL(String(url)).searchParams.get(
-      "client_reference",
-    )!;
-    const op = await db.swelloOperation.findUniqueOrThrow({
-      where: { clientReference: reference },
+    expect(new URL(String(url)).searchParams.get("client_reference")).toBeNull();
+    const ops = await db.swelloOperation.findMany({
+      where: { scheduledPostId: pid, action: "SCHEDULE" },
+      orderBy: { id: "asc" },
     });
-    const row = change({
-      object: "post",
-      id: op.remotePostId,
-      platform: "instagram",
-      account: "fixture",
-      account_id: op.remoteAccountId,
-      content_id: op.remoteContentId,
-      client_reference: reference,
-      status: "posted",
-      url: "https://www.instagram.com/reel/fixture/?token=do-not-store",
-      posted_at: posted,
-      stats: null,
-    });
+    const rows = ops.map((op) =>
+      change({
+        object: "post",
+        id: op.remotePostId,
+        platform: "instagram",
+        account: "fixture",
+        account_id: op.remoteAccountId,
+        content_id: op.remoteContentId,
+        client_reference: op.clientReference,
+        status: "posted",
+        url: "https://www.instagram.com/reel/fixture/?token=do-not-store",
+        posted_at: posted,
+        stats: null,
+      }),
+    );
     return new Response(
       JSON.stringify({
         data: {
           object: "list",
-          total: 1,
+          total: rows.length,
           has_more: false,
           next_cursor: null,
           metrics_as_of: null,
-          posts: [row],
+          posts: rows,
         },
       }),
     );
