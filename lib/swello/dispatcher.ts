@@ -208,8 +208,14 @@ export async function dispatchSwelloSchedule(
       } else {
         // A 2xx that fails the match stays UNKNOWN, but its one post for this
         // account still says whether Facebook was skipped: kept as owed, it is
-        // refunded once reconciliation adopts the post (never before).
-        facebookSkipped = response.data.posts.length === 1 && post.account_id === claimed.remoteAccountId && (post as { facebook_crosspost?: unknown }).facebook_crosspost === false;
+        // refunded once reconciliation adopts the post (never before). Only a
+        // reply whose references do not name another post: reconciliation may
+        // adopt a different row that says nothing, and the unit would be paid
+        // on another post's word.
+        facebookSkipped = response.data.posts.length === 1 && post.account_id === claimed.remoteAccountId &&
+          swelloReferenceAgrees(response.data.client_reference, claimed.clientReference) &&
+          swelloReferenceAgrees(post.client_reference, claimed.clientReference) &&
+          (post as { facebook_crosspost?: unknown }).facebook_crosspost === false;
         console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=RECEIPT_MISMATCH posts=${response.data.posts.length} status=${/^[a-z ]{1,32}$/.test(post?.status ?? "") ? post.status : "?"}`);
       }
     } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=SEND_SKIPPED_AFTER_CLAIM`);

@@ -235,6 +235,26 @@ describe("a 2xx whose receipt match fails: adopted later, its Facebook unit come
     expect(sim.scheduleCalls).toHaveLength(1);
   });
 
+  it("the mismatched reply names another post's reference: its facebook_crosspost false is not owed, and adopting the silent row refunds nothing", async () => {
+    const { w, pid } = await facebookPost();
+    routeInstagram(sim, w.accounts.INSTAGRAM.remote, async (call, s) => {
+      const body = await accept(call, s).json();
+      body.data.posts[0].client_reference = "someone-elses-reference";
+      body.data.posts[0].facebook_crosspost = false;
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const saved = await send(pid);
+    expect(saved.status, JSON.stringify(saved.body)).not.toBe(500);
+    expect(await instagramOp(w, pid)).toMatchObject({ state: "UNKNOWN", remotePostId: null, facebookSkip: null });
+
+    travel(31 * M);
+    await runSwelloReceiptReconciliation();
+    expect(await instagramOp(w, pid)).toMatchObject({ state: "RECEIPT_PENDING", remotePostId: sim.posts[0].id, facebookSkip: null });
+    expect(await refunds(w, pid)).toEqual([]);
+    expect(await money(w, pid)).toEqual({ charged: 2 * UNIT, refunded: 0 });
+    expect(sim.scheduleCalls).toHaveLength(1);
+  });
+
   it("the receipt confirm fails and the refund throws: the next tick confirms the receipt and refunds once; later ticks add nothing", async () => {
     const { w, pid } = await facebookPost();
     routeInstagram(sim, w.accounts.INSTAGRAM.remote, acceptFacebook(false));
