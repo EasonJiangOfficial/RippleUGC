@@ -22,7 +22,7 @@ vi.mock("../ready-post", () => ({ submitReadySwelloPost: m.submit }));
 import { rescheduleNeverSentPending } from "../reschedule-never-sent";
 import { BoostedSlotRefusal } from "../boosted-slot-guard";
 
-// Clear of both floors: 3h unheld, 4h held (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS).
+// Clear of both floors: 3h unheld, 4h10 held (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS).
 const LATER = () => new Date(Date.now() + 5 * 3_600_000);
 const run = (scheduledAt = LATER()) => rescheduleNeverSentPending({ scheduledPostId: "p1", userId: "u1", scheduledAt });
 
@@ -165,7 +165,7 @@ it.each([
     expect(res).toMatchObject({ status: "RESCHEDULED", held: false });
   }
 });
-it("a held row at now+4h05 is rescheduled and stays held", async () => {
+it("a held row at now+4h15 is rescheduled and stays held", async () => {
   m.gate = { status: "PENDING_APPROVAL", creatorRequireApproval: true, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
-  await expect(run(new Date(Date.now() + 4 * 3_600_000 + 5 * 60_000))).resolves.toMatchObject({ status: "RESCHEDULED", held: true });
+  await expect(run(new Date(Date.now() + 4 * 3_600_000 + 15 * 60_000))).resolves.toMatchObject({ status: "RESCHEDULED", held: true });
 });

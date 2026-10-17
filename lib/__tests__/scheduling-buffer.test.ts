@@ -20,6 +20,7 @@ import {
   BOOSTED_MIN_LEAD_MINUTES,
   HELD_BOOSTED_MIN_LEAD_MINUTES,
   HELD_BOOSTED_MIN_LEAD_MS,
+  HELD_BOOSTED_SAFETY_MARGIN_MS,
   SWELLO_MAX_JITTER_MS,
   heldBoostedLeadRefusal,
   leadTimeRefusal,
@@ -222,10 +223,11 @@ describe("boosted rail — 3-hour minimum lead time", () => {
 describe("held Boosted post: 4-hour minimum lead time", () => {
   const now = Date.UTC(2026, 9, 17, 12, 0, 0);
 
-  it("is the approval cutoff plus the jitter, in both units", () => {
-    expect(HELD_BOOSTED_MIN_LEAD_MS).toBe(APPROVAL_DEADLINE_LEAD_MS + SWELLO_MAX_JITTER_MS);
-    expect(HELD_BOOSTED_MIN_LEAD_MS).toBe(4 * 60 * 60 * 1000);
-    expect(HELD_BOOSTED_MIN_LEAD_MINUTES).toBe(240);
+  it("is the approval cutoff plus the jitter plus a 10-minute margin, in both units", () => {
+    expect(HELD_BOOSTED_SAFETY_MARGIN_MS).toBe(10 * 60_000);
+    expect(HELD_BOOSTED_MIN_LEAD_MS).toBe(APPROVAL_DEADLINE_LEAD_MS + SWELLO_MAX_JITTER_MS + HELD_BOOSTED_SAFETY_MARGIN_MS);
+    expect(HELD_BOOSTED_MIN_LEAD_MS).toBe(4 * 60 * 60 * 1000 + 10 * 60_000);
+    expect(HELD_BOOSTED_MIN_LEAD_MINUTES).toBe(250);
   });
 
   it("only a held Boosted post gets it: unheld Boosted keeps 3h, held normal keeps 5 min", () => {
@@ -235,17 +237,21 @@ describe("held Boosted post: 4-hour minimum lead time", () => {
     expect(scheduleLeadTime({ boosted: true, needsApproval: true, postNow: true }).ms).toBe(HELD_BOOSTED_MIN_LEAD_MS);
   });
 
-  it("exact boundary: 4h accepted, 4h minus 1 ms refused, with an injected now", () => {
+  it("exact boundary: 4h10 accepted, 4h10 minus 1 ms refused, with an injected now", () => {
     expect(heldBoostedLeadRefusal(now + HELD_BOOSTED_MIN_LEAD_MS, now)).toBeNull();
     expect(heldBoostedLeadRefusal(now + HELD_BOOSTED_MIN_LEAD_MS + 1, now)).toBeNull();
     const refused = heldBoostedLeadRefusal(now + HELD_BOOSTED_MIN_LEAD_MS - 1, now);
     expect(refused).toEqual({
-      error: "Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away. Pick 2026-10-17T16:00:00.000Z or later.",
+      // 16:10 UTC on 2026-10-17 is 12:10 PM EDT: the server names it in ET.
+      error: "Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away. Pick Oct 17, 12:10 PM ET or later.",
       code: BOOSTED_HELD_MIN_LEAD_CODE,
-      earliestAt: "2026-10-17T16:00:00.000Z",
+      earliestAt: "2026-10-17T16:10:00.000Z",
     });
     // The cases the QA lane drives: 3h05 refused, 4h10 accepted, past refused.
     expect(heldBoostedLeadRefusal(now + 3 * 3_600_000 + 5 * 60_000, now)).not.toBeNull();
+    // Exactly 4h (the old floor) is refused: full -60 jitter would put the cutoff at the save instant.
+    expect(heldBoostedLeadRefusal(now + 4 * 3_600_000, now)).not.toBeNull();
+    expect(heldBoostedLeadRefusal(now + 4 * 3_600_000 + 5 * 60_000, now)).not.toBeNull();
     expect(heldBoostedLeadRefusal(now + 4 * 3_600_000 + 10 * 60_000, now)).toBeNull();
     expect(heldBoostedLeadRefusal(now - 1, now)).not.toBeNull();
   });
@@ -256,11 +262,12 @@ describe("held Boosted post: 4-hour minimum lead time", () => {
     expect(msg).not.toMatch(/swello/i);
   });
 
-  it("at exactly 4h the approval deadline of a never-sent post is not yet past; 1 ms less and it is", () => {
-    // The door and the deadline agree: anything the door accepts can still be approved at save.
-    const at4h = { scheduledAt: new Date(now + HELD_BOOSTED_MIN_LEAD_MS) };
+  it("at the floor the approval deadline of a never-sent post is still 10 minutes away", () => {
+    // The door and the deadline agree, with margin: anything the door accepts
+    // can still be approved for at least HELD_BOOSTED_SAFETY_MARGIN_MS.
+    const atFloor = { scheduledAt: new Date(now + HELD_BOOSTED_MIN_LEAD_MS) };
+    expect(swelloApprovalDeadline(atFloor, [])!.getTime()).toBe(now + HELD_BOOSTED_SAFETY_MARGIN_MS);
+    const at4h = { scheduledAt: new Date(now + 4 * 3_600_000) };
     expect(swelloApprovalDeadline(at4h, [])!.getTime()).toBe(now);
-    const under = { scheduledAt: new Date(now + HELD_BOOSTED_MIN_LEAD_MS - 1) };
-    expect(swelloApprovalDeadline(under, [])!.getTime()).toBeLessThan(now);
   });
 });

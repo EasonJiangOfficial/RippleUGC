@@ -56,6 +56,8 @@ import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { APPROVAL_DEADLINE_LEAD_MS, BOOSTED_APPROVAL_TOO_LATE_COPY, easternLabel } from "@/lib/swello/approval-deadline";
 import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
 import { POST as createDraft } from "@/app/api/posts/draft/route";
+import { boostedSaveNotice, heldApproval, HELD_TOO_LATE_SENTENCE } from "@/components/posts/SwelloSubmissionStatus";
+import { HELD_BOOSTED_MIN_LEAD_MS, HELD_BOOSTED_SAFETY_MARGIN_MS } from "@/lib/scheduling/lead-time";
 import { slideoutFinalizeBody } from "./helpers/boosted-doors";
 
 assertQaDatabase();
@@ -207,14 +209,50 @@ describe("save: a held Boosted post is scheduled with Swello at once (spec §2.1
     expect(await db.creditLedgerEntry.count({ where: { userId: w.uid, type: "DEBIT" } })).toBe(0);
   });
 
-  it("a held save at now+4h10 is accepted: held, sent, charged once, approval still open", async () => {
+  it("a held save just past the 4h10 floor is accepted: held, sent, charged once, approval still open", async () => {
     const w = await useWorld();
-    const res = await composerSave(w, true, soonInWindow(4 * H + 10 * M));
+    const res = await composerSave(w, true, soonInWindow(HELD_BOOSTED_MIN_LEAD_MS + M));
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body).toMatchObject({ held: true, swello: "RECEIPT_PENDING", status: "PENDING_APPROVAL", approvalTooLate: false });
     expect(Date.parse(String(res.body.approvalDeadline))).toBeGreaterThan(Date.now());
     expect(sim.scheduleCalls).toHaveLength(3);
     expect(await money(w, String(res.body.id))).toEqual({ charged: 3 * UNIT, refunded: 0 });
+  });
+
+  // The held floor makes "past the cutoff" unreachable AT save, so the clock
+  // moves past it instead. Re-pins the too-late path: the save notice and the
+  // chip say so, approval is refused, the sweep takes it off and refunds.
+  it("a held post whose approval cutoff passes after save: the notice and chip say too late, approval refused, the sweep cancels and refunds", async () => {
+    const w = await useWorld();
+    sim.jitter.instagram = -60; // Swello's full early jitter: the tightest cutoff.
+    const res = await composerSave(w, true, soonInWindow(4 * H + 15 * M));
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body).toMatchObject({ held: true, swello: "RECEIPT_PENDING", status: "PENDING_APPROVAL", approvalTooLate: false });
+    const pid = String(res.body.id);
+    const earliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
+    const deadline = earliest - APPROVAL_DEADLINE_LEAD_MS;
+    expect(res.body.approvalDeadline).toBe(new Date(deadline).toISOString());
+    // Even at the full -60 jitter, the floor leaves at least its margin to approve.
+    expect(deadline - Date.now()).toBeGreaterThanOrEqual(HELD_BOOSTED_SAFETY_MARGIN_MS - M);
+    travel(deadline - Date.now() + 30_000);
+    // A save on the held post now (re-saving "Require approval") says so plainly.
+    const resaved = await read(await patch(pid, { creatorRequireApproval: true }));
+    expect(resaved.status, JSON.stringify(resaved.body)).toBe(200);
+    expect(resaved.body).toMatchObject({ held: true, approvalTooLate: true });
+    expect(boostedSaveNotice(resaved.status, resaved.body, "Locked in")).toEqual({ tone: "warning", kind: "warning", message: HELD_TOO_LATE_SENTENCE });
+    const detail = await read(await getPost(request(`/api/posts/${pid}`, "GET"), params({ id: pid })));
+    expect(detail.body.approvalTooLate).toBe(true);
+    expect(heldApproval(detail.body as Parameters<typeof heldApproval>[0])).toEqual({ kind: "too-late", live: true });
+    const late = await read(await approve(pid));
+    expect(late.status).toBe(409);
+    expect(late.body).toMatchObject({ code: "BOOSTED_APPROVAL_TOO_LATE" });
+    // The next 2-minute tick past the sweep grace cancels it at Swello and refunds.
+    travel(2 * M);
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    expect(sim.posts.every(post => post.status === "cancelled")).toBe(true);
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: 3 * UNIT });
+    const off = await read(await getPost(request(`/api/posts/${pid}`, "GET"), params({ id: pid })));
+    expect(heldApproval(off.body as Parameters<typeof heldApproval>[0])).toEqual({ kind: "too-late" });
   });
 
   it("an unheld save at now+3h05 is accepted: the 3h minimum still holds for unheld posts", async () => {
@@ -358,8 +396,8 @@ describe("approval is only the posting gate (spec §2.2-§2.5)", () => {
     expect(late.status).toBe(409);
     expect(late.body).toEqual({ error: BOOSTED_APPROVAL_TOO_LATE_COPY, code: "BOOSTED_APPROVAL_TOO_LATE" });
 
-    // Owner: "Pick a new time." A reschedule >= 3h ahead sends a NEW revision and stays held.
-    const next = boostedSlot(4 * H);
+    // Owner: "Pick a new time." A reschedule past the held floor (4h10) sends a NEW revision and stays held.
+    const next = boostedSlot(HELD_BOOSTED_MIN_LEAD_MS + M);
     const resched = await read(await patch(pid, { scheduledAt: next.toISOString() }));
     expect(resched.status, JSON.stringify(resched.body)).toBe(200);
     expect(resched.body).toMatchObject({ held: true });
@@ -634,14 +672,14 @@ describe("'Require approval' is a Ripple setting in every transport state (spec 
 
   // Never sent: its deadline is its own time minus 4h, already past, so the
   // existing deadline refusal answers first (409, "It stays scheduled").
-  it("ON at now+3h30 on a never-sent post (SWELLO_PENDING): refused, stays scheduled; at now+4h10 it holds", async () => {
+  it("ON at now+3h30 on a never-sent post (SWELLO_PENDING): refused, stays scheduled; just past the 4h10 floor it holds", async () => {
     const w = await useWorld();
     const { pid } = await seedPost(w, { status: "SCHEDULED", publishTransport: "SWELLO_PENDING", scheduledAt: soonInWindow(3 * H + 30 * M), creatorRequireApproval: false });
     const res = await read(await toggle(pid, true));
     expect(res.status, JSON.stringify(res.body)).toBe(409);
     expect(res.body.code).toBe("BOOSTED_APPROVAL_TOO_LATE");
     expect(await row(pid)).toMatchObject({ status: "SCHEDULED", creatorRequireApproval: false });
-    const later = await seedPost(w, { status: "SCHEDULED", publishTransport: "SWELLO_PENDING", scheduledAt: soonInWindow(4 * H + 10 * M), creatorRequireApproval: false });
+    const later = await seedPost(w, { status: "SCHEDULED", publishTransport: "SWELLO_PENDING", scheduledAt: soonInWindow(HELD_BOOSTED_MIN_LEAD_MS + M), creatorRequireApproval: false });
     const ok = await read(await toggle(later.pid, true));
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body).toMatchObject({ held: true, status: "PENDING_APPROVAL" });

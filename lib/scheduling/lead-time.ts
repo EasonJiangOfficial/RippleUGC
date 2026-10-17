@@ -55,8 +55,17 @@ export const SWELLO_MAX_JITTER_MS = 60 * 60_000;
 export const BOOSTED_MIN_LEAD_MINUTES = BOOSTED_MIN_LEAD_MS / 60_000;
 
 /**
+ * Slack on top of the 4-hour held floor. At exactly 4h, Swello's full -60 min
+ * jitter puts the approval cutoff at the save instant, so the post is past it
+ * within the minutes it takes to reach Swello. 10 minutes keeps a real window.
+ */
+export const HELD_BOOSTED_SAFETY_MARGIN_MS = 10 * 60_000;
+
+/**
  * A HELD Boosted post (creator's "Require approval", or a brand gate) must be
- * at least this far away when a save creates it or moves it: 4 hours.
+ * at least this far away when a save creates it or moves it: 4 hours, plus
+ * HELD_BOOSTED_SAFETY_MARGIN_MS. The copy says "at least 4 hours" and names
+ * the earliest allowed time, which already includes the margin.
  *
  * Approval closes APPROVAL_DEADLINE_LEAD_MS before the earliest posting time,
  * and Swello may post up to SWELLO_MAX_JITTER_MS early, so a held post nearer
@@ -65,7 +74,7 @@ export const BOOSTED_MIN_LEAD_MINUTES = BOOSTED_MIN_LEAD_MS / 60_000;
  * that honest). Ruling 2026-10-17: refuse it up front instead, before anything
  * is sent or charged. Unheld Boosted posts keep the 3-hour minimum.
  */
-export const HELD_BOOSTED_MIN_LEAD_MS = APPROVAL_DEADLINE_LEAD_MS + SWELLO_MAX_JITTER_MS;
+export const HELD_BOOSTED_MIN_LEAD_MS = APPROVAL_DEADLINE_LEAD_MS + SWELLO_MAX_JITTER_MS + HELD_BOOSTED_SAFETY_MARGIN_MS;
 export const HELD_BOOSTED_MIN_LEAD_MINUTES = HELD_BOOSTED_MIN_LEAD_MS / 60_000;
 /** The refusal code for a held Boosted time under HELD_BOOSTED_MIN_LEAD_MS. */
 export const BOOSTED_HELD_MIN_LEAD_CODE = "BOOSTED_HELD_MIN_LEAD_TIME";
@@ -161,13 +170,18 @@ export function leadTimeRefusal(
 export const HELD_BOOSTED_LEAD_RULE =
   "Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away.";
 
+/** An instant as Eastern wall time, e.g. "Oct 17, 4:10 PM ET". Intl only. */
+export const easternInstant = (ms: number) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(ms) + " ET";
+
 /**
  * THE ONE SERVER CHECK for a held Boosted time, shared by every save door
  * (POST /api/posts, PATCH /api/posts/[id] and its Change Time / approval
  * toggle branches, the never-sent reschedule). The composer and the slideout
  * reach the same number through `scheduleLeadTime({ boosted, needsApproval })`.
- * Returns the 400 body when `atMs` is under 4 hours from `nowMs`, else null.
- * Exactly 4 hours is accepted, like the 3-hour door.
+ * Returns the 400 body when `atMs` is under HELD_BOOSTED_MIN_LEAD_MS (4h10m)
+ * from `nowMs`, else null. Exactly the floor is accepted, like the 3-hour door.
+ * The sentence names the earliest allowed time in ET (the server has no zone).
  */
 export function heldBoostedLeadRefusal(
   atMs: number,
@@ -176,7 +190,7 @@ export function heldBoostedLeadRefusal(
   if (atMs - nowMs >= HELD_BOOSTED_MIN_LEAD_MS) return null;
   const lead = scheduleLeadTime({ boosted: true, needsApproval: true });
   return {
-    error: leadTimeRefusal(lead, nowMs),
+    error: leadTimeRefusal(lead, nowMs, easternInstant),
     code: BOOSTED_HELD_MIN_LEAD_CODE,
     earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
   };

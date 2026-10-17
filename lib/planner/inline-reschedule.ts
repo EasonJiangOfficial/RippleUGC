@@ -17,6 +17,7 @@
  */
 
 import { SWELLO_EDITABLE_REMOTE_STATUSES, swelloEditLocked } from "@/lib/swello/edit-lock";
+import { BOOSTED_MIN_LEAD_MINUTES, HELD_BOOSTED_MIN_LEAD_MINUTES } from "@/lib/scheduling/lead-time";
 
 /**
  * Mirrors `editableStatuses` in `app/api/posts/[id]/route.ts`. If that list
@@ -78,4 +79,16 @@ export function canRescheduleInline({
     // Swello moved it past scheduled/queued/assigned: 409 TERMINAL.
     (target.providerStatus != null && !SWELLO_EDITABLE_REMOTE_STATUSES.includes(target.providerStatus)))) return false;
   return !swelloEditLocked(live.map(target => target.remoteScheduledFor), now);
+}
+
+/**
+ * The earliest time the row's calendar offers, in minutes from now: the held
+ * Boosted floor (HELD_BOOSTED_MIN_LEAD_MS, ruling 2026-10-17) for a held
+ * Boosted row, the 3-hour Boosted floor otherwise, and none off the Boosted
+ * rail. The same rule the post page and the slideout pass to the picker, so
+ * the row cannot offer a time PATCH answers 400 BOOSTED_HELD_MIN_LEAD_TIME.
+ */
+export function inlineRescheduleMinLeadMinutes(row: { readonly premiumRail?: boolean | null; readonly status: string }): number {
+  if (row.premiumRail !== true) return 0;
+  return row.status === "PENDING_APPROVAL" ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES;
 }

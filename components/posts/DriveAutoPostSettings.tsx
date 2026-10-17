@@ -95,6 +95,7 @@ import {
 import { accountMatchesRail } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
+import { postNeedsApproval } from "@/lib/approval/gate";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   DRIVE_WINDOW_DEFAULT_END_HOUR,
@@ -170,6 +171,9 @@ interface Campaign {
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
   brandId?: string | null;
+  /** The brand's approval gate (campaign scalars from `/api/campaigns`). */
+  requireApproval?: boolean | null;
+  approvalMode?: string | null;
   brand?: {
     id: string;
     brandName: string | null;
@@ -627,6 +631,9 @@ export function DriveAutoPostSettings({
 
   // ─── Drive campaign derived data ──────────────────────────────────────────
   const driveCampaign = campaigns.find((c) => c.id === driveCampaignId);
+  /** A brand gate holds every import for approval (lib/approval/gate.ts, the
+   *  same predicate the worker uses), so a Boosted import needs the held floor. */
+  const driveImportsHeld = postNeedsApproval(driveCampaign);
   /**
    * Does the BRAND own this campaign's defaultHashtags? Mirrors the server's
    * `isBrandSponsoredReplica` gate (app/api/campaigns/[id]/route.ts), which
@@ -1747,10 +1754,22 @@ export function DriveAutoPostSettings({
                         className="text-xs text-themed-dim"
                         data-testid="drive-rail-scope-note"
                       >
-                        This is the default for every video this folder
-                        auto-posts, and boosted posts are scheduled at least{" "}
-                        {scheduleLeadTime({ boosted: true }).label} ahead so the
-                        partner can deliver them.
+                        {driveImportsHeld ? (
+                          <>
+                            This is the default for every video this folder
+                            auto-posts. This deal needs approval, and approval
+                            closes 3 hours before a boosted post goes out, so
+                            its posts are scheduled at least{" "}
+                            {scheduleLeadTime({ boosted: true, needsApproval: true }).label} ahead.
+                          </>
+                        ) : (
+                          <>
+                            This is the default for every video this folder
+                            auto-posts, and boosted posts are scheduled at least{" "}
+                            {scheduleLeadTime({ boosted: true }).label} ahead so the
+                            partner can deliver them.
+                          </>
+                        )}
                       </p>
                     )}
                     {driveChoicesArePending && (

@@ -33,6 +33,7 @@ import {
   schedules, seedPost, seedWorld, swelloError, SwelloSim, targetStatuses, UNIT, type World,
 } from "./helpers/boosted-lifecycle";
 import { cancelAnswer } from "./helpers/boosted-money";
+import { HELD_BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import {
   approvalRecords, cleanupDoors, creatorText, decisionEmails, discordApprove, discordRejectButton, discordRejectModal, discordSigner,
   namesSwello, routeApproval, SLACK_SECRET, slackApprove, slackRejectModal, slackRequest, slideoutFinalizeBody, workerDeclarations, workerTxCallback,
@@ -892,14 +893,14 @@ describe("8. 'Require approval' off then on around the deadline (spec §2.8, B5)
   });
 
   // Ruling 2026-10-17: a post can be held again only while it is at least 4
-  // hours away (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS). Under that, ON is
+  // hours (+10 min margin) away (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS). Under that, ON is
   // refused up front; the lifecycle suite pins that refusal.
-  it("off, then on again just over 4 hours before posting: the deadline applies again; cancelled once, refunded once, told once", async () => {
+  it("off, then on again just over the 4h10 held floor before posting: the deadline applies again; cancelled once, refunded once, told once", async () => {
     const w = await useWorld();
     const at = boostedSlot(5 * H);
     const { pid } = await heldAtSwello(w, at);
     expect((await toggle(pid, false)).status).toBe(200);
-    travel(at.getTime() - Date.now() - 4 * H - M);
+    travel(at.getTime() - Date.now() - HELD_BOOSTED_MIN_LEAD_MS - M);
     expect(deadline()).toBeGreaterThan(Date.now());
     const held = await toggle(pid, true);
     neverTransportOwned(held);
