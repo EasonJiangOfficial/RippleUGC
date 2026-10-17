@@ -10,6 +10,9 @@
  */
 export const SWELLO_EDIT_LOCK_MS = 2 * 60 * 60_000;
 
+/** Swello statuses a live account may be edited in; must equal `LIVE_REMOTE` in remote-edit.ts (guarded by the same test). */
+export const SWELLO_EDITABLE_REMOTE_STATUSES: readonly string[] = ["scheduled", "queued", "assigned"];
+
 /** True when any returned account time is inside Swello's lock (inclusive, as the server compares). */
 export function swelloEditLocked(times: ReadonlyArray<string | null | undefined>, now: number = Date.now()): boolean {
   return times.some(time => {

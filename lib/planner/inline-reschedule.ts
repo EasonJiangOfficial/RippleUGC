@@ -16,7 +16,7 @@
  * route) can be diffed by eye, and so the rule is testable without a DOM.
  */
 
-import { swelloEditLocked } from "@/lib/swello/edit-lock";
+import { SWELLO_EDITABLE_REMOTE_STATUSES, swelloEditLocked } from "@/lib/swello/edit-lock";
 
 /**
  * Mirrors `editableStatuses` in `app/api/posts/[id]/route.ts`. If that list
@@ -45,9 +45,10 @@ export interface InlineRescheduleArgs {
   readonly publishTransport?: string | null;
   /**
    * The per-account times Swello returned. Accounts whose schedule is dead
-   * (FAILED / CANCELLED) are skipped, as the server skips them.
+   * (FAILED / CANCELLED) are skipped, as the server skips them; at Swello a
+   * live account with no returned time or a non-editable Swello status refuses.
    */
-  readonly targets?: ReadonlyArray<{ readonly status?: string | null; readonly remoteScheduledFor?: string | null }> | null;
+  readonly targets?: ReadonlyArray<{ readonly status?: string | null; readonly remoteScheduledFor?: string | null; readonly providerStatus?: string | null }> | null;
   readonly now?: number;
 }
 
@@ -71,5 +72,10 @@ export function canRescheduleInline({
   // POST_REJECTED) and for any live account inside Swello's 2h lock (423).
   if (publishTransport === "SWELLO" && status === "REJECTED") return false;
   const live = (targets ?? []).filter(target => !["FAILED", "CANCELLED"].includes(target.status ?? ""));
+  if (publishTransport === "SWELLO" && live.some(target =>
+    // No returned time = no Swello receipt for that account: 409 GROUP_NOT_CONFIRMED.
+    !target.remoteScheduledFor || !Number.isFinite(Date.parse(target.remoteScheduledFor)) ||
+    // Swello moved it past scheduled/queued/assigned: 409 TERMINAL.
+    (target.providerStatus != null && !SWELLO_EDITABLE_REMOTE_STATUSES.includes(target.providerStatus)))) return false;
   return !swelloEditLocked(live.map(target => target.remoteScheduledFor), now);
 }

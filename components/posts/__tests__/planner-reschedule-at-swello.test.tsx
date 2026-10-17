@@ -69,6 +69,13 @@ describe("a Boosted row at Swello keeps its change-time control while Swello sti
     expect(within(row).getByTestId("planner-date-cell").querySelectorAll("time")).toHaveLength(2);
   });
 
+  it("an account Swello has not confirmed yet: the chips, and no picker (the server answers 409)", async () => {
+    posts = [post({ scheduledAt: at(26 * HOUR), targets: [target("INSTAGRAM", at(26 * HOUR + 2 * 60_000)), target("TIKTOK", null as unknown as string, { providerStatus: null })] })];
+    const row = await mount();
+    expect(picker(row)).toBeNull();
+    expect(within(row).getByText("Other account times not returned")).toBeInTheDocument();
+  });
+
   it("published: the chips with View post links, and no picker", async () => {
     posts = [post({ status: "PUBLISHED", creativePhase: "POSTED", scheduledAt: at(-20 * HOUR), targets: [
       target("INSTAGRAM", at(-20 * HOUR), { status: "PUBLISHED", providerStatus: "posted", providerPermalink: "https://www.instagram.com/p/x" }),

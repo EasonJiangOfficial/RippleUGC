@@ -3819,7 +3819,7 @@ function Row({
           // One line on a phone ("Requested <time>"), stacked in the DATE column
           // on desktop with the label over the time's text (the picker keeps
           // 16px for its hover icon, hence sm:pl-4).
-          className={`${heldNow ? "col-start-2 col-span-2 row-start-3" : "col-start-3 row-start-2 justify-end"} sm:col-start-4 sm:col-span-1 sm:row-start-1 sm:justify-start min-w-0 flex flex-row items-baseline whitespace-nowrap sm:flex-col sm:items-start`}
+          className={`${heldNow ? "col-start-2 col-span-2 row-start-3" : "col-start-3 row-start-2 justify-end"} sm:col-start-4 sm:col-span-1 sm:row-start-1 sm:justify-start min-w-0 flex flex-row items-baseline gap-1.5 whitespace-nowrap sm:flex-col sm:items-start sm:gap-0`}
           // Same guards as the DATE cell above: no row drag, no slide-out.
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
