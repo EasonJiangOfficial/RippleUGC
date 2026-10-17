@@ -598,6 +598,48 @@ it("feed guard refuses an unresolved cancellation and preserves frozen/manual fa
     ),
   ).toBe(false);
 });
+// Production 2026-10-17: every post with a Change Time / caption edit stayed
+// unlinked, so its views and payouts never attached. A settled edit of THIS
+// schedule must not block; one still on the wire must, until it settles.
+it("an edited post links once its edit settles, and stays on the feed metrics path", async () => {
+  const row = await tracked();
+  const op = await db.swelloOperation.findFirstOrThrow({
+    where: { scheduledPostId: pid, remoteAccountId: 8101 },
+  });
+  const requestBody = { scheduleOperationId: op.id, patch: { scheduled_for: posted }, platform: "instagram" };
+  const edit = await db.swelloOperation.create({
+    data: {
+      scheduledPostId: pid,
+      accountMappingId: op.accountMappingId,
+      action: "PATCH",
+      revision: 1,
+      requestBody,
+      requestHash: createHash("sha256").update(canonicalSwelloRequest(requestBody)).digest("hex"),
+      clientReference: "edit-link",
+      idempotencyKey: "edit-link",
+      remoteAccountId: 8101,
+      remoteContentId: op.remoteContentId,
+      remotePostId: op.remotePostId,
+      state: "RECEIPT_PENDING",
+    },
+  });
+  await syncSwelloPostStatuses({ fetch: provider() });
+  expect((await db.platformPost.findUniqueOrThrow({ where: { id: row.id } })).scheduledPostTargetId).toBeNull();
+  expect(await link()).toBe(false);
+  await db.swelloOperation.update({ where: { id: edit.id }, data: { state: "RECEIPT_CONFIRMED", receiptConfirmedAt: new Date() } });
+  await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null } });
+  // The periodic reconcile (every status tick, no age bound) picks it up.
+  expect(await reconcileSwelloPlatformPostLinks({ deadline: Date.now() + 10000, shouldContinue: () => true })).toBe(1);
+  expect((await db.platformPost.findUniqueOrThrow({ where: { id: row.id } })).scheduledPostTargetId).toBeTruthy();
+  expect(await db.$transaction((tx) => isVerifiedSwelloMetricsOriginInTx(tx, row.id))).toBe(true);
+  const result = await feed([{ id: "fixture", sourceId: "998877", url: row.permalinkUrl, postedAt: row.postedAt, caption: null, thumbnail: null, mediaType: "VIDEO", views: 700, likes: null, comments: null, shares: null }]);
+  expect(result.updated).toBe(1);
+  expect((await db.platformPost.findUniqueOrThrow({ where: { id: row.id } })).viewCount).toBe(700);
+  // A tampered body (hash no longer matches) is not proof of a settled edit.
+  await db.swelloOperation.update({ where: { id: edit.id }, data: { requestBody: { ...requestBody, patch: { caption: "forged" } } } });
+  expect(await db.$transaction((tx) => isVerifiedSwelloMetricsOriginInTx(tx, row.id))).toBe(false);
+  expect(await link()).toBe(false);
+});
 it("old linked rows freeze at their original date without rewriting pay or observations", async () => {
   const row = await tracked("fixture", {
     postedAt: new Date("2026-08-01T00:00:00Z"),
