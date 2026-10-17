@@ -100,6 +100,19 @@ export function losesDiscordAccess(user: DiscordAccessUser | null | undefined, n
 }
 
 /**
+ * True iff this user is a CREATOR CUSTOMER in their own right: creator-capable
+ * and paying (`sub_`) or on a live trial. The role reconciler asks this of a
+ * seated EDITOR: an editor who is also a creator customer holds BOTH Discord
+ * roles (owner 2026-10-17, for an editor who is also a UGC creator: "I want
+ * both of em"). Effective plan, never the stored column, as above.
+ */
+export function isCreatorCustomer(user: DiscordAccessUser | null | undefined, now: Date = new Date()): boolean {
+  if (!user || !isCreatorCapable(user)) return false;
+  if (typeof user.stripeSubscriptionId === "string" && user.stripeSubscriptionId.startsWith("sub_")) return true;
+  return resolveEffectivePlan(user, now) !== "FREE";
+}
+
+/**
  * Batch read: `discordUserId -> userId` for every linked id that loses access.
  * A failed read returns NULL (unknown): nobody is removed on a DB blip, and the
  * caller withholds the linked members from provisioning instead.

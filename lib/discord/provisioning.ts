@@ -49,6 +49,8 @@ import { createOwnedChannel } from "./create-owned-channel";
 import { roomPurposePatch } from "./room-purpose";
 import { ensureEligibleEditingRole, loadEditingEligibleDiscordIds, loadConfirmedLiteDiscordIds, removeConfirmedLiteEditingChannel } from "./editing-entitlement";
 import {
+  DISCORD_ACCESS_USER_SELECT,
+  isCreatorCustomer,
   MAX_REVOCATIONS_PER_TICK,
   revokeFreeTierMembers,
   revokeUnlinkedMembers,
@@ -603,11 +605,22 @@ export async function reconcileMemberRole(
   discordUserId: string,
   isEditor: boolean,
   budget: number,
+  /**
+   * A seated editor who is ALSO a creator customer (`isCreatorCustomer`) keeps
+   * the creator role beside the editor role (owner 2026-10-17). Ignored for a
+   * non-editor, who always holds the creator role. The editor role stays the
+   * seat's alone: it reads every creator's editing channel, so nothing else
+   * may grant it, and a hand-added one on an unseated member is still removed.
+   */
+  alsoCreator: boolean = false,
 ): Promise<RoleReconcileResult> {
   const editorRole = discordEditorRoleId();
   const creatorRole = discordCreatorRoleId();
-  const desired = isEditor ? editorRole : creatorRole;
-  const stale = isEditor ? creatorRole : editorRole;
+  const wantsCreator = !isEditor || alsoCreator;
+  const desired = [isEditor ? editorRole : null, wantsCreator ? creatorRole : null]
+    .filter((id): id is string => id !== null);
+  const stale = [isEditor ? null : editorRole, wantsCreator ? null : creatorRole]
+    .filter((id): id is string => id !== null && !desired.includes(id));
 
   // ⚠️ ABSENT `roles` IS NOT "HAS NO ROLES". Discord always sends the array on
   // a guild member, but a partial/garbled payload must not be read as "they
@@ -616,14 +629,14 @@ export async function reconcileMemberRole(
   // nothing, and let the next tick decide on a well-formed payload.
   const actual = member.roles;
   if (!Array.isArray(actual)) {
-    return { writes: 0, granted: desired !== null };
+    return { writes: 0, granted: desired.length > 0 };
   }
 
-  const needsGrant = desired !== null && !actual.includes(desired);
-  const needsRevoke = stale !== null && actual.includes(stale);
-  if (!needsGrant && !needsRevoke) {
+  const toGrant = desired.filter((id) => !actual.includes(id));
+  const toRevoke = stale.filter((id) => actual.includes(id));
+  if (toGrant.length === 0 && toRevoke.length === 0) {
     // The overwhelmingly common case, and the whole point: no request at all.
-    return { writes: 0, granted: desired !== null && actual.includes(desired) };
+    return { writes: 0, granted: desired.length > 0 };
   }
   if (budget <= 0) {
     // Out of per-tick budget. Not a failure and not an error — the next tick
@@ -633,18 +646,18 @@ export async function reconcileMemberRole(
   }
 
   let writes = 0;
-  let granted = desired !== null && actual.includes(desired);
+  // True once every desired role is held. A revoke that fails or runs out of
+  // budget leaves it as the listing said.
+  let granted = desired.length > 0 && toGrant.length === 0;
 
   // REVOKE FIRST. If the budget runs out between the two, the safer half to
   // have completed is the one that removes access, not the one that adds it.
-  if (needsRevoke && writes < budget) {
+  // Each role is either desired or stale, never both, so this is still at most
+  // one revoke plus one grant.
+  for (const role of toRevoke) {
+    if (writes >= budget) return { writes, granted };
     writes++;
-    const res = await removeGuildMemberRole(
-      config.botToken,
-      config.guildId,
-      discordUserId,
-      stale as string,
-    );
+    const res = await removeGuildMemberRole(config.botToken, config.guildId, discordUserId, role);
     if (!res.ok) {
       console.error(
         `[discord/provisioning] could not remove a stale role from ${discordUserId}: ` +
@@ -654,27 +667,22 @@ export async function reconcileMemberRole(
     }
   }
 
-  if (needsGrant && writes < budget) {
+  for (const role of toGrant) {
+    if (writes >= budget) return { writes, granted };
     writes++;
-    const res = await addGuildMemberRole(
-      config.botToken,
-      config.guildId,
-      discordUserId,
-      desired as string,
-    );
+    const res = await addGuildMemberRole(config.botToken, config.guildId, discordUserId, role);
     if (!res.ok) {
+      const which = role === editorRole ? "editor" : "creator";
       console.error(
-        `[discord/provisioning] could not grant the ${isEditor ? "editor" : "creator"} ` +
-          `role to ${discordUserId}: ${res.failure.kind}. Check ` +
-          `${isEditor ? "DISCORD_EDITOR_ROLE_ID" : "DISCORD_CREATOR_ROLE_ID"} and that ` +
+        `[discord/provisioning] could not grant the ${which} role to ${discordUserId}: ` +
+          `${res.failure.kind}. Check DISCORD_${which.toUpperCase()}_ROLE_ID and that ` +
           "the bot's own role is ABOVE it in the guild's role list.",
       );
       return { writes, granted, failure: res.failure };
     }
-    granted = true;
   }
 
-  return { writes, granted };
+  return { writes, granted: desired.length > 0 };
 }
 
 /**
@@ -797,9 +805,11 @@ async function provisionMemberChannelsLocked(
   //        promoted to editor next month must still get the role, and that
   //        member's channels already exist. See `grantEditorRole`.
   // An editor gets the EDITOR role; everybody else gets the CREATOR role
-  // (owner-supplied id, 2026-08-14). Exclusive on purpose: the two roles are
-  // labels for "which side of the marketplace are you on", and holding both
-  // would make every roster and every @mention ambiguous.
+  // (owner-supplied id, 2026-08-14). The one exception is a seated editor who
+  // is ALSO a creator customer (paying or on a live trial): they are on both
+  // sides of the marketplace, so they hold both roles (owner 2026-10-17). An
+  // editor APPLICANT holds no seat yet, so they keep the creator role and lose
+  // a hand-added editor role until the owner approves them in Admin > Editors.
   //
   // ⚠️ RECONCILED, NOT GRANTED. It runs on EVERY tick including for members
   // whose channels already exist — somebody's first Ripple campaign happens
@@ -809,12 +819,17 @@ async function provisionMemberChannelsLocked(
   // The caller's tick/OAuth snapshot is not authority for role or room access.
   const editingEligible = !isEditor &&
     (await loadEditingEligibleDiscordIds([discordUserId], now)).has(discordUserId);
+  const alsoCreator = isEditor && isCreatorCustomer(
+    await prisma.user.findUnique({ where: { discordUserId }, select: DISCORD_ACCESS_USER_SELECT }),
+    now,
+  );
   const roleResult = await reconcileMemberRole(
     config,
     member,
     discordUserId,
     isEditor,
     roleBudget,
+    alsoCreator,
   );
   const editorRoleGranted = roleResult.granted;
   // ⚠️ ONLY A RATE LIMIT STOPS THE TICK. The distinction is load-bearing in
