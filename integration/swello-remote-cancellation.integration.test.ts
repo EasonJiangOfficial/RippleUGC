@@ -331,14 +331,16 @@ describe("remote cancellation with real journal and bounded refunds", () => {
   });
   it("pre-send editor hold refuses while stored proof can finalize after a later edit hold", async () => {
     await accepted(); const fetcher = provider();
-    await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "EDITING" } });
+    // Owner, 2026-10-13 (#1779): the Editing column is a label. The named job's
+    // clock is the hold, so the cancel refuses only while the clock is set.
+    await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "EDITING", editDeliveryDueAt: new Date(Date.now() + 86_400_000) } });
     await expect(cancel(fetcher)).rejects.toMatchObject({ reason: "EDITOR_ACTIVE" });
     expect(fetcher).not.toHaveBeenCalled();
-    await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "FILMING" } });
+    // The job ends; the card stays in Editing and holds nothing.
+    await db.scheduledPost.update({ where: { id: postId }, data: { editDeliveryDueAt: null } });
     const original = refunds.refundCreditsInTx;
     vi.spyOn(refunds, "refundCreditsInTx").mockImplementationOnce(async () => { throw new Error("synthetic failure"); }).mockImplementation(original);
     await expect(cancel(fetcher)).rejects.toThrow("synthetic failure");
-    await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "EDITING" } });
     const edit = await db.editRequest.create({ data: { creatorUserId: uid, scheduledPostId: postId, referenceVideoId: "synthetic-reference", claimDeadlineAt: new Date(Date.now() + 86_400_000), status: "CLAIMED", editorUserId: admin, claimedAt: new Date(), creditsCharged: 4 } });
     const account = await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } });
     await db.$transaction(tx => postCreditEntryInTx(tx, { creditAccountId: account.id, type: "DEBIT", amountCredits: -4, refType: "EDIT_REQUEST", refId: edit.id, action: "EDIT", idempotencyKey: `${uid}:edit` }));
