@@ -207,6 +207,32 @@ export function latestSwelloEditIntent(previous: ReadonlyArray<Pick<SwelloOperat
   return Object.assign({}, ...carried.map(revision => editFields((ops(revision)[0].requestBody as Prisma.JsonObject | null)?.edit)), editFields(edit));
 }
 
+const captionFields = (value: unknown): Edit => { const { description, hashtags } = editFields(value); return { ...(description !== undefined ? { description } : {}), ...(hashtags !== undefined ? { hashtags } : {}) }; };
+/** The caption fields an account holds from a caption PATCH it confirmed: what
+ * it was sent (`sent`). A row journalled before `sent` existed sent every
+ * account the group's `edit` (the post row filled the rest). */
+const heldCaptionOf = (op: Pick<SwelloOperation, "requestBody">): Edit => {
+  const body = op.requestBody as Prisma.JsonObject | null;
+  return body?.sent && typeof body.sent === "object" ? captionFields(body.sent) : captionFields(body?.edit);
+};
+type CaptionOp = Pick<SwelloOperation, "action" | "accountMappingId" | "revision" | "state" | "refusalCode" | "leaseExpiresAt" | "requestBody">;
+/** The caption fields ONE account is sent. A revision it confirmed while another
+ * account refused never reaches the post row (written only when every account
+ * confirms), so building its caption from the post row would revert it at
+ * Swello. So: what the account holds (its newest confirmed caption PATCH, else
+ * the post row), overlaid with each newer revision's own change (`change`) still
+ * unconfirmed, parked or superseded somewhere, overlaid with this edit. A
+ * revision refused everywhere it is not confirmed carries nothing. */
+export function swelloAccountCaptionIntent(previous: readonly CaptionOp[], edit: Edit, accountMappingId: string): Edit {
+  const held = previous.filter(op => op.accountMappingId === accountMappingId && op.state === "RECEIPT_CONFIRMED" && patchOf(op).caption !== undefined).sort((a, b) => b.revision - a.revision)[0];
+  const since = held?.revision ?? 0;
+  const revisions = [...new Set(previous.map(op => op.revision))].filter(revision => revision > since).sort((a, b) => a - b);
+  const inFlight = revisions.filter(revision => previous.some(op => op.revision === revision && (isPendingSwelloEdit(op) || op.refusalCode === "SUPERSEDED")));
+  // `change` is the creator's own change; a row without it has only the merged `edit`.
+  const changeOf = (revision: number) => { const body = previous.find(op => op.revision === revision)!.requestBody as Prisma.JsonObject | null; return captionFields(body?.change ?? body?.edit); };
+  return Object.assign(held ? heldCaptionOf(held) : {}, ...inFlight.map(changeOf), captionFields(edit));
+}
+
 /** The PATCH fields an edit changes itself. Its `carried` fields were checked
  * when the older edit was saved: no new 3h lead or entitlement check (a caption
  * fix minutes after a move to "3h from now" must not be refused for lead). */
@@ -245,10 +271,16 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
     // The full latest intent; each account is sent the part it lacks (a dead
     // group is re-sent from the post row as a new revision).
     const intent = group.dead ? edit : latestSwelloEditIntent(previous, edit);
-    const full = patchSchema.parse({
-      ...(intent.description !== undefined || intent.hashtags !== undefined ? { caption: buildFinalCaption(intent.description !== undefined ? intent.description : group.post.description, intent.hashtags !== undefined ? intent.hashtags : group.post.hashtags, group.campaign!.defaultHashtags) } : {}),
-      ...(intent.scheduledAt !== undefined ? { scheduled_for: intent.scheduledAt } : {}),
+    // The caption fields an intent resolves to (the post row fills the rest).
+    const captionOf = (values: Edit) => ({ description: values.description !== undefined ? values.description : group.post.description, hashtags: values.hashtags !== undefined ? values.hashtags : group.post.hashtags });
+    const fullOf = (values: Edit) => patchSchema.parse({
+      ...(values.description !== undefined || values.hashtags !== undefined ? { caption: buildFinalCaption(captionOf(values).description, captionOf(values).hashtags, group.campaign!.defaultHashtags) } : {}),
+      ...(values.scheduledAt !== undefined ? { scheduled_for: values.scheduledAt } : {}),
     });
+    const full = fullOf(intent);
+    // What ONE account is sent: its own confirmed caption fields are never
+    // reverted by the post row (swelloAccountCaptionIntent).
+    const accountIntent = (accountMappingId: string): Edit => ({ ...(intent.scheduledAt !== undefined ? { scheduledAt: intent.scheduledAt } : {}), ...swelloAccountCaptionIntent(previous, edit, accountMappingId) });
     const carried = Object.keys(full).filter(key => key === "caption" ? edit.description === undefined && edit.hashtags === undefined : edit.scheduledAt === undefined);
     const own = Object.keys(full).filter(key => !carried.includes(key));
     // `patch`: what this edit changes itself, checked as before; `full` is sent.
@@ -264,7 +296,7 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
     // a resend can clear (400/401/404/429/503): then it is a fresh attempt
     // (B3), and a parked 429/503 of it is superseded. LOCKED replays.
     // Each account was sent its own part of `full` (swelloAccountPatch).
-    const replays = (op: SwelloOperation) => { const sent = patchOf(op); return own.every(key => key in sent) && canonicalSwelloRequest(sent) === canonicalSwelloRequest(Object.fromEntries(Object.keys(sent).map(key => [key, full[key as keyof Patch]]))); };
+    const replays = (op: SwelloOperation) => { const sent = patchOf(op), mine = fullOf(accountIntent(op.accountMappingId)); return own.every(key => key in sent) && canonicalSwelloRequest(sent) === canonicalSwelloRequest(Object.fromEntries(Object.keys(sent).map(key => [key, mine[key as keyof Patch]]))); };
     if (latest.length && !latest.some(op => op.state === "REFUSED" && op.refusalCode !== "LOCKED") && latest.every(replays)) return { ids: latest.map(op => op.id), offAccounts };
     // Only an edit that may still be on its way holds this one off, for a
     // known wait (swelloEditWaitMs).
@@ -284,8 +316,10 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
       if (Date.parse(priorScheduledTimes[priorScheduledTimes.length - 1]) - Date.now() <= LOCK_MS) return refuse("LOCKED");
       const priorCaptions = [(schedule.requestBody as Prisma.JsonObject).caption, ...previous.filter(op => op.accountMappingId === schedule.accountMappingId).map(op => ((op.requestBody as Prisma.JsonObject).patch as Prisma.JsonObject)?.caption)].filter((caption): caption is string => typeof caption === "string");
       // `edit` stays the full intent: the post row takes it once every account confirms.
-      const sent = swelloAccountPatch(full, own, previous.filter(op => op.accountMappingId === schedule.accountMappingId));
-      const op = await prepareSwelloOperationInTx(tx, { ...scope, accountMappingId: schedule.accountMappingId, action: "PATCH", revision: revision + 1, requestBody: { patch: sent.patch, ...(sent.carried.length ? { carried: sent.carried } : {}), priorScheduledTimes, priorCaptions, platform: source.platform.toLowerCase(), scheduleOperationId: schedule.id, edit: JSON.parse(JSON.stringify(intent)) } });
+      // `sent` records the caption fields this account then holds, for the next edit.
+      const mine = accountIntent(schedule.accountMappingId);
+      const sent = swelloAccountPatch(fullOf(mine), own, previous.filter(op => op.accountMappingId === schedule.accountMappingId));
+      const op = await prepareSwelloOperationInTx(tx, { ...scope, accountMappingId: schedule.accountMappingId, action: "PATCH", revision: revision + 1, requestBody: { patch: sent.patch, ...(sent.carried.length ? { carried: sent.carried } : {}), ...(sent.patch.caption !== undefined ? { sent: JSON.parse(JSON.stringify(captionOf(mine))) } : {}), priorScheduledTimes, priorCaptions, platform: source.platform.toLowerCase(), scheduleOperationId: schedule.id, edit: JSON.parse(JSON.stringify(intent)), change: JSON.parse(JSON.stringify(editFields(edit))) } });
       result.push(op.id);
     }
     return { ids: result, offAccounts };
