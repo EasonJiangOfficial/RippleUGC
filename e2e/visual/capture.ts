@@ -1807,6 +1807,21 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // Owner 2026-10-17: once approved and scheduled, the toggle reads ON but is
+    // greyed out with one line saying why (the route 409s switching it off).
+    slug: "planner-existing-approval-approved-locked",
+    path: "/review/harness/planner-creator-approval?state=existing-approved",
+    settleMs: 600,
+    action: async (page) => {
+      // Centred, not "if needed": at desktop height the row sits on the fold,
+      // so "if needed" leaves the helper line cut off below it.
+      await page
+        .getByTestId("existing-creator-require-approval-toggle")
+        .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(150);
+    },
+  },
+  {
     // The held post at the toggle. Its companion `-banner` capture below shows
     // the release control on the SAME post — the two together are the "both
     // ways out" evidence; the slide-out scrolls internally, so no single
