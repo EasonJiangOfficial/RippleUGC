@@ -225,7 +225,15 @@ interface ApiCampaign {
   name: string;
   color: string | null;
   brandId: string | null;
-  brand?: { id: string; brandName: string | null } | null;
+  brand?: { id: string; brandName: string | null; orgType?: string | null } | null;
+  /**
+   * The approval gate (lib/approval/gate.ts). GET /api/campaigns spreads the
+   * raw row and selects `brand.orgType`, so these already ride the wire. The
+   * row's change-time floor reads them: a FAILED Boosted row the save re-holds
+   * needs the held 4-hour floor (`inlineRescheduleMinLeadMinutes`).
+   */
+  requireApproval?: boolean | null;
+  approvalMode?: string | null;
   /**
    * Daily video target — drives placeholder-row generation for the
    * NOT_STARTED section. The API already returns this field from GET
@@ -355,6 +363,8 @@ interface ApiPost {
    * `stampPremiumRail` contract, resolved for display by `rowBoostedFor`.
    */
   premiumRail?: boolean | null;
+  /** The creator's "Require approval before publishing" column (full row on the wire). */
+  creatorRequireApproval?: boolean | null;
 }
 
 /**
@@ -1059,6 +1069,13 @@ export function PostPlannerTable({
       if (!campaignId) return null;
       return campaigns.find((c) => c.id === campaignId)?.brandId ?? null;
     },
+    [campaigns],
+  );
+
+  /** The row's campaign for its approval gate: null = none, undefined = not on the board. */
+  const campaignFor = useCallback(
+    (campaignId: string | null | undefined): ApiCampaign | null | undefined =>
+      campaignId ? campaigns.find((c) => c.id === campaignId) : null,
     [campaigns],
   );
 
@@ -2719,6 +2736,7 @@ export function PostPlannerTable({
                   campaignName={campaignNameFor(post.campaignId)}
                   rowBoosted={rowBoostedFor(post)}
                   brandId={campaignBrandIdFor(post.campaignId)}
+                  campaign={campaignFor(post.campaignId)}
                   isPlaceholder={isPlaceholderRow(post.id)}
                   onDeleteRequest={() =>
                     handleRowDeleteRequest(post as ApiPost)
@@ -2947,6 +2965,7 @@ export function PostPlannerTable({
                     campaignNameFor={campaignNameFor}
                     rowBoostedFor={rowBoostedFor}
                     campaignBrandIdFor={campaignBrandIdFor}
+                    campaignFor={campaignFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
@@ -3237,6 +3256,8 @@ interface BrandTableProps {
   rowBoostedFor: (post: RowRailSource) => boolean;
   /** Campaign org lookup — scopes the row's send-clips gate. */
   campaignBrandIdFor: (campaignId: string | null | undefined) => string | null;
+  /** Campaign lookup for the row's approval gate (its change-time floor). */
+  campaignFor: (campaignId: string | null | undefined) => ApiCampaign | null | undefined;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
   /** FIX 2 — row-level X icon → request delete (placeholder/dialog/optimistic). */
   onDeleteRequest: (post: ApiPost) => void;
@@ -3261,6 +3282,7 @@ function BrandTable({
   campaignNameFor,
   rowBoostedFor,
   campaignBrandIdFor,
+  campaignFor,
   pendingPhase,
   onDeleteRequest,
   isShowAll: isShowAllProp,
@@ -3350,6 +3372,7 @@ function BrandTable({
                     campaignName={campaignNameFor(post.campaignId)}
                     rowBoosted={rowBoostedFor(post)}
                     brandId={campaignBrandIdFor(post.campaignId)}
+                    campaign={campaignFor(post.campaignId)}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
                   />
@@ -3414,6 +3437,12 @@ interface RowProps {
   readonly campaignName: string | null;
   /** The post's campaign org — scopes the row's send-clips gate. */
   readonly brandId?: string | null;
+  /**
+   * The post's campaign as the board loaded it: null = no campaign, undefined
+   * = not on the board. Its approval gate decides whether a new time re-holds
+   * a FAILED Boosted row, and so the calendar's floor.
+   */
+  readonly campaign?: ApiCampaign | null;
   /**
    * ⛳ IS THIS ROW BOOSTED? (owner, 2026-08-14 — "the boosted ones should look
    * different"). Renders `BoostedMark` beside the campaign tag and tints the
@@ -3510,6 +3539,7 @@ function Row({
   campaignName,
   rowBoosted,
   brandId,
+  campaign,
   isPlaceholder,
   onDeleteRequest,
   dragAttrs,
@@ -3590,8 +3620,9 @@ function Row({
     <DateTimePicker
       value={toLocalDatetimeValue(post.scheduledAt)}
       onChange={onScheduleChange}
-      // A held Boosted row needs the held floor (lead-time.ts), Boosted 3h.
-      minLeadMinutes={isPlaceholder ? 0 : inlineRescheduleMinLeadMinutes(post)}
+      // A row this save leaves held (held now, or a FAILED row it re-holds)
+      // needs the held floor (lead-time.ts), Boosted 3h otherwise.
+      minLeadMinutes={isPlaceholder ? 0 : inlineRescheduleMinLeadMinutes(post, campaign)}
       // This onChange SAVES (a reschedule). Owner, 2026-10-16: "it's
       // changing and confirming without me clicking done".
       commitOnDone

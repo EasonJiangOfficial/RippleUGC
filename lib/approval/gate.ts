@@ -101,3 +101,23 @@ export function postNeedsApproval(
   if (campaign != null && campaign.brandId != null) return false;
   return post?.creatorRequireApproval === true;
 }
+
+/**
+ * Does a NEW TIME, and nothing else, leave this post HELD? The rule every
+ * `{ scheduledAt }` save applies, so the client's floor and the server's
+ * refusal (lead-time.ts heldBoostedLeadRefusal) read one predicate:
+ *   - PENDING_APPROVAL stays held;
+ *   - FAILED re-derives its hold from its own creator flag and its campaign:
+ *     the PATCH re-queue (`isReschedule` -> `reHoldForApproval`), the dead
+ *     Swello group (`holdDeadSwelloGroupForApproval`) and the never-sent
+ *     reschedule (lib/swello/reschedule-never-sent.ts, which calls this);
+ *   - every other status keeps its state. A new time never adds a hold by
+ *     itself, and a REJECTED post given only a time is not re-queued.
+ */
+export function rescheduleLeavesHeld(
+  campaign: ApprovalCampaignInput | null | undefined,
+  post: { readonly status: string } & CreatorApprovalPostInput,
+): boolean {
+  if (post.status === "PENDING_APPROVAL") return true;
+  return post.status === "FAILED" && postNeedsApproval(campaign, post);
+}

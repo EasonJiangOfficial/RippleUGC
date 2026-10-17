@@ -1440,6 +1440,20 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+  // A FAILED row that a new time RE-HOLDS (creator approval on): the row's
+  // calendar refuses "In 3 hours" with the HELD floor's sentence (4h10m), the
+  // same rule PATCH answers 400 BOOSTED_HELD_MIN_LEAD_TIME with (#1802 gap).
+  {
+    slug: "planner-held-boosted-board-rehold-picker",
+    path: "/review/harness/planner-held-boosted?state=board",
+    settleMs: 900,
+    action: async (page: Page) => {
+      await page.getByTestId("planner-row").filter({ hasText: "a new time holds it again" }).getByRole("button", { name: /Change date and time/ }).click();
+      await page.getByRole("button", { name: "In 3 hours" }).click();
+      await page.getByTestId("datetime-lead-error").waitFor();
+      await page.waitForTimeout(300);
+    },
+  },
   ...(["held", "too-late", "closing", "at-swello", "refused"] as const).map((state) => ({
     slug: `planner-held-boosted-${state}`,
     path: `/review/harness/planner-held-boosted?state=${state}`,

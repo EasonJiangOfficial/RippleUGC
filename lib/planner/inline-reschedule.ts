@@ -18,6 +18,7 @@
 
 import { SWELLO_EDITABLE_REMOTE_STATUSES, swelloEditLocked } from "@/lib/swello/edit-lock";
 import { BOOSTED_MIN_LEAD_MINUTES, HELD_BOOSTED_MIN_LEAD_MINUTES } from "@/lib/scheduling/lead-time";
+import { rescheduleLeavesHeld, type ApprovalCampaignInput } from "@/lib/approval/gate";
 
 /**
  * Mirrors `editableStatuses` in `app/api/posts/[id]/route.ts`. If that list
@@ -83,12 +84,28 @@ export function canRescheduleInline({
 
 /**
  * The earliest time the row's calendar offers, in minutes from now: the held
- * Boosted floor (HELD_BOOSTED_MIN_LEAD_MS, ruling 2026-10-17) for a held
- * Boosted row, the 3-hour Boosted floor otherwise, and none off the Boosted
- * rail. The same rule the post page and the slideout pass to the picker, so
- * the row cannot offer a time PATCH answers 400 BOOSTED_HELD_MIN_LEAD_TIME.
+ * Boosted floor (HELD_BOOSTED_MIN_LEAD_MS, ruling 2026-10-17) when the save
+ * leaves the row held, the 3-hour Boosted floor otherwise, and none off the
+ * Boosted rail. "Held" is the server's own predicate (`rescheduleLeavesHeld`):
+ * a PENDING_APPROVAL row, and a FAILED row that the save RE-HOLDS (its creator
+ * flag, or a brand gate on its campaign). So the row cannot offer a time PATCH
+ * answers 400 BOOSTED_HELD_MIN_LEAD_TIME.
+ *
+ * `campaign` is the row's campaign as the board loaded it. `undefined` on a
+ * row that has a campaign means the board does not have it (archived, or not
+ * loaded yet): its gate cannot be proven open, so a FAILED row takes the held
+ * floor. Too strict by at most 70 minutes, never a time the server refuses.
  */
-export function inlineRescheduleMinLeadMinutes(row: { readonly premiumRail?: boolean | null; readonly status: string }): number {
+export function inlineRescheduleMinLeadMinutes(
+  row: {
+    readonly premiumRail?: boolean | null;
+    readonly status: string;
+    readonly campaignId?: string | null;
+    readonly creatorRequireApproval?: boolean | null;
+  },
+  campaign?: ApprovalCampaignInput | null,
+): number {
   if (row.premiumRail !== true) return 0;
-  return row.status === "PENDING_APPROVAL" ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES;
+  const unknownGate = row.status === "FAILED" && row.campaignId != null && campaign === undefined;
+  return unknownGate || rescheduleLeavesHeld(campaign, row) ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES;
 }

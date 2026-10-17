@@ -128,6 +128,18 @@ export function heldBoardPosts() {
       sortOrder: 5000,
       targets: [target("TIKTOK", "ripple.tt", { status: "FAILED", providerStatus: "failed" })],
     }),
+    // Never sent and FAILED, with the creator's approval on: a new time RE-HOLDS
+    // it, so its calendar starts at the held 4h10m floor, not 3h (#1802 gap).
+    row({
+      id: "p-failed-rehold",
+      status: "FAILED",
+      publishTransport: "SWELLO_PENDING",
+      description: "Failed, needs approval: a new time holds it again",
+      scheduledAt: at(-2 * HOUR),
+      sortOrder: 5500,
+      creatorRequireApproval: true,
+      targets: [target("TIKTOK", "ripple.tt", { status: "FAILED" })],
+    }),
     row({
       id: "p-normal",
       premiumRail: false,
