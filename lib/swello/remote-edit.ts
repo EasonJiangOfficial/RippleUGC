@@ -4,7 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
 import { buildFinalCaption } from "@/lib/posts/final-caption";
-import { canonicalSwelloRequest, lockSwelloOperationScopeInTx, prepareSwelloOperationInTx, claimSwelloOperationInTx, SwelloJournalRefusal } from "./operation-journal";
+import { canonicalSwelloRequest, lockSwelloOperationScopeInTx, prepareSwelloOperationInTx, claimSwelloOperationInTx, SwelloJournalRefusal, SWELLO_LEASE_MS } from "./operation-journal";
 import { authorizeSwelloSchedule, parseSwelloScheduleAuthorization, SwelloAuthorizationRefusal } from "./authorization";
 import { swelloScheduleDispatchConfig, type SwelloConfig } from "./config";
 import { SwelloClient } from "./client";
@@ -19,7 +19,7 @@ import { retireDeadSwelloGroupInTx } from "./remote-cancellation";
 import { SwelloScheduleRefusal } from "./schedule-snapshot";
 import { dispatchSwelloSchedule } from "./dispatcher";
 import { swelloRefusalCopy } from "./refusal-copy";
-import { easternLabel, isApprovalTooLate, isParkedSwelloEdit } from "./approval-deadline";
+import { easternLabel, isApprovalTooLate, isParkedSwelloEdit, isPendingSwelloEdit } from "./approval-deadline";
 
 const TX = { maxWait: 5_000, timeout: 10_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
@@ -34,9 +34,10 @@ const LIVE_REMOTE = ["scheduled", "queued", "assigned"];
 /** Swello locks a post 2h before its jittered time (423). */
 const LOCK_MS = 2 * 60 * 60_000;
 /** `reason` is a machine code; its creator copy is swelloRefusalCopy(reason)
- * (lib/swello/refusal-copy.ts). The message never reaches a creator. */
+ * (lib/swello/refusal-copy.ts), or swelloWaitCopy(waitMs) for a
+ * MUTATION_PENDING that knows its wait. The message never reaches a creator. */
 export class SwelloEditRefusal extends Error {
-  constructor(readonly reason: string) { super(`Swello edit refused: ${reason}`); }
+  constructor(readonly reason: string, readonly waitMs?: number) { super(`Swello edit refused: ${reason}`); }
 }
 const refuse = (reason: string): never => { throw new SwelloEditRefusal(reason); };
 async function assertRescheduleEntitlement(tx: Prisma.TransactionClient, userId: string, patch: Patch) {
@@ -56,20 +57,25 @@ export function validateSwelloEdit(value: unknown, now = new Date()): Patch {
   return patch;
 }
 export { isSettledSwelloEdit };
-type Intent = { remotePostId: string; remoteContentId: number; remoteAccountId: number; platform: string; patch: Patch; priorScheduledTimes: string[]; priorCaptions?: string[] };
+/** `carried`: patch fields this edit does not change itself, carried from an
+ * older unconfirmed or superseded edit (latestSwelloEditIntent). They must
+ * show in the readback but prove nothing: Swello may have held them already. */
+type Intent = { remotePostId: string; remoteContentId: number; remoteAccountId: number; platform: string; patch: Patch; carried?: string[]; priorScheduledTimes: string[]; priorCaptions?: string[] };
 const easternDate = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 /** A desired-window match alone is not proof: every previously observed time
- * is excluded. No updated_at/metrics watermark or PATCH envelope is assumed. */
+ * is excluded. No updated_at/metrics watermark or PATCH envelope is assumed.
+ * The proof comes from the edit's own fields; a carried field only has to show. */
 export function evaluateSwelloEditReadback(intent: Intent, row: Record<string, unknown>): "PENDING" | "CONFIRMED" | "TERMINAL" {
   if (!isSameSwelloPost(intent, row)) return "PENDING";
   if (["posted", "cancelled", "failed", "in progress"].includes(String(row.status))) return "TERMINAL";
   if (!["scheduled", "queued", "assigned"].includes(String(row.status))) return "PENDING";
+  const ownTime = !!intent.patch.scheduled_for && !intent.carried?.includes("scheduled_for");
   if (intent.patch.caption !== undefined && row.caption !== intent.patch.caption) return "PENDING";
-  if (!intent.patch.scheduled_for && intent.patch.caption !== undefined && intent.priorCaptions?.includes(intent.patch.caption)) return "PENDING";
+  if (!ownTime && intent.patch.caption !== undefined && intent.priorCaptions?.includes(intent.patch.caption)) return "PENDING";
   if (intent.patch.scheduled_for) {
     const actual = typeof row.scheduled_for === "string" ? Date.parse(row.scheduled_for) : NaN;
     const requested = Date.parse(intent.patch.scheduled_for);
-    if (!Number.isFinite(actual) || Math.abs(actual - requested) > 60 * 60_000 || easternDate(new Date(actual)) !== easternDate(new Date(requested)) || intent.priorScheduledTimes.some(time => Date.parse(time) === actual)) return "PENDING";
+    if (!Number.isFinite(actual) || Math.abs(actual - requested) > 60 * 60_000 || easternDate(new Date(actual)) !== easternDate(new Date(requested)) || (ownTime && intent.priorScheduledTimes.some(time => Date.parse(time) === actual))) return "PENDING";
   }
   return "CONFIRMED";
 }
@@ -148,6 +154,56 @@ async function offAccountsInTx(tx: Prisma.TransactionClient, group: Group): Prom
   return ids.map(id => accounts.find(account => account.id === id)).filter((account): account is NonNullable<typeof account> => !!account).map(account => ({ platform: account.platform, username: account.username }));
 }
 
+// ─── A newer edit supersedes an older one (owner, 2026-10-17) ────────────
+// "im trying to change details but it's giving me this error": an earlier
+// edit Swello had answered (RECEIPT_PENDING, its GET cached ~5 min) refused
+// every later edit, and one lost in transit (UNKNOWN) refused them forever.
+
+/** An edit with no answer (UNKNOWN, or ATTEMPTING) may still reach Swello
+ * this long after its attempt (the PATCH times out at 10s). Until then a newer
+ * edit waits; after it, the newer edit supersedes it, so an edit lost in
+ * transit never locks the post. */
+export const SWELLO_EDIT_SETTLE_MS = 2 * 60_000;
+
+/** How long `op` still holds a newer edit off (0 = supersede it now). Never an
+ * unclaimed INTENT (its claim needs the post lock the newer edit holds, and
+ * then finds it settled), an answered RECEIPT_PENDING (the newer PATCH lands
+ * after it at Swello), a parked 429/503 (not processed), or a settled edit.
+ * The attempt is the latest claim (a parked resend re-claims): its lease end
+ * minus the lease. */
+export function swelloEditWaitMs(op: Pick<SwelloOperation, "state" | "firstAttemptAt" | "leaseExpiresAt" | "createdAt">, now: Date): number {
+  if (op.state !== "ATTEMPTING" && op.state !== "UNKNOWN") return 0;
+  const attemptAt = op.leaseExpiresAt ? op.leaseExpiresAt.getTime() - SWELLO_LEASE_MS : (op.firstAttemptAt ?? op.createdAt).getTime();
+  return Math.max(0, attemptAt + SWELLO_EDIT_SETTLE_MS - now.getTime());
+}
+
+const editFields = (value: unknown): Edit => {
+  const edit = (value && typeof value === "object" ? value : {}) as Edit;
+  return { ...(edit.description !== undefined ? { description: edit.description } : {}), ...(edit.hashtags !== undefined ? { hashtags: edit.hashtags } : {}), ...(edit.scheduledAt !== undefined ? { scheduledAt: edit.scheduledAt } : {}) };
+};
+
+/** The creator's FULL latest intent, so last-writer-wins at Swello
+ * ends there whether or not an older edit landed. Merge source: the post row
+ * holds description, hashtags and scheduledAt as of the last edit EVERY
+ * account confirmed (reconcileRemoteSwelloEdit writes it only then); a newer
+ * edit lives only in its PATCH rows' `requestBody.edit`. So: the post row,
+ * overlaid with the `edit` of each newer revision still unconfirmed, parked or
+ * superseded (oldest first), overlaid with this edit. A revision Swello
+ * refused (the creator was told) carries nothing. */
+export function latestSwelloEditIntent(previous: ReadonlyArray<Pick<SwelloOperation, "action" | "revision" | "state" | "refusalCode" | "leaseExpiresAt" | "requestBody">>, edit: Edit): Edit {
+  const revisions = [...new Set(previous.map(op => op.revision))].sort((a, b) => a - b);
+  const ops = (revision: number) => previous.filter(op => op.revision === revision);
+  const confirmed = Math.max(0, ...revisions.filter(revision => ops(revision).every(op => op.state === "RECEIPT_CONFIRMED")));
+  const carried = revisions.filter(revision => revision > confirmed && ops(revision).some(op => isPendingSwelloEdit(op) || op.refusalCode === "SUPERSEDED"));
+  return Object.assign({}, ...carried.map(revision => editFields((ops(revision)[0].requestBody as Prisma.JsonObject | null)?.edit)), editFields(edit));
+}
+
+/** The PATCH fields an edit changes itself. Its `carried` fields were checked
+ * when the older edit was saved: no new 3h lead or entitlement check (a caption
+ * fix minutes after a move to "3h from now" must not be refused for lead). */
+const withoutCarried = (patch: Patch, carried: unknown): Patch => Object.fromEntries(Object.entries(patch).filter(([key]) => !(Array.isArray(carried) && carried.includes(key)))) as Patch;
+const ownPatchOf = (op: Pick<SwelloOperation, "requestBody">): Patch => withoutCarried(patchOf(op), (op.requestBody as Prisma.JsonObject | null)?.carried);
+
 /** No provider I/O in a transaction. No replay or replacement of a live
  * group. A dead group (B2) is rescheduled instead: its credits are refunded,
  * the post re-opened at the new time, and a NEW authorization revision is
@@ -161,15 +217,20 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
   const slotLimits = edit.scheduledAt !== undefined ? await getBoostedLimits() : null;
   const prepared = await prisma.$transaction(async tx => {
     const group = await groupInTx(tx, scope, true);
-    const patch = validateSwelloEdit({
-      ...(edit.description !== undefined || edit.hashtags !== undefined ? { caption: buildFinalCaption(edit.description !== undefined ? edit.description : group.post.description, edit.hashtags !== undefined ? edit.hashtags : group.post.hashtags, group.campaign!.defaultHashtags) } : {}),
-      ...(edit.scheduledAt !== undefined ? { scheduled_for: edit.scheduledAt } : {}),
+    const previous = group.tied.filter(op => op.action === "PATCH").sort((a, b) => a.revision - b.revision);
+    // Every PATCH carries the full latest intent (a dead group is re-sent
+    // from the post row as a new revision).
+    const intent = group.dead ? edit : latestSwelloEditIntent(previous, edit);
+    const patch = patchSchema.parse({
+      ...(intent.description !== undefined || intent.hashtags !== undefined ? { caption: buildFinalCaption(intent.description !== undefined ? intent.description : group.post.description, intent.hashtags !== undefined ? intent.hashtags : group.post.hashtags, group.campaign!.defaultHashtags) } : {}),
+      ...(intent.scheduledAt !== undefined ? { scheduled_for: intent.scheduledAt } : {}),
     });
-    await assertRescheduleEntitlement(tx, scope.userId, patch);
-    if (slotLimits && patch.scheduled_for) await assertBoostedSlotInTx(tx, { connectedAccountIds: group.dead ? group.targets.map(target => target.connectedAccountId) : liveAccountIds(group), scheduledAt: new Date(patch.scheduled_for), excludePostId: group.post.id, limits: slotLimits });
+    const carried = Object.keys(patch).filter(key => key === "caption" ? edit.description === undefined && edit.hashtags === undefined : edit.scheduledAt === undefined);
+    const own = validateSwelloEdit(withoutCarried(patch, carried));
+    await assertRescheduleEntitlement(tx, scope.userId, own);
+    if (slotLimits && own.scheduled_for) await assertBoostedSlotInTx(tx, { connectedAccountIds: group.dead ? group.targets.map(target => target.connectedAccountId) : liveAccountIds(group), scheduledAt: new Date(own.scheduled_for), excludePostId: group.post.id, limits: slotLimits });
     if (group.dead) return { reschedule: await reopenDeadGroupInTx(tx, scope, group, patch, edit) };
     const offAccounts = await offAccountsInTx(tx, group);
-    const previous = group.tied.filter(op => op.action === "PATCH").sort((a, b) => a.revision - b.revision);
     // PATCH revisions are unique per account across every schedule revision.
     const revision = Math.max(0, ...group.all.filter(op => op.action === "PATCH").map(op => op.revision));
     const latest = previous.filter(op => op.revision === revision);
@@ -177,7 +238,14 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
     // a resend can clear (400/401/404/429/503): then it is a fresh attempt
     // (B3), and a parked 429/503 of it is superseded. LOCKED replays.
     if (latest.length && !latest.some(op => op.state === "REFUSED" && op.refusalCode !== "LOCKED") && latest.every(op => canonicalSwelloRequest((op.requestBody as Prisma.JsonObject).patch) === canonicalSwelloRequest(patch))) return { ids: latest.map(op => op.id), offAccounts };
-    if (previous.some(op => !isSettledSwelloEdit(op))) return refuse("MUTATION_PENDING");
+    // Only an edit that may still be on its way holds this one off, for a
+    // known wait (swelloEditWaitMs).
+    const wait = Math.max(0, ...previous.map(op => swelloEditWaitMs(op, new Date())));
+    if (wait > 0) throw new SwelloEditRefusal("MUTATION_PENDING", wait);
+    // Every older edit still pending is superseded here, under the post and
+    // operation locks: its claim, late receipt, readback or resend CASes on its
+    // state or version and finds it settled. Its fields ride on the new PATCH.
+    for (const op of previous.filter(isPendingSwelloEdit)) await tx.swelloOperation.update({ where: { id: op.id }, data: { state: "REFUSED", refusalCode: "SUPERSEDED", leaseExpiresAt: null, version: { increment: 1 } } });
     const result: string[] = [];
     // A dead sibling (refused, or cancelled) stays off the post: no PATCH,
     // no charge, no refund (it was settled when it died).
@@ -187,7 +255,7 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
       if (!priorScheduledTimes.length) return refuse("MISSING_SCHEDULE_PROOF");
       if (Date.parse(priorScheduledTimes[priorScheduledTimes.length - 1]) - Date.now() <= LOCK_MS) return refuse("LOCKED");
       const priorCaptions = [(schedule.requestBody as Prisma.JsonObject).caption, ...previous.filter(op => op.accountMappingId === schedule.accountMappingId).map(op => ((op.requestBody as Prisma.JsonObject).patch as Prisma.JsonObject)?.caption)].filter((caption): caption is string => typeof caption === "string");
-      const op = await prepareSwelloOperationInTx(tx, { ...scope, accountMappingId: schedule.accountMappingId, action: "PATCH", revision: revision + 1, requestBody: { patch, priorScheduledTimes, priorCaptions, platform: source.platform.toLowerCase(), scheduleOperationId: schedule.id, edit: JSON.parse(JSON.stringify(edit)) } });
+      const op = await prepareSwelloOperationInTx(tx, { ...scope, accountMappingId: schedule.accountMappingId, action: "PATCH", revision: revision + 1, requestBody: { patch, ...(carried.length ? { carried } : {}), priorScheduledTimes, priorCaptions, platform: source.platform.toLowerCase(), scheduleOperationId: schedule.id, edit: JSON.parse(JSON.stringify(intent)) } });
       result.push(op.id);
     }
     return { ids: result, offAccounts };
@@ -202,7 +270,7 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
       const op = group.all.find(row => row.id === id && row.action === "PATCH");
       if (!op || digest(op.requestBody) !== op.requestHash) return refuse("INVALID_INTENT");
       if (op.state !== "INTENT") return null;
-      const patch = validateSwelloEdit((op.requestBody as Prisma.JsonObject).patch);
+      const patch = validateSwelloEdit(ownPatchOf(op));
       await assertRescheduleEntitlement(tx, scope.userId, patch);
       return claimSwelloOperationInTx(tx, op.id, scope.userId, new Date(), { version: op.version, requestHash: op.requestHash, action: "PATCH" });
     }, TX);
@@ -421,7 +489,7 @@ async function checkParkedEditInTx(tx: Prisma.TransactionClient, scope: Scope, i
   const priors = Array.isArray(body.priorScheduledTimes) ? body.priorScheduledTimes.filter((time): time is string => typeof time === "string") : [];
   const prior = priors.length ? Date.parse(priors[priors.length - 1]) : NaN;
   if (!op.firstAttemptAt || now.getTime() - op.firstAttemptAt.getTime() >= SWELLO_PARKED_EDIT_WINDOW_MS || !Number.isFinite(prior) || prior - now.getTime() <= LOCK_MS) return { kind: "MISSED", version, lost };
-  try { validateSwelloEdit(patch, now); } catch { return { kind: "MISSED", version, lost, reason: "INVALID_SCHEDULE" }; }
+  try { validateSwelloEdit(ownPatchOf(op), now); } catch { return { kind: "MISSED", version, lost, reason: "INVALID_SCHEDULE" }; }
   return { kind: "SEND", version, group, op, patch };
 }
 
@@ -471,13 +539,14 @@ export async function resendParkedSwelloEdit(scope: Scope, id: string, dependenc
     }, TX);
     return adopted.kind === "ADOPTED" ? reconcileRemoteSwelloEdit(scope, id, dependencies) : settleParkedEdit(scope, id, adopted);
   }
-  const limits = first.patch.scheduled_for ? await getBoostedLimits() : null;
+  const limits = ownPatchOf(first.op).scheduled_for ? await getBoostedLimits() : null;
   const claim = await prisma.$transaction(async (tx): Promise<ParkedCheck | { kind: "CLAIMED"; row: SwelloOperation }> => {
     const check = await checkParkedEditInTx(tx, scope, id, clock(), version);
     if (check.kind !== "SEND") return check;
     try {
-      await assertRescheduleEntitlement(tx, scope.userId, check.patch);
-      if (limits && check.patch.scheduled_for) await assertBoostedSlotInTx(tx, { connectedAccountIds: liveAccountIds(check.group), scheduledAt: new Date(check.patch.scheduled_for), excludePostId: check.group.post.id, limits, now: clock() });
+      const own = ownPatchOf(check.op);
+      await assertRescheduleEntitlement(tx, scope.userId, own);
+      if (limits && own.scheduled_for) await assertBoostedSlotInTx(tx, { connectedAccountIds: liveAccountIds(check.group), scheduledAt: new Date(own.scheduled_for), excludePostId: check.group.post.id, limits, now: clock() });
     } catch (error) {
       if (error instanceof SwelloEditRefusal) return { kind: "MISSED", version: check.version, lost: lostOf(check.patch), reason: error.reason };
       if (error instanceof BoostedSlotRefusal) return { kind: "MISSED", version: check.version, lost: lostOf(check.patch), reason: error.code };

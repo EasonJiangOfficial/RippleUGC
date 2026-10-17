@@ -8,7 +8,8 @@ import { currentSwelloScheduleGroup, hasSwelloScheduleReceipt, isDeadSwelloSched
 // No transport, credits, notifications, or legacy handoff imports. Callers must
 // still enforce final-video/approval/plan/capability gates before any dispatch.
 export const SWELLO_REPLAY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-const LEASE_MS = 30_000;
+/** A claim's lease: how long one attempt owns its operation (remote-edit.ts reads it back). */
+export const SWELLO_LEASE_MS = 30_000;
 const ACTIONS = ["SCHEDULE", "PATCH", "CANCEL"] as const;
 export type SwelloOperationAction = typeof ACTIONS[number];
 export class SwelloJournalRefusal extends Error {
@@ -144,7 +145,7 @@ export async function claimSwelloOperationInTx(tx: Tx, operationId: string, user
       if (current.state === "ATTEMPTING" && policy !== "IN_FLIGHT") await tx.swelloOperation.update({ where: { id: current.id }, data: { state: "UNKNOWN", version: { increment: 1 } } });
       return null;
     }
-    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "ATTEMPTING", firstAttemptAt: now, attemptToken: randomUUID(), leaseExpiresAt: new Date(now.getTime() + LEASE_MS), version: { increment: 1 } } });
+    return tx.swelloOperation.update({ where: { id: current.id }, data: { state: "ATTEMPTING", firstAttemptAt: now, attemptToken: randomUUID(), leaseExpiresAt: new Date(now.getTime() + SWELLO_LEASE_MS), version: { increment: 1 } } });
 }
 
 /** An observed 2xx is NOT confirmed. This intentionally stores only stable

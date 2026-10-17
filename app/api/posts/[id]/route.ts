@@ -16,7 +16,7 @@ import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swell
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
 import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
-import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
+import { swelloRefusalCopy, swelloWaitCopy } from "@/lib/swello/refusal-copy";
 import { currentSwelloScheduleGroup, isDeadSwelloSchedule } from "@/lib/swello/errors";
 import { APPROVAL_DEADLINE_OP_SELECT, approvalDeadlineForPost, BOOSTED_APPROVAL_TOO_LATE, easternLabel, heldApprovalSaveFields, isApprovalTooLate } from "@/lib/swello/approval-deadline";
 import {
@@ -2090,7 +2090,7 @@ async function patchHandler(
           // B12: one reason-to-copy map, never "Swello edit refused: <CODE>".
           // A held post at Swello is edited like a scheduled one (it stays
           // held), so TERMINAL here means it really went out, failed or ended.
-          return NextResponse.json({ error: swelloRefusalCopy(error.reason), code: error.reason }, { status: error.reason === "LOCKED" ? 423 : 409 });
+          return NextResponse.json({ error: error.waitMs ? swelloWaitCopy(error.waitMs) : swelloRefusalCopy(error.reason), code: error.reason }, { status: error.reason === "LOCKED" ? 423 : 409 });
         }
         throw error;
       }
