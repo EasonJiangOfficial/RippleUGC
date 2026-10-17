@@ -132,8 +132,11 @@ describe("YouTubeDirectReconnectBanner — dismissal is permanent and per user",
     window.localStorage.clear();
     render(<YouTubeDirectReconnectBanner enabled />);
     await waitFor(() => expect(calls("/api/accounts")).toBe(2));
-    await act(async () => {});
-    expect(screen.queryByTestId(TESTID)).toBeNull();
+    // The profile read starts only after the flagged banner commits, so one
+    // act() flush raced it under load (red in a 47k-test gate run at load 47).
+    // Wait for that read, then for the dismissed profile to hide the banner.
+    await waitFor(() => expect(calls("/api/user/profile")).toBe(2));
+    await waitFor(() => expect(screen.queryByTestId(TESTID)).toBeNull());
   });
 
   it("never comes back: not after time passes, not when another channel is flagged later", async () => {
