@@ -27,6 +27,11 @@ async function clear() {
 beforeEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllEnvs();
   vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true"); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "synthetic");
+  await seed();
+});
+/** `facebook` chooses the Instagram -> Facebook cross-post BEFORE authorization,
+ * so the stamp (what was sent) carries it. */
+async function seed(facebook = false) {
   await clear();
   await db.creditKillSwitch.upsert({ where: { id: "default" }, create: { id: "default", engaged: false }, update: { engaged: false } });
   await db.user.createMany({ data: [{ id: uid, email: `${uid}@example.invalid`, role: "CREATOR", plan: "PRO", trialDecisionMade: true }, { id: admin, email: `${admin}@example.invalid`, role: "BRAND", adminRole: "ADMIN" }] });
@@ -37,8 +42,8 @@ beforeEach(async () => {
   for (const remote of [8101, 8102]) {
     const id = `swello-status-account-${remote}`;
     await db.connectedAccount.create({ data: { id, userId: uid, campaignId: cid, platform: "INSTAGRAM", platformUserId: `partner:swello:${remote}`, username: "fixture", provider: "PARTNER", providerAccountId: String(remote), accessToken: "" } });
-    await db.swelloAccountMapping.create({ data: { id: `${id}-map`, creatorMappingId: cmid, connectedAccountId: id, remoteAccountId: remote, platform: "INSTAGRAM", schedulable: true, observedAt: new Date() } });
-    await db.postTarget.create({ data: { scheduledPostId: pid, connectedAccountId: id } });
+    await db.swelloAccountMapping.create({ data: { id: `${id}-map`, creatorMappingId: cmid, connectedAccountId: id, remoteAccountId: remote, platform: "INSTAGRAM", schedulable: true, observedAt: new Date(), ...(facebook ? { facebookLinked: true } : {}) } });
+    await db.postTarget.create({ data: { scheduledPostId: pid, connectedAccountId: id, ...(facebook ? { igFacebookCrosspost: true } : {}) } });
   }
   const { postCreditEntryInTx } = await import("@/lib/credits/ledger");
   const account = await db.creditAccount.create({ data: { userId: uid } });
@@ -47,7 +52,7 @@ beforeEach(async () => {
   for (const op of await db.swelloOperation.findMany({ where: { scheduledPostId: pid } })) {
     await db.swelloOperation.update({ where: { id: op.id }, data: { state: "RECEIPT_CONFIRMED", firstAttemptAt: new Date(), attemptToken: "synthetic", remoteContentId: op.remoteAccountId + 100, remotePostId: `instagram_${op.remoteAccountId}`, receiptConfirmedAt: new Date() } });
   }
-});
+}
 afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); });
 type Row = Record<string, unknown>;
 // B10 (spec §4, 1ac9da9bf): status sync reads ONE since-bounded feed for the
@@ -307,9 +312,11 @@ it("concurrent recoverers apply each receipt once and never duplicate publicatio
 });
 
 it("includes a pending sibling's verified assigned time before it has a provider post id", async () => {
+  // The email names Facebook from the authorized stamp, never the row (#1768),
+  // so the cross-post is chosen before authorization, not flipped on the row after.
+  await seed(true);
   await db.swelloOperation.updateMany({ where: { scheduledPostId: pid, remoteAccountId: 8101 }, data: { remoteScheduledFor: new Date("2026-09-07T12:00:00Z") } });
   await db.swelloOperation.updateMany({ where: { scheduledPostId: pid, remoteAccountId: 8102 }, data: { remoteScheduledFor: new Date("2026-09-07T13:00:00Z") } });
-  await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { igFacebookCrosspost: true } });
   await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, status: row.account_id === 8101 ? "posted" : "assigned", posted_at: row.account_id === 8101 ? posted : null })) });
   const sibling = await db.postTarget.findFirstOrThrow({ where: { scheduledPostId: pid, connectedAccountId: "swello-status-account-8102" } });
   expect(sibling).toMatchObject({ status: "SCHEDULED", providerPostId: null });

@@ -107,7 +107,8 @@ export async function buildSwelloScheduleSnapshotInTx(
     // Canonical publishing facts, not the row's generic edit clock. Link mint/
     // rotation, planner order, and display-only edits must not revoke a paid
     // intent. All readiness gates above still run on every locked read, including
-    // creativePhase where the legacy editor fallback gives it operational meaning.
+    // the editor holds (job clocks, open requests, an unaccepted cut). creativePhase
+    // is a planner label (owner, 2026-10-13) and is neither a gate nor a source fact.
     kind: SWELLO_SOURCE_KIND,
     userId: input.userId, scheduledPostId: post.id, campaignId: post.campaignId,
     effectivePlan: plan, scheduledAt: post.scheduledAt.toISOString(),
