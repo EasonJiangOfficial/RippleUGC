@@ -7,7 +7,7 @@ import { SwelloClient } from "./client";
 import { SWELLO_RETRY_PREFIX } from "./errors";
 import { releaseSwelloRetryInTx } from "./operation-journal";
 import { notifySwelloScheduleRefused, readSwelloScheduleFeed, refuseSwelloScheduleInTx, settleUncertainSwelloSchedule, swelloFeedSince, swelloScheduleEvidence } from "./unknown-schedule-reconciliation";
-import { resendParkedSwelloEdit } from "./remote-edit";
+import { resendParkedSwelloEdit, SWELLO_FEED_CACHE_MS } from "./remote-edit";
 import { SWELLO_PARKED_EDIT_CODES } from "./approval-deadline";
 
 /** A bounded page of the durable outbox, not another authorization path.
@@ -52,7 +52,10 @@ export async function recoverSwelloIntents(
 
 /** A 429/503 attempt (Swello: not processed) parked until its Retry-After.
  * Resent ONLY after GET /v1/posts?status=scheduled&since shows no such post:
- * a match becomes its receipt; anything unclear waits for the next tick. */
+ * a match becomes its receipt; anything unclear waits for the next tick.
+ * Absence counts only from a GET that starts SWELLO_FEED_CACHE_MS after the
+ * attempt: Swello caches the feed, so an earlier read may predate a 503 that
+ * did write, and a resend would be a second real post (no idempotency key). */
 export async function retryParkedSwelloSchedules(
   input: { limit?: number } = {},
   dependencies: { fetch?: typeof fetch; now?: () => Date } = {},
@@ -68,6 +71,7 @@ export async function retryParkedSwelloSchedules(
   });
   if (!parked.length) return { results };
   let feed;
+  const readAt = clock().getTime();
   try {
     feed = await readSwelloScheduleFeed(new SwelloClient({ ...config, timeoutMs: 10_000 }, { fetch: dependencies.fetch }), { status: "scheduled", since: swelloFeedSince(parked.map(op => op.firstAttemptAt), clock()) });
   } catch {
@@ -81,7 +85,10 @@ export async function retryParkedSwelloSchedules(
         results.push({ operationId: op.id, result: { status: applied === "received" ? "RECEIVED" : "STALE" } });
         continue;
       }
-      if (evidence.verdict === "unresolved") { results.push({ operationId: op.id, result: { status: "UNRESOLVED" } }); continue; }
+      // ponytail: an op inside the window keeps its place at the head of the
+      // page for at most SWELLO_FEED_CACHE_MS; a query filter would also delay
+      // adopting a row the feed already shows.
+      if (evidence.verdict === "unresolved" || !op.firstAttemptAt || readAt < op.firstAttemptAt.getTime() + SWELLO_FEED_CACHE_MS) { results.push({ operationId: op.id, result: { status: "UNRESOLVED" } }); continue; }
       const released = await prisma.$transaction(tx => releaseSwelloRetryInTx(tx, op.id, op.version, clock()), { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
       if (!released) { results.push({ operationId: op.id, result: { status: "STALE" } }); continue; }
       results.push({ operationId: op.id, result: await dispatchSwelloSchedule({ operationId: op.id, userId: op.scheduledPost.userId }, { fetch: dependencies.fetch, now: dependencies.now }) });

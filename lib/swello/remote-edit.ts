@@ -12,7 +12,7 @@ import { classifySwelloMutationError, currentSwelloScheduleGroup, hasSwelloSched
 import { CREDIT_EFFECTIVE_PLAN_SELECT, loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { unpaidTrialOverAt } from "@/lib/trial-gate";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
-import { BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { BOOSTED_MIN_LEAD_MS, BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import { getBoostedLimits } from "./capabilities";
 import { assertBoostedSlotInTx, BoostedSlotRefusal } from "./boosted-slot-guard";
 import { retireDeadSwelloGroupInTx } from "./remote-cancellation";
@@ -48,11 +48,13 @@ async function assertRescheduleEntitlement(tx: Prisma.TransactionClient, userId:
   const plan = await loadEffectivePlan(userId, tx, new Date());
   if (!plan || !isExternalHandoffPlan(plan)) return refuse("PLAN_INELIGIBLE");
 }
-export function validateSwelloEdit(value: unknown, now = new Date()): Patch {
+/** `minLeadMs`: the door checks the owner's full 3 hours; a step after the door
+ * (the per-account claim, the parked resend) passes BOOSTED_PIPELINE_MIN_LEAD_MS. */
+export function validateSwelloEdit(value: unknown, now = new Date(), minLeadMs = BOOSTED_MIN_LEAD_MS): Patch {
   const patch = patchSchema.parse(value);
   if (patch.scheduled_for) {
     const lead = Date.parse(patch.scheduled_for) - now.getTime();
-    if (lead < BOOSTED_MIN_LEAD_MS || lead > 120 * 24 * 60 * 60_000) return refuse("INVALID_SCHEDULE");
+    if (lead < minLeadMs || lead > 120 * 24 * 60 * 60_000) return refuse("INVALID_SCHEDULE");
   }
   return patch;
 }
@@ -61,21 +63,28 @@ export { isSettledSwelloEdit };
  * older unconfirmed or superseded edit (latestSwelloEditIntent). They must
  * show in the readback but prove nothing: Swello may have held them already. */
 type Intent = { remotePostId: string; remoteContentId: number; remoteAccountId: number; platform: string; patch: Patch; carried?: string[]; priorScheduledTimes: string[]; priorCaptions?: string[] };
-const easternDate = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+/** Swello caches GET /v1/posts ~5 minutes (owner), plus a minute of margin. A
+ * read that starts this long after a write is served from after that write. */
+export const SWELLO_FEED_CACHE_MS = 6 * 60_000;
 /** A desired-window match alone is not proof: every previously observed time
- * is excluded. No updated_at/metrics watermark or PATCH envelope is assumed.
- * The proof comes from the edit's own fields; a carried field only has to show. */
-export function evaluateSwelloEditReadback(intent: Intent, row: Record<string, unknown>): "PENDING" | "CONFIRMED" | "TERMINAL" {
+ * (and caption) is excluded, since a cached feed still shows it. No
+ * updated_at/metrics watermark or PATCH envelope is assumed. The proof comes
+ * from the edit's own fields; a carried field only has to show.
+ * `fresh`: Swello answered this PATCH 2xx and the GET started at least
+ * SWELLO_FEED_CACHE_MS after it, so the row is Swello's state after the edit:
+ * a re-jitter onto an earlier time, or a caption changed back, then confirms. */
+export function evaluateSwelloEditReadback(intent: Intent, row: Record<string, unknown>, fresh = false): "PENDING" | "CONFIRMED" | "TERMINAL" {
   if (!isSameSwelloPost(intent, row)) return "PENDING";
   if (["posted", "cancelled", "failed", "in progress"].includes(String(row.status))) return "TERMINAL";
   if (!["scheduled", "queued", "assigned"].includes(String(row.status))) return "PENDING";
   const ownTime = !!intent.patch.scheduled_for && !intent.carried?.includes("scheduled_for");
   if (intent.patch.caption !== undefined && row.caption !== intent.patch.caption) return "PENDING";
-  if (!ownTime && intent.patch.caption !== undefined && intent.priorCaptions?.includes(intent.patch.caption)) return "PENDING";
+  if (!fresh && !ownTime && intent.patch.caption !== undefined && intent.priorCaptions?.includes(intent.patch.caption)) return "PENDING";
   if (intent.patch.scheduled_for) {
     const actual = typeof row.scheduled_for === "string" ? Date.parse(row.scheduled_for) : NaN;
     const requested = Date.parse(intent.patch.scheduled_for);
-    if (!Number.isFinite(actual) || Math.abs(actual - requested) > 60 * 60_000 || easternDate(new Date(actual)) !== easternDate(new Date(requested)) || (ownTime && intent.priorScheduledTimes.some(time => Date.parse(time) === actual))) return "PENDING";
+    // Jitter is +/-60 minutes, and may cross midnight ET (23:30 -> 00:15).
+    if (!Number.isFinite(actual) || Math.abs(actual - requested) > 60 * 60_000 || (!fresh && ownTime && intent.priorScheduledTimes.some(time => Date.parse(time) === actual))) return "PENDING";
   }
   return "CONFIRMED";
 }
@@ -291,7 +300,10 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
       const op = group.all.find(row => row.id === id && row.action === "PATCH");
       if (!op || digest(op.requestBody) !== op.requestHash) return refuse("INVALID_INTENT");
       if (op.state !== "INTENT") return null;
-      const patch = validateSwelloEdit(ownPatchOf(op));
+      // Past the door: the door checked the full 3h when it journalled this
+      // edit; each later account's claim allows the seconds the earlier
+      // accounts' calls took (K9: a 17:01 move at 14:00:20 split the post).
+      const patch = validateSwelloEdit(ownPatchOf(op), new Date(), BOOSTED_PIPELINE_MIN_LEAD_MS);
       await assertRescheduleEntitlement(tx, scope.userId, patch);
       return claimSwelloOperationInTx(tx, op.id, scope.userId, new Date(), { version: op.version, requestHash: op.requestHash, action: "PATCH" });
     }, TX);
@@ -431,6 +443,10 @@ export async function reconcileRemoteSwelloEdit(scope: Scope, id: string, depend
   const config = swelloScheduleDispatchConfig();
   if (!config) return { operationId: id, status: candidate.state };
   const intent = intentOf(candidate);
+  // Swello answered 2xx (RECEIPT_PENDING) and this GET starts past its cache
+  // window after the PATCH (sent inside its claim lease): the row is fresh.
+  const attemptEnd = candidate.leaseExpiresAt?.getTime() ?? candidate.firstAttemptAt.getTime() + SWELLO_LEASE_MS;
+  const fresh = candidate.state === "RECEIPT_PENDING" && Date.now() >= attemptEnd + SWELLO_FEED_CACHE_MS;
   const { observation, invalid } = await readSwelloPostRow(config, candidate.remotePostId, dependencies, active);
   return prisma.$transaction(async tx => {
     const group = await groupInTx(tx, scope, false);
@@ -440,7 +456,7 @@ export async function reconcileRemoteSwelloEdit(scope: Scope, id: string, depend
     const schedule = group.schedules.find(row => row.accountMappingId === op.accountMappingId)!;
     // Held (PENDING_APPROVAL) is as editable as SCHEDULED: its readback confirms.
     const localTerminal = !target || !EDITABLE.includes(target.status) || !!target.publishedAt || !!target.providerPostId || (schedule.remoteStatus && !LIVE_REMOTE.includes(schedule.remoteStatus));
-    const proof = !invalid && observation ? evaluateSwelloEditReadback(intent, observation) : "PENDING";
+    const proof = !invalid && observation ? evaluateSwelloEditReadback(intent, observation, fresh) : "PENDING";
     // Do not label a race as a no-write refusal. A terminal publication wins,
     // while the edit's uncertain history remains available for inspection.
     if (localTerminal || proof !== "CONFIRMED") {
@@ -510,7 +526,8 @@ async function checkParkedEditInTx(tx: Prisma.TransactionClient, scope: Scope, i
   const priors = Array.isArray(body.priorScheduledTimes) ? body.priorScheduledTimes.filter((time): time is string => typeof time === "string") : [];
   const prior = priors.length ? Date.parse(priors[priors.length - 1]) : NaN;
   if (!op.firstAttemptAt || now.getTime() - op.firstAttemptAt.getTime() >= SWELLO_PARKED_EDIT_WINDOW_MS || !Number.isFinite(prior) || prior - now.getTime() <= LOCK_MS) return { kind: "MISSED", version, lost };
-  try { validateSwelloEdit(ownPatchOf(op), now); } catch { return { kind: "MISSED", version, lost, reason: "INVALID_SCHEDULE" }; }
+  // A resend is past the door: the pipeline grace, as for a parked POST.
+  try { validateSwelloEdit(ownPatchOf(op), now, BOOSTED_PIPELINE_MIN_LEAD_MS); } catch { return { kind: "MISSED", version, lost, reason: "INVALID_SCHEDULE" }; }
   return { kind: "SEND", version, group, op, patch };
 }
 

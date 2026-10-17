@@ -52,7 +52,7 @@ import { runSwelloReceiptReconciliation } from "@/lib/swello/receipt-reconciliat
 import { runSwelloAccountSync } from "@/lib/swello/account-sync";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
-import { reconcileRemoteSwelloEdit } from "@/lib/swello/remote-edit";
+import { reconcileRemoteSwelloEdit, SWELLO_FEED_CACHE_MS } from "@/lib/swello/remote-edit";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { APPROVAL_DEADLINE_LEAD_MS, BOOSTED_APPROVAL_TOO_LATE_COPY, easternLabel } from "@/lib/swello/approval-deadline";
 import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
@@ -1432,7 +1432,7 @@ describe("Swello's documented answers to POST /v1/schedule (spec §3, B3/B11): t
   }
   const firstRemote = () => (sim.scheduleCalls[0].body!.accounts as number[])[0];
 
-  it("429 rate_limited: parked, siblings still sent; after Retry-After a GET finds nothing, then exactly one resend", async () => {
+  it("429 rate_limited: parked, siblings still sent; after Retry-After and Swello's feed cache a GET finds nothing, then exactly one resend", async () => {
     const w = await useWorld();
     sim.once("POST", () => swelloError(429, "rate_limited", { "retry-after": "1" }), /^\/v1\/schedule$/);
     const { pid, res } = await saveScheduled(w);
@@ -1450,7 +1450,10 @@ describe("Swello's documented answers to POST /v1/schedule (spec §3, B3/B11): t
     // Before Retry-After: nothing at all.
     await retryParkedSwelloSchedules();
     expect(sim.scheduleCalls).toHaveLength(3);
+    // Past Retry-After, inside Swello's ~5-min feed cache: absence proves nothing yet.
     await retryParkedSwelloSchedules({}, { now: () => new Date(Date.now() + 2_000) });
+    expect(sim.scheduleCalls).toHaveLength(3);
+    await retryParkedSwelloSchedules({}, { now: () => new Date(Date.now() + SWELLO_FEED_CACHE_MS + 2_000) });
     const feedIndex = sim.calls.findIndex(call => call.method === "GET" && call.path === "/v1/posts");
     const resendIndex = sim.calls.lastIndexOf(sim.postsFor(remote).at(-1)!);
     expect(feedIndex).toBeGreaterThan(-1);
