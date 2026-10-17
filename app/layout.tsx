@@ -6,6 +6,7 @@ import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { isPostingPaused } from "@/lib/posting/maintenance";
 import { isPlatformDegraded } from "@/lib/posting/platform-degraded";
+import { youtubeDirectRolloutMode } from "@/lib/providers/youtube-rollout";
 import { PostingPausedProvider } from "@/components/PostingPausedGate";
 import { ThemeProvider } from "@/lib/theme-context";
 import { MotionProvider } from "@/components/providers/MotionProvider";
@@ -126,6 +127,7 @@ export default async function RootLayout({
                 <AppLayout
                   postingPaused={isPostingPaused()}
                   platformDegraded={isPlatformDegraded()}
+                  youtubeDirectRollout={youtubeDirectRolloutMode() !== "off"}
                 >
                   {children}
                 </AppLayout>

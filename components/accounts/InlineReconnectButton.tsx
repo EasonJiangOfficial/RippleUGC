@@ -87,6 +87,9 @@ export interface InlineReconnectButtonProps {
   readonly label?: string;
   readonly className?: string;
   readonly size?: "sm" | "md";
+  /** `secondary` for a host that already carries an accent (a tinted banner
+   * row), so the control does not become a second filled accent. */
+  readonly variant?: "primary" | "secondary";
 }
 
 export function InlineReconnectButton({
@@ -95,6 +98,7 @@ export function InlineReconnectButton({
   label = "Reconnect",
   className,
   size = "sm",
+  variant = "primary",
 }: InlineReconnectButtonProps) {
   const target = toReconnectPlatform(platform);
   const href = target ? reconnectStartUrl(target, campaignId) : null;
@@ -110,6 +114,7 @@ export function InlineReconnectButton({
       <Button
         type="button"
         size={size}
+        variant={variant}
         /* 44px minimum on mobile, the house touch-target floor (BannerRow's
            own dismiss control is h-11 below sm, h-6 above it). It used to be a
            flat h-8 = 32px, under the floor on exactly the phones that hit this

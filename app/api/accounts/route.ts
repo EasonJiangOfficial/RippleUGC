@@ -11,6 +11,8 @@ import { differenceInDays, isBefore } from "date-fns";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 import { groupLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 import { needsTikTokBusinessReconnect } from "@/lib/providers/pfm-tiktok-business";
+import { youtubeDirectRolloutMode } from "@/lib/providers/youtube-rollout";
+import { youtubeDirectPromptAccountIds } from "@/lib/accounts/youtube-direct-prompt";
 
 export async function GET(req: NextRequest) {
   const { userId: sessionUserId, error } = await requireSession();
@@ -98,6 +100,14 @@ export async function GET(req: NextRequest) {
   const groups = groupLiveAccountCards(accounts);
   const byId = new Map(accounts.map((a) => [a.id, a]));
 
+  // The "reconnect YouTube onto Ripple's own limit" prompt. With the rollout
+  // off the field is absent and no query runs, so the response is unchanged.
+  const ytMode = youtubeDirectRolloutMode();
+  const ytPromptIds =
+    ytMode === "off"
+      ? null
+      : await youtubeDirectPromptAccountIds(accounts, ytMode);
+
   return NextResponse.json(
     groups.map(({ card: a, memberIds }) => {
       // Strip the encrypted proxyUrl, the raw needsReauthAt timestamp and the
@@ -142,6 +152,11 @@ export async function GET(req: NextRequest) {
         // again on the Business rail. Never set for Instagram/YouTube/Facebook,
         // never for a direct (TIKTOK_DIRECT) row, never once already migrated.
         needsTikTokBusinessReconnect: needsTikTokBusinessReconnect(a),
+        // NOT a health signal either: a Post for Me YouTube channel that can
+        // move onto Ripple's own daily upload limit (lib/providers/youtube-rollout.ts).
+        ...(ytPromptIds
+          ? { needsYouTubeDirectReconnect: ytPromptIds.has(a.id) }
+          : {}),
         tokenExpiresInDays:
           partnerManaged || a.provider === "POST_FOR_ME"
             ? null

@@ -9,8 +9,6 @@ import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
 import { consumeConnectStart } from "@/lib/oauth-connect-start";
 import { prisma } from "@/lib/prisma";
-import { addSeconds } from "date-fns";
-import { encrypt } from "@/lib/encrypt";
 import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
 import { matchQueue } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
@@ -26,7 +24,8 @@ import {
 import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
-import { isReviewer } from "@/lib/feature-flags";
+import { youtubeConnectGoesDirect } from "@/lib/providers/youtube-rollout";
+import { saveYouTubeDirectConnection } from "@/lib/connected-account/youtube-direct-connect";
 import {
   syncAllGroupInspirationsForCreator,
   syncBrandInspirationForCreator,
@@ -98,18 +97,17 @@ async function youtubeCallbackHandler(req: NextRequest) {
   // (see lib/oauth-connect-start).
   await consumeConnectStart(userId!, "YOUTUBE");
 
-  // Defense in depth: only reviewers reach this direct callback. USER and
-  // ADMIN are routed to Post for Me's hosted OAuth (see /api/oauth/youtube),
-  // so a non-reviewer here means a tampered or stale redirect — reject it
-  // before the token exchange so it can't bind a YOUTUBE_DIRECT account and
-  // burn the project's shared YouTube Data API quota.
+  // Defense in depth: only a user the start route sends here may finish here —
+  // a reviewer, or anyone while YOUTUBE_DIRECT_ROLLOUT is on
+  // (lib/providers/youtube-rollout.ts). Anyone else was routed to Post for
+  // Me's hosted OAuth, so landing here means a tampered or stale redirect —
+  // reject it before the token exchange so it can't bind a YOUTUBE_DIRECT row.
   const adminRole = (session?.user as { adminRole?: string } | undefined)
     ?.adminRole;
-  const email = session?.user?.email ?? null;
-  if (!isReviewer(adminRole)) {
+  if (!youtubeConnectGoesDirect(adminRole)) {
     console.warn(
-      "[youtube/callback] non-reviewer landed on direct callback; redirecting",
-      { userId, email },
+      "[youtube/callback] user not routed direct landed on direct callback; redirecting",
+      { userId },
     );
     return youtubeFail(req, "provider_mismatch");
   }
@@ -210,9 +208,6 @@ async function youtubeCallbackHandler(req: NextRequest) {
     const channelId = channel.id;
     const username = channel.snippet?.title ?? "YouTube Channel";
 
-    const encryptedAccessToken = encrypt(accessToken);
-    const encryptedRefreshToken = refreshToken ? encrypt(refreshToken) : null;
-
     // One-account-per-user: block if this YouTube channel is already connected
     // (live) to a DIFFERENT RippleUGC user — they must disconnect it there
     // first. Reconnects by the same user pass (check excludes userId).
@@ -225,39 +220,29 @@ async function youtubeCallbackHandler(req: NextRequest) {
       return youtubeFail(req, "account_in_use");
     }
 
-    await prisma.connectedAccount.upsert({
-      where: {
-        userId_platform_platformUserId: {
-          userId: userId!,
-          platform: "YOUTUBE",
-          platformUserId: channelId,
-        },
-      },
-      create: {
-        userId: userId!,
-        platform: "YOUTUBE",
-        platformUserId: channelId,
-        username,
-        // This direct callback only fires for reviewers (USER/ADMIN route
-        // through PFM). Lock the row to YOUTUBE_DIRECT so the provider
-        // abstraction routes publish + sync to the YouTube Data API.
-        provider: "YOUTUBE_DIRECT",
-        accessToken: encryptedAccessToken,
-        refreshToken: encryptedRefreshToken,
-        tokenExpiresAt: addSeconds(new Date(), expiresIn),
-        ...(campaignId ? { campaignId } : {}),
-      },
-      update: {
-        username,
-        provider: "YOUTUBE_DIRECT",
-        accessToken: encryptedAccessToken,
-        // Only overwrite refresh token if we got a new one (Google may omit on subsequent connects)
-        ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),
-        tokenExpiresAt: addSeconds(new Date(), expiresIn),
-        disconnectedAt: null,
-        campaignId: campaignId ?? undefined,
-      },
+    // Lock the row to YOUTUBE_DIRECT so publish + sync go to the YouTube Data
+    // API on Ripple's own Google project. A Post for Me row for this same
+    // channel is converted IN PLACE (same row id, so every scheduled target,
+    // deferred quota retry, analytics row and campaign link stays attached) —
+    // see lib/connected-account/youtube-direct-connect.ts. The claim check is
+    // repeated inside that transaction, under a per-channel lock.
+    const saved = await saveYouTubeDirectConnection({
+      userId: userId!,
+      channelId,
+      username,
+      accessToken,
+      refreshToken,
+      expiresIn,
+      campaignId,
     });
+    if (!saved.ok) {
+      return youtubeFail(req, saved.reason);
+    }
+    if (saved.convertedFrom) {
+      console.log(
+        `[youtube/callback] converted account ${saved.account.id} from ${saved.convertedFrom} to YOUTUBE_DIRECT`,
+      );
+    }
 
     // Initial sync of ALL YouTube videos. Runs in `after()` so the
     // serverless function stays alive until the full-history sync
@@ -267,9 +252,7 @@ async function youtubeCallbackHandler(req: NextRequest) {
     // callbacks were already fixed for). That kill left freshly
     // connected channels with zero/partial PlatformPost rows and an
     // accounts page reading "0 posts".
-    const savedAccount = await prisma.connectedAccount.findFirst({
-      where: { userId: userId!, platform: "YOUTUBE", platformUserId: channelId },
-    });
+    const savedAccount = saved.account;
     if (savedAccount) {
       // Fire-and-forget: popular-creators corpus reconciliation (owner
       // ruling 2026-07-23) — the "immediate hook" so this channel joins the
