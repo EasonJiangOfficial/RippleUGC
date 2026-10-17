@@ -418,7 +418,19 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     // DELETE may still be unproven or in flight (K3, K15): that DELETE still
     // lands, its share returns, and the denial stays the post's status.
     const denied = target.status === "REJECTED";
-    if ((!OPEN.includes(target.status) && !denied) || target.publishedAt || target.platformPostId || target.providerPostId) return refuse("TARGET_CHANGED");
+    const label = (await swelloAccountLabels(tx, [op.accountMappingId])).get(op.accountMappingId)!;
+    // The target went out before this DELETE's answer was settled: the post is
+    // live, nothing comes back, and the row is settled so no tick retries it.
+    // (Refusing TARGET_CHANGED here left it CANCEL_OBSERVED, retried forever.)
+    if (target.status === "PUBLISHED" || target.publishedAt || target.platformPostId || target.providerPostId) {
+      await tx.swelloOperation.update({ where: { id: op.id }, data: { state: "CANCEL_UNCHANGED", refusalCode: "ALREADY_PUBLISHED", version: { increment: 1 } } });
+      await tx.postLog.create({ data: { scheduledPostId: input.scheduledPostId, level: "WARN", message: `Boosted posting: ${label} was already posted, so it could not be taken off. No credits come back for a post that went out.` } });
+      return { operationId, status: "CANCEL_UNCHANGED" };
+    }
+    // Already off the schedule here (Swello failed or cancelled it, status
+    // sync): the proven DELETE is confirmed by the same rules, its share comes
+    // back only if that did not already return it, and the target keeps its status.
+    const offSchedule = !OPEN.includes(target.status) && !denied;
     const funding = await lockedFunding(tx, input, scope.stamp);
     // Every confirmed cancellation of this group, remote or a NOT_LIVE
     // retirement, already returned its target's share.
@@ -446,17 +458,20 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
         if (schedule.accountMappingId === op.accountMappingId) targetRefund -= credits;
       }
     }
+    // Its own share already came back when Swello failed or cancelled it.
+    const schedule = scope.group.find(row => isTiedToSwelloSchedule(op, row.id));
+    if (schedule && returnedAtRefusal.some(row => row.idempotencyKey === `swello:share:${schedule.id}`)) targetRefund = 0;
     if (funding.chargedCredits !== scope.stamp.credit.charged || funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + completedRefunds || funding.refundableCredits < targetRefund) return refuse("FUNDING_CHANGED");
     // A target allocated 0 (an unfunded exempt stamp) has nothing to refund.
     if (targetRefund > 0) {
       // Provider cancellation is durably proven; temporary NULL is private to
       // this refund transaction. Never weaken the shared legacy refund guard.
       await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: null } });
-      const label = (await swelloAccountLabels(tx, [op.accountMappingId])).get(op.accountMappingId);
       const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: "SCHEDULED_POST", refId: input.scheduledPostId, credits: targetRefund, idempotencyKey: `swello:remote-cancel:${op.id}`, memo: `Boosted post: ${label} cancelled with the posting partner` });
       if (!refund.ok) return refuse("FUNDING_CHANGED");
     }
-    if (!denied) await tx.postTarget.update({ where: { id: target.id }, data: { status: "CANCELLED" } });
+    if (offSchedule) await tx.postLog.create({ data: { scheduledPostId: input.scheduledPostId, level: "INFO", message: `Boosted posting: ${label} was already off the schedule, and its cancellation is now confirmed.${targetRefund > 0 ? ` ${targetRefund} credits returned.` : ""}` } });
+    else if (!denied) await tx.postTarget.update({ where: { id: target.id }, data: { status: "CANCELLED" } });
     // A sibling refused while this cancel was in flight is retired here, as the
     // cancel would have retired it at its start; its share came back at its
     // refusal, so the share key refunds nothing twice.
@@ -480,8 +495,10 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
  * sent again by a later call once its lease or Retry-After ran out: unlike a
  * POST, a second DELETE cannot make a second post (Swello answers "unchanged"
  * for a post it already cancelled). A Retry-After never parks it past 5 minutes
- * before Swello's lock. A DELETE Swello refused outright (REFUSED:<code>) is
- * not re-sent by itself; staff are alerted. A proven answer is only finalized. */
+ * before Swello's lock. A DELETE Swello refused outright (REFUSED:<code>), or
+ * answered SWELLO_CANCEL_UNCLEAR_LIMIT times with no outcome we know (a 409,
+ * rows that are not this post: REFUSED:UNCLEAR_ANSWER), is not re-sent by
+ * itself; staff are alerted. A proven answer is only finalized. */
 export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch?: typeof fetch } = {}) {
   const config = swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED" as const, results: [] };
@@ -538,9 +555,9 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
       // once its lease (or Retry-After) has run out; a live lease is another
       // caller's request still on the wire.
       const uncertain = isResendableSwelloCancel(existing, now);
-      if (!unsent && !uncertain) return { op: existing, send: false, lastUseful: Infinity };
+      if (!unsent && !uncertain) return { op: existing, send: false, lastUseful: Infinity, unclear: 0 };
       const resumed = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_ATTEMPTING", firstAttemptAt: existing.firstAttemptAt ?? new Date(now), attemptToken: randomUUID(), leaseExpiresAt: new Date(now + 30_000), refusalCode: null, version: { increment: 1 } } });
-      return { op: resumed, send: true, lastUseful: lastUsefulCancelAt(schedule, scope.tied) };
+      return { op: resumed, send: true, lastUseful: lastUsefulCancelAt(schedule, scope.tied), unclear: unclearCancelAnswers(existing.refusalCode) };
     }, options);
     if (claimed.send) {
       const sendConfig = swelloScheduleDispatchConfig();
@@ -553,6 +570,9 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
       let proof: Proof | null = null;
       let retryAt: Date | null = null;
       let refused: string | null = null;
+      // Swello answered, but not with a DELETE outcome we know (a 409, or rows
+      // that are not this post). Re-sent a few times, never every tick (K2b).
+      let unclear = false;
       try {
         const client = new SwelloClient({ ...sendConfig, timeoutMs: 10_000 }, dependencies);
         const response = await client.cancel(claimed.op.remoteContentId!);
@@ -560,6 +580,7 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
         const expectedPlatform = (claimed.op.requestBody as Prisma.JsonObject).platform;
         // "unchanged ... cancelled" is a re-sent DELETE whose first one landed.
         if (rows.length === 1 && rows[0].id === claimed.op.remotePostId && rows[0].platform === expectedPlatform) proof = { kind: "swello-cancel-proof-v1", outcome: response.data.changed.length === 1 || rows[0].status === "cancelled" ? "CANCELLED" : "UNCHANGED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: rows[0].status };
+        else unclear = true;
       } catch (error) {
         const verdict = classifySwelloMutationError(error);
         if (verdict.kind === "LOCKED") proof = { kind: "swello-cancel-proof-v1", outcome: "LOCKED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: null };
@@ -572,15 +593,30 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
         // Refused outright (400/401/403/404 with another code): the same DELETE
         // is refused again, so it is not re-sent every tick; a person is told.
         else if (verdict.kind === "REFUSED") refused = verdict.code;
+        else if (error instanceof SwelloError && error.status === 409) unclear = true;
       }
-      const written = await prisma.swelloOperation.updateMany({ where: { id: claimed.op.id, state: "CANCEL_ATTEMPTING", attemptToken: claimed.op.attemptToken }, data: { state: proof ? "CANCEL_OBSERVED" : "CANCEL_UNKNOWN", ...(proof ? { authorizationSnapshot: proof, receiptObservedAt: new Date() } : retryAt ? { leaseExpiresAt: retryAt } : refused ? { refusalCode: `${SWELLO_CANCEL_REFUSED_PREFIX}${refused}` } : {}), version: { increment: 1 } } });
+      // The last unclear answer settles it: CANCEL_UNKNOWN that no tick re-sends
+      // (the REFUSED: prefix), and a person checks it at the partner.
+      // A timeout or busy answer in between keeps the count.
+      const unclearCount = claimed.unclear + (unclear ? 1 : 0);
+      const unresolved = unclear && unclearCount >= SWELLO_CANCEL_UNCLEAR_LIMIT;
+      const code = refused ? `${SWELLO_CANCEL_REFUSED_PREFIX}${refused}` : unresolved ? `${SWELLO_CANCEL_REFUSED_PREFIX}UNCLEAR_ANSWER` : unclearCount ? `${UNCLEAR_PREFIX}${unclearCount}` : null;
+      const written = await prisma.swelloOperation.updateMany({ where: { id: claimed.op.id, state: "CANCEL_ATTEMPTING", attemptToken: claimed.op.attemptToken }, data: { state: proof ? "CANCEL_OBSERVED" : "CANCEL_UNKNOWN", ...(proof ? { authorizationSnapshot: proof, receiptObservedAt: new Date() } : { ...(retryAt ? { leaseExpiresAt: retryAt } : {}), ...(code ? { refusalCode: code } : {}) }), version: { increment: 1 } } });
       // recordAlert never throws (lib/alerts/record.ts).
       if (refused && written.count === 1) await recordAlert({ severity: "ERROR", source: ALERT_SOURCES.SWELLO_CANCELLATION, code: ALERT_CODES.BOOSTED_CANCEL_REFUSED, message: "The posting partner refused to cancel a Boosted post, so it may still go out. Check it at the partner and cancel it by hand.", entityType: "ScheduledPost", entityId: input.scheduledPostId, context: { operationId: claimed.op.id, code: refused } });
+      if (unresolved && written.count === 1) await recordAlert({ severity: "ERROR", source: ALERT_SOURCES.SWELLO_CANCELLATION, code: ALERT_CODES.BOOSTED_CANCEL_UNRESOLVED, message: `The posting partner answered a Boosted cancellation ${unclearCount} times with something that is not a cancellation outcome, so it is no longer re-sent and the post may still go out. Check it at the partner and cancel it by hand.`, entityType: "SwelloOperation", entityId: claimed.op.id, context: { scheduledPostId: input.scheduledPostId } });
     }
     results.push(await finalizeRemoteSwelloCancellation(input, claimed.op.id));
   }
   return { status: stopped ? "DISABLED" as const : "RESULTS" as const, results };
 }
+
+/** refusalCode prefix counting a CANCEL's unclear answers (K2b); the count
+ * survives the claim, which clears refusalCode before each re-send. */
+const UNCLEAR_PREFIX = "UNCLEAR:";
+/** Unclear answers a DELETE gets before it stops being re-sent. */
+export const SWELLO_CANCEL_UNCLEAR_LIMIT = 3;
+const unclearCancelAnswers = (code: string | null) => code?.startsWith(UNCLEAR_PREFIX) ? Number(code.slice(UNCLEAR_PREFIX.length)) || 0 : 0;
 
 /** The last moment a DELETE of this schedule can still land: 5 minutes before
  * Swello locks its known jittered time (2h before it; a confirmed Change Time's

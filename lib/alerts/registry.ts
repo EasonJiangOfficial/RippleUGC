@@ -1183,6 +1183,11 @@ export const ALERT_CODES = {
   // themselves, so a person checks it at the partner. ERROR; entity-scoped per
   // operation.
   BOOSTED_SEND_UNRESOLVED: "BOOSTED_SEND_UNRESOLVED",
+  // A Boosted DELETE the posting partner kept answering with something that is
+  // not a cancellation outcome (a 409, or rows that are not this post). After a
+  // few tries it is no longer re-sent, so the post may still go out: a person
+  // checks it at the partner. ERROR; entity-scoped per operation.
+  BOOSTED_CANCEL_UNRESOLVED: "BOOSTED_CANCEL_UNRESOLVED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];
