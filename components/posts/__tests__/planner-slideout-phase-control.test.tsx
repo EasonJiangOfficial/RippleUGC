@@ -60,7 +60,20 @@ const publishedPost = {
   logs: [],
 };
 
-function stubFetch(patchOk: boolean) {
+// A planned row: the planner pre-creates the draft before it opens the
+// slideout, so it has an id and a phase but no targets — the create form.
+const plannedPost = {
+  ...publishedPost,
+  description: "Animation storytelling -> UGC",
+  status: "DRAFT",
+  creativePhase: "NOT_STARTED",
+  publishTransport: null,
+  video: null,
+  targets: [],
+  totalViews: 0,
+};
+
+function stubFetch(patchOk: boolean, post: typeof publishedPost | typeof plannedPost = publishedPost) {
   const calls: Array<{ url: string; method: string; body: unknown }> = [];
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -68,11 +81,11 @@ function stubFetch(patchOk: boolean) {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url.includes("/api/posts/post-1") && method === "PATCH") {
-      const body = patchOk ? { ...publishedPost, creativePhase: "FEEDBACK" } : { error: "Nope" };
+      const body = patchOk ? { ...post, creativePhase: "FEEDBACK" } : { error: "Nope" };
       return { ok: patchOk, status: patchOk ? 200 : 409, json: async () => body, text: async () => JSON.stringify(body) };
     }
     if (url.includes("/api/posts/post-1")) {
-      return { ok: true, status: 200, json: async () => publishedPost, text: async () => JSON.stringify(publishedPost) };
+      return { ok: true, status: 200, json: async () => post, text: async () => JSON.stringify(post) };
     }
     return { ok: false, status: 404, json: async () => ({}), text: async () => "" };
   }));
@@ -121,5 +134,76 @@ describe("PlannerSlideout — phase control on a published post", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Nope"));
     expect(screen.getByRole("button", { name: "Change creative phase, currently Posted" })).toBeInTheDocument();
     expect(onPostUpdated).not.toHaveBeenCalled();
+  });
+});
+
+describe("PlannerSlideout — phase control on a planned row", () => {
+  // Owner, 2026-10-17: "why am i not able to chnage the status of a row in the
+  // slideout" — over a planned row's slideout (the create form) with no phase
+  // control anywhere.
+  it("offers the picker on a planned row and sends PATCH { creativePhase } only", async () => {
+    const calls = stubFetch(true, plannedPost);
+    const onPostUpdated = vi.fn();
+    render(<PlannerSlideout {...props(onPostUpdated)} />);
+
+    const row = await screen.findByTestId("slideout-planned-phase");
+    expect(row).toHaveTextContent("Phase");
+    const trigger = screen.getByRole("button", { name: "Change creative phase, currently Not started" });
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Feedback/ }));
+
+    await waitFor(() => expect(onPostUpdated).toHaveBeenCalled());
+    const patches = calls.filter((c) => c.method === "PATCH");
+    expect(patches).toEqual([{ url: "/api/posts/post-1", method: "PATCH", body: { creativePhase: "FEEDBACK" } }]);
+    expect(screen.getByRole("button", { name: "Change creative phase, currently Feedback" })).toBeInTheDocument();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("puts a planned row's old phase back when the PATCH is refused", async () => {
+    stubFetch(false, plannedPost);
+    const onPostUpdated = vi.fn();
+    render(<PlannerSlideout {...props(onPostUpdated)} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Change creative phase, currently Not started" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Filming/ }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Nope"));
+    expect(screen.getByRole("button", { name: "Change creative phase, currently Not started" })).toBeInTheDocument();
+    expect(onPostUpdated).not.toHaveBeenCalled();
+  });
+
+  it("locks the picker while its PATCH is in flight, as the planner row does", async () => {
+    let release: (() => void) | null = null;
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : String(input);
+      if (url.includes("/api/posts/post-1") && init?.method === "PATCH") {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return { ok: true, status: 200, json: async () => ({}), text: async () => "{}" };
+      }
+      if (url.includes("/api/posts/post-1")) {
+        return { ok: true, status: 200, json: async () => plannedPost, text: async () => JSON.stringify(plannedPost) };
+      }
+      return { ok: false, status: 404, json: async () => ({}), text: async () => "" };
+    }));
+    render(<PlannerSlideout {...props()} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Change creative phase, currently Not started" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Editing/ }));
+    const pending = await screen.findByRole("button", { name: "Change creative phase, currently Editing" });
+    await waitFor(() => expect(pending).toBeDisabled());
+    release!();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change creative phase, currently Editing" })).not.toBeDisabled());
+  });
+
+  it("shows no phase on a brand-new compose (no row yet)", async () => {
+    stubFetch(true);
+    render(<PlannerSlideout {...props()} existingPostId={undefined} />);
+
+    expect(await screen.findByRole("dialog", { name: "New Post" })).toBeInTheDocument();
+    expect((await screen.findAllByText(/Caption/)).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("slideout-planned-phase")).toBeNull();
+    expect(screen.queryByTestId("slideout-phase-pill")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Change creative phase/ })).toBeNull();
   });
 });
