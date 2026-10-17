@@ -410,8 +410,18 @@ describe("Swello locked source snapshots (no dispatch or debit)", () => {
     await db.user.update({ where: { id: uid }, data: { creatorTrialCompletedAt: now } });
     await expect(snapshot()).rejects.toMatchObject({ reason: "PLAN_INELIGIBLE" });
   });
+  // Spec §2.1 (2203c385a): a held post is scheduled with Swello too, so
+  // PENDING_APPROVAL alone no longer refuses. Its targets must be held with it.
+  it("snapshots a held post whose targets are held with it", async () => {
+    await ready();
+    await db.scheduledPost.update({ where: { id: postId }, data: { status: "PENDING_APPROVAL" } });
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { status: "PENDING_APPROVAL" } });
+    expect((await snapshot()).targets).toHaveLength(1);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+  });
   it.each([
-    ["pending approval", { status: "PENDING_APPROVAL" }, "POST_NOT_READY"],
+    // Spec §2.1: a held post whose targets were not held with it.
+    ["pending approval", { status: "PENDING_APPROVAL" }, "TARGET_NOT_READY"],
     ["ordinary rail", { premiumRail: false }, "POST_NOT_READY"],
     ["missing final", { videoId: null }, "VIDEO_NOT_READY"],
     ["manual board move cannot release named job", { creativePhase: "FEEDBACK", editDeliveryDueAt: now }, "VIDEO_NOT_READY"],

@@ -50,13 +50,21 @@ beforeEach(async () => {
 });
 afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); });
 type Row = Record<string, unknown>;
+// B10 (spec §4, 1ac9da9bf): status sync reads ONE since-bounded feed for the
+// whole batch and never sends the undocumented client_reference filter. The
+// fake is that feed: every schedule of the fixture post, one row each.
+const scheduleOps = () => db.swelloOperation.findMany({ where: { scheduledPostId: pid, action: "SCHEDULE" }, orderBy: { id: "asc" } });
+function feedRow(op: { remotePostId: string | null; remoteAccountId: number; remoteContentId: number | null; clientReference: string }, change: (row: Row) => Row): Row {
+  return change({ object: "post", id: op.remotePostId, platform: "instagram", account: "fixture", account_id: op.remoteAccountId, content_id: op.remoteContentId, client_reference: op.clientReference, status: "posted", url: "https://www.instagram.com/reel/fixture/?token=do-not-store", posted_at: posted, stats: null });
+}
 function provider(change: (row: Row) => Row = row => row) {
   return vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
     expect(init?.method).toBe("GET");
-    const reference = new URL(String(url)).searchParams.get("client_reference")!;
-    const op = await db.swelloOperation.findUniqueOrThrow({ where: { clientReference: reference } });
-    const row = change({ object: "post", id: op.remotePostId, platform: "instagram", account: "fixture", account_id: op.remoteAccountId, content_id: op.remoteContentId, client_reference: reference, status: "posted", url: "https://www.instagram.com/reel/fixture/?token=do-not-store", posted_at: posted, stats: null });
-    return new Response(JSON.stringify({ data: { object: "list", total: 1, has_more: false, next_cursor: null, metrics_as_of: null, posts: [row] } }));
+    const query = new URL(String(url)).searchParams;
+    expect(query.get("client_reference")).toBeNull();
+    expect(query.get("since")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const rows = (await scheduleOps()).map(op => feedRow(op, change));
+    return new Response(JSON.stringify({ data: { object: "list", total: rows.length, has_more: false, next_cursor: null, metrics_as_of: null, posts: rows } }));
   });
 }
 it("imports verified posted siblings atomically without money, metrics, or requested-time changes", async () => {
@@ -88,9 +96,15 @@ it("a provider-wide cooldown blocks an otherwise eligible exact-account Facebook
   expect(fetcher).not.toHaveBeenCalled();
 });
 it.each(["account_id", "content_id", "id", "platform", "client_reference"])("refuses missing or foreign %s identity", async field => {
-  const fetcher = provider(row => ({ ...row, [field]: field.endsWith("_id") ? undefined : "foreign" }));
+  // B10 (spec §4): account_id is optional, so its case is a CONTRADICTING id;
+  // a missing one is accepted (next test).
+  const fetcher = provider(row => ({ ...row, [field]: field === "account_id" ? 9999 : field.endsWith("_id") ? undefined : "foreign" }));
   expect((await syncSwelloPostStatuses({ fetch: fetcher })).applied).toBe(0);
   expect(await db.postTarget.count({ where: { scheduledPostId: pid, status: "SCHEDULED" } })).toBe(2);
+});
+it("accepts a row without account_id: optional, and never contradicting (B10)", async () => {
+  expect((await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, account_id: undefined })) })).applied).toBe(2);
+  expect(await db.postTarget.count({ where: { scheduledPostId: pid, status: "PUBLISHED" } })).toBe(2);
 });
 it("records nonterminal status but never calls it published; failed sibling does not finish the group", async () => {
   await syncSwelloPostStatuses({ fetch: provider(row => ({ ...row, status: row.account_id === 8101 ? "failed" : "assigned", posted_at: null })) });
@@ -164,7 +178,9 @@ it("bounds missing-link followups to one day from first terminal proof", async (
   await syncSwelloPostStatuses({ fetch: fetcher });
   const first = await db.swelloOperation.findMany({ where: { scheduledPostId: pid }, orderBy: { id: "asc" } });
   await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null } });
-  expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(2);
+  // B10: one since-bounded feed serves both followups (was one GET each).
+  expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(1);
+  expect(fetcher).toHaveBeenCalledTimes(2);
   const second = await db.swelloOperation.findMany({ where: { scheduledPostId: pid }, orderBy: { id: "asc" } });
   expect(second.map(row => row.remoteObservedAt)).toEqual(first.map(row => row.remoteObservedAt));
   await db.swelloOperation.updateMany({ where: { scheduledPostId: pid }, data: { statusCheckedAt: null, remoteObservedAt: new Date(Date.now() - 86_400_001) } });
@@ -199,21 +215,33 @@ it("an operator operationIds scope re-reads only named posted rows past the miss
   expect((await syncSwelloPostStatuses({ fetch: fetcher }, undefined, undefined, [named.id])).requests).toBe(0);
 });
 it("a capped page or repeated cursor cannot apply a match from the first page", async () => {
+  // B10 (1ac9da9bf): the feed stops paging once every candidate is seen, so a
+  // full first page now applies. Keep a sibling off page one to force paging:
+  // the repeated cursor re-serves the seen row, a duplicate id is a conflict,
+  // and nothing from the first page may apply.
+  const [seen] = await scheduleOps();
   const base = provider();
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (...args) => {
     const response = await base(...args); const body = await response.json();
+    body.data.posts = body.data.posts.filter((row: Row) => row.id === seen.remotePostId);
     body.data.has_more = true; body.data.next_cursor = "same";
     return new Response(JSON.stringify(body));
   });
   const result = await syncSwelloPostStatuses({ fetch: fetcher }, { maxOperations: 2, maxRequests: 3, maxDurationMs: 30_000 });
   expect(result.applied).toBe(0); expect(fetcher.mock.calls.length).toBeLessThanOrEqual(3);
+  expect(await db.postTarget.count({ where: { scheduledPostId: pid, status: "PUBLISHED" } })).toBe(0);
 });
 it("rotates failed reads so the first unavailable account does not starve the next", async () => {
   const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("synthetic offline"));
+  // B10: the feed URL no longer names an operation, so prove the rotation on
+  // the rows: each failed read checks a DIFFERENT account.
+  const checked = async () => (await db.swelloOperation.findMany({ where: { scheduledPostId: pid, statusCheckedAt: { not: null } } })).map(op => op.id);
   await syncSwelloPostStatuses({ fetch: fetcher }, { maxOperations: 1, maxRequests: 1, maxDurationMs: 30_000 });
+  const first = await checked();
+  expect(first).toHaveLength(1);
   await syncSwelloPostStatuses({ fetch: fetcher }, { maxOperations: 1, maxRequests: 1, maxDurationMs: 30_000 });
-  expect(new Set(fetcher.mock.calls.map(([url]) => new URL(String(url)).searchParams.get("client_reference"))).size).toBe(2);
-  expect(await db.swelloOperation.count({ where: { scheduledPostId: pid, statusCheckedAt: { not: null } } })).toBe(2);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect((await checked()).sort()).toEqual((await scheduleOps()).map(op => op.id).sort());
 });
 it("honors Retry-After without blocking and stops the remaining batch", async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 429, headers: { "retry-after": "3600" } }));
@@ -227,13 +255,16 @@ it("honors Retry-After without blocking and stops the remaining batch", async ()
   expect((await syncSwelloPostStatuses({ fetch: fetcher })).requests).toBe(0);
   expect(fetcher).toHaveBeenCalledTimes(1);
   await db.swelloOperation.update({ where: { id: checked.id }, data: { statusCheckedAt: new Date(now - 120_000) } });
-  expect((await syncSwelloPostStatuses({ fetch: provider() })).requests).toBe(2);
+  // B10: one feed serves both accounts once the cooldown is over.
+  expect(await syncSwelloPostStatuses({ fetch: provider() })).toMatchObject({ requests: 1, applied: 2 });
 });
 it.each([false,true])("persists 429 cooldown despite a concurrent version change (longer deadline %s)",async longer=>{
  const future=new Date(Date.now()+7_200_000);
- const fetcher=vi.fn<typeof fetch>().mockImplementation(async url=>{
-  const reference=new URL(String(url)).searchParams.get("client_reference")!;
-  await db.swelloOperation.update({where:{clientReference:reference},data:{version:{increment:1},...(longer?{statusCheckedAt:future}:{})}});
+ const fetcher=vi.fn<typeof fetch>().mockImplementation(async()=>{
+  // B10: no client_reference in the URL; the concurrent writer hits the batch's
+  // first candidate (statusCheckedAt nulls first, then id), the cooldown's owner.
+  const [first]=await scheduleOps();
+  await db.swelloOperation.update({where:{id:first.id},data:{version:{increment:1},...(longer?{statusCheckedAt:future}:{})}});
   return new Response("{}",{status:429,headers:{"retry-after":"3600"}});
  });
  const start=Date.now();expect((await syncSwelloPostStatuses({fetch:fetcher})).requests).toBe(1);
@@ -246,8 +277,9 @@ it.each(["version", "account", "remoteMapping", "target", "cancel"])("refuses a 
   const base = provider();
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (...args) => {
     const response = await base(...args);
-    const reference = new URL(String(args[0])).searchParams.get("client_reference")!;
-    const op = await db.swelloOperation.findUniqueOrThrow({ where: { clientReference: reference } });
+    // B10: one GET serves the whole batch, so the concurrent change hits every
+    // account it read (was: the one account its exact-reference GET named).
+    for (const op of await scheduleOps()) {
     if (kind === "version") await db.swelloOperation.update({ where: { id: op.id }, data: { version: { increment: 1 } } });
     if (kind === "account") await db.connectedAccount.update({ where: { id: `swello-status-account-${op.remoteAccountId}` }, data: { userId: admin } });
     if (kind === "remoteMapping") await db.swelloAccountMapping.update({ where: { id: op.accountMappingId }, data: { remoteAccountId: op.remoteAccountId + 1000 } });
@@ -256,6 +288,7 @@ it.each(["version", "account", "remoteMapping", "target", "cancel"])("refuses a 
       await db.postTarget.create({ data: { scheduledPostId: pid, connectedAccountId: `swello-status-account-${op.remoteAccountId}` } });
     }
     if (kind === "cancel") await db.swelloOperation.create({ data: { scheduledPostId: pid, accountMappingId: op.accountMappingId, action: "CANCEL", revision: 1, requestBody: {}, requestHash: "synthetic", clientReference: `cancel-${op.id}`, idempotencyKey: `cancel-${op.id}`, remoteAccountId: op.remoteAccountId, state: "CANCEL_UNKNOWN" } });
+    }
     return response;
   });
   expect((await syncSwelloPostStatuses({ fetch: fetcher })).applied).toBe(0);

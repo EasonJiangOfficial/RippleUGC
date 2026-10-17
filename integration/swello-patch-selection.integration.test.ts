@@ -67,6 +67,16 @@ const request = (body: unknown, suffix = "") => new NextRequest(`http://localhos
 const ttId = "swello-patch-9912";
 const accountDefaults = { mode: "SWELLO_ACCOUNT_DEFAULTS" };
 const selectedSound = "https://www.tiktok.com/music/synthetic-1234567890";
+// Spec §2.1 (2203c385a): a Swello settings save now SELECTS a held Boosted post
+// for Swello (it is scheduled there at once; the 2-minute pending sweep submits
+// it), so a later Ripple settings save on that row is transport-owned. Prove
+// the selection, then hand the never-sent row back to Ripple so the next save
+// exercises the settings path again.
+async function handBackHeldSelection() {
+  expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: pid } })).toMatchObject({ status: "PENDING_APPROVAL", publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
+  expect(await db.swelloOperation.count({ where: { scheduledPostId: pid } })).toBe(0);
+  await db.scheduledPost.update({ where: { id: pid }, data: { publishTransport: null } });
+}
 it("TikTok replacement account never inherits another account's sound", async () => {
   await tikTokFixture();
   const replacement = "swello-patch-9913";
@@ -83,6 +93,7 @@ it.each([false, true])("TikTok sound omission preserves the same account, retarg
   const response = await PATCH(request({ ...(retarget ? { postToAccountIds: [ttId] } : {}), tiktokSettings: { [ttId]: accountDefaults } }), { params });
   expect(response.status, JSON.stringify(await response.json())).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ tiktokSoundUrl: selectedSound });
+  await handBackHeldSelection();
   const clearSound = await PATCH(request({ tiktokSettings: { [ttId]: { ...accountDefaults, soundUrl: null } } }), { params });
   expect(clearSound.status, JSON.stringify(await clearSound.json())).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ tiktokSoundUrl: null, swelloUseAccountDefaults: true });
@@ -214,8 +225,10 @@ it.each([false, true].flatMap(choice => ["enabled", "dispatch off", "key absent"
 it.each([false, true])("Boosted Instagram strips native trial across Swello consent=%s and later native saves", async choice => {
   await heldInstagram();
   expect((await PATCH(request({ instagramSettings: { [ttId]: instagramChoice(choice) } }), { params })).status).toBe(200);
+  await handBackHeldSelection();
   expect((await PATCH(request({ postToAccountIds: [ttId] }), { params })).status).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: choice, igTrialReelType: null });
+  await handBackHeldSelection();
   expect((await PATCH(request({ instagramSettings: { [ttId]: { trialReel: true, trialReelType: "performance" } } }), { params })).status).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ igFacebookCrosspost: null, igTrialReelType: null });
 });
@@ -311,6 +324,7 @@ it("YouTube held consent stays pending without a charge after mapping revocation
 it("YouTube consent is never inferred for a newly selected account", async () => {
   await youTubeFixture();
   expect((await PATCH(request({ youtubeSettings: { [ttId]: youtubeDefaults } }), { params })).status).toBe(200);
+  await handBackHeldSelection();
   const otherId = "swello-patch-9913";
   await db.connectedAccount.update({ where: { id: otherId }, data: { platform: "YOUTUBE" } });
   await db.swelloAccountMapping.update({ where: { id: `${otherId}-map` }, data: { platform: "YOUTUBE" } });
@@ -322,8 +336,10 @@ it("YouTube settings saves preserve native choices, carry only same-account cons
   await db.postTarget.updateMany({ where: { scheduledPostId: pid, connectedAccountId: ttId }, data: { youtubePrivacy: "private", youtubeCategoryId: "22", youtubeMadeForKids: true } });
   expect((await PATCH(request({ youtubeSettings: { [ttId]: youtubeDefaults } }), { params })).status).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true, youtubePrivacy: "private", youtubeCategoryId: "22", youtubeMadeForKids: false });
+  await handBackHeldSelection();
   expect((await PATCH(request({ postToAccountIds: [ttId] }), { params })).status).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true, youtubeTitle: youtubeDefaults.title, youtubePrivacy: "private", youtubeCategoryId: "22" });
+  await handBackHeldSelection();
   expect((await PATCH(request({ youtubeSettings: { [ttId]: { title: "Native again", privacy: "unlisted", categoryId: "10", madeForKids: true } } }), { params })).status).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: false, youtubePrivacy: "unlisted", youtubeCategoryId: "10", youtubeMadeForKids: true });
 });
@@ -335,11 +351,22 @@ async function tikTokFixture() {
 }
 it.each([undefined, null, selectedSound])("TikTok POST stores explicit defaults and sound %s on a held mapped target", async soundUrl => {
   await tikTokFixture();
+  // Spec §2.1 (2203c385a): a held Boosted post is scheduled with Swello at
+  // save, so the POST submits it once, still held and Swello-selected.
+  let submitted: { status: string; publishTransport: string | null } | null = null;
+  edges.submit.mockImplementationOnce(async ({ scheduledPostId }: { scheduledPostId: string }) => {
+    submitted = await db.scheduledPost.findUniqueOrThrow({ where: { id: scheduledPostId }, select: { status: true, publishTransport: true } });
+    return { status: "PENDING_CONFIRMATION", operations: [] };
+  });
   const response = await POST(new NextRequest("http://localhost/api/posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoId: vid, campaignId: cid, accountIds: [ttId], description: "new fixture", scheduledAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), creatorRequireApproval: true, premiumRail: true, tiktokSettings: { [ttId]: { ...accountDefaults, soundUrl } } }) }));
   const body = await response.json();
   expect(response.status, JSON.stringify(body)).toBe(201);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: body.id, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true, tiktokSoundUrl: soundUrl ?? null });
-  expect(edges.submit).not.toHaveBeenCalled();
+  expect(edges.submit).toHaveBeenCalledTimes(1);
+  expect(edges.submit).toHaveBeenCalledWith({ userId: uid, scheduledPostId: body.id });
+  expect(submitted).toEqual({ status: "PENDING_APPROVAL", publishTransport: "SWELLO_PENDING" });
+  expect(body).toMatchObject({ held: true, swello: "PENDING_CONFIRMATION" });
+  expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
 });
 it.each(["INSTAGRAM", "YOUTUBE"] as const)("mapped %s ready POST defers funding until Swello authorization", async platform => {
   await db.connectedAccount.update({ where: { id: ttId }, data: { platform } });
@@ -436,6 +463,7 @@ it("TikTok settings-only PATCH stores consent and native settings revoke it", as
   let response = await PATCH(request({ tiktokSettings: { [ttId]: { ...accountDefaults, soundUrl: selectedSound } } }), { params });
   expect(response.status, JSON.stringify(await response.json())).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: true });
+  await handBackHeldSelection();
   response = await PATCH(request({ tiktokSettings: { [ttId]: { privacyLevel: "PUBLIC_TO_EVERYONE", allowComment: false, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false } } }), { params });
   expect(response.status, JSON.stringify(await response.json())).toBe(200);
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: pid, connectedAccountId: ttId } })).toMatchObject({ swelloUseAccountDefaults: false, tiktokAllowComment: false, tiktokSoundUrl: null });

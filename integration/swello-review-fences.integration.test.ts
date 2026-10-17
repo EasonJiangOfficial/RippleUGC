@@ -34,12 +34,31 @@ async function run(surface: Surface) {
 async function undoFixture() { await db.scheduledPost.update({ where: { id: pid }, data: { status: "SCHEDULED", publishJobId: "synthetic-job", reviewDecidedVia: "PUBLIC_LINK" } }); await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "SCHEDULED" } }); }
 function noEffects() { for (const effect of Object.values(effects)) expect(effect).not.toHaveBeenCalled(); }
 describe("stored transport fences actual review mutations", () => {
-  it.each<Surface>(["approve", "reject", "public approve", "public reject", "undo"])("%s refuses an owned post without provenance, targets or downstream effects", async surface => {
+  // Spec §2.2 (2203c385a): a held post that is ALREADY scheduled with Swello
+  // is approved by flipping the row only. Nothing is sent, charged, refunded
+  // or queued, and Swello keeps its time.
+  it.each<Surface>(["approve", "public approve"])("%s of a held post at Swello flips only the row and sends nothing", async surface => {
+    await db.scheduledPost.update({ where: { id: pid }, data: { publishTransport: "SWELLO" } });
+    const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid } });
+    expect(await run(surface)).toBe(true);
+    const after = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
+    expect(after).toMatchObject({ status: "SCHEDULED", publishTransport: "SWELLO", scheduledAt: before.scheduledAt, publishJobId: null, publishHandoff: null });
+    expect(after.targets.map(target => target.status)).toEqual(["SCHEDULED"]);
+    for (const effect of [effects.charge, effects.refund, effects.queue, effects.remove]) expect(effect).not.toHaveBeenCalled();
+  });
+  it.each<Surface>(["reject", "public reject", "undo"])("%s refuses an owned post without provenance, targets or downstream effects", async surface => {
     if (surface === "undo") await undoFixture();
     await db.scheduledPost.update({ where: { id: pid }, data: { publishTransport: "SWELLO" } });
     const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
     expect(await run(surface)).toBe(false);
-    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } })).toEqual(before);
+    const after = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
+    // Spec §2.2/§2.5 (2203c385a): the public link now decides a held Swello
+    // post, so a refused deny reaches the link's own provenance stamp and
+    // rollback (lib/review-link/actions.ts, unchanged), which moves only the
+    // generic clock. Provenance, reason, status, targets: all unchanged.
+    const clockless = ({ updatedAt: _clock, ...row }: typeof after) => row;
+    if (surface === "public reject") expect(clockless(after)).toEqual(clockless(before));
+    else expect(after).toEqual(before);
     noEffects();
   });
   it.each<Surface>(["approve", "reject", "public approve", "public reject", "undo"])("%s loses atomically to an ownership writer holding the real Post lock", async surface => {
