@@ -20,6 +20,8 @@ import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import type { Prisma } from "@prisma/client";
 import { bind, findInWorker } from "./helpers/lift-worker-callback";
+import { boostedSlot, H, SwelloSim } from "./helpers/boosted-lifecycle";
+import { retryPendingDriveSwelloPosts } from "@/lib/swello/retry-pending-drive";
 import { recoverDriveTargetlessShells, TARGETLESS_GRACE_MS } from "@/lib/drive/recover-targetless-shells";
 const effects = vi.hoisted(() => ({ queue: vi.fn(), sheet: vi.fn() }));
 vi.mock("@/lib/queue", () => ({ postQueue: { add: effects.queue }, enqueuePostReminder: vi.fn() }));
@@ -29,6 +31,8 @@ vi.mock("@/lib/notification-service", () => ({ notifyCreatorPostStranded: vi.fn(
 vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: async () => ({ userId: uid, error: null }) }));
 vi.mock("@/lib/session", () => ({ requireSession: async () => ({ userId: uid, error: null }) }));
 vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
+// Swello authorization signs the media URL; everything else in storage stays real.
+vi.mock("@/lib/storage", async (original) => ({ ...(await original<typeof import("@/lib/storage")>()), createSignedDownloadUrl: async (path: string) => `https://media.example.invalid/${encodeURIComponent(path)}?sig=synthetic` }));
 
 const url = new URL(process.env.DATABASE_URL ?? "http://invalid");
 if (!["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/ripplev2_qa_swello_drive_consent") throw Error("Requires the exact disposable Drive consent QA lane");
@@ -50,18 +54,18 @@ const noSlotMove = () => { throw Error("slot move must not run with null boosted
 const shared = { lockDriveImportSettingsInTx, buildDriveTargetSeeds, hasExplicitSwelloIntent, driveFolderRail, moveBoostedSlotInTx: noSlotMove };
 async function folderSnapshot() { return db.driveWatchFolder.findUniqueOrThrow({ where: { campaignId: cid }, include: { campaign: true } }); }
 type Folder = Awaited<ReturnType<typeof folderSnapshot>>;
-const createBindings = (folder: Folder, held: boolean, fileId: string) => ({ ...shared, folder, needsApproval: held, status: held ? "PENDING_APPROVAL" : "SCHEDULED", youtubeTitle: "Synthetic", label: "[Drive test]", autoCaption: "Synthetic", INITIAL_TOP_SORT_ORDER, fileIndex: 0,
+const createBindings = (folder: Folder, held: boolean, fileId: string, at = scheduleTime) => ({ ...shared, folder, needsApproval: held, status: held ? "PENDING_APPROVAL" : "SCHEDULED", youtubeTitle: "Synthetic", label: "[Drive test]", autoCaption: "Synthetic", INITIAL_TOP_SORT_ORDER, fileIndex: 0,
   stampPremiumRail, createScheduledPostRow, loadEffectivePlan, CAMPAIGN_FULFILMENT,
   // The Drive import marker claim (28ea0da72): the Video the poll uploaded,
   // still unmarked at its storagePath, and this poll's Drive file.
   video: { id: vid }, storagePath: `${prefix}.mp4`, file: { id: fileId },
   // The slot-fill names the callback closes over (B14). Null limits skip the
   // slot move: these tests are about consent, and the stub proves it never runs.
-  driveBoostedLimits: null, plannedScheduleTime: scheduleTime, slot: { at: scheduleTime }, targetSeeds: [] });
+  driveBoostedLimits: null, plannedScheduleTime: at, slot: { at }, targetSeeds: [] });
 const createCallback = bind(createNode, "Drive worker creation callback", createBindings({} as Folder, false, ""));
-async function importPost(folder: Folder, held = false, failAfter = false) {
+async function importPost(folder: Folder, held = false, failAfter = false, at = scheduleTime) {
   // A unique synthetic Drive file id per import, as each poll sees a new file.
-  const run = createCallback.with(createBindings(folder, held, `${prefix}-file-${randomUUID()}`));
+  const run = createCallback.with(createBindings(folder, held, `${prefix}-file-${randomUUID()}`, at));
   return db.$transaction(async tx => { const post = await run(tx); if (failAfter) throw Error("synthetic rollback"); return post; });
 }
 type Claimed = Prisma.ScheduledPostGetPayload<{ include: { targets: true } }>;
@@ -137,13 +141,32 @@ it("approval-held imports retain consent and have no debit", async () => {
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: post.id } })).toMatchObject({ status: "PENDING_APPROVAL", swelloUseAccountDefaults: true });
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
-it("the identical native import still charges the unchanged per-platform price", async () => {
-  await db.driveWatchFolder.update({ where: { campaignId: cid }, data: { swelloUseAccountDefaults: false, tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" } });
-  const post = await importPost(await folderSnapshot());
-  expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBeNull();
-  const debits = await db.creditLedgerEntry.findMany({ where: { userId: uid, type: "DEBIT" } });
-  expect(debits).toHaveLength(1);
-  expect(debits[0].amountCredits.toNumber()).toBe(-0.5);
+// 5c0b9ae44 (#1683) routes every new Boosted post through Swello: Boosted
+// accounts are posting-partner accounts with no native path, so the debit moved
+// from creation to Swello authorization. The price must still be collected once.
+it("the native-choice Boosted import charges the per-platform price once, at the posting partner's acceptance", async () => {
+  const sim = new SwelloSim();
+  sim.accounts.set(remote, { platform: "tiktok", username: "synthetic" });
+  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true"); vi.stubEnv("SWELLO_API_KEY", "synthetic");
+  vi.stubGlobal("fetch", sim.fetch);
+  try {
+    await db.driveWatchFolder.update({ where: { campaignId: cid }, data: { swelloUseAccountDefaults: false, tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" } });
+    const post = await importPost(await folderSnapshot(), false, false, boostedSlot(6 * H));
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBe("SWELLO_PENDING");
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
+    // The real 2-minute pending sweep: authorization debits, then Swello accepts.
+    await retryPendingDriveSwelloPosts({ userId: uid });
+    const debits = await db.creditLedgerEntry.findMany({ where: { userId: uid, type: "DEBIT" } });
+    expect(debits).toHaveLength(1);
+    expect(debits[0].amountCredits.toNumber()).toBe(-0.5);
+    expect(sim.scheduleCalls).toHaveLength(1);
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBe("SWELLO");
+    // Never twice: a second tick sends and charges nothing.
+    await retryPendingDriveSwelloPosts({ userId: uid });
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
+    expect(sim.writes).toHaveLength(1);
+    expect(sim.unexpected).toEqual([]);
+  } finally { vi.unstubAllGlobals(); }
 });
 it("an error after nested creation rolls back post, targets and credits; retry succeeds once", async () => {
   const folder = await folderSnapshot();
