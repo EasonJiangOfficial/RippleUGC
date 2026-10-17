@@ -1726,11 +1726,17 @@ export function PlannerSlideout({
   // but dont force to be there, if the user tries to move it out that should
   // be allowed also on the slideout when you click on a post row". A label
   // only: PATCH { creativePhase } never touches publishing, Swello or credits,
-  // so it is offered on every post, published ones included.
+  // so it is offered on every post, published ones included — and on a
+  // planned row (a draft with no targets yet, rendered by the create form):
+  // owner, 2026-10-17, "why am i not able to chnage the status of a row in the
+  // slideout". A brand-new compose has no row yet, so no phase to change.
+  // Locked while its PATCH is in flight, as the planner row's pill is.
+  const [phaseSaving, setPhaseSaving] = useState(false);
   const handlePhaseChange = async (next: CreativePhase) => {
     if (!existingPost) return;
     const previous = existingPost.creativePhase;
     setExistingPost((p) => (p ? { ...p, creativePhase: next } : p));
+    setPhaseSaving(true);
     try {
       const res = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
@@ -1745,7 +1751,29 @@ export function PlannerSlideout({
     } catch (err) {
       setExistingPost((p) => (p ? { ...p, creativePhase: previous } : p));
       toast.error(err instanceof Error ? err.message : "Failed to change the phase");
+    } finally {
+      setPhaseSaving(false);
     }
+  };
+
+  // The ONE phase control, rendered by both the existing-post header and the
+  // planned-row (create form) view. Null when there is no row yet.
+  const renderPhasePicker = () => {
+    if (!existingPost) return null;
+    const phase = coerceCreativePhase(existingPost.creativePhase);
+    return (
+      <StatusPicker current={phase} onSelect={(next) => void handlePhaseChange(next)} disabled={phaseSaving}>
+        <span
+          data-testid="slideout-phase-pill"
+          className={`inline-flex items-center gap-0.5 rounded-sm px-2 py-0.5 text-micro ring-1 ring-inset ring-transparent transition-[box-shadow] duration-state ease-state ${PHASE_PILL_STYLES[phase].className} ${
+            phaseSaving ? "opacity-60" : "group-hover/phase:ring-current/50 group-focus-visible/phase:ring-current/50"
+          }`}
+        >
+          {PHASE_PILL_STYLES[phase].label}
+          {!phaseSaving && <ChevronDown aria-hidden="true" className="-mr-0.5 h-2.5 w-2.5 opacity-70" />}
+        </span>
+      </StatusPicker>
+    );
   };
 
   // ─── Save caption/hashtags handler ────────────────────────────────────────
@@ -3097,18 +3125,7 @@ export function PlannerSlideout({
                 double-badging the shared mark exists to prevent. */}
           </div>
           <div className="flex items-center gap-2">
-            <StatusPicker
-              current={coerceCreativePhase(existingPost.creativePhase)}
-              onSelect={(next) => void handlePhaseChange(next)}
-            >
-              <span
-                data-testid="slideout-phase-pill"
-                className={`inline-flex items-center gap-0.5 rounded-sm px-2 py-0.5 text-micro ring-1 ring-inset ring-transparent transition-[box-shadow] duration-state ease-state group-hover/phase:ring-current/50 group-focus-visible/phase:ring-current/50 ${PHASE_PILL_STYLES[coerceCreativePhase(existingPost.creativePhase)].className}`}
-              >
-                {PHASE_PILL_STYLES[coerceCreativePhase(existingPost.creativePhase)].label}
-                <ChevronDown aria-hidden="true" className="-mr-0.5 h-2.5 w-2.5 opacity-70" />
-              </span>
-            </StatusPicker>
+            {renderPhasePicker()}
             <Badge variant={STATUS_BADGE_VARIANT[existingPost.status] ?? "default"}>
               {statusLabel(existingPost.status)}
             </Badge>
@@ -4597,6 +4614,15 @@ export function PlannerSlideout({
             it that carried a SECOND boosted mark. */}
         {campaignBoosted && (
           <BoostedRailNote pill={dealIsFixed ? dealPill : undefined} />
+        )}
+        {/* The row's phase, under the boosted strip and above the deal
+            picker — the same order as the existing-post view's header. Only a
+            planned row (a draft with an id) has one; a new compose does not. */}
+        {existingPostId && existingPost && (
+          <div data-testid="slideout-planned-phase" className="flex items-center gap-2">
+            <span className="text-sm font-medium text-themed-muted">Phase</span>
+            {renderPhasePicker()}
+          </div>
         )}
         {/* ─── Review outcome on a TARGET-LESS row ──────────────────────────
             THIS BRANCH IS THE OWNER'S BUG, and it is why the same panel is

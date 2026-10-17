@@ -776,6 +776,33 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // ── A PLANNED row's slide-out (a draft with no targets: the create form)
+  // carries the phase too (owner, 2026-10-17: "why am i not able to chnage the
+  // status of a row in the slideout"). ───────────────────────────────────────
+  {
+    slug: "planner-planned-slideout-phase",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("planner-row").filter({ hasText: "storytime draft" }).getByText("storytime draft").click();
+      await page.getByTestId("slideout-planned-phase").waitFor();
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(700);
+    },
+  },
+  {
+    slug: "planner-planned-slideout-phase-menu",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("planner-row").filter({ hasText: "storytime draft" }).getByText("storytime draft").click();
+      await page.getByTestId("slideout-planned-phase").waitFor();
+      await page.waitForTimeout(700);
+      await page.getByTestId("slideout-planned-phase").getByTestId("slideout-phase-pill").click();
+      await page.getByRole("menu", { name: "Change creative phase" }).waitFor();
+      await page.waitForTimeout(300);
+    },
+  },
   {
     // The row slide-out (D8) — everything cut from the table is adjustable in
     // here, so this is the evidence that Platforms/Reference did not vanish.
