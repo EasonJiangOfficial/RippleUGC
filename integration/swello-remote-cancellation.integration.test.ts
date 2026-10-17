@@ -210,14 +210,18 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: op.id } })).toMatchObject({ state: "INTENT", firstAttemptAt: null, attemptToken: null });
   });
   it("cancels confirmed targets beside a proven confirmation-required sibling without refunding or retrying it", async () => {
+    // Spec §2.6 (723971b4c, b801b7b34): a no-write 409 sibling is NOT live, so a
+    // cancel retires it locally (REFUSED + a NOT_LIVE row) and returns its share
+    // once; it is never re-sent, and a cancelled post can no longer be confirmed.
     const sibling = await partial("UNKNOWN"); const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
     await recordSwelloAttempt({ operationId: sibling.id, attemptToken: sibling.attemptToken!, outcome: "CONFIRMATION_REQUIRED" });
-    const res = await deleteRoute(); expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "SWELLO_CANCEL_PARTIAL", cancelled: false, cancelledCount: 1 });
+    const res = await deleteRoute(); expect(res.status).toBe(200);
     await cancel(fetcher);
-    expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(9.5);
-    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: sibling.id } })).toMatchObject({ state: "CONFIRMATION_REQUIRED", refusalCode: "NEEDS_CONFIRMATION", remoteContentId: null, remotePostId: null });
-    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(1);
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(10);
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: sibling.id } })).toMatchObject({ state: "REFUSED", refusalCode: "CANCELLED_BEFORE_SEND", remoteContentId: null, remotePostId: null });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(2);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND" } })).toBe(2);
+    expect(await db.postTarget.count({ where: { scheduledPostId: postId, status: "CANCELLED" } })).toBe(2);
   });
   it.each(["code", "observed", "time", "token"])("rejects malformed confirmation-required evidence: %s", async field => {
     const sibling = await partial("UNKNOWN"); const fetcher = provider();
@@ -244,11 +248,15 @@ describe("remote cancellation with real journal and bounded refunds", () => {
     const cancellation = cancel(fetcher);
     await Promise.race([started, cancellation]);
     try {
-      await expect(claimAuthorizedSwelloSchedule(sibling.id, uid)).rejects.toMatchObject({ reason: "CANCELLATION_REQUESTED" });
-      expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: sibling.id } })).state).toBe("INTENT");
+      // Spec §2.6 (b801b7b34): the unsent sibling is retired in the stop-marker
+      // transaction, BEFORE the DELETE: its target is cancelled (the claim's
+      // source check refuses first) and the intent is REFUSED for good.
+      await expect(claimAuthorizedSwelloSchedule(sibling.id, uid)).rejects.toMatchObject({ reason: "SOURCE_CHANGED" });
+      expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: sibling.id } })).toMatchObject({ state: "REFUSED", refusalCode: "CANCELLED_BEFORE_SEND", firstAttemptAt: null, attemptToken: null });
     } finally { finish(); }
     await cancellation;
-    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(1);
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(await balance()).toBe(10);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "CANCEL" } })).toBe(2);
   });
   it.each(["missing-token", "unpaired-id", "unconfirmed-receipt"])("malformed sibling %s cannot authorize partial cancellation", async kind => {
     const sibling = await partial("UNKNOWN"); const fetcher = provider();
@@ -416,10 +424,25 @@ describe("remote cancellation with real journal and bounded refunds", () => {
   });
   it("requires at least one confirmed original target and the correct tenant", async () => {
     const fetcher = provider();
-    await authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" });
-    await expect(cancel(fetcher)).rejects.toMatchObject({ reason: "GROUP_NOT_CONFIRMED" });
+    const { operationIds } = await authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" });
     await expect(cancel(fetcher, admin)).rejects.toMatchObject({ reason: "NOT_FOUND" });
+    // Spec §2.3/§2.6 (b801b7b34): unsent INTENTs are not live and are retired
+    // locally (next test). A group whose every sibling is IN FLIGHT with no
+    // receipt still has nothing to cancel.
+    for (const [index, id] of operationIds.entries()) await db.swelloOperation.update({ where: { id }, data: { state: "UNKNOWN", firstAttemptAt: new Date(), attemptToken: `synthetic-${index}` } });
+    await expect(cancel(fetcher)).rejects.toMatchObject({ reason: "GROUP_NOT_CONFIRMED" });
     expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(9);
+  });
+  it("retires a never-sent group locally, refunds each share once, and never calls Swello", async () => {
+    // Spec §2.3/§2.5: the deadline sweep and a denial cancel through here, so
+    // an all-INTENT group is taken off with its credits back.
+    const fetcher = provider();
+    await pristine();
+    await cancel(fetcher); await cancel(fetcher);
+    expect(fetcher).not.toHaveBeenCalled(); expect(await balance()).toBe(10);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId, action: "SCHEDULE", state: "REFUSED", refusalCode: "CANCELLED_BEFORE_SEND" } })).toBe(2);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND" } })).toBe(2);
+    expect(await db.postTarget.count({ where: { scheduledPostId: postId, status: "CANCELLED" } })).toBe(2);
   });
   it("concurrent cancellation sends each DELETE once and refunds exactly once", async () => {
     await accepted(); const fetcher = provider();

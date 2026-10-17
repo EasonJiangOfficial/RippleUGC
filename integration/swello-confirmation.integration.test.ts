@@ -108,7 +108,8 @@ describe("one-shot warning confirmation, real disposable PostgreSQL", () => {
     const fetcher = vi.fn<typeof fetch>(async (_url, init) => receipt(init));
     await confirmSwelloWarnings(input, { fetch: fetcher });
     await expect(recordSwelloAttempt({ operationId: original.id, attemptToken: original.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 9999, remotePostId: "instagram_late" })).rejects.toMatchObject({ reason: "STALE_ATTEMPT" });
-    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: original.id } })).toMatchObject({ state: "RECEIPT_PENDING", remoteContentId: 9983, remotePostId: "instagram_forced" });
+    // B4 (1ac9da9bf): a validated forced receipt is confirmed at once.
+    expect(await db.swelloOperation.findUniqueOrThrow({ where: { id: original.id } })).toMatchObject({ state: "RECEIPT_CONFIRMED", remoteContentId: 9983, remotePostId: "instagram_forced", receiptConfirmedAt: expect.any(Date) });
     expect(fetcher).toHaveBeenCalledTimes(1);
     await oneDebit();
   });
