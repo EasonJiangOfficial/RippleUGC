@@ -12,12 +12,16 @@
  *
  * Mocks: @/lib/admin-auth (requireAdmin), @/lib/prisma (in-memory store),
  * @/lib/storage (uploadBuffer/downloadFile — S3 is never hit in tests).
- * lib/invoice/invoice-pdf.ts is NOT mocked — issue()/pdf() exercise the real
- * resvg+pdf-lib render (see invoice-pdf.test.ts for a lighter-weight probe
- * of the render pipeline itself); this makes the PATCH/issue/pdf tests
- * slightly slower but proves the route wiring actually produces bytes.
+ * renderInvoicePdf (lib/invoice/invoice-pdf.ts) is stubbed by default in
+ * beforeEach with a "%PDF-1.4 stub" buffer. The real render rasterises two
+ * pages at ~300dpi through resvg and writes decoded font files to tmpdir —
+ * CPU- and disk-bound work these lifecycle/CAS tests do not test. Under heavy
+ * machine load it pushed issue()-based tests past 15-30 s timeouts. The render
+ * pipeline is covered by invoice-pdf.test.ts; ONE test here
+ * ("pdf() on a DRAFT invoice renders on-demand") restores the real renderer
+ * to prove the route wiring produces real PDF bytes.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 
@@ -341,7 +345,18 @@ const mp = prisma as unknown as {
   $queryRaw: ReturnType<typeof vi.fn>;
 };
 
+// Default render stub (see the file docblock). Per-test spies on the same
+// method re-use this spy and override its implementation.
+let defaultRenderStub: ReturnType<typeof vi.spyOn>;
+
+afterEach(() => {
+  defaultRenderStub?.mockRestore();
+});
+
 beforeEach(() => {
+  defaultRenderStub = vi
+    .spyOn(invoicePdfModule, "renderInvoicePdf")
+    .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
   store.users.clear();
   store.memberships = [];
   store.invoices.clear();
@@ -849,7 +864,12 @@ describe("lifecycle", () => {
     expect(res.status).toBe(409);
   });
 
+  // The real resvg+pdf-lib render IS the work under test here (route wiring
+  // produces real PDF bytes), so this test drops the default stub. A ~300dpi
+  // two-page raster plus font-file writes can take tens of seconds under heavy
+  // CPU/disk load, hence the 60 s timeout.
   it("pdf() on a DRAFT invoice renders on-demand and returns a PDF", async () => {
+    defaultRenderStub.mockRestore();
     const invoice = await createDraft();
     const res = await pdfGET(jsonReq(`/api/admin/invoices/${invoice.id}/pdf`, "GET"), {
       params: Promise.resolve({ id: invoice.id }),
@@ -859,7 +879,9 @@ describe("lifecycle", () => {
     expect(res.headers.get("Content-Disposition")).toContain(invoice.invoiceNumber);
     const bytes = Buffer.from(await res.arrayBuffer());
     expect(bytes.subarray(0, 4).toString("ascii")).toBe("%PDF");
-  }, 15_000);
+    // ...and it came from the REAL renderer, not the default stub.
+    expect(bytes.toString("latin1")).not.toContain("%PDF-1.4 stub");
+  }, 60_000);
 
   it("pdf() on an ISSUED invoice serves the frozen S3 copy (downloadFile, not a fresh render)", async () => {
     const invoice = await createDraft();
