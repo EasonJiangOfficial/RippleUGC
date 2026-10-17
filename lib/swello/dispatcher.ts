@@ -17,6 +17,7 @@ import { boostedSlotRefusalNow, sendTimeRefusalLog } from "./boosted-slot-guard"
 import { notifySwelloScheduleRefused, refuseSwelloScheduleInTx } from "./unknown-schedule-reconciliation";
 import { createNotification } from "@/lib/notification-service";
 import { swelloRefusalCopy } from "./refusal-copy";
+import { refundSkippedFacebookCrosspost } from "./remote-cancellation";
 
 /** SETTLED: this intent can never be sent (its slot or media is gone, or a
  * sibling was refused), so it was REFUSED with `reason`, its target FAILED and
@@ -174,6 +175,7 @@ export async function dispatchSwelloSchedule(
   let remoteScheduledFor: Date | undefined;
   let warningCodes: string[] | undefined;
   let retry: { code: "RATE_LIMITED" | "TEMPORARILY_UNAVAILABLE"; notBefore: Date } | undefined;
+  let facebookSkipped = false;
   const sendAt = clock().getTime();
   const remaining = scheduled - sendAt;
   const authorization = parseSwelloScheduleAuthorization(claimed.authorizationSnapshot);
@@ -201,6 +203,8 @@ export async function dispatchSwelloSchedule(
         remoteContentId = response.data.content_id;
         remotePostId = post.id;
         remoteScheduledFor = new Date(post.scheduled_for);
+        // K14: Swello says it skipped the Facebook cross-post.
+        facebookSkipped = (post as { facebook_crosspost?: unknown }).facebook_crosspost === false;
       } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=RECEIPT_MISMATCH posts=${response.data.posts.length} status=${/^[a-z ]{1,32}$/.test(post?.status ?? "") ? post.status : "?"}`);
     } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=SEND_SKIPPED_AFTER_CLAIM`);
   } catch (error) {
@@ -232,6 +236,7 @@ export async function dispatchSwelloSchedule(
     // so edit, cancel and status sync work at once (B4). A mismatch keeps the
     // receipt pending for the GET pass; it never changes the send outcome.
     await confirmSwelloScheduleReceipt({ operationId: claimed.id, clientReference: claimed.clientReference, remoteAccountId: claimed.remoteAccountId, remoteContentId: remoteContentId!, remotePostId: remotePostId! }, clock()).catch(() => undefined);
+    if (facebookSkipped) await refundSkippedFacebookCrosspost({ userId: input.userId, operationId: claimed.id, remotePostId: remotePostId! });
   }
   // A concurrent receipt wins over a late warning; never claim no remote write
   // when the journal retained stronger acceptance evidence.

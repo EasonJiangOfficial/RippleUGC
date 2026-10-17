@@ -16,6 +16,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: async (fn: (tx: unknown
   campaign: { findUnique: async () => ({ userId: "user" }) },
   editRequest: { findMany: async () => [] },
   creditAccount: { findUnique: async () => ({ id: "credit" }) },
+  // No skipped-Facebook refunds (K14): changed totals stay drift.
+  creditLedgerEntry: { findMany: async () => [] },
   postTarget: { findMany: async () => f.targets, updateMany: async ({ data }: any) => { f.targets.forEach(t => Object.assign(t, data)); }, update: async ({ where, data }: any) => Object.assign(f.targets.find(t => t.id === where.id), data), count: async () => f.targets.filter(t => t.status !== "CANCELLED").length },
   swelloOperation: { findMany: async () => f.operations, update: async ({ where, data }: any) => Object.assign(f.operations.find(t => t.id === where.id), data) },
   swelloAccountMapping: { findUnique: async ({ where }: any) => { const t = f.stamp.source.targets.find((t: any) => t.accountMappingId === where.id); return { creatorMappingId: "creator", remoteAccountId: t.remoteAccountId, platform: t.platform, connectedAccountId: t.connectedAccountId, creatorMapping: { creatorUserId: "user", campaignId: "campaign" }, connectedAccount: { userId: "user", campaignId: "campaign", platform: t.platform, provider: "PARTNER", providerAccountId: String(t.remoteAccountId) } }; } },
