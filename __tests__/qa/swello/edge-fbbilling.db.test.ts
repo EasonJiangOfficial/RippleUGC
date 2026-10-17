@@ -52,6 +52,7 @@ import { POST as confirmPost } from "@/app/api/posts/[id]/swello/confirm/route";
 import { recoverSwelloIntents } from "@/lib/swello/recover-intents";
 import { runSwelloReceiptReconciliation } from "@/lib/swello/receipt-reconciliation";
 import { refundSkippedFacebookCrosspost } from "@/lib/swello/remote-cancellation";
+import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 
 assertQaDatabase();
 
@@ -265,6 +266,39 @@ describe("K14: a Facebook cross-post Swello skips gives its unit back once", () 
     expect(await refundSkippedFacebookCrosspost({ userId: w.uid, operationId: op.id, remotePostId: op.remotePostId! })).toBe(0);
     expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 2 * UNIT });
     expect((await logs(pid)).filter(l => /Facebook cross-post/.test(l.message))).toEqual([]);
+  });
+});
+
+describe("integration: a Facebook unit back at the receipt, then Swello fails the Instagram post (K14 + K5)", () => {
+  it("status sync returns only the rest of the Instagram share, never that unit twice; a cancel of the siblings then settles every credit once", async () => {
+    const { w, pid } = await facebookPost();
+    routeInstagram(sim, w.accounts.INSTAGRAM.remote, acceptFacebook(false));
+    expect((await send(pid)).status).toBe(200);
+    const op = await instagramOp(w, pid);
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: UNIT });
+    vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "true");
+    Object.assign(sim.posts.find(post => post.platform === "instagram")!, { status: "failed", failure_reason: "account_unavailable" });
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    try {
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      await syncSwelloPostStatuses();
+      const after = await row(pid);
+      expect(after.targets.find(t => t.connectedAccountId === w.accounts.INSTAGRAM.id)!.status).toBe("FAILED");
+      const instagram = (await refunds(w, pid)).filter(entry => entry.key.endsWith(op.id));
+      expect(instagram.map(entry => [entry.key, entry.credits]).sort()).toEqual([[`swello:facebook-skip:${op.id}`, UNIT], [`swello:share:${op.id}`, UNIT]]);
+      expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 2 * UNIT });
+      // A second read of the same failure returns nothing more.
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      await syncSwelloPostStatuses();
+      expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 2 * UNIT });
+      // The creator cancels the rest: the funding check counts both Instagram keys exactly once.
+      const cancelled = await read(await del(pid));
+      expect(cancelled.status, JSON.stringify(cancelled.body)).not.toBe(500);
+      expect((await row(pid)).swelloOperations.filter(o => o.action === "CANCEL" && o.state === "CANCEL_CONFIRMED").length).toBeGreaterThanOrEqual(2);
+      expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 4 * UNIT });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

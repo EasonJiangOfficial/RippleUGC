@@ -263,9 +263,14 @@ describe("cancelHeldBoostedPastDeadline (the 2-minute sweep)", () => {
     m.cancel.mockRejectedValueOnce(new Error("MUTATION_PENDING"));
     expect(await cancelHeldBoostedPastDeadline({ now: after })).toEqual([{ postId: "a", status: "ERROR" }, { postId: "b", status: "CANCELLED", refundedCredits: 1 }]);
   });
-  it("K1: a refusing row backs off; a stuck one (every live DELETE locked, lost or already posted) is skipped; neither takes a batch slot from the next post", async () => {
-    const stuck = (state: string) => row(`stuck-${state}`, [schedule(), cancelRow(state, { receiptConfirmedAt: null })]);
-    m.findMany.mockResolvedValue([stuck("CANCEL_LOCKED"), stuck("CANCEL_UNKNOWN"), stuck("CANCEL_UNCHANGED"), row("refusing"), row("next")]);
+  it("K1: a refusing row backs off; a stuck one (every live DELETE locked, waiting out its Retry-After, refused outright or already posted) is skipped; neither takes a batch slot from the next post", async () => {
+    const stuck = (state: string, over: Record<string, unknown> = {}, name = state) => row(`stuck-${name}`, [schedule(), cancelRow(state, { receiptConfirmedAt: null, ...over })]);
+    m.findMany.mockResolvedValue([
+      stuck("CANCEL_LOCKED"),
+      stuck("CANCEL_UNKNOWN", { leaseExpiresAt: new Date(after().getTime() + 30 * 60_000) }, "waiting"),
+      stuck("CANCEL_UNKNOWN", { refusalCode: "REFUSED:UNAUTHORIZED", leaseExpiresAt: null }, "refused"),
+      stuck("CANCEL_UNCHANGED"), row("refusing"), row("next"),
+    ]);
     m.cancel.mockImplementation(async ({ scheduledPostId }: { scheduledPostId: string }) => { if (scheduledPostId === "refusing") throw new Error("INVALID_GROUP"); return { status: "PENDING", results: [] }; });
     expect(await cancelHeldBoostedPastDeadline({ now: after, limit: 1 })).toEqual([{ postId: "refusing", status: "ERROR" }]);
     expect(await cancelHeldBoostedPastDeadline({ now: after, limit: 1 })).toEqual([{ postId: "next", status: "CANCELLED", refundedCredits: 1 }]);
@@ -274,5 +279,12 @@ describe("cancelHeldBoostedPastDeadline (the 2-minute sweep)", () => {
     m.cancel.mockClear();
     await cancelHeldBoostedPastDeadline({ now: () => new Date(after().getTime() + APPROVAL_DEADLINE_RETRY_MS + 1), limit: 1 });
     expect(m.cancel.mock.calls.map(([input]) => input.scheduledPostId)).toEqual(["refusing"]);
+  });
+  it("K2: a DELETE with no clear answer is not stuck: once its lease or Retry-After ran out the sweep calls the cancel again, which re-sends it", async () => {
+    const lost = (name: string, over: Record<string, unknown>) => row(name, [schedule(), cancelRow("CANCEL_UNKNOWN", { receiptConfirmedAt: null, ...over })]);
+    m.findMany.mockResolvedValue([lost("no-lease", { leaseExpiresAt: null }), lost("lease-over", { leaseExpiresAt: new Date(after().getTime() - 1) }), lost("crashed", { state: "CANCEL_ATTEMPTING", leaseExpiresAt: new Date(after().getTime() - 1) })]);
+    m.cancel.mockResolvedValue({ status: "PENDING", results: [] });
+    await cancelHeldBoostedPastDeadline({ now: after });
+    expect(m.cancel.mock.calls.map(([input]) => input.scheduledPostId)).toEqual(["no-lease", "lease-over", "crashed"]);
   });
 });

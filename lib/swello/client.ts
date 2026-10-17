@@ -100,10 +100,14 @@ export type SwelloPostRows = {
   nextCursor: string | null;
   /** Rows that failed the strict post schema and were ignored. */
   skipped: number;
-  /** Their raw platform and account_id only: a row Ripple cannot read may
-   * still be one of its posts, so it is never proof of absence (K6). */
-  unparsed: Array<{ platform: unknown; account_id: unknown }>;
+  /** Their raw platform, account_id and times only: a row Ripple cannot read
+   * may still be one of its posts, so it is never proof of absence unless its
+   * own account or time rules it out (K6). */
+  unparsed: SwelloUnparsedRow[];
 };
+
+/** The documented identity fields of a feed row the strict schema rejected, raw. */
+export type SwelloUnparsedRow = { platform: unknown; account_id: unknown; requested_for?: unknown; scheduled_for?: unknown; posted_at?: unknown };
 
 function input<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -299,7 +303,7 @@ export class SwelloClient {
       if (parsed.success) rows.push(parsed.data);
       else {
         const raw = row && typeof row === "object" ? row as Record<string, unknown> : {};
-        unparsed.push({ platform: raw.platform, account_id: raw.account_id });
+        unparsed.push({ platform: raw.platform, account_id: raw.account_id, requested_for: raw.requested_for, scheduled_for: raw.scheduled_for, posted_at: raw.posted_at });
       }
     }
     return { rows, hasMore, nextCursor: nextCursor ?? null, skipped: unparsed.length, unparsed };

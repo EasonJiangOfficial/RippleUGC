@@ -30,7 +30,7 @@ import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
 import { cancelSwelloGroupAndRefund } from "./remote-cancellation";
 import { APPROVAL_DEADLINE_LEAD_MS, SWELLO_MAX_JITTER_MS } from "@/lib/scheduling/lead-time";
-import { currentSwelloScheduleGroup, isDeadSwelloSchedule, isParkedSwelloEdit, isTiedToSwelloSchedule, SWELLO_PARKED_EDIT_CODES } from "./errors";
+import { currentSwelloScheduleGroup, isDeadSwelloSchedule, isParkedSwelloEdit, isResendableSwelloCancel, isTiedToSwelloSchedule, SWELLO_PARKED_EDIT_CODES } from "./errors";
 
 // Both live in the Prisma-free lead-time module so the planner chip uses the same numbers.
 export { APPROVAL_DEADLINE_LEAD_MS, SWELLO_MAX_JITTER_MS };
@@ -138,10 +138,11 @@ export interface ApprovalDeadlineSweepResult {
   refundedCredits?: number;
 }
 
-/** A DELETE outcome no later sweep can move: unknown (it may have landed),
- * locked by Swello, or refused because the post was already out. The cancel
- * never repeats a DELETE, so a schedule left with one of these is done. */
-const STUCK_CANCEL_STATES: readonly string[] = ["CANCEL_UNKNOWN", "CANCEL_LOCKED", "CANCEL_UNCHANGED"];
+/** A DELETE outcome no later sweep can move: locked by Swello, or refused
+ * because the post was already out. A DELETE with no clear answer is NOT one:
+ * the cancel re-sends it once its lease or Retry-After runs out (K2), so it is
+ * stuck only while that wait lasts, or when Swello refused it outright. */
+const STUCK_CANCEL_STATES: readonly string[] = ["CANCEL_LOCKED", "CANCEL_UNCHANGED"];
 /** The PostLog prefix of the take-off notice; written last, it marks the take-off announced. */
 const DEADLINE_LOG = "Boosted posting: approval deadline passed.";
 /** A row whose deadline cancel threw is tried again after this, not every tick (K1). */
@@ -161,10 +162,11 @@ const readOps = (scheduledPostId: string): Promise<SweepOp[]> =>
 
 /** Every schedule of the live group still at Swello already has a DELETE
  * outcome no retry can move: nothing is left for the sweep (K1). */
-function cancelIsStuck(ops: readonly ApprovalDeadlineOp[]): boolean {
+function cancelIsStuck(ops: readonly ApprovalDeadlineOp[], now: number): boolean {
   const { group, tied } = currentSwelloScheduleGroup(ops);
   const live = group.filter(op => !isDeadSwelloSchedule(op, ops));
-  return live.length > 0 && live.every(op => tied.some(row => row.action === "CANCEL" && STUCK_CANCEL_STATES.includes(row.state) && isTiedToSwelloSchedule(row, op.id)));
+  return live.length > 0 && live.every(op => tied.some(row => row.action === "CANCEL" && isTiedToSwelloSchedule(row, op.id) &&
+    (STUCK_CANCEL_STATES.includes(row.state) || (row.state === "CANCEL_UNKNOWN" && !isResendableSwelloCancel(row, now)))));
 }
 
 /** The live group was taken off after the last take-off notice (K16). */
@@ -265,7 +267,7 @@ export async function cancelHeldBoostedPastDeadline(options: { userId?: string; 
     try {
       const deadline = swelloApprovalDeadline(row, ops);
       if (deadline !== null) {
-        if (!due(deadline) || cancelIsStuck(ops)) continue;
+        if (!due(deadline) || cancelIsStuck(ops, clock().getTime())) continue;
         // A change still in flight blocks the cancel (MUTATION_PENDING) and may
         // move the deadline either way: read it back first, and close one that
         // was never sent (a crash between its journal row and its claim). A

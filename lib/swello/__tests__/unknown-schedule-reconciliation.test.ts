@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ posts: vi.fn(), candidates: vi.fn(), known: vi.fn(), opRow: vi.fn(), current: vi.fn(), opUpdate: vi.fn(), target: vi.fn(), targetUpdate: vi.fn(), targets: vi.fn(), post: vi.fn(), postUpdate: vi.fn(), log: vi.fn(), raw: vi.fn(), schedule: vi.fn(), refund: vi.fn(), notify: vi.fn(), group: vi.fn(), ledger: vi.fn(), updateNotice: vi.fn() }));
+const f = vi.hoisted(() => ({ posts: vi.fn(), candidates: vi.fn(), known: vi.fn(), opRow: vi.fn(), current: vi.fn(), opUpdate: vi.fn(), target: vi.fn(), targetUpdate: vi.fn(), targets: vi.fn(), post: vi.fn(), postUpdate: vi.fn(), log: vi.fn(), raw: vi.fn(), schedule: vi.fn(), refund: vi.fn(), notify: vi.fn(), group: vi.fn(), ledger: vi.fn(), updateNotice: vi.fn(), rotate: vi.fn(), alert: vi.fn() }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
     $queryRaw: f.raw,
@@ -8,12 +8,13 @@ vi.mock("@/lib/prisma", () => {
     scheduledPost: { findUnique: f.post, update: f.postUpdate },
     postLog: { create: f.log },
   };
-  return { prisma: { swelloOperation: { findMany: (args: { where: Record<string, unknown> }) => "action" in args.where ? f.candidates(args) : "scheduledPostId" in args.where ? f.group(args) : f.known(args) }, creditLedgerEntry: { findMany: f.ledger }, notification: { updateMany: f.updateNotice }, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
+  return { prisma: { swelloOperation: { findMany: (args: { where: Record<string, unknown> }) => "action" in args.where ? f.candidates(args) : "scheduledPostId" in args.where ? f.group(args) : f.known(args), updateMany: f.rotate }, creditLedgerEntry: { findMany: f.ledger }, notification: { updateMany: f.updateNotice }, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
 });
 vi.mock("../client", () => ({ SwelloClient: class { postsPage = f.posts; posts = f.schedule; schedule = f.schedule; patch = f.schedule; cancel = f.schedule; } }));
 vi.mock("../authorization", () => ({ parseSwelloScheduleAuthorization: (v: unknown) => v }));
 vi.mock("../remote-cancellation", () => ({ refundUnpostedSwelloGroupInTx: f.refund, swelloAccountLabels: async (_db: unknown, ids: string[]) => new Map(ids.map(id => [id, "@fixture on Instagram"])) }));
 vi.mock("@/lib/notification-service", () => ({ createNotification: f.notify }));
+vi.mock("@/lib/alerts/record", () => ({ recordAlert: f.alert }));
 import { reconcileUnknownSwelloSchedules, SWELLO_UNKNOWN_SETTLE_MS, swelloFeedSince, swelloScheduleEvidence } from "../unknown-schedule-reconciliation";
 
 const NOW = new Date("2026-10-05T12:00:00Z");
@@ -121,6 +122,31 @@ it.each([
   arrange();
   expect(await run()).toMatchObject({ unresolved: 1, received: 0, notReceived: 0 });
   expect(f.opUpdate).not.toHaveBeenCalled(); expect(f.targetUpdate).not.toHaveBeenCalled(); expect(f.notify).not.toHaveBeenCalled();
+  // Only moved to the back of the oldest-first page (no version bump), and
+  // before its slot nobody is paged.
+  expect(f.rotate).toHaveBeenCalledWith({ where: { id: "op1", version: 2 }, data: { updatedAt: NOW } });
+  expect(f.alert).not.toHaveBeenCalled();
+});
+
+it("K6: an unresolved send past its slot and Swello's jitter pages staff, entity-scoped to the operation", async () => {
+  f.posts.mockResolvedValue(page([{ ...remote, account_id: undefined }]));
+  const late = new Date(Date.parse(SLOT) + 62 * 60_000);
+  expect(await run({ now: () => late })).toMatchObject({ unresolved: 1 });
+  expect(f.alert).toHaveBeenCalledWith(expect.objectContaining({ severity: "ERROR", code: "BOOSTED_SEND_UNRESOLVED", entityType: "SwelloOperation", entityId: "op1" }));
+  expect(f.opUpdate).not.toHaveBeenCalled(); expect(f.notify).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["another account", { account_id: 999 }, "not_received"],
+  ["another platform", { platform: "tiktok", account_id: null }, "not_received"],
+  ["no account_id, another requested time", { account_id: null, requested_for: "2026-10-05T09:00:00.000Z" }, "not_received"],
+  ["no account_id, posted before the attempt", { account_id: null, requested_for: undefined, posted_at: "2026-10-05T10:00:00.000Z" }, "not_received"],
+  ["no account_id, a jittered time outside Swello's hour", { account_id: null, requested_for: undefined, scheduled_for: "2026-10-06T19:05:00.000Z" }, "not_received"],
+  ["no account_id, our requested time", { account_id: null, requested_for: SLOT }, "unresolved"],
+  ["no account_id, a jittered time inside Swello's hour", { account_id: null, requested_for: undefined, scheduled_for: "2026-10-06T18:40:00.000Z" }, "unresolved"],
+  ["no account_id and no time at all", { account_id: null }, "unresolved"],
+] as const)("K6: an unreadable feed row with %s is %s", (_label, raw, verdict) => {
+  expect(swelloScheduleEvidence(op, { rows: [], complete: true, unparsed: [{ platform: "instagram", ...raw }] })).toEqual({ verdict });
 });
 
 it.each([

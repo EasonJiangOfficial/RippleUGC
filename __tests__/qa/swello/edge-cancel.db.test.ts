@@ -535,3 +535,74 @@ describe("K13: a pristine cancel retires its unsent intents, so the post can be 
     expect(sim.writes).toEqual([]);
   });
 });
+
+// ════════════════════════════════════════════════════════════════════════
+// Integration of the edge groups: the verifier's reproduced cancel blockers.
+describe("integration: a DELETE never waits past Swello's lock, a refused one is not re-sent, and a denial stays a denial", () => {
+  it("429 with a Retry-After past the lock (7200s) at the deadline: the DELETE is re-sent before Swello locks the post, and refunded once", async () => {
+    const w = await useWorld();
+    const pid = await heldAtSwello(w, ["INSTAGRAM"]);
+    const [a] = sim.posts;
+    const lockAt = Date.parse(a.scheduled_for) - 2 * H;
+    pastDeadline();
+    sim.once("DELETE", () => swelloError(429, "rate_limited", { "retry-after": "7200" }), contentPath(a.content_id));
+    await retryPendingDriveSwelloPosts({ userId: w.uid });
+    expect(deletesOf(a.content_id)).toHaveLength(1);
+    const lease = (await row(pid)).swelloOperations.find(op => op.action === "CANCEL")!.leaseExpiresAt!;
+    expect(lease.getTime()).toBeLessThan(lockAt);
+    let resentAt = NaN;
+    for (let tick = 0; tick < 40 && deletesOf(a.content_id).length < 2; tick++) {
+      travel(2 * M);
+      await retryPendingDriveSwelloPosts({ userId: w.uid });
+      if (deletesOf(a.content_id).length === 2) resentAt = Date.now();
+    }
+    expect(deletesOf(a.content_id)).toHaveLength(2);
+    expect(resentAt).toBeLessThan(lockAt);
+    expect(a.status).toBe("cancelled");
+    const after = await row(pid);
+    expect(after.swelloOperations.filter(op => op.action === "CANCEL").map(op => op.state)).toEqual(["CANCEL_CONFIRMED"]);
+    expect(after.status).toBe("PENDING_APPROVAL");
+    expect(total(await refundsOf(w, pid))).toBe(UNIT);
+  });
+
+  it("a DELETE Swello refuses outright (400 invalid_request) is sent once, never on every tick; admins are alerted once; nothing is refunded", async () => {
+    const w = await useWorld();
+    const pid = await heldAtSwello(w, ["INSTAGRAM"]);
+    const [a] = sim.posts;
+    pastDeadline();
+    // One refusal only: a re-send would get the sim's default (a real cancel) and show up below.
+    sim.once("DELETE", () => swelloError(400, "invalid_request"), contentPath(a.content_id));
+    for (let tick = 0; tick < 6; tick++) {
+      await retryPendingDriveSwelloPosts({ userId: w.uid });
+      travel(2 * M);
+    }
+    expect(deletesOf(a.content_id)).toHaveLength(1);
+    const cancel = (await row(pid)).swelloOperations.find(op => op.action === "CANCEL")!;
+    expect(cancel).toMatchObject({ state: "CANCEL_UNKNOWN", refusalCode: "REFUSED:INVALID_REQUEST" });
+    const refusedAlerts = fx.alert.mock.calls.filter(([input]) => input?.code === "BOOSTED_CANCEL_REFUSED");
+    expect(refusedAlerts).toHaveLength(1);
+    expect(refusedAlerts[0][0]).toMatchObject({ severity: "ERROR", entityType: "ScheduledPost", entityId: pid });
+    expect(await refundsOf(w, pid)).toEqual([]);
+  });
+
+  it("one account, its DELETE times out at the brand's Deny: a later tick confirms it and refunds it once, and the post stays REJECTED", async () => {
+    const w = await useWorld({ brand: true });
+    const pid = await heldAtSwello(w, ["YOUTUBE"], true);
+    const [a] = sim.posts;
+    sim.once("DELETE", networkTimeout, contentPath(a.content_id));
+    expect((await reject(pid)).status).toBe(200);
+    expect((await row(pid)).status).toBe("REJECTED");
+    for (let tick = 0; tick < 2; tick++) {
+      travel(2 * M);
+      await retryPendingDriveSwelloPosts({ userId: w.uid });
+    }
+    expect(deletesOf(a.content_id)).toHaveLength(2);
+    expect(a.status).toBe("cancelled");
+    const after = await row(pid);
+    expect(after.status).toBe("REJECTED");
+    expect(after.swelloOperations.filter(op => op.action === "CANCEL").map(op => op.state)).toEqual(["CANCEL_CONFIRMED"]);
+    expect(targetStatuses(after)).toEqual(["REJECTED"]);
+    expect(total(await refundsOf(w, pid))).toBe(UNIT);
+    await expectNoSwelloCopy(w, pid);
+  });
+});

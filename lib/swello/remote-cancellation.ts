@@ -56,7 +56,11 @@ import { facebookSkipKey, facebookSkipRefundsInTx, facebookUnitCredits, readSwel
 import { NO_SWELLO_FUNDING, parseSwelloScheduleAuthorization } from "./authorization";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { SwelloClient } from "./client";
-import { classifySwelloMutationError, currentSwelloScheduleGroup, hasSwelloScheduleReceipt, isDeadSwelloSchedule, isNotLiveSwelloSchedule, isParkedSwelloSchedule, isSettledSwelloEdit, isTiedToSwelloSchedule, SwelloError, swelloErrorCode } from "./errors";
+import { classifySwelloMutationError, currentSwelloScheduleGroup, hasSwelloScheduleReceipt, isDeadSwelloSchedule, isNotLiveSwelloSchedule, isParkedSwelloSchedule, isResendableSwelloCancel, isSettledSwelloEdit, isTiedToSwelloSchedule, SWELLO_CANCEL_REFUSED_PREFIX, SwelloError, swelloErrorCode } from "./errors";
+import { SWELLO_EDIT_LOCK_MS } from "./edit-lock";
+import { SWELLO_MAX_JITTER_MS } from "@/lib/scheduling/lead-time";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { swelloScheduleDispatchConfig, type SwelloConfig } from "./config";
 import { EDIT_HOLD_REQUEST_SELECT, hasOpenPaidEditRequest, isOutAtEditor } from "@/lib/posts/editor-hold";
 import { platformLabel } from "@/lib/community/platform-labels";
@@ -301,7 +305,10 @@ export async function refundFailedSwelloShareInTx(tx: Prisma.TransactionClient, 
   const shares = stamp && readSwelloBillingAllocation(stamp.credit, stamp.source.targets);
   if (!stamp || !shares) return 0;
   const label = (await swelloAccountLabels(tx, [op.accountMappingId])).get(op.accountMappingId)!;
-  const money = await refundSharesInTx(tx, { userId: stamp.source.userId, scheduledPostId: op.scheduledPostId }, stamp, [{ operationId: op.id, credits: shares[op.accountMappingId] ?? 0, memo: `Boosted post: ${label} did not go out` }]);
+  // A Facebook unit skipped at the receipt (K14) is already back: only the rest
+  // of the share is owed, or the creator gets that unit twice.
+  const skipped = Math.abs((await facebookSkipRefundsInTx(tx, [op.id])).get(op.id) ?? 0);
+  const money = await refundSharesInTx(tx, { userId: stamp.source.userId, scheduledPostId: op.scheduledPostId }, stamp, [{ operationId: op.id, credits: Math.max(0, Math.round(((shares[op.accountMappingId] ?? 0) - skipped) * 100) / 100), memo: `Boosted post: ${label} did not go out` }]);
   if (money.blocked) await tx.postLog.create({ data: { scheduledPostId: op.scheduledPostId, level: "WARN", message: `Boosted posting: ${label} did not go out, but this post's credits changed since it was scheduled, so they were not returned automatically. Message support in your private Discord channel to get them back.` } });
   else if (money.refunded > 0) await tx.postLog.create({ data: { scheduledPostId: op.scheduledPostId, level: "INFO", message: `Boosted posting: ${money.refunded} credits returned for ${label}, which did not go out.` } });
   return money.refunded;
@@ -430,8 +437,10 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     if (funding.alreadyRefundedCredits !== scope.stamp.credit.refunded + completedRefunds) {
       const skipped = await facebookSkipRefundsInTx(tx, scope.group.map(schedule => schedule.id));
       for (const schedule of scope.group) {
-        // A completed cancel already returned the rest of its account's share.
-        if (completed.some(row => row.accountMappingId === schedule.accountMappingId)) continue;
+        // A completed cancel, or a share returned when Swello failed the post
+        // (refundFailedSwelloShareInTx returns the share less this unit),
+        // already holds the rest of its account's share.
+        if (completed.some(row => row.accountMappingId === schedule.accountMappingId) || returnedAtRefusal.some(row => row.idempotencyKey === `swello:share:${schedule.id}`)) continue;
         const credits = skipped.get(schedule.id) ?? 0;
         completedRefunds += credits;
         if (schedule.accountMappingId === op.accountMappingId) targetRefund -= credits;
@@ -453,8 +462,10 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     // refusal, so the share key refunds nothing twice.
     await retireNotLiveInTx(tx, input, scope, "CANCELLED");
     const remaining = await tx.postTarget.count({ where: { scheduledPostId: input.scheduledPostId, status: { not: "CANCELLED" } } });
-    const keepHeld = input.heldOnly && scope.post.status === "PENDING_APPROVAL";
-    await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: "SWELLO", ...(remaining === 0 && !keepHeld ? { status: "CANCELLED" } : {}) } });
+    // A held take-off stays held, and a denial stays the post's status: a
+    // later tick finishing a denied post's DELETE never relabels it CANCELLED.
+    const keepStatus = (input.heldOnly && scope.post.status === "PENDING_APPROVAL") || scope.post.status === "REJECTED";
+    await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { publishTransport: "SWELLO", ...(remaining === 0 && !keepStatus ? { status: "CANCELLED" } : {}) } });
     await tx.swelloOperation.update({ where: { id: op.id }, data: { state: "CANCEL_CONFIRMED", receiptConfirmedAt: new Date(), version: { increment: 1 } } });
     return { operationId, status: "CANCEL_CONFIRMED" };
   }, options);
@@ -468,7 +479,9 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
  * A DELETE whose answer never came (timeout, 429/503, a crash mid-request) is
  * sent again by a later call once its lease or Retry-After ran out: unlike a
  * POST, a second DELETE cannot make a second post (Swello answers "unchanged"
- * for a post it already cancelled). A proven answer is only finalized. */
+ * for a post it already cancelled). A Retry-After never parks it past 5 minutes
+ * before Swello's lock. A DELETE Swello refused outright (REFUSED:<code>) is
+ * not re-sent by itself; staff are alerted. A proven answer is only finalized. */
 export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch?: typeof fetch } = {}) {
   const config = swelloScheduleDispatchConfig();
   if (!config) return { status: "DISABLED" as const, results: [] };
@@ -490,7 +503,8 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
     const proven = absent.filter(row => scope.group.some(op => op.id === row.id && op.version === row.version && isParkedSwelloSchedule(op))).map(row => row.id);
     await retireNotLiveInTx(tx, input, scope, "CANCELLED", proven);
     const remaining = await tx.postTarget.count({ where: { scheduledPostId: input.scheduledPostId, status: { not: "CANCELLED" } } });
-    if (remaining === 0 && !input.heldOnly) await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { status: "CANCELLED" } });
+    // A held take-off stays held, and a denial stays the post's status.
+    if (remaining === 0 && !input.heldOnly && scope.post.status !== "REJECTED") await tx.scheduledPost.update({ where: { id: input.scheduledPostId }, data: { status: "CANCELLED" } });
     const parked = scope.group.filter(op => isParkedSwelloSchedule(op) && !proven.includes(op.id) && !scope.cancelsOf(op).length)
       .map(op => ({ ...op, accountMapping: { platform: scope.stamp.source.targets.find(target => target.accountMappingId === op.accountMappingId)!.platform } }));
     return { ids: scope.confirmed.map(op => op.id), parked };
@@ -523,10 +537,10 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
       // K2: no answer, or a busy one, or a crash while on the wire. Sent again
       // once its lease (or Retry-After) has run out; a live lease is another
       // caller's request still on the wire.
-      const uncertain = ["CANCEL_UNKNOWN", "CANCEL_ATTEMPTING"].includes(existing.state) && (!existing.leaseExpiresAt || existing.leaseExpiresAt.getTime() <= now);
-      if (!unsent && !uncertain) return { op: existing, send: false };
+      const uncertain = isResendableSwelloCancel(existing, now);
+      if (!unsent && !uncertain) return { op: existing, send: false, lastUseful: Infinity };
       const resumed = await tx.swelloOperation.update({ where: { id: existing.id }, data: { state: "CANCEL_ATTEMPTING", firstAttemptAt: existing.firstAttemptAt ?? new Date(now), attemptToken: randomUUID(), leaseExpiresAt: new Date(now + 30_000), refusalCode: null, version: { increment: 1 } } });
-      return { op: resumed, send: true };
+      return { op: resumed, send: true, lastUseful: lastUsefulCancelAt(schedule, scope.tied) };
     }, options);
     if (claimed.send) {
       const sendConfig = swelloScheduleDispatchConfig();
@@ -538,6 +552,7 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
       }
       let proof: Proof | null = null;
       let retryAt: Date | null = null;
+      let refused: string | null = null;
       try {
         const client = new SwelloClient({ ...sendConfig, timeoutMs: 10_000 }, dependencies);
         const response = await client.cancel(claimed.op.remoteContentId!);
@@ -551,13 +566,31 @@ export async function cancelRemoteSwelloPost(input: Scope, dependencies: { fetch
         // Documented 404 not_found: Swello holds no such content, so nothing of
         // it can post. Settled as cancelled, never re-sent on every tick.
         else if (error instanceof SwelloError && error.status === 404 && swelloErrorCode(error) === "not_found") proof = { kind: "swello-cancel-proof-v1", outcome: "CANCELLED", remoteContentId: claimed.op.remoteContentId!, remotePostId: claimed.op.remotePostId!, remoteStatus: "not_found" };
-        else if (verdict.kind === "RETRYABLE") retryAt = new Date(Date.now() + verdict.retryAfterMs);
+        // Busy: wait its Retry-After, but never past the last moment a DELETE
+        // can still land before Swello's lock (K2), or the post goes out.
+        else if (verdict.kind === "RETRYABLE") retryAt = new Date(Math.max(Date.now(), Math.min(Date.now() + verdict.retryAfterMs, claimed.lastUseful)));
+        // Refused outright (400/401/403/404 with another code): the same DELETE
+        // is refused again, so it is not re-sent every tick; a person is told.
+        else if (verdict.kind === "REFUSED") refused = verdict.code;
       }
-      await prisma.swelloOperation.updateMany({ where: { id: claimed.op.id, state: "CANCEL_ATTEMPTING", attemptToken: claimed.op.attemptToken }, data: { state: proof ? "CANCEL_OBSERVED" : "CANCEL_UNKNOWN", ...(proof ? { authorizationSnapshot: proof, receiptObservedAt: new Date() } : retryAt ? { leaseExpiresAt: retryAt } : {}), version: { increment: 1 } } });
+      const written = await prisma.swelloOperation.updateMany({ where: { id: claimed.op.id, state: "CANCEL_ATTEMPTING", attemptToken: claimed.op.attemptToken }, data: { state: proof ? "CANCEL_OBSERVED" : "CANCEL_UNKNOWN", ...(proof ? { authorizationSnapshot: proof, receiptObservedAt: new Date() } : retryAt ? { leaseExpiresAt: retryAt } : refused ? { refusalCode: `${SWELLO_CANCEL_REFUSED_PREFIX}${refused}` } : {}), version: { increment: 1 } } });
+      // recordAlert never throws (lib/alerts/record.ts).
+      if (refused && written.count === 1) await recordAlert({ severity: "ERROR", source: ALERT_SOURCES.SWELLO_CANCELLATION, code: ALERT_CODES.BOOSTED_CANCEL_REFUSED, message: "The posting partner refused to cancel a Boosted post, so it may still go out. Check it at the partner and cancel it by hand.", entityType: "ScheduledPost", entityId: input.scheduledPostId, context: { operationId: claimed.op.id, code: refused } });
     }
     results.push(await finalizeRemoteSwelloCancellation(input, claimed.op.id));
   }
   return { status: stopped ? "DISABLED" as const : "RESULTS" as const, results };
+}
+
+/** The last moment a DELETE of this schedule can still land: 5 minutes before
+ * Swello locks its known jittered time (2h before it; a confirmed Change Time's
+ * time wins), or the requested time less the full jitter when none is known. */
+function lastUsefulCancelAt(schedule: SwelloOperation, tied: readonly SwelloOperation[]): number {
+  const edit = tied.filter(row => row.action === "PATCH" && row.state === "RECEIPT_CONFIRMED" && row.remoteScheduledFor && isTiedToSwelloSchedule(row, schedule.id)).sort((a, b) => b.revision - a.revision)[0];
+  const body = schedule.requestBody as { scheduled_for?: unknown } | null;
+  const known = edit?.remoteScheduledFor ?? schedule.remoteScheduledFor;
+  const at = known ? known.getTime() : typeof body?.scheduled_for === "string" ? Date.parse(body.scheduled_for) - SWELLO_MAX_JITTER_MS : NaN;
+  return Number.isFinite(at) ? at - SWELLO_EDIT_LOCK_MS - 5 * 60_000 : Infinity;
 }
 
 /** The creator's DELETE found every account of the live group already off
@@ -647,7 +680,8 @@ async function cancelRefundedCredits(scheduledPostId: string) {
  * go first, so one post that keeps failing never starves the rest.
  */
 export async function recoverSwelloCancellations(options: { userId?: string; limit?: number; fetch?: typeof fetch } = {}) {
-  const results: Array<{ postId: string; status: "RESULTS" | "DISABLED" | "ERROR" }> = [];
+  // NOT_HELD only answers a heldOnly cancel, which this pass never asks for.
+  const results: Array<{ postId: string; status: "RESULTS" | "DISABLED" | "NOT_HELD" | "ERROR" }> = [];
   if (!swelloScheduleDispatchConfig()) return results;
   const now = new Date();
   const limit = Math.min(25, Math.max(1, options.limit ?? 10));
@@ -665,7 +699,8 @@ export async function recoverSwelloCancellations(options: { userId?: string; lim
           AND EXISTS (SELECT 1 FROM "SwelloOperation" c WHERE c."scheduledPostId" = p.id AND c.action = 'CANCEL' AND c.revision = s.revision)
           AND CASE WHEN EXISTS (SELECT 1 FROM "SwelloOperation" c WHERE c."scheduledPostId" = p.id AND c.action = 'CANCEL' AND c.revision = s.revision AND c."accountMappingId" = s."accountMappingId")
             THEN EXISTS (SELECT 1 FROM "SwelloOperation" c WHERE c."scheduledPostId" = p.id AND c.action = 'CANCEL' AND c.revision = s.revision AND c."accountMappingId" = s."accountMappingId"
-              AND (c.state IN ('INTENT', 'CANCEL_OBSERVED') OR (c.state IN ('CANCEL_UNKNOWN', 'CANCEL_ATTEMPTING') AND (c."leaseExpiresAt" IS NULL OR c."leaseExpiresAt" <= ${now}))))
+              AND (c.state IN ('INTENT', 'CANCEL_OBSERVED') OR (c.state IN ('CANCEL_UNKNOWN', 'CANCEL_ATTEMPTING') AND (c."leaseExpiresAt" IS NULL OR c."leaseExpiresAt" <= ${now})
+                AND (c."refusalCode" IS NULL OR c."refusalCode" NOT LIKE ${`${SWELLO_CANCEL_REFUSED_PREFIX}%`}))))
             ELSE s.state IN ('RECEIPT_PENDING', 'RECEIPT_CONFIRMED', 'INTENT', 'CONFIRMATION_REQUIRED') OR (s.state = 'UNKNOWN' AND s."refusalCode" LIKE 'RETRY:%' AND s."remoteContentId" IS NULL)
           END
       )

@@ -18,7 +18,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
 import {
-  assertQaDatabase, boostedSlot, cleanupWorld, H, logs, M, money, notices, params, RAW_CODE, request, row,
+  assertQaDatabase, boostedSlot, cleanupWorld, foreignRow, H, logs, M, money, notices, params, RAW_CODE, request, row,
   schedules, seedWorld, swelloError, SwelloSim, UNIT, type Platform, type World,
 } from "./helpers/boosted-lifecycle";
 import { accountLabel, ledger } from "./helpers/boosted-money";
@@ -368,6 +368,44 @@ describe("K6: a feed row the strict schema skips is never read as absence", () =
     expect(sim.scheduleCalls).toHaveLength(1);
     expect(opOf(await row(pid), w, "TIKTOK")).toMatchObject({ state: "UNKNOWN", remoteContentId: null });
     expect(await refunds(w, pid)).toEqual([]);
+  });
+
+  it("an unreadable row of SOMEONE ELSE's post (no account_id, another time) never blocks the verdict: a send that never arrived settles once, refunded", async () => {
+    const w = await useWorld();
+    // Another post in the multi-account feed that the strict schema cannot read.
+    sim.foreign.push({ ...foreignRow("tiktok"), account_id: null, status: "queued", posted_at: null } as unknown as ReturnType<typeof foreignRow>);
+    sim.once("POST", () => { throw new TypeError("lost before write"); }, SCHEDULE);
+    const { pid } = await save(w, ["TIKTOK"], { held: false, at: boostedSlot(5 * H) });
+    expect(opOf(await row(pid), w, "TIKTOK")).toMatchObject({ state: "UNKNOWN", remoteContentId: null });
+    travel(31 * M);
+    await runSwelloReceiptReconciliation();
+    const after = await row(pid);
+    expect(opOf(after, w, "TIKTOK")).toMatchObject({ state: "REFUSED", refusalCode: "NOT_RECEIVED" });
+    expect(targetOf(after, w, "TIKTOK").status).toBe("FAILED");
+    expect(await refunds(w, pid)).toHaveLength(1);
+    expect(sim.scheduleCalls).toHaveLength(1);
+  });
+
+  it("our own unreadable row keeps the send unresolved: it moves to the back of the page, and past its slot admins are told", async () => {
+    const w = await useWorld();
+    sim.once("POST", scheduleAnswer({ row: { account_id: null }, post: { account_id: null } }), SCHEDULE);
+    const at = boostedSlot(5 * H);
+    const { pid } = await save(w, ["TIKTOK"], { held: false, at });
+    travel(31 * M);
+    const before = opOf(await row(pid), w, "TIKTOK");
+    await runSwelloReceiptReconciliation();
+    const rotated = opOf(await row(pid), w, "TIKTOK");
+    expect(rotated).toMatchObject({ state: "UNKNOWN", refusalCode: null, version: before.version });
+    expect(rotated.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
+    const unresolved = () => fx.alert.mock.calls.filter(([input]) => input?.code === "BOOSTED_SEND_UNRESOLVED");
+    expect(unresolved()).toEqual([]);
+    travel(at.getTime() + 62 * M - Date.now());
+    await runSwelloReceiptReconciliation();
+    expect(unresolved().length).toBeGreaterThanOrEqual(1);
+    expect(unresolved()[0][0]).toMatchObject({ severity: "ERROR", entityType: "SwelloOperation", entityId: rotated.id });
+    expect(opOf(await row(pid), w, "TIKTOK")).toMatchObject({ state: "UNKNOWN", refusalCode: null });
+    expect(await refunds(w, pid)).toEqual([]);
+    expect(sim.scheduleCalls).toHaveLength(1);
   });
 });
 

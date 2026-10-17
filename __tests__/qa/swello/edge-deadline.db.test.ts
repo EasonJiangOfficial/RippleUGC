@@ -174,7 +174,8 @@ describe("K1: stuck held posts never starve the deadline sweep", () => {
     const [eleventh, stuck] = [pids[10], pids.slice(0, 10)];
     const locked = stuck.slice(0, 3), lost = stuck.slice(3, 6), posted = stuck.slice(6, 8), broken = stuck.slice(8, 10);
     for (const pid of locked) { const path = await contentPath(pid); for (let i = 0; i < 3; i++) sim.once("DELETE", () => swelloError(423, "locked"), path); }
-    for (const pid of lost) { const path = await contentPath(pid); for (let i = 0; i < 3; i++) sim.once("DELETE", () => { throw new TypeError("synthetic DELETE timeout"); }, path); }
+    // A lost DELETE is re-sent on every tick once its lease ran out (K2): it times out every time here.
+    for (const pid of lost) { const path = await contentPath(pid); for (let i = 0; i < 12; i++) sim.once("DELETE", () => { throw new TypeError("synthetic DELETE timeout"); }, path); }
     for (const pid of posted) { const path = await contentPath(pid); for (const post of sim.posts.filter(p => path.test(`/v1/schedule/${p.content_id}`))) post.status = "posted"; }
     for (const pid of broken) await breakJournal(pid);
     expect(await money(w, eleventh)).toEqual({ charged: 2 * UNIT, refunded: 0 });
@@ -205,24 +206,33 @@ describe("K1: stuck held posts never starve the deadline sweep", () => {
     expect(told[0].body).not.toMatch(RAW_CODE);
     expect(told[0].body).not.toMatch(/swello/i);
 
-    // The stuck ones: each tried once, never DELETEd twice, and not picked again on the next ticks.
-    for (const pid of [...locked, ...lost, ...posted]) {
+    // The stuck ones: each tried once, never DELETEd twice, and not picked again
+    // on the next ticks. A lost DELETE is not stuck: it is re-sent on each tick
+    // (3 accounts x 3 ticks), yet never takes the 11th's slot.
+    for (const pid of [...locked, ...posted]) {
       const mine = await contentPath(pid);
       expect(sim.deleteCalls.filter(call => mine.test(call.path)), pid).toHaveLength(3);
+    }
+    for (const pid of lost) {
+      const mine = await contentPath(pid);
+      expect(sim.deleteCalls.filter(call => mine.test(call.path)), pid).toHaveLength(9);
     }
     for (const pid of broken) {
       const mine = await contentPath(pid);
       expect(sim.deleteCalls.filter(call => mine.test(call.path)), pid).toEqual([]);
     }
-    expect(sim.deleteCalls).toHaveLength(8 * 3 + 2);
+    expect(sim.deleteCalls).toHaveLength(5 * 3 + 3 * 9 + 2);
     expect(ticks[0].map(r => r.postId).sort()).toEqual([...stuck].sort());
-    for (const tick of ticks.slice(1)) expect(tick.map(r => r.postId).filter(id => stuck.includes(id))).toEqual([]);
+    for (const tick of ticks.slice(1)) {
+      expect(tick.map(r => r.postId).filter(id => stuck.includes(id)).sort()).toEqual([...lost].sort());
+      expect(tick.filter(r => lost.includes(r.postId)).every(r => r.status === "PENDING")).toBe(true);
+    }
     expect(ticks.flat().filter(r => r.postId === eleventh)).toEqual([{ postId: eleventh, status: "CANCELLED", refundedCredits: 1 }]);
     // A refusal is retried once its backoff passes, never on every tick.
     travel(11 * M);
     const later = await cancelHeldBoostedPastDeadline({ userId: w.uid, limit: 10 });
-    expect(later.map(r => r.postId).sort()).toEqual([...broken].sort());
-    expect(later.every(r => r.status === "ERROR")).toBe(true);
+    expect(later.map(r => r.postId).filter(id => !lost.includes(id)).sort()).toEqual([...broken].sort());
+    expect(later.filter(r => broken.includes(r.postId)).every(r => r.status === "ERROR")).toBe(true);
     expect((await deadlineNotices(w.uid))).toHaveLength(1);
   }, 240_000);
 });
@@ -566,7 +576,8 @@ describe("K17: a held post taken off at the deadline can be dismissed, and DELET
     const w = await useWorld();
     const pid = await heldAtSwello(w, boostedSlot(4 * H));
     await takenOff(w, pid);
-    const next = boostedSlot(4 * H);
+    // A held save needs 4h + 10 min (#1802).
+    const next = boostedSlot(4 * H + 15 * M);
     const resched = await read(await patch(pid, { scheduledAt: next.toISOString() }));
     expect(resched.status, JSON.stringify(resched.body)).toBe(200);
     const live = schedules((await row(pid)).swelloOperations).filter(op => op.revision === 2);

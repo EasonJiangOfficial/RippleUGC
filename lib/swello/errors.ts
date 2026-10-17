@@ -154,6 +154,19 @@ export function isParkedSwelloSchedule(op: Pick<SwelloOperation, "action" | "sta
   return op.action === "SCHEDULE" && op.state === "UNKNOWN" && !!op.refusalCode?.startsWith(SWELLO_RETRY_PREFIX) && op.remoteContentId === null && op.remotePostId === null;
 }
 
+/** refusalCode prefix of a DELETE Swello refused outright (a 4xx that is not
+ * busy, locked or not_found): the same DELETE would be refused again, so it is
+ * never re-sent by itself, and staff are alerted. */
+export const SWELLO_CANCEL_REFUSED_PREFIX = "REFUSED:";
+
+/** A DELETE with no clear answer (lost, busy, or a crash on the wire) whose
+ * lease or Retry-After ran out: a later call sends it again (K2). A DELETE is
+ * idempotent at Swello, so a resend never makes a second post. */
+export function isResendableSwelloCancel(op: { action: string; state: string; refusalCode?: string | null; leaseExpiresAt?: Date | null }, now: number): boolean {
+  return op.action === "CANCEL" && ["CANCEL_UNKNOWN", "CANCEL_ATTEMPTING"].includes(op.state) &&
+    !op.refusalCode?.startsWith(SWELLO_CANCEL_REFUSED_PREFIX) && (!op.leaseExpiresAt || op.leaseExpiresAt.getTime() <= now);
+}
+
 /** Only a settled PATCH permits conflicting work on its schedule. */
 export function isSettledSwelloEdit(op: { action: string; state: string }) {
   return op.action === "PATCH" && ["REFUSED", "RECEIPT_CONFIRMED"].includes(op.state);

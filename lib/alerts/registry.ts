@@ -268,6 +268,10 @@ export const ALERT_SOURCES = {
   // Boosted posting status sync (lib/swello/status-sync.ts): what the posting
   // partner reports back about posts Ripple scheduled there.
   SWELLO_STATUS_SYNC: "swello/status-sync",
+  // Boosted cancellations at the posting partner (lib/swello/remote-cancellation.ts).
+  SWELLO_CANCELLATION: "swello/cancellation",
+  // Boosted sends whose answer was lost (lib/swello/unknown-schedule-reconciliation.ts).
+  SWELLO_RECONCILIATION: "swello/reconciliation",
 } as const;
 
 export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
@@ -1168,6 +1172,17 @@ export const ALERT_CODES = {
   // take it down, so a person must. ERROR so the health digest mails admins;
   // entity-scoped per post.
   BOOSTED_DENIED_POST_WENT_OUT: "BOOSTED_DENIED_POST_WENT_OUT",
+  // The posting partner REFUSED a Boosted DELETE outright (a 4xx that is not
+  // busy, locked or not_found, e.g. 401/403/400). It is not re-sent every
+  // tick (the same request is refused again), so the post may still go out:
+  // a person checks it at the partner. ERROR; entity-scoped per post.
+  BOOSTED_CANCEL_REFUSED: "BOOSTED_CANCEL_REFUSED",
+  // A Boosted send whose answer was lost is still unresolved after its posting
+  // slot: the partner feed neither shows it nor rules it out (an unreadable
+  // row that could be it). No refund, no notice and no resend happen by
+  // themselves, so a person checks it at the partner. ERROR; entity-scoped per
+  // operation.
+  BOOSTED_SEND_UNRESOLVED: "BOOSTED_SEND_UNRESOLVED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];
