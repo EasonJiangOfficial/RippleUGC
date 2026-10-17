@@ -3559,10 +3559,15 @@ function Row({
   // Whether the DATE cell offers the inline calendar. Mirrors the PATCH
   // route's own `editableStatuses`, so the affordance can never appear on a
   // row whose reschedule would 409/403 — see lib/planner/inline-reschedule.ts.
+  // At Swello it also reads the returned per-account times: inside Swello's
+  // 2h lock the server answers 423, so the control is not drawn (owner,
+  // 2026-10-17: "why am I not able to change these posting times anymore").
   const canEditSchedule = canRescheduleInline({
     status: post.status,
     isPlaceholder,
     description: post.description,
+    publishTransport: post.publishTransport,
+    targets: post.targets,
   });
   const scheduledLabel = formatScheduled(post.scheduledAt);
   // A HELD Boosted post is already scheduled with Swello; approval is only the
@@ -3579,6 +3584,35 @@ function Row({
       permalink: target.providerPermalink,
     }] : [];
   });
+
+  // The row's one change-time control, shared by both DATE layouts below.
+  const schedulePicker = (
+    <DateTimePicker
+      value={toLocalDatetimeValue(post.scheduledAt)}
+      onChange={onScheduleChange}
+      // This onChange SAVES (a reschedule). Owner, 2026-10-16: "it's
+      // changing and confirming without me clicking done".
+      commitOnDone
+      openOnHover
+      triggerVariant="bare"
+      triggerAriaLabel={`Change date and time, currently ${scheduledLabel}`}
+      triggerContent={
+        <span className="inline-flex items-center gap-1 whitespace-nowrap">
+          <CalendarDays
+            aria-hidden="true"
+            className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/date:opacity-70 group-focus-visible/date:opacity-70"
+          />
+          {scheduledLabel}
+        </span>
+      }
+      className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-[var(--surface-hover)] hover:text-themed hover:decoration-current focus-visible:bg-[var(--surface-hover)] focus-visible:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)]"
+    />
+  );
+  // At Swello the per-platform chips are the truth about when each platform
+  // posts, so they keep their own line; the requested time (still changeable
+  // outside Swello's lock) keeps the DATE column, labelled so it cannot be
+  // read as one of the chips.
+  const requestedPickerCell = providerTimes.length > 0 && canEditSchedule;
 
   // Block-card row visual — restores the pre-Notion-table per-post block
   // look: rounded card, brand-color left border, more padding, soft border,
@@ -3920,7 +3954,7 @@ function Row({
         // row instead (and then "hover" hovers 1,336px of empty space).
         data-testid="planner-date-cell"
         className={providerTimes.length
-          ? "col-start-2 col-span-2 row-start-3 sm:col-start-2 sm:col-span-3 sm:row-start-2 min-w-0 flex flex-col gap-1"
+          ? `col-start-2 col-span-2 ${requestedPickerCell && heldNow ? "row-start-4" : "row-start-3"} sm:col-start-2 sm:col-span-3 sm:row-start-2 min-w-0 flex flex-col gap-1`
           : heldNow
             ? "col-start-2 col-span-2 row-start-3 -ml-4 sm:col-start-4 sm:col-span-1 sm:row-start-auto sm:ml-0 min-w-0 flex justify-start"
             : "col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"}
@@ -3935,26 +3969,7 @@ function Row({
         }}
       >
         {providerTimes.length === 0 && (canEditSchedule ? (
-          <DateTimePicker
-            value={toLocalDatetimeValue(post.scheduledAt)}
-            onChange={onScheduleChange}
-            // This onChange SAVES (a reschedule). Owner, 2026-10-16: "it's
-            // changing and confirming without me clicking done".
-            commitOnDone
-            openOnHover
-            triggerVariant="bare"
-            triggerAriaLabel={`Change date and time, currently ${scheduledLabel}`}
-            triggerContent={
-              <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                <CalendarDays
-                  aria-hidden="true"
-                  className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/date:opacity-70 group-focus-visible/date:opacity-70"
-                />
-                {scheduledLabel}
-              </span>
-            }
-            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-[var(--surface-hover)] hover:text-themed hover:decoration-current focus-visible:bg-[var(--surface-hover)] focus-visible:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)]"
-          />
+          schedulePicker
         ) : (
           /* Not reschedulable through PATCH /api/posts/[id] (published,
              publishing, cancelled, a tutorial row, or a synthetic placeholder).
@@ -3967,6 +3982,26 @@ function Row({
         {providerTimes.length > 0 && <ProviderScheduleTimes times={providerTimes} compact />}
         {providerTimes.length > 0 && providerTimes.length < (post.targets?.length ?? 0) && <span className="text-micro text-themed-dim">Other account times not returned</span>}
       </div>
+      {requestedPickerCell && (
+        <div
+          data-testid="planner-requested-time-cell"
+          // One line on a phone ("Requested <time>"), stacked in the DATE column
+          // on desktop with the label over the time's text (the picker keeps
+          // 16px for its hover icon, hence sm:pl-4).
+          className={`${heldNow ? "col-start-2 col-span-2 row-start-3" : "col-start-3 row-start-2 justify-end"} sm:col-start-4 sm:col-span-1 sm:row-start-1 sm:justify-start min-w-0 flex flex-row items-baseline gap-1.5 whitespace-nowrap sm:flex-col sm:items-start sm:gap-0`}
+          // Same guards as the DATE cell above: no row drag, no slide-out.
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.stopPropagation();
+            }
+          }}
+        >
+          <span className="text-micro text-themed-dim sm:pl-4">Requested</span>
+          {schedulePicker}
+        </div>
+      )}
     </div>
   );
 }
