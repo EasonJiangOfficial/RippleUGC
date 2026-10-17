@@ -30,7 +30,7 @@ import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
 import { cancelSwelloGroupAndRefund } from "./remote-cancellation";
 import { APPROVAL_DEADLINE_LEAD_MS, SWELLO_MAX_JITTER_MS } from "@/lib/scheduling/lead-time";
-import { currentSwelloScheduleGroup, isDeadSwelloSchedule, isTiedToSwelloSchedule } from "./errors";
+import { currentSwelloScheduleGroup, isDeadSwelloSchedule, isParkedSwelloEdit, isTiedToSwelloSchedule, SWELLO_PARKED_EDIT_CODES } from "./errors";
 
 // Both live in the Prisma-free lead-time module so the planner chip uses the same numbers.
 export { APPROVAL_DEADLINE_LEAD_MS, SWELLO_MAX_JITTER_MS };
@@ -50,14 +50,9 @@ export const APPROVAL_DEADLINE_OP_SELECT = {
   receiptObservedAt: true, receiptConfirmedAt: true, requestBody: true, remoteScheduledFor: true, refusalCode: true, leaseExpiresAt: true,
 } as const;
 
-/** A Change Time Swello answered 429/503 ("not processed"): REFUSED with that
- * code and parked until `leaseExpiresAt` (its Retry-After) for the resend pass
- * (remote-edit.ts resendParkedSwelloEdit). Settling it clears the lease. */
-export const SWELLO_PARKED_EDIT_CODES: readonly string[] = ["RATE_LIMITED", "TEMPORARILY_UNAVAILABLE"];
+// Parked 429/503 edits live in ./errors so the views path can read them light.
+export { SWELLO_PARKED_EDIT_CODES, isParkedSwelloEdit } from "./errors";
 type EditFacts = { action: string; state: string; refusalCode?: string | null; leaseExpiresAt?: Date | null };
-export function isParkedSwelloEdit(op: EditFacts): boolean {
-  return op.action === "PATCH" && op.state === "REFUSED" && !!op.leaseExpiresAt && SWELLO_PARKED_EDIT_CODES.includes(op.refusalCode ?? "");
-}
 /** A PATCH Swello may still apply: not yet sent, in flight, unconfirmed, or parked. */
 export function isPendingSwelloEdit(op: EditFacts): boolean {
   return op.action === "PATCH" && (["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING"].includes(op.state) || isParkedSwelloEdit(op));
