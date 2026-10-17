@@ -2,6 +2,7 @@ import { withCronLock } from "@/lib/cron-lock";
 import { swelloConfig } from "@/lib/swello/config";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 import { reconcileSwelloPlatformPostLinks } from "@/lib/swello/platform-post-link";
+import { fillSwelloYouTubeLinks } from "@/lib/swello/youtube-link-fallback";
 import { syncSwelloMetrics } from "@/lib/swello/metrics-sync";
 import { importSwelloPostMetrics } from "@/lib/swello/metrics-import";
 
@@ -27,6 +28,8 @@ export function createSwelloStatusObserver() {
         if (!enabled() || remaining <= 0) return { skipped: true };
         const split = metricsEnabled();
         const status = statusEnabled() ? await syncSwelloPostStatuses({ shouldContinue: statusEnabled }, { maxOperations: 10, maxRequests: split ? 3 : 6, maxDurationMs: split ? Math.min(5000, remaining) : remaining }) : null;
+        // After status sync, so a URL Swello sends this tick always wins.
+        if (status && deadline > Date.now()) await fillSwelloYouTubeLinks({ deadline: split ? Math.min(deadline, Date.now() + 3000) : deadline, shouldContinue: statusEnabled });
         const metricsTime = deadline - Date.now();
         const used = status ? (Number.isInteger(status.requests) ? status.requests : (split ? 3 : 6)) : 0;
         const requests = Math.max(0, 6 - used);
