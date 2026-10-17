@@ -42,7 +42,7 @@ import { GET } from "@/app/api/posts/route";
 
 const USER = "user-1";
 const HOUR = 3_600_000;
-const LEAD = (2 * 60 + 15) * 60_000;
+const LEAD = 3 * HOUR;
 const NOW = Date.now();
 
 function row(id: string, over: Record<string, unknown> = {}) {
@@ -62,7 +62,7 @@ function schedule(postId: string, over: Record<string, unknown> = {}) {
 }
 
 const SWELLO_TIME = new Date(NOW + 30 * HOUR);
-const SOON_TIME = new Date(NOW + 2 * HOUR); // its deadline (−2h15m) has already passed
+const SOON_TIME = new Date(NOW + 2 * HOUR); // its deadline (−3h) has already passed
 const ROWS = [
   row("held-live"),
   row("held-refused"),
@@ -101,7 +101,7 @@ async function list() {
 }
 
 describe("GET /api/posts — the approval deadline of a held Boosted row", () => {
-  it("is Swello's earliest time minus 2h15m, from the row's own journal", async () => {
+  it("is Swello's earliest time minus 3h, from the row's own journal", async () => {
     const byId = await list();
     expect(byId.get("held-live")).toMatchObject({ approvalDeadline: new Date(SWELLO_TIME.getTime() - LEAD).toISOString(), approvalTooLate: false });
   });

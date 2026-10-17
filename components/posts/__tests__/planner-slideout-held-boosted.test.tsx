@@ -152,6 +152,18 @@ describe("the held chip and the approval banner", () => {
     expect(screen.queryByTestId("self-approve-button")).toBeNull();
   });
 
+  it("past the 3h cutoff but still at the partner: too late to approve, coming off, never an 'approve by' in the past", async () => {
+    answers.post = heldPost({ approvalDeadline: new Date(Date.now() - 60_000).toISOString(), approvalTooLate: true });
+    await open();
+    const banner = await screen.findByTestId("self-held-banner");
+    expect(within(banner).getByTestId("waiting-for-approval-chip").textContent).toBe("Too late to approve · coming off the schedule");
+    expect(banner.textContent).toMatch(/Approval closes 3 hours before this post goes out/);
+    expect(banner.textContent).toMatch(/taken off the schedule within minutes/);
+    expect(banner.textContent).not.toMatch(/approve by/i);
+    expect(screen.queryByTestId("self-approve-button")).toBeNull();
+    expect(screen.getByRole("button", { name: "Reschedule" })).toBeInTheDocument();
+  });
+
   it("a post taken off the schedule says so, offers Reschedule, and has no Approve button", async () => {
     answers.post = heldPost({ approvalDeadline: null, approvalTooLate: true });
     await open();
@@ -268,7 +280,7 @@ describe("the Require approval toggle on a post at Swello (spec 2.8)", () => {
   });
 
   it("inside the deadline: the server's honest sentence, never the transport-owned 409 copy", async () => {
-    const sentence = "This post goes out too soon to hold it for approval now: the posting partner needs approval at least 2 hours 15 minutes before it posts. It stays scheduled.";
+    const sentence = "This post goes out too soon to hold it for approval now: the posting partner needs approval at least 3 hours before it posts. It stays scheduled.";
     answers.patch = { status: 409, body: { error: sentence, code: "BOOSTED_APPROVAL_TOO_LATE" } };
     await flip();
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(sentence));

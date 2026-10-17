@@ -39,6 +39,18 @@
  */
 export const BOOSTED_MIN_LEAD_MS = 3 * 60 * 60 * 1000;
 
+/**
+ * A HELD Boosted post must be approved this long before its earliest
+ * per-platform posting time (Swello's jittered time), or it is cancelled at
+ * Swello (lib/swello/approval-deadline.ts). Owner 2026-10-17: "if permission
+ * is not giving until 3 hours before posting time then u can cancel swello".
+ * Swello locks 2h before, so the cancel sweep has a full hour.
+ */
+export const APPROVAL_DEADLINE_LEAD_MS = 3 * 60 * 60 * 1000;
+/** Swello jitters each account up to ±60 min; an unknown jittered time is
+ * assumed to be the earliest it could be. */
+export const SWELLO_MAX_JITTER_MS = 60 * 60_000;
+
 /** The same value in minutes, for `DateTimePicker`'s `minLeadMinutes` prop. */
 export const BOOSTED_MIN_LEAD_MINUTES = BOOSTED_MIN_LEAD_MS / 60_000;
 

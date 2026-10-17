@@ -18,7 +18,7 @@ import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
 import { cancelPristineSwelloPost, cancelRemoteSwelloPost, finalizeRemoteSwelloCancellation, SwelloCancellationRefusal } from "@/lib/swello/remote-cancellation";
 import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
 import { currentSwelloScheduleGroup, isDeadSwelloSchedule } from "@/lib/swello/errors";
-import { APPROVAL_DEADLINE_OP_SELECT, approvalDeadlineForPost, BOOSTED_APPROVAL_TOO_LATE, easternLabel, isApprovalTooLate } from "@/lib/swello/approval-deadline";
+import { APPROVAL_DEADLINE_OP_SELECT, approvalDeadlineForPost, BOOSTED_APPROVAL_TOO_LATE, easternLabel, heldApprovalSaveFields, isApprovalTooLate } from "@/lib/swello/approval-deadline";
 import {
   BOOSTED_PIPELINE_MIN_LEAD_MS,
   earliestScheduleMs,
@@ -837,7 +837,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     : null;
 
   // Spec §2.3/§2.7: a held Boosted post at Swello must be approved by this
-  // instant (earliest jittered Swello time - 2h15m), shown as "approve by
+  // instant (earliest jittered Swello time - 3h), shown as "approve by
   // <deadline ET>". `approvalTooLate`: an approval is refused now (the
   // deadline passed, or it was already taken off the schedule), as the list.
   const approval = await approvalDeadlineForPost(post).catch(() => null);
@@ -1672,7 +1672,8 @@ const APPROVAL_CAMPAIGN_SELECT = { id: true, brandId: true, requireApproval: tru
 async function swelloToggleResponse(id: string, outcome: { swello?: string; scheduleWarning?: string } = {}): Promise<NextResponse> {
   const row = await prisma.scheduledPost.findUnique({ where: { id } });
   if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS, held: row.status === "PENDING_APPROVAL", ...outcome });
+  const approval = row.status === "PENDING_APPROVAL" ? await heldApprovalSaveFields(id).catch(() => ({})) : {};
+  return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS, held: row.status === "PENDING_APPROVAL", ...approval, ...outcome });
 }
 
 /**
@@ -1729,7 +1730,7 @@ async function toggleSwelloPostApproval(post: ScheduledPost, next: boolean, user
     });
     if (held === "tooLate") {
       return NextResponse.json({
-        error: "This post goes out too soon to hold it for approval now: the posting partner needs approval at least 2 hours 15 minutes before it posts. It stays scheduled.",
+        error: "This post goes out too soon to hold it for approval now: the posting partner needs approval at least 3 hours before it posts. It stays scheduled.",
         code: BOOSTED_APPROVAL_TOO_LATE,
       }, { status: 409 });
     }
@@ -2027,7 +2028,9 @@ async function patchHandler(
     const held = outcome.held;
     publishPostEvent(id, { status: held ? "PENDING_APPROVAL" : "SCHEDULED" });
     const submit = outcome.submit;
-    if (submit.status === "RECEIPT_PENDING") return NextResponse.json({ success: true, rescheduled: true, held, swello: submit.status });
+    // A held save past its approval cutoff says so (approvalTooLate).
+    const approval = held ? await heldApprovalSaveFields(id).catch(() => ({})) : {};
+    if (submit.status === "RECEIPT_PENDING") return NextResponse.json({ success: true, rescheduled: true, held, ...approval, swello: submit.status });
     // Say what happened: the time is saved either way.
     if (submit.status === "REFUSED") return NextResponse.json({ error: submit.message, code: "SWELLO_REFUSED", held, swello: submit.status }, { status: 409 });
     if (submit.status === "DISABLED") return NextResponse.json({ error: "Your new time is saved, but sending to the posting partner is switched off right now.", code: "SWELLO_DISABLED", held, swello: submit.status }, { status: 503 });
@@ -2042,7 +2045,7 @@ async function patchHandler(
       : submit.status === "BLOCKED"
       ? `Your new time is saved, but it was not sent to the posting partner yet. ${swelloRefusalCopy(submit.reason)}`
       : "Your new time is saved, but it was not sent to the posting partner yet. Ripple tries again in a few minutes.";
-    return NextResponse.json({ success: true, rescheduled: true, held, swello: submit.status, scheduleWarning }, { status: 202 });
+    return NextResponse.json({ success: true, rescheduled: true, held, ...approval, swello: submit.status, scheduleWarning }, { status: 202 });
   }
 
   // Stored ownership, never the rollout flag, decides whether legacy mutation
@@ -2076,6 +2079,7 @@ async function patchHandler(
           // A held post stays held, and a dead group re-sent for a post that
           // needs approval was held first (no extra read: both are known).
           held: post.status === "PENDING_APPROVAL" || preHeldFrom !== null,
+          ...(post.status === "PENDING_APPROVAL" || preHeldFrom !== null ? await heldApprovalSaveFields(id).catch(() => ({})) : {}),
           swello: result.status,
           ...(scheduleWarning && responseStatus !== 423 ? { scheduleWarning } : {}),
           ...(responseStatus === 423 ? { error: swelloRefusalCopy("LOCKED"), code: "LOCKED" } : {}),
@@ -6687,6 +6691,7 @@ async function patchHandler(
       ...updated,
       ...REVIEW_LINK_RAW_COLUMNS,
       ...(swelloSubmitStatus ? { held: updated.status === "PENDING_APPROVAL", swello: swelloSubmitStatus } : {}),
+      ...(swelloSubmitStatus && updated.status === "PENDING_APPROVAL" ? await heldApprovalSaveFields(id).catch(() => ({})) : {}),
       ...(scheduleWarning ? { scheduleWarning } : {}),
       ...(handoffSheetStale ? { handoffSheetStale } : {}),
       ...(creditsAdjustment ? { creditsAdjustment } : {}),
@@ -6715,6 +6720,7 @@ async function patchHandler(
     ...updated,
     ...REVIEW_LINK_RAW_COLUMNS,
     ...(swelloSubmitStatus ? { held: updated.status === "PENDING_APPROVAL", swello: swelloSubmitStatus } : {}),
+    ...(swelloSubmitStatus && updated.status === "PENDING_APPROVAL" ? await heldApprovalSaveFields(id).catch(() => ({})) : {}),
     ...(scheduleWarning ? { scheduleWarning } : {}),
     ...(handoffSheetStale ? { handoffSheetStale } : {}),
     ...(creditsAdjustment ? { creditsAdjustment } : {}),

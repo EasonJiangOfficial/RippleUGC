@@ -1197,6 +1197,8 @@ export async function POST(req: NextRequest) {
       ...serializedPost,
       ...REVIEW_LINK_RAW_COLUMNS,
       ...(swelloOutcome ? { held: needsApproval, swello: swelloOutcome } : {}),
+      // A held save past its approval cutoff says so (approvalTooLate).
+      ...(swelloOutcome && needsApproval ? await heldApprovalSaveFields(post.id).catch(() => ({})) : {}),
       ...(scheduleWarning ? { scheduleWarning } : {}),
     },
     { status: 201 },
@@ -1580,4 +1582,4 @@ export async function GET(req: NextRequest) {
   });
 }
 import { loadSwelloTargetDetails } from "@/lib/swello/target-schedule";
-import { APPROVAL_DEADLINE_OP_SELECT, isApprovalTooLate, swelloApprovalDeadline } from "@/lib/swello/approval-deadline";
+import { APPROVAL_DEADLINE_OP_SELECT, heldApprovalSaveFields, isApprovalTooLate, swelloApprovalDeadline } from "@/lib/swello/approval-deadline";

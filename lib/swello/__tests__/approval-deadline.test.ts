@@ -15,10 +15,10 @@ const slot = new Date("2026-10-20T18:00:00Z");
 const schedule = (over: Record<string, unknown> = {}) => ({ id: "s1", action: "SCHEDULE", state: "RECEIPT_CONFIRMED", revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: slot, receiptConfirmedAt: slot, requestBody: { scheduled_for: slot.toISOString() }, remoteScheduledFor: new Date(slot.getTime() - 20 * 60_000), ...over }) as any;
 
 describe("swelloApprovalDeadline", () => {
-  it("is the EARLIEST jittered Swello time minus 2h15m", () => {
+  it("is the EARLIEST jittered Swello time minus 3h", () => {
     const ops = [schedule(), schedule({ id: "s2", accountMappingId: "m2", remoteContentId: 10, remotePostId: "p10", remoteScheduledFor: new Date(slot.getTime() - 50 * 60_000) })];
     expect(swelloApprovalDeadline({ scheduledAt: slot }, ops)).toEqual(new Date(slot.getTime() - 50 * 60_000 - APPROVAL_DEADLINE_LEAD_MS));
-    expect(APPROVAL_DEADLINE_LEAD_MS).toBe(135 * 60_000);
+    expect(APPROVAL_DEADLINE_LEAD_MS).toBe(3 * 60 * 60_000);
   });
   it("assumes the earliest possible jitter while Swello's time is unknown", () => {
     const ops = [schedule({ state: "UNKNOWN", remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptConfirmedAt: null })];
@@ -40,6 +40,32 @@ describe("swelloApprovalDeadline", () => {
     const deadline = swelloApprovalDeadline({ scheduledAt: slot }, [schedule()])!;
     expect(isApprovalTooLate({ scheduledAt: slot }, [schedule()], new Date(deadline.getTime() - 1))).toBe(false);
     expect(isApprovalTooLate({ scheduledAt: slot }, [schedule()], deadline)).toBe(true);
+  });
+});
+
+// Owner, 2026-10-17: "if permission is not giving until 3 hours before posting
+// time then u can cancel swello". Literal clock times, so a lead other than
+// exactly 3h fails here even if every other test moves with the constant.
+describe("the 3-hour cutoff, on an injected clock", () => {
+  const post = { scheduledAt: new Date("2026-10-20T18:00:00Z") };
+  const ops = [schedule({ remoteScheduledFor: new Date("2026-10-20T17:25:00Z") }), schedule({ id: "s2", accountMappingId: "m2", remoteContentId: 10, remotePostId: "p10", remoteScheduledFor: new Date("2026-10-20T18:40:00Z") })];
+  it("is exactly 3h before the earliest per-platform posting time", () => {
+    expect(swelloApprovalDeadline(post, ops)).toEqual(new Date("2026-10-20T14:25:00Z"));
+    expect(isApprovalTooLate(post, ops, new Date("2026-10-20T14:24:59.999Z"))).toBe(false);
+    expect(isApprovalTooLate(post, ops, new Date("2026-10-20T14:25:00Z"))).toBe(true);
+    // An hour still left before Swello's 2h lock.
+    expect(Date.parse("2026-10-20T17:25:00Z") - 2 * 3_600_000 - Date.parse("2026-10-20T14:25:00Z")).toBe(3_600_000);
+  });
+  it("while Swello's time is unknown: the requested time minus the full jitter minus 3h", () => {
+    expect(swelloApprovalDeadline(post, [])).toEqual(new Date("2026-10-20T14:00:00Z"));
+    // Saved at the 3h minimum lead: the cutoff already passed at save.
+    expect(isApprovalTooLate(post, [], new Date("2026-10-20T15:00:00Z"))).toBe(true);
+  });
+  it("edit-aware: an unconfirmed move earlier decides; a confirmed move later re-dates it", () => {
+    const pending = { id: "e1", action: "PATCH", state: "RECEIPT_PENDING", revision: 1, accountMappingId: "m1", remoteContentId: 9, remotePostId: "p9", receiptObservedAt: null, receiptConfirmedAt: null, refusalCode: null, leaseExpiresAt: null, remoteScheduledFor: null, requestBody: { scheduleOperationId: "s1", patch: { scheduled_for: "2026-10-20T16:00:00Z" } } } as any;
+    expect(swelloApprovalDeadline(post, [...ops, pending])).toEqual(new Date("2026-10-20T12:00:00Z"));
+    const confirmedLater = { ...pending, state: "RECEIPT_CONFIRMED", receiptConfirmedAt: post.scheduledAt, remoteScheduledFor: new Date("2026-10-20T22:10:00Z"), requestBody: { scheduleOperationId: "s1", patch: { scheduled_for: "2026-10-20T22:00:00Z" } } };
+    expect(swelloApprovalDeadline(post, [ops[0], confirmedLater])).toEqual(new Date("2026-10-20T19:10:00Z"));
   });
 });
 
