@@ -1551,7 +1551,9 @@ describe("worker sweeps", () => {
     expect(told.filter(n => n.title === "Your Boosted post is live on Instagram")).toHaveLength(1);
     const tiktok = told.filter(n => n.title === "Your Boosted post did not go out on TikTok");
     expect(tiktok).toHaveLength(1);
-    expect(tiktok[0].body).toBe(swelloRefusalCopy("MEDIA_REJECTED"));
+    // Nothing went out on TikTok, so its share came back (K5), said once.
+    expect(tiktok[0].body).toBe(`${swelloRefusalCopy("MEDIA_REJECTED")} Its ${UNIT} credits came back.`);
+    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: UNIT });
     const feed = sim.feedCalls.at(-1)!;
     expect(feed.query.get("since")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(feed.query.has("client_reference")).toBe(false);

@@ -100,6 +100,9 @@ export type SwelloPostRows = {
   nextCursor: string | null;
   /** Rows that failed the strict post schema and were ignored. */
   skipped: number;
+  /** Their raw platform and account_id only: a row Ripple cannot read may
+   * still be one of its posts, so it is never proof of absence (K6). */
+  unparsed: Array<{ platform: unknown; account_id: unknown }>;
 };
 
 function input<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -290,13 +293,16 @@ export class SwelloClient {
     if (hasMore && !nextCursor)
       throw new SwelloError("PAGINATION", "READ_FAILED");
     const rows: SwelloPost[] = [];
-    let skipped = 0;
+    const unparsed: SwelloPostRows["unparsed"] = [];
     for (const row of posts) {
       const parsed = swelloPostSchema.safeParse(row);
       if (parsed.success) rows.push(parsed.data);
-      else skipped++;
+      else {
+        const raw = row && typeof row === "object" ? row as Record<string, unknown> : {};
+        unparsed.push({ platform: raw.platform, account_id: raw.account_id });
+      }
     }
-    return { rows, hasMore, nextCursor: nextCursor ?? null, skipped };
+    return { rows, hasMore, nextCursor: nextCursor ?? null, skipped: unparsed.length, unparsed };
   }
 
   async *postPages(

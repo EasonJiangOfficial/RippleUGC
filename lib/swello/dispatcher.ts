@@ -6,7 +6,7 @@ import { SwelloClient } from "./client";
 import { classifySwelloMutationError, currentSwelloScheduleGroup, SwelloError } from "./errors";
 import { swelloScheduleDispatchConfig } from "./config";
 import { canonicalSwelloRequest, confirmSwelloScheduleReceipt, recordSwelloAttempt } from "./operation-journal";
-import type { SwelloScheduleInput } from "./types";
+import { swelloReferenceAgrees, type SwelloScheduleInput } from "./types";
 import { claimAuthorizedSwelloSchedule, SwelloAuthorizedClaimRefusal } from "./authorized-claim";
 import { parseSwelloScheduleAuthorization, SWELLO_MEDIA_MIN_REMAINING_MS } from "./authorization";
 import { isConfirmationWarningCode, normalizeConfirmationWarningCodes } from "./confirmation-warning-codes";
@@ -195,8 +195,8 @@ export async function dispatchSwelloSchedule(
           // group. This records acceptance only, never publication or earnings.
           ["scheduled", "queued", "assigned", "in progress"].includes(post.status) &&
           response.data.content_id <= 2_147_483_647 &&
-          (response.data.client_reference === undefined || response.data.client_reference === claimed.clientReference) &&
-          (post.client_reference === undefined || post.client_reference === claimed.clientReference)) {
+          swelloReferenceAgrees(response.data.client_reference, claimed.clientReference) &&
+          swelloReferenceAgrees(post.client_reference, claimed.clientReference)) {
         outcome = "RECEIPT_PENDING";
         remoteContentId = response.data.content_id;
         remotePostId = post.id;
