@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
@@ -16,6 +15,11 @@ import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { reEnqueueScheduledPublish } from "@/lib/posts/recover-scheduled";
 import { NextRequest } from "next/server";
 import { PATCH } from "@/app/api/campaigns/[id]/drive-watch/route";
+import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+import type { Prisma } from "@prisma/client";
+import { bind, findInWorker } from "./helpers/lift-worker-callback";
 import { recoverDriveTargetlessShells, TARGETLESS_GRACE_MS } from "@/lib/drive/recover-targetless-shells";
 const effects = vi.hoisted(() => ({ queue: vi.fn(), sheet: vi.fn() }));
 vi.mock("@/lib/queue", () => ({ postQueue: { add: effects.queue }, enqueuePostReminder: vi.fn() }));
@@ -32,48 +36,44 @@ let prefix: string, uid: string, admin: string, cid: string, aid: string, vid: s
 const remote = 1_500_000_000 + Math.floor(Math.random() * 100_000_000);
 const scheduleTime = new Date(Date.now() + 3600_000);
 
-// Execute the actual worker transaction callback, not a mirrored implementation.
-const source = ts.createSourceFile("worker.ts", readFileSync("worker/index.ts", "utf8"), ts.ScriptTarget.Latest, true);
-let callback: ts.Node | undefined;
-const visit = (node: ts.Node) => {
-  if (ts.isCallExpression(node) && node.expression.getText(source) === "createScheduledPostRow" && node.arguments[0]?.getText(source).includes("DRIVE_WATCH_WORKER")) {
-    let parent = node.parent;
-    while (parent && !ts.isArrowFunction(parent)) parent = parent.parent;
-    callback = parent;
-  }
-  ts.forEachChild(node, visit);
-};
-visit(source);
-if (!callback) throw Error("Drive worker creation callback missing");
-const callbackJs = ts.transpileModule(`const callback = ${callback.getText(source)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-let fillCallback: ts.Node | undefined;
-const findFill = (node: ts.Node) => {
-  if (ts.isVariableDeclaration(node) && node.name.getText(source) === "updated" && node.initializer && node.getText(source).includes("lockedTargetSeeds")) {
-    const awaited = node.initializer;
-    if (ts.isAwaitExpression(awaited) && ts.isCallExpression(awaited.expression)) fillCallback = awaited.expression.arguments[0];
-  }
-  ts.forEachChild(node, findFill);
-};
-findFill(source);
-if (!fillCallback) throw Error("Drive fill callback missing");
-const fillJs = ts.transpileModule(`const callback = ${fillCallback.getText(source)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+// Execute the actual worker transaction callbacks, not mirrored implementations.
+// helpers/lift-worker-callback computes each callback's free identifiers from
+// the AST and refuses to load if one is unbound (see its header).
+const isCreate = (node: ts.Node, src: ts.SourceFile) => ts.isCallExpression(node) && node.expression.getText(src) === "createScheduledPostRow" && node.arguments[0]?.getText(src).includes("DRIVE_WATCH_WORKER");
+const createNode = findInWorker((node, src) => { if (!isCreate(node, src)) return; let parent = node.parent; while (parent && !ts.isArrowFunction(parent)) parent = parent.parent; return parent; }, "Drive worker creation callback");
+const fillNode = findInWorker((node, src) => ts.isVariableDeclaration(node) && node.name.getText(src) === "updated" && node.initializer && ts.isAwaitExpression(node.initializer) && ts.isCallExpression(node.initializer.expression) && node.getText(src).includes("lockedTargetSeeds") ? node.initializer.expression.arguments[0] : undefined, "Drive fill callback");
+// The worker's own (unexported) rail rule, lifted the same way.
+const railNode = findInWorker(node => ts.isFunctionDeclaration(node) && node.name?.text === "driveFolderRail" ? node : undefined, "driveFolderRail");
+const driveFolderRail = bind(railNode, "driveFolderRail", { stampPremiumRail, CAMPAIGN_FULFILMENT }).with({ stampPremiumRail, CAMPAIGN_FULFILMENT });
 const noSlotMove = () => { throw Error("slot move must not run with null boosted limits"); };
+// Real exports the callbacks close over (worker/index.ts imports these same names).
+const shared = { lockDriveImportSettingsInTx, buildDriveTargetSeeds, hasExplicitSwelloIntent, driveFolderRail, moveBoostedSlotInTx: noSlotMove };
 async function folderSnapshot() { return db.driveWatchFolder.findUniqueOrThrow({ where: { campaignId: cid }, include: { campaign: true } }); }
-async function importPost(folder: Awaited<ReturnType<typeof folderSnapshot>>, held = false, failAfter = false) {
-  const bindings = { folder, video: { id: vid }, needsApproval: held, status: held ? "PENDING_APPROVAL" : "SCHEDULED", youtubeTitle: "Synthetic", label: "[Drive test]", autoCaption: "Synthetic", scheduleTime, INITIAL_TOP_SORT_ORDER: 1, fileIndex: 0,
-    lockDriveImportSettingsInTx, buildDriveTargetSeeds, stampPremiumRail, createScheduledPostRow, loadEffectivePlan, CAMPAIGN_FULFILMENT: { BOOSTED: "BOOSTED" },
-    // The slot-fill names the callback closes over (B14). Null limits skip the
-    // slot move: these tests are about consent, and the stub proves it never runs.
-    driveBoostedLimits: null, plannedScheduleTime: scheduleTime, slot: { at: scheduleTime }, targetSeeds: [], moveBoostedSlotInTx: noSlotMove };
-  const run = new Function(...Object.keys(bindings), `${callbackJs}; return callback;`)(...Object.values(bindings));
+type Folder = Awaited<ReturnType<typeof folderSnapshot>>;
+const createBindings = (folder: Folder, held: boolean, fileId: string) => ({ ...shared, folder, needsApproval: held, status: held ? "PENDING_APPROVAL" : "SCHEDULED", youtubeTitle: "Synthetic", label: "[Drive test]", autoCaption: "Synthetic", INITIAL_TOP_SORT_ORDER, fileIndex: 0,
+  stampPremiumRail, createScheduledPostRow, loadEffectivePlan, CAMPAIGN_FULFILMENT,
+  // The Drive import marker claim (28ea0da72): the Video the poll uploaded,
+  // still unmarked at its storagePath, and this poll's Drive file.
+  video: { id: vid }, storagePath: `${prefix}.mp4`, file: { id: fileId },
+  // The slot-fill names the callback closes over (B14). Null limits skip the
+  // slot move: these tests are about consent, and the stub proves it never runs.
+  driveBoostedLimits: null, plannedScheduleTime: scheduleTime, slot: { at: scheduleTime }, targetSeeds: [] });
+const createCallback = bind(createNode, "Drive worker creation callback", createBindings({} as Folder, false, ""));
+async function importPost(folder: Folder, held = false, failAfter = false) {
+  // A unique synthetic Drive file id per import, as each poll sees a new file.
+  const run = createCallback.with(createBindings(folder, held, `${prefix}-file-${randomUUID()}`));
   return db.$transaction(async tx => { const post = await run(tx); if (failAfter) throw Error("synthetic rollback"); return post; });
 }
+type Claimed = Prisma.ScheduledPostGetPayload<{ include: { targets: true } }>;
+const fillBindings = (folder: Folder, claimed: Claimed, held: boolean) => ({ ...shared, folder, claimed, args: { videoId: vid, fileName: "synthetic.mp4" }, rowStatus: held ? "PENDING_APPROVAL" : "SCHEDULED", needsApproval: held, moved: false, scheduledAt: scheduleTime, hasOwnTargets: claimed.targets.length > 0, label: "[Drive fill test]", DriveSwelloSettingsRefusal, resolveDriveIngestCaption, resolveFillHashtags,
+  fillBoostedLimits: null, fillAccountIds: [] });
+const fillCallback = bind(fillNode, "Drive fill callback", fillBindings({} as Folder, { targets: [] } as unknown as Claimed, false));
 async function fillPost(consent: boolean | null, held = false) {
   const folder = await folderSnapshot();
   const claimed = await db.scheduledPost.create({ data: { userId: uid, campaignId: cid, videoId: vid, description: "Synthetic", scheduledAt: scheduleTime, status: "SCHEDULED", ...(consent === null ? {} : { targets: { create: { connectedAccountId: aid, swelloUseAccountDefaults: consent, tiktokPrivacyLevel: consent ? null : "SELF_ONLY" } } }) }, include: { targets: true } });
-  const bindings = { folder, claimed, args: { videoId: vid, fileName: "synthetic.mp4" }, rowStatus: held ? "PENDING_APPROVAL" : "SCHEDULED", needsApproval: held, moved: false, scheduledAt: scheduleTime, hasOwnTargets: claimed.targets.length > 0, label: "[Drive fill test]", lockDriveImportSettingsInTx, buildDriveTargetSeeds, DriveSwelloSettingsRefusal, resolveDriveIngestCaption, resolveFillHashtags, driveFolderRail: () => true,
-    fillBoostedLimits: null, fillAccountIds: [], moveBoostedSlotInTx: noSlotMove };
-  const run = new Function(...Object.keys(bindings), `${fillJs}; return callback;`)(...Object.values(bindings));
+  // fillPlannedSlot's claimSlot marks the Video in the same tx that attaches the row.
+  await db.video.update({ where: { id: vid }, data: { driveFileId: `${prefix}-file-${randomUUID()}` } });
+  const run = fillCallback.with(fillBindings(folder, claimed, held));
   await db.$transaction(tx => run(tx));
   return db.scheduledPost.findUniqueOrThrow({ where: { id: claimed.id }, include: { targets: true } });
 }
@@ -98,7 +98,7 @@ beforeEach(async () => {
   await db.user.createMany({ data: [{ id: uid, email: `${uid}@example.invalid`, role: "CREATOR", plan: "MAX", stripeSubscriptionId: "synthetic", trialDecisionMade: true }, { id: admin, email: `${admin}@example.invalid`, role: "BRAND", adminRole: "ADMIN" }] });
   await db.campaign.create({ data: { id: cid, userId: uid, name: "Synthetic Drive", fulfilment: "BOOSTED" } });
   await db.connectedAccount.create({ data: { id: aid, userId: uid, campaignId: cid, platform: "TIKTOK", platformUserId: `partner:swello:${remote}`, providerAccountId: String(remote), provider: "PARTNER", username: "synthetic", accessToken: "" } });
-  await db.video.create({ data: { id: vid, userId: uid, filename: "synthetic.mp4", storagePath: `${prefix}.mp4`, driveFileId: prefix, sizeBytes: BigInt(100), mimeType: "video/mp4" } });
+  await db.video.create({ data: { id: vid, userId: uid, filename: "synthetic.mp4", storagePath: `${prefix}.mp4`, driveFileId: null, sizeBytes: BigInt(100), mimeType: "video/mp4" } });
   await db.driveWatchFolder.create({ data: { userId: uid, campaignId: cid, folderId: "synthetic", folderName: "Synthetic", isActive: true, postToAccountIds: [aid], premiumRail: true, swelloUseAccountDefaults: true } });
   const owner = await db.swelloCreatorMapping.create({ data: { creatorUserId: uid, campaignId: cid, remoteCreatorId: remote - 1, verifiedByUserId: admin } });
   await db.swelloAccountMapping.create({ data: { creatorMappingId: owner.id, connectedAccountId: aid, remoteAccountId: remote, platform: "TIKTOK", schedulable: true, observedAt: new Date() } });
@@ -119,7 +119,8 @@ it.each(["flag", "key", "mapping", "disconnected"])("actual Drive create: missin
   }
   if (missing === "disconnected") await db.connectedAccount.update({ where: { id: aid }, data: { disconnectedAt: new Date() } });
   const post = await importPost(await folderSnapshot());
-  expect(post.publishTransport).toBe("SWELLO_PENDING");
+  // Read the persisted row: createScheduledPostRow may select the transport after the insert returned.
+  expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBe("SWELLO_PENDING");
   const targets = await db.postTarget.findMany({ where: { scheduledPostId: post.id } });
   expect(targets).toHaveLength(missing === "disconnected" ? 0 : 1);
   if (targets.length) expect(targets[0].swelloUseAccountDefaults).toBe(true);
@@ -131,14 +132,15 @@ it("approval-held imports retain consent and have no debit", async () => {
   const post = await importPost(await folderSnapshot(), true);
   expect(post.status).toBe("PENDING_APPROVAL");
   // Spec §2.1 (2026-10-16): a held Boosted import is scheduled with Swello too.
-  expect(post.publishTransport).toBe("SWELLO_PENDING");
+  // createScheduledPostRow selects it AFTER the insert (2203c385a), so the returned row is stale: read the DB.
+  expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBe("SWELLO_PENDING");
   expect(await db.postTarget.findFirst({ where: { scheduledPostId: post.id } })).toMatchObject({ status: "PENDING_APPROVAL", swelloUseAccountDefaults: true });
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
 it("the identical native import still charges the unchanged per-platform price", async () => {
   await db.driveWatchFolder.update({ where: { campaignId: cid }, data: { swelloUseAccountDefaults: false, tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" } });
   const post = await importPost(await folderSnapshot());
-  expect(post.publishTransport).toBeNull();
+  expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: post.id } })).publishTransport).toBeNull();
   const debits = await db.creditLedgerEntry.findMany({ where: { userId: uid, type: "DEBIT" } });
   expect(debits).toHaveLength(1);
   expect(debits[0].amountCredits.toNumber()).toBe(-0.5);
@@ -176,7 +178,8 @@ it.each([true, false])("actual slot fill seeds consent and preserves approval ho
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
 it("actual slot fill refuses to replace the row's native TikTok choices", async () => {
-  await expect(fillPost(false)).rejects.toThrow("different TikTok consent");
+  // 3e91eb473 (#1674) widened the refusal from TikTok to all Swello consent (Instagram joined).
+  await expect(fillPost(false)).rejects.toThrow("different Swello consent");
   expect(await db.postTarget.findFirst({ where: { connectedAccountId: aid } })).toMatchObject({ swelloUseAccountDefaults: false, tiktokPrivacyLevel: "SELF_ONLY" });
   expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
 });
