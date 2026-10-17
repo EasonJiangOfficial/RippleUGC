@@ -18,7 +18,7 @@ const tx = {
     findUnique: async ({ where }: any) => m.ops.find(row => row.id === where.id),
     update: async ({ data }: any) => { m.opUpdates.push(data); return data; },
   },
-  scheduledPost: { findUnique: async ({ where }: any) => ({ id: where.id, userId: "owner", campaignId: "camp", publishTransport: "SWELLO", publishJobId: null, publishHandoff: null, status: "SCHEDULED" }), update: async ({ data }: any) => m.postUpdates.push(data) },
+  scheduledPost: { findUnique: async ({ where }: any) => ({ id: where.id, userId: "owner", campaignId: "camp", publishTransport: "SWELLO", publishJobId: null, publishHandoff: null, status: "SCHEDULED" }), update: async ({ data }: any) => m.postUpdates.push(data), updateMany: async ({ data }: any) => { m.postUpdates.push(data); return { count: 1 }; } },
   campaign: { findUnique: async () => ({ userId: "owner" }) },
   postTarget: { findMany: async ({ where, select }: any) => { const own = m.targets.filter(t => t.scheduledPostId === where.scheduledPostId); return select ? own.map(t => ({ status: t.status })) : own.map(t => ({ ...t })); }, update: async ({ where, data }: any) => { m.targetUpdates.push({ id: where.id, ...data }); Object.assign(m.targets.find(t => t.id === where.id), data); } },
   swelloAccountMapping: { findUnique: async ({ where }: any) => { const i = Number(where.id.slice(1)); return { creatorMappingId: "cm", connectedAccountId: `a${i}`, remoteAccountId: 700 + i, platform: "INSTAGRAM", creatorMapping: { creatorUserId: "owner", campaignId: "camp" }, connectedAccount: { userId: "owner", campaignId: "camp", platform: "INSTAGRAM", provider: "PARTNER", providerAccountId: String(700 + i), platformUserId: `partner:swello:${700 + i}` } }; } },
@@ -43,7 +43,7 @@ describe("B10: status sync reads a since-bounded feed matched by remote post and
     expect(m.page).toHaveBeenCalledWith({ status: "all", since: "2026-10-04", limit: 500 });
     expect(JSON.stringify(m.page.mock.calls)).not.toContain("client_reference");
     expect(m.targetUpdates).toEqual([expect.objectContaining({ id: "t1", status: "PUBLISHED", providerPostId: "instagram_1" })]);
-    expect(m.postUpdates).toEqual([{ status: "PUBLISHED" }]);
+    expect(m.postUpdates).toEqual([{ status: "PUBLISHED", creativePhase: "POSTED" }]);
     expect(m.email).toHaveBeenCalledTimes(1);
     expect(m.notify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner", type: "POST_PUBLISHED", dedupeKey: "swello-posted:op1", skipEmail: true }));
   });

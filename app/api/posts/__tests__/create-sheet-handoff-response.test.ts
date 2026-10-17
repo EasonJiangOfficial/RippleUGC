@@ -457,7 +457,9 @@ describe("POST /api/posts — a HELD Boosted post is scheduled with Swello at sa
   });
   it("a held save at now+4h10 is accepted", async () => {
     swelloSubmitMock.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
-    const res = await POST(heldReq(new Date(Date.now() + 4 * 3_600_000 + 10 * 60_000).toISOString()));
+    // +30 s: the route reads its own clock after this one, so exactly 4h10
+    // from HERE is already a few ms under the floor THERE (it was red alone).
+    const res = await POST(heldReq(new Date(Date.now() + 4 * 3_600_000 + 10 * 60_000 + 30_000).toISOString()));
     expect(res.status).toBe(201);
     expect(await res.json()).toMatchObject({ held: true, status: "PENDING_APPROVAL" });
   });
