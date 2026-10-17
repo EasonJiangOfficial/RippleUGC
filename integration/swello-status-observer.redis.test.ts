@@ -12,6 +12,7 @@ vi.mock("@/lib/redis-namespace", () => ({ getKeyPrefix: () => state.prefix }));
 vi.mock("@/lib/swello/config", () => ({ swelloConfig: () => ({ apiKey: "synthetic" }) }));
 vi.mock("@/lib/swello/status-sync", () => ({ syncSwelloPostStatuses: state.sync }));
 vi.mock("@/lib/swello/platform-post-link", () => ({ reconcileSwelloPlatformPostLinks: async () => 0 }));
+vi.mock("@/lib/swello/youtube-link-fallback", () => ({ fillSwelloYouTubeLinks: async () => ({ checked: 0, linked: 0, apiReads: 0 }) }));
 import { createSwelloStatusObserver } from "@/worker/swello-status-sync";
 state.prefix = `${testPrefix("swello-status")}:`;
 const inspect = new IORedis(testQueueConnection());
