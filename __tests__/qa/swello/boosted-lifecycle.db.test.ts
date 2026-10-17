@@ -994,20 +994,32 @@ describe("a newer Change Time is never blocked by an earlier one awaiting confir
     // Ripple moves the post only once every account confirms.
     expect(before.scheduledAt).toEqual(at);
     const staleA = edits(before.swelloOperations).find(op => op.state === "RECEIPT_PENDING")!;
+    // Swello's time per account after A, as it jittered it.
+    const jitteredA = new Map(sim.posts.map(post => [post.content_id, post.scheduled_for]));
+    // Swello re-jitters every scheduled_for it receives: from here a re-sent time moves.
+    sim.jitter = { instagram: 20, tiktok: 25, youtube: 10 };
     const sent = sim.patchCalls.length, told = (await notices(w.uid)).length;
     const b = await read(await patch(pid, { description: CAPTION }));
-    return { pid, at, timeA, staleA, sent, told, b };
+    return { pid, at, timeA, staleA, jitteredA, sent, told, b };
   }
 
   it("the owner's case: a caption edit right after a time edit still unconfirmed on one account goes through at once and carries that time", async () => {
     const w = await useWorld();
-    const { pid, timeA, staleA, sent, told, b } = await ownerCase(w, false);
+    const { pid, timeA, staleA, jitteredA, sent, told, b } = await ownerCase(w, false);
     expect(b.status, JSON.stringify(b.body)).toBe(200);
     expect(b.body.scheduleWarning).toBeUndefined();
-    // Every account's PATCH carries A's time AND B's caption.
+    // The two accounts that confirmed A get B's caption only; only the stale
+    // one gets A's time + B's caption.
     const bCalls = sim.patchCalls.slice(sent);
     expect(bCalls).toHaveLength(3);
-    for (const call of bCalls) expect(call.body).toMatchObject({ scheduled_for: timeA.toISOString(), caption: expect.stringContaining(CAPTION) });
+    const stalePath = `/v1/schedule/${staleA.remoteContentId}`;
+    expect(bCalls.filter(call => call.path === stalePath)).toHaveLength(1);
+    for (const call of bCalls) expect(call.body).toEqual(call.path === stalePath ? { scheduled_for: timeA.toISOString(), caption: expect.stringContaining(CAPTION) } : { caption: expect.stringContaining(CAPTION) });
+    // Their Swello times did not move; the stale account's was (re-)jittered from A's time.
+    for (const post of sim.posts) {
+      if (post.content_id === staleA.remoteContentId) expect(post.scheduled_for).toBe(new Date(timeA.getTime() + sim.jitter[post.platform] * M).toISOString());
+      else expect(post.scheduled_for).toBe(jitteredA.get(post.content_id));
+    }
     const after = await row(pid);
     expect(edits(after.swelloOperations).find(op => op.id === staleA.id)).toMatchObject({ state: "REFUSED", refusalCode: "SUPERSEDED", leaseExpiresAt: null });
     expect(edits(after.swelloOperations).filter(op => op.revision > staleA.revision).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
@@ -1027,6 +1039,20 @@ describe("a newer Change Time is never blocked by an earlier one awaiting confir
     expect((await notices(w.uid)).length - told).toBeLessThanOrEqual(1);
     expect((await notices(w.uid)).filter(n => n.title === EDIT_NOT_MADE)).toEqual([]);
     expect(sim.scheduleCalls).toHaveLength(3);
+  });
+
+  it("a caption edit with no edit pending sends no time anywhere, and no Swello time moves", async () => {
+    const w = await useWorld();
+    const at = boostedSlot(5 * H);
+    const pid = await scheduledAtSwelloPost(w, at);
+    const jittered = new Map(sim.posts.map(post => [post.content_id, post.scheduled_for]));
+    sim.jitter = { instagram: 20, tiktok: 25, youtube: 10 };
+    const b = await read(await patch(pid, { description: CAPTION }));
+    expect(b.status, JSON.stringify(b.body)).toBe(200);
+    expect(sim.patchCalls).toHaveLength(3);
+    for (const call of sim.patchCalls) expect(call.body).toEqual({ caption: expect.stringContaining(CAPTION) });
+    for (const post of sim.posts) expect(post.scheduled_for).toBe(jittered.get(post.content_id));
+    expect(await row(pid)).toMatchObject({ status: "SCHEDULED", scheduledAt: at, description: CAPTION });
   });
 
   it("a held post: the same, it stays held, the approval deadline follows the newer edit, and Approve sends nothing new", async () => {
