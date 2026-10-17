@@ -91,6 +91,19 @@ interface AdminConnectionRow {
   note: string | null;
 }
 
+/**
+ * Which upload limit a creator's YouTube channel publishes on, so the owner can
+ * watch the move off the shared limit (lib/providers/youtube-rollout.ts).
+ * Admin-only copy, so it names the route plainly. Empty for every non-YouTube
+ * row and for partner handles, which publish through neither.
+ */
+export function youtubeRouteLabel(row: { platform: string; provider?: string }): string {
+  if (row.platform !== "YOUTUBE") return "";
+  if (row.provider === "YOUTUBE_DIRECT") return " · Ripple direct (own limit)";
+  if (row.provider === "POST_FOR_ME") return " · Post for Me (shared limit)";
+  return "";
+}
+
 interface CreatorAccountRow {
   id: string;
   platform: string;
@@ -838,6 +851,7 @@ export default function AdminBoostedAccountsTab() {
                         {attachableAccounts.map((a) => (
                           <option key={a.id} value={a.id}>
                           {a.platform} · @{a.username}
+                          {youtubeRouteLabel(a)}
                           {a.provider === PARTNER_PROVIDER ? " · partner" : ""}
                           {a.campaignId ? " (currently on another campaign)" : ""}
                           </option>

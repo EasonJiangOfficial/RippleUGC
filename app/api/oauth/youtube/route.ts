@@ -4,12 +4,12 @@
  * campaign.
  *
  * Provider-routed YouTube connect (mirrors the Instagram/TikTok start routes):
- *   - Reviewer (adminRole === "REVIEWER") → YOUTUBE_DIRECT. Keeps the direct
- *     Google OAuth flow (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET) — the same
- *     client already configured for NextAuth + Google Drive.
- *   - Everyone else (USER + ADMIN) → POST_FOR_ME. We hand off to PFM's hosted
- *     OAuth so the project's 10k-units/day YouTube Data API quota isn't burned
- *     by the whole user base.
+ *   - Reviewer (adminRole === "REVIEWER"), or ANYONE while
+ *     YOUTUBE_DIRECT_ROLLOUT is on (lib/providers/youtube-rollout.ts) →
+ *     YOUTUBE_DIRECT. The direct Google OAuth flow (GOOGLE_CLIENT_ID /
+ *     GOOGLE_CLIENT_SECRET) — the same client already configured for NextAuth
+ *     + Google Drive — so uploads count against Ripple's own daily limit.
+ *   - Everyone else, with the rollout off → POST_FOR_ME's hosted OAuth.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
@@ -161,7 +161,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }
   }
 
-  // Reviewer → direct Google OAuth for the YouTube Data API.
+  // YOUTUBE_DIRECT → direct Google OAuth for the YouTube Data API.
   // Generate nonce and store in Redis for CSRF verification on callback.
   const nonce = crypto.randomUUID();
   await storeOAuthNonce(userId!, nonce);
@@ -198,7 +198,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   // Persist the launcher's transport choice (see instagram/route.ts).
   setOAuthTransportCookie(res, transport);
   if (!campaignId && returnUrl) {
-    // Reviewer YOUTUBE_DIRECT account-level connect: carry the validated wizard
+    // YOUTUBE_DIRECT account-level connect: carry the validated wizard
     // return so a same-tab round-trip lands back in the join wizard (P2-1).
     setWizardReturnCookie(res, returnUrl);
   } else {

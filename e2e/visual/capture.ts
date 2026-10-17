@@ -903,6 +903,13 @@ const SURFACES: Surface[] = [
     path: "/review/harness/outstand-reconnect-banner",
     settleMs: 500,
   },
+  // YouTube onto Ripple's own daily upload limit: the real banner, its own
+  // /api/accounts fetch stubbed, so `settleMs` covers fetch → paint.
+  {
+    slug: "youtube-direct-reconnect",
+    path: "/review/harness/youtube-direct-reconnect",
+    settleMs: 500,
+  },
   {
     slug: "outstand-reconnect-banner-absent",
     path: "/review/harness/outstand-reconnect-banner-absent",

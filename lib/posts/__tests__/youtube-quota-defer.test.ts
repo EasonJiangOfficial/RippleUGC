@@ -136,13 +136,32 @@ describe("scheduleYouTubeQuotaDeferral", () => {
     expect(mocks.prisma.postTarget.updateMany).not.toHaveBeenCalled();
   });
 
-  it("never auto-retries a DIRECT provider (no upstream id to adopt)", async () => {
+  // CHANGED 2026-10-16 (YouTube direct rollout): YOUTUBE_DIRECT is Ripple's
+  // OWN Google project, and the same 'Video Uploads per day' 429 there is
+  // refused at session init, before any byte, exactly like the PFM case. So it
+  // defers the same way. Every OTHER direct provider still never auto-retries:
+  // a direct publish whose response was lost may have posted.
+  it("defers a YOUTUBE_DIRECT target to the same reset as a Post for Me one", async () => {
     mocks.prisma.postTarget.findUnique.mockResolvedValue(
       target({ connectedAccount: { provider: "YOUTUBE_DIRECT" } }),
     );
-    expect((await scheduleYouTubeQuotaDeferral("t1", NOW)).scheduled).toBe(false);
-    expect(mocks.prisma.postTarget.updateMany).not.toHaveBeenCalled();
+    const res = await scheduleYouTubeQuotaDeferral("t1", NOW);
+    expect(res.scheduled).toBe(true);
+    expect(res.nextAt?.toISOString()).toBe(
+      new Date(iso("2026-09-30T07:00:00Z") + B).toISOString(),
+    );
   });
+
+  it.each(["META_DIRECT", "TIKTOK_DIRECT", null])(
+    "never auto-retries the %s provider (no upstream id to adopt)",
+    async (provider) => {
+      mocks.prisma.postTarget.findUnique.mockResolvedValue(
+        target({ connectedAccount: { provider } }),
+      );
+      expect((await scheduleYouTubeQuotaDeferral("t1", NOW)).scheduled).toBe(false);
+      expect(mocks.prisma.postTarget.updateMany).not.toHaveBeenCalled();
+    },
+  );
 
   it("is bounded: past the window it reports exhausted and clears nothing new", async () => {
     mocks.prisma.postTarget.findUnique.mockResolvedValue(

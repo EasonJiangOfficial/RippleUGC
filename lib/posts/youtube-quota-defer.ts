@@ -13,6 +13,12 @@
  * cannot double-post, and `retryPublishTarget` additionally adopts any PFM post
  * that did go live before re-posting.
  *
+ * YOUTUBE_DIRECT accounts (Ripple's OWN project — lib/providers/youtube-rollout.ts)
+ * hit the same metric with the same body, at the same step: the resumable
+ * session init in lib/posting/youtube.ts, before any byte is sent. The publish
+ * paths classify it with the same `isYouTubeUploadQuotaError` (the axios body
+ * rides in the message they test), so it is deferred here exactly the same way.
+ *
  * HOW
  * ───
  * Writes `PostTarget.autoRetryAt` = next midnight PT + a small buffer. The
@@ -27,6 +33,17 @@
  */
 import { prisma } from "@/lib/prisma";
 import { providerSupportsAutoRetry } from "@/lib/posts/transient-retry";
+
+/**
+ * Providers a quota deferral may replay. Wider than the transient auto-retry
+ * set ({@link providerSupportsAutoRetry}), and safely so: that set excludes the
+ * DIRECT providers because a direct publish whose response was lost may have
+ * posted. A quota refusal is not that — Google answered, at session init, and
+ * nothing was uploaded.
+ */
+function providerSupportsQuotaDeferral(provider: string | null | undefined): boolean {
+  return provider === "YOUTUBE_DIRECT" || providerSupportsAutoRetry(provider);
+}
 
 const PACIFIC = "America/Los_Angeles";
 
@@ -92,7 +109,7 @@ export async function scheduleYouTubeQuotaDeferral(
     },
   });
   if (!target || target.status !== "FAILED") return none;
-  if (!providerSupportsAutoRetry(target.connectedAccount?.provider)) return none;
+  if (!providerSupportsQuotaDeferral(target.connectedAccount?.provider)) return none;
 
   if (target.autoRetryAt && target.autoRetryAt.getTime() > now) {
     return { scheduled: false, nextAt: target.autoRetryAt, exhausted: false };

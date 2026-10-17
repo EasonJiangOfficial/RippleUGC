@@ -215,7 +215,15 @@ export async function DELETE(
     | { attempted: true; success: true }
     | { attempted: true; success: false; error: string } = { attempted: false };
 
-  if (account.provider === "POST_FOR_ME" && account.providerAccountId) {
+  // A YOUTUBE_DIRECT row that kept its PFM id was converted in place from Post
+  // for Me (lib/connected-account/youtube-direct-connect.ts) and is STILL
+  // connected there. Release it too, or the next reconcile pulls the channel
+  // back in as a fresh Post for Me row the creator just deleted.
+  if (
+    (account.provider === "POST_FOR_ME" ||
+      account.provider === "YOUTUBE_DIRECT") &&
+    account.providerAccountId
+  ) {
     try {
       const { disconnectSocialAccount } = await import(
         "@/lib/providers/post-for-me"

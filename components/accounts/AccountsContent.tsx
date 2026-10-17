@@ -219,6 +219,9 @@ interface ConnectedAccount {
  * same PFM hosted-auth flow used for every other platform), so the
  * exclusion is removed — any flagged platform now gets the button.
  */
+/** Platforms whose direct access tokens outlive no more than a day. */
+const SHORT_LIVED_TOKEN_PLATFORMS: ReadonlySet<string> = new Set(["TIKTOK", "YOUTUBE"]);
+
 function isPartnerManagedAccount(account: { provider?: string }): boolean {
   // ONE display predicate for "this is a partner/boosted handle" — the same
   // `isPartnerRailAccount` the composer rails read. This wrapper stays only as
@@ -1636,10 +1639,13 @@ export function AccountsContent({
                             !shouldShowReconnectButton(account) &&
                             account.tokenExpiresInDays !== null &&
                             account.tokenExpiresInDays < 7 &&
-                            // TikTok's 24h tokens always read as "expires in
-                            // 0d" — only show the warning badge for platforms
-                            // with multi-day token windows.
-                            account.platform.toUpperCase() !== "TIKTOK" && (
+                            // TikTok's 24h and YouTube's 1h tokens always read
+                            // as "expires in 0d" (they refresh on demand) —
+                            // only show the warning badge for platforms with
+                            // multi-day token windows.
+                            !SHORT_LIVED_TOKEN_PLATFORMS.has(
+                              account.platform.toUpperCase(),
+                            ) && (
                               <Badge variant="warning">
                                 Expires in {account.tokenExpiresInDays}d
                               </Badge>
@@ -1648,7 +1654,9 @@ export function AccountsContent({
                             !shouldShowReconnectButton(account) &&
                             (account.tokenExpiresInDays === null ||
                               account.tokenExpiresInDays >= 7 ||
-                              account.platform.toUpperCase() === "TIKTOK") && (
+                              SHORT_LIVED_TOKEN_PLATFORMS.has(
+                                account.platform.toUpperCase(),
+                              )) && (
                               <Badge variant="success">Active</Badge>
                             )}
                         </div>

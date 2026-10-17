@@ -155,6 +155,39 @@ describe("direct TikTok — a 24h grace window, one refresh cycle", () => {
 });
 
 /**
+ * YOUTUBE_DIRECT (2026-10-16): Google access tokens live ONE HOUR and refresh
+ * on demand before every publish/sync (lib/providers/youtube-direct.ts) plus
+ * the daily cron. A healthy converted channel therefore carries a past expiry
+ * almost all day; calling it dead an hour after connecting would paint
+ * "Needs Reconnect" and drop it from the composer. Dead = no successful
+ * refresh for two cron cycles.
+ */
+describe("direct YouTube — a 48h grace window, two refresh cycles", () => {
+  const youtube = (tokenExpiresAt: Date, platform = "YOUTUBE") =>
+    isAccountTokenExpired(
+      account({ provider: "YOUTUBE_DIRECT", platform, tokenExpiresAt }),
+    );
+
+  it("an hour-old access token is NOT a dead account", () => {
+    expect(youtube(subHours(NOW, 1))).toBe(false);
+  });
+
+  it("holds through a whole day between cron refreshes", () => {
+    expect(youtube(subHours(NOW, 47))).toBe(false);
+    expect(youtube(subHours(NOW, 48))).toBe(false);
+  });
+
+  it("calls it dead once refreshes have failed for two cycles", () => {
+    expect(youtube(subHours(NOW, 49))).toBe(true);
+  });
+
+  it("applies case-insensitively", () => {
+    expect(youtube(subHours(NOW, 23), "youtube")).toBe(false);
+    expect(youtube(subHours(NOW, 49), "youtube")).toBe(true);
+  });
+});
+
+/**
  * THE BLIND SPOT (2026-08-20). OUTSTAND stores a placeholder token exactly
  * like POST_FOR_ME does, so `tokenExpiresAt` is null for it too. While line 29
  * read `provider === "POST_FOR_ME"` an Outstand row fell through to the

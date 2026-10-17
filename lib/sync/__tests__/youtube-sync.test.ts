@@ -62,13 +62,43 @@ const MOCK_CHANNEL_ID = "UCchannel123";
 const MOCK_ACCOUNT_ID = "acct-yt-001";
 const MOCK_ACCESS_TOKEN = "ya29.decrypted-token";
 
+const MOCK_UPLOADS_PLAYLIST = "UUchannel123";
+
 /**
- * Build a mock axios.get response for the search.list endpoint.
+ * Every API call the sync makes AFTER the uploads-playlist lookup, in order:
+ * playlistItems.list pages → videos.list → channels.list (statistics). Tests
+ * arm this queue. The lookup itself (channels.list part=contentDetails, the
+ * first call of every sync) is answered by the router below, so each test only
+ * stages the calls it is about.
  */
-function mockSearchResponse(videoIds: string[], nextPageToken?: string) {
+const apiGet = vi.fn();
+
+beforeEach(() => {
+  vi.mocked(axios.get).mockImplementation((async (
+    url: string,
+    config?: { params?: Record<string, string> },
+  ) => {
+    if (url.includes("/youtube/v3/channels") && config?.params?.part === "contentDetails") {
+      return {
+        data: {
+          items: [
+            { contentDetails: { relatedPlaylists: { uploads: MOCK_UPLOADS_PLAYLIST } } },
+          ],
+        },
+      };
+    }
+    return apiGet(url, config);
+  }) as never);
+});
+
+/**
+ * Build a mock axios.get response for one playlistItems.list page of the
+ * channel's uploads playlist.
+ */
+function mockPlaylistItemsResponse(videoIds: string[], nextPageToken?: string) {
   return {
     data: {
-      items: videoIds.map((id) => ({ id: { videoId: id } })),
+      items: videoIds.map((id) => ({ contentDetails: { videoId: id } })),
       ...(nextPageToken ? { nextPageToken } : {}),
     },
   };
@@ -119,8 +149,8 @@ describe("syncYouTubePosts — happy path upsert", () => {
   it("upserts a single video with correct fields", async () => {
     const publishedAt = "2024-06-01T12:00:00Z";
 
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-abc"]))   // search.list
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-abc"]))   // playlistItems.list
       .mockResolvedValueOnce(
         mockVideosResponse([
           {
@@ -162,7 +192,7 @@ describe("syncYouTubePosts — happy path upsert", () => {
   });
 
   it("returns { synced: 0, errors: 0 } when channel has no videos", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(mockSearchResponse([]));
+    apiGet.mockResolvedValueOnce(mockPlaylistItemsResponse([]));
 
     const result = await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
 
@@ -170,17 +200,27 @@ describe("syncYouTubePosts — happy path upsert", () => {
     expect(prisma.platformPost.upsert).not.toHaveBeenCalled();
   });
 
-  it("sends Authorization header with Bearer token on search.list call", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(mockSearchResponse([]));
+  it("walks the channel's uploads playlist, with the Bearer token, and never search.list", async () => {
+    apiGet.mockResolvedValueOnce(mockPlaylistItemsResponse([]));
 
     await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
 
     expect(vi.mocked(axios.get)).toHaveBeenCalledWith(
-      expect.stringContaining("googleapis.com/youtube/v3/search"),
+      expect.stringContaining("googleapis.com/youtube/v3/channels"),
       expect.objectContaining({
+        params: { part: "contentDetails", id: MOCK_CHANNEL_ID },
         headers: { Authorization: `Bearer ${MOCK_ACCESS_TOKEN}` },
       }),
     );
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringContaining("googleapis.com/youtube/v3/playlistItems"),
+      expect.objectContaining({
+        params: expect.objectContaining({ playlistId: MOCK_UPLOADS_PLAYLIST }),
+        headers: { Authorization: `Bearer ${MOCK_ACCESS_TOKEN}` },
+      }),
+    );
+    const urls = vi.mocked(axios.get).mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes("/youtube/v3/search"))).toBe(false);
   });
 });
 
@@ -190,8 +230,8 @@ describe("syncYouTubePosts — deduplication (upsert semantics)", () => {
   });
 
   it("calls upsert exactly once per unique video ID (no double-write)", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-1", "vid-2"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-1", "vid-2"]))
       .mockResolvedValueOnce(
         mockVideosResponse([
           { id: "vid-1" },
@@ -207,8 +247,8 @@ describe("syncYouTubePosts — deduplication (upsert semantics)", () => {
   });
 
   it("uses a compound unique key (connectedAccountId + platformPostId) in upsert where clause", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-x"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-x"]))
       .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-x" }]));
     vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
 
@@ -230,8 +270,8 @@ describe("syncYouTubePosts — error handling", () => {
   });
 
   it("counts DB errors per video without aborting remaining videos", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-ok", "vid-fail"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-ok", "vid-fail"]))
       .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-ok" }, { id: "vid-fail" }]));
 
     vi.mocked(prisma.platformPost.upsert)
@@ -245,8 +285,8 @@ describe("syncYouTubePosts — error handling", () => {
   });
 
   it("returns all errors when every video fails", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["v1", "v2"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["v1", "v2"]))
       .mockResolvedValueOnce(mockVideosResponse([{ id: "v1" }, { id: "v2" }]));
 
     vi.mocked(prisma.platformPost.upsert).mockRejectedValue(new Error("DB down"));
@@ -268,8 +308,8 @@ describe("syncYouTubePosts — view freeze logic", () => {
     const oldDate = new Date();
     oldDate.setDate(oldDate.getDate() - 60);
 
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["old-vid"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["old-vid"]))
       .mockResolvedValueOnce(
         mockVideosResponse([{ id: "old-vid", publishedAt: oldDate.toISOString() }]),
       );
@@ -285,8 +325,8 @@ describe("syncYouTubePosts — view freeze logic", () => {
     const recentDate = new Date();
     recentDate.setDate(recentDate.getDate() - 5); // 5 days ago, threshold 30
 
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["new-vid"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["new-vid"]))
       .mockResolvedValueOnce(
         mockVideosResponse([{ id: "new-vid", publishedAt: recentDate.toISOString() }]),
       );
@@ -305,8 +345,8 @@ describe("syncYouTubePosts — missing statistics default to 0", () => {
   });
 
   it("defaults viewCount, likeCount, commentCount to 0 when statistics are absent", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["no-stats-vid"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["no-stats-vid"]))
       .mockResolvedValueOnce({
         data: {
           items: [
@@ -333,8 +373,8 @@ describe("syncYouTubePosts — missing statistics default to 0", () => {
   });
 
   it("defaults to 0 for non-numeric stat strings", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-bad-stats"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-bad-stats"]))
       .mockResolvedValueOnce({
         data: {
           items: [
@@ -363,8 +403,8 @@ describe("syncYouTubePosts — thumbnail URL priority", () => {
   });
 
   it("picks high-quality thumbnail when available", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["v"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["v"]))
       .mockResolvedValueOnce(
         mockVideosResponse([
           {
@@ -386,8 +426,8 @@ describe("syncYouTubePosts — thumbnail URL priority", () => {
   });
 
   it("falls back to medium when high is absent", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["v"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["v"]))
       .mockResolvedValueOnce({
         data: {
           items: [
@@ -412,8 +452,8 @@ describe("syncYouTubePosts — thumbnail URL priority", () => {
   });
 
   it("returns null mediaUrl when no thumbnails present", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["v"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["v"]))
       .mockResolvedValueOnce({
         data: {
           items: [
@@ -440,11 +480,11 @@ describe("syncYouTubePosts — pagination (nextPageToken)", () => {
   });
 
   it("fetches all pages when nextPageToken is present", async () => {
-    vi.mocked(axios.get)
-      // Page 1 of search — returns token for page 2
-      .mockResolvedValueOnce(mockSearchResponse(["vid-p1"], "page2token"))
-      // Page 2 of search — no more pages
-      .mockResolvedValueOnce(mockSearchResponse(["vid-p2"]))
+    apiGet
+      // Page 1 of the uploads playlist — returns token for page 2
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-p1"], "page2token"))
+      // Page 2 of the uploads playlist — no more pages
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-p2"]))
       // videos.list for both ids (batched together)
       .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-p1" }, { id: "vid-p2" }]));
 
@@ -453,7 +493,7 @@ describe("syncYouTubePosts — pagination (nextPageToken)", () => {
     const result = await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
 
     // Both pages are fetched (+ the trailing channels.list stats call)
-    expect(vi.mocked(axios.get)).toHaveBeenCalledTimes(4); // 2 search + 1 videos + 1 channels
+    expect(apiGet).toHaveBeenCalledTimes(4); // 2 playlistItems + 1 videos + 1 channels
     expect(result.synced).toBe(2);
   });
 });
@@ -482,11 +522,11 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   }
 
   it("persists the channel's total video count as mediaCount", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(mockChannelsResponse("52"));
+    apiGet.mockResolvedValueOnce(mockChannelsResponse("52"));
 
     await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
 
-    expect(vi.mocked(axios.get)).toHaveBeenCalledWith(
+    expect(apiGet).toHaveBeenCalledWith(
       expect.stringContaining("googleapis.com/youtube/v3/channels"),
       expect.objectContaining({
         params: { part: "statistics", id: MOCK_CHANNEL_ID },
@@ -500,7 +540,7 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 
   it("records an honest 0 for an empty channel", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(mockChannelsResponse("0"));
+    apiGet.mockResolvedValueOnce(mockChannelsResponse("0"));
 
     await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
 
@@ -511,7 +551,7 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 
   it("skips the DB write when statistics are missing or non-numeric", async () => {
-    vi.mocked(axios.get)
+    apiGet
       .mockResolvedValueOnce(mockChannelsResponse(undefined))
       .mockResolvedValueOnce(mockChannelsResponse("N/A"));
 
@@ -522,7 +562,7 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 
   it("never throws when the channels.list call fails", async () => {
-    vi.mocked(axios.get).mockRejectedValueOnce(new Error("quota exceeded"));
+    apiGet.mockRejectedValueOnce(new Error("quota exceeded"));
 
     await expect(
       syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN),
@@ -531,7 +571,7 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 
   it("never throws when the DB update fails", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(mockChannelsResponse("12"));
+    apiGet.mockResolvedValueOnce(mockChannelsResponse("12"));
     vi.mocked(prisma.connectedAccount.update).mockRejectedValueOnce(
       new Error("db down"),
     );
@@ -544,14 +584,14 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   // ── followersCount rides the SAME channels.list call (Audience tile) ──────
 
   it("writes subscriberCount as followersCount alongside mediaCount (zero extra quota)", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(
+    apiGet.mockResolvedValueOnce(
       mockChannelsResponse("52", { subscriberCount: "12300" }),
     );
 
     await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
 
     // Still exactly ONE channels.list call — no extra quota spent.
-    expect(vi.mocked(axios.get)).toHaveBeenCalledTimes(1);
+    expect(apiGet).toHaveBeenCalledTimes(1);
     expect(prisma.connectedAccount.update).toHaveBeenCalledWith({
       where: { id: MOCK_ACCOUNT_ID },
       data: { mediaCount: 52, followersCount: 12_300 },
@@ -559,7 +599,7 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 
   it("records an honest 0 subscribers for a brand-new channel", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(
+    apiGet.mockResolvedValueOnce(
       mockChannelsResponse("0", { subscriberCount: "0" }),
     );
 
@@ -572,7 +612,7 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 
   it("skips followersCount when the channel hides its subscriber count", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(
+    apiGet.mockResolvedValueOnce(
       mockChannelsResponse("52", {
         subscriberCount: "12300",
         hiddenSubscriberCount: true,
@@ -588,7 +628,7 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 
   it("writes only mediaCount when subscriberCount is missing or non-numeric (keeps last-known-good)", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(
+    apiGet.mockResolvedValueOnce(
       mockChannelsResponse("52", { subscriberCount: "N/A" }),
     );
 
@@ -601,7 +641,7 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 
   it("writes only followersCount when videoCount is missing", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce(
+    apiGet.mockResolvedValueOnce(
       mockChannelsResponse(undefined, { subscriberCount: "777" }),
     );
 
@@ -614,7 +654,7 @@ describe("syncYouTubeChannelStats — platform-true mediaCount", () => {
   });
 
   it("a failed channels.list never zeroes out stored counts", async () => {
-    vi.mocked(axios.get).mockRejectedValueOnce(new Error("quota exceeded"));
+    apiGet.mockRejectedValueOnce(new Error("quota exceeded"));
 
     await syncYouTubeChannelStats(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
 
@@ -631,8 +671,8 @@ describe("syncYouTubePosts — milestone marker seeding (CREATE only)", () => {
     // A historical post discovered by the first sync is NOT a fresh
     // milestone crossing — without the seed, the congrats cron would email
     // it (the 2026-06-11 incident).
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-historical"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-historical"]))
       .mockResolvedValueOnce(
         mockVideosResponse([{ id: "vid-historical", viewCount: "60000" }]),
       );
@@ -648,8 +688,8 @@ describe("syncYouTubePosts — milestone marker seeding (CREATE only)", () => {
   });
 
   it("a sub-5k video seeds null (stays eligible for future crossings)", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-fresh"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-fresh"]))
       .mockResolvedValueOnce(
         mockVideosResponse([{ id: "vid-fresh", viewCount: "4999" }]),
       );
@@ -669,8 +709,8 @@ describe("syncYouTubePosts — mediaCount population during sync", () => {
   });
 
   it("sets mediaCount from channel statistics after syncing videos", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-1"])) // search.list
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-1"])) // playlistItems.list
       .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-1" }])) // videos.list
       .mockResolvedValueOnce({
         data: { items: [{ statistics: { videoCount: "37" } }] },
@@ -687,8 +727,8 @@ describe("syncYouTubePosts — mediaCount population during sync", () => {
   });
 
   it("sets mediaCount even when the channel has zero videos", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse([])) // search.list (empty)
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse([])) // playlistItems.list (empty)
       .mockResolvedValueOnce({
         data: { items: [{ statistics: { videoCount: "0" } }] },
       }); // channels.list
@@ -703,8 +743,8 @@ describe("syncYouTubePosts — mediaCount population during sync", () => {
   });
 
   it("a failing stats call does not fail an otherwise-successful sync", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-1"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-1"]))
       .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-1" }]))
       .mockRejectedValueOnce(new Error("channels.list 403"));
     vi.mocked(prisma.platformPost.upsert).mockResolvedValue({} as never);
@@ -737,8 +777,8 @@ describe("syncYouTubePosts — campaign pay snapshot on CREATE (F2)", () => {
 
   it("stamps the FULL pay snapshot (incl. tierEvaluationMode) on CREATE, never on UPDATE", async () => {
     vi.mocked(loadCampaignPaySnapshot).mockResolvedValue(SNAP as never);
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-snap"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-snap"]))
       .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-snap", viewCount: "500000" }]));
     vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
 
@@ -767,8 +807,8 @@ describe("syncYouTubePosts — viewsSyncedAt stamp (test 12, YouTube path)", () 
   });
 
   it("stamps viewsSyncedAt on BOTH create and the non-frozen update branch", async () => {
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-fresh"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-fresh"]))
       .mockResolvedValueOnce(
         mockVideosResponse([
           { id: "vid-fresh", publishedAt: new Date().toISOString(), viewCount: "1234" },
@@ -787,8 +827,8 @@ describe("syncYouTubePosts — viewsSyncedAt stamp (test 12, YouTube path)", () 
 
   it("does NOT stamp viewsSyncedAt on the FROZEN update branch", async () => {
     const old = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString();
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce(mockSearchResponse(["vid-old"]))
+    apiGet
+      .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-old"]))
       .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-old", publishedAt: old }]));
     vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
 

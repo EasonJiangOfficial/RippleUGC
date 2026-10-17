@@ -33,6 +33,7 @@ import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { createNotification } from "@/lib/notification-service";
+import { pfmMayOverwriteRow } from "@/lib/providers/youtube-rollout";
 import {
   syncAllGroupInspirationsForCreator,
   syncBrandInspirationForCreator,
@@ -230,8 +231,21 @@ async function handleAccountEvent(
     where: {
       userId_platform_platformUserId: { userId, platform, platformUserId },
     },
-    select: { id: true, campaignId: true, disconnectedAt: true },
+    select: {
+      id: true,
+      campaignId: true,
+      disconnectedAt: true,
+      platform: true,
+      provider: true,
+    },
   });
+
+  // A channel moved onto YOUTUBE_DIRECT stays connected at Post for Me, and
+  // its events keep arriving. While the rollout is on they must not turn the
+  // row back into a Post for Me row (lib/providers/youtube-rollout.ts).
+  if (!pfmMayOverwriteRow(priorRow)) {
+    return NextResponse.json({ ok: true, skipped: "youtube_direct" });
+  }
 
   const account = await prisma.connectedAccount.upsert({
     where: {

@@ -34,6 +34,7 @@ import { matchQueue, matchJobId } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { assignedProvider } from "@/lib/providers/platform-support";
+import { pfmMayOverwriteRow } from "@/lib/providers/youtube-rollout";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { retireSupersededAccounts } from "@/lib/accounts/retire-superseded";
 import {
@@ -563,6 +564,13 @@ export async function reconcilePfmAccounts(args: {
         userId_platform_platformUserId: { userId, platform, platformUserId },
       },
     });
+
+    // ⛔ A channel this creator moved onto YOUTUBE_DIRECT is still connected
+    // at Post for Me, so it is still in this list. While the rollout is on,
+    // leave that row alone entirely — no upsert, no sync, no retire — or the
+    // next page mount turns it back into a Post for Me row with a placeholder
+    // token (lib/providers/youtube-rollout.ts `pfmMayOverwriteRow`).
+    if (!pfmMayOverwriteRow(existing)) continue;
 
     // One IG + one TikTok per campaign. If the target campaign already has
     // an active account on this platform, don't write campaignId — the new

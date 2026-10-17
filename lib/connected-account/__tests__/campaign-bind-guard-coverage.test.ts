@@ -57,6 +57,11 @@ const JUSTIFIED_WITHOUT_GUARD: Record<string, string> = {
     "one. The retirement write itself stamps `disconnectedAt` ONLY and deliberately " +
     "leaves `campaignId` in place (clearing it was a real money bug, 2026-08-20: " +
     "both pay paths scope the earnings basis by `connectedAccount.campaign.brandId`).",
+  "lib/connected-account/youtube-direct-connect.ts":
+    "Persistence only. Its one caller, app/api/oauth/youtube/callback/route.ts, " +
+    "passes the `bind` that resolveCreatorCampaignBinding (admin-connect) returned, " +
+    "which is null for an ADMIN_CONTROLLED (boosted) campaign; with no campaign it " +
+    "writes `campaignId: undefined`, which leaves the row's binding untouched.",
   "lib/campaign/attach-wizard-accounts.ts":
     "Structurally out of reach. It only ever writes onto the REPLICA the join wizard " +
     "just created (masterCampaignId non-null ⇒ campaignConnectMode returns " +
