@@ -4930,6 +4930,8 @@ function resolveDriveNextScheduleTime(args: {
   scheduledTodayCount: number;
   occupiedSlotKeys: ReadonlySet<number>;
   now: Date;
+  /** Held for approval: a Boosted post then needs the 4-hour held floor. */
+  held?: boolean;
 }): Date | null {
   return getNextScheduleTime(
     args.folder.customTimes,
@@ -4948,6 +4950,7 @@ function resolveDriveNextScheduleTime(args: {
       // service. The number lives in lib/scheduling/lead-time.ts and is not
       // repeated here or in schedule-time.ts.
       boosted: driveFolderRail(args.folder),
+      held: args.held,
       windowStartHour: args.folder.postWindowStartHour,
       windowEndHour: args.folder.postWindowEndHour,
     },
@@ -5491,6 +5494,7 @@ async function processDriveWatchFolder(
         scheduledTodayCount,
         occupiedSlotKeys,
         now,
+        held: needsApproval,
       });
 
       if (!scheduleTime) {
@@ -6113,13 +6117,16 @@ async function fillPlannedSlot(args: {
     // (inside the grace window) moves to the Drive scheduler's next slot.
     let scheduledAt = claimed.scheduledAt;
     let moved = false;
-    if (resolveFillSchedule(claimed.scheduledAt, args.now) === "move") {
+    // A Boosted row under its floor moves too (3 hours, or 4 when held, so
+    // the approval window is still open; nobody is there to read a refusal).
+    if (resolveFillSchedule(claimed.scheduledAt, args.now, { boosted: driveFolderRail(folder), held: needsApproval }) === "move") {
       const next = resolveDriveNextScheduleTime({
         folder,
         lastScheduledAt: args.lastScheduledAt,
         scheduledTodayCount: args.scheduledTodayCount,
         occupiedSlotKeys: args.occupiedSlotKeys,
         now: args.now,
+        held: needsApproval,
       });
       if (next) {
         scheduledAt = next;

@@ -172,6 +172,14 @@ export interface DriveScheduleOptions {
    * `scheduleLeadTime` says, so the two can never drift.
    */
   readonly boosted?: boolean;
+  /**
+   * Is the imported post HELD for approval (a brand gate, or a planned row's
+   * own "Require approval")? A held Boosted post needs 4 hours
+   * (lib/scheduling/lead-time.ts HELD_BOOSTED_MIN_LEAD_MS), so nobody is left
+   * with a post whose approval window closed before it was imported. Nobody
+   * is there to read a refusal, so the slot moves instead.
+   */
+  readonly held?: boolean;
   /** Daily window, wall clock in `timeZone`. Null/absent → 09:00-21:00. */
   readonly windowStartHour?: number | null;
   readonly windowEndHour?: number | null;
@@ -304,7 +312,7 @@ export function getNextScheduleTime(
   // has always used; on the BOOSTED rail it is the shared 3-hour partner lead
   // time, read from lib/scheduling/lead-time.ts rather than written out again.
   const minBufferMs = options.boosted
-    ? scheduleLeadTime({ boosted: true }).ms
+    ? scheduleLeadTime({ boosted: true, needsApproval: options.held }).ms
     : 5 * 60 * 1000;
   const minTimeMs = now.getTime() + minBufferMs;
   const window = resolveDriveWindow(

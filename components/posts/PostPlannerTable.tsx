@@ -181,7 +181,7 @@ import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
 import { PLANNER_UNDO_MS } from "@/lib/planner/deferred-delete";
 import { usePlannerDeferredDelete } from "@/lib/hooks/usePlannerDeferredDelete";
 import { PlannerUndoSnackbar } from "@/components/posts/PlannerUndoSnackbar";
-import { canRescheduleInline } from "@/lib/planner/inline-reschedule";
+import { canRescheduleInline, inlineRescheduleMinLeadMinutes } from "@/lib/planner/inline-reschedule";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -3590,6 +3590,8 @@ function Row({
     <DateTimePicker
       value={toLocalDatetimeValue(post.scheduledAt)}
       onChange={onScheduleChange}
+      // A held Boosted row needs the held floor (lead-time.ts), Boosted 3h.
+      minLeadMinutes={isPlaceholder ? 0 : inlineRescheduleMinLeadMinutes(post)}
       // This onChange SAVES (a reschedule). Owner, 2026-10-16: "it's
       // changing and confirming without me clicking done".
       commitOnDone

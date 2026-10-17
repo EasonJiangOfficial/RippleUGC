@@ -94,9 +94,12 @@ import {
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
 import {
   BOOSTED_MIN_LEAD_MINUTES,
+  HELD_BOOSTED_MIN_LEAD_MINUTES,
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
+import { postNeedsApproval } from "@/lib/approval/gate";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -960,7 +963,18 @@ export function NewVideoComposer({
    * being fine on the boosted one. The number itself is the server's constant
    * (`lib/scheduling/lead-time.ts`); the picker and the API cannot disagree.
    */
-  const minLeadMinutes = premiumRail ? BOOSTED_MIN_LEAD_MINUTES : 5;
+  /**
+   * Will the server HOLD this post? The same gate it runs: the POST path sends
+   * the toggle; the Plan path's draft carries the new-post default. A held
+   * Boosted post needs 4 hours, not 3 (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS).
+   */
+  const heldBoosted =
+    premiumRail &&
+    postNeedsApproval(campaign, {
+      creatorRequireApproval: path === "post" ? requireApproval : NEW_POST_REQUIRE_APPROVAL,
+    });
+  const boostedLeadMinutes = heldBoosted ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES;
+  const minLeadMinutes = premiumRail ? boostedLeadMinutes : 5;
   /**
    * ⛳ MOVE OUR OWN DEFAULT, NEVER THE CREATOR'S PICK.
    *
@@ -977,11 +991,11 @@ export function NewVideoComposer({
   useEffect(() => {
     if (!premiumRail || scheduledTouchedRef.current) return;
     const when = new Date(scheduledAt).getTime();
-    if (!Number.isNaN(when) && when - Date.now() < BOOSTED_MIN_LEAD_MINUTES * 60_000) {
+    if (!Number.isNaN(when) && when - Date.now() < boostedLeadMinutes * 60_000) {
       // +15 so a slow step-through does not land back inside the window.
-      setScheduledAt(localDatetimeIn(BOOSTED_MIN_LEAD_MINUTES + 15));
+      setScheduledAt(localDatetimeIn(boostedLeadMinutes + 15));
     }
-  }, [premiumRail, scheduledAt]);
+  }, [premiumRail, scheduledAt, boostedLeadMinutes]);
   /**
    * Non-null when the CURRENTLY PICKED time is inside the lead-time window.
    * ⚠️ Shown, never auto-corrected: silently pushing the creator's chosen time
@@ -990,7 +1004,7 @@ export function NewVideoComposer({
   const leadTimeWarning = useMemo(() => {
     const when = new Date(scheduledAt).getTime();
     if (Number.isNaN(when)) return null;
-    const lead = scheduleLeadTime({ boosted: premiumRail });
+    const lead = scheduleLeadTime({ boosted: premiumRail, needsApproval: heldBoosted });
     const nowMs = Date.now();
     if (when - nowMs >= lead.ms) return null;
     return leadTimeRefusal(lead, nowMs, (ms) =>
@@ -1002,7 +1016,7 @@ export function NewVideoComposer({
         day: "numeric",
       }),
     );
-  }, [scheduledAt, premiumRail]);
+  }, [scheduledAt, premiumRail, heldBoosted]);
 
   /**
    * ⛳ WHICH RAIL'S ACCOUNTS THE LIST SHOWS (owner, 2026-08-31: *"The account

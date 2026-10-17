@@ -111,6 +111,7 @@ import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   BOOSTED_MIN_LEAD_MINUTES,
   boostedFreezeLockReason,
+  HELD_BOOSTED_MIN_LEAD_MINUTES,
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
@@ -1206,8 +1207,12 @@ export function PlannerSlideout({
    * time that was fine on the normal rail stops being fine on the boosted one.
    * The number is the server's constant; the two cannot disagree.
    */
+  // A HELD Boosted post needs 4 hours (approval closes 3h before it goes out,
+  // lead-time.ts HELD_BOOSTED_MIN_LEAD_MS). A brand gate on a post that does
+  // not exist yet is not known here; the server refuses it with the same rule.
+  const heldBoosted = premiumRail && (existingPost?.status === "PENDING_APPROVAL" || creatorHoldActive);
   const minLeadMinutes = premiumRail
-    ? BOOSTED_MIN_LEAD_MINUTES
+    ? heldBoosted ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES
     : runWarmup
       ? 5
       : 0;
@@ -1222,7 +1227,7 @@ export function PlannerSlideout({
     if (!scheduledAt) return null;
     const when = new Date(scheduledAt).getTime();
     if (Number.isNaN(when)) return null;
-    const lead = scheduleLeadTime({ boosted: premiumRail });
+    const lead = scheduleLeadTime({ boosted: premiumRail, needsApproval: heldBoosted });
     const nowMs = Date.now();
     if (when - nowMs >= lead.ms) return null;
     return leadTimeRefusal(lead, nowMs, (ms) =>
@@ -3919,6 +3924,8 @@ export function PlannerSlideout({
               value={rescheduleDate}
               onChange={(v) => setRescheduleDate(v)}
               min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
+              // The same floor the server enforces: 3 hours on Boosted, 4 when held.
+              minLeadMinutes={existingPost.premiumRail ? existingPost.status === "PENDING_APPROVAL" ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES : 0}
               size="sm"
               className="flex-1"
             />

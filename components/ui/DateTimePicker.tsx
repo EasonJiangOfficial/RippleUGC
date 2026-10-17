@@ -68,14 +68,15 @@ const DEFAULT_MIN_LEAD_MINUTES = 0;
 /**
  * "180 minutes" is not how anyone says three hours, and the boosted rail's lead
  * time (owner, 2026-08-31) is exactly that — see `lib/scheduling/lead-time.ts`.
- * Whole hours read as hours, anything else stays in minutes.
+ * Hours read as hours and the remainder as minutes; under an hour stays minutes.
  */
-function leadPhrase(minutes: number): string {
-  if (minutes >= 60 && minutes % 60 === 0) {
-    const h = minutes / 60;
-    return `${h} hour${h === 1 ? "" : "s"}`;
-  }
-  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+export function leadPhrase(minutes: number): string {
+  const m = minutes % 60;
+  const mins = `${m} minute${m === 1 ? "" : "s"}`;
+  if (minutes < 60) return mins;
+  const h = Math.floor(minutes / 60);
+  // The held Boosted floor is 250 minutes: "4 hours 10 minutes", never "250 minutes".
+  return `${h} hour${h === 1 ? "" : "s"}${m ? ` ${mins}` : ""}`;
 }
 
 /* ─── Types ──────────────────────────────────────────────────────────────────── */

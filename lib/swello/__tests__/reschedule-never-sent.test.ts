@@ -22,7 +22,8 @@ vi.mock("../ready-post", () => ({ submitReadySwelloPost: m.submit }));
 import { rescheduleNeverSentPending } from "../reschedule-never-sent";
 import { BoostedSlotRefusal } from "../boosted-slot-guard";
 
-const LATER = () => new Date(Date.now() + 4 * 3_600_000);
+// Clear of both floors: 3h unheld, 4h10 held (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS).
+const LATER = () => new Date(Date.now() + 5 * 3_600_000);
 const run = (scheduledAt = LATER()) => rescheduleNeverSentPending({ scheduledPostId: "p1", userId: "u1", scheduledAt });
 
 beforeEach(() => {
@@ -145,4 +146,26 @@ it("is not eligible from a terminal status", async () => {
 it("refuses a time past the 120-day horizon before any write", async () => {
   await expect(run(new Date(Date.now() + 121 * 86_400_000))).resolves.toMatchObject({ status: "REFUSED", httpStatus: 400, body: { code: "BOOSTED_MAX_LEAD_TIME" } });
   expect(m.tx.scheduledPost.updateMany).not.toHaveBeenCalled();
+});
+
+// Ruling 2026-10-17: a HELD Boosted post needs 4 hours, refused under the lock
+// before the CAS, so nothing is written, sent or charged.
+it.each([
+  ["PENDING_APPROVAL", true],
+  ["FAILED", true],
+  ["SCHEDULED", false],
+])("a %s row at now+3h30 (held: %s): held refused before any write, unheld rescheduled", async (status, held) => {
+  m.gate = { status, creatorRequireApproval: true, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
+  const res = await run(new Date(Date.now() + 3.5 * 3_600_000));
+  if (held) {
+    expect(res).toMatchObject({ status: "REFUSED", httpStatus: 400, body: { code: "BOOSTED_HELD_MIN_LEAD_TIME", error: expect.stringContaining("at least 4 hours away") } });
+    expect(m.tx.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(m.submit).not.toHaveBeenCalled();
+  } else {
+    expect(res).toMatchObject({ status: "RESCHEDULED", held: false });
+  }
+});
+it("a held row at now+4h15 is rescheduled and stays held", async () => {
+  m.gate = { status: "PENDING_APPROVAL", creatorRequireApproval: true, campaign: { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null } };
+  await expect(run(new Date(Date.now() + 4 * 3_600_000 + 15 * 60_000))).resolves.toMatchObject({ status: "RESCHEDULED", held: true });
 });
