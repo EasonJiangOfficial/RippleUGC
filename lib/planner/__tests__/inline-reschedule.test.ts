@@ -89,6 +89,49 @@ describe("inlineRescheduleMinLeadMinutes", () => {
 
   it("the planner row picker passes it", () => {
     const table = readFileSync(join(process.cwd(), "components/posts/PostPlannerTable.tsx"), "utf8");
-    expect(table).toMatch(/minLeadMinutes=\{isPlaceholder \? 0 : inlineRescheduleMinLeadMinutes\(post\)\}/);
+    expect(table).toMatch(/minLeadMinutes=\{isPlaceholder \? 0 : inlineRescheduleMinLeadMinutes\(post, campaign\)\}/);
+    // Both row call sites hand the row its campaign, or every FAILED row falls to "not on the board".
+    expect(table.match(/campaign=\{campaignFor\(post\.campaignId\)\}/g)).toHaveLength(2);
+  });
+
+  // #1802 gap: the server applies the held floor when a new time NEWLY holds
+  // the row, not only when it is held already. A FAILED Boosted row is re-held
+  // by its own creator flag (own campaign) or by a brand gate.
+  const own = { id: "c1", brandId: null, requireApproval: false, approvalMode: "NONE" };
+  const brandGated = { id: "c2", brandId: "b1", requireApproval: true, approvalMode: "ON_SITE", brand: { orgType: "BRAND" } };
+  const brandOpen = { id: "c3", brandId: "b1", requireApproval: false, approvalMode: "NONE", brand: { orgType: "BRAND" } };
+  const failed = (extra: object) => ({ premiumRail: true, status: "FAILED", campaignId: "c1", ...extra });
+
+  it("a FAILED Boosted row the save re-holds gets the held floor", () => {
+    expect(inlineRescheduleMinLeadMinutes(failed({ creatorRequireApproval: true }), own)).toBe(HELD_BOOSTED_MIN_LEAD_MINUTES);
+    expect(inlineRescheduleMinLeadMinutes(failed({ creatorRequireApproval: true, campaignId: null }), null)).toBe(HELD_BOOSTED_MIN_LEAD_MINUTES);
+    expect(inlineRescheduleMinLeadMinutes(failed({ campaignId: "c2" }), brandGated)).toBe(HELD_BOOSTED_MIN_LEAD_MINUTES);
+  });
+
+  it("a FAILED Boosted row the save does NOT hold keeps the 3h floor", () => {
+    expect(inlineRescheduleMinLeadMinutes(failed({ creatorRequireApproval: false }), own)).toBe(BOOSTED_MIN_LEAD_MINUTES);
+    expect(inlineRescheduleMinLeadMinutes(failed({ creatorRequireApproval: null, campaignId: null }), null)).toBe(BOOSTED_MIN_LEAD_MINUTES);
+    // The brand owns the gate: a creator flag cannot second-guess an open brand gate.
+    expect(inlineRescheduleMinLeadMinutes(failed({ creatorRequireApproval: true, campaignId: "c3" }), brandOpen)).toBe(BOOSTED_MIN_LEAD_MINUTES);
+  });
+
+  it("a campaign not on the board fails closed to the held floor on a FAILED row only", () => {
+    expect(inlineRescheduleMinLeadMinutes(failed({ creatorRequireApproval: false }), undefined)).toBe(HELD_BOOSTED_MIN_LEAD_MINUTES);
+    expect(inlineRescheduleMinLeadMinutes({ premiumRail: true, status: "SCHEDULED", campaignId: "c1" }, undefined)).toBe(BOOSTED_MIN_LEAD_MINUTES);
+  });
+
+  it("a new time never adds a hold to SCHEDULED or REJECTED (the server does not re-queue either)", () => {
+    for (const status of ["SCHEDULED", "REJECTED"]) {
+      expect(inlineRescheduleMinLeadMinutes({ premiumRail: true, status, campaignId: "c2", creatorRequireApproval: true }, brandGated)).toBe(BOOSTED_MIN_LEAD_MINUTES);
+    }
+  });
+
+  it("off the Boosted rail there is no floor, held or not", () => {
+    expect(inlineRescheduleMinLeadMinutes({ ...failed({ creatorRequireApproval: true }), premiumRail: false }, own)).toBe(0);
+  });
+
+  it("the never-sent reschedule reads the same predicate", () => {
+    const src = readFileSync(join(process.cwd(), "lib/swello/reschedule-never-sent.ts"), "utf8");
+    expect(src).toMatch(/const held = rescheduleLeavesHeld\(gate\.campaign, gate\);/);
   });
 });
