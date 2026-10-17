@@ -1,9 +1,10 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ lock: vi.fn(), sync: vi.fn(), config: vi.fn(), links: vi.fn(), metrics: vi.fn(), importer: vi.fn() }));
+const m = vi.hoisted(() => ({ lock: vi.fn(), sync: vi.fn(), config: vi.fn(), links: vi.fn(), metrics: vi.fn(), importer: vi.fn(), youtube: vi.fn() }));
 vi.mock("@/lib/cron-lock", () => ({ withCronLock: m.lock }));
 vi.mock("@/lib/swello/config", () => ({ swelloConfig: m.config }));
 vi.mock("@/lib/swello/status-sync", () => ({ syncSwelloPostStatuses: m.sync }));
 vi.mock("@/lib/swello/platform-post-link", () => ({ reconcileSwelloPlatformPostLinks: m.links }));
+vi.mock("@/lib/swello/youtube-link-fallback", () => ({ fillSwelloYouTubeLinks: m.youtube }));
 vi.mock("@/lib/swello/metrics-sync", () => ({ syncSwelloMetrics: m.metrics }));
 vi.mock("@/lib/swello/metrics-import", () => ({ importSwelloPostMetrics: m.importer }));
 import { createSwelloStatusObserver } from "../swello-status-sync";
@@ -15,6 +16,7 @@ beforeEach(() => {
   m.lock.mockImplementation(async (_name, _ttl, callback) => ({ ran: true, result: await callback() }));
   m.sync.mockResolvedValue({ checked: 1, applied: 1 });
   m.links.mockResolvedValue(0);
+  m.youtube.mockResolvedValue({ checked: 0, linked: 0, apiReads: 0 });
   m.metrics.mockResolvedValue({ requests: 1, applied: 1 });
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -112,4 +114,18 @@ it("shutdown during status polling blocks metrics", async () => {
   const observer = createSwelloStatusObserver(); const run = observer.run(); await Promise.resolve();
   const stop = observer.shutdown(); finish({ requests: 1 }); await run; await stop;
   expect(m.metrics).not.toHaveBeenCalled();
+});
+it("fills missing YouTube links only after status sync, inside the tick deadline", async () => {
+  const order: string[] = [];
+  m.sync.mockImplementation(async () => { order.push("status"); return { requests: 1 }; });
+  m.youtube.mockImplementation(async () => { order.push("youtube"); return { checked: 1, linked: 1, apiReads: 0 }; });
+  const start = Date.now();
+  await createSwelloStatusObserver().run();
+  expect(order).toEqual(["status", "youtube"]);
+  expect(m.youtube.mock.calls[0][0].deadline).toBeLessThanOrEqual(start + 10_000 + 50);
+  expect(m.youtube.mock.calls[0][0].shouldContinue()).toBe(true);
+});
+it("skips the YouTube link fill when status polling is off", async () => {
+  vi.stubEnv("SWELLO_STATUS_SYNC_ENABLED", "false"); vi.stubEnv("SWELLO_METRICS_SYNC_ENABLED", "true");
+  await createSwelloStatusObserver().run(); expect(m.youtube).not.toHaveBeenCalled();
 });
