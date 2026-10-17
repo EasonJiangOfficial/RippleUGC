@@ -145,19 +145,16 @@ export function earliestScheduleMs(lead: LeadTime, nowMs: number): number {
  *
  * `formatInstant` is how the caller renders the earliest valid time. A browser
  * passes a local-timezone formatter, because it knows the creator's zone. The
- * server does not, so it omits the argument and the message falls back to the
- * ISO instant — unambiguous, if less friendly. Either way the number the
- * creator needs is IN the sentence.
+ * server does not, so it omits the argument and gets Eastern wall time with
+ * "ET" (`easternInstant`), the zone Boosted posting runs in. Never a UTC ISO
+ * instant: creators read this sentence (K20, 2026-10-17).
  */
 export function leadTimeRefusal(
   lead: LeadTime,
   nowMs: number,
-  formatInstant?: (ms: number) => string,
+  formatInstant: (ms: number) => string = easternInstant,
 ): string {
-  const earliest = earliestScheduleMs(lead, nowMs);
-  const when = formatInstant
-    ? formatInstant(earliest)
-    : new Date(earliest).toISOString();
+  const when = formatInstant(earliestScheduleMs(lead, nowMs));
   if (lead.heldBoosted) return HELD_BOOSTED_LEAD_RULE + ` Pick ${when} or later.`;
   return lead.ms >= BOOSTED_MIN_LEAD_MS
     ? `Boosted posts are delivered by a partner, so they need ${lead.label} of ` +
@@ -190,7 +187,7 @@ export function heldBoostedLeadRefusal(
   if (atMs - nowMs >= HELD_BOOSTED_MIN_LEAD_MS) return null;
   const lead = scheduleLeadTime({ boosted: true, needsApproval: true });
   return {
-    error: leadTimeRefusal(lead, nowMs, easternInstant),
+    error: leadTimeRefusal(lead, nowMs),
     code: BOOSTED_HELD_MIN_LEAD_CODE,
     earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
   };
@@ -299,8 +296,13 @@ export function boostedChangeFrozenFrom(
  * vanished, the DELETE came back 409, and the row snapped back with a toast.
  *
  * Returns the sentence to show, or `null` when the control is free to act.
- * Deliberately reads the SAME two fields the server reads and nothing else, so
- * the button and the route cannot disagree about which posts are locked.
+ * Reads the same two fields as the server's clock (`boostedChangeFrozenFrom`),
+ * plus one fact: a posting-partner post with NO target still scheduled (every
+ * one refused, failed or cancelled, as after the approval-deadline cancel) is
+ * not with the partner, so "Our partner already has it" would be false (K20).
+ * The route's partner doors (the Swello branches of DELETE and PATCH) answer
+ * before the clock freeze, so the server already lets that Delete through.
+ * Targets with no status fail closed (the lock stays).
  *
  * Takes the wire shape (`scheduledAt` as an ISO string) because that is what a
  * planner row holds; a `Date` is accepted too so a server caller can share it.
@@ -309,9 +311,17 @@ export function boostedFreezeLockReason(
   post: {
     premiumRail?: boolean | null;
     scheduledAt?: string | Date | null;
+    publishTransport?: string | null;
+    /** `object`, not `{ status? }`: a calendar row's targets carry no status. */
+    targets?: ReadonlyArray<object> | null;
   },
   now: Date = new Date(),
 ): string | null {
+  if (
+    (post.publishTransport === "SWELLO" || post.publishTransport === "SWELLO_PENDING") &&
+    post.targets?.length &&
+    post.targets.every(t => "status" in t && (t.status === "FAILED" || t.status === "CANCELLED"))
+  ) return null;
   const at =
     post.scheduledAt == null
       ? null

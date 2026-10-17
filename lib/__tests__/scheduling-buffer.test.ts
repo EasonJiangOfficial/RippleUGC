@@ -193,7 +193,10 @@ describe("boosted rail — 3-hour minimum lead time", () => {
     const now = Date.UTC(2026, 7, 31, 12, 0, 0);
     const msg = leadTimeRefusal(scheduleLeadTime({ boosted: true }), now);
     expect(msg).toContain("3 hours");
-    expect(msg).toContain("2026-08-31T15:00:00.000Z"); // now + 3h, to the instant
+    // now + 3h, as Eastern wall time: the server has no zone, and creators
+    // read this sentence, so never the raw UTC ISO instant (K20).
+    expect(msg).toContain("Pick Aug 31, 11:00 AM ET or later.");
+    expect(msg).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
   });
 
   // ⚠️ INSTANTS, NOT WALL-CLOCK STRINGS. The window is three real hours for a
