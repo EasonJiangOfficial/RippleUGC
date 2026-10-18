@@ -1,9 +1,9 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-17 09:42:50 UTC read-only refresh:**
-the candidate has 193 migration directories. All 192 older local names are
-applied in production (including `20261017120000_backfill_swello_published_posted_phase`, applied with #1803 at 06:10:27 UTC);
-only `20261017180000_swello_operation_facebook_skip` is pending, with zero unresolved
+**Latest verified snapshot — 2026-10-18 03:30:12 UTC read-only refresh:**
+the candidate has 194 migration directories. All 193 older local names are
+applied in production (including `20261017180000_swello_operation_facebook_skip`, applied with #1807 at 2026-10-17 09:54:55 UTC);
+only `20261018040000_turn_on_invo_drive_tiktok_defaults` is pending, with zero unresolved
 rows. No production write was performed. This
 supersedes historical pending counts below. Repeat §6 before applying any migration.
 
@@ -144,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 193 migration
-   directories and 1 pending** against the 2026-10-17 09:42:50 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 194 migration
+   directories and 1 pending** against the 2026-10-18 03:30:12 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -443,20 +443,25 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-17 09:42:50 UTC read-only refresh
+### Current production snapshot — 2026-10-18 03:30:12 UTC read-only refresh
 
-`prisma/migrations/` has **193** migration directories in this branch. A fresh
-read-only production query verified all 192 older local names applied and zero
+`prisma/migrations/` has **194** migration directories in this branch. A fresh
+read-only production query verified all 193 older local names applied and zero
 unresolved migrations.
 **1 is pending** in the local candidate:
 
 ```text
-20261017180000_swello_operation_facebook_skip
+20261018040000_turn_on_invo_drive_tiktok_defaults
 ```
 
-`20261017180000_swello_operation_facebook_skip` adds one nullable TEXT column, `SwelloOperation.facebookSkip`
-(`OWED` / `SETTLED`, NULL = no evidence), with `ADD COLUMN IF NOT EXISTS`, no default and no backfill. It records a
-skipped Facebook cross-post refund on the operation so the receipt-reconciliation tick retries one that failed.
+`20261018040000_turn_on_invo_drive_tiktok_defaults` is data only: one UPDATE of one `DriveWatchFolder` row (Kent's Invo
+Boosted folder). It adds the deal's one live, schedulable PARTNER TikTok account to `postToAccountIds` and sets
+`swelloUseAccountDefaults = true`, the state the folder settings save writes with "Use this account's posting defaults"
+on. No DDL, no post touched; a no-op if the folder or account is absent or already changed. Its WHERE clause matched
+exactly that one row in a READ ONLY dry run on 2026-10-18.
+
+The now-applied `20261017180000_swello_operation_facebook_skip` came with #1807 (one nullable TEXT column,
+`SwelloOperation.facebookSkip`, no default and no backfill; applied 2026-10-17 09:54:55 UTC).
 
 The now-applied `20261017120000_backfill_swello_published_posted_phase` came with #1803 (data only: Swello-published
 posts the creator never touched moved to `creativePhase = 'POSTED'`; 11 posts, finished 2026-10-17 06:10:27 UTC).
