@@ -159,6 +159,24 @@ describe("public account identity and history", () => {
       ),
     ).toThrow("payload");
   });
+  it("TikTok: an account with no public posts is a finished, empty history", () => {
+    // The shape tiktok-api23 returned on production for three empty accounts.
+    expect(
+      parseBoostedTikTokPage(
+        { data: { extra: {}, log_pb: {}, statusCode: 0, status_code: 0, status_msg: "" } },
+        "actor",
+      ),
+    ).toEqual({ posts: [], cursor: null });
+    expect(() =>
+      parseBoostedTikTokPage({ data: { statusCode: 10216 } }, "actor"),
+    ).toThrow("payload");
+    expect(() => parseBoostedTikTokPage({ data: {} }, "actor")).toThrow(
+      "payload",
+    );
+    expect(() =>
+      parseBoostedTikTokPage({ data: { statusCode: 0, hasMore: true } }, "actor"),
+    ).toThrow("payload");
+  });
   it("rejects unknown dates rather than minting today's earnings", () => {
     expect(() =>
       parseBoostedInstagramPage(
@@ -298,6 +316,26 @@ describe("bounded metered requests", () => {
         new URL(url).pathname.endsWith("/search"),
       ),
     ).toBe(false);
+  });
+  it("YouTube: a channel with no uploads is a finished, empty history", async () => {
+    const notFound = { error: { code: 404, errors: [{ reason: "playlistNotFound" }] } };
+    const fetcher = vi.fn().mockResolvedValueOnce(response(notFound, 404));
+    const page = await createBoostedFeedScraper("YOUTUBE", {
+      fetch: fetcher,
+    }).posts(JSON.stringify({ actor: "UC1", playlist: "UU1" }), null);
+    expect(page).toEqual({ posts: [], cursor: null });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    // Any other 404 is still an error, and so is playlistNotFound elsewhere.
+    await expect(
+      createBoostedFeedScraper("YOUTUBE", {
+        fetch: vi.fn().mockResolvedValueOnce(response({ error: { code: 404 } }, 404)),
+      }).posts(JSON.stringify({ actor: "UC1", playlist: "UU1" }), null),
+    ).rejects.toMatchObject({ kind: "transient" });
+    await expect(
+      createBoostedFeedScraper("YOUTUBE", {
+        fetch: vi.fn().mockResolvedValueOnce(response(notFound, 404)),
+      }).resolve("handle"),
+    ).rejects.toMatchObject({ kind: "transient" });
   });
   it("rejects YouTube details belonging to another account", async () => {
     const fetcher = vi
