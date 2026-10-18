@@ -481,11 +481,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // (one nullable TEXT column, no backfill). Read-only preflight at 09:42:50 UTC:
 // all 192 applied (the posted-phase backfill landed with #1803 at 06:10:27),
 // this one pending, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 193;
+// 193 -> 194 on 2026-10-18: 20261018040000_turn_on_invo_drive_tiktok_defaults
+// (data only: one Drive folder gets its TikTok account with account defaults).
+// Read-only preflight at 03:30:12 UTC: all 193 applied (the Facebook-skip column
+// landed with #1807 at 2026-10-17 09:54:55), this one pending, zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 194;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261017180000_swello_operation_facebook_skip",
+  "20261018040000_turn_on_invo_drive_tiktok_defaults",
 ];
 
 function migrationDirs(): string[] {

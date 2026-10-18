@@ -158,12 +158,18 @@ export function parseBoostedTikTokPage(
   actor: string,
 ): BoostedFeedPostPage {
   const body = object(object(raw).data);
+  const codes = [body.statusCode, body.status_code];
+  if (codes.some((code) => code != null && code !== 0 && code !== "0"))
+    throw new BoostedFeedScraperError("payload");
+  // An account with no public posts answers statusCode 0 with no itemList and
+  // no hasMore. That is a finished, empty history, not a bad payload.
   if (
-    !Array.isArray(body.itemList) ||
-    [body.statusCode, body.status_code].some(
-      (code) => code != null && code !== 0 && code !== "0",
-    )
+    body.itemList === undefined &&
+    body.hasMore === undefined &&
+    codes.some((code) => code === 0 || code === "0")
   )
+    return { posts: [], cursor: null };
+  if (!Array.isArray(body.itemList))
     throw new BoostedFeedScraperError("payload");
   const posts = body.itemList.map((item: unknown): FacebookPublicPost => {
     const m = object(item),
@@ -304,6 +310,15 @@ export function createBoostedFeedScraper(
         burnRemainingYouTubeBudget();
         throw new BoostedFeedScraperError("budget", 60 * 60_000);
       }
+      // A channel with no public uploads has no uploads playlist: YouTube
+      // answers 404 playlistNotFound. That is an empty history, not an outage.
+      if (
+        platform === "YOUTUBE" &&
+        response.status === 404 &&
+        path === "/youtube/v3/playlistItems" &&
+        /playlistNotFound/.test(text)
+      )
+        return { items: [] };
       if (!response.ok)
         throw new BoostedFeedScraperError(
           response.status === 401 || response.status === 403
