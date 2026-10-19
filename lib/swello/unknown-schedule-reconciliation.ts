@@ -8,7 +8,7 @@ import type { SwelloPost } from "./types";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { refundSkippedFacebookCrosspost, refundUnpostedSwelloGroupInTx, swelloAccountLabels } from "./remote-cancellation";
 import { confirmedFacebookNotLinked, facebookCrosspostSkipped } from "./confirmation-warning-codes";
-import { isDeadSwelloSchedule, isNotLiveSwelloSchedule, SWELLO_RETRY_PREFIX } from "./errors";
+import { isDeadSwelloSchedule, isNotLiveSwelloSchedule, isRefusedTrialReelSchedule, SWELLO_RETRY_PREFIX } from "./errors";
 import { swelloRefusalCopy } from "./refusal-copy";
 import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 import { recordAlert } from "@/lib/alerts/record";
@@ -285,8 +285,10 @@ async function refusalNotice(input: { scheduledPostId: string; operationId: stri
   const reasons = (sentences.length > 1 ? sentences.filter(sentence => sentence !== SIBLING_COPY) : sentences).join(" ");
   const dedupeKey = `swello-refused:${input.scheduledPostId}:r${op.revision}`;
   // Live = at the partner or in flight. Anything else left in the revision is
-  // dead, or stranded for good by a refused sibling (authorized-claim).
-  if (!group.some(row => !isNotLiveSwelloSchedule(row) && !isDeadSwelloSchedule(row, all))) {
+  // dead, or stranded for good by a refused sibling (authorized-claim). A
+  // refused trial reel strands nobody (D6): its unclaimed siblings still go.
+  const siblingsStillGo = refused.every(isRefusedTrialReelSchedule);
+  if (!group.some(row => !isDeadSwelloSchedule(row, all) && (!isNotLiveSwelloSchedule(row) || (siblingsStillGo && row.state === "INTENT")))) {
     return { dedupeKey, title: "Choose a new time for your Boosted post", body: `${reasons} Nothing was posted.${credits > 0 ? ` Your ${credits} credits were returned.` : ""}` };
   }
   const labels = await swelloAccountLabels(prisma, refused.map(row => row.accountMappingId));
