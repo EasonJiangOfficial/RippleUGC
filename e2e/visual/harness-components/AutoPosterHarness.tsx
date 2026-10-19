@@ -116,6 +116,12 @@ function installStubFetch(world: HarnessWorldName) {
         lowBalance: false,
       });
     }
+    // Planner earnings calendar: only the `earnings` world is admitted by the
+    // Finances guard; every other world answers like a refused user.
+    if (pathOnly === "/api/creator/finances-access") {
+      return jsonResponse({ open: "finances" in w && w.finances != null });
+    }
+    if (pathOnly === "/api/finances" && "finances" in w) return jsonResponse(w.finances);
     if (url.includes("/api/campaigns")) return jsonResponse(w.campaigns);
     if (url.includes("/api/posts/draft")) return jsonResponse({ id: "draft-1" });
     if (url.includes("/api/videos/presign")) {

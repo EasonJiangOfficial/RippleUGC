@@ -27,6 +27,13 @@ export interface HarnessWorld {
    * step has to survive without becoming a dead end.
    */
   readonly accounts?: unknown[];
+  /**
+   * `GET /api/finances` for the planner's earnings calendar. Present ⇒ the
+   * harness also answers `/api/creator/finances-access` with `{ open: true }`;
+   * absent ⇒ the calendar stays unmounted, exactly as for a user the Finances
+   * guard refuses, so the other worlds' captures are unchanged.
+   */
+  readonly finances?: unknown;
 }
 
 const NOW = Date.now();
@@ -322,8 +329,48 @@ export const BOOSTED_PROVIDER: HarnessWorld = {
   })],
 };
 
+/**
+ * POPULATED plus a Finances read: two per-video deals with a 1/day target
+ * across the current local month (paid days, a $0 day, missed days), so the
+ * planner's earnings calendar renders every cell kind and its loss lines.
+ */
+function earningsMonth() {
+  const today = new Date();
+  const y = today.getFullYear();
+  const m = today.getMonth();
+  const at = (day: number) => new Date(y, m, day, 14).toISOString();
+  const row = (day: number, campaignId: string, campaignName: string, totalViews: number, totalEarned: number) => ({
+    campaignId, campaignName, description: "hook take", postedAt: at(day),
+    totalViews, basePay: 0, cpm: 0, bonus: 0, totalEarned, tier: null, excluded: false,
+  });
+  const earnings = [
+    // Last month, so early days have a trailing rate to price a miss at.
+    { ...row(1, "camp-glow", "Glow Serum", 700, 25), postedAt: new Date(y, m - 1, 26, 14).toISOString() },
+    ...[2, 3, 6, 9, 10, 13, 16, 17]
+      .filter((d) => d < today.getDate())
+      .map((d, i) => row(d, "camp-glow", "Glow Serum", 600 + i * 310, 20 + i * 12)),
+    ...[4, 11, 15].filter((d) => d < today.getDate()).map((d) => row(d, "camp-north", "Northbound", 1800, 90)),
+    ...(today.getDate() > 8 ? [row(8, "camp-glow", "Glow Serum", 0, 0)] : []),
+  ];
+  const total = earnings.reduce((s, r) => s + r.totalEarned, 0);
+  return {
+    earnings,
+    contentRows: earnings,
+    campaignEarnings: [
+      { campaignId: "camp-glow", campaignName: "Glow Serum", bonusDelta: 50, totalEarned: total - 270 + 50 },
+      { campaignId: "camp-north", campaignName: "Northbound", bonusDelta: 0, totalEarned: 270 },
+    ],
+    summary: { totalEarned: total + 50, avgPerVideo: Math.round(total / earnings.length) },
+    dealTargets: [
+      { campaignId: "camp-glow", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null, paysPerVideo: true },
+      { campaignId: "camp-north", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null, paysPerVideo: true },
+    ],
+  };
+}
+
 export const HARNESS_WORLDS = {
   populated: POPULATED,
+  earnings: { ...POPULATED, finances: earningsMonth() },
   boostedDeal: BOOSTED_DEAL,
   boostedProvider: BOOSTED_PROVIDER,
   boostedPublished: {

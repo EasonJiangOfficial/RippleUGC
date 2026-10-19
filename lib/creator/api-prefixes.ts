@@ -188,6 +188,10 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   // and every org/self toggle silently no-ops for that account type.
   "/api/creator/dashboard-block-visibility",
   "/api/creator/editors",
+  // GET { open } only — `creatorNavAccess("/finances")` for the session /
+  // acting user, so a dual-account editor sees the Auto Poster earnings
+  // calendar exactly when /finances (allowlisted above) would admit them.
+  "/api/creator/finances-access",
   "/api/creator/inquiries",
   "/api/creator/inquiries/[id]",
   "/api/creator/onboarding-roadmap",

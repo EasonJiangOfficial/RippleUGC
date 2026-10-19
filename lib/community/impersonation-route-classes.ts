@@ -423,6 +423,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/creator/editors/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/creator/inquiries/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/creator/inquiries/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/creator/finances-access/route.ts": "no-account-data", // returns only { open: boolean } — whether /finances's own nav guard (creatorNavAccess) admits the acting user; no account or post data
   "app/api/creator/onboarding-roadmap/rollout-seen/route.ts": "mutation-only (middleware-blocked)",
   "app/api/creator/onboarding-roadmap/route.ts": "scoped-by-relation", // now calls resolveActingUserId -> under View-as serves the IMPERSONATED creator's roadmap (a verified current member of the bound org); off-impersonation byte-identical to requireSession. Data is account-DERIVED (campaign/drive/accounts/plan/publish completion counts) scoped to the acting creator; carries NO connected-account identity (username/platform) data.
   // The creator's own step check-off. A write, blocked by middleware under
