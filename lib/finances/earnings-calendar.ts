@@ -378,7 +378,7 @@ export function formatHighlightDate(isoDay: string): string {
 // Owner, 2026-10-17: "for everyday the person doesnt meet their vid target,
 // calculate how much money they lost and put them as negative in the calendar
 // block". An ESTIMATE, display only: nothing here is added to Total Earned,
-// Profit, Margin, a payout or the CSV.
+// Profit, a payout or the CSV.
 //
 // Active window: the per-day form of lib/alerts/campaign-trends/evaluate.ts.
 // That rule never counts dailyVideos <= 0 (paused), never counts an archived

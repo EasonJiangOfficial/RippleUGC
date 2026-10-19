@@ -53,6 +53,11 @@ const FINANCES = {
     { id: "folk", name: "Folk" },
     { id: "vanish", name: "Vanish" },
   ],
+  // A daily target, so the calendar reports missed days and the Money Lost
+  // card sits beside Profit in the stat row.
+  dealTargets: [
+    { campaignId: "folk", dailyVideos: 1, createdAt: "2026-09-01T09:00:00", archivedAt: null, paysPerVideo: true },
+  ],
 };
 
 const SEED: ExpenseItem[] = [
