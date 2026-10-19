@@ -271,6 +271,8 @@ export function platformShortLabel(platform: string): string {
       return "YT";
     case "FACEBOOK":
       return "FB";
+    case "SNAPCHAT":
+      return "SC";
     default:
       return "?";
   }

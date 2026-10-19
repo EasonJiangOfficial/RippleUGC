@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
+import { SnapchatIcon } from "@/components/ui/PlatformIcon";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
@@ -286,6 +287,7 @@ function PlatformIcon({ platform, className }: { platform: string; className?: s
   if (p === "facebook") {
     return <Facebook className={className} />;
   }
+  if (p === "snapchat") return <SnapchatIcon className={className} />;
   return <TikTokIcon className={className} />;
 }
 

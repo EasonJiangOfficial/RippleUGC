@@ -168,3 +168,17 @@ it("no creator-facing Drive refusal names the posting partner", () => {
   expect(messages.length).toBeGreaterThanOrEqual(9);
   for (const message of [...messages, new DriveSwelloSettingsRefusal().message, BOOSTED_TIKTOK_DEFAULTS_REQUIRED]) expect(message).not.toMatch(/swello/i);
 });
+it("saves a Drive trial reel only for a trial-reel-eligible Instagram account", async () => {
+  account.platform = "INSTAGRAM";
+  mapping.platform = "INSTAGRAM";
+  mapping.trialReelEligible = false;
+  const data = { swelloUseAccountDefaults: false, igFacebookCrosspost: false, swelloTrialReel: true };
+  await expect(validate(data)).rejects.toThrow(DriveSwelloSettingsRefusal);
+  mapping.trialReelEligible = true;
+  await expect(validate(data)).resolves.toBeUndefined();
+});
+it("rejects a trial reel changed after the import snapshot", async () => {
+  current.swelloTrialReel = true;
+  await expect(lockDriveImportSettingsInTx(tx, snapshot)).rejects.toThrow("changed");
+  await expect(lockDriveImportSettingsInTx(tx, { ...snapshot, swelloTrialReel: true })).resolves.toEqual([account]);
+});

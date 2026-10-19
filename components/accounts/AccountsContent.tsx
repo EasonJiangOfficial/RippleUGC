@@ -34,7 +34,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/shadcn/badge";
 import { motion } from "framer-motion";
 import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil, ChevronDown } from "lucide-react";
-import { FacebookIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { FacebookIcon, SnapchatIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1476,6 +1476,8 @@ export function AccountsContent({
                       <YouTubeIcon className="h-4 w-4" />
                     ) : platform === "FACEBOOK" ? (
                       <FacebookIcon className="h-4 w-4" />
+                    ) : platform === "SNAPCHAT" ? (
+                      <SnapchatIcon className="h-4 w-4" />
                     ) : (
                       <TikTokIcon className="h-4 w-4" />
                     );

@@ -101,6 +101,36 @@ const SURFACES: Surface[] = [
     path: `/review/harness/boosted-crosspost-toggle?state=${state}`,
     settleMs: 400,
   })),
+  // ═══ Boosted Snapchat + Instagram trial reels (Swello note, 2026-10-18) ══
+  ...(["snapchat", "trial-on", "trial-ineligible"] as const).map((state) => ({
+    slug: `boosted-snapchat-trial-reel-${state}`,
+    path: `/review/harness/boosted-snapchat-trial-reel?state=${state}`,
+    settleMs: 400,
+  })),
+  {
+    slug: "planner-trial-reel-create",
+    path: "/review/harness/planner-trial-reel",
+    settleMs: 1200,
+    action: async (page: Page) => {
+      const trial = page.getByRole("switch", { name: "Boosted trial reel" });
+      await trial.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await trial.first().click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "drive-trial-reel",
+    path: "/review/harness/drive-trial-reel",
+    settleMs: 700,
+    action: async (page: Page) => {
+      await page.getByTestId("drive-campaign-select").click();
+      await page.getByRole("option", { name: /Kent Invests/ }).click();
+      await page.getByRole("button", { name: /Save Settings/ }).waitFor();
+      await page.waitForTimeout(500);
+      await page.getByRole("switch", { name: "Boosted trial reel" }).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  },
   // ═══ Planner slideout (boosted, deal ON, Page linked) ════════════════════
   // new = switch ON untouched; blank-draft = IG + TikTok + YouTube on a
   // target-less draft (title = filename); edit = a NULL target reads
