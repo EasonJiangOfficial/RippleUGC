@@ -11,7 +11,7 @@ const scheduledCalendarDate = z
     return Number.isFinite(parsed.getTime())
       && parsed.toISOString().slice(0, 10) === value;
   }, "Invalid calendar date");
-const platform = z.enum(["instagram", "tiktok", "youtube", "facebook"]);
+const platform = z.enum(["instagram", "tiktok", "youtube", "facebook", "snapchat"]);
 // Scheduling handoff v1 (September 7): human-run accounts are assigned, then
 // "in progress" while publishing. Both still belong to the scheduled group.
 const state = z.enum(["scheduled", "queued", "assigned", "in progress", "posted", "failed", "cancelled"]);
@@ -248,6 +248,7 @@ export interface SwelloScheduleInput {
   client_reference: string;
   title?: string;
   facebook_crosspost?: boolean;
+  trial_reel?: true;
   sound_url?: string;
   source_url?: string;
   force?: boolean;
