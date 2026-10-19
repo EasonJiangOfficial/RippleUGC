@@ -1849,6 +1849,9 @@ enum Platform {
   TIKTOK
   YOUTUBE
   FACEBOOK
+  /// Boosted posting only (Swello partner accounts, posted as Spotlight). The
+  /// normal rail has no Snapchat provider.
+  SNAPCHAT
 }
 
 model ConnectedAccount {
@@ -2831,6 +2834,10 @@ model PostTarget {
   swelloUseAccountDefaults Boolean?
   /// Creator-selected Swello TikTok music link; null keeps the video's sound.
   tiktokSoundUrl String?
+  /// Explicit creator choice to post this Boosted Instagram target as a Swello
+  /// trial reel. Null is not consent; only true is sent. Not igTrialReelType,
+  /// which is the normal rail's Post for Me setting.
+  swelloTrialReel Boolean?
   id                 String     @id @default(cuid())
   scheduledPostId    String
   connectedAccountId String
@@ -4836,6 +4843,9 @@ model DriveWatchFolder {
   // ─── Per-platform posting defaults ──────────────────────────────────────
   /// Explicit opt-in for future Swello TikTok imports; never inferred/backfilled.
   swelloUseAccountDefaults Boolean?
+  /// Explicit opt-in: future Boosted Instagram imports post as Swello trial
+  /// reels. Null is not consent; never inferred/backfilled.
+  swelloTrialReel Boolean?
   // YouTube: required by the publish worker's COPPA guard. Stored once per
   // watch folder so every auto-imported video gets valid PostTarget settings
   // without manual intervention.
@@ -11289,6 +11299,9 @@ model SwelloCreatorMapping {
 model SwelloAccountMapping {
   /// Last complete creator-feed observation for Instagram. Null is unknown.
   facebookLinked Boolean?
+  /// Last complete creator-feed observation of Swello's trial_reel_eligible
+  /// (Instagram only). Null is unknown: only true offers a trial reel.
+  trialReelEligible Boolean?
   operations SwelloOperation[]
   id String @id @default(cuid())
   remoteAccountId Int @unique
