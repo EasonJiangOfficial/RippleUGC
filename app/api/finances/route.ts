@@ -68,6 +68,7 @@ import {
   type ProjGranularity,
 } from "@/lib/finances/creator-projection";
 import { dropCrossRailCopies } from "@/lib/finances/cross-rail-dedupe";
+import { getPlatformAvgPerVideo } from "@/lib/finances/platform-rate";
 import { startOfMonth } from "date-fns";
 
 interface ContentRow {
@@ -240,6 +241,9 @@ export async function GET(req: NextRequest) {
       createdAt: true,
       dailyVideos: true,
       archivedAt: true,
+      // Money Lost estimate: the deal's own pay terms (rate level 3).
+      retainerEnabled: true,
+      retainerAmount: true,
       // Exclude soft-disconnected accounts (disconnectedAt set): a reconnect
       // mints a NEW ConnectedAccount, and the OLD account can still hold a
       // duplicate PlatformPost for the same platformPostId (per-account unique).
@@ -294,24 +298,23 @@ export async function GET(req: NextRequest) {
     ? ownCampaigns.filter((c) => allowedIds.has(c.id))
     : ownCampaigns;
 
-  // Per-deal daily targets for the calendar's "Money Lost" ESTIMATE
-  // (lib/finances/earnings-calendar.ts computeMissedEarnings). Display only:
-  // nothing here feeds a total or a payout. `paysPerVideo` uses the same
-  // "no payable component" test that hides an earnings row below, so a deal
-  // that pays nothing per video can never be priced at another deal's rate.
+  // Per-deal daily targets + pay terms for the calendar's "Money Lost"
+  // ESTIMATE (lib/finances/earnings-calendar.ts computeMissedEarnings).
+  // Display only: nothing here feeds a total or a payout.
   const dealTargets = campaigns.map((c) => ({
     campaignId: c.id,
     dailyVideos: c.dailyVideos,
     createdAt: c.createdAt.toISOString(),
     archivedAt: c.archivedAt ? c.archivedAt.toISOString() : null,
-    paysPerVideo:
-      toNum(c.paymentPerVideo) > 0 ||
-      (((c.viewBonuses as ViewBonus[] | null) ?? []).length > 0) ||
-      hasCpmComponent({
-        ratePerUnit: toNumOrNull(c.cpmRate),
-        tiers: sanitizeCpmTiers((c.cpmTiers as CpmTier[] | null) ?? null),
-      }),
+    paymentPerVideo: toNum(c.paymentPerVideo),
+    retainerEnabled: c.retainerEnabled,
+    retainerAmount: toNumOrNull(c.retainerAmount),
   }));
+  // The estimate's last-resort rate, only for the calendar's loss read.
+  const platformAvgPerVideo =
+    searchParams.get("lossRates") === "1"
+      ? await getPlatformAvgPerVideo()
+      : undefined;
 
   // Build a map of connectedAccountId → campaign identity + fallback rate.
   // The fallback is used ONLY when a PlatformPost has no snapshot (legacy
@@ -374,6 +377,7 @@ export async function GET(req: NextRequest) {
       campaignEarnings: [],
       campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
       dealTargets,
+      ...(platformAvgPerVideo !== undefined ? { platformAvgPerVideo } : {}),
       ...(projection ? { projection } : {}),
     });
   }
@@ -764,6 +768,7 @@ export async function GET(req: NextRequest) {
     campaignEarnings,
     campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
     dealTargets,
+    ...(platformAvgPerVideo !== undefined ? { platformAvgPerVideo } : {}),
     ...(projection ? { projection } : {}),
   });
 }

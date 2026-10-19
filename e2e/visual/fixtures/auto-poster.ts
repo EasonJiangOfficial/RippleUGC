@@ -362,8 +362,8 @@ function earningsMonth() {
     ],
     summary: { totalEarned: total + 50, avgPerVideo: Math.round(total / earnings.length) },
     dealTargets: [
-      { campaignId: "camp-glow", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null, paysPerVideo: true },
-      { campaignId: "camp-north", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null, paysPerVideo: true },
+      { campaignId: "camp-glow", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null },
+      { campaignId: "camp-north", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null },
     ],
   };
 }

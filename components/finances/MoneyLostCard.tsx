@@ -21,8 +21,8 @@ function fmtMoney(n: number): string {
 
 /**
  * "Money Lost" (owner, 2026-10-17: "use negative psychology"). Loss framing,
- * stated plainly: what the creator's unposted daily-target videos would have
- * earned at their own average per video. An ESTIMATE for the calendar's
+ * stated plainly in dollars: what the creator's unposted daily-target videos
+ * would have earned (computeMissedEarnings' rate ladder). An ESTIMATE for the calendar's
  * displayed month, never added to any earned, profit or payout figure.
  */
 export function MoneyLostCard({
@@ -37,16 +37,11 @@ export function MoneyLostCard({
     loss.month === localMonthKey(now)
       ? "this month"
       : `in ${formatLocalMonthHeading(loss.month)}`;
-  const value =
-    loss.total > 0
-      ? fmtMoney(-loss.total)
-      : loss.missed > 0
-        ? `${loss.missed} missed`
-        : fmtMoney(0);
-  const videos = `${loss.missed} ${loss.missed === 1 ? "video" : "videos"}`;
+  // Owner, 2026-10-19: "it should be money missed not posts missed".
+  const value = loss.missed > 0 ? fmtMoney(-loss.total) : fmtMoney(0);
   const subtitle =
     loss.missed > 0
-      ? `Left on the table ${period}: ${videos} you didn't post`
+      ? `Left on the table ${period}. Estimated from your average pay per video.`
       : `Every daily video target met ${period}`;
   return (
     <Card data-testid="money-lost-card" className="p-5 min-w-0">
@@ -73,9 +68,10 @@ export function MoneyLostCard({
               </button>
             </HoverTipTrigger>
             <HoverTipContent side="bottom" className="max-w-xs">
-              Estimated from your average per video on each deal, for every
-              finished day you posted under your daily video target. Not part
-              of your earnings or payouts.
+              For every finished day under your daily video target, we use
+              your average pay per video on that deal. With no history yet, we
+              use the deal&apos;s pay terms, then your other deals, then
+              Ripple&apos;s average. Not part of your earnings or payouts.
             </HoverTipContent>
           </HoverTip>
         </HoverTipProvider>

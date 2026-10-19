@@ -40,6 +40,7 @@ vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
 import { GET } from "@/app/api/finances/route";
+import { resetPlatformAvgCache } from "@/lib/finances/platform-rate";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -83,6 +84,8 @@ function makeCampaign(opts: {
   createdAt?: Date;
   dailyVideos?: number;
   archivedAt?: Date | null;
+  retainerEnabled?: boolean;
+  retainerAmount?: number | null;
 } = {}) {
   const accountIds = opts.accountIds ?? ["acct-1"];
   return {
@@ -101,6 +104,8 @@ function makeCampaign(opts: {
     createdAt: opts.createdAt ?? new Date("2026-01-01T00:00:00Z"),
     dailyVideos: opts.dailyVideos ?? 1,
     archivedAt: opts.archivedAt ?? null,
+    retainerEnabled: opts.retainerEnabled ?? false,
+    retainerAmount: opts.retainerAmount ?? null,
     connectedAccounts: accountIds.map((id) => ({ id })),
   };
 }
@@ -1873,14 +1878,18 @@ describe("GET /api/finances — Money Lost inputs", () => {
         dailyVideos: 3,
         createdAt: "2026-05-01T10:00:00.000Z",
         archivedAt: null,
-        paysPerVideo: true,
+        paymentPerVideo: 12,
+        retainerEnabled: false,
+        retainerAmount: null,
       },
       {
         campaignId: "camp-free",
         dailyVideos: 0,
         createdAt: "2026-01-01T00:00:00.000Z",
         archivedAt: "2026-06-02T00:00:00.000Z",
-        paysPerVideo: false,
+        paymentPerVideo: 0,
+        retainerEnabled: false,
+        retainerAmount: null,
       },
     ]);
     // The unpaid deal's post is hidden from `earnings` but still counts as
@@ -1900,5 +1909,24 @@ describe("GET /api/finances — Money Lost inputs", () => {
     const body = await (await GET(getRequest())).json();
     expect(body.dealTargets).toHaveLength(1);
     expect(body.dealTargets[0].campaignId).toBe("camp-x");
+  });
+
+  it("serves Ripple's average per video only on the calendar's loss read", async () => {
+    resetPlatformAvgCache();
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-r", retainerEnabled: true, retainerAmount: 300, accountIds: ["acct-1"] }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({ id: "pp-1", connectedAccountId: "acct-1", paymentPerVideoSnapshot: 12 }),
+    ]);
+    const plain = await (await GET(getRequest())).json();
+    expect(plain).not.toHaveProperty("platformAvgPerVideo");
+    expect(plain.dealTargets[0]).toMatchObject({ retainerEnabled: true, retainerAmount: 300 });
+    const loss = await (await GET(getRequest({ lossRates: "1" }))).json();
+    expect(loss.platformAvgPerVideo).toBe(12);
+    // Display-only: the money totals are the same with or without it.
+    expect(loss.summary.totalEarned).toBe(plain.summary.totalEarned);
+    resetPlatformAvgCache();
   });
 });

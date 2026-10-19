@@ -182,10 +182,9 @@ export const earnings = {
   "calendar.stat.thisMonth": "Ngayong buwan",
   "calendar.stat.lostThisMonth": "Nawala ngayong buwan",
   "calendar.day.lostCue": "nawala",
-  "calendar.day.missed": "{count} hindi na-post",
-  "calendar.day.lossAria": "{count} hindi na-post, {amount} nawala",
+  "calendar.day.lossAria": "{amount} nawala",
   "calendar.nudge.today": "Mag-post ng {count} pa ngayon o mawawala ang {amount}",
-  "calendar.loss.estimate": "Tantiya mula sa average mo kada video sa bawat deal",
+  "calendar.loss.estimate": "Tantiya mula sa average na bayad mo kada video sa bawat deal. Kung wala pang history, ginagamit ang bayad sa deal, ang iba mong deal, o ang average ng Ripple.",
   "calendar.byDeal.title": "Ayon sa UGC Deal",
   "calendar.byDeal.empty": "Walang kita mula sa deal ngayong buwan.",
 

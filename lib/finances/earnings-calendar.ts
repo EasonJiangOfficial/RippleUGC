@@ -395,15 +395,17 @@ export interface CalendarDealTarget {
   /** ISO. The creator's own deal row, i.e. when they joined the deal. */
   createdAt: string;
   archivedAt: string | null;
-  /** false = the deal has no per-video pay, so a miss there costs $0. */
-  paysPerVideo: boolean;
+  /** The deal's own pay terms: rate level 3 when the deal has no history. */
+  paymentPerVideo?: number;
+  retainerEnabled?: boolean;
+  retainerAmount?: number | null;
 }
 
 export interface DayLoss {
   /** Videos short of the summed daily targets of the deals active that day. */
   missed: number;
-  /** Estimated $ missed, cents-rounded. null = no rate to price the miss at. */
-  amount: number | null;
+  /** Estimated $ missed, cents-rounded. Always a dollar figure (owner 2026-10-19). */
+  amount: number;
 }
 
 export interface MonthLoss {
@@ -448,10 +450,12 @@ export function isDealActiveOnDay(
 export function computeMissedEarnings(args: {
   month: string;
   targets: readonly CalendarDealTarget[];
-  /** Money rows covering the month AND the LOSS_RATE_WINDOW_DAYS before it. */
+  /** Money rows up to the month's end; older rows feed the all-time averages. */
   rows: readonly CalendarEarningRow[];
   /** Posted videos (the calendar's per-day count source), same span. */
   contentRows: readonly CalendarContentRow[];
+  /** Ripple-wide average pay per video, last 30 days (rate level 5). */
+  platformAvgPerVideo?: number | null;
   now?: Date;
 }): MonthLoss {
   const todayKey = localDayKey(args.now ?? new Date());
@@ -502,14 +506,55 @@ export function computeMissedEarnings(args: {
     return n > 0 ? sum / n : null;
   };
 
-  /** Deal's own average, else the creator's overall average, else 0. */
+  /** Every row on or before `day` (the "all-time" average as of that day). */
+  const allTimeAvg = (
+    m: Map<string, { sum: number; n: number }> | undefined,
+    day: string,
+  ): number | null => {
+    if (!m) return null;
+    let sum = 0;
+    let n = 0;
+    for (const [k, cell] of m) {
+      if (k > day) continue;
+      sum += cell.sum;
+      n += cell.n;
+    }
+    return n > 0 ? sum / n : null;
+  };
+
+  /** What the deal's own terms pay per video: base pay, else retainer per target video. */
+  const termsRate = (target: CalendarDealTarget, day: string): number | null => {
+    const ppv = safeAmount(target.paymentPerVideo);
+    if (ppv > 0) return ppv;
+    const retainer = safeAmount(target.retainerAmount);
+    if (!target.retainerEnabled || retainer <= 0 || !(target.dailyVideos > 0)) {
+      return null;
+    }
+    const daysInMonth = localMonthRange(day.slice(0, 7)).end.getDate();
+    return retainer / (target.dailyVideos * daysInMonth);
+  };
+
+  /**
+   * Owner, 2026-10-19: "it should be money missed not posts missed". First
+   * source above $0 wins: the deal's 30-day average, the deal's all-time
+   * average, the deal's own pay terms, the creator's 30-day then all-time
+   * average across deals, then Ripple's 30-day average per video.
+   */
   const rateFor = (target: CalendarDealTarget, day: string): number => {
-    if (!target.paysPerVideo) return 0;
-    return (
-      windowAvg(byDeal.get(target.campaignId), day) ??
-      windowAvg(overall, day) ??
-      0
-    );
+    const deal = byDeal.get(target.campaignId);
+    const sources: (() => number | null | undefined)[] = [
+      () => windowAvg(deal, day),
+      () => allTimeAvg(deal, day),
+      () => termsRate(target, day),
+      () => windowAvg(overall, day),
+      () => allTimeAvg(overall, day),
+      () => args.platformAvgPerVideo,
+    ];
+    for (const source of sources) {
+      const rate = source();
+      if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) return rate;
+    }
+    return 0;
   };
 
   const lossOn = (day: string): DayLoss | null => {
@@ -527,8 +572,7 @@ export function computeMissedEarnings(args: {
       amount += short * rateFor(target, day);
     }
     if (missed === 0) return null;
-    const cents = toCents(amount);
-    return { missed, amount: cents > 0 ? cents : null };
+    return { missed, amount: toCents(amount) };
   };
 
   const { end } = localMonthRange(args.month);
@@ -543,7 +587,7 @@ export function computeMissedEarnings(args: {
     if (!loss) continue;
     days.set(date, loss);
     missed += loss.missed;
-    total = toCents(total + (loss.amount ?? 0));
+    total = toCents(total + loss.amount);
   }
 
   const today =
@@ -562,5 +606,7 @@ export function formatLossMoneyCompact(amount: number): string {
   if (amount >= 1000) {
     return `-$${(Math.round(amount / 100) / 10).toLocaleString("en-US")}k`;
   }
-  return `-$${Math.max(1, Math.round(amount)).toLocaleString("en-US")}`;
+  // A sub-dollar loss still reads as "-$1"; only a true $0 estimate is "-$0".
+  const whole = amount > 0 ? Math.max(1, Math.round(amount)) : 0;
+  return `-$${whole.toLocaleString("en-US")}`;
 }

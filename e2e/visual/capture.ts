@@ -3434,6 +3434,13 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   {
+    // Owner, 2026-10-19: "money missed not posts missed". A month with no
+    // earnings: every completed day must read "-$X lost", never "N missed".
+    slug: "finances-earnings-calendar-empty",
+    path: "/review/harness/finances-earnings-calendar?state=empty",
+    settleMs: 500,
+  },
+  {
     slug: "finances-earnings-over-time",
     path: "/review/harness/finances-earnings-calendar",
     viewports: ["desktop"],

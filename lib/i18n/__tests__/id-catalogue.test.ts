@@ -84,7 +84,8 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // 136 -> 152 (2026-09-18): org-editor charging card.
   // 152 -> 160 (2026-09-18): default + per-video rates, 8 keys, all four locales.
   // 160 -> 166 (2026-10-17): the six Money Lost calendar keys, all four locales.
-  earnings: 166,
+  // 166 -> 165 (2026-10-19): "calendar.day.missed" deleted; money only, never a count.
+  earnings: 165,
   // 110 -> 155 (2026-09-01): the CREATOR's own /editing page. `app/editing/page.tsx`
   // now mounts `EditorLocaleProvider`, and `components/creator-editing/**` was
   // 100% hard-coded English, so the selector on that page changed nothing. The

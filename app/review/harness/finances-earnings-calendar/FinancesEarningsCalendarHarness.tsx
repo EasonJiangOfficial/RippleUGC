@@ -80,14 +80,12 @@ const TARGETS: CalendarDealTarget[] = [
     dailyVideos: 1,
     createdAt: "2026-07-01T09:00:00",
     archivedAt: null,
-    paysPerVideo: true,
   },
   {
     campaignId: "deal-2",
     dailyVideos: 1,
     createdAt: "2026-08-05T09:00:00",
     archivedAt: null,
-    paysPerVideo: true,
   },
 ];
 
@@ -124,6 +122,46 @@ const MODEL = buildEarningsCalendar({
   loss: LOSS,
 });
 
+// `?state=empty` (owner, 2026-10-19: "money missed not posts missed"): a
+// month with NO earnings anywhere. A retainer-only deal prices at its terms
+// ($620 / 31 days = $20), a deal with no terms at Ripple's average ($18.40),
+// so every completed day reads in dollars, never "N missed".
+const EMPTY_TARGETS: CalendarDealTarget[] = [
+  {
+    campaignId: "deal-1",
+    dailyVideos: 1,
+    createdAt: "2026-07-01T09:00:00",
+    archivedAt: null,
+    retainerEnabled: true,
+    retainerAmount: 620,
+  },
+  {
+    campaignId: "deal-2",
+    dailyVideos: 2,
+    createdAt: "2026-07-01T09:00:00",
+    archivedAt: null,
+  },
+];
+
+const EMPTY_LOSS = computeMissedEarnings({
+  month: "2026-08",
+  targets: EMPTY_TARGETS,
+  rows: [],
+  contentRows: [],
+  platformAvgPerVideo: 18.4,
+  now: NOW,
+});
+
+const EMPTY_MODEL = buildEarningsCalendar({
+  rows: [],
+  lines: [],
+  month: "2026-08",
+  now: NOW,
+  thisMonth: 0,
+  avgPerVideo: 0,
+  loss: EMPTY_LOSS,
+});
+
 const TREND: UnifiedChartPoint[] = [
   { ts: Date.parse("2026-08-03T00:00:00Z"), week: "Aug 3", earnings: 25, bonus: 0, projected: 30 },
   { ts: Date.parse("2026-08-10T00:00:00Z"), week: "Aug 10", earnings: 40, bonus: 50, projected: 55 },
@@ -131,7 +169,13 @@ const TREND: UnifiedChartPoint[] = [
   { ts: Date.parse("2026-08-24T00:00:00Z"), week: "Aug 24", earnings: 40, bonus: 0, projected: 70 },
 ];
 
-export function FinancesEarningsCalendarHarness() {
+export function FinancesEarningsCalendarHarness({
+  empty = false,
+}: {
+  empty?: boolean;
+}) {
+  const loss = empty ? EMPTY_LOSS : LOSS;
+  const model = empty ? EMPTY_MODEL : MODEL;
   return (
     <div className="min-h-screen bg-[var(--background)] p-6">
       <div className="mx-auto max-w-[1120px] space-y-4">
@@ -140,11 +184,11 @@ export function FinancesEarningsCalendarHarness() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <MoneyLostCard
             now={NOW}
-            loss={{ month: "2026-08", total: LOSS.total, missed: LOSS.missed }}
+            loss={{ month: "2026-08", total: loss.total, missed: loss.missed }}
           />
         </div>
         <EarningsCalendarView
-          model={MODEL}
+          model={model}
           month="2026-08"
           canPrev
           canNext={false}

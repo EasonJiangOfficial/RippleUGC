@@ -208,10 +208,9 @@ export const earnings = {
   "calendar.stat.thisMonth": "Bulan ini",
   "calendar.stat.lostThisMonth": "Hilang bulan ini",
   "calendar.day.lostCue": "hilang",
-  "calendar.day.missed": "{count} terlewat",
-  "calendar.day.lossAria": "{count} terlewat, {amount} hilang",
+  "calendar.day.lossAria": "{amount} hilang",
   "calendar.nudge.today": "Posting {count} lagi hari ini atau kehilangan {amount}",
-  "calendar.loss.estimate": "Perkiraan dari rata-rata per video kamu di tiap deal",
+  "calendar.loss.estimate": "Perkiraan dari rata-rata bayaran per video kamu di tiap deal. Kalau belum ada riwayat, dipakai ketentuan bayaran deal, deal kamu yang lain, atau rata-rata Ripple.",
   "calendar.byDeal.title": "Per Deal UGC",
   "calendar.byDeal.empty": "Tidak ada penghasilan deal di bulan ini.",
 

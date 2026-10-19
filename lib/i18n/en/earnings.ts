@@ -268,10 +268,9 @@ export const earnings = {
   // targets, so none of these render there. {amount} arrives formatted.
   "calendar.stat.lostThisMonth": "Lost this month",
   "calendar.day.lostCue": "lost",
-  "calendar.day.missed": "{count} missed",
-  "calendar.day.lossAria": "{count} missed, {amount} lost",
+  "calendar.day.lossAria": "{amount} lost",
   "calendar.nudge.today": "Post {count} more today or lose {amount}",
-  "calendar.loss.estimate": "Estimated from your average per video on each deal",
+  "calendar.loss.estimate": "Estimated from your average pay per video on each deal. With no history yet, it uses the deal's pay terms, your other deals, or Ripple's average.",
   "calendar.byDeal.title": "By UGC Deal",
   "calendar.byDeal.empty": "No deal earnings in this month.",
 

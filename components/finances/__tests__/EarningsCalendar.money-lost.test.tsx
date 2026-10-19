@@ -4,6 +4,8 @@
  * stat, today's nudge, the page card, and the trailing-window read.
  */
 import React from "react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 
@@ -37,7 +39,6 @@ import { iconMeaningTint } from "@/lib/design/icon-meaning";
 import {
   buildEarningsCalendar,
   localMonthRange,
-  LOSS_RATE_WINDOW_DAYS,
   type DayLoss,
   type MonthLoss,
 } from "@/lib/finances/earnings-calendar";
@@ -87,27 +88,27 @@ function monthLoss(
   const values = Object.values(days);
   return {
     days: new Map(Object.entries(days)),
-    total: values.reduce((s, d) => s + (d.amount ?? 0), 0),
+    total: values.reduce((s, d) => s + d.amount, 0),
     missed: values.reduce((s, d) => s + d.missed, 0),
     today,
   };
 }
 
 describe("calendar day cell", () => {
-  it("shows a priced loss as a negative with the missed count for assistive tech", () => {
+  it("shows the loss as a negative dollar figure, for sight and assistive tech", () => {
     viewWith(monthLoss({ "2026-08-03": { missed: 2, amount: 52 } }));
     const cell = screen.getByRole("gridcell", { name: /2026-08-03/ });
-    expect(cell.getAttribute("aria-label")).toBe("2026-08-03, $25, 2 missed, -$52 lost");
+    expect(cell.getAttribute("aria-label")).toBe("2026-08-03, $25, -$52 lost");
     expect(cell.textContent).toContain("$25");
     expect(cell.textContent).toContain("-$52");
   });
 
-  it("shows only the missed count, never dollars, when there is no rate", () => {
-    viewWith(monthLoss({ "2026-08-04": { missed: 3, amount: null } }));
+  it("never renders a missed count, even for a $0 estimate (owner 2026-10-19)", () => {
+    viewWith(monthLoss({ "2026-08-04": { missed: 3, amount: 0 } }));
     const cell = screen.getByRole("gridcell", { name: /2026-08-04/ });
-    expect(cell.getAttribute("aria-label")).toBe("2026-08-04, $0, 3 missed");
-    expect(cell.textContent).not.toContain("-$");
-    expect(cell.textContent).toContain("3 missed");
+    expect(cell.getAttribute("aria-label")).toBe("2026-08-04, $0, -$0 lost");
+    expect(cell.textContent).toContain("-$0");
+    expect(document.body.textContent).not.toMatch(/missed/i);
   });
 
   it("tints a loss-only day red and leaves a paid day green", () => {
@@ -142,9 +143,16 @@ describe("sidebar loss and today's nudge", () => {
     expect(screen.queryByTestId("loss-nudge")).toBeNull();
   });
 
-  it("hides the nudge when today's miss has no rate to price it", () => {
-    viewWith(monthLoss({}, { missed: 2, amount: null }));
+  it("hides the nudge when today's miss prices at $0", () => {
+    viewWith(monthLoss({}, { missed: 2, amount: 0 }));
     expect(screen.queryByTestId("loss-nudge")).toBeNull();
+  });
+
+  it("shows Lost this month in dollars when every day priced at $0", () => {
+    viewWith(monthLoss({ "2026-08-04": { missed: 3, amount: 0 } }));
+    const stat = screen.getByText("Lost this month").parentElement?.textContent ?? "";
+    expect(stat).toMatch(/^Lost this month-?\$0\.00$/);
+    expect(stat).not.toMatch(/missed/i);
   });
 
   it("renders no loss stat when the model carries no targets (editor surface)", () => {
@@ -160,16 +168,24 @@ describe("MoneyLostCard", () => {
     const value = screen.getByText("-$1,234.50");
     expect(value.className).toContain("--color-danger");
     expect(
-      screen.getByText("Left on the table this month: 23 videos you didn't post"),
+      screen.getByText(
+        "Left on the table this month. Estimated from your average pay per video.",
+      ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "How money lost is estimated" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/missed|didn't post/i);
   });
 
-  it("names a past month and shows a count when nothing could be priced", () => {
+  it("names a past month and shows dollars, never a count, at a $0 estimate", () => {
     render(<MoneyLostCard now={NOW} loss={{ month: "2026-07", total: 0, missed: 1 }} />);
-    expect(screen.getByText("1 missed")).toBeInTheDocument();
+    expect(screen.getByTestId("money-lost-card").textContent).not.toMatch(
+      /missed|didn't post|\bvideos? you/i,
+    );
+    expect(screen.getByTestId("money-lost-card").textContent).toMatch(/\$0\.00/);
     expect(
-      screen.getByText("Left on the table in Jul 2026: 1 video you didn't post"),
+      screen.getByText(
+        "Left on the table in Jul 2026. Estimated from your average pay per video.",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -195,12 +211,11 @@ describe("EarningsCalendar loss read", () => {
     vi.useRealTimers();
   });
 
-  it("reads the trailing window for the rate and reports the month's loss", async () => {
+  it("reads all time (plus Ripple's average) for the rate and reports the month's loss", async () => {
     const monthStart = localMonthRange("2026-08").start;
-    const lossStart = new Date(2026, 7, 1 - (LOSS_RATE_WINDOW_DAYS - 1)).toISOString();
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
-      const isLoss = url.searchParams.get("start") === lossStart;
+      const isLoss = url.searchParams.get("lossRates") === "1";
       return Promise.resolve({
         ok: true,
         json: async () => ({
@@ -230,9 +245,9 @@ describe("EarningsCalendar loss read", () => {
                     dailyVideos: 1,
                     createdAt: "2026-07-01T09:00:00",
                     archivedAt: null,
-                    paysPerVideo: true,
                   },
                 ],
+                platformAvgPerVideo: 3,
               }
             : {}),
         }),
@@ -249,21 +264,22 @@ describe("EarningsCalendar loss read", () => {
         missed: 23,
       });
     });
-    const starts = fetchMock.mock.calls.map(([u]) =>
-      new URL(String(u), "http://localhost").searchParams.get("start"),
+    const urls = fetchMock.mock.calls.map(
+      ([u]) => new URL(String(u), "http://localhost").searchParams,
     );
-    expect(starts).toContain(monthStart.toISOString());
-    expect(starts).toContain(lossStart);
+    expect(urls.map((q) => q.get("start"))).toContain(monthStart.toISOString());
+    const lossUrl = urls.find((q) => q.get("lossRates") === "1");
+    expect(lossUrl?.get("start")).toBeNull(); // all-time averages
+    expect(lossUrl?.get("end")).toBe(localMonthRange("2026-08").end.toISOString());
     expect(screen.getByTestId("loss-nudge").textContent).toBe(
       "Post 1 more today or lose $20.00",
     );
   });
 
   it("still renders the calendar when the loss read fails", async () => {
-    const lossStart = new Date(2026, 7, 1 - (LOSS_RATE_WINDOW_DAYS - 1)).toISOString();
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
-      if (url.searchParams.get("start") === lossStart) {
+      if (url.searchParams.get("lossRates") === "1") {
         return Promise.resolve({ ok: false, json: async () => ({}) });
       }
       return Promise.resolve({
@@ -276,5 +292,19 @@ describe("EarningsCalendar loss read", () => {
     await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
     expect(screen.queryByText("Lost this month")).toBeNull();
     expect(onLossChange).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe("the estimate stays display-only (D3)", () => {
+  it("app/finances/page.tsx hands the month's loss to the Money Lost card and nothing else", () => {
+    const src = readFileSync(join(process.cwd(), "app/finances/page.tsx"), "utf8");
+    const uses = src.split("\n").filter((l) => /\bmonthLoss\b/.test(l)).map((l) => l.trim());
+    expect(uses).toEqual([
+      "const [monthLoss, setMonthLoss] = useState<CalendarMonthLoss | null>(null);",
+      '{incomeView === "current" && (profitStats.length > 0 || monthLoss) && (',
+      "{monthLoss && <MoneyLostCard loss={monthLoss} />}",
+    ]);
+    // The CSV and the totals are built without it.
+    expect(src).toMatch(/buildEarningsCsv\(filteredEarnings, data\?\.campaignEarnings \?\? \[\]\)/);
   });
 });

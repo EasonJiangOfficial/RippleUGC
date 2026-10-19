@@ -4,9 +4,15 @@ import { FinancesEarningsCalendarHarness } from "./FinancesEarningsCalendarHarne
 
 /**
  * Visual-verification harness for the Finances money calendar.
+ * `?state=empty`: a month with no earnings (every miss priced by fallback).
  * Gated out of production. Fixture only. No query.
  */
-export default function FinancesEarningsCalendarHarnessPage() {
+export default async function FinancesEarningsCalendarHarnessPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ state?: string }>;
+}) {
   if (process.env.NODE_ENV === "production") notFound();
-  return <FinancesEarningsCalendarHarness />;
+  const sp = await searchParams;
+  return <FinancesEarningsCalendarHarness empty={sp.state === "empty"} />;
 }

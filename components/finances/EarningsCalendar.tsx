@@ -9,10 +9,12 @@
  * latest contributing day (lib/finances/earnings-calendar.ts). Unknown
  * readings render the no-reading glyph, never a fake $0.
  *
- * Money Lost (owner, 2026-10-17): a second read of the trailing
- * LOSS_RATE_WINDOW_DAYS + month span prices each completed day's missed
- * daily-target videos (computeMissedEarnings). It is an ESTIMATE shown in red
- * and never joins a total; if that read fails the calendar renders without it.
+ * Money Lost (owner, 2026-10-17; dollars only since 2026-10-19): a second,
+ * all-time read up to the month's end prices each completed day's missed
+ * daily-target videos (computeMissedEarnings) at the first rate that exists
+ * (30-day, all-time, deal terms, creator, Ripple average). It is an ESTIMATE
+ * shown in red and never joins a total; if that read fails the calendar
+ * renders without it.
  */
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -26,7 +28,6 @@ import {
   TrendingDown,
   TrendingUp,
   Video,
-  VideoOff,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import {
@@ -43,7 +44,6 @@ import {
   formatDayMoney,
   formatLossMoney,
   formatLossMoneyCompact,
-  LOSS_RATE_WINDOW_DAYS,
   formatHighlightDate,
   formatLocalMonthHeading,
   localMonthKey,
@@ -336,15 +336,13 @@ export function EarningsCalendarView({
                 hint={t("calendar.loss.estimate")}
                 danger={model.loss.missed > 0}
                 value={
-                  model.loss.total > 0
+                  model.loss.missed > 0
                     ? fmtMoney(-model.loss.total)
-                    : model.loss.missed > 0
-                      ? t("calendar.day.missed", { count: model.loss.missed })
-                      : fmtMoney(0)
+                    : fmtMoney(0)
                 }
               />
             )}
-            {model.loss?.today?.amount != null && (
+            {model.loss?.today && model.loss.today.amount > 0 && (
               <p
                 role="status"
                 data-testid="loss-nudge"
@@ -463,18 +461,13 @@ export function EarningsCalendarView({
 type T = ReturnType<typeof useEditorT<"earnings">>;
 
 function lossLabel(t: T, lost: DayLoss): string {
-  return lost.amount != null
-    ? t("calendar.day.lossAria", {
-        count: lost.missed,
-        amount: formatLossMoney(lost.amount),
-      })
-    : t("calendar.day.missed", { count: lost.missed });
+  return t("calendar.day.lossAria", { amount: formatLossMoney(lost.amount) });
 }
 
 /**
- * The red line under a day's earnings. Priced: "-$52.50 lost" from sm up; the
- * 390 cell is ~27px wide, so there it is whole dollars ("-$53", "-$1.2k"). Unpriced (no rate on any
- * deal): the missed count, never a made-up dollar amount.
+ * The red line under a day's earnings: "-$52.50 lost" from sm up; the 390
+ * cell is ~27px wide, so there it is whole dollars ("-$53", "-$1.2k"). Always
+ * money, never a missed-video count (owner, 2026-10-19).
  */
 function DayLossLine({ lost, t }: { lost: DayLoss; t: T }) {
   const label = lossLabel(t, lost);
@@ -487,28 +480,14 @@ function DayLossLine({ lost, t }: { lost: DayLoss; t: T }) {
       className="whitespace-nowrap text-[9px] font-semibold tabular-nums leading-tight sm:truncate sm:text-[10px]"
       style={{ color: LOSS }}
     >
-      {lost.amount != null ? (
-        <>
-          <span className="tracking-tight sm:hidden">
-            {formatLossMoneyCompact(lost.amount)}
-          </span>
-          <span className="hidden sm:inline">{formatLossMoney(lost.amount)}</span>
-          <span className="hidden font-medium sm:inline">
-            {" "}
-            {t("calendar.day.lostCue")}
-          </span>
-        </>
-      ) : (
-        <>
-          <span className="inline-flex items-center gap-0.5 sm:hidden">
-            <VideoOff className="h-2.5 w-2.5" aria-hidden="true" />
-            {lost.missed}
-          </span>
-          <span className="hidden sm:inline">
-            {t("calendar.day.missed", { count: lost.missed })}
-          </span>
-        </>
-      )}
+      <span className="tracking-tight sm:hidden">
+        {formatLossMoneyCompact(lost.amount)}
+      </span>
+      <span className="hidden sm:inline">{formatLossMoney(lost.amount)}</span>
+      <span className="hidden font-medium sm:inline">
+        {" "}
+        {t("calendar.day.lostCue")}
+      </span>
     </span>
   );
 }
@@ -579,6 +558,7 @@ interface LossPayload {
   earnings?: CalendarEarningRow[];
   contentRows?: CalendarContentRow[];
   dealTargets?: CalendarDealTarget[];
+  platformAvgPerVideo?: number | null;
 }
 
 /** What the page's "Money Lost" card reads from the displayed month. */
@@ -614,18 +594,13 @@ export function EarningsCalendar({
     params.set("end", end.toISOString());
     if (campaignId) params.set("campaignId", campaignId);
 
-    // The rate behind each day's loss looks back LOSS_RATE_WINDOW_DAYS, so
-    // the loss read starts that far before the month. Its own request: the
-    // month read's totals (and its bonus re-match) must stay month-scoped.
+    // The rate behind each day's loss falls back to the deal's and the
+    // creator's ALL-TIME average, so the loss read has no start. Its own
+    // request: the month read's totals (and its bonus re-match) must stay
+    // month-scoped. lossRates=1 adds Ripple's average, the last fallback.
     const lossParams = new URLSearchParams(params);
-    lossParams.set(
-      "start",
-      new Date(
-        start.getFullYear(),
-        start.getMonth(),
-        start.getDate() - (LOSS_RATE_WINDOW_DAYS - 1),
-      ).toISOString(),
-    );
+    lossParams.delete("start");
+    lossParams.set("lossRates", "1");
     const lossRead: Promise<LossPayload | null> = fetch(
       `/api/finances?${lossParams}`,
     )
@@ -660,6 +635,7 @@ export function EarningsCalendar({
                 contentRows: Array.isArray(lossData.contentRows)
                   ? lossData.contentRows
                   : [],
+                platformAvgPerVideo: lossData.platformAvgPerVideo,
               })
             : null;
         setModel(
