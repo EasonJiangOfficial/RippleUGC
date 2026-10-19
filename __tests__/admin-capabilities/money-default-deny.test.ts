@@ -83,6 +83,7 @@ describe("a refusal writes NOTHING — the guard precedes every database call", 
     "app/api/admin/escrow/[brandId]/adjust/route.ts",
     "app/api/admin/brand-billing/invoice/route.ts",
     "app/api/admin/credits/[userId]/route.ts",
+    "app/api/admin/posts/[id]/snapchat-refund/route.ts",
     "app/api/admin/impersonate/route.ts",
   ];
 

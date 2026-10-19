@@ -114,6 +114,10 @@ export const SWELLO_REFUSAL_COPY = {
   STALE: "This post was not sent in time. Schedule it again.",
   DEVICE_ERROR: `The posting partner had a device problem with this post. Schedule it again. ${SUPPORT}`,
   CANCELLED: "The posting partner cancelled this post.",
+  // Ours: a Snapchat post still not out a full stale window after its time
+  // (lib/swello/snapchat-not-landed.ts). Owner 2026-10-19: "if the post doesnt
+  // land on snaphcat refund the credits to the person".
+  SNAPCHAT_NOT_LANDED: "Snapchat didn't post this one. The credits for it are back.",
   // ── Swello warnings (409 needs_confirmation) ────────────────────────────
   POSTS_TOO_CLOSE: "This post is within 6 hours of another post on the same account.",
   OUTSIDE_POSTING_WINDOW: "This time is outside 8 AM to 2 AM Eastern.",
@@ -148,6 +152,7 @@ export function swelloRefusalCopy(code: string | null | undefined): string {
 const TRIAL_REEL_NO_CREDITS_COPY: Record<string, string> = {
   TRIAL_REEL_NOT_ELIGIBLE: "Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post.",
   TRIAL_REEL_DAILY_CAP: "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post.",
+  SNAPCHAT_NOT_LANDED: "Snapchat didn't post this one. Message support in your private Discord channel to get its credits back.",
 };
 /** swelloRefusalCopy, minus any "credits are back" claim for a trial reel. */
 export function swelloRefusalCopyNoCredits(code: string | null | undefined): string {

@@ -20,11 +20,13 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
-import { assertQaDatabase, boostedSlot, cleanupWorld, H, M, money, notices, params, RAW_CODE, request, row, schedules, seedPost, seedWorld, swelloError, SwelloSim, UNIT, type World } from "./helpers/boosted-lifecycle";
+import { assertQaDatabase, boostedSlot, cleanupWorld, H, logs, M, money, notices, params, RAW_CODE, request, row, schedules, seedPost, seedWorld, swelloError, SwelloSim, UNIT, type World } from "./helpers/boosted-lifecycle";
 import { accept, ledger } from "./helpers/boosted-money";
 
-const fx = vi.hoisted(() => ({ uid: "" }));
+const fx = vi.hoisted(() => ({ uid: "", sessionUser: null as null | { id: string; adminRole: string } }));
 vi.mock("@/lib/session", () => ({ requireSession: async () => ({ userId: fx.uid, error: null }) }));
+// The real admin gate (lib/admin-auth.ts) runs; only the NextAuth session is supplied.
+vi.mock("next-auth", async (original) => ({ ...(await original<typeof import("next-auth")>()), getServerSession: async () => (fx.sessionUser ? { user: fx.sessionUser } : null) }));
 vi.mock("@/lib/community", async (original) => ({ ...(await original<typeof import("@/lib/community")>()), resolveActingUserId: async () => ({ actingUserId: fx.uid, scopeOrgId: null, impersonating: false, error: null }) }));
 vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: async () => null }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true, retryAfterSec: 0 }), getClientIp: () => "127.0.0.1" }));
@@ -42,6 +44,9 @@ import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 import { swelloRefusalCopy, swelloRefusalCopyNoCredits } from "@/lib/swello/refusal-copy";
 import { DELETE as deletePost } from "@/app/api/posts/[id]/route";
+import { POST as adminSnapchatRefund } from "@/app/api/admin/posts/[id]/snapchat-refund/route";
+import { resetBoostedLimitsCache } from "@/lib/swello/capabilities";
+import { loadSwelloTargetDetails } from "@/lib/swello/target-schedule";
 
 assertQaDatabase();
 
@@ -51,6 +56,8 @@ let world: World | null = null;
 type Snap = { id: string; remote: number };
 
 beforeEach(() => {
+  resetBoostedLimitsCache();
+  fx.sessionUser = null;
   sim = new SwelloSim();
   vi.stubEnv("SWELLO_API_KEY", "synthetic-key");
   vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
@@ -221,5 +228,217 @@ describe("Snapchat costs 0.5 credits (owner 2026-10-19)", () => {
     await deletePost(request(`/api/posts/${pid}`, "DELETE"), params({ id: pid }));
     await syncSwelloPostStatuses();
     expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+// Owner 2026-10-19: "if the post doesnt land on snaphcat refund the credits to
+// the person". Live the same day: all six Snapchat posts in Swello's feed sat
+// "queued", late: true, 1-3 days past scheduled_for, never marked failed.
+const NOT_LANDED = "Snapchat didn't post this one. The credits for it are back.";
+/** Move Date only (Prisma's timers stay real). */
+const travelTo = (ms: number) => { vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true }); vi.setSystemTime(ms); };
+const snapPost = () => sim.posts.find(post => post.platform === "snapchat")!;
+const snapOp = async (pid: string, w: World & { snap: Snap }) => schedules((await row(pid)).swelloOperations).find(op => op.remoteAccountId === w.snap.remote)!;
+const failedNotices = async (w: World) => (await notices(w.uid)).filter(n => n.type === "POST_FAILED");
+const asAdmin = (w: World) => { fx.sessionUser = { id: w.admin, adminRole: "ADMIN" }; };
+const refundAsAdmin = async (pid: string, targetId: string) => { const res = await adminSnapchatRefund(request(`/api/admin/posts/${pid}/snapchat-refund`, "POST", { targetId }), params({ id: pid })); return { status: res.status, body: await res.json() as Record<string, unknown> }; };
+
+/** IG + TikTok + YouTube + Snapchat, all accepted by Swello and queued. */
+async function sentPost(w: World & { snap: Snap }) {
+  const pid = await trialReelPost(w);
+  expect(await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid })).toMatchObject({ status: "RECEIPT_PENDING" });
+  expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 0 });
+  return pid;
+}
+const staleAt = (hours = 24) => Date.parse(snapPost().scheduled_for) + hours * H + 5 * M;
+
+describe("R1: Swello reports the Snapchat target failed or cancelled", () => {
+  it.each([["failed", "stale"], ["cancelled", null]] as const)("%s (%s): its 0.5 comes back exactly once, siblings untouched", async (status, reason) => {
+    const w = await useWorld(true);
+    const pid = await sentPost(w);
+    Object.assign(snapPost(), { status, failure_reason: reason });
+    travelTo(Date.now() + 2 * M);
+    await syncSwelloPostStatuses();
+    let after = await row(pid);
+    expect(target(after, w.snap.id).status).toBe("FAILED");
+    for (const id of [w.accounts.INSTAGRAM.id, w.accounts.TIKTOK.id, w.accounts.YOUTUBE.id]) expect(target(after, id).status).toBe("SCHEDULED");
+    const op = await snapOp(pid, w);
+    expect(await ledger(w.uid, pid)).toEqual([expect.objectContaining({ type: "DEBIT", credits: 4 * UNIT }), expect.objectContaining({ type: "REFUND", credits: UNIT, key: `swello:share:${op.id}` })]);
+    travelTo(Date.now() + 2 * M);
+    await syncSwelloPostStatuses();
+    after = await row(pid);
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: UNIT });
+    expect(await failedNotices(w)).toHaveLength(1);
+    // Our own stale rule never fires on a row Swello already settled.
+    travelTo(staleAt(30));
+    await syncSwelloPostStatuses();
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: UNIT });
+    expect(sim.deleteCalls).toEqual([]);
+  });
+});
+
+describe("R2: a Snapchat target still not out 24h after its time is settled NOT LANDED", () => {
+  it("+23h untouched; +24h FAILED with the copy, one 0.5 refund, one notice, a DELETE; siblings stay; a second run pays nothing", async () => {
+    const w = await useWorld(true);
+    const pid = await sentPost(w);
+    const op = await snapOp(pid, w);
+    travelTo(staleAt(23));
+    await syncSwelloPostStatuses();
+    expect(target(await row(pid), w.snap.id).status).toBe("SCHEDULED");
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 0 });
+
+    travelTo(staleAt(24));
+    await syncSwelloPostStatuses();
+    let after = await row(pid);
+    expect(target(after, w.snap.id).status).toBe("FAILED");
+    // Every non-Snapchat target is just as late and untouched.
+    for (const id of [w.accounts.INSTAGRAM.id, w.accounts.TIKTOK.id, w.accounts.YOUTUBE.id]) expect(target(after, id).status).toBe("SCHEDULED");
+    expect(after.status).toBe("SCHEDULED");
+    expect(await ledger(w.uid, pid)).toEqual([expect.objectContaining({ type: "DEBIT", credits: 4 * UNIT }), expect.objectContaining({ type: "REFUND", credits: UNIT, key: `swello:share:${op.id}` })]);
+    const told = await failedNotices(w);
+    expect(told).toEqual([expect.objectContaining({ title: "Your Boosted post did not go out on Snapchat", body: NOT_LANDED, dedupeKey: `swello-failed:${op.id}` })]);
+    expect(told[0].body).not.toMatch(RAW_CODE);
+    expect((await logs(pid)).map(l => l.message)).toContain(NOT_LANDED);
+    // Best-effort cancel of the Snapchat content only.
+    expect(sim.deleteCalls.map(call => call.path)).toEqual([`/v1/schedule/${snapPost().content_id}`]);
+    expect(snapPost().status).toBe("cancelled");
+    expect((await logs(pid)).some(l => /taken off the posting partner's schedule/.test(l.message))).toBe(true);
+    // The post page carries the sentence and the refund for this target.
+    const detail = (await loadSwelloTargetDetails([{ id: pid, userId: w.uid, campaignId: w.cid, publishTransport: after.publishTransport }])).get(pid)!.get(w.snap.id)!;
+    expect(detail).toMatchObject({ providerNote: NOT_LANDED, shareRefunded: true });
+    expect((await loadSwelloTargetDetails([{ id: pid, userId: w.uid, campaignId: w.cid, publishTransport: after.publishTransport }])).get(pid)!.get(w.accounts.TIKTOK.id)).not.toHaveProperty("providerNote");
+
+    // Run twice (and once more after Swello's own "cancelled" echo): no double refund.
+    for (let i = 0; i < 2; i++) { travelTo(Date.now() + 2 * M); await syncSwelloPostStatuses(); }
+    after = await row(pid);
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: UNIT });
+    expect(await failedNotices(w)).toHaveLength(1);
+    expect(sim.deleteCalls).toHaveLength(1);
+    expect((await snapOp(pid, w)).refusalCode).toBe("SNAPCHAT_NOT_LANDED");
+  });
+
+  it("Swello's live stale_after_hours wins over 24: at +25h of a 48h window nothing settles", async () => {
+    const w = await useWorld(null);
+    const pid = await trialReelPost(w, { snapchatOnly: true });
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
+    travelTo(staleAt(25));
+    sim.once("GET", () => new Response(JSON.stringify({ data: { limits: { spacing_warning_hours: 6, min_lead_hours: 2, max_days_out: 120, posting_window_et: { open: "08:00", close: "02:00" }, timezone: "America/New_York", stale_after_hours: 48 } } }), { status: 200, headers: { "content-type": "application/json" } }), /^\/v1\/capabilities$/);
+    await syncSwelloPostStatuses();
+    expect(target(await row(pid), w.snap.id).status).toBe("SCHEDULED");
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: 0 });
+    expect(sim.calls.some(call => call.path === "/v1/capabilities")).toBe(true);
+  });
+
+  it("a locked cancel (423) is logged and still refunds; if Swello then posts it, it is PUBLISHED, still refunded, never re-charged", async () => {
+    const w = await useWorld(null);
+    const pid = await trialReelPost(w, { snapchatOnly: true });
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
+    sim.once("DELETE", () => swelloError(423, "locked"), /^\/v1\/schedule\/\d+$/);
+    travelTo(staleAt());
+    await syncSwelloPostStatuses();
+    let after = await row(pid);
+    expect(target(after, w.snap.id).status).toBe("FAILED");
+    expect(after.status).toBe("FAILED");
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+    expect(sim.deleteCalls).toHaveLength(1);
+    expect(snapPost().status).toBe("queued");
+    expect(await logs(pid)).toContainEqual(expect.objectContaining({ level: "WARN", message: expect.stringContaining("could not be taken off the posting partner's schedule (it is locked)") }));
+    expect(await failedNotices(w)).toHaveLength(1);
+
+    // Swello posts it anyway.
+    Object.assign(snapPost(), { status: "posted", posted_at: new Date(Date.now() - M).toISOString(), url: "https://www.snapchat.com/spotlight/SyntheticSpot2" });
+    travelTo(Date.now() + 2 * M);
+    await syncSwelloPostStatuses();
+    after = await row(pid);
+    expect(target(after, w.snap.id).status).toBe("PUBLISHED");
+    expect(after.status).toBe("PUBLISHED");
+    expect(await ledger(w.uid, pid)).toEqual([expect.objectContaining({ type: "DEBIT", credits: UNIT }), expect.objectContaining({ type: "REFUND", credits: UNIT })]);
+    expect(await logs(pid)).toContainEqual(expect.objectContaining({ level: "WARN", message: expect.stringContaining("went out after all, after its credits were returned. They stay returned.") }));
+    travelTo(Date.now() + 2 * M);
+    await syncSwelloPostStatuses();
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+    expect(sim.deleteCalls).toHaveLength(1);
+  });
+
+  it("a Snapchat target posted in time is untouched, however late the sync runs", async () => {
+    const w = await useWorld(null);
+    const pid = await trialReelPost(w, { snapchatOnly: true });
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
+    travelTo(Date.parse(snapPost().scheduled_for) + 10 * M);
+    Object.assign(snapPost(), { status: "posted", posted_at: new Date(Date.now() - 5 * M).toISOString() });
+    await syncSwelloPostStatuses();
+    expect(target(await row(pid), w.snap.id).status).toBe("PUBLISHED");
+    travelTo(staleAt(30));
+    await syncSwelloPostStatuses();
+    expect(target(await row(pid), w.snap.id).status).toBe("PUBLISHED");
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: 0 });
+    expect(sim.deleteCalls).toEqual([]);
+    expect(await failedNotices(w)).toEqual([]);
+  });
+});
+
+describe("R3: an admin refunds a Snapchat target's credits (limited reach)", () => {
+  it("posted but hidden: the admin refunds 0.5 once; statuses stay; the log names the admin", async () => {
+    const w = await useWorld(null);
+    const pid = await trialReelPost(w, { snapchatOnly: true });
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
+    Object.assign(snapPost(), { status: "posted", posted_at: new Date(Date.now() - M).toISOString() });
+    travelTo(Date.now() + 2 * M);
+    await syncSwelloPostStatuses();
+    const snapTarget = target(await row(pid), w.snap.id);
+    expect(snapTarget.status).toBe("PUBLISHED");
+    asAdmin(w);
+    expect(await refundAsAdmin(pid, snapTarget.id)).toEqual({ status: 200, body: { status: "REFUNDED", credits: UNIT } });
+    const after = await row(pid);
+    expect(after.status).toBe("PUBLISHED");
+    expect(target(after, w.snap.id).status).toBe("PUBLISHED");
+    const op = await snapOp(pid, w);
+    expect(await ledger(w.uid, pid)).toEqual([expect.objectContaining({ type: "DEBIT", credits: UNIT }), expect.objectContaining({ type: "REFUND", credits: UNIT, key: `swello:share:${op.id}` })]);
+    expect(await logs(pid)).toContainEqual(expect.objectContaining({ message: `Boosted posting: Ripple support (admin ${w.admin}) returned the ${UNIT} credits for @fixture_snapchat on Snapchat.` }));
+    expect(await refundAsAdmin(pid, snapTarget.id)).toEqual({ status: 200, body: { status: "ALREADY_REFUNDED", credits: 0 } });
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+    expect((await loadSwelloTargetDetails([{ id: pid, userId: w.uid, campaignId: w.cid, publishTransport: after.publishTransport }])).get(pid)!.get(w.snap.id)).toMatchObject({ shareRefunded: true, providerNote: null });
+  });
+
+  it("R2 then admin: the admin's refund pays nothing", async () => {
+    const w = await useWorld(null);
+    const pid = await trialReelPost(w, { snapchatOnly: true });
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
+    travelTo(staleAt());
+    await syncSwelloPostStatuses();
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+    asAdmin(w);
+    expect(await refundAsAdmin(pid, target(await row(pid), w.snap.id).id)).toEqual({ status: 200, body: { status: "ALREADY_REFUNDED", credits: 0 } });
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+  });
+
+  it("admin then R2: the stale settlement pays nothing more, and still tells the creator once", async () => {
+    const w = await useWorld(null);
+    const pid = await trialReelPost(w, { snapchatOnly: true });
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
+    asAdmin(w);
+    expect((await refundAsAdmin(pid, target(await row(pid), w.snap.id).id)).body).toEqual({ status: "REFUNDED", credits: UNIT });
+    expect(target(await row(pid), w.snap.id).status).toBe("SCHEDULED");
+    travelTo(staleAt());
+    await syncSwelloPostStatuses();
+    expect(target(await row(pid), w.snap.id).status).toBe("FAILED");
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+    expect((await ledger(w.uid, pid)).filter(e => e.type === "REFUND")).toHaveLength(1);
+    expect(await failedNotices(w)).toEqual([expect.objectContaining({ body: NOT_LANDED })]);
+  });
+
+  it("a non-admin is forbidden and nothing moves; a non-Snapchat target is refused", async () => {
+    const w = await useWorld(true);
+    const pid = await sentPost(w);
+    const snapTarget = target(await row(pid), w.snap.id);
+    fx.sessionUser = { id: w.uid, adminRole: "USER" };
+    expect((await refundAsAdmin(pid, snapTarget.id)).status).toBe(403);
+    fx.sessionUser = null;
+    expect((await refundAsAdmin(pid, snapTarget.id)).status).toBe(401);
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 0 });
+    asAdmin(w);
+    expect(await refundAsAdmin(pid, target(await row(pid), w.accounts.TIKTOK.id).id)).toMatchObject({ status: 400, body: { code: "NOT_SNAPCHAT" } });
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 0 });
   });
 });

@@ -13,7 +13,7 @@ const REASONS = {
   SwelloConfirmationRefusal: ["NOT_FOUND", "DISABLED", "STALE_CONFIRMATION"],
   dispatchSkipped: ["DISABLED_OR_UNCONFIGURED", "NOT_FOUND", "UNSUPPORTED_INTENT", "INVALID_BINDING", "LEAD_TIME", "NOT_CLAIMED", "SCOPE_CHANGED", "NOT_AUTHORIZED"],
   cancelPendingBlocked: ["NOT_FOUND", "NOT_PENDING", "OPERATIONS_EXIST", "EDITOR_ACTIVE", "STATE_CHANGED", "HAS_FOOTAGE"],
-  storedRefusalCodes: ["NOT_RECEIVED", "CONFIRMATION_EXPIRED", "CANCELLED_BEFORE_SEND", "SIBLING_REFUSED", "NOT_LIVE", "SUPERSEDED", "NOT_SENT", "CANCELLED", "NEEDS_CONFIRMATION", "UNAUTHORIZED", "REMOTE_NOT_FOUND", "RATE_LIMITED", "TEMPORARILY_UNAVAILABLE", "LOCKED", "MEDIA_EXPIRED", "LEAD_TIME"],
+  storedRefusalCodes: ["NOT_RECEIVED", "CONFIRMATION_EXPIRED", "CANCELLED_BEFORE_SEND", "SIBLING_REFUSED", "NOT_LIVE", "SUPERSEDED", "NOT_SENT", "CANCELLED", "NEEDS_CONFIRMATION", "UNAUTHORIZED", "REMOTE_NOT_FOUND", "RATE_LIMITED", "TEMPORARILY_UNAVAILABLE", "LOCKED", "MEDIA_EXPIRED", "LEAD_TIME", "SNAPCHAT_NOT_LANDED"],
   swello400: ["no_accounts", "too_many_accounts", "unknown_account", "account_unschedulable", "missing_caption", "invalid_scheduled_for", "scheduled_in_past", "scheduled_too_soon", "scheduled_too_far", "video_unreachable", "video_not_a_file", "video_too_large", "trial_reel_not_eligible", "trial_reel_daily_cap"],
   swelloFailureReason: ["media_rejected", "account_unavailable", "platform_rejected", "stale", "device_error"],
   swelloWarnings: ["posts_too_close", "outside_posting_window", "drive_url", "facebook_not_linked", "duplicate_video"],

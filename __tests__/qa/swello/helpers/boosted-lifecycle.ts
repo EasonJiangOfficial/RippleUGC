@@ -39,6 +39,20 @@ export function boostedSlot(minLeadMs: number, from = Date.now()): Date {
   return new Date(t);
 }
 
+const etClock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "numeric", hourCycle: "h23" });
+/** The next whole minute at or after `from` whose ET wall clock reads
+ * `hour`:`minute`. A test that offsets several slots from one slot pins its
+ * clock with this, so the posting window cannot fold two of them onto the
+ * next morning's 10:00 (they did after about 17:00 ET). */
+export function nextEtTime(hour: number, minute = 0, from = Date.now()): number {
+  let t = Math.ceil(from / M) * M;
+  for (let i = 0; i < 49 * 60; i++, t += M) {
+    const [h, m] = etClock.formatToParts(new Date(t)).filter(part => part.type === "hour" || part.type === "minute").map(part => Number(part.value));
+    if (h === hour && m === minute) return t;
+  }
+  throw Error(`no ${hour}:${minute} ET within two days`);
+}
+
 /** A held Boosted post's slot. The save door refuses a held time under
  * HELD_BOOSTED_MIN_LEAD_MS (4h10m, #1802), so a bare `boostedSlot(4 * H)`
  * failed whenever now + 4h landed inside the window (about 06:00-18:00 ET).

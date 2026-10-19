@@ -12,6 +12,11 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/boosted-snapchat-not-landed/harness-not-landed",
+      label:
+        "Boosted Snapchat not landed — the post page with Snapchat settled FAILED and its credits back (creator view); /harness-admin-limited is the admin's Refund Snapchat credits control",
+    },
+    {
       href: "/review/harness/boosted-snapchat-admin",
       label:
         "Boosted Snapchat + trial reels — deal cards with Snapchat empty (dashed) and attached, Admin > Boosted accounts with and without a Snapchat row, and the credit calculator (?state=cards-empty|cards-attached|admin-empty|admin-attached|calculator)",

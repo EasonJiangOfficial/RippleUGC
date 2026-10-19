@@ -244,6 +244,19 @@ const SURFACES: Surface[] = [
     },
   },
   { slug: "boosted-snapchat-admin-stats", path: "/review/harness/boosted-snapchat-admin?state=stats", settleMs: 1200 },
+  // ═══ Snapchat that never lands + admin refund (owner 2026-10-19) ══════════
+  { slug: "boosted-snapchat-not-landed", path: "/review/harness/boosted-snapchat-not-landed/harness-not-landed", settleMs: 1200 },
+  { slug: "boosted-snapchat-admin-refund-before", path: "/review/harness/boosted-snapchat-not-landed/harness-admin-limited", settleMs: 1200 },
+  {
+    slug: "boosted-snapchat-admin-refund-after",
+    path: "/review/harness/boosted-snapchat-not-landed/harness-admin-limited",
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.getByRole("button", { name: "Refund Snapchat credits" }).click();
+      await page.getByText("Snapchat credits refunded.").waitFor();
+      await page.waitForTimeout(600);
+    },
+  },
   { slug: "boosted-snapchat-live-email", path: "/review/harness/boosted-snapchat-live-email", settleMs: 600 },
   { slug: "boosted-deal-cost-snapchat", path: "/review/harness/boosted-deal-cost-snapchat", settleMs: 800 },
   {

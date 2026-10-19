@@ -66,6 +66,8 @@ const ROUTE_GRANTS: Record<string, string[]> = {
   "app/api/admin/users/route.ts": ["manage.destructive"],
   "app/api/admin/brands/route.ts": ["manage.destructive"],
   "app/api/admin/credits/[userId]/route.ts": ["manage.credits"],
+  // Returns one Boosted post's Snapchat share (limited reach): a money action.
+  "app/api/admin/posts/[id]/snapchat-refund/route.ts": ["manage.credits"],
   // One read route, two views: creator money requires the credit grant;
   // editor work/pay requires the editor page grant.
   "app/api/admin/people/[userId]/route.ts": ["manage.credits", "page:editors"],

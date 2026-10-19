@@ -20,7 +20,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
 import {
-  assertQaDatabase, boostedSlot, heldSlot, cleanupWorld, foreignRow, H, logs, M, money, needsConfirmation, notices, params, RAW_CODE, request, row,
+  assertQaDatabase, boostedSlot, heldSlot, nextEtTime, cleanupWorld, foreignRow, H, logs, M, money, needsConfirmation, notices, params, RAW_CODE, request, row,
   schedules, seedPost, seedWorld, swelloError, SwelloSim, targetStatuses, UNIT, type SimCall, type World,
 } from "./helpers/boosted-lifecycle";
 
@@ -72,6 +72,12 @@ const read = async (res: Response) => ({ status: res.status, body: await res.jso
 /** Move the clock (Date only; Prisma's own timers stay real). */
 const travel = (ms: number) => { vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true }); vi.setSystemTime(Date.now() + ms); };
 
+/** These tests offset slots hours apart from a 5h slot. Start them at 08:00 ET
+ * so every slot lands inside the 10:00-22:59 window on one day, whatever the
+ * real clock says (after ~17:00 ET two of them snapped to the same next-day
+ * 10:00 and the run went red at night). */
+const atEtMorning = () => travel(nextEtTime(8) - Date.now());
+
 /** `lead` from now, inside Boosted posting hours: the clock travels first when
  * the posting window would push now+lead to the next morning. */
 function soonInWindow(lead: number): Date {
@@ -97,6 +103,9 @@ async function heldAtSwello(w: World, at: Date, extra: { editorCut?: boolean; re
 }
 
 beforeEach(() => {
+  // Proof seam: QA_CLOCK_ET=HH:MM starts every test at that ET wall time.
+  const clock = process.env.QA_CLOCK_ET?.match(/^(\d\d):(\d\d)$/);
+  if (clock) travel(nextEtTime(Number(clock[1]), Number(clock[2])) - Date.now());
   sim = new SwelloSim();
   fx.queue.mockReset(); fx.sheet.mockReset();
   vi.stubEnv("SWELLO_API_KEY", "synthetic-key");
@@ -1047,6 +1056,7 @@ describe("a held post's Change Time reaches Swello and moves its approval deadli
   });
 
   it("two Change Times at once (Promise.all): one live final intent per account, and Swello holds the time Ripple shows", async () => {
+    atEtMorning();
     const w = await useWorld();
     const at = boostedSlot(5 * H);
     const { pid } = await heldAtSwello(w, at);
@@ -1421,6 +1431,7 @@ describe("a Change Time Swello answered 429/503 is sent again by the 2-minute ti
   });
 
   it("a newer edit supersedes a parked one: the stale edit is never sent, and nobody is told it failed", async () => {
+    atEtMorning();
     const w = await useWorld();
     const at = boostedSlot(5 * H);
     const pid = await scheduledAtSwelloPost(w, at);
@@ -1442,6 +1453,7 @@ describe("a Change Time Swello answered 429/503 is sent again by the 2-minute ti
   });
 
   it("a newer edit saved while the resend's GET check is in flight wins: the stale edit is not sent", async () => {
+    atEtMorning();
     const w = await useWorld();
     const at = boostedSlot(5 * H);
     const pid = await scheduledAtSwelloPost(w, at);

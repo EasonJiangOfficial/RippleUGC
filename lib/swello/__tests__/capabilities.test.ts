@@ -19,7 +19,13 @@ describe("Swello capabilities", () => {
     const fetch = vi.fn(async () => ok(live({ spacing_warning_hours: 4, posting_window_et: { open: "09:00", close: "01:00" } })));
     const limits = await getBoostedLimits({ fetch, now: () => 0 });
     expect(fetch).toHaveBeenCalledWith("https://api.swello.ai/v1/capabilities", expect.objectContaining({ method: "GET" }));
-    expect(limits).toEqual({ spacingHours: 4, windowOpen: "09:00", windowClose: "01:00", timezone: "America/New_York", minLeadHours: 2, maxDaysOut: 120, source: "live" });
+    expect(limits).toEqual({ spacingHours: 4, windowOpen: "09:00", windowClose: "01:00", timezone: "America/New_York", minLeadHours: 2, maxDaysOut: 120, staleAfterHours: 24, source: "live" });
+  });
+
+  it("reads stale_after_hours (the Snapchat not-landed window), 24 when absent", async () => {
+    expect(parseBoostedLimits(live({ stale_after_hours: 36 }))?.staleAfterHours).toBe(36);
+    expect(parseBoostedLimits(live())?.staleAfterHours).toBe(24);
+    expect(parseBoostedLimits(live({ stale_after_hours: -1 }))).toBeNull();
   });
 
   it("caches for the TTL, then reads again", async () => {
