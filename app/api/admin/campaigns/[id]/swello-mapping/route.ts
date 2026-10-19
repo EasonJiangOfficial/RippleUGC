@@ -57,7 +57,7 @@ export const GET = routeHandler("admin/campaigns/[id]/swello-mapping GET", async
     if (!campaign || campaign.archivedAt || campaign.fulfilment !== "BOOSTED" || !isCreatorCapable(campaign.user)) return unavailable("campaign_unavailable");
     const mapping = await prisma.swelloCreatorMapping.findUnique({ where: { campaignId }, select: {
       creatorUserId: true, remoteCreatorId: true, revokedAt: true, lastSyncedAt: true,
-      accounts: { take: 100, orderBy: { id: "asc" }, select: { id: true, platform: true, remoteAccountId: true, schedulable: true, unschedulableReason: true,
+      accounts: { take: 100, orderBy: { id: "asc" }, select: { id: true, platform: true, remoteAccountId: true, schedulable: true, unschedulableReason: true, trialReelEligible: true,
         connectedAccount: { select: { id: true, username: true, userId: true, campaignId: true, disconnectedAt: true, provider: true, providerAccountId: true } },
       } },
     } });
@@ -68,7 +68,7 @@ export const GET = routeHandler("admin/campaigns/[id]/swello-mapping GET", async
       accounts: mapping.accounts.map(a => {
         const c = a.connectedAccount;
         const disconnected = !c || c.disconnectedAt || c.userId !== campaign.userId || c.campaignId !== campaignId || c.providerAccountId !== String(a.remoteAccountId) || !partnerIds.has(c.id);
-        return { id: a.id, platform: a.platform, username: c?.username ?? null, state: disconnected ? "disconnected" : a.schedulable ? "ready" : "waiting", reason: disconnected ? null : a.unschedulableReason };
+        return { id: a.id, platform: a.platform, username: c?.username ?? null, state: disconnected ? "disconnected" : a.schedulable ? "ready" : "waiting", reason: disconnected ? null : a.unschedulableReason, trialReelEligible: a.trialReelEligible };
       }),
     } : null }, { headers: { "Cache-Control": "no-store" } });
   } catch {

@@ -181,10 +181,10 @@ describe("describeCreditEntry stays TOTAL over an open action set", () => {
     );
     expect(
       describeCreditEntry({ type: "DEBIT", action: "PREMIUM_POST", unitCount: 3 }),
-    ).toBe("Premium post to 3 platforms");
+    ).toBe("Boosted post to 3 platforms");
     expect(
       describeCreditEntry({ type: "DEBIT", action: "PREMIUM_POST", unitCount: 1 }),
-    ).toBe("Premium post");
+    ).toBe("Boosted post");
     expect(
       describeCreditEntry({ type: "DEBIT", action: "BOOSTED_CAMPAIGN", unitCount: 1 }),
     ).toBe("Boosted campaign");

@@ -270,6 +270,8 @@ export async function GET(req: NextRequest) {
     failedPostUsers,
     instagramPosts,
     tiktokPosts,
+    facebookPosts,
+    snapchatPosts,
     active7d,
     active30d,
     postsPerDay,
@@ -316,6 +318,19 @@ export async function GET(req: NextRequest) {
     prisma.postTarget.count({
       where: {
         connectedAccount: { platform: "TIKTOK" },
+        scheduledPost: { createdAt: { gte: rangeStart } },
+      },
+    }),
+    // Facebook and Snapchat (Boosted-only) posts, so the breakdown misses no platform.
+    prisma.postTarget.count({
+      where: {
+        connectedAccount: { platform: "FACEBOOK" },
+        scheduledPost: { createdAt: { gte: rangeStart } },
+      },
+    }),
+    prisma.postTarget.count({
+      where: {
+        connectedAccount: { platform: "SNAPCHAT" },
         scheduledPost: { createdAt: { gte: rangeStart } },
       },
     }),
@@ -493,6 +508,8 @@ export async function GET(req: NextRequest) {
     platformBreakdown: [
       { platform: "Instagram", posts: instagramPosts },
       { platform: "TikTok", posts: tiktokPosts },
+      { platform: "Facebook", posts: facebookPosts },
+      { platform: "Snapchat", posts: snapchatPosts },
     ],
     userGrowth,
   });

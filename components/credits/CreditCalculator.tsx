@@ -12,7 +12,7 @@ import { calculateCreditUsage, calculateBrandQuote, CALCULATOR_PLATFORMS, type B
 import { priceCredits } from "@/lib/credits/rates";
 import type { CreditCalculatorEconomicsPayload } from "@/lib/admin/credit-plan-economics-contract";
 
-const names: Record<CalculatorPlatform, string> = { TIKTOK: "TikTok", INSTAGRAM: "Instagram", YOUTUBE: "YouTube", FACEBOOK: "Facebook" };
+const names: Record<CalculatorPlatform, string> = { TIKTOK: "TikTok", INSTAGRAM: "Instagram", YOUTUBE: "YouTube", FACEBOOK: "Facebook", SNAPCHAT: "Snapchat" };
 const number = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 const dollars = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
 const cents = (value: number) => dollars(value / 100);
@@ -29,7 +29,7 @@ export function CreditCalculator({
   const [editedVideos, setEditedVideos] = useState("0");
   const [extraBoostedDeals, setExtraBoostedDeals] = useState("0");
   const [mode, setMode] = useState<CalculatorMode>("BOOSTED");
-  const [platforms, setPlatforms] = useState<CalculatorPlatform[]>([...CALCULATOR_PLATFORMS]);
+  const [platforms, setPlatforms] = useState<CalculatorPlatform[]>(CALCULATOR_PLATFORMS.filter(p => p !== "SNAPCHAT"));
   const [economics, setEconomics] = useState<CreditCalculatorEconomicsPayload | null>(initialEconomics);
   const [economicsError, setEconomicsError] = useState(false);
   const [assumptions, setAssumptions] = useState<BrandAssumptions>(() => ({ creatorCount: "1", minPerDay: "1", selectedPerDay: "2", maxPerDay: "4", daysPerMonth: "30", editingPercent: "0", postingCost: initialEconomics ? String(initialEconomics.directCosts.premiumPostDestinationCents / 100) : "", creatorSetCost: initialEconomics ? String(initialEconomics.directCosts.boostedAccountSetMonthCents / 100) : "", editingCost: initialEconomics ? (initialEconomics.directCosts.editCents / 100).toFixed(2) : "", marginPercent: "50", postingPrice: "1.60", creatorSetPrice: "50", editingPrice: "7" }));

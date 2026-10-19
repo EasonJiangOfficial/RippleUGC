@@ -1,6 +1,7 @@
 import { CREDIT_RATE_VERSION, priceCredits } from "./rates";
 
-export const CALCULATOR_PLATFORMS = ["TIKTOK", "INSTAGRAM", "YOUTUBE", "FACEBOOK"] as const;
+// SNAPCHAT is Boosted-only (0.5 credits like every platform, owner 2026-10-19).
+export const CALCULATOR_PLATFORMS = ["TIKTOK", "INSTAGRAM", "YOUTUBE", "FACEBOOK", "SNAPCHAT"] as const;
 export type CalculatorPlatform = typeof CALCULATOR_PLATFORMS[number];
 export type CalculatorMode = "NATIVE" | "BOOSTED";
 export type CalculatorInput = {
@@ -36,6 +37,7 @@ export function calculateCreditUsage(input: CalculatorInput) {
   const platforms = new Set(input.platforms);
   if (!platforms.size || [...platforms].some(p => !(CALCULATOR_PLATFORMS as readonly string[]).includes(p))) errors.platforms = "Choose at least one supported platform.";
   if (input.mode === "BOOSTED" && platforms.has("FACEBOOK") && !platforms.has("INSTAGRAM")) errors.platforms = "Boosted Facebook crossposting requires Instagram. Select Instagram too.";
+  if (input.mode === "NATIVE" && platforms.has("SNAPCHAT")) errors.platforms = "Snapchat posts only through Boosted posting. Clear Snapchat, or choose Boosted.";
   if (Object.keys(errors).length) return { ok: false as const, errors };
 
   const billableDestinations = input.mode === "BOOSTED" ? platforms.size : 0;
