@@ -12,7 +12,7 @@
  * its post `failure_reason`s, its warning codes, and our own settlements.
  * Lookup is case-insensitive, so Swello's lower_snake codes resolve too.
  */
-import { BOOSTED_DEAL_UNCOVERED_MESSAGE } from "@/lib/plan/boosted-campaigns";
+import { BOOSTED_DEAL_UNCOVERED_MESSAGE, BOOSTED_DEAL_UNPAID_MESSAGE } from "@/lib/plan/boosted-campaigns";
 
 const RESCHEDULE = "Pick a new time to send it again.";
 const REFRESH = "Refresh the post and try again.";
@@ -39,6 +39,8 @@ export const SWELLO_REFUSAL_COPY = {
   // One sentence for every door, with both ways out.
   PLAN_INELIGIBLE: BOOSTED_DEAL_UNCOVERED_MESSAGE,
   BOOSTED_DEAL_UNCOVERED: BOOSTED_DEAL_UNCOVERED_MESSAGE,
+  // The plan includes it; only the monthly charge has not gone through.
+  BOOSTED_DEAL_UNPAID: BOOSTED_DEAL_UNPAID_MESSAGE,
   LOCKED: "This post is about to go out, so the posting partner has locked it. It can no longer be changed.",
   SCOPE_CHANGED: `This post's Boosted account changed. ${REFRESH}`,
   UNAVAILABLE: `This change could not be finished right now. ${REFRESH}`,

@@ -219,6 +219,8 @@ interface CampaignOption {
   fulfilment?: "NORMAL" | "BOOSTED" | null;
   /** ⛳ OWNER 2026-10-19: `false` when the plan no longer covers Boosted posting here. */
   boostedPostingCovered?: boolean | null;
+  /** Why it is uncovered: the plan, or an unpaid monthly charge. */
+  boostedPostingUncoveredReason?: "PLAN" | "UNPAID" | null;
   /**
    * Set when the creator picked Boosted but the partner call has not happened,
    * so `fulfilment` is still NORMAL and no charge has been made.
@@ -1342,6 +1344,8 @@ export function PlannerSlideout({
    * ANNOUNCED. Silent is the one thing it must not be.
    */
   const railSeedRef = useRef(rail);
+  /** True while the rail was moved to Normal for the creator (a paused deal). */
+  const autoRailRef = useRef(false);
   useEffect(() => {
     setSwelloSoundByAccount(previous => {
       const next = Object.fromEntries(Object.entries(previous).filter(([id]) => selectedAccounts.has(id) && validAccounts.some(account => account.id === id && usesSwelloDefaults(account))));
@@ -1386,7 +1390,8 @@ export function PlannerSlideout({
     setSwelloDefaultsByAccount({});
     resetSwelloInstagram();
     setSelectedAccounts(new Set(validAccounts.filter(preselectable).map((a) => a.id)));
-    toast.info(railSwitchNotice(rail));
+    if (!autoRailRef.current) toast.info(railSwitchNotice(rail));
+    autoRailRef.current = false;
     // `validAccounts` is a fresh array each render; the ref guard above is what
     // makes this fire once per actual flip rather than once per render.
   }, [open, boostLive, rail, validAccounts, toast]);
@@ -1611,6 +1616,23 @@ export function PlannerSlideout({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, existingPostId, prefillDate, initialCampaignId]);
+
+  /**
+   * ⛳ ON A PAUSED DEAL THE RAIL STARTS ON NORMAL (owner 2026-10-19). A Boosted
+   * default there is a submit that can only fail. Declared AFTER the open
+   * reset so it wins over its BOOSTED default; runs on open and when the deal
+   * changes, never on a rail change, so the creator can still pick Boosted and
+   * read why it is paused. `autoRailRef` keeps the flip effect from announcing
+   * a swap the creator did not make.
+   */
+  const dealUncovered = boostLive && activeCampaign?.boostedPostingCovered === false;
+  useEffect(() => {
+    if (!open || !dealUncovered || existingPostId) return;
+    setRail((prev) => {
+      if (prev !== "NORMAL") autoRailRef.current = true;
+      return "NORMAL";
+    });
+  }, [open, dealUncovered, activeCampaign?.id, existingPostId]);
 
   // ─── Auto-save draft on every meaningful state change ─────────────────────
   // The hook debounces writes by 500ms so a heavy-typing session doesn't
@@ -5744,6 +5766,7 @@ export function PlannerSlideout({
           uncoveredDealId={
             boostLive && activeCampaign?.boostedPostingCovered === false ? activeCampaign.id : null
           }
+          uncoveredReason={activeCampaign?.boostedPostingUncoveredReason ?? null}
         />
 
         {/* Account checkboxes */}

@@ -511,8 +511,11 @@ export async function POST(req: NextRequest) {
   // switch it back to normal campaign"*). Refused BEFORE any write, with both
   // ways out. Without this the row was SAVED and the Swello send refused it
   // afterwards, leaving a stuck post the creator had to clean up.
-  if (stampedPremiumRail && postCampaign && !(await loadBoostedDealCoverage(postCampaign.id)).covered) {
-    return NextResponse.json(boostedDealUncoveredBody(postCampaign.id), { status: 403 });
+  if (stampedPremiumRail && postCampaign) {
+    const coverage = await loadBoostedDealCoverage(postCampaign.id);
+    if (!coverage.covered) {
+      return NextResponse.json(boostedDealUncoveredBody(postCampaign.id, coverage.reason), { status: 403 });
+    }
   }
 
   // Snapchat posts only through Boosted posting (D1); never on the normal rail.

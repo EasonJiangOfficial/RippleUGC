@@ -80,7 +80,8 @@ import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
-  BOOSTED_DEAL_UNCOVERED_MESSAGE,
+  BOOSTED_DEAL_TOP_UP_ACTION,
+  boostedDealUncoveredMessage,
   isUnlimitedIncluded,
   planBoostCapMessage,
 } from "@/lib/plan/boosted-campaigns";
@@ -121,6 +122,8 @@ export interface BoostPreviewWire {
    * NORMAL deal. Absent on a stale payload: treated as covered.
    */
   boostedPostingCovered?: boolean | null;
+  /** Why it is uncovered: the plan (upgrade) or an unpaid monthly charge (top-up). */
+  boostedPostingUncoveredReason?: "PLAN" | "UNPAID" | null;
 }
 
 /** UTC date, spelled the way the rest of the creator surfaces spell one. */
@@ -355,6 +358,8 @@ export function BoostCampaignPanel({
    */
   const unlimitedIncluded = isUnlimitedIncluded(preview.entitledCount);
   const uncovered = preview.boosted && preview.boostedPostingCovered === false;
+  const uncoveredUnpaid = preview.boostedPostingUncoveredReason === "UNPAID";
+  const uncoveredAction = uncoveredUnpaid ? BOOSTED_DEAL_TOP_UP_ACTION : PLAN_UPGRADE_ACTION;
   const boostedSince = formatDay(preview.boostedAt);
   const nextCharge = formatDay(preview.nextChargeAt);
 
@@ -433,7 +438,9 @@ export function BoostCampaignPanel({
             {uncovered ? (
               <>
                 {BOOSTED_BENEFIT_HEADLINE} This UGC Deal is still boosted, but
-                your plan no longer includes Boosted posting for it.
+                {uncoveredUnpaid
+                  ? " Boosted posting on it is paused until its monthly charge goes through."
+                  : " your plan no longer includes Boosted posting for it."}
               </>
             ) : preview.boosted ? (
               <>
@@ -578,13 +585,14 @@ export function BoostCampaignPanel({
           and every 403 say the same thing, and both ways out are buttons. ── */}
       {uncovered && (
         <div data-testid="boost-uncovered" className="space-y-3 border-t border-[var(--hairline)] pt-4">
-          <p className="text-body-sm text-themed">{BOOSTED_DEAL_UNCOVERED_MESSAGE}</p>
+          <p className="text-body-sm text-themed">{boostedDealUncoveredMessage(preview.boostedPostingUncoveredReason)}</p>
           {confirmingSwitch ? (
             <div className="space-y-3">
               <p data-testid="boost-switch-confirm-copy" className="text-body-sm text-themed-muted">
                 Switch this UGC Deal to normal posting? Boosted posts the posting
-                partner already holds still go out. The accounts the Ripple team
-                runs are removed from this deal; your own accounts stay.
+                partner already holds still go out, including held ones once you
+                approve them. The accounts the posting partner runs are removed
+                from this deal; your own accounts stay.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" onClick={() => void switchToNormal()} isLoading={busy} data-testid="boost-switch-confirm">
@@ -606,11 +614,11 @@ export function BoostCampaignPanel({
                 Switch to normal posting
               </Button>
               <Link
-                href={PLAN_UPGRADE_ACTION.href}
+                href={uncoveredAction.href}
                 data-testid="boost-uncovered-upgrade"
                 className="text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
               >
-                {PLAN_UPGRADE_ACTION.label}
+                {uncoveredAction.label}
               </Link>
             </div>
           )}

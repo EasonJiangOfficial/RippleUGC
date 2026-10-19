@@ -13,7 +13,7 @@ import { isPostVideoOwner } from "./post-video-owner";
 import { isRefusedTrialReelSchedule } from "./errors";
 
 export class SwelloScheduleRefusal extends Error {
-  constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "POST_NOT_READY" | "PLAN_INELIGIBLE" | "BOOSTED_BEYOND_TRIAL" | "VIDEO_NOT_READY" | "TARGET_NOT_READY" | "UNSUPPORTED_FACEBOOK" | "UNSUPPORTED_SETTINGS") {
+  constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "POST_NOT_READY" | "PLAN_INELIGIBLE" | "BOOSTED_DEAL_UNPAID" | "BOOSTED_BEYOND_TRIAL" | "VIDEO_NOT_READY" | "TARGET_NOT_READY" | "UNSUPPORTED_FACEBOOK" | "UNSUPPORTED_SETTINGS") {
     super(`Swello schedule refused: ${reason}`);
   }
 }
@@ -54,9 +54,11 @@ export async function buildSwelloScheduleSnapshotInTx(
   // one whose renewal went through, inside the ceiling. Every send path
   // (authorization, dispatcher claim, recovery, Drive retry, reschedule,
   // remote edit) builds this snapshot, so this is the one choke point: a post
-  // not yet at Swello never goes out on an uncovered deal. Same reason code, so
-  // every caller already settles it and shows the same sentence.
-  if (!(await loadBoostedDealCoverage(post.campaignId, now, tx)).covered) return refuse("PLAN_INELIGIBLE");
+  // not yet at Swello never goes out on an uncovered deal. The plan reason
+  // keeps PLAN_INELIGIBLE; an unpaid renewal has its own code and sentence
+  // (its way out is a top-up, not an upgrade).
+  const coverage = await loadBoostedDealCoverage(post.campaignId, now, tx);
+  if (!coverage.covered) return refuse(coverage.reason === "UNPAID" ? "BOOSTED_DEAL_UNPAID" : "PLAN_INELIGIBLE");
   if (user.adminRole !== "ADMIN" && unpaidTrialOverAt(user, post.scheduledAt)) return refuse("BOOSTED_BEYOND_TRIAL");
 
   // Parent row locks block concurrent child insertion through foreign keys;

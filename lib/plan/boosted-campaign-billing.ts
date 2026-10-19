@@ -49,6 +49,10 @@
  *     the mark. Nothing is charged while it is unpaid.
  *   · PLAN NO LONGER REACHES BOOSTED POSTING (LITE / FREE / a trial that
  *     ended): every deal is uncovered. Nothing is charged, nothing is switched.
+ *     A period already paid is NOT refunded (same rule as
+ *     BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST); the charge is idempotent per (deal,
+ *     period), so a creator back on PRO / MAX in that period is not charged
+ *     for it again.
  *   · IT IS NEVER SILENT. The creator is told once per (deal, period) through
  *     the inbox + email channel, with both ways out (switch the deal to normal
  *     posting, or upgrade / top up), and the cron raises an operator alert.
@@ -145,6 +149,7 @@ import {
   CAMPAIGN_FULFILMENT,
   TRIAL_BOOSTED_CAMPAIGN_CAP,
   BOOSTED_DEAL_UNCOVERED_MESSAGE,
+  type BoostedUncoveredReason,
   boostedCampaignChargeKey,
   classifyBoostedDeals,
   includedCountForWire,
@@ -1149,6 +1154,8 @@ export interface BoostPreview {
    * on a NORMAL deal, where the question does not apply.
    */
   boostedPostingCovered: boolean | null;
+  /** Why it is not covered (`null` when covered or NORMAL): picks the sentence and the way out. */
+  boostedPostingUncoveredReason: BoostedUncoveredReason | null;
 }
 
 /**
@@ -1199,6 +1206,7 @@ export async function previewCampaignBoost(input: {
     partnerCallRequired: false,
     partnerCallBookingUrl: null,
     boostedPostingCovered: null,
+    boostedPostingUncoveredReason: null,
     ...over,
   });
 
@@ -1236,6 +1244,7 @@ export async function previewCampaignBoost(input: {
         boosted: stillBoosted,
         boostedAt: stillBoosted && campaign.boostedAt ? campaign.boostedAt.toISOString() : null,
         boostedPostingCovered: stillBoosted ? false : null,
+        boostedPostingUncoveredReason: stillBoosted ? "PLAN" : null,
       });
     }
 
@@ -1304,6 +1313,7 @@ export async function previewCampaignBoost(input: {
             ? "TRIAL_BOOST_CAP"
             : null;
 
+    const coverage = boosted ? await loadBoostedDealCoverage(campaign.id, now) : null;
     return {
       available: true,
       eligible,
@@ -1333,9 +1343,8 @@ export async function previewCampaignBoost(input: {
       // `partnerCallRequired`; this field is a plain destination, and `null`
       // here means "no booking URL is configured", nothing else.
       partnerCallBookingUrl: bookingUrl,
-      boostedPostingCovered: boosted
-        ? (await loadBoostedDealCoverage(campaign.id, now)).covered
-        : null,
+      boostedPostingCovered: coverage ? coverage.covered : null,
+      boostedPostingUncoveredReason: coverage ? coverage.reason : null,
     };
   } catch (err) {
     if (isBoostedBillingUnavailable(err)) {

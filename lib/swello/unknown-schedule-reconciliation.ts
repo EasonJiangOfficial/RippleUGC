@@ -297,7 +297,10 @@ async function refusalNotice(input: { scheduledPostId: string; operationId: stri
   // refused trial reel strands nobody (D6): its unclaimed siblings still go.
   const siblingsStillGo = refused.every(isRefusedTrialReelSchedule);
   if (!group.some(row => !isDeadSwelloSchedule(row, all) && (!isNotLiveSwelloSchedule(row) || (siblingsStillGo && row.state === "INTENT")))) {
-    return { dedupeKey, title: "Choose a new time for your Boosted post", body: `${reasons} Nothing was posted.${credits > 0 ? ` Your ${credits} credits were returned.` : ""}` };
+    // A deal whose Boosted posting is paused (owner 2026-10-19) is not fixed by
+    // a new time; the body names the real ways out.
+    const paused = refused.some(row => row.refusalCode?.startsWith("BOOSTED_DEAL_"));
+    return { dedupeKey, title: paused ? "Boosted posting is paused on this UGC deal" : "Choose a new time for your Boosted post", body: `${reasons} Nothing was posted.${credits > 0 ? ` Your ${credits} credits were returned.` : ""}` };
   }
   const labels = await swelloAccountLabels(prisma, refused.map(row => row.accountMappingId));
   const one = refused.length === 1;

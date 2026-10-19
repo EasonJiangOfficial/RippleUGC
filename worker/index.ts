@@ -142,7 +142,7 @@ import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh"
 // lib/posts/publish-outcome-effects.ts so the recovery recompute can send the
 // SAME ones (bug C8). `sendFailureEmail` stays — the corrupt-source bail-out
 // below fails a post without ever reaching the status ladder.
-import { notifyWarmupReminder } from "@/lib/notification-service";
+import { createNotification, notifyWarmupReminder } from "@/lib/notification-service";
 import {
   sendFailureEmail,
   sendWarmupReminderEmail,
@@ -206,7 +206,7 @@ import {
 import { capRetryPendingMessage } from "@/lib/posts/cap-retry";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { runCreditCycle } from "@/lib/credits/cycle-driver";
-import { runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
+import { BOOST_SUSPENDED_NOTIFICATION_TYPE, runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
 import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { logDrivePublishOutcome } from "./drive-publish-outcome";
@@ -267,7 +267,7 @@ import { isPostingPaused } from "@/lib/posting/maintenance";
 import { postNeedsApproval } from "@/lib/approval/gate";
 // Read-only: the campaign fulfilment enum the Drive new-row create stamps its
 // rail default from. Same constant `lib/scheduling/destination.ts` routes on.
-import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { CAMPAIGN_FULFILMENT, boostedDealUncoveredMessage, type BoostedUncoveredReason } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { generateHashes } from "@/lib/matching/hash";
@@ -4980,6 +4980,35 @@ function trackDriveScheduledTime(args: {
   return { lastScheduledAt: nextLast, scheduledTodayCount };
 }
 
+/**
+ * ⛳ Tell the creator their Drive videos are waiting on a deal whose Boosted
+ * posting is paused (owner, 2026-10-19). Inbox only (the daily charge sweep
+ * already emails once a period), once per deal per UTC month. Best effort: a
+ * lost notice must not break the poll.
+ */
+async function notifyDriveImportPaused(
+  userId: string,
+  campaignId: string,
+  dealName: string,
+  reason: BoostedUncoveredReason | null,
+): Promise<void> {
+  try {
+    await createNotification({
+      userId,
+      type: BOOST_SUSPENDED_NOTIFICATION_TYPE,
+      title: `Drive videos are waiting on ${dealName}`,
+      body:
+        `${boostedDealUncoveredMessage(reason)} New videos in this UGC deal's Google Drive folder ` +
+        `stay in Drive and are not imported until then.`,
+      linkUrl: `/campaigns/${campaignId}`,
+      dedupeKey: `boosted-drive-paused:${campaignId}:${new Date().toISOString().slice(0, 7)}`,
+      skipEmail: true,
+    });
+  } catch (err) {
+    console.error(`[drive-watch] could not tell the creator Drive import is paused on ${campaignId}`, err);
+  }
+}
+
 async function processDriveWatchFolder(
   folder: DriveWatchFolderWithRelations
 ): Promise<void> {
@@ -5054,9 +5083,15 @@ async function processDriveWatchFolder(
   // created for the Swello send to refuse and the pending-Drive retry to loop
   // on. The files stay in Drive: once the deal is covered again, or the creator
   // switches it to normal posting, the next tick imports them.
-  if (driveFolderRail(folder) && !(await loadBoostedDealCoverage(folder.campaignId)).covered) {
-    console.warn(`${label} Boosted posting is not covered by the owner's plan on this UGC deal — skipping import`);
-    return;
+  // The creator is TOLD (ruling 4: say why, with the ways out): one inbox
+  // notice per deal per month, deduped, so a 2-minute poll cannot spam.
+  if (driveFolderRail(folder)) {
+    const coverage = await loadBoostedDealCoverage(folder.campaignId);
+    if (!coverage.covered) {
+      console.warn(`${label} Boosted posting is not covered by the owner's plan on this UGC deal — skipping import`);
+      await notifyDriveImportPaused(folder.userId, folder.campaignId, folder.campaign.name, coverage.reason);
+      return;
+    }
   }
 
   // Dual-account F1 (task #75 D5): NEVER auto-import into a brand org's ROOT

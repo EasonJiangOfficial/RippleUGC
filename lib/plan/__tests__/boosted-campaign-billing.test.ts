@@ -904,9 +904,15 @@ describe("⛳ A SHORT BALANCE AT RENEWAL — block Boosted posting, keep the dea
 
     // ⛳ THE PLAN COMES BACK (LITE → PRO): both deals work again with no
     // action, because they never left BOOSTED and kept their place in the
-    // queue. c1 is the included one; c2 is a paid one inside PRO's ceiling,
-    // covered until the next sweep either charges it or marks it unpaid.
-    fp.users.get("u1")!.plan = "PRO";
+    // queue. c1 is the included one at once. c2 sits in PRO's paid band and
+    // was never charged, so (decided 2026-10-19 repair, F8) it waits for its
+    // charge instead of posting free until the sweep runs; the next sweep
+    // charges it and it is covered.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    expect(await coveredIds("u1", MID_CYCLE)).toEqual(["c1"]);
+    expect([...((await loadBoostedCoverageForUser("u1", MID_CYCLE))?.unpaid ?? [])]).toEqual(["c2"]);
+    const back = await runBoostedCampaignCharges({ now: MID_CYCLE });
+    expect(back.charged).toBe(1);
     expect(await coveredIds("u1", MID_CYCLE)).toEqual(["c1", "c2"]);
   });
 

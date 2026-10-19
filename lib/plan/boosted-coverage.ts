@@ -28,6 +28,7 @@ import {
   BOOSTED_CAMPAIGN_WHERE,
   CAMPAIGN_FULFILMENT,
   classifyBoostedDeals,
+  type BoostedUncoveredReason,
 } from "@/lib/plan/boosted-campaigns";
 
 type CoverageClient = Pick<PrismaTx, "user" | "campaign" | "creditLedgerEntry">;
@@ -52,20 +53,23 @@ export const BOOSTED_COVERAGE_CAMPAIGN_SELECT = {
  * The plan and trial flag the boosted roster is measured against. ONE
  * definition, shared with `runBoostedCampaignCharges`: a full admin is MAX and
  * never trial-capped; everyone else is their effective plan.
+ *
+ * The WHOLE user goes to `isTrialFunded`, as the boost route does
+ * (`{ ...currentUser, plan }`). Passing only `trialEndsAt` and
+ * `stripeSubscriptionId` skipped its creator-rollout branch
+ * (`creatorTrialAcceptedAt`), so a rollout-trial user read as credit-metered
+ * and got full MAX coverage instead of the one-deal trial cap.
  */
 export function boostedCoveragePlan(
   user: CreditEffectivePlanUser & { adminRole?: string | null },
   now: Date,
-): { plan: PrismaPlan; creditMetered: boolean } {
+): { plan: PrismaPlan; creditMetered: boolean; chargeExempt: boolean } {
   const admin = user.adminRole === "ADMIN";
   const plan = (admin ? "MAX" : resolveEffectivePlan(user, now)) as PrismaPlan;
-  const creditMetered =
-    admin ||
-    !isTrialFunded(
-      { plan, trialEndsAt: user.trialEndsAt, stripeSubscriptionId: user.stripeSubscriptionId },
-      now,
-    );
-  return { plan, creditMetered };
+  const creditMetered = admin || !isTrialFunded({ ...user, plan }, now);
+  // A full admin is never debited (debitCreditsInTx check 0a), so a paid-band
+  // deal of theirs can never show a charge and must not wait for one.
+  return { plan, creditMetered, chargeExempt: admin };
 }
 
 /**
@@ -108,13 +112,18 @@ export async function loadBoostedCoverageForUser(
   userId: string,
   now: Date = new Date(),
   client: CoverageClient = prisma,
-): Promise<{ plan: PrismaPlan; covered: ReadonlySet<string> } | null> {
+): Promise<{
+  plan: PrismaPlan;
+  covered: ReadonlySet<string>;
+  /** Uncovered only for payment (see `classifyBoostedDeals`). */
+  unpaid: ReadonlySet<string>;
+} | null> {
   const user = await client.user.findUnique({
     where: { id: userId },
     select: BOOSTED_COVERAGE_USER_SELECT,
   });
   if (!user) return null;
-  const { plan, creditMetered } = boostedCoveragePlan(
+  const { plan, creditMetered, chargeExempt } = boostedCoveragePlan(
     user as unknown as CreditEffectivePlanUser & { adminRole?: string | null },
     now,
   );
@@ -124,7 +133,17 @@ export async function loadBoostedCoverageForUser(
     orderBy: [...BOOSTED_CAMPAIGN_ORDER_BY],
   })) as unknown as Array<{ id: string; boostedAt: Date | null; boostUnpaidAt: Date | null }>;
   const sticky = await stickyPaidCampaignIds(client, userId, live);
-  return { plan, covered: classifyBoostedDeals(plan, live, creditMetered, sticky).covered };
+  const { covered, unpaid } = classifyBoostedDeals(plan, live, creditMetered, sticky, chargeExempt);
+  return { plan, covered, unpaid };
+}
+
+/** Why a live boosted deal of this user is uncovered, or null when it is covered. */
+export function boostedUncoveredReason(
+  coverage: { covered: ReadonlySet<string>; unpaid: ReadonlySet<string> } | null | undefined,
+  campaignId: string,
+): BoostedUncoveredReason | null {
+  if (coverage?.covered.has(campaignId)) return null;
+  return coverage?.unpaid.has(campaignId) ? "UNPAID" : "PLAN";
 }
 
 export interface BoostedDealCoverage {
@@ -132,6 +151,8 @@ export interface BoostedDealCoverage {
   readonly boosted: boolean;
   /** True for a NORMAL deal (nothing to block) and for a covered BOOSTED one. */
   readonly covered: boolean;
+  /** Why it is not covered (`null` when covered): picks the sentence and the way out. */
+  readonly reason: BoostedUncoveredReason | null;
 }
 
 /**
@@ -145,14 +166,15 @@ export async function loadBoostedDealCoverage(
   now: Date = new Date(),
   client: CoverageClient = prisma,
 ): Promise<BoostedDealCoverage> {
-  if (!campaignId) return { boosted: false, covered: true };
+  if (!campaignId) return { boosted: false, covered: true, reason: null };
   const campaign = await client.campaign.findUnique({
     where: { id: campaignId },
     select: { userId: true, fulfilment: true },
   });
   if (!campaign || campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED) {
-    return { boosted: false, covered: true };
+    return { boosted: false, covered: true, reason: null };
   }
   const coverage = await loadBoostedCoverageForUser(campaign.userId, now, client);
-  return { boosted: true, covered: coverage?.covered.has(campaignId) ?? false };
+  const reason = boostedUncoveredReason(coverage, campaignId);
+  return { boosted: true, covered: reason === null, reason };
 }

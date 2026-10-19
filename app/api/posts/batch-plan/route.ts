@@ -1394,8 +1394,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         if (id && campaignBoosted && resolvedPremiumRail(i.premiumRail, campaignBoosted)) boostedRowDeals.add(id);
       }
       for (const dealId of boostedRowDeals) {
-        if (!(await loadBoostedDealCoverage(dealId)).covered) {
-          return NextResponse.json(boostedDealUncoveredBody(dealId), { status: 403 });
+        const coverage = await loadBoostedDealCoverage(dealId);
+        if (!coverage.covered) {
+          return NextResponse.json(boostedDealUncoveredBody(dealId, coverage.reason), { status: 403 });
         }
       }
 

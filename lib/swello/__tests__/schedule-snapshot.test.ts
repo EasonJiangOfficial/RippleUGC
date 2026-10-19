@@ -38,6 +38,11 @@ it("refuses PLAN_INELIGIBLE when the plan no longer covers Boosted posting on th
   expect(coverage.loadBoostedDealCoverage).toHaveBeenCalledWith("campaign", now, expect.anything());
 });
 
+it("refuses BOOSTED_DEAL_UNPAID when the plan includes the deal but its monthly charge has not gone through", async () => {
+  coverage.loadBoostedDealCoverage.mockResolvedValue({ boosted: true, covered: false, reason: "UNPAID" } as never);
+  await expect(fixture("INSTAGRAM").read()).rejects.toMatchObject({ reason: "BOOSTED_DEAL_UNPAID" });
+});
+
 it("keeps a delivered batch sibling behind attachment and video-anchor gates before Swello scheduling", async () => {
   const batch = { status: "DELIVERED", autoEdit: true };
   await expect(fixture("INSTAGRAM", {}, {}, batch, { videoId: null }).read()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });

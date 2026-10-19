@@ -917,7 +917,33 @@ const EMPTY_ID_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
  *   · the plan reaches Boosted posting at all (PRO / MAX; never LITE / FREE,
  *     whatever was paid before), AND
  *   · it is one of the plan's included deals, OR it is a paid deal inside the
- *     plan's ceiling (PRO 3) whose renewal has not failed (`boostUnpaidAt`).
+ *     plan's ceiling (PRO 3) that has been PAID during its current boost
+ *     (`stickyPaidIds`) and whose renewal has not failed (`boostUnpaidAt`).
+ *     A full admin (`chargeExempt`) is never charged, so the payment half is
+ *     waived for them.
+ *
+ * ⛳ DECIDED ON THE OWNER'S BEHALF (2026-10-19 repair):
+ *   · PAID BEFORE COVERED. A deal that lands in the paid band without a charge
+ *     (a MAX → PRO downgrade with 3 deals) is uncovered until the daily sweep
+ *     charges it, then covered. Before this, it posted for free until the
+ *     sweep ran (or for as long as the sweep was deferred). The sweep still
+ *     charges it: that is the 2026-08 billing model (charge on boost and on
+ *     every renewal), unchanged here. A creator who does not want to pay for
+ *     it switches the deal to normal posting.
+ *   · THE PAID DEAL KEEPS ITS SLOT. When there are more paid deals than paid
+ *     slots (MAX → PRO with 4+), the deals ALREADY paid during their current
+ *     boost take the paid slots first, then the rest in roster order. The old
+ *     slice gave the slots to older never-paid deals and stranded the one the
+ *     creator had just paid for.
+ *   · A LAPSE TO LITE REFUNDS NOTHING (see BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST:
+ *     the partner's month is already spent). The charge is idempotent per
+ *     (deal, billing period), so a creator who comes back to PRO / MAX in the
+ *     same period is not charged again for it: the period they paid for counts.
+ *
+ * `unpaid` names the uncovered deals whose only problem is payment (the
+ * renewal failed, or the first charge has not gone through yet). Their way out
+ * is a top-up, not an upgrade, so they get their own sentence
+ * ({@link boostedDealUncoveredMessage}).
  *
  * Computed live, never stored as "on/off": when the plan comes back (re-sub,
  * LITE → PRO, credits topped up and charged) the deal is covered again with no
@@ -930,6 +956,8 @@ export function classifyBoostedDeals<
   campaigns: readonly T[],
   creditMetered = true,
   stickyPaidIds: ReadonlySet<string> = EMPTY_ID_SET,
+  /** A full admin: never charged, so a paid-band deal needs no payment. */
+  chargeExempt = false,
 ): {
   readonly roster: BoostedCampaignRoster<T>;
   /** Paid deals inside the ceiling: the ones the sweep charges. */
@@ -937,19 +965,32 @@ export function classifyBoostedDeals<
   /** Paid deals past the ceiling (a MAX → PRO downgrade): never charged, never covered. */
   readonly overCeiling: readonly T[];
   readonly covered: ReadonlySet<string>;
+  /** Uncovered ONLY for payment: a top-up (and the next daily charge) restores them. */
+  readonly unpaid: ReadonlySet<string>;
 } {
   const roster = splitBoostedCampaignRoster(plan, campaigns, 0, creditMetered, stickyPaidIds);
   const ceiling = boostedCampaignCeilingEntitlement(plan, 0, creditMetered);
+  // Already-paid deals first (stable sort keeps roster order inside each group).
+  const chargeable = [...roster.chargeable].sort(
+    (a, b) => Number(stickyPaidIds.has(b.id)) - Number(stickyPaidIds.has(a.id)),
+  );
   // `slice(0, Infinity)` keeps every row, which is MAX's unbounded ceiling.
-  const payable = roster.chargeable.slice(0, Math.max(0, ceiling - roster.included.length));
-  const overCeiling = roster.chargeable.slice(payable.length);
+  const payable = chargeable.slice(0, Math.max(0, ceiling - roster.included.length));
+  const overCeiling = chargeable.slice(payable.length);
   const covered = new Set<string>();
+  const unpaid = new Set<string>();
   if (isExternalHandoffPlan(plan)) {
     for (const c of roster.included) covered.add(c.id);
-    for (const c of payable) if (!c.boostUnpaidAt) covered.add(c.id);
+    for (const c of payable) {
+      if (!c.boostUnpaidAt && (chargeExempt || stickyPaidIds.has(c.id))) covered.add(c.id);
+      else unpaid.add(c.id);
+    }
   }
-  return { roster, payable, overCeiling, covered };
+  return { roster, payable, overCeiling, covered, unpaid };
 }
+
+/** Why Boosted posting is paused on a deal: the plan, or an unpaid renewal. */
+export type BoostedUncoveredReason = "PLAN" | "UNPAID";
 
 /**
  * ⛳ THE ONE SENTENCE A CREATOR READS WHEN BOOSTED POSTING IS BLOCKED ON A DEAL
@@ -960,21 +1001,53 @@ export const BOOSTED_DEAL_UNCOVERED_MESSAGE =
   "Your plan no longer includes Boosted posting for this UGC deal. Switch it to normal " +
   "posting to keep posting, or upgrade to use Boosted posting again.";
 
+/**
+ * The sentence for a deal the plan DOES include, paused only because its
+ * monthly charge has not gone through (a failed renewal, or the first charge
+ * after it moved into the paid band). Upgrading is not the way out (and on MAX
+ * it is impossible); a top-up is.
+ */
+export const BOOSTED_DEAL_UNPAID_MESSAGE =
+  `Boosted posting on this UGC deal is paused until its monthly charge of ` +
+  `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits goes through. Top up your credits and it ` +
+  `renews on the next daily check, or switch it to normal posting to keep posting.`;
+
+/** The sentence for a reason. A missing reason reads as the plan one. */
+export function boostedDealUncoveredMessage(reason?: BoostedUncoveredReason | null): string {
+  return reason === "UNPAID" ? BOOSTED_DEAL_UNPAID_MESSAGE : BOOSTED_DEAL_UNCOVERED_MESSAGE;
+}
+
 /** The machine code that travels with {@link BOOSTED_DEAL_UNCOVERED_MESSAGE}. */
 export const BOOSTED_DEAL_UNCOVERED_CODE = "BOOSTED_DEAL_UNCOVERED";
+/** The machine code that travels with {@link BOOSTED_DEAL_UNPAID_MESSAGE}. */
+export const BOOSTED_DEAL_UNPAID_CODE = "BOOSTED_DEAL_UNPAID";
+
+/** Where an unpaid deal's top-up happens (the credits page, every pack). */
+export const BOOSTED_DEAL_TOP_UP_ACTION = { href: "/credits", label: "Top up credits" } as const;
 
 /**
  * The 403 body every server door answers with. `upgradeRequired` lets
- * `planRefusalAction` render the upgrade button; `switchToNormalHref` is the
- * deal page, where the creator's switch to normal posting lives.
+ * `planRefusalAction` render the upgrade button (the plan reason only: an
+ * unpaid deal gets `topUpHref` instead); `switchToNormalHref` is the deal
+ * page, where the creator's switch to normal posting lives.
  */
-export function boostedDealUncoveredBody(campaignId: string) {
+export function boostedDealUncoveredBody(campaignId: string, reason?: BoostedUncoveredReason | null) {
+  const switchToNormalHref = `/campaigns/${campaignId}`;
+  if (reason === "UNPAID") {
+    return {
+      error: BOOSTED_DEAL_UNPAID_MESSAGE,
+      code: BOOSTED_DEAL_UNPAID_CODE,
+      campaignId,
+      topUpHref: BOOSTED_DEAL_TOP_UP_ACTION.href,
+      switchToNormalHref,
+    };
+  }
   return {
     error: BOOSTED_DEAL_UNCOVERED_MESSAGE,
     code: BOOSTED_DEAL_UNCOVERED_CODE,
     upgradeRequired: true as const,
     campaignId,
-    switchToNormalHref: `/campaigns/${campaignId}`,
+    switchToNormalHref,
   };
 }
 

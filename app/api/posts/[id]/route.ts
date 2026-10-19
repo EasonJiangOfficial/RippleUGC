@@ -2029,8 +2029,11 @@ async function patchHandler(
       (nextCampaignId != null && nextCampaignId !== post.campaignId) ||
       (nextStatus !== undefined && nextStatus !== post.status && ["SCHEDULED", "PENDING_APPROVAL"].includes(nextStatus)));
   const boostedDealId = nextCampaignId ?? post.campaignId;
-  if (movesBoostedPost && boostedDealId && !(await loadBoostedDealCoverage(boostedDealId)).covered) {
-    return NextResponse.json(boostedDealUncoveredBody(boostedDealId), { status: 403 });
+  if (movesBoostedPost && boostedDealId) {
+    const coverage = await loadBoostedDealCoverage(boostedDealId);
+    if (!coverage.covered) {
+      return NextResponse.json(boostedDealUncoveredBody(boostedDealId, coverage.reason), { status: 403 });
+    }
   }
 
   // ⛳ SPEC §2.8 / B5 (owner, 2026-10-16: *"When I hit 'Require Approval,' it

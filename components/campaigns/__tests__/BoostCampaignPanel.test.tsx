@@ -785,11 +785,26 @@ describe("an UNCOVERED boosted deal (the plan no longer covers Boosted posting)"
     await mountWith(uncovered());
     fireEvent.click(await screen.findByTestId("boost-switch-to-normal"));
     expect(fetchMock.mock.calls.some(([, init]) => (init as { method?: string } | undefined)?.method === "DELETE")).toBe(false);
-    expect(screen.getByTestId("boost-switch-confirm-copy").textContent).toMatch(/already holds still go out/);
+    const confirmCopy = screen.getByTestId("boost-switch-confirm-copy").textContent ?? "";
+    expect(confirmCopy).toMatch(/already holds still go out, including held ones once you\s+approve them/);
+    expect(confirmCopy).toMatch(/accounts the posting partner runs/);
+    expect(confirmCopy).not.toMatch(/Ripple team/);
     fireEvent.click(screen.getByTestId("boost-switch-confirm"));
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/campaigns/c1/boost" && (init as { method?: string } | undefined)?.method === "DELETE")).toBe(true),
     );
+  });
+
+  it("an UNPAID monthly charge on a plan that includes the deal: its own sentence and a top-up, not the upgrade", async () => {
+    await mountWith(
+      preview({ eligible: true, boosted: true, boostedAt: "2026-06-01T00:00:00.000Z", boostedPostingCovered: false, boostedPostingUncoveredReason: "UNPAID" }),
+    );
+    const block = await screen.findByTestId("boost-uncovered");
+    expect(block.textContent).toContain("paused until its monthly charge of 30 credits goes through");
+    expect(block.textContent).not.toMatch(/upgrade/i);
+    const action = screen.getByTestId("boost-uncovered-upgrade");
+    expect(action.getAttribute("href")).toBe("/credits");
+    expect(action.textContent).toBe("Top up credits");
   });
 
   it("a COVERED boosted deal shows no switch at all (it stays one-way)", async () => {

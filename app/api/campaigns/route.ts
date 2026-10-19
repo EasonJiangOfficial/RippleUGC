@@ -2,7 +2,7 @@
  * GET  /api/campaigns — list all campaigns with their linked accounts (for sidebar)
  * POST /api/campaigns — create a new campaign
  */
-import { loadBoostedCoverageForUser } from "@/lib/plan/boosted-coverage";
+import { boostedUncoveredReason, loadBoostedCoverageForUser } from "@/lib/plan/boosted-coverage";
 import { NextRequest, NextResponse } from "next/server";
 import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { z } from "zod";
@@ -190,6 +190,9 @@ export async function GET(req: NextRequest) {
       ...c,
       boostedPostingCovered:
         c.fulfilment === "BOOSTED" ? (boostedCoverage?.covered.has(c.id) ?? false) : null,
+      // Why not (the plan, or an unpaid monthly charge): picks the sentence.
+      boostedPostingUncoveredReason:
+        c.fulfilment === "BOOSTED" ? boostedUncoveredReason(boostedCoverage, c.id) : null,
       // The composer picks publishing targets off THIS list, so it has to be
       // told which of them can actually publish. It used to filter on
       // `tokenExpiresAt` alone, which is NULL on every Post for Me row — a

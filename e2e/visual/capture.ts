@@ -257,29 +257,46 @@ const SURFACES: Surface[] = [
     path: "/review/harness/accounts-boosted-mark",
     settleMs: 700,
   },
+  // ═══ A boosted UGC deal the plan no longer covers (owner 2026-10-19) ═══
+  // "naw it'll just be there but u cant post more vids unless u switch it back
+  // to normal campaign": still boosted, the reason, both ways out; the switch's
+  // confirm step; the unpaid-charge variant (top-up, not upgrade); and the
+  // planner on that deal, which opens on Normal posting and refuses Boosted
+  // with the reason once it is picked.
+  ...(["deal", "confirm", "unpaid"] as const).map((state) => ({
+    slug: `boosted-plan-lapse-${state}`,
+    path: `/review/harness/boosted-plan-lapse?state=${state}`,
+    settleMs: 1200,
+  })),
+  {
+    slug: "boosted-plan-lapse-planner-default",
+    path: "/review/harness/boosted-plan-lapse?state=planner",
+    settleMs: 1200,
+    action: async (page: Page) => {
+      const toggle = page.getByTestId("post-rail-toggle").first();
+      await toggle.waitFor({ timeout: 10_000 });
+      await toggle.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    },
+  },
+  ...(["planner", "planner-unpaid"] as const).map((state) => ({
+    slug: `boosted-plan-lapse-${state}`,
+    path: `/review/harness/boosted-plan-lapse?state=${state}`,
+    settleMs: 1200,
+    action: async (page: Page) => {
+      // The radio is `sr-only`; a DOM click is what a label press dispatches.
+      await page.getByTestId("post-rail-toggle-BOOSTED").first().evaluate((el) => (el as HTMLInputElement).click());
+      const notice = page.getByTestId("boosted-deal-uncovered");
+      await notice.waitFor({ timeout: 10_000 });
+      await notice.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      // Let the segment and account-card transitions finish before the shot.
+      await page.waitForTimeout(900);
+    },
+  })),
   // ═══ The boosted inclusion, after the 2026-08-31 ruling ═══════════════════
   // Owner: *"For Pro Yeah limited to three boosted campaigns ... Also make sure
   // the limiting to three shows up in the UI"*. Three states on one page: below
   // the cap, AT the cap (the Max link), and MAX's unlimited — which is the one
   // that must never render as "3 of Infinity" or "3 of 0".
-  // ═══ A boosted UGC deal the plan no longer covers (owner 2026-10-19) ═══
-  // "naw it'll just be there but u cant post more vids unless u switch it back
-  // to normal campaign": still boosted, the reason, both ways out; the switch's
-  // confirm step; and the planner refusing Boosted on that deal.
-  ...(["deal", "confirm", "planner"] as const).map((state) => ({
-    slug: `boosted-plan-lapse-${state}`,
-    path: `/review/harness/boosted-plan-lapse?state=${state}`,
-    settleMs: 1200,
-    ...(state === "planner"
-      ? {
-          action: async (page: Page) => {
-            const notice = page.getByTestId("boosted-deal-uncovered");
-            await notice.waitFor({ timeout: 10_000 });
-            await notice.evaluate((el) => el.scrollIntoView({ block: "center" }));
-          },
-        }
-      : {}),
-  })),
   {
     slug: "boosted-inclusion-cap",
     path: "/review/harness/boosted-inclusion-cap",

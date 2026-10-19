@@ -139,6 +139,18 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   expect(await run()).toMatchObject({status:"REFUSED",reason});
   expect(mocks.refuse).toHaveBeenCalledWith(mocks.tx,expect.anything(),expect.objectContaining({refusalCode:reason}));expect(fetcher).not.toHaveBeenCalled();
  });
+ // ⛳ OWNER 2026-10-19: a post authorized (and paid) before the plan stopped
+ // covering the deal is settled and refunded NOW with the reason and the ways
+ // out. It used to map to SOURCE_CHANGED, sit as an intent holding its credits,
+ // and fail ~2h before its slot with the lead-time sentence.
+ it.each([["BOOSTED_DEAL_UNCOVERED",/Switch it to normal posting/],["BOOSTED_DEAL_UNPAID",/Top up your credits/]] as const)("a claim refused for an uncovered deal (%s) settles the intent with that reason",async(reason,copy)=>{
+  mocks.claim.mockRejectedValue(new SwelloAuthorizedClaimRefusal(reason));
+  mocks.current.mockResolvedValue({id:"operation",state:"INTENT",version:0,firstAttemptAt:null,attemptToken:null,leaseExpiresAt:null,remoteContentId:null,remotePostId:null,scheduledPostId:"post"});
+  const result=await run();
+  expect(result).toMatchObject({status:"REFUSED",reason,message:expect.stringMatching(copy)});
+  expect(mocks.refuse).toHaveBeenCalledWith(mocks.tx,expect.anything(),expect.objectContaining({refusalCode:reason}));expect(fetcher).not.toHaveBeenCalled();
+  expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({type:"POST_FAILED",title:"Boosted posting is paused on this UGC deal",body:expect.stringMatching(copy)}));
+ });
  it("B9: a claim refused because a sibling was refused settles as SIBLING_REFUSED; without one it stays an intent",async()=>{
   mocks.claim.mockRejectedValue(new SwelloAuthorizedClaimRefusal("SOURCE_CHANGED"));
   mocks.current.mockResolvedValue({id:"operation",state:"INTENT",version:0,firstAttemptAt:null,attemptToken:null,leaseExpiresAt:null,remoteContentId:null,remotePostId:null,scheduledPostId:"post"});
