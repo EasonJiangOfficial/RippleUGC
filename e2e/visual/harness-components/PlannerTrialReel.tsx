@@ -16,6 +16,9 @@
  *                       switch is ON and the YouTube title is the filename
  *   ?state=edit         an existing post whose Instagram target is NULL:
  *                       "Facebook on · UGC deal setting", Edit opens ON
+ *   state="sent"        (planner-trial-reel-sent) a post already sent to
+ *                       Swello with a saved trial reel: the Edit card shows it
+ *                       ON and read-only (D10)
  *
  * Real component, stubbed transport. No database; the route 404s in production.
  */
@@ -40,8 +43,10 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function post(state: string) {
-  const edit = state === "edit";
+  const sent = state === "sent";
+  const edit = state === "edit" || sent;
   return {
+    ...(sent ? { publishTransport: "SWELLO" } : {}),
     id: POST_ID,
     description: edit ? "Three things I wish I knew before my night routine" : "",
     script: null,
@@ -55,7 +60,12 @@ function post(state: string) {
     video: { id: "harness-video", filename: "night-routine-take-3.mp4", sizeBytes: "104857600", mimeType: "video/mp4" },
     videoUrl: null,
     campaign: { id: CAMPAIGN_ID, name: "Sleep Gummies", color: "#3b82f6", brandId: null },
-    targets: edit
+    targets: sent
+      ? [
+          { id: "t-ig", status: "SCHEDULED", publishedAt: null, viewCount: null, platformPostId: null, igFacebookCrosspost: true, swelloTrialReel: true, submissionStatus: "ACCEPTED", remoteScheduledFor: "2077-08-20T15:12:00.000Z", connectedAccount: IG, metrics: null },
+          { id: "t-sc", status: "SCHEDULED", publishedAt: null, viewCount: null, platformPostId: null, submissionStatus: "ACCEPTED", remoteScheduledFor: "2077-08-20T15:31:00.000Z", connectedAccount: SC, metrics: null },
+        ]
+      : edit
       ? [
           { id: "t-ig", status: "SCHEDULED", publishedAt: null, viewCount: null, platformPostId: null, igFacebookCrosspost: null, igTrialReelType: null, connectedAccount: IG, metrics: null },
           { id: "t-yt", status: "SCHEDULED", publishedAt: null, viewCount: null, platformPostId: null, swelloUseAccountDefaults: true, youtubeTitle: null, connectedAccount: YT, metrics: null },
@@ -90,7 +100,7 @@ export function PlannerTrialReel({ state }: { state: string }) {
     if (typeof window !== "undefined") installStubFetch(state);
     return null;
   });
-  const accounts = state === "new" ? [IG, SC] : [IG, TT, YT];
+  const accounts = state === "new" || state === "sent" ? [IG, SC] : [IG, TT, YT];
   const campaign = { id: CAMPAIGN_ID, name: "Sleep Gummies", color: "#3b82f6", defaultHashtags: undefined, connectedAccounts: accounts, brandId: null, brand: null, requiredPlatforms: [], fulfilment: "BOOSTED" as const };
   const session = { user: { id: "harness-creator", name: "Harness Creator", email: "harness-creator@example.invalid" }, expires: "2099-01-01T00:00:00.000Z" };
   return (

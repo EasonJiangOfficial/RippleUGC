@@ -5,6 +5,7 @@
  * (driven by the picked accounts, as the composer does), fixture accounts;
  * the one fetch (credit balance) is stubbed.
  *   ?state=snapchat        IG + Snapchat both picked: Free badge + Snapchat warning
+ *   ?state=snapchat-only   only Snapchat picked: the cost note says Free
  *   ?state=trial-on        eligible IG, trial reel ON, Facebook ON
  *   ?state=trial-ineligible IG Swello has not made trial-reel eligible: no toggle
  */
@@ -26,7 +27,7 @@ export function BoostedSnapchatTrialReel() {
   const state = useSearchParams().get("state") ?? "snapchat";
   const ig: ComposerAccount = { id: "ig", platform: "INSTAGRAM", username: "kentinvests", tokenExpiresAt: null, provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: true, boostedFacebookCrosspost: true, swelloTrialReelAvailable: state !== "trial-ineligible" };
   const snap: ComposerAccount = { id: "sc", platform: "SNAPCHAT", username: "kenthustles", tokenExpiresAt: null, provider: "PARTNER" };
-  const accounts = state === "snapchat" ? [ig, snap] : [ig];
+  const accounts = state === "snapchat" ? [ig, snap] : state === "snapchat-only" ? [snap] : [ig];
   const [ids, setIds] = useState<string[]>(accounts.map(a => a.id));
   const [facebook, setFacebook] = useState<Record<string, boolean | null>>({});
   const [trial, setTrial] = useState<Record<string, boolean>>(state === "trial-on" ? { ig: true } : {});
@@ -38,7 +39,7 @@ export function BoostedSnapchatTrialReel() {
   const billable = billableBoostedTargetCount(ids.map(id => accounts.find(a => a.id === id)?.platform ?? "")) + accounts.filter(a => ids.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(facebook[a.id], a)).length;
   return <div className="max-w-xl" data-testid="boosted-snapchat-trial-reel-harness">
     <PlatformsStep hasCampaigns accounts={accounts} accountIds={ids} onToggleAccount={id => setIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])} onConnectAccounts={() => {}}
-      advancedOpen={state !== "snapchat"} onToggleAdvanced={() => {}} boosted
+      advancedOpen={!state.startsWith("snapchat")} onToggleAdvanced={() => {}} boosted
       tiktokSelected={[]} youtubeSelected={[]} instagramSelected={accounts.filter(a => a.platform === "INSTAGRAM" && ids.includes(a.id))}
       tiktokByAccount={tiktok} setTiktokByAccount={setTiktok}
       resolveYouTube={id => youtube[id] ?? DEFAULT_YOUTUBE_SETTINGS} setYoutubeByAccount={setYoutube}

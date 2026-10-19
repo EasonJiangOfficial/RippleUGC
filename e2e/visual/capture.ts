@@ -102,7 +102,7 @@ const SURFACES: Surface[] = [
     settleMs: 400,
   })),
   // ═══ Boosted Snapchat + Instagram trial reels (Swello note, 2026-10-18) ══
-  ...(["snapchat", "trial-on", "trial-ineligible"] as const).map((state) => ({
+  ...(["snapchat", "snapchat-only", "trial-on", "trial-ineligible"] as const).map((state) => ({
     slug: `boosted-snapchat-trial-reel-${state}`,
     path: `/review/harness/boosted-snapchat-trial-reel?state=${state}`,
     settleMs: 400,
@@ -112,6 +112,43 @@ const SURFACES: Surface[] = [
     path: "/review/harness/boosted-snapchat-surfaces",
     settleMs: 600,
   },
+  // Refused trial reels on the real post page: at authorization, by the
+  // partner, and as the answer to a confirmed warning (driven, not fed).
+  ...(["not-eligible", "daily-cap"] as const).map((state) => ({
+    slug: `boosted-trial-reel-refused-${state}`,
+    path: `/review/harness/boosted-trial-reel-refused/harness-refused-${state}`,
+    settleMs: 1200,
+  })),
+  {
+    // The same post BEFORE the creator confirms: the warning and its control.
+    slug: "boosted-trial-reel-refused-confirm-before",
+    path: "/review/harness/boosted-trial-reel-refused/harness-confirm-daily-cap",
+    settleMs: 1200,
+  },
+  {
+    slug: "boosted-trial-reel-refused-confirm-daily-cap",
+    path: "/review/harness/boosted-trial-reel-refused/harness-confirm-daily-cap",
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.getByRole("checkbox").first().click();
+      await page.getByRole("button", { name: "Confirm and schedule" }).click();
+      await page.waitForTimeout(1200);
+    },
+  },
+  {
+    // D10: a saved trial reel on a post Swello already holds, Edit card open.
+    slug: "planner-trial-reel-sent",
+    path: "/review/harness/planner-trial-reel-sent",
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.getByTestId("instagram-settings-edit").click();
+      const trial = page.getByRole("switch", { name: "Boosted trial reel" });
+      await trial.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  },
+  { slug: "boosted-snapchat-live-email", path: "/review/harness/boosted-snapchat-live-email", settleMs: 600 },
+  { slug: "boosted-deal-cost-snapchat", path: "/review/harness/boosted-deal-cost-snapchat", settleMs: 800 },
   {
     slug: "planner-trial-reel-create",
     path: "/review/harness/planner-trial-reel",
@@ -3424,7 +3461,7 @@ const VIEWPORTS = [
   {
     name: "mobile",
     width: Number(process.env.VISUAL_MOBILE_WIDTH ?? 390),
-    height: 900,
+    height: Number(process.env.VISUAL_MOBILE_HEIGHT ?? 900),
   },
 ] as const;
 
