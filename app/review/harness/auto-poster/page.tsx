@@ -38,7 +38,8 @@ export default async function AutoPosterHarnessPage({
     world === "boostedDeal" ||
     world === "boostedProvider" ||
     world === "boostedPublished" ||
-    world === "normalDeal"
+    world === "normalDeal" ||
+    world === "earnings"
       ? world
       : "populated";
 
