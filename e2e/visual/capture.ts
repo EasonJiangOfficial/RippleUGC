@@ -262,6 +262,24 @@ const SURFACES: Surface[] = [
   // the limiting to three shows up in the UI"*. Three states on one page: below
   // the cap, AT the cap (the Max link), and MAX's unlimited — which is the one
   // that must never render as "3 of Infinity" or "3 of 0".
+  // ═══ A boosted UGC deal the plan no longer covers (owner 2026-10-19) ═══
+  // "naw it'll just be there but u cant post more vids unless u switch it back
+  // to normal campaign": still boosted, the reason, both ways out; the switch's
+  // confirm step; and the planner refusing Boosted on that deal.
+  ...(["deal", "confirm", "planner"] as const).map((state) => ({
+    slug: `boosted-plan-lapse-${state}`,
+    path: `/review/harness/boosted-plan-lapse?state=${state}`,
+    settleMs: 1200,
+    ...(state === "planner"
+      ? {
+          action: async (page: Page) => {
+            const notice = page.getByTestId("boosted-deal-uncovered");
+            await notice.waitFor({ timeout: 10_000 });
+            await notice.evaluate((el) => el.scrollIntoView({ block: "center" }));
+          },
+        }
+      : {}),
+  })),
   {
     slug: "boosted-inclusion-cap",
     path: "/review/harness/boosted-inclusion-cap",

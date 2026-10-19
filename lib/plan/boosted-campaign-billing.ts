@@ -1571,9 +1571,11 @@ async function sweepOneUser(
   // ══════════════════════════════════════════════════════════════════════════
   if (!isExternalHandoffPlan(plan)) {
     for (const campaign of live) {
+      // `dealName`: the copy guard reads `campaign.` inside a string as the noun.
+      const dealName = campaign.name;
       const fresh = await notifyUncovered(campaign, cycleKey, {
-        title: `Boosted posting paused on ${campaign.name}`,
-        body: `"${campaign.name}" is still a boosted UGC deal. ${BOOSTED_DEAL_UNCOVERED_MESSAGE} Nothing was charged.`,
+        title: `Boosted posting paused on ${dealName}`,
+        body: `"${dealName}" is still a boosted UGC deal. ${BOOSTED_DEAL_UNCOVERED_MESSAGE} Nothing was charged.`,
       }, summary);
       // Counted when the creator is newly told (once a period), so the digest
       // and the alert do not repeat the same deal every night.
