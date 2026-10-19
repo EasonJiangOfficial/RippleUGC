@@ -93,6 +93,18 @@ it("D6: a trial reel refused on the forced resend settles that target as a trial
 it("D6: a trial reel refusal never settles over receipt evidence reconciliation already holds", async () => {
   Object.assign(f.operation, { remoteContentId: 5, remotePostId: "instagram_1", receiptObservedAt: new Date() });
   f.send.mockResolvedValue({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" });
-  expect(await confirmSwelloWarnings(input)).toEqual({ status: "UNKNOWN" });
+  // The post exists at Swello: the attempt records that instead of staying ATTEMPTING (N1).
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "RECEIPT_PENDING" });
+  expect(f.attempt.state).toBe("RECEIPT_PENDING");
   expect(settle.refuse).not.toHaveBeenCalled(); expect(settle.notify).not.toHaveBeenCalled();
+});
+it("N1: a trial reel refusal still settles when lease recovery moved the op to UNKNOWN mid-send", async () => {
+  f.send.mockImplementation(async () => {
+    Object.assign(f.operation, { state: "UNKNOWN", remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptObservedAt: null });
+    return { status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" };
+  });
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED" });
+  expect(settle.refuse).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "op" }), expect.objectContaining({ refusalCode: "TRIAL_REEL_DAILY_CAP" }));
+  expect(f.attempt.state).toBe("REFUSED");
+  expect(settle.notify).toHaveBeenCalledOnce();
 });

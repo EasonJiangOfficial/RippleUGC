@@ -79,12 +79,15 @@ async function settleRefusedConfirmation(input: ConfirmationInput, attemptId: st
     await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${input.scheduledPostId} ORDER BY id FOR UPDATE`;
     const current = await tx.swelloOperation.findFirst({ where: scope(input) });
     const attempt = await tx.swelloConfirmationAttempt.findFirst({ where: { id: attemptId, operationId: input.operationId, userId: input.userId, attemptToken: token } });
-    if (!current || !attempt || attempt.state !== "ATTEMPTING" || current.state !== "ATTEMPTING" || current.attemptToken !== token || current.remoteContentId !== null || current.remotePostId !== null || current.receiptObservedAt !== null) return false;
+    // N1: lease recovery may move the op to UNKNOWN (same token) while HTTP is
+    // in flight; the refusal is still definite, so settle from either state.
+    if (!current || !attempt || attempt.state !== "ATTEMPTING" || !["ATTEMPTING", "UNKNOWN"].includes(current.state) || current.attemptToken !== token || current.remoteContentId != null || current.remotePostId != null || current.remoteScheduledFor != null || current.receiptObservedAt != null) return false;
     await refuseSwelloScheduleInTx(tx, current, { refusalCode: code, level: "WARN", message });
     await tx.swelloConfirmationAttempt.update({ where: { id: attempt.id }, data: { state: "REFUSED", completedAt: now } });
     return true;
   }, CREDIT_TX_OPTIONS);
-  if (!settled) return { status: "UNKNOWN" as const };
+  // Never strand the attempt at ATTEMPTING: record it like any uncertain send.
+  if (!settled) return recordConfirmationResult(input, attemptId, token, { status: "UNKNOWN" }, now, false);
   await notifySwelloScheduleRefused({ userId: input.userId, scheduledPostId: input.scheduledPostId, operationId: input.operationId, code });
   return { status: "REFUSED" as const };
 }
