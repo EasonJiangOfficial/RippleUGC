@@ -405,21 +405,21 @@ describe("⛔ IT CORRECTS A CHARGE, IT NEVER CREATES THE FIRST ONE", () => {
   });
 });
 
-describe("a free Boosted platform (Snapchat, D2) costs nothing on a retarget", () => {
-  it("IG → IG + Snapchat moves no money", async () => {
+describe("Snapchat is billed like every Boosted platform on a retarget (owner 2026-10-19)", () => {
+  it("IG → IG + Snapchat charges Snapchat's 0.5", async () => {
     seedOriginalCharge(1);
     led.platforms = ["INSTAGRAM", "SNAPCHAT"];
-    expect(await reconcile(2)).toEqual({ charged: 0, refunded: 0, netCredits: 0.5 });
-    expect(net()).toBe(0.5);
+    expect(await reconcile(2)).toEqual({ charged: 0.5, refunded: 0, netCredits: 1 });
+    expect(net()).toBe(1);
   });
-  it("IG + TikTok → TikTok + Snapchat refunds Instagram's unit only", async () => {
+  it("IG + TikTok → TikTok + Snapchat moves no money: two platforms either way", async () => {
     seedOriginalCharge(2);
     led.platforms = ["TIKTOK", "SNAPCHAT"];
-    expect(await reconcile(2)).toEqual({ charged: 0, refunded: 0.5, netCredits: 0.5 });
+    expect(await reconcile(2)).toEqual({ charged: 0, refunded: 0, netCredits: 1 });
   });
-  it("adding a paid platform alongside Snapchat charges only that platform", async () => {
+  it("IG → IG + Snapchat + YouTube charges both added platforms", async () => {
     seedOriginalCharge(1);
     led.platforms = ["INSTAGRAM", "SNAPCHAT", "YOUTUBE"];
-    expect(await reconcile(3)).toEqual({ charged: 0.5, refunded: 0, netCredits: 1 });
+    expect(await reconcile(3)).toEqual({ charged: 1, refunded: 0, netCredits: 1.5 });
   });
 });

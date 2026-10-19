@@ -128,15 +128,15 @@ describe("notifyApprovalRequest carries the approval price", () => {
     );
   });
 
-  it("D2: a Snapchat target is never priced; a Snapchat-only Boosted post approves for 0", async () => {
+  it("a Snapchat target is priced like every platform; a Snapchat-only Boosted post approves for 0.5", async () => {
     scheduledPostFindUnique.mockResolvedValue({ premiumRail: true, targets: [{ connectedAccount: { platform: "INSTAGRAM" } }, { connectedAccount: { platform: "SNAPCHAT" } }] });
     await notifyApprovalRequest(postFixture());
-    expect(discordSend.mock.calls[0][1].approveCredits).toBe(premiumApproveCredits(1));
+    expect(discordSend.mock.calls[0][1].approveCredits).toBe(premiumApproveCredits(2));
     vi.clearAllMocks();
     discordSend.mockResolvedValue("discord-msg-2"); slackSend.mockResolvedValue("1700.0002");
     scheduledPostFindUnique.mockResolvedValue(railRow(true, 1, "SNAPCHAT"));
     await notifyApprovalRequest(postFixture());
-    expect(discordSend.mock.calls[0][1].approveCredits).toBe(0);
+    expect(discordSend.mock.calls[0][1].approveCredits).toBe(0.5);
   });
 
   it("a FREE post carries no price — the surfaces render nothing", async () => {

@@ -1,8 +1,8 @@
 "use client";
 /**
  * BoostedDealCostSummary as the wizard renders it (no props beyond the
- * quote): the "Snapchat posts are free" rate chip sits beside the
- * per-platform price. Real component; balance and quote fetches stubbed.
+ * quote): one per-platform price, Snapchat included (no "free" chip since
+ * 2026-10-19). Real component; balance and quote fetches stubbed.
  */
 import { useState } from "react";
 import { BoostedDealCostSummary } from "@/components/campaigns/BoostedDealCostSummary";

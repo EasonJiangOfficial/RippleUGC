@@ -94,7 +94,6 @@ import {
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
-import { isFreeBoostedPlatform } from "@/lib/swello/free-platforms";
 import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
 import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 import { postNeedsApproval } from "@/lib/approval/gate";
@@ -2312,15 +2311,6 @@ export function DriveAutoPostSettings({
                                   {acc.platform}
                                 </p>
                               </div>
-                              {driveRail === "BOOSTED" && isFreeBoostedPlatform(acc.platform) && (
-                                <span
-                                  data-testid="drive-free-badge"
-                                  title="No credits"
-                                  className="shrink-0 rounded-full border border-[var(--color-success)] px-2 py-0.5 text-caption font-medium text-[var(--color-success)]"
-                                >
-                                  Free
-                                </span>
-                              )}
                               {driveSelectedAccounts.has(acc.id) && (
                                 <CheckCircle2 className="w-4 h-4 text-[var(--link)] shrink-0" />
                               )}

@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// F1 (round 2): the free-platform chip renders through the REAL production
-// caller (StepReview, which passes no platform list: the wizard runs before
-// any partner account is attached). A per-deal prop no caller passed made the
-// chip vanish in the app while the harness, which fed the prop, still showed it.
+// Through the REAL production caller (StepReview). Owner 2026-10-19: Snapchat
+// costs 0.5 like every platform, so the "Snapchat posts are free" chip is gone
+// and the one per-platform price covers Snapchat too.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 vi.mock("@/components/credits/use-credit-balance", async importOriginal => ({
@@ -19,8 +18,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("the boosted review step names Snapchat as free next to the per-platform price", async () => {
+it("the boosted review step shows one per-platform price and never calls Snapchat free", async () => {
   render(<StepReview campaign={CAMPAIGN} onFinish={() => {}} onBack={() => {}} finishing={false} fulfilment="BOOSTED" />);
-  expect(await screen.findByTestId("boosted-free-platforms")).toHaveTextContent(/^Snapchat posts are free$/);
-  expect(screen.getByText(/credits per platform, per post/)).toBeInTheDocument();
+  expect(await screen.findByText(/credits per platform, per post/)).toBeInTheDocument();
+  expect(screen.queryByTestId("boosted-free-platforms")).toBeNull();
+  expect(document.body.textContent).not.toMatch(/posts are free/i);
 });

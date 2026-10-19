@@ -63,7 +63,7 @@ describe("the price is on the control that spends it", () => {
         const derived = src.match(new RegExp(`const ${count} = ([^\\n]+);`))?.[1] ?? "";
         if (rel.includes("NewVideoComposer")) {
           expect(count).toBe("billablePlatforms");
-          // Free Boosted platforms (Snapchat) are left out of the count (D2).
+          // Billable Boosted targets only (every platform today, Snapchat included).
           expect(derived).toMatch(/^billableBoostedTargetCount\(accountIds\.map\([^\n]+\) \+ \(premiumRail \?/);
           expect(derived).toContain("accountIds.includes(a.id)");
           expect(derived).toContain('a.provider === "PARTNER"');

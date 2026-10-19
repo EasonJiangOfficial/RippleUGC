@@ -4,8 +4,8 @@
  * (Swello partner note, 2026-10-18). Real PlatformsStep and real cost note
  * (driven by the picked accounts, as the composer does), fixture accounts;
  * the one fetch (credit balance) is stubbed.
- *   ?state=snapchat        IG + Snapchat both picked: Free badge + Snapchat warning
- *   ?state=snapchat-only   only Snapchat picked: the cost note says Free
+ *   ?state=snapchat        IG + Snapchat both picked: 1 credit + Snapchat warning
+ *   ?state=snapchat-only   only Snapchat picked: 0.5 credits
  *   ?state=trial-on        eligible IG, trial reel ON, Facebook ON
  *   ?state=trial-ineligible IG Swello has not made trial-reel eligible: no toggle
  */

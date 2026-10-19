@@ -1,10 +1,12 @@
-/** Boosted platforms the posting partner posts for free (its capabilities list
- * them as `unmetered_platforms`), so Ripple charges 0 credits for them.
- * Pure on purpose: server billing and every client cost preview import it. */
-export const FREE_BOOSTED_PLATFORMS = ["SNAPCHAT"] as const;
+/** Boosted platforms Ripple charges 0 credits for. Empty: every Boosted
+ * platform costs 0.5 credits per target, Snapchat included (owner ruling
+ * 2026-10-19, overruling SPEC D2). Swello itself bills Snapchat as free;
+ * Ripple's 0.5 is margin. Kept as the one seam: server billing and every
+ * client cost preview import it. */
+export const FREE_BOOSTED_PLATFORMS: readonly string[] = [];
 
 export function isFreeBoostedPlatform(platform: string): boolean {
-  return (FREE_BOOSTED_PLATFORMS as readonly string[]).includes(platform.toUpperCase());
+  return FREE_BOOSTED_PLATFORMS.includes(platform.toUpperCase());
 }
 
 /** How many of these targets cost credits (every non-free platform). */

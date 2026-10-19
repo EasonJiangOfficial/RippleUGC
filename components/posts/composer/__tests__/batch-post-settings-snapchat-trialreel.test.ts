@@ -17,9 +17,9 @@ describe("Boosted Snapchat in the composer settings", () => {
     expect(body.accountIds).toEqual(["ig", "sc"]);
     expect(JSON.stringify(body)).not.toContain('"sc":');
   });
-  it("costs nothing: only Instagram (and its Facebook cross-post) is priced", () => {
-    expect(batchPostCost(resolve(base))).toEqual({ destinations: 2, credits: 1 });
-    expect(batchPostCost(resolve({ ...base, selectedAccountIds: ["sc"] }, [snap]))).toEqual({ destinations: 0, credits: 0 });
+  it("costs 0.5 like every platform: IG + Facebook + Snapchat is 1.5 (owner 2026-10-19)", () => {
+    expect(batchPostCost(resolve(base))).toEqual({ destinations: 3, credits: 1.5 });
+    expect(batchPostCost(resolve({ ...base, selectedAccountIds: ["sc"] }, [snap]))).toEqual({ destinations: 1, credits: 0.5 });
   });
 });
 

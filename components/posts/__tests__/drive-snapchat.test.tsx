@@ -26,10 +26,11 @@ async function open(saved: string[]) {
 beforeEach(() => { sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("a Boosted folder shows Snapchat as Free, and warns only once Snapchat is selected", async () => {
+it("a Boosted folder lists Snapchat with no Free badge, and warns only once Snapchat is selected", async () => {
   await open(["ig"]);
-  expect(await screen.findByTestId("drive-free-badge")).toHaveTextContent("Free");
-  expect(screen.getAllByTestId("drive-free-badge")).toHaveLength(1);
+  expect(await screen.findByText("@kenthustles")).toBeInTheDocument();
+  expect(screen.queryByTestId("drive-free-badge")).toBeNull();
+  expect(screen.queryByText(/^Free$/)).toBeNull();
   expect(screen.queryByTestId("drive-snapchat-warning")).toBeNull();
   fireEvent.click(screen.getByText("@kenthustles"));
   expect(await screen.findByTestId("drive-snapchat-warning")).toHaveTextContent(SNAPCHAT_WARNING);

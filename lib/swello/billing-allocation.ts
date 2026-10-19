@@ -10,7 +10,7 @@ export const swelloBillingSchema = z.object({
 }).strict();
 export type SwelloBillingAllocation = z.infer<typeof swelloBillingSchema>;
 
-/** A target that costs nothing: a free platform (Snapchat, D2), or a trial
+/** A target that costs nothing: a free platform (none today), or a trial
  * reel Ripple refused before any debit (D5). An explicit branch, never
  * priceCredits(..., 0): that throws, and a throw is a silent transient block.
  * ponytail: a free share does not lift the funded CreditAccount gate

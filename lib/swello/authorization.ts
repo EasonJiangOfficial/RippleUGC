@@ -80,8 +80,8 @@ const authorizationSchema = z.object({
   operationHashes: z.record(digestSchema),
   media: z.object({ issuedAt: z.string().datetime(), expiresAt: z.string().datetime(), sourceHash: digestSchema }).strict(),
   // required 0 is accepted with the explicit exempt marker, or on a funded
-  // stamp whose per-target billing proves every target free (Snapchat, or a
-  // trial reel refused before the debit). Consumers still recheck the
+  // stamp whose per-target billing proves every target free (a trial reel
+  // refused before the debit). Consumers still recheck the
   // exemption itself under their own locks. An exempt stamp binds an account
   // exactly when it holds credits (required > 0).
   credit: z.union([
@@ -240,7 +240,7 @@ export async function authorizeSwelloSchedule(input: {
       required = 0;
       billing = undefined;
     } else if (funding.refundableCredits === 0 && required === 0) {
-      // Every target is free (Snapchat, or a refused trial reel): no debit.
+      // Every target is free (a refused trial reel): no debit.
       // The funded CreditAccount gate above still applied.
     } else if (funding.refundableCredits === 0) {
       const charge = await premiumPostChargeState(input.userId, input.scheduledPostId, tx);

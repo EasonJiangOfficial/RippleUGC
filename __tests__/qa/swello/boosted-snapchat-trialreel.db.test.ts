@@ -3,7 +3,9 @@
  * database (SPEC-boosted-snapchat-trialreel, owner 2026-10-18: "implament this
  * stuff for boosted", "dont stop until everythng is fully debugged and working").
  *
- * D2  Snapchat is free: its share is 0, a Snapchat-only post debits nothing.
+ * D2' Snapchat costs 0.5 like every platform (owner 2026-10-19, overruling
+ *     D2's "free"): its share is 0.5, debited at authorization, refunded once
+ *     when Swello refuses it or the creator cancels.
  * D5  A trial reel the account cannot post is refused before any send, for
  *     that Instagram target alone; never billed; the rest of the post goes.
  * D6  Swello's trial_reel_daily_cap / trial_reel_not_eligible fails ONLY that
@@ -18,8 +20,15 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
-import { assertQaDatabase, boostedSlot, cleanupWorld, H, M, money, notices, RAW_CODE, row, schedules, seedPost, seedWorld, swelloError, SwelloSim, UNIT, type World } from "./helpers/boosted-lifecycle";
+import { assertQaDatabase, boostedSlot, cleanupWorld, H, M, money, notices, params, RAW_CODE, request, row, schedules, seedPost, seedWorld, swelloError, SwelloSim, UNIT, type World } from "./helpers/boosted-lifecycle";
 import { accept, ledger } from "./helpers/boosted-money";
+
+const fx = vi.hoisted(() => ({ uid: "" }));
+vi.mock("@/lib/session", () => ({ requireSession: async () => ({ userId: fx.uid, error: null }) }));
+vi.mock("@/lib/community", async (original) => ({ ...(await original<typeof import("@/lib/community")>()), resolveActingUserId: async () => ({ actingUserId: fx.uid, scopeOrgId: null, impersonating: false, error: null }) }));
+vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: async () => null }));
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true, retryAfterSec: 0 }), getClientIp: () => "127.0.0.1" }));
+vi.mock("@/lib/sheets/handoff-writer", () => ({ writeScheduledPostToHandoffSheet: vi.fn() }));
 
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
 vi.mock("@/lib/queue", () => ({ postQueue: { add: vi.fn(), getJob: vi.fn(async () => null), remove: vi.fn() }, enqueuePostReminder: vi.fn() }));
@@ -32,6 +41,7 @@ vi.mock("@/lib/storage", async (original) => ({
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 import { swelloRefusalCopy, swelloRefusalCopyNoCredits } from "@/lib/swello/refusal-copy";
+import { DELETE as deletePost } from "@/app/api/posts/[id]/route";
 
 assertQaDatabase();
 
@@ -64,6 +74,7 @@ afterAll(async () => { await cleanupWorld(world); await db.$disconnect(); });
 async function useWorld(trialReelEligible: boolean | null): Promise<World & { snap: Snap }> {
   const w = await seedWorld(sim);
   world = w;
+  fx.uid = w.uid;
   const remote = w.accounts.YOUTUBE.remote + 10;
   const id = `${w.prefix}-snapchat`;
   const creatorMap = await db.swelloCreatorMapping.findFirstOrThrow({ where: { creatorUserId: w.uid } });
@@ -111,10 +122,10 @@ describe("D6: Swello refuses the trial reel, dispatched FIRST", () => {
     expect(target(after, w.accounts.INSTAGRAM.id).status).toBe("FAILED");
     expect(after.status).toBe("SCHEDULED");
 
-    // Money: IG 0.5 + TikTok 0.5 + YouTube 0.5 + Snapchat 0 charged once; the
+    // Money: IG 0.5 + TikTok 0.5 + YouTube 0.5 + Snapchat 0.5 charged once; the
     // refused Instagram share back once, under its share key.
     expect(await ledger(w.uid, pid)).toEqual([
-      expect.objectContaining({ type: "DEBIT", credits: 3 * UNIT }),
+      expect.objectContaining({ type: "DEBIT", credits: 4 * UNIT }),
       expect.objectContaining({ type: "REFUND", credits: UNIT, key: `swello:share:${igOp.id}` }),
     ]);
     const told = await refusals(w);
@@ -141,7 +152,7 @@ describe("D6: Swello refuses the trial reel, dispatched FIRST", () => {
     const live = (await notices(w.uid)).filter(n => n.type === "POST_PUBLISHED");
     expect(live.find(n => n.title === "Your Boosted post is live on Snapchat")?.body).toBe("Your Boosted post went out on Snapchat. Snapchat may limit reach on some videos, so it may not show on the page.");
     expect(live.find(n => n.title === "Your Boosted post is live on TikTok")?.body).toBe("Your Boosted post went out on TikTok.");
-    expect(await money(w, pid)).toEqual({ charged: 3 * UNIT, refunded: UNIT });
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: UNIT });
     expect(await refusals(w)).toHaveLength(1);
   });
 });
@@ -159,8 +170,8 @@ describe("D5: the account cannot post trial reels", () => {
     expect(igOp).toMatchObject({ state: "REFUSED", refusalCode: "TRIAL_REEL_NOT_ELIGIBLE", firstAttemptAt: null });
     expect(ops.filter(op => op !== igOp).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
     expect(target(after, w.accounts.INSTAGRAM.id).status).toBe("FAILED");
-    // TikTok + YouTube only: Instagram priced 0, Snapchat free. No refund row.
-    expect(await ledger(w.uid, pid)).toEqual([expect.objectContaining({ type: "DEBIT", credits: 2 * UNIT })]);
+    // TikTok + YouTube + Snapchat: Instagram priced 0. No refund row.
+    expect(await ledger(w.uid, pid)).toEqual([expect.objectContaining({ type: "DEBIT", credits: 3 * UNIT })]);
     const told = await refusals(w);
     expect(told).toHaveLength(1);
     // Never charged, so it never says the credits came back (AUTH-NOTICE).
@@ -169,8 +180,8 @@ describe("D5: the account cannot post trial reels", () => {
   });
 });
 
-describe("D2: Snapchat is free", () => {
-  it("a Snapchat-only post debits nothing, is still sent, and a refusal refunds nothing", async () => {
+describe("Snapchat costs 0.5 credits (owner 2026-10-19)", () => {
+  it("a Snapchat-only post debits 0.5 at authorization; Swello's refusal refunds that 0.5 exactly once", async () => {
     const w = await useWorld(null);
     const pid = await trialReelPost(w, { snapchatOnly: true });
     sim.once("POST", () => swelloError(400, "video_unreachable"), SCHEDULE);
@@ -180,19 +191,35 @@ describe("D2: Snapchat is free", () => {
     expect(sim.scheduleCalls[0].body).toEqual(expect.objectContaining({ accounts: [w.snap.remote] }));
     const after = await row(pid);
     const [op] = schedules(after.swelloOperations);
-    expect(op.authorizationSnapshot).toMatchObject({ credit: { required: 0, billing: { targetCredits: { [op.accountMappingId]: 0 } } } });
-    expect(await ledger(w.uid, pid)).toEqual([]);
+    expect(op.authorizationSnapshot).toMatchObject({ credit: { required: UNIT, billing: { targetCredits: { [op.accountMappingId]: UNIT } } } });
     expect(after.status).toBe("FAILED");
-    const told = await refusals(w);
-    expect(told).toHaveLength(1);
-    expect(told[0].body).not.toMatch(/credits/);
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+    // A second pass settles nothing again: still one refund.
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid }).catch(() => undefined);
+    await syncSwelloPostStatuses();
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+    expect((await ledger(w.uid, pid)).filter(e => e.type === "REFUND")).toHaveLength(1);
+    expect(await refusals(w)).toHaveLength(1);
   });
 
-  it("a Snapchat-only post that Swello accepts is RECEIPT_CONFIRMED with no debit", async () => {
+  it("a Snapchat-only post that Swello accepts is RECEIPT_CONFIRMED with one 0.5 debit", async () => {
     const w = await useWorld(null);
     const pid = await trialReelPost(w, { snapchatOnly: true });
     expect(await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid })).toMatchObject({ status: "RECEIPT_PENDING" });
     expect(schedules((await row(pid)).swelloOperations).map(op => op.state)).toEqual(["RECEIPT_CONFIRMED"]);
-    expect(await ledger(w.uid, pid)).toEqual([]);
+    expect(await ledger(w.uid, pid)).toEqual([expect.objectContaining({ type: "DEBIT", credits: UNIT })]);
+  });
+
+  it("the creator cancels an accepted Snapchat-only post: its 0.5 comes back exactly once", async () => {
+    const w = await useWorld(null);
+    const pid = await trialReelPost(w, { snapchatOnly: true });
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: 0 });
+    const res = await deletePost(request(`/api/posts/${pid}`, "DELETE"), params({ id: pid }));
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
+    await deletePost(request(`/api/posts/${pid}`, "DELETE"), params({ id: pid }));
+    await syncSwelloPostStatuses();
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
   });
 });

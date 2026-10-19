@@ -98,7 +98,7 @@ export async function buildSwelloScheduleSnapshotInTx(
       : platform === "YOUTUBE" && target.youtubeTitle !== null ? target.youtubeTitle : undefined;
     // Only explicit consent supersedes saved native interaction/privacy choices.
     // Commercial disclosure requirements are never discarded by this mode.
-    // Snapchat (Spotlight, free) takes no settings at all (D1/D2).
+    // Snapchat (Spotlight) takes no settings at all (D1).
     if ((!swelloTikTok && !["INSTAGRAM", "YOUTUBE", "SNAPCHAT"].includes(platform)) || (target.swelloUseAccountDefaults === true && !swelloTikTok && !swelloYouTube) || (!swelloTikTok && (target.tiktokAllowComment || target.tiktokAllowDuet || target.tiktokAllowStitch)) || target.tiktokIsBrandOrganic || target.tiktokIsBrandedContent || (!swelloYouTube && target.youtubeCategoryId)) return refuse("UNSUPPORTED_SETTINGS");
     // Public privacy and not-for-kids are fixed on Swello. They need no wire
     // fields, but an explicit conflicting choice must never be discarded.

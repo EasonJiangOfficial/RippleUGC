@@ -108,7 +108,7 @@ import {
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
-import { billableBoostedTargetCount, isFreeBoostedPlatform } from "@/lib/swello/free-platforms";
+import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
 import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
@@ -1310,7 +1310,7 @@ export function PlannerSlideout({
     return new Date(a.tokenExpiresAt) > new Date();
   });
   // Facebook shares Instagram's remote target but adds one billable platform.
-  // Free Boosted platforms (Snapchat) are never billed.
+  // Billable Boosted targets (every platform today, Snapchat included).
   const scheduleBillablePlatforms = billableBoostedTargetCount([...selectedAccounts].map(id => validAccounts.find(a => a.id === id)?.platform ?? "")) + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(swelloInstagramByAccount[a.id], a)).length : 0);
   // A target not yet authorized follows the UGC deal while its value is null;
   // once the post is authorized (publishTransport "SWELLO") the server never
@@ -3237,9 +3237,7 @@ export function PlannerSlideout({
                   ? "Approving doesn’t spend credits. They’re charged when a post is scheduled with the posting partner."
                   : existingPost.premiumRail
                   ? hasExplicitSwelloConsent
-                    ? premiumApproveCredits(existingBillablePlatforms, existingPost.targets.length) === 0
-                      ? "Snapchat posting is free, so this post costs no credits."
-                      : `Posting costs ${premiumApproveCredits(existingBillablePlatforms, existingPost.targets.length)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
+                    ? `Posting costs ${premiumApproveCredits(existingBillablePlatforms, existingPost.targets.length)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
                     : approveSpendsCreditsCopy({
                       audience: "creator",
                       credits: premiumApproveCredits(existingBillablePlatforms, existingPost.targets.length),
@@ -5803,11 +5801,6 @@ export function PlannerSlideout({
                         {acc.platform}
                       </p>
                     </div>
-                    {listRail === "BOOSTED" && isFreeBoostedPlatform(acc.platform) && (
-                      <span data-testid={`account-free-badge-${acc.id}`} title="No credits" className="shrink-0 rounded-full border border-[var(--color-success)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
-                        Free
-                      </span>
-                    )}
                     {/* Required platforms (owner request 2026-07-22): forced
                         ON, not deselectable — a distinct badge instead of the
                         plain checkmark so it's clear WHY this one can't be

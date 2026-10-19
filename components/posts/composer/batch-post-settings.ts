@@ -88,7 +88,7 @@ export function batchPlatformGaps(settings: ResolvedBatchPostSettings): Platform
     const platform = account.platform.toUpperCase();
     const username = account.username ?? account.id;
     if (settings.rail === "BOOSTED") {
-      // Snapchat has no settings: Swello posts it as Spotlight, for free.
+      // Snapchat has no settings: Swello posts it as Spotlight.
       if (platform === "SNAPCHAT") return [];
       const available = platform === "TIKTOK" ? account.swelloTikTokDefaultsAvailable : platform === "YOUTUBE" ? account.swelloYouTubeDefaultsAvailable : account.swelloInstagramAvailable;
       if (!available) return [{ username, reason: "swello-unavailable" as const }];
@@ -191,7 +191,7 @@ export function batchPostCost(settings: ResolvedBatchPostSettings): {
             previewsFacebookCrosspost(settings.facebookByAccount[account.id], account),
         ).length
       : 0;
-  // Free Boosted platforms (Snapchat) cost nothing.
+  // Every Boosted target is billed, Snapchat included.
   const destinations = billableBoostedTargetCount(settings.accounts.map(account => account.platform)) + facebookDestinations;
   if (destinations === 0) return { destinations: 0, credits: 0 };
   return {

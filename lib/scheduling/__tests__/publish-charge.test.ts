@@ -540,9 +540,9 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
     expect(debitEntries()[0].unitCount).toBe(4);
   });
 
-  it("D2: the fallback count leaves free Snapchat targets out of the price", async () => {
+  it("the fallback count prices every target, Snapchat included (owner 2026-10-19)", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
-    // 3 targets, one of them Snapchat.
+    // 3 targets, one of them Snapchat: the count is never narrowed by platform.
     postTarget.count.mockImplementation((async ({ where }: { where: { connectedAccount?: unknown } }) => where.connectedAccount ? 1 : 3) as never);
 
     await recordScheduledPostPublishable(
@@ -551,14 +551,14 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
       "EXTERNAL_SHEET",
     );
 
-    expect(await balance()).toBe(PRO_CREDITS - PREMIUM * 2);
-    expect(postTarget.count).toHaveBeenCalledWith({ where: { scheduledPostId: POST, connectedAccount: { platform: { in: ["SNAPCHAT"] } } } });
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM * 3);
+    expect(postTarget.count).toHaveBeenCalledOnce();
+    expect(postTarget.count).toHaveBeenCalledWith({ where: { scheduledPostId: POST } });
   });
 
-  it("N3: an all-Snapchat post counts 0 platforms and is never debited (the floor of 1 is only for no targets)", async () => {
+  it("an all-Snapchat post is debited one unit per target", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
-    // 2 targets, both Snapchat (free, D2).
-    postTarget.count.mockImplementation((async ({ where }: { where: { connectedAccount?: unknown } }) => where.connectedAccount ? 2 : 2) as never);
+    postTarget.count.mockResolvedValue(2 as never);
 
     await recordScheduledPostPublishable(
       intent({ targetCount: undefined, tx: txWithTargets }),
@@ -566,8 +566,8 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
       "EXTERNAL_SHEET",
     );
 
-    expect(await balance()).toBe(PRO_CREDITS);
-    expect(debitEntries()).toEqual([]);
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM * 2);
+    expect(debitEntries()[0].unitCount).toBe(2);
   });
 
   // ═══ ⛔ AND THE COUNT MAY NOT COME FROM ANYWHERE ELSE ════════════════════

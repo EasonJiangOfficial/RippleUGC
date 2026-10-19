@@ -10,7 +10,7 @@ import { canonicalSwelloRequest, lockSwelloOperationScopeInTx } from "../operati
 import { buildSwelloScheduleSnapshotInTx } from "../schedule-snapshot";
 import { buildAuthorizedSwelloScheduleBody } from "../authorization";
 import { buildSwelloBillingAllocation, readSwelloBillingAllocation } from "../billing-allocation";
-import { billableBoostedTargetCount, isFreeBoostedPlatform } from "../free-platforms";
+import { billableBoostedTargetCount, FREE_BOOSTED_PLATFORMS, isFreeBoostedPlatform } from "../free-platforms";
 
 const now = new Date("2026-09-10T12:00:00Z");
 const sha = (v: unknown) => createHash("sha256").update(canonicalSwelloRequest(v)).digest("hex");
@@ -52,12 +52,12 @@ describe("D8: a post without a trial reel is byte-identical to before", () => {
   });
 });
 
-describe("Snapchat (D1/D2)", () => {
-  it("schedules a bare Snapchat target at 0 credits", async () => {
+describe("Snapchat (D1; priced like every platform, owner 2026-10-19)", () => {
+  it("schedules a bare Snapchat target at 0.5 credits", async () => {
     const source = await world([{ id: "sc", platform: "SNAPCHAT" }, { id: "ig", platform: "INSTAGRAM", igFacebookCrosspost: true }], { sc: { platform: "SNAPCHAT", remoteAccountId: 747 }, ig: { platform: "INSTAGRAM", remoteAccountId: 749, facebookLinked: true } }).read();
     expect(source.targets[0]).toEqual({ targetId: "sc", connectedAccountId: "acc-sc", accountMappingId: "map-sc", remoteAccountId: 747, platform: "SNAPCHAT" });
     const billing = buildSwelloBillingAllocation(source.targets);
-    expect(billing.targetCredits).toEqual({ "map-sc": 0, "map-ig": 1 });
+    expect(billing.targetCredits).toEqual({ "map-sc": 0.5, "map-ig": 1 });
     expect(buildAuthorizedSwelloScheduleBody({ caption: "c", scheduledAt: source.scheduledAt }, source.targets[0], "https://example.invalid/v.mp4")).toEqual({ accounts: [747], caption: "c", scheduled_for: source.scheduledAt, video_url: "https://example.invalid/v.mp4" });
   });
   it.each([
@@ -66,12 +66,11 @@ describe("Snapchat (D1/D2)", () => {
   ])("refuses a Snapchat target carrying another platform's setting %j", async setting => {
     await expect(world([{ id: "sc", platform: "SNAPCHAT", ...setting }], { sc: { platform: "SNAPCHAT", remoteAccountId: 747 } }).read()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
   });
-  it("free-platforms counts only billable targets", () => {
-    expect(isFreeBoostedPlatform("SNAPCHAT")).toBe(true);
-    expect(isFreeBoostedPlatform("snapchat")).toBe(true);
-    expect(isFreeBoostedPlatform("INSTAGRAM")).toBe(false);
-    expect(billableBoostedTargetCount(["SNAPCHAT", "INSTAGRAM", "TIKTOK"])).toBe(2);
-    expect(billableBoostedTargetCount(["SNAPCHAT"])).toBe(0);
+  it("GUARD: SNAPCHAT is billable; no Boosted platform is free", () => {
+    expect(FREE_BOOSTED_PLATFORMS).toEqual([]);
+    for (const platform of ["SNAPCHAT", "snapchat", "INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"]) expect(isFreeBoostedPlatform(platform)).toBe(false);
+    expect(billableBoostedTargetCount(["SNAPCHAT", "INSTAGRAM", "TIKTOK"])).toBe(3);
+    expect(billableBoostedTargetCount(["SNAPCHAT"])).toBe(1);
   });
 });
 
@@ -133,24 +132,26 @@ describe("trial reels in the paid source (D5/D6/D8)", () => {
   });
 });
 
-describe("zero shares in stamps (money)", () => {
-  const targets = [{ accountMappingId: "sc", platform: "SNAPCHAT" }, { accountMappingId: "ig", platform: "INSTAGRAM", facebookCrosspost: true }];
-  it("a Snapchat-only stamp requires 0 with billing, and reads back all zeros", () => {
-    const only = [targets[0]];
+describe("zero shares in stamps (money): a refused trial reel", () => {
+  const refused = { accountMappingId: "ig", platform: "INSTAGRAM", facebookCrosspost: true, trialReelRefused: true };
+  const targets = [refused, { accountMappingId: "sc", platform: "SNAPCHAT" }];
+  it("a refused-only stamp requires 0 with billing, and reads back all zeros", () => {
+    const only = [refused];
     const billing = buildSwelloBillingAllocation(only);
-    expect(readSwelloBillingAllocation({ required: 0, billing }, only)).toEqual({ sc: 0 });
+    expect(readSwelloBillingAllocation({ required: 0, billing }, only)).toEqual({ ig: 0 });
     expect(readSwelloBillingAllocation({ required: 0.5, billing }, only)).toBeNull();
   });
-  it("IG+Snapchat charges only Instagram's units; a repriced Snapchat share is refused", () => {
+  it("refused IG + Snapchat charges Snapchat's 0.5 only; a repriced refused share is refused", () => {
     const billing = buildSwelloBillingAllocation(targets);
-    expect(readSwelloBillingAllocation({ required: 1, billing }, targets)).toEqual({ sc: 0, ig: 1 });
-    expect(readSwelloBillingAllocation({ required: 1.5, billing: { ...billing, targetCredits: { sc: 0.5, ig: 1 } } }, targets)).toBeNull();
+    expect(billing.targetCredits).toEqual({ ig: 0, sc: 0.5 });
+    expect(readSwelloBillingAllocation({ required: 0.5, billing }, targets)).toEqual({ ig: 0, sc: 0.5 });
+    expect(readSwelloBillingAllocation({ required: 1.5, billing: { ...billing, targetCredits: { ig: 1, sc: 0.5 } } }, targets)).toBeNull();
   });
   it("a legacy pre-funded stamp spreads its units over billable targets only", () => {
-    expect(readSwelloBillingAllocation({ required: 0.5 }, targets)).toEqual({ sc: 0, ig: 0.5 });
+    expect(readSwelloBillingAllocation({ required: 0.5 }, targets)).toEqual({ ig: 0, sc: 0.5 });
     expect(readSwelloBillingAllocation({ required: 1 }, targets)).toBeNull();
   });
-  it("a partly funded exempt stamp hands nothing back to a free target", () => {
-    expect(readSwelloBillingAllocation({ exempt: true, required: 0.5 }, [{ accountMappingId: "a", platform: "SNAPCHAT" }, { accountMappingId: "b", platform: "TIKTOK" }])).toEqual({ a: 0, b: 0.5 });
+  it("a partly funded exempt stamp hands nothing back to a zero-share target", () => {
+    expect(readSwelloBillingAllocation({ exempt: true, required: 0.5 }, [{ accountMappingId: "a", platform: "INSTAGRAM", trialReelRefused: true }, { accountMappingId: "b", platform: "SNAPCHAT" }])).toEqual({ a: 0, b: 0.5 });
   });
 });

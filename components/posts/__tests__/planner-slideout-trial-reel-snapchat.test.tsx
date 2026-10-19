@@ -43,7 +43,7 @@ it("offers no trial reel for an ineligible account", async () => {
   expect(trial()).toBeNull();
 });
 
-it("never preselects Snapchat and leaves it out of the price", async () => {
+it("never preselects Snapchat, and prices it at 0.5 once picked", async () => {
   f.metered = true;
   render(<PlannerSlideout {...propsFor([{ ...ig, boostedFacebookCrosspost: false }, snap])} />);
   await screen.findByRole("switch", { name: "Also post to Facebook" });
@@ -51,12 +51,12 @@ it("never preselects Snapchat and leaves it out of the price", async () => {
   expect(snapButton).not.toBeChecked();
   expect(screen.getByRole("checkbox", { name: /kentinvests/ })).toBeChecked();
   expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("0.5");
-  expect(screen.getByTestId("account-free-badge-sc")).toHaveTextContent("Free");
+  expect(screen.queryByTestId("account-free-badge-sc")).toBeNull();
   expect(screen.queryByTestId("planner-snapchat-warning")).toBeNull();
   fireEvent.click(snapButton);
   expect(snapButton).toBeChecked();
   expect(screen.getByTestId("planner-snapchat-warning")).toHaveTextContent(SNAPCHAT_WARNING);
-  expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("0.5");
+  expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("1 credit");
 });
 
 it("shows a sent post's trial reel read-only", async () => {
@@ -112,28 +112,29 @@ it("edit: turning a saved trial reel off sends a standard Boosted Reel, never th
   expect(patchBody(request).instagramSettings).toEqual({ ig: { mode: "SWELLO", facebookCrosspost: false } });
 });
 
-it("an existing held post prices Instagram only, never its Snapchat target", async () => {
+it("an existing held post prices its Snapchat target too", async () => {
   f.metered = true;
   stubExisting(existing([igTarget({ igFacebookCrosspost: false }), scTarget], { status: "PENDING_APPROVAL", creatorRequireApproval: true, approvalReady: true }));
   render(<PlannerSlideout {...propsFor([ig, snap])} existingPostId="post" />);
-  expect(await screen.findByTestId("self-approve-cost-label")).toHaveTextContent("0.5 credits");
-  expect(screen.getByText(/Approving spends 0\.5 credits/)).toBeInTheDocument();
+  expect(await screen.findByTestId("self-approve-cost-label")).toHaveTextContent("1 credit");
+  expect(screen.getByText(/Approving spends 1 credit\b/)).toBeInTheDocument();
 });
 
-it("an existing held Snapchat-only post is free to approve", async () => {
+it("an existing held Snapchat-only post costs 0.5 to approve", async () => {
   f.metered = true;
   stubExisting(existing([scTarget], { status: "PENDING_APPROVAL", creatorRequireApproval: true, approvalReady: true }));
   render(<PlannerSlideout {...propsFor([snap])} existingPostId="post" />);
-  expect(await screen.findByTestId("self-approve-cost-label")).toHaveTextContent("Free");
-  expect(screen.getByText("Approving spends no credits: Snapchat posting is free.")).toBeInTheDocument();
+  expect(await screen.findByTestId("self-approve-cost-label")).toHaveTextContent("0.5 credits");
+  expect(screen.getByText(/Approving spends 0\.5 credits/)).toBeInTheDocument();
+  expect(screen.queryByText(/Snapchat posting is free/)).toBeNull();
 });
 
-it("N5: a Snapchat-only create shows the free note, not a one-platform price", async () => {
+it("N5: a Snapchat-only create is priced as one platform, never free", async () => {
   f.metered = true;
   render(<PlannerSlideout {...propsFor([snap])} />);
   const snapButton = await screen.findByRole("checkbox", { name: /kenthustles/ });
   fireEvent.click(snapButton);
   expect(snapButton).toBeChecked();
-  expect(screen.getByTestId("schedule-post-cost")).toHaveTextContent("Snapchat posting is free, so this post costs no credits.");
-  expect(screen.getByTestId("schedule-post-cost")).not.toHaveTextContent("0.5");
+  expect(screen.getByTestId("schedule-post-cost")).toHaveTextContent("0.5");
+  expect(screen.getByTestId("schedule-post-cost")).not.toHaveTextContent(/free|no credits/i);
 });

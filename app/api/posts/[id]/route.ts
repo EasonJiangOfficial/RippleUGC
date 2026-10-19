@@ -3606,7 +3606,7 @@ async function patchHandler(
   // exists so the price and the delivery cannot disagree. So when this request
   // writes no target set of its own it now passes NOTHING and lets the seam read
   // the count under the row lock (see the transaction on the charge below).
-  // Free Boosted platforms (Snapchat, D2) are never billed, the same count POST /api/posts charges.
+  // Billable Boosted targets (every platform, Snapchat included), the same count POST /api/posts charges.
   const promotionTargetCount = ownedAccountsForRetarget ? billableBoostedTargetCount(ownedAccountsForRetarget.map((a) => a.platform)) : undefined;
 
   // ⛳ THE RAIL AT FINALIZE — THE SAME ONE DERIVATION `POST /api/posts` USES.

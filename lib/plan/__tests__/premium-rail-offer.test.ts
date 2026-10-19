@@ -333,13 +333,15 @@ describe("approveSpendsCreditsCopy — the approval-screen charge sentence", () 
     expect(premiumApproveCredits(0)).toBe(PREMIUM_RAIL_CREDIT_COST);
   });
 
-  it("D2: Snapchat targets are never priced; a Snapchat-only post approves for 0", () => {
-    expect(premiumApproveCreditsForPlatforms(["SNAPCHAT"])).toBe(0);
-    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST);
-    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "TIKTOK", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST * 2);
+  it("Snapchat targets are priced like every platform (owner 2026-10-19)", () => {
+    expect(premiumApproveCreditsForPlatforms(["SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST);
+    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST * 2);
+    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "TIKTOK", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST * 3);
     expect(premiumApproveCreditsForPlatforms([])).toBe(PREMIUM_RAIL_CREDIT_COST);
-    expect(approveSpendsCreditsCopy({ audience: "reviewer", credits: 0 })).toBe("Approving spends no credits: Snapchat posting is free.");
-    expect(approveSpendsCreditsCopy({ audience: "creator", credits: 0 })).toBe("Approving spends no credits: Snapchat posting is free.");
+    for (const audience of ["reviewer", "creator"] as const) {
+      expect(approveSpendsCreditsCopy({ audience, credits: 0 })).not.toMatch(/snapchat|free/i);
+      expect(approveSpendsCreditsCopy({ audience, credits: 0.5 })).toMatch(/0\.5 credits/);
+    }
   });
 
   it("the anonymous page names the spend and that it cannot be undone here", () => {

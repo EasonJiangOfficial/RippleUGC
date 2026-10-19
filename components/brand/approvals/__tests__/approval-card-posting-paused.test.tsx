@@ -85,8 +85,8 @@ describe("brand approval card while posting is paused", () => {
   });
 });
 
-describe("brand approval card price (D2)", () => {
-  it("a Boosted Instagram + Snapchat post prices Instagram only", () => {
+describe("brand approval card price (Snapchat billed, owner 2026-10-19)", () => {
+  it("a Boosted Instagram + Snapchat post prices both platforms", () => {
     render(
       <PostingPausedProvider paused={false}>
         <ApprovalCard post={{ ...POST, premiumRail: true, targets: [
@@ -95,6 +95,6 @@ describe("brand approval card price (D2)", () => {
         ] } as ApprovalQueuePost} onApprove={vi.fn()} onReject={vi.fn()} />
       </PostingPausedProvider>,
     );
-    expect(screen.getByText(/Approving spends 0\.5 credits/)).toBeInTheDocument();
+    expect(screen.getByText(/Approving spends 1 credit\b/)).toBeInTheDocument();
   });
 });
