@@ -1,12 +1,13 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-const f = vi.hoisted(() => ({ source: {} as any, funding: 0, charged: 0, transport: null as string | null, operations: [] as any[], debit: vi.fn(), refund: vi.fn(), stamp: undefined as any }));
+const f = vi.hoisted(() => ({ exempt: false, source: {} as any, funding: 0, charged: 0, transport: null as string | null, operations: [] as any[], debit: vi.fn(), refund: vi.fn(), stamp: undefined as any }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   scheduledPost: { findUnique: async () => ({ userId: "user", video: { ...f.source.video, userId: "user", sizeBytes: BigInt(100) } }) },
   $transaction: async (fn: (tx: unknown) => unknown) => fn({
     $queryRaw: async () => [],
     scheduledPost: { findUniqueOrThrow: async () => ({ publishTransport: f.transport }), update: async ({ data }: any) => { f.transport = data.publishTransport; } },
     campaign: { findUniqueOrThrow: async () => ({ defaultHashtags: "" }) },
+    creditLedgerEntry: { findMany: async () => [] },
     creditAccount: { findUnique: async () => ({ id: "credit" }), findUniqueOrThrow: async () => ({ id: "credit", status: "ACTIVE" }) },
     swelloOperation: { findMany: async () => f.operations, updateMany: async ({ data }: any) => { f.stamp = data.authorizationSnapshot; f.operations.forEach(op => { op.authorizationSnapshot = f.stamp; }); return { count: f.operations.length }; } },
   }),
@@ -14,7 +15,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: async () => "https://example.invalid/video.mp4" }));
 vi.mock("@/lib/credits/tx", () => ({ CREDIT_TX_OPTIONS: {}, acquireCreditAccountLock: vi.fn() }));
 vi.mock("@/lib/credits/refund", () => ({ refundableCredits: async () => ({ chargedCredits: f.charged, alreadyRefundedCredits: f.charged - f.funding, refundableCredits: f.funding }), refundCreditsInTx: (...args: unknown[]) => f.refund(...args) }));
-vi.mock("@/lib/credits/debit", () => ({ debitCreditsInTx: (...args: unknown[]) => f.debit(...args), isCreditExempt: async () => false }));
+vi.mock("@/lib/credits/debit", () => ({ debitCreditsInTx: (...args: unknown[]) => f.debit(...args), isCreditExempt: async () => f.exempt }));
 vi.mock("@/lib/credits/kill-switch", () => ({ creditSpendRefusal: async () => ({ refused: false }) }));
 vi.mock("@/lib/scheduling/hooks", () => ({ PREMIUM_POST_CREDITS: 0.5, SCHEDULED_POST_REF_TYPE: "SCHEDULED_POST", premiumPostChargeState: async () => ({ idempotencyKey: "stable-charge" }) }));
 vi.mock("../config", () => ({ swelloScheduleDispatchConfig: () => ({}) }));
@@ -32,7 +33,7 @@ vi.mock("../unknown-schedule-reconciliation", () => ({ refuseSwelloScheduleInTx:
 import { authorizeSwelloSchedule, parseSwelloScheduleAuthorization } from "../authorization";
 const run = () => authorizeSwelloSchedule({ userId: "user", scheduledPostId: "post", revision: 1, transport: "SWELLO" });
 beforeEach(() => {
-  f.funding = f.charged = 0; f.transport = null; f.operations = []; f.stamp = undefined;
+  f.exempt = false; f.funding = f.charged = 0; f.transport = null; f.operations = []; f.stamp = undefined;
   f.source = { kind: "ripple-swello-source-v2", campaignId: "campaign", scheduledAt: new Date(Date.now() + 86_400_000).toISOString(), description: "caption", hashtags: "", effectivePlan: "MAX", video: { id: "video", storagePath: "synthetic.mp4", sizeBytes: "100", mimeType: "video/mp4" }, targets: [
     { targetId: "ig", connectedAccountId: "ig", accountMappingId: "ig", remoteAccountId: 1, platform: "INSTAGRAM", facebookCrosspost: true },
     { targetId: "tt", connectedAccountId: "tt", accountMappingId: "tt", remoteAccountId: 2, platform: "TIKTOK" },
@@ -200,4 +201,29 @@ it("D6: a pre-funded post whose trial reel became ineligible returns that unit a
   expect(result).toMatchObject({ replayed: false, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }] });
   expect(await run()).toMatchObject({ replayed: true });
   expect(f.refund).toHaveBeenCalledOnce();
+});
+it("N4: an exempt, partly-funded post keeps its held unit for the siblings: no trial reel refund unless the funding is exactly sibling price + refused unit", async () => {
+  settle.refuse.mockClear();
+  Object.assign(f.source.targets[0], { trialReel: true, trialReelRefused: true });
+  // Funded 0.5 before the owner became exempt; TikTok + YouTube now cost 1.
+  f.exempt = true; f.funding = f.charged = 0.5;
+  const result = await run();
+  expect(f.refund).not.toHaveBeenCalled();
+  expect(f.debit).not.toHaveBeenCalled();
+  expect(f.stamp.credit).toEqual({ exempt: true, accountId: "credit", required: 0.5, charged: 0.5, refunded: 0 });
+  expect(result).toMatchObject({ replayed: false, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }] });
+});
+it("AUTH-NOTICE: the refusal is logged without a credits claim, and a replay re-sends a notice the crash lost", async () => {
+  settle.refuse.mockClear(); settle.notify.mockReset();
+  Object.assign(f.source.targets[0], { trialReel: true, trialReelRefused: true });
+  // The process dies after the commit, before the notice is written.
+  settle.notify.mockRejectedValueOnce(Error("crash after commit"));
+  await expect(run()).rejects.toThrow("crash after commit");
+  expect(settle.refuse).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ message: "Boosted posting: Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post." }));
+  // Mark the op as the refusal left it, then replay.
+  Object.assign(f.operations[0], { state: "REFUSED", refusalCode: "TRIAL_REEL_NOT_ELIGIBLE", remoteContentId: null, remotePostId: null });
+  settle.notify.mockResolvedValue(undefined);
+  expect(await run()).toMatchObject({ replayed: true, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }] });
+  expect(settle.notify).toHaveBeenLastCalledWith(expect.objectContaining({ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE", scheduledPostId: "post" }));
+  expect(f.debit).toHaveBeenCalledOnce();
 });

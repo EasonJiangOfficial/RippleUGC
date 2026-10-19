@@ -116,3 +116,13 @@ it("an existing held Snapchat-only post is free to approve", async () => {
   expect(await screen.findByTestId("self-approve-cost-label")).toHaveTextContent("Free");
   expect(screen.getByText("Approving spends no credits: Snapchat posting is free.")).toBeInTheDocument();
 });
+
+it("N5: a Snapchat-only create shows the free note, not a one-platform price", async () => {
+  f.metered = true;
+  render(<PlannerSlideout {...propsFor([snap])} />);
+  const snapButton = await screen.findByRole("checkbox", { name: /kenthustles/ });
+  fireEvent.click(snapButton);
+  expect(snapButton).toBeChecked();
+  expect(screen.getByTestId("schedule-post-cost")).toHaveTextContent("Snapchat posting is free, so this post costs no credits.");
+  expect(screen.getByTestId("schedule-post-cost")).not.toHaveTextContent("0.5");
+});

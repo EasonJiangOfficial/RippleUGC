@@ -11,7 +11,7 @@ import { PostCard } from "@/components/posts/PostCard";
 import { PremiumPostCostNote, PremiumPostCostSuffix } from "@/components/credits/ActionCostNote";
 import { Button } from "@/components/ui/Button";
 
-function installStubFetch() {
+export function installStubFetch() {
   window.fetch = (async (input: RequestInfo | URL) => {
     const url = String(typeof input === "string" ? input : (input as Request).url ?? input);
     if (url.includes("/api/credits/balance")) {

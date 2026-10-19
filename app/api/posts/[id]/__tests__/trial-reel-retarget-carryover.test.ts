@@ -10,7 +10,7 @@ const { requireSessionMock, prismaMock, createManyMock } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
   createManyMock: vi.fn(),
   prismaMock: {
-    scheduledPost: { findFirst: vi.fn(), update: vi.fn() },
+    scheduledPost: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     postTarget: { findMany: vi.fn(), count: vi.fn() },
@@ -206,6 +206,27 @@ describe("PATCH /api/posts/[id]: settings-only trial reel save (D5)", () => {
     const res = await PATCH(makeReq(body), { params });
     expect(res.status).toBe(409);
     expect(lockInstagram).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ accountIds: [IG_ID] }));
+    expect(targetUpdateMock).not.toHaveBeenCalled();
+  });
+  // N6: a cancel takes its own parent-CAS branch (route.ts `if (cancelsPost)`),
+  // so its settings land on the later settings-only path ("Settings-only
+  // update path"). That path's own trial reel lock is the only one it meets.
+  it("N6: a cancel carrying a trial reel meets the settings-only lock and is refused when ineligible", async () => {
+    prismaMock.scheduledPost.findUnique.mockResolvedValue({ id: POST_ID, userId: USER_ID, status: "CANCELLED", campaignId: null, publishTransport: null });
+    lockInstagram.mockRejectedValueOnce(new SwelloTikTokSettingsRefusal());
+    const res = await PATCH(makeReq({ ...body, status: "CANCELLED" }), { params });
+    expect(lockInstagram).toHaveBeenCalledOnce();
+    expect(lockInstagram).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ accountIds: [IG_ID], scheduledPostId: POST_ID, settings: body.instagramSettings }));
+    expect(res.status).toBe(409);
+    expect(targetUpdateMock).not.toHaveBeenCalled();
+  });
+  // The other branch that skips the CAS settings write, a creator revision,
+  // cannot carry a trial reel at all: Swello settings with a footage action
+  // are refused before any write.
+  it("N6: a creator revision with a trial reel is refused 400 before any lock or write", async () => {
+    const res = await PATCH(makeReq({ ...body, footageAction: "REQUEST_REVISION" }), { params });
+    expect(res.status).toBe(400);
+    expect(lockInstagram).not.toHaveBeenCalled();
     expect(targetUpdateMock).not.toHaveBeenCalled();
   });
 });

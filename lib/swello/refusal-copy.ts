@@ -137,3 +137,15 @@ export function swelloRefusalCopy(code: string | null | undefined): string {
   const key = code.replace(/^RETRY:/i, "").toUpperCase();
   return Object.prototype.hasOwnProperty.call(SWELLO_REFUSAL_COPY, key) ? SWELLO_REFUSAL_COPY[key as SwelloRefusalCode] : SWELLO_REFUSAL_FALLBACK;
 }
+
+/** A refused trial reel whose credits did NOT come back, because the target was
+ * never charged (refused at authorization, D5, priced 0) or no share refund is
+ * on the ledger: the same sentence without the credits claim. */
+const TRIAL_REEL_NO_CREDITS_COPY: Record<string, string> = {
+  TRIAL_REEL_NOT_ELIGIBLE: "Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post.",
+  TRIAL_REEL_DAILY_CAP: "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post.",
+};
+/** swelloRefusalCopy, minus any "credits are back" claim for a trial reel. */
+export function swelloRefusalCopyNoCredits(code: string | null | undefined): string {
+  return TRIAL_REEL_NO_CREDITS_COPY[code?.toUpperCase() ?? ""] ?? swelloRefusalCopy(code);
+}

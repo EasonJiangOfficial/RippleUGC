@@ -5,7 +5,7 @@ import { swelloScheduleDispatchConfig } from "./config";
 import { dispatchSwelloSchedule, type SwelloDispatchResult } from "./dispatcher";
 import { SwelloJournalRefusal } from "./operation-journal";
 import { SwelloScheduleRefusal } from "./schedule-snapshot";
-import { swelloRefusalCopy } from "./refusal-copy";
+import { swelloRefusalCopy, swelloRefusalCopyNoCredits } from "./refusal-copy";
 
 export type SwelloReadyPostResult =
   | { status: "DISABLED" }
@@ -59,7 +59,7 @@ export async function submitReadySwelloPost(
     // save says why in the same words as its notice.
     const refusedHere = authorized.refused?.find(row => row.operationId === operationId);
     if (refusedHere) {
-      operations.push({ operationId, result: { status: "REFUSED", reason: refusedHere.code, message: `Boosted posting: ${swelloRefusalCopy(refusedHere.code)}` } });
+      operations.push({ operationId, result: { status: "REFUSED", reason: refusedHere.code, message: `Boosted posting: ${swelloRefusalCopyNoCredits(refusedHere.code)}` } });
       continue;
     }
     try {

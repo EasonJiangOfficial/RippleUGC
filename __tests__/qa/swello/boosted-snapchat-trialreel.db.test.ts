@@ -31,7 +31,7 @@ vi.mock("@/lib/storage", async (original) => ({
 
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
 import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
-import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
+import { swelloRefusalCopy, swelloRefusalCopyNoCredits } from "@/lib/swello/refusal-copy";
 
 assertQaDatabase();
 
@@ -152,7 +152,7 @@ describe("D5: the account cannot post trial reels", () => {
     const pid = await trialReelPost(w);
     const result = await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
     expect(sim.scheduleCalls.map(c => (c.body!.accounts as number[])[0]).sort()).toEqual([w.accounts.TIKTOK.remote, w.accounts.YOUTUBE.remote, w.snap.remote].sort());
-    expect(result).toMatchObject({ status: "REFUSED", reason: "TRIAL_REEL_NOT_ELIGIBLE", message: `Boosted posting: ${swelloRefusalCopy("TRIAL_REEL_NOT_ELIGIBLE")}` });
+    expect(result).toMatchObject({ status: "REFUSED", reason: "TRIAL_REEL_NOT_ELIGIBLE", message: `Boosted posting: ${swelloRefusalCopyNoCredits("TRIAL_REEL_NOT_ELIGIBLE")}` });
     const after = await row(pid);
     const ops = schedules(after.swelloOperations);
     const igOp = ops.find(op => op.remoteAccountId === w.accounts.INSTAGRAM.remote)!;
@@ -163,7 +163,9 @@ describe("D5: the account cannot post trial reels", () => {
     expect(await ledger(w.uid, pid)).toEqual([expect.objectContaining({ type: "DEBIT", credits: 2 * UNIT })]);
     const told = await refusals(w);
     expect(told).toHaveLength(1);
-    expect(told[0].body).toContain(swelloRefusalCopy("TRIAL_REEL_NOT_ELIGIBLE"));
+    // Never charged, so it never says the credits came back (AUTH-NOTICE).
+    expect(told[0].body).toContain(swelloRefusalCopyNoCredits("TRIAL_REEL_NOT_ELIGIBLE"));
+    expect(told[0].body).not.toMatch(/credit/i);
   });
 });
 

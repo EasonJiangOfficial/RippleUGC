@@ -21,7 +21,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma as db } from "@/lib/prisma";
 import { grantCycleCredits } from "@/lib/credits/cycle";
 import {
-  assertQaDatabase, boostedSlot, cleanupWorld, H, logs, M, money, notices, params, PLATFORMS, RAW_CODE, request, row, schedules, seedPost,
+  assertQaDatabase, boostedSlot, heldSlot, cleanupWorld, H, logs, M, money, notices, params, PLATFORMS, RAW_CODE, request, row, schedules, seedPost,
   seedWorld, swelloError, targetStatuses, UNIT, type Platform, type World,
 } from "./helpers/boosted-lifecycle";
 import { breakJournal, contentPath, EdgeSwelloSim, gate, keepTargets, refundsByKey } from "./helpers/edge-deadline";
@@ -166,7 +166,7 @@ describe("K1: stuck held posts never starve the deadline sweep", () => {
     const w = await useWorld();
     // Eleven held posts on the same accounts, 6h+ apart (Swello spacing); the 11th is the latest.
     const pids: string[] = [];
-    let at = boostedSlot(4 * H);
+    let at = heldSlot();
     for (let i = 0; i < 11; i++) {
       pids.push(await heldAtSwello(w, at, i === 10 ? { platforms: ["INSTAGRAM", "TIKTOK"] } : {}));
       at = boostedSlot(6 * H + 5 * M, at.getTime());
@@ -301,7 +301,7 @@ describe("K8: the 2-minute sweep never sends a held post past its approval cutof
 describe("K10: a Change Time Swello answered moves the deadline even while its readback is cached", () => {
   it("moved LATER 3 min before the old deadline: not cancelled at it, approvable after it, confirmed once the cache clears", async () => {
     const w = await useWorld();
-    const pid = await heldAtSwello(w, boostedSlot(4 * H));
+    const pid = await heldAtSwello(w, heldSlot());
     const oldEarliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
     const oldDeadline = oldEarliest - APPROVAL_DEADLINE_LEAD_MS;
     // "13:57": Swello's feed is cached as it is now; the creator moves the post ~3h later.
@@ -344,7 +344,7 @@ describe("K10: a Change Time Swello answered moves the deadline even while its r
 describe("K15: the deadline cancel races a creator Cancel, a brand Deny, and an approval", () => {
   /** A held post on two accounts (1 credit) and the clock just past its deadline + grace. */
   async function dueHeldPost(w: World, options: { creatorRequireApproval?: boolean } = {}) {
-    const pid = await heldAtSwello(w, boostedSlot(4 * H), { platforms: ["INSTAGRAM", "TIKTOK"], ...options });
+    const pid = await heldAtSwello(w, heldSlot(), { platforms: ["INSTAGRAM", "TIKTOK"], ...options });
     expect(await money(w, pid)).toEqual({ charged: 1, refunded: 0 });
     const deadline = await deadlineOf(pid);
     return { pid, deadline };
@@ -481,7 +481,7 @@ describe("K15: the deadline cancel races a creator Cancel, a brand Deny, and an 
 // ════════════════════════════════════════════════════════════════════════
 describe("K16: a crash after the deadline cancel never leaves the post CANCELLED and silent", () => {
   async function dueHeldPost(w: World) {
-    const pid = await heldAtSwello(w, boostedSlot(4 * H), { platforms: ["INSTAGRAM"] });
+    const pid = await heldAtSwello(w, heldSlot(), { platforms: ["INSTAGRAM"] });
     expect(await money(w, pid)).toEqual({ charged: 0.5, refunded: 0 });
     const deadline = await deadlineOf(pid);
     travel(deadline + 61_000 - Date.now());
@@ -555,7 +555,7 @@ describe("K17: a held post taken off at the deadline can be dismissed, and DELET
 
   it("A: the creator cancels a post the deadline took off: 200, CANCELLED in the database, no DELETE, no extra refund, gone from the brand's queue", async () => {
     const w = await useWorld({ brand: true });
-    const pid = await heldAtSwello(w, boostedSlot(4 * H), { creatorRequireApproval: false });
+    const pid = await heldAtSwello(w, heldSlot(), { creatorRequireApproval: false });
     await takenOff(w, pid);
     const queued = async () => ((await (await brandQueue(request("/api/brand/approval", "GET"))).json()) as Array<{ id: string }>).some(post => post.id === pid);
     expect(await queued()).toBe(true);
@@ -574,7 +574,7 @@ describe("K17: a held post taken off at the deadline can be dismissed, and DELET
 
   it("B: revision 1 taken off at the deadline, revision 2 live; Swello answers 423 for all: '0 of 3 accounts', never '3 of 6'", async () => {
     const w = await useWorld();
-    const pid = await heldAtSwello(w, boostedSlot(4 * H));
+    const pid = await heldAtSwello(w, heldSlot());
     await takenOff(w, pid);
     // A held save needs 4h + 10 min (#1802).
     const next = boostedSlot(4 * H + 15 * M);
@@ -599,7 +599,7 @@ describe("K17: a held post taken off at the deadline can be dismissed, and DELET
     const w = await useWorld();
     const { pid } = await seedPost(w, { status: "SCHEDULED", publishTransport: "SWELLO_PENDING", scheduledAt: new Date(Date.now() + 90 * 24 * H), creatorRequireApproval: false });
     for (let i = 0; i < 3; i++) sim.once("POST", () => swelloError(400, "video_unreachable"), /^\/v1\/schedule$/);
-    await patch(pid, { scheduledAt: boostedSlot(4 * H).toISOString() });
+    await patch(pid, { scheduledAt: heldSlot().toISOString() });
     expect(await row(pid)).toMatchObject({ status: "FAILED", publishTransport: "SWELLO" });
     // The new time retires revision 1 (NOT_LIVE), and revision 2 is refused before any send.
     await db.creditAccount.update({ where: { userId: w.uid }, data: { status: "FROZEN" } });

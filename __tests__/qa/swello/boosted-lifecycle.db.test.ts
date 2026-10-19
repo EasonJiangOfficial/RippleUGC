@@ -20,7 +20,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
 import {
-  assertQaDatabase, boostedSlot, cleanupWorld, foreignRow, H, logs, M, money, needsConfirmation, notices, params, RAW_CODE, request, row,
+  assertQaDatabase, boostedSlot, heldSlot, cleanupWorld, foreignRow, H, logs, M, money, needsConfirmation, notices, params, RAW_CODE, request, row,
   schedules, seedPost, seedWorld, swelloError, SwelloSim, targetStatuses, UNIT, type SimCall, type World,
 } from "./helpers/boosted-lifecycle";
 
@@ -131,7 +131,7 @@ describe("save: a held Boosted post is scheduled with Swello at once (spec §2.1
   it("POST /api/posts (composer) with approval on: 3 POSTs, held, charged once, per-platform times and the deadline visible", async () => {
     const w = await useWorld();
     const video = await db.video.create({ data: { id: `${w.prefix}-own-video`, userId: w.uid, filename: "own.mp4", storagePath: `${w.prefix}/own.mp4`, sizeBytes: BigInt(1000), mimeType: "video/mp4" } });
-    const at = boostedSlot(4 * H);
+    const at = heldSlot();
     const res = await read(await createPost(request("/api/posts", "POST", {
       videoId: video.id, description: "Composer save", scheduledAt: at.toISOString(), campaignId: w.cid, creatorRequireApproval: true,
       accountIds: [w.accounts.INSTAGRAM.id, w.accounts.TIKTOK.id, w.accounts.YOUTUBE.id],
@@ -170,7 +170,7 @@ describe("save: a held Boosted post is scheduled with Swello at once (spec §2.1
     expect(detail.body.approvalTooLate).toBe(false);
   });
 
-  async function composerSave(w: World, creatorRequireApproval: boolean, at = boostedSlot(4 * H)) {
+  async function composerSave(w: World, creatorRequireApproval: boolean, at = heldSlot()) {
     const video = await db.video.create({ data: { id: `${w.prefix}-own-${creatorRequireApproval}`, userId: w.uid, filename: "own.mp4", storagePath: `${w.prefix}/own-${creatorRequireApproval}.mp4`, sizeBytes: BigInt(1000), mimeType: "video/mp4" } });
     return read(await createPost(request("/api/posts", "POST", {
       videoId: video.id, description: "Composer save", scheduledAt: at.toISOString(), campaignId: w.cid, creatorRequireApproval,
@@ -349,7 +349,7 @@ describe("approval is only the posting gate (spec §2.2-§2.5)", () => {
 
   it("Approve after the deadline is refused BOOSTED_APPROVAL_TOO_LATE and changes nothing", async () => {
     const w = await useWorld();
-    const at = boostedSlot(4 * H);
+    const at = heldSlot();
     const { pid } = await heldAtSwello(w, at);
     const earliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
     // The deadline passes before the 2-minute sweep has run.
@@ -365,7 +365,7 @@ describe("approval is only the posting gate (spec §2.2-§2.5)", () => {
 
   it("deadline sweep (editor's accepted cut): DELETE at Swello, refund, one notice, still held; Approve says too late; a new time re-schedules it held; Approve then sends nothing", async () => {
     const w = await useWorld();
-    const at = boostedSlot(4 * H);
+    const at = heldSlot();
     const { pid } = await heldAtSwello(w, at, { editorCut: true });
     const contentIds = sim.posts.map(post => post.content_id).sort();
     const earliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
@@ -421,7 +421,7 @@ describe("approval is only the posting gate (spec §2.2-§2.5)", () => {
 
   it("the deadline sweep never touches an approved post", async () => {
     const w = await useWorld();
-    const at = boostedSlot(4 * H);
+    const at = heldSlot();
     const { pid } = await heldAtSwello(w, at);
     expect((await read(await approve(pid))).status).toBe(200);
     const earliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
@@ -445,7 +445,7 @@ describe("every approval door after the deadline cancel says too late (spec §2.
 
   it.each(["brand Approve", "review link Approve"])("%s: 409 BOOSTED_APPROVAL_TOO_LATE, still held and off the schedule", async door => {
     const w = await useWorld({ brand: true });
-    const { pid, token } = await heldAtSwello(w, boostedSlot(4 * H), { creatorRequireApproval: false, review: true });
+    const { pid, token } = await heldAtSwello(w, heldSlot(), { creatorRequireApproval: false, review: true });
     await takenOffAtDeadline(w, pid);
     const res = await read(door === "brand Approve"
       ? await brandApprove(request(`/api/posts/${pid}/approve`, "POST"), params({ id: pid }))
@@ -461,7 +461,7 @@ describe("every approval door after the deadline cancel says too late (spec §2.
 
   it("'Require approval' OFF after the deadline cancel: 409 BOOSTED_APPROVAL_TOO_LATE, never the transport-owned 409", async () => {
     const w = await useWorld();
-    const { pid } = await heldAtSwello(w, boostedSlot(4 * H));
+    const { pid } = await heldAtSwello(w, heldSlot());
     await takenOffAtDeadline(w, pid);
     const res = await read(await patch(pid, { creatorRequireApproval: false }));
     expect(res.status).toBe(409);
@@ -641,7 +641,7 @@ describe("'Require approval' is a Ripple setting in every transport state (spec 
   it("ON inside the approval deadline is refused with an honest sentence; it stays scheduled", async () => {
     const w = await useWorld();
     const { pid } = await seedPost(w, { status: "SCHEDULED", publishTransport: "SWELLO_PENDING", scheduledAt: new Date(Date.now() + 26 * H), creatorRequireApproval: false });
-    await scheduleWithSwello(pid, boostedSlot(4 * H));
+    await scheduleWithSwello(pid, heldSlot());
     const earliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
     travel(earliest - APPROVAL_DEADLINE_LEAD_MS - Date.now() + M);
     const res = await read(await toggle(pid, true));
@@ -984,7 +984,7 @@ describe("a held post's Change Time reaches Swello and moves its approval deadli
 
   it("moved LATER: not cancelled at the old deadline once the new time is confirmed, and Approve still works", async () => {
     const w = await useWorld();
-    const { pid } = await heldAtSwello(w, boostedSlot(4 * H));
+    const { pid } = await heldAtSwello(w, heldSlot());
     const oldEarliest = Math.min(...sim.posts.map(post => Date.parse(post.scheduled_for)));
     const next = boostedSlot(28 * H);
     staleFeed(3);

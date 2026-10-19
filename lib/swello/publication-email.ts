@@ -18,15 +18,16 @@ const time = (date: Date | null) => date ? `${date.toISOString().slice(0, 19).re
 export function renderSwelloPublicationEmail(platform: string, destinations: Destination[]) {
   return emailShell(emailHeading(`${escapeHtml(platform)} is live`) +
     emailParagraph("One destination has confirmed publication. Other destinations may still be pending. All times below are UTC.") +
-    destinations.map(row => emailParagraph(
-      `<strong>${escapeHtml(row.platform)}${row.username ? ` · @${escapeHtml(row.username)}` : ""}</strong><br>` +
-      `${row.status === "PUBLISHED" ? "Live" : row.status === "FAILED" ? "Failed" : row.status === "CANCELLED" ? "Cancelled" : "Pending"}<br>` +
-      `Assigned time: ${time(row.assignedAt)}<br>` +
-      (row.status === "PUBLISHED" ? `Published: ${time(row.publishedAt)}<br>` : "") +
-      (row.status === "PUBLISHED" && row.url ? `<a href="${escapeHtml(row.url)}">View live post</a><br>` : "") +
-      (row.facebookCrosspost ? "Facebook: Scheduled via Instagram. Publication is tracked separately." : "") +
-      (row.platform === "SNAPCHAT" ? escapeHtml(SNAPCHAT_LIVE_CAVEAT) : "")
-    )).join(""));
+    destinations.map(row => emailParagraph([
+      `<strong>${escapeHtml(row.platform)}${row.username ? ` · @${escapeHtml(row.username)}` : ""}</strong>`,
+      row.status === "PUBLISHED" ? "Live" : row.status === "FAILED" ? "Failed" : row.status === "CANCELLED" ? "Cancelled" : "Pending",
+      `Assigned time: ${time(row.assignedAt)}`,
+      row.status === "PUBLISHED" ? `Published: ${time(row.publishedAt)}` : "",
+      row.status === "PUBLISHED" && row.url ? `<a href="${escapeHtml(row.url)}">View live post</a>` : "",
+      row.facebookCrosspost ? "Facebook: Scheduled via Instagram. Publication is tracked separately." : "",
+      // Only a live Snapchat row: a pending one has no reach to limit yet.
+      row.platform === "SNAPCHAT" && row.status === "PUBLISHED" ? escapeHtml(SNAPCHAT_LIVE_CAVEAT) : "",
+    ].filter(Boolean).join("<br>"))).join(""));
 }
 
 /** Called only within the status-sync locks after verified publication. The

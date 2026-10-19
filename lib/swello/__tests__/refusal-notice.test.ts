@@ -15,7 +15,7 @@ const f = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   swelloOperation: { findMany: async () => f.ops.map(op => ({ ...op })) },
-  creditLedgerEntry: { findMany: async ({ where }: any) => where.idempotencyKey.in.filter((key: string) => f.ledger.has(key)).map((key: string) => ({ amountCredits: { toNumber: () => f.ledger.get(key)! } })) },
+  creditLedgerEntry: { findMany: async ({ where }: any) => where.idempotencyKey.in.filter((key: string) => f.ledger.has(key)).map((key: string) => ({ idempotencyKey: key, amountCredits: { toNumber: () => f.ledger.get(key)! } })) },
   swelloAccountMapping: { findUnique: async ({ where }: any) => ({ platform: where.id === "m-yt" ? "YOUTUBE" : where.id === "m-tt" ? "TIKTOK" : "INSTAGRAM", connectedAccount: { username: `fixture_${where.id.slice(2)}` } }) },
   notification: { updateMany: async ({ where, data }: any) => { if (!f.inbox.has(where.dedupeKey)) return { count: 0 }; f.inbox.set(where.dedupeKey, { ...f.inbox.get(where.dedupeKey)!, ...data }); return { count: 1 }; } },
 } }));
@@ -93,5 +93,24 @@ describe("one refusal notice per post and revision", () => {
     refuse("ig2", "NOT_RECEIVED"); await notify("ig2", "NOT_RECEIVED");
     expect([...f.inbox.keys()]).toEqual(["swello-refused:post:r1", "swello-refused:post:r2"]);
     expect(f.inbox.get("swello-refused:post:r2")!.body).toBe(`${swelloRefusalCopy("NOT_RECEIVED")} Nothing was posted. Your 0.5 credits were returned.`);
+  });
+});
+
+describe("AUTH-NOTICE: a trial reel refused at authorization was never charged", () => {
+  it("says it wasn't posted and the other platforms still post, never that credits came back", async () => {
+    f.ops = [op("ig", {}), op("tt", {})];
+    refuse("ig", "TRIAL_REEL_NOT_ELIGIBLE", 0); await notify("ig", "TRIAL_REEL_NOT_ELIGIBLE");
+    const notice = f.inbox.get("swello-refused:post:r1")!;
+    expect(notice).toEqual({
+      title: "Part of your Boosted post was not scheduled",
+      body: "@fixture_ig on Instagram was not scheduled. Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post.",
+    });
+    expect(notice.body).not.toMatch(/credit/i);
+  });
+
+  it("a trial reel Swello refused after the charge keeps 'the credits for it are back'", async () => {
+    f.ops = [op("ig", {}), live("tt")];
+    refuse("ig", "TRIAL_REEL_DAILY_CAP"); await notify("ig", "TRIAL_REEL_DAILY_CAP");
+    expect(f.inbox.get("swello-refused:post:r1")!.body).toBe(`@fixture_ig on Instagram was not scheduled. ${swelloRefusalCopy("TRIAL_REEL_DAILY_CAP")} Its 0.5 credits came back.`);
   });
 });

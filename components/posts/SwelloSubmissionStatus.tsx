@@ -6,10 +6,13 @@ import { Button } from "@/components/shadcn/button";
 import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
 import { normalizeConfirmationWarningCodes } from "@/lib/swello/confirmation-warning-codes";
 import { isSwelloEditUnconfirmed } from "@/lib/swello/edit-response";
+import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
 import { APPROVAL_DEADLINE_LEAD_MS, SWELLO_MAX_JITTER_MS } from "@/lib/scheduling/lead-time";
 
 export type SwelloConfirmationAction = { operationId: string; expectedVersion: number };
-type Confirm = (action: SwelloConfirmationAction) => Promise<string>;
+/** The confirm endpoint's answer: a status, or a refusal with its reason code. */
+export type SwelloConfirmOutcome = string | { status: string; code?: string | null };
+type Confirm = (action: SwelloConfirmationAction) => Promise<SwelloConfirmOutcome>;
 type Target = { label?: string; submissionStatus?: SwelloSubmissionState | null; confirmationWarningCodes?: readonly string[] | null; confirmationAction?: SwelloConfirmationAction | null };
 const WARNING_COPY: Record<string, string> = {
   posts_too_close: "This account has another post within six hours of this time.",
@@ -235,7 +238,7 @@ export function swelloSubmissionLabel(targets: readonly Target[]): string {
   return COPY.UNCONFIRMED.title;
 }
 
-type AttemptView = { pending: boolean; result: string | null };
+type AttemptView = { pending: boolean; result: SwelloConfirmOutcome | null };
 function ConfirmationControl({ action, onConfirm, attempt }: { action: SwelloConfirmationAction; onConfirm: Confirm; attempt?: AttemptView }) {
   const id = useId();
   const [checked, setChecked] = useState(false);
@@ -245,7 +248,11 @@ function ConfirmationControl({ action, onConfirm, attempt }: { action: SwelloCon
     if (!checked || attempt) return;
     await onConfirm(action);
   };
-  if (result) return <p role="status" className="mt-3 text-themed-muted">{result === "RECEIPT_PENDING" ? "Schedule received; acceptance has not been verified." : result === "IN_PROGRESS" ? "Confirmation is being processed. Status will refresh without sending again." : "Scheduling is not confirmed. Status will refresh without sending again."}</p>;
+  if (result) {
+    const { status, code } = typeof result === "string" ? { status: result, code: null } : result;
+    if (status === "REFUSED") return <p role="status" className="mt-3 text-themed-muted">{swelloRefusalCopy(code)}</p>;
+    return <p role="status" className="mt-3 text-themed-muted">{status === "RECEIPT_PENDING" ? "Schedule received; acceptance has not been verified." : status === "IN_PROGRESS" ? "Confirmation is being processed. Status will refresh without sending again." : "Scheduling is not confirmed. Status will refresh without sending again."}</p>;
+  }
   return <div className="mt-3 space-y-3">
     <div className="flex items-start gap-2"><Checkbox id={id} checked={checked} disabled={pending} onCheckedChange={value => setChecked(value === true)} /><label htmlFor={id} className="min-w-0 text-xs leading-relaxed text-themed">I understand these warnings and want to schedule this post anyway.</label></div>
     <Button size="sm" disabled={!checked || pending} onClick={submit}>{pending ? "Confirming…" : "Confirm and schedule"}</Button>
@@ -263,7 +270,7 @@ export function SwelloSubmissionStatus({ targets, onConfirm }: { targets: readon
     if (consumed.current.has(key) || !onConfirm) return "UNKNOWN";
     consumed.current.add(key);
     setAttempts(previous => ({ ...previous, [key]: { pending: true, result: null } }));
-    let result = "UNKNOWN";
+    let result: SwelloConfirmOutcome = "UNKNOWN";
     try { result = await onConfirm(action); } catch { /* Never resend uncertainty. */ }
     setAttempts(previous => ({ ...previous, [key]: { pending: false, result } }));
     return result;

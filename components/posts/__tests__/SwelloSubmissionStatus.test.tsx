@@ -139,3 +139,15 @@ it.each(["CONFIRMATION_REQUIRED", "ACCEPTED"] as const)("unknown codes never rea
   expect(screen.queryByRole("list")).toBeNull();
   expect(document.body.textContent).not.toMatch(/private-provider-text/);
 });
+it.each([
+  ["TRIAL_REEL_NOT_ELIGIBLE", "Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post, and the credits for it are back."],
+  ["TRIAL_REEL_DAILY_CAP", "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post, and the credits for it are back."],
+])("N2: a confirm refused with %s shows the refusal in words, never 'not confirmed'", async (code, copy) => {
+  const confirm = vi.fn(async () => ({ status: "REFUSED", code }));
+  render(<SwelloSubmissionStatus onConfirm={confirm} targets={[{ submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "operation", expectedVersion: 2 } }]} />);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm and schedule" }));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(copy));
+  expect(screen.getByRole("status")).not.toHaveTextContent("not confirmed");
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+});

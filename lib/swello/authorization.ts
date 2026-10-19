@@ -11,7 +11,7 @@ import { creditSpendRefusal } from "@/lib/credits/kill-switch";
 import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE, premiumPostChargeState } from "@/lib/scheduling/hooks";
 import { buildSwelloBillingAllocation, readSwelloBillingAllocation, swelloBillingSchema, swelloShareRefundsInTx, type SwelloBillingAllocation } from "./billing-allocation";
 import { billableBoostedTargetCount } from "./free-platforms";
-import { swelloRefusalCopy } from "./refusal-copy";
+import { swelloRefusalCopyNoCredits } from "./refusal-copy";
 import { canonicalSwelloRequest, prepareSwelloOperationInTx } from "./operation-journal";
 import { buildSwelloScheduleSnapshotInTx, SWELLO_SOURCE_KIND } from "./schedule-snapshot";
 import { isPostVideoOwner } from "./post-video-owner";
@@ -295,13 +295,16 @@ export async function authorizeSwelloSchedule(input: {
     for (const target of source.targets.filter(t => t.trialReelRefused)) {
       const op = operations.find(row => row.accountMappingId === target.accountMappingId)!;
       const { refuseSwelloScheduleInTx } = await import("./unknown-schedule-reconciliation");
-      await refuseSwelloScheduleInTx(tx, { id: op.id, scheduledPostId: input.scheduledPostId, accountMappingId: op.accountMappingId, authorizationSnapshot: stamp as unknown as Prisma.JsonValue }, { refusalCode: "TRIAL_REEL_NOT_ELIGIBLE", level: "WARN", message: `Boosted posting: ${swelloRefusalCopy("TRIAL_REEL_NOT_ELIGIBLE")}` });
+      await refuseSwelloScheduleInTx(tx, { id: op.id, scheduledPostId: input.scheduledPostId, accountMappingId: op.accountMappingId, authorizationSnapshot: stamp as unknown as Prisma.JsonValue }, { refusalCode: "TRIAL_REEL_NOT_ELIGIBLE", level: "WARN", message: `Boosted posting: ${swelloRefusalCopyNoCredits("TRIAL_REEL_NOT_ELIGIBLE")}` });
       refused.push({ operationId: op.id, code: "TRIAL_REEL_NOT_ELIGIBLE" });
     }
     return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: false, ...(refused.length ? { refused } : {}) };
   }, { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-  // One notice per revision, after commit (it reads committed facts).
-  if (!result.replayed && result.refused?.length) {
+  // One notice per revision, after commit (it reads committed facts). A replay
+  // sends it again: a crash between the commit and this line must not lose it,
+  // and the revision's dedupe key (swello-refused:<post>:r<n>) keeps it to one
+  // row and one email, rewritten in place from the same facts.
+  if (result.refused?.length) {
     const { notifySwelloScheduleRefused } = await import("./unknown-schedule-reconciliation");
     await notifySwelloScheduleRefused({ userId: input.userId, scheduledPostId: input.scheduledPostId, operationId: result.refused[0].operationId, code: result.refused[0].code });
   }

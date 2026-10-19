@@ -555,6 +555,21 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
     expect(postTarget.count).toHaveBeenCalledWith({ where: { scheduledPostId: POST, connectedAccount: { platform: { in: ["SNAPCHAT"] } } } });
   });
 
+  it("N3: an all-Snapchat post counts 0 platforms and is never debited (the floor of 1 is only for no targets)", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    // 2 targets, both Snapchat (free, D2).
+    postTarget.count.mockImplementation((async ({ where }: { where: { connectedAccount?: unknown } }) => where.connectedAccount ? 2 : 2) as never);
+
+    await recordScheduledPostPublishable(
+      intent({ targetCount: undefined, tx: txWithTargets }),
+      POST,
+      "EXTERNAL_SHEET",
+    );
+
+    expect(await balance()).toBe(PRO_CREDITS);
+    expect(debitEntries()).toEqual([]);
+  });
+
   // ═══ ⛔ AND THE COUNT MAY NOT COME FROM ANYWHERE ELSE ════════════════════
   //
   // The fallback used to read through `intent.tx ?? prisma`, so a caller with
