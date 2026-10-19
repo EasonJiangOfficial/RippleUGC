@@ -1,9 +1,9 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-19 12:42:04 UTC read-only refresh:**
-the candidate has 197 migration directories. All 196 older local names are
-applied in production (including `20261018050000_platform_snapchat` and `20261018050100_swello_trial_reel`, applied with #1814 at 2026-10-19 07:02:35 UTC);
-only `20261019100000_attach_kent_snapchat_krea` is pending, with zero unresolved
+**Latest verified snapshot — 2026-10-19 22:40:26 UTC read-only refresh:**
+the candidate has 198 migration directories. All 197 older local names are
+applied in production (including `20261019100000_attach_kent_snapchat_krea`, applied with #1817 at 2026-10-19 12:59:18 UTC);
+only `20261019120000_campaign_boost_unpaid_at` is pending, with zero unresolved
 rows. No production write was performed. This
 supersedes historical pending counts below. Repeat §6 before applying any migration.
 
@@ -144,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 197 migration
-   directories and 1 pending** against the 2026-10-19 12:42:04 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 198 migration
+   directories and 1 pending** against the 2026-10-19 22:40:26 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -443,22 +443,23 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-19 12:42:04 UTC read-only refresh
+### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh
 
-`prisma/migrations/` has **197** migration directories in this branch. A fresh
-read-only production query verified all 196 older local names applied and zero
+`prisma/migrations/` has **198** migration directories in this branch. A fresh
+read-only production query verified all 197 older local names applied and zero
 unresolved migrations.
 **1 is pending** in the local candidate:
 
 ```text
-20261019100000_attach_kent_snapchat_krea
+20261019120000_campaign_boost_unpaid_at
 ```
 
-`20261019100000_attach_kent_snapchat_krea` is data only: two guarded INSERTs, the same rows Admin > Boosted accounts
-writes for a Snapchat handle (`adminAttachPartnerHandle`): one PARTNER `ConnectedAccount` (`partner:kenthustles`, empty
-token, no provider id) on the live Boosted Krea deal and its `AdminAccountConnection` (attributed to the owner). A no-op
-if the deal is gone, archived or not Boosted, already has a live Snapchat account, or the handle is on any other deal.
-The Swello account sync's auto-link (released with #1816) adopts it onto Swello account 747.
+`20261019120000_campaign_boost_unpaid_at` adds one nullable column, `Campaign.boostUnpaidAt TIMESTAMP(3)`, with
+`ADD COLUMN IF NOT EXISTS`, no default and no backfill. The daily boosted charge sweep stamps it instead of switching an
+unpaid deal to normal posting, and Boosted posting on the deal is blocked while it is set.
+
+The now-applied `20261019100000_attach_kent_snapchat_krea` came with #1817 (data only: Kent's @kenthustles Snapchat on
+the Krea deal; applied 2026-10-19 12:59:18 UTC).
 
 The now-applied `20261018050000_platform_snapchat` (one `ALTER TYPE "Platform" ADD VALUE 'SNAPCHAT'`) and
 `20261018050100_swello_trial_reel` (three nullable booleans) came with #1814 (applied 2026-10-19 07:02:35 UTC).
