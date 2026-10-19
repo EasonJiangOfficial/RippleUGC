@@ -939,9 +939,29 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(500);
     },
   },
+  // Owner 2026-10-19: "this should be above, and present on all tabs on the
+  // auto poster page". The calendar sits ABOVE the tab bar on every tab. Each
+  // tab is reached by CLICKING it (see auto-poster-campaigns-tab for why), and
+  // the calendar must still be there after the click.
+  ...([
+    ["new", "New video"],
+    ["planner", "Planner"],
+    ["campaigns", "UGC Deals"],
+  ] as const).map(([key, label]) => ({
+    slug: `auto-poster-earnings-above-tabs-${key}`,
+    path: "/review/harness/auto-poster?world=earnings",
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("tab", { name: label }).click();
+      await page.waitForTimeout(1500);
+      await page.getByText("Earnings calendar").first().waitFor();
+    },
+  })),
   {
     // Owner 2026-10-19: "this should be on the autoposter page aswell" — the
-    // REAL Finances EarningsCalendar below the planner, list then calendar.
+    // REAL Finances EarningsCalendar (now above the tabs), with the planner in
+    // list then calendar view.
     slug: "auto-poster-planner-earnings-list",
     path: "/review/harness/auto-poster?world=earnings&tab=planner",
     settleMs: 1200,
