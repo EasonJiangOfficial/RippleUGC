@@ -901,6 +901,84 @@ export function splitBoostedCampaignRoster<T extends BoostedCampaignRow>(
 const EMPTY_ID_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
 
 /**
+ * ⛳⛳ IS BOOSTED POSTING ON THIS DEAL COVERED BY THE PLAN RIGHT NOW? THE ONE
+ * PREDICATE (owner, 2026-10-19, to a creator asking if a lapsed Pro loses the
+ * boosted deal: *"naw it'll just be there but u cant post more vids unless u
+ * switch it back to normal campaign"*).
+ *
+ * A boosted UGC deal is never switched to NORMAL behind the creator's back. It
+ * stays BOOSTED, and this decides whether NEW Boosted posts may go out on it.
+ * Every door asks this one function (through `loadBoostedDealCoverage`,
+ * lib/plan/boosted-coverage.ts): the composer and planner routes, the batch
+ * plan, Drive auto-import, approvals, and the Swello send gate. The daily
+ * charge sweep uses the same split, so "charged" and "covered" cannot disagree.
+ *
+ * A deal is COVERED when, in roster order (first boosted, first served):
+ *   · the plan reaches Boosted posting at all (PRO / MAX; never LITE / FREE,
+ *     whatever was paid before), AND
+ *   · it is one of the plan's included deals, OR it is a paid deal inside the
+ *     plan's ceiling (PRO 3) whose renewal has not failed (`boostUnpaidAt`).
+ *
+ * Computed live, never stored as "on/off": when the plan comes back (re-sub,
+ * LITE → PRO, credits topped up and charged) the deal is covered again with no
+ * action from anyone, because it never left BOOSTED.
+ */
+export function classifyBoostedDeals<
+  T extends BoostedCampaignRow & { readonly boostUnpaidAt?: Date | null },
+>(
+  plan: PrismaPlan,
+  campaigns: readonly T[],
+  creditMetered = true,
+  stickyPaidIds: ReadonlySet<string> = EMPTY_ID_SET,
+): {
+  readonly roster: BoostedCampaignRoster<T>;
+  /** Paid deals inside the ceiling: the ones the sweep charges. */
+  readonly payable: readonly T[];
+  /** Paid deals past the ceiling (a MAX → PRO downgrade): never charged, never covered. */
+  readonly overCeiling: readonly T[];
+  readonly covered: ReadonlySet<string>;
+} {
+  const roster = splitBoostedCampaignRoster(plan, campaigns, 0, creditMetered, stickyPaidIds);
+  const ceiling = boostedCampaignCeilingEntitlement(plan, 0, creditMetered);
+  // `slice(0, Infinity)` keeps every row, which is MAX's unbounded ceiling.
+  const payable = roster.chargeable.slice(0, Math.max(0, ceiling - roster.included.length));
+  const overCeiling = roster.chargeable.slice(payable.length);
+  const covered = new Set<string>();
+  if (isExternalHandoffPlan(plan)) {
+    for (const c of roster.included) covered.add(c.id);
+    for (const c of payable) if (!c.boostUnpaidAt) covered.add(c.id);
+  }
+  return { roster, payable, overCeiling, covered };
+}
+
+/**
+ * ⛳ THE ONE SENTENCE A CREATOR READS WHEN BOOSTED POSTING IS BLOCKED ON A DEAL
+ * THEIR PLAN NO LONGER COVERS. Server refusals and the UI share it. It names
+ * both ways out from the ruling: switch the deal to normal posting, or upgrade.
+ */
+export const BOOSTED_DEAL_UNCOVERED_MESSAGE =
+  "Your plan no longer includes Boosted posting for this UGC deal. Switch it to normal " +
+  "posting to keep posting, or upgrade to use Boosted posting again.";
+
+/** The machine code that travels with {@link BOOSTED_DEAL_UNCOVERED_MESSAGE}. */
+export const BOOSTED_DEAL_UNCOVERED_CODE = "BOOSTED_DEAL_UNCOVERED";
+
+/**
+ * The 403 body every server door answers with. `upgradeRequired` lets
+ * `planRefusalAction` render the upgrade button; `switchToNormalHref` is the
+ * deal page, where the creator's switch to normal posting lives.
+ */
+export function boostedDealUncoveredBody(campaignId: string) {
+  return {
+    error: BOOSTED_DEAL_UNCOVERED_MESSAGE,
+    code: BOOSTED_DEAL_UNCOVERED_CODE,
+    upgradeRequired: true as const,
+    campaignId,
+    switchToNormalHref: `/campaigns/${campaignId}`,
+  };
+}
+
+/**
  * What turning boosting ON for ONE MORE campaign costs, right now.
  *
  * PURE arithmetic over a count that has already been taken — the same split

@@ -151,7 +151,8 @@ import {
 } from "@/lib/plan";
 import { needsTrialDecision } from "@/lib/trial-gate";
 import { resolvePremiumRailGate } from "@/lib/plan/premium-rail-gate";
-import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { CAMPAIGN_FULFILMENT, boostedDealUncoveredBody } from "@/lib/plan/boosted-campaigns";
+import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 import { resolveCreatorEditRequestGate } from "@/lib/editor/creator-requests";
 import { isCreditMeteredUser } from "@/lib/credits/plans";
 import { assignBatchEditRequest } from "@/lib/editor/batch-edit-assign";
@@ -1381,6 +1382,23 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         },
       );
 
+      // ⛳ PER-DEAL COVERAGE (owner, 2026-10-19). Every boosted deal a Boosted
+      // row lands on must still be covered by the plan, or the whole batch is
+      // refused with the one sentence and both ways out. Checked BEFORE the
+      // plan-tier offer so a lapsed plan reads the deal's reason, not a
+      // generic "not on your plan".
+      const boostedRowDeals = new Set<string>();
+      for (const i of items) {
+        const id = resolveRowDeal(i.campaignId, campaignId);
+        const campaignBoosted = Boolean(id && campaignBoostedById.get(id));
+        if (id && campaignBoosted && resolvedPremiumRail(i.premiumRail, campaignBoosted)) boostedRowDeals.add(id);
+      }
+      for (const dealId of boostedRowDeals) {
+        if (!(await loadBoostedDealCoverage(dealId)).covered) {
+          return NextResponse.json(boostedDealUncoveredBody(dealId), { status: 403 });
+        }
+      }
+
       const gate = await resolvePremiumRailGate(userId!, plan!, creditMetered);
       // ⛳ BOTH EXTRA ARGUMENTS ARE REQUIRED — see `evaluateBatchPremium`.
       //
@@ -1406,8 +1424,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json(
           {
             error:
-              "Posting from a real device isn't available on your plan right now. " +
-              "Un-mark these and plan them on the normal rail.",
+              "Boosted posting isn't available on your plan right now. " +
+              "Un-mark these and plan them the normal way, or upgrade to use Boosted posting.",
             code: offer.reason,
           },
           { status: 400 },
@@ -1417,8 +1435,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json(
           {
             error:
-              "Premium posting is part of a boosted campaign. Boost this campaign, or " +
-              "un-mark these rows to plan them on the normal API rail.",
+              "Boosted posting is only on boosted UGC deals. Boost this UGC deal, or " +
+              "un-mark these rows to plan them the normal way.",
             code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
           },
           { status: 400 },

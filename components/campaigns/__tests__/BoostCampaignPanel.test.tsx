@@ -762,3 +762,40 @@ describe("the FULFILMENT line reads `fulfilment` and nothing else", () => {
   });
 });
 
+
+// ⛳ OWNER, 2026-10-19: "naw it'll just be there but u cant post more vids
+// unless u switch it back to normal campaign". A boosted deal the plan no
+// longer covers says so, offers BOTH ways out, and its switch is two-step.
+describe("an UNCOVERED boosted deal (the plan no longer covers Boosted posting)", () => {
+  const uncovered = () =>
+    preview({ eligible: false, boosted: true, boostedAt: "2026-06-01T00:00:00.000Z", blockedReason: "PLAN_NOT_ELIGIBLE", boostedPostingCovered: false });
+
+  it("says why, with a switch to normal posting and an upgrade, and still shows it as boosted", async () => {
+    await mountWith(uncovered());
+    const block = await screen.findByTestId("boost-uncovered");
+    expect(block.textContent).toContain("Your plan no longer includes Boosted posting for this UGC deal.");
+    expect(screen.getByTestId("boost-switch-to-normal")).toBeTruthy();
+    expect(screen.getByTestId("boost-uncovered-upgrade")).toBeTruthy();
+    // Never "Normal posting" for a deal the database records BOOSTED.
+    expect(screen.queryByText("Normal posting")).toBeNull();
+    expect(screen.queryByTestId("boost-ineligible")).toBeNull();
+  });
+
+  it("the switch is two-step: the first press only asks, the confirm sends DELETE", async () => {
+    await mountWith(uncovered());
+    fireEvent.click(await screen.findByTestId("boost-switch-to-normal"));
+    expect(fetchMock.mock.calls.some(([, init]) => (init as { method?: string } | undefined)?.method === "DELETE")).toBe(false);
+    expect(screen.getByTestId("boost-switch-confirm-copy").textContent).toMatch(/already holds still go out/);
+    fireEvent.click(screen.getByTestId("boost-switch-confirm"));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/campaigns/c1/boost" && (init as { method?: string } | undefined)?.method === "DELETE")).toBe(true),
+    );
+  });
+
+  it("a COVERED boosted deal shows no switch at all (it stays one-way)", async () => {
+    await mountWith(preview({ boosted: true, boostedAt: "2026-06-01T00:00:00.000Z", activeCount: 1, boostedPostingCovered: true }));
+    await screen.findByText("Fulfilment");
+    expect(screen.queryByTestId("boost-uncovered")).toBeNull();
+    expect(screen.queryByTestId("boost-switch-to-normal")).toBeNull();
+  });
+});

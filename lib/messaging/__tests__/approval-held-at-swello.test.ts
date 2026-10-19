@@ -9,6 +9,8 @@
  * approval action.").
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// Per-deal Boosted coverage (owner 2026-10-19) has its own suites; covered here.
+vi.mock("@/lib/plan/boosted-coverage", () => ({ loadBoostedDealCoverage: async () => ({ boosted: true, covered: true }), loadBoostedCoverageForUser: async () => null }));
 
 const store = vi.hoisted(() => ({ post: null as any, targets: [] as any[], ops: [] as any[], logs: [] as any[] }));
 const m = vi.hoisted(() => ({ submit: vi.fn(), cancelGroup: vi.fn(), event: vi.fn(), email: vi.fn(), feedback: vi.fn(), queueAdd: vi.fn(), select: vi.fn() }));

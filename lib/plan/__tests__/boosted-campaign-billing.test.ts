@@ -87,12 +87,12 @@ import {
   runBoostedCampaignCharges,
   stickyPaidCampaignIds,
   unboostCampaign,
-  UNBOOST_FROZEN_POST_GRACE_MS,
 } from "@/lib/plan/boosted-campaign-billing";
 import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   boostedCampaignChargeKey,
 } from "@/lib/plan/boosted-campaigns";
+import { loadBoostedCoverageForUser } from "@/lib/plan/boosted-coverage";
 import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import { grantCycleCredits } from "@/lib/credits/cycle";
 import { billingCycleKey } from "@/lib/credits/billing-cycle";
@@ -785,10 +785,17 @@ describe("⛳ THE GRANT-FIRST INVARIANT — why the two crons' ORDER cannot matt
   });
 });
 
-describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
-  it("⛔ un-boosts the campaign it cannot renew AND notifies the creator", async () => {
-    // Owner's two rules, both enforced here: do NOT silently keep boosting a
-    // campaign the creator cannot pay for, and do NOT silently un-boost.
+// ⛳⛳ OWNER, 2026-10-19 (to a creator asking if a lapsed Pro loses the boosted
+// deal): "naw it'll just be there but u cant post more vids unless u switch it
+// back to normal campaign". The sweep NEVER switches a deal to NORMAL any more:
+// a short balance marks a PAID deal unpaid, a lapsed plan leaves every deal
+// uncovered, and both stay BOOSTED with their accounts, posts and history.
+// Coverage is read through the same function every door uses.
+const coveredIds = async (userId: string, now: Date) =>
+  [...((await loadBoostedCoverageForUser(userId, now))?.covered ?? [])].sort();
+
+describe("⛳ A SHORT BALANCE AT RENEWAL — block Boosted posting, keep the deal, and SAY SO", () => {
+  it("⛔ keeps the deal it cannot renew BOOSTED, marks it unpaid, and notifies the creator", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE, 10);
     fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
     fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
@@ -796,87 +803,45 @@ describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
     const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
 
     expect(s.suspended).toBe(1);
-    expect(fulfilmentOf("c2")).toBe("NORMAL");
-    expect(fp.campaigns.get("c2")!.boostedAt).toBeNull();
-    // The INCLUDED one is untouched — it costs nothing, so it cannot be short.
+    // RED BEFORE 2026-10-19: this read "NORMAL" and boostedAt was null.
+    expect(fulfilmentOf("c2")).toBe("BOOSTED");
+    expect(fp.campaigns.get("c2")!.boostedAt).toEqual(new Date("2026-06-02"));
+    expect(fp.campaigns.get("c2")!.boostUnpaidAt).toEqual(MID_CYCLE);
     expect(fulfilmentOf("c1")).toBe("BOOSTED");
+    // The included deal is covered; the unpaid one is not.
+    expect(await coveredIds("u1", MID_CYCLE)).toEqual(["c1"]);
     expect(notified.calls).toHaveLength(1);
-    expect(notified.calls[0]).toMatchObject({
-      userId: "u1",
-      type: "BOOSTED_CAMPAIGN_SUSPENDED",
-    });
-    // The numbers a creator needs to act are IN the message, not implied.
-    // Derived from PRICE, not written out: this literal was "40" when a boost
-    // cost 50 credits, and it silently became wrong the moment the owner moved
-    // the price to 30 on 2026-08-26. The SHORTFALL is the fact under test —
-    // price minus the balance they actually hold.
-    const SHORTFALL = PRICE - 10; // 10 is the balance funded above
+    expect(notified.calls[0]).toMatchObject({ userId: "u1", type: "BOOSTED_CAMPAIGN_SUSPENDED" });
+    // The numbers a creator needs to act are IN the message, derived from PRICE.
+    const SHORTFALL = PRICE - 10;
     expect(notified.calls[0].body).toContain(String(PRICE));
     expect(notified.calls[0].body).toContain(String(SHORTFALL));
+    expect(notified.calls[0].body).toContain("switch it to normal posting");
+    expect(notified.calls[0].body).not.toMatch(/premium|boosted campaign|partner rail/i);
     expect(await balanceOf("u1")).toBe(10);
   });
 
-  // ⛳ boosted-rail-04 (2026-09-06). The manual un-boost has refused
-  // FROZEN_POSTS since 2026-08-15; the nightly sweep had no such check, so a
-  // short balance at 03:00 took a deal off the rail while a human at the
-  // partner was holding a stamped row two hours out. Nothing retracted that
-  // row, the partner posted it by hand, and the creator was told the deal had
-  // "been moved back to normal API posting" while a boosted post was live.
-  it("⛔ DEFERS the suspension while a partner holds a post inside the freeze", async () => {
+  it("retries daily, and the first renewal that goes through restores Boosted posting with no other action", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE, 10);
     fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
     fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
-    fp.scheduledPosts.push({
-      campaignId: "c2",
-      premiumRail: true,
-      scheduledAt: new Date(MID_CYCLE.getTime() + 2 * 60 * 60 * 1000),
-      status: "SCHEDULED",
-    });
+    await runBoostedCampaignCharges({ now: MID_CYCLE });
 
-    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+    // Still short the next day: still unpaid, and not counted as a NEW event.
+    const nextDay = new Date(MID_CYCLE.getTime() + 86_400_000);
+    expect(await runBoostedCampaignCharges({ now: nextDay })).toMatchObject({ suspended: 0, charged: 0 });
+    expect(fp.campaigns.get("c2")!.boostUnpaidAt).toEqual(MID_CYCLE);
 
-    expect(s).toMatchObject({ suspended: 0, deferredFrozen: 1, charged: 0 });
+    // Topped up: the next tick charges, clears the mark, and the deal is covered.
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "manual-topup", credits: PRICE });
+    const dayAfter = new Date(nextDay.getTime() + 86_400_000);
+    expect(await runBoostedCampaignCharges({ now: dayAfter })).toMatchObject({ charged: 1 });
+    expect(fp.campaigns.get("c2")!.boostUnpaidAt).toBeNull();
     expect(fulfilmentOf("c2")).toBe("BOOSTED");
-    expect(fp.campaigns.get("c2")!.boostedAt).not.toBeNull();
-    // Nothing happened, so the creator is told nothing — the notification is
-    // reserved for a boost that actually stopped.
-    expect(notified.calls).toHaveLength(0);
-    // And nothing was charged: the debit failed before the suspension was
-    // reached, exactly as it does on the suspending path.
-    expect(await balanceOf("u1")).toBe(10);
+    expect(await coveredIds("u1", dayAfter)).toEqual(["c1", "c2"]);
   });
 
-  it("...and suspends on the NEXT tick, once the post is out of the freeze", async () => {
-    // Deferring is not dropping. The sweep runs daily; the campaign is still
-    // BOOSTED, so the next tick re-tries it.
-    await fundCreator("u1", "PRO", MID_CYCLE, 10);
-    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
-    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
-    fp.scheduledPosts.push({
-      campaignId: "c2",
-      premiumRail: true,
-      scheduledAt: new Date(MID_CYCLE.getTime() + 2 * 60 * 60 * 1000),
-      status: "SCHEDULED",
-    });
-
-    expect(await runBoostedCampaignCharges({ now: MID_CYCLE })).toMatchObject({
-      deferredFrozen: 1,
-      suspended: 0,
-    });
-
-    // Same clock arithmetic the freeze itself uses: past the slot AND past the
-    // grace, so `findFrozenBoostedPost` no longer sees it.
-    const clear = new Date(
-      MID_CYCLE.getTime() + 2 * 60 * 60 * 1000 + UNBOOST_FROZEN_POST_GRACE_MS + 60_000,
-    );
-    const s = await runBoostedCampaignCharges({ now: clear });
-
-    expect(s).toMatchObject({ deferredFrozen: 0, suspended: 1 });
-    expect(fulfilmentOf("c2")).toBe("NORMAL");
-    expect(notified.calls).toHaveLength(1);
-  });
-
-  it("the suspension notice is DEDUPED per (campaign, period) — a daily re-run cannot spam", async () => {
+  it("the notice is DEDUPED per (campaign, period) — a daily re-run cannot spam", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE, 10);
     fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
     fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
@@ -889,9 +854,7 @@ describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
     );
   });
 
-  it("keeps the campaigns held LONGEST and drops the newest when it can afford SOME", async () => {
-    // Same "first come, first free" rule as the inclusion, so the answer to
-    // "which campaign is affected" never depends on which path is asking.
+  it("keeps the deals held LONGEST covered when it can afford SOME", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE, PRICE + 5);
     fp.seedCampaign({ id: "a", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-01-01") });
     fp.seedCampaign({ id: "b", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-02-01") });
@@ -900,14 +863,11 @@ describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
     const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
 
     expect(s).toMatchObject({ included: 1, charged: 1, suspended: 1 });
-    expect(fulfilmentOf("a")).toBe("BOOSTED"); // included
-    expect(fulfilmentOf("b")).toBe("BOOSTED"); // paid
-    expect(fulfilmentOf("c")).toBe("NORMAL"); // the newest, dropped
+    expect(["a", "b", "c"].map(fulfilmentOf)).toEqual(["BOOSTED", "BOOSTED", "BOOSTED"]);
+    expect(await coveredIds("u1", MID_CYCLE)).toEqual(["a", "b"]);
   });
 
-  it("⛔ the campaign is OFF even if the creator could not be notified", async () => {
-    // The write happens FIRST on purpose: the other order risks telling a
-    // creator their boost stopped while it keeps running and keeps costing.
+  it("⛔ the deal is still marked unpaid even if the creator could not be notified", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE, 1);
     fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
     fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
@@ -917,19 +877,14 @@ describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
 
     expect(s.suspended).toBe(1);
     expect(s.failed).toBe(0);
-    expect(fulfilmentOf("c2")).toBe("NORMAL");
-    // ⛳ The counter the end-of-run cron alert (worker/index.ts) reads to stop
-    // claiming "every suspended creator was notified" when one demonstrably
-    // was not — see worker/__tests__/credit-cycle-cron.test.ts for the alert
-    // wiring itself (worker/index.ts registers crons at import time and
-    // cannot be imported here).
+    expect(fp.campaigns.get("c2")!.boostUnpaidAt).not.toBeNull();
+    // The counter the end-of-run cron alert (worker/index.ts) reads.
     expect(s.notifyFailed).toBe(1);
   });
 
-  it("a plan that no longer reaches the premium rail has EVERY boost suspended, with notice", async () => {
-    // A PRO creator who dropped to LITE. Their entitlement is 0 and always will
-    // be, so there is no future in which these become payable — every one is
-    // $25/month of partner cost for a rail they no longer buy.
+  it("⛳ a plan that no longer reaches Boosted posting KEEPS every deal boosted, charges nothing, and says so", async () => {
+    // A PRO creator who dropped to LITE. RED BEFORE 2026-10-19: both deals
+    // were rewritten to NORMAL with boostedAt cleared.
     fp.seedUser({ id: "u1", plan: "LITE", createdAt: ANCHOR_15 });
     fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
     fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
@@ -938,11 +893,36 @@ describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
 
     expect(s.suspendedIneligible).toBe(2);
     expect(s.charged).toBe(0);
-    expect(fulfilmentOf("c1")).toBe("NORMAL");
-    expect(fulfilmentOf("c2")).toBe("NORMAL");
+    expect(fulfilmentOf("c1")).toBe("BOOSTED");
+    expect(fulfilmentOf("c2")).toBe("BOOSTED");
+    expect(fp.campaigns.get("c1")!.boostedAt).toEqual(new Date("2026-06-01"));
+    expect(await coveredIds("u1", MID_CYCLE)).toEqual([]);
     expect(notified.calls).toHaveLength(2);
-    // NOT charged for the privilege of being downgraded.
+    expect(notified.calls[0].body).toContain("Switch it to normal posting");
+    expect(notified.calls[0].body).toContain("upgrade");
     expect(boostChargeEntries()).toHaveLength(0);
+
+    // ⛳ THE PLAN COMES BACK (LITE → PRO): both deals work again with no
+    // action, because they never left BOOSTED and kept their place in the
+    // queue. c1 is the included one; c2 is a paid one inside PRO's ceiling,
+    // covered until the next sweep either charges it or marks it unpaid.
+    fp.users.get("u1")!.plan = "PRO";
+    expect(await coveredIds("u1", MID_CYCLE)).toEqual(["c1", "c2"]);
+  });
+
+  it("⛔ a paid deal past the plan's CEILING (MAX → PRO with 4) is neither charged nor covered", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE, 500);
+    for (const [i, id] of ["a", "b", "c", "d"].entries()) {
+      fp.seedCampaign({ id, userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date(2026, 0, i + 1) });
+    }
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    // 1 included, 2 paid inside PRO's ceiling of 3, the 4th past it.
+    expect(s).toMatchObject({ included: 1, charged: 2, overCeiling: 1 });
+    expect(boostChargeEntries().map((e) => e.refId).sort()).toEqual(["b", "c"]);
+    expect(fulfilmentOf("d")).toBe("BOOSTED");
+    expect(await coveredIds("u1", MID_CYCLE)).toEqual(["a", "b", "c"]);
   });
 });
 

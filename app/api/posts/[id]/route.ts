@@ -171,7 +171,8 @@ import {
 } from "@/lib/sheets/handoff-writer";
 import { getHandoffSheetConfig } from "@/lib/sheets/handoff-config";
 import { getHandoffAccessToken } from "@/lib/sheets/client";
-import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { CAMPAIGN_FULFILMENT, boostedDealUncoveredBody } from "@/lib/plan/boosted-campaigns";
+import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { railMismatchRefusal } from "@/lib/connected-account/rail-mismatch";
@@ -2009,6 +2010,29 @@ async function patchHandler(
   // D1: true once a never-sent Boosted post was handed back for this save.
   let swelloHandedBack = false;
 
+  // ⛳ THE PLAN MUST STILL COVER BOOSTED POSTING ON THE DEAL (owner, 2026-10-19:
+  // *"u cant post more vids unless u switch it back to normal campaign"*).
+  // Refused UP FRONT, before any write, for every save that moves a Boosted
+  // post toward going out: a new time, Post Now, a rail switch to Boosted, new
+  // accounts, a deal move, a status release or a resubmit. Caption-only edits,
+  // deletes and cancels are untouched (cancel has no plan gate, on purpose), and
+  // posts the posting partner already holds keep going out at their time.
+  const boostedAfterSave = (requestedPremiumRail ?? post.premiumRail) === true;
+  const movesBoostedPost =
+    boostedAfterSave &&
+    !["PUBLISHED", "PARTIALLY_PUBLISHED", "PUBLISHING"].includes(post.status) &&
+    (scheduledAt !== undefined ||
+      postNow === true ||
+      requestedPremiumRail === true ||
+      postToAccountIds !== undefined ||
+      resubmitForReview === true ||
+      (nextCampaignId != null && nextCampaignId !== post.campaignId) ||
+      (nextStatus !== undefined && nextStatus !== post.status && ["SCHEDULED", "PENDING_APPROVAL"].includes(nextStatus)));
+  const boostedDealId = nextCampaignId ?? post.campaignId;
+  if (movesBoostedPost && boostedDealId && !(await loadBoostedDealCoverage(boostedDealId)).covered) {
+    return NextResponse.json(boostedDealUncoveredBody(boostedDealId), { status: 403 });
+  }
+
   // ⛳ SPEC §2.8 / B5 (owner, 2026-10-16: *"When I hit 'Require Approval,' it
   // gives me this toast notification error for some reason, but 'Require
   // Approval' is not tied to Swello at all."*). The toggle is a Ripple setting
@@ -3217,8 +3241,8 @@ async function patchHandler(
     return NextResponse.json(
       {
         error:
-          "Premium posting is part of a boosted campaign. Boost this campaign, or " +
-          "turn off the real-device toggle to post on the normal API rail.",
+          "Boosted posting is only on boosted UGC deals. Boost this UGC deal, or " +
+          "turn off Boosted posting to post the normal way.",
         code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
       },
       { status: 400 },

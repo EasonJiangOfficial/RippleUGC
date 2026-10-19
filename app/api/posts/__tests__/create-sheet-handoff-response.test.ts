@@ -22,6 +22,8 @@
  * ⚠️ NO LIVE GOOGLE CALL — the Sheet writer module is mocked outright.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Per-deal Boosted coverage (owner 2026-10-19) has its own suites; covered here.
+vi.mock("@/lib/plan/boosted-coverage", () => ({ loadBoostedDealCoverage: async () => ({ boosted: true, covered: true }), loadBoostedCoverageForUser: async () => null }));
 import { NextRequest } from "next/server";
 
 const store = vi.hoisted(() => ({ seq: 0, posts: new Map<string, Record<string, unknown>>() }));

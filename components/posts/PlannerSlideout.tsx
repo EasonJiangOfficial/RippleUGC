@@ -217,6 +217,8 @@ interface CampaignOption {
    * post. Absent/stale payload ⇒ treated as NOT boosted.
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /** ⛳ OWNER 2026-10-19: `false` when the plan no longer covers Boosted posting here. */
+  boostedPostingCovered?: boolean | null;
   /**
    * Set when the creator picked Boosted but the partner call has not happened,
    * so `fulfilment` is still NORMAL and no charge has been made.
@@ -5739,6 +5741,9 @@ export function PlannerSlideout({
           rail={rail}
           onRailChange={setRail}
           className="mb-4"
+          uncoveredDealId={
+            boostLive && activeCampaign?.boostedPostingCovered === false ? activeCampaign.id : null
+          }
         />
 
         {/* Account checkboxes */}

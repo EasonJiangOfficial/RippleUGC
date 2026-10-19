@@ -55,6 +55,8 @@ export interface FakeCampaignRow {
    * it, so a query that tries to would fail loudly here.
    */
   boostRequestedAt: Date | null;
+  /** The unpaid marker on a paid deal (owner 2026-10-19). Null = not unpaid. */
+  boostUnpaidAt: Date | null;
 }
 
 export function createBoostedFakePrisma() {
@@ -306,6 +308,7 @@ export function createBoostedFakePrisma() {
         masterCampaignId: null,
         partnerCallBookedAt: null,
         boostRequestedAt: null,
+        boostUnpaidAt: null,
         ...row,
       };
       campaigns.set(full.id, full);

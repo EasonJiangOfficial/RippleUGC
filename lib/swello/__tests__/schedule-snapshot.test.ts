@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const trialGate = vi.hoisted(() => ({ unpaidTrialOverAt: vi.fn(() => false) }));
+// The per-deal coverage check (owner 2026-10-19). Covered unless a case says not.
+const coverage = vi.hoisted(() => ({ loadBoostedDealCoverage: vi.fn(async () => ({ boosted: true, covered: true })) }));
+vi.mock("@/lib/plan/boosted-coverage", () => coverage);
 vi.mock("@/lib/credits/effective-plan", () => ({ CREDIT_EFFECTIVE_PLAN_SELECT: {}, loadEffectivePlan: async () => "PRO" }));
 vi.mock("@/lib/trial-gate", () => ({ unpaidTrialOverAt: trialGate.unpaidTrialOverAt }));
 vi.mock("@/lib/plan/publish-routing", () => ({ isExternalHandoffPlan: () => true }));
@@ -22,6 +25,17 @@ function fixture(platform: string, settings = {}, user = {}, batch?: { status: s
 beforeEach(() => {
   vi.clearAllMocks();
   trialGate.unpaidTrialOverAt.mockReturnValue(false);
+  coverage.loadBoostedDealCoverage.mockResolvedValue({ boosted: true, covered: true });
+});
+
+// ⛳ OWNER 2026-10-19: "u cant post more vids unless u switch it back to normal
+// campaign". A PRO/MAX tier is not enough: a deal the plan no longer covers
+// (past the ceiling, or a paid deal whose renewal failed) must never reach
+// Swello. The snapshot is the one choke point every send path builds.
+it("refuses PLAN_INELIGIBLE when the plan no longer covers Boosted posting on the deal", async () => {
+  coverage.loadBoostedDealCoverage.mockResolvedValue({ boosted: true, covered: false });
+  await expect(fixture("INSTAGRAM").read()).rejects.toMatchObject({ reason: "PLAN_INELIGIBLE" });
+  expect(coverage.loadBoostedDealCoverage).toHaveBeenCalledWith("campaign", now, expect.anything());
 });
 
 it("keeps a delivered batch sibling behind attachment and video-anchor gates before Swello scheduling", async () => {

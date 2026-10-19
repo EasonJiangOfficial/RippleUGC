@@ -6,12 +6,11 @@
  * as executable behaviour rather than as a paragraph nobody reads.
  *
  * ═══ THE TWO WAYS A CAMPAIGN LEAVES BOOSTED ════════════════════════════════
- * Both live in lib/plan/boosted-campaign-billing.ts and both write exactly
- * `{ fulfilment: NORMAL, boostedAt: null }`:
- *   · `unboostCampaign`  — the creator turns it off deliberately.
- *   · `suspendBoost`     — the DAILY recurring-charge sweep turns it off
- *                          because the balance could not cover a renewal. The
- *                          creator did not ask for this and may not expect it.
+ * ⛳ SINCE 2026-10-19 THERE IS ONE: `unboostCampaign` (lib/plan/
+ * boosted-campaign-billing.ts), an admin, or the creator on a deal their plan no
+ * longer covers. It writes `{ fulfilment: NORMAL, boostedAt: null,
+ * boostUnpaidAt: null }`. The nightly sweep's `suspendBoost` used to be the
+ * second and is gone: a lapsed or unpaid deal now stays BOOSTED.
  *
  * ═══ THE ANSWER THIS BUILD IMPLEMENTS ══════════════════════════════════════
  *   1. THE ACCOUNT STAYS CONNECTED AND KEEPS POSTING. Nothing detaches it.
@@ -97,15 +96,18 @@ describe("leaving BOOSTED — creator un-boost detaches partners; sweep does not
     expect(CODE).not.toMatch(/adminAccountConnection\s*\./);
   });
 
-  it("the un-boost writes are exactly `fulfilment: NORMAL, boostedAt: null`", () => {
+  it("the un-boost writes are exactly `fulfilment: NORMAL, boostedAt: null, boostUnpaidAt: null`", () => {
     const writes = [...CODE.matchAll(/fulfilment:\s*CAMPAIGN_FULFILMENT\.NORMAL[^}]*/g)].map(
       (m) => m[0].replace(/\s+/g, " ").trim(),
     );
-    // Two: `unboostCampaign` (creator) and `suspendBoost` (the nightly sweep).
-    expect(writes).toHaveLength(2);
+    // ONE: `unboostCampaign` (an admin, or the creator on an uncovered deal).
+    // ⛳ The nightly sweep's `suspendBoost` was the second writer and is GONE
+    // (owner 2026-10-19: a lapsed deal "will just be there"); a sweep that
+    // writes NORMAL again fails here.
+    expect(writes).toHaveLength(1);
     for (const w of writes) {
       expect(w.replace(/,$/, "")).toBe(
-        "fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null",
+        "fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null, boostUnpaidAt: null",
       );
     }
   });
