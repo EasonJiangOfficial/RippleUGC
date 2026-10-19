@@ -490,12 +490,16 @@ const RUNBOOK_PATH = fileURLToPath(
 // nullable booleans, no backfill). Read-only preflight at 06:52:16 UTC: all 194
 // applied (the Invo Drive TikTok defaults landed with #1811 at 2026-10-18
 // 03:42:44), these two pending, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 196;
+// 196 -> 197 on 2026-10-19: 20261019100000_attach_kent_snapchat_krea (data
+// only: two guarded INSERTs, the admin attach of one Snapchat handle).
+// Read-only preflight at 12:42:04 UTC: all 196 applied (the SNAPCHAT enum and
+// trial-reel columns landed with #1814 at 07:02:35), this one pending, zero
+// unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 197;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261018050000_platform_snapchat",
-  "20261018050100_swello_trial_reel",
+  "20261019100000_attach_kent_snapchat_krea",
 ];
 
 function migrationDirs(): string[] {
