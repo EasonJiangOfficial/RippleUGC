@@ -42,6 +42,7 @@ const scheduleInput = z
     client_reference: z.string().refine((value) => value.trim().length > 0),
     title: z.string().optional(),
     facebook_crosspost: z.boolean().optional(),
+    trial_reel: z.literal(true).optional(),
     sound_url: httpsUrl.optional(),
     source_url: httpsUrl.optional(),
     force: z.boolean().optional(),

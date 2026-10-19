@@ -55,6 +55,17 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({accounts:[287],facebook_crosspost});
  });
+ it("dispatches an authorized Instagram trial reel with trial_reel unchanged",async()=>{
+  const operation=make({...body,trial_reel:true});
+  mocks.find.mockResolvedValue(operation);mocks.claim.mockResolvedValue({...operation,version:1,attemptToken:"lease-token"});
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({accounts:[287],trial_reel:true});
+ });
+ it.each(["YOUTUBE","TIKTOK","SNAPCHAT"])("refuses a trial_reel body bound to a %s identity",async platform=>{
+  mocks.find.mockResolvedValue({...make({...body,trial_reel:true}),accountMapping:{platform}});
+  expect(await run()).toEqual({status:"SKIPPED",reason:"INVALID_BINDING"});
+  expect(mocks.claim).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
+ });
  it.each([false,true])("refuses facebook_crosspost=%s on a non-Instagram identity",async facebook_crosspost=>{
   mocks.find.mockResolvedValue({...make({...body,facebook_crosspost}),accountMapping:{platform:"YOUTUBE"}});
   expect(await run()).toEqual({status:"SKIPPED",reason:"INVALID_BINDING"});
@@ -134,6 +145,12 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   expect(await run()).toEqual({status:"SKIPPED",reason:"NOT_AUTHORIZED",detail:"SOURCE_CHANGED"});expect(mocks.refuse).not.toHaveBeenCalled();
   mocks.group.mockResolvedValue([{id:"operation",action:"SCHEDULE",revision:1,state:"INTENT",requestBody:{}},{id:"sibling",action:"SCHEDULE",revision:1,state:"REFUSED",requestBody:{}}]);
   expect(await run()).toMatchObject({status:"REFUSED",reason:"SIBLING_REFUSED"});expect(mocks.refuse).toHaveBeenCalledTimes(1);
+ });
+ it("D6: a refused trial reel sibling never strands this intent as SIBLING_REFUSED",async()=>{
+  mocks.claim.mockRejectedValue(new SwelloAuthorizedClaimRefusal("SOURCE_CHANGED"));
+  mocks.current.mockResolvedValue({id:"operation",state:"INTENT",version:0,firstAttemptAt:null,attemptToken:null,leaseExpiresAt:null,remoteContentId:null,remotePostId:null,scheduledPostId:"post"});
+  mocks.group.mockResolvedValue([{id:"operation",action:"SCHEDULE",revision:1,state:"INTENT",requestBody:{}},{id:"ig",action:"SCHEDULE",revision:1,state:"REFUSED",refusalCode:"TRIAL_REEL_NOT_ELIGIBLE",remoteContentId:null,remotePostId:null,requestBody:{}}]);
+  expect(await run()).toEqual({status:"SKIPPED",reason:"NOT_AUTHORIZED",detail:"SOURCE_CHANGED"});expect(mocks.refuse).not.toHaveBeenCalled();
  });
  it("a send just under three hours (the door's earliest slot, seconds later) is not refused for lead",async()=>{
   mocks.find.mockResolvedValue(make({...body,scheduled_for:new Date(+now+3*3_600_000-30_000).toISOString()}));expect(await run()).not.toEqual({status:"SKIPPED",reason:"LEAD_TIME"});

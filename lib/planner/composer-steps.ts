@@ -463,6 +463,7 @@ export type PlatformGapReason =
   | "swello-unavailable"
   | "swello-consent"
   | "swello-facebook"
+  | "swello-trial-reel"
   | "swello-sound";
 
 export interface PlatformSettingsGap {
@@ -485,6 +486,7 @@ export function platformGapMessage(gap: PlatformSettingsGap): string {
     case "swello-unavailable": return `${formatHandle(gap.username)}: boosted posting is unavailable. Refresh or choose another account.`;
     case "swello-consent": return `${formatHandle(gap.username)}: confirm the posting defaults under Advanced settings.`;
     case "swello-facebook": return `${formatHandle(gap.username)}: Facebook crossposting is unavailable. Turn it off to continue.`;
+    case "swello-trial-reel": return `${formatHandle(gap.username)}: trial reels aren't available for this account. Turn it off to continue.`;
     case "swello-sound": return `${formatHandle(gap.username)}: use a canonical TikTok music link or clear it.`;
     case "tiktok-privacy":
       return `TikTok ${formatHandle(gap.username)}: pick who can view this post under Advanced settings.`;

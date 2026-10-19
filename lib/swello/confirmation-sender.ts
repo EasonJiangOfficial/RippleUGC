@@ -4,13 +4,15 @@ import { SwelloClient } from "./client";
 import { swelloScheduleDispatchConfig } from "./config";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { swelloReferenceAgrees, type SwelloScheduleInput } from "./types";
+import { classifySwelloMutationError, SwelloError, TRIAL_REEL_REFUSAL_CODES } from "./errors";
 
 /** A fresh signature for the confirmed send: Swello fetches the video once, so
  * a confirm made an hour after the warning must not carry a dead link (B11). */
 const MEDIA_LIFETIME_SECONDS = 3_600;
 
 /** `facebookCrosspost`: the receipt's own word on the Facebook cross-post, when it gives one (K14). */
-export type ConfirmationSendResult = { status: "UNKNOWN" } | { status: "RECEIPT_PENDING"; remoteContentId: number; remotePostId: string; remoteScheduledFor: Date; facebookCrosspost?: boolean };
+/** REFUSED: Swello refused the trial reel (D6) and wrote nothing. */
+export type ConfirmationSendResult = { status: "UNKNOWN" } | { status: "REFUSED"; code: string } | { status: "RECEIPT_PENDING"; remoteContentId: number; remotePostId: string; remoteScheduledFor: Date; facebookCrosspost?: boolean };
 /** Called only by the winner of the durable confirmation claim. Never retries.
  * The stored body is resent with force=true and a re-signed video_url of the
  * same stamped (lock-verified) video object; nothing else changes. */
@@ -31,6 +33,12 @@ export async function sendSwelloConfirmation(operation: SwelloOperation, platfor
       const facebook = (post as { facebook_crosspost?: unknown }).facebook_crosspost;
       return { status: "RECEIPT_PENDING", remoteContentId: response.data.content_id, remotePostId: post.id, remoteScheduledFor: new Date(post.scheduled_for), ...(typeof facebook === "boolean" ? { facebookCrosspost: facebook } : {}) };
     }
-  } catch { /* Every uncertainty, including a second 409, consumes this attempt. */ }
+  } catch (error) {
+    // A trial reel refusal is definite: Swello wrote nothing, and only this
+    // Instagram target fails (D6). Every other uncertainty, including a second
+    // 409, consumes this attempt.
+    const verdict = classifySwelloMutationError(error);
+    if (verdict.kind === "REFUSED" && error instanceof SwelloError && error.kind === "HTTP" && TRIAL_REEL_REFUSAL_CODES.includes(verdict.code)) return { status: "REFUSED", code: verdict.code };
+  }
   return { status: "UNKNOWN" };
 }

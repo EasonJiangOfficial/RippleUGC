@@ -23,13 +23,16 @@ export function driveTikTokFields(input: Record<string, unknown> & { tiktokSetti
 
 export function driveInstagramFields(input: Record<string, unknown> & { instagramSettings?: InstagramPostInput }) {
   if (input.instagramSettings !== undefined && input.igTrialReelType !== undefined) throw new DriveSwelloSettingsRefusal("Choose either the Boosted posting Instagram settings or Trial Reel settings, not both.");
+  // A saved trial reel is Swello Instagram consent (D4): every save that clears
+  // that consent (igFacebookCrosspost null) clears the trial reel with it, or
+  // it reloads as ON and comes back on the next save.
   if (input.instagramSettings !== undefined) {
-    return instagramTargetFields(input.instagramSettings, {
+    return { swelloTrialReel: null, ...instagramTargetFields(input.instagramSettings, {
       boosted: input.premiumRail === true,
-    });
+    }) };
   }
-  if (input.premiumRail === true) return { igFacebookCrosspost: null, igTrialReelType: null };
-  return input.igTrialReelType !== undefined ? { igFacebookCrosspost: null } : {};
+  if (input.premiumRail === true) return { igFacebookCrosspost: null, igTrialReelType: null, swelloTrialReel: null };
+  return input.igTrialReelType !== undefined ? { igFacebookCrosspost: null, swelloTrialReel: null } : {};
 }
 
 export const BOOSTED_TIKTOK_DEFAULTS_REQUIRED = "TikTok on Boosted posting uses the account's own posting settings. Turn on \"Use this account's posting defaults\" for TikTok, or switch this folder to normal posting.";
@@ -59,6 +62,7 @@ type FolderSnapshot = {
   id: string; userId: string; campaignId: string; updatedAt: Date;
   swelloUseAccountDefaults?: boolean | null; premiumRail: boolean | null; postToAccountIds: string[];
   igFacebookCrosspost?: boolean | null;
+  swelloTrialReel?: boolean | null;
   tiktokSoundUrl?: string | null;
 };
 
@@ -103,7 +107,7 @@ export async function validateDriveSwelloSettingsInTx(tx: Prisma.TransactionClie
   if ((effective.swelloUseAccountDefaults === true && !tiktok.length) || (typeof effective.igFacebookCrosspost === "boolean" && !instagram.length) || [...tiktok, ...instagram].some(account => account.provider !== "PARTNER")) throw new DriveSwelloSettingsRefusal("Every selected account must be connected for Boosted posting. One folder can't mix Boosted posting and normal posting accounts. Remove the other accounts, or switch this folder to normal posting.");
   try {
     await lockSwelloTikTokDefaultsInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: tiktok.map(account => account.id) });
-    await lockSwelloInstagramInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: instagram.map(account => account.id), settings: Object.fromEntries(instagram.map(account => [account.id, { mode: "SWELLO", facebookCrosspost: effective.igFacebookCrosspost as boolean }])) });
+    await lockSwelloInstagramInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: instagram.map(account => account.id), settings: Object.fromEntries(instagram.map(account => [account.id, { mode: "SWELLO", facebookCrosspost: effective.igFacebookCrosspost as boolean, ...(effective.swelloTrialReel === true ? { trialReel: true } : {}) }])) });
   } catch (error) {
     if (error instanceof SwelloTikTokSettingsRefusal) throw new DriveSwelloSettingsRefusal();
     throw error;
@@ -120,6 +124,7 @@ export async function lockDriveImportSettingsInTx(tx: Prisma.TransactionClient, 
   if (!current?.isActive || !campaign || campaign.userId !== folder.userId || campaign.archivedAt ||
       current.swelloUseAccountDefaults !== folder.swelloUseAccountDefaults ||
       current.igFacebookCrosspost !== folder.igFacebookCrosspost ||
+      (current.swelloTrialReel ?? null) !== (folder.swelloTrialReel ?? null) ||
       (current.tiktokSoundUrl ?? null) !== (folder.tiktokSoundUrl ?? null) ||
       current.premiumRail !== folder.premiumRail ||
       JSON.stringify(current.postToAccountIds) !== JSON.stringify(folder.postToAccountIds) ||

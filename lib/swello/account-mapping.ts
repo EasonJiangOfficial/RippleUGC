@@ -158,6 +158,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
           await tx.swelloAccountMapping.update({ where: { id: known.id }, data: {
             schedulable: account.schedulable, unschedulableReason: account.unschedulable_reason, observedAt: now,
             facebookLinked: platform === "INSTAGRAM" ? account.facebook_linked : null,
+            trialReelEligible: platform === "INSTAGRAM" ? (account.trial_reel_eligible ?? null) : null,
           } });
           return "updated";
         }
@@ -197,6 +198,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
           remoteAccountId: account.id, creatorMappingId: current.id, connectedAccountId: connected.id,
           platform, schedulable: account.schedulable, unschedulableReason: account.unschedulable_reason, observedAt: now,
           facebookLinked: platform === "INSTAGRAM" ? account.facebook_linked : null,
+          trialReelEligible: platform === "INSTAGRAM" ? (account.trial_reel_eligible ?? null) : null,
         } });
         await tx.adminAccountConnection.create({ data: {
           connectedAccountId: connected.id, campaignId: current.campaignId,
@@ -246,7 +248,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
         const account = known.connectedAccount;
         if (!account || account.disconnectedAt || account.userId !== current.creatorUserId || account.campaignId !== current.campaignId || account.platform !== "INSTAGRAM" || account.provider !== "PARTNER" || account.accessToken !== "" || account.providerAccountId !== String(known.remoteAccountId) || account.platformUserId !== `partner:swello:${known.remoteAccountId}`) continue;
         await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id=${account.id} FOR UPDATE`;
-        await tx.swelloAccountMapping.updateMany({ where: { id: known.id, creatorMappingId: current.id, connectedAccountId: account.id, observedAt: { lte: now }, connectedAccount: { userId: current.creatorUserId, campaignId: current.campaignId, disconnectedAt: null, platform: "INSTAGRAM", provider: "PARTNER", accessToken: "", providerAccountId: String(known.remoteAccountId), platformUserId: `partner:swello:${known.remoteAccountId}` } }, data: { facebookLinked: null, observedAt: now } });
+        await tx.swelloAccountMapping.updateMany({ where: { id: known.id, creatorMappingId: current.id, connectedAccountId: account.id, observedAt: { lte: now }, connectedAccount: { userId: current.creatorUserId, campaignId: current.campaignId, disconnectedAt: null, platform: "INSTAGRAM", provider: "PARTNER", accessToken: "", providerAccountId: String(known.remoteAccountId), platformUserId: `partner:swello:${known.remoteAccountId}` } }, data: { facebookLinked: null, trialReelEligible: null, observedAt: now } });
       }
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 1_000, timeout: 3_000 }));
   }

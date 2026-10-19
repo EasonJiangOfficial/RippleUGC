@@ -95,6 +95,9 @@ export const SWELLO_REFUSAL_COPY = {
   RATE_LIMITED: "The posting partner is busy right now. Ripple sends it again in a few minutes.",
   TEMPORARILY_UNAVAILABLE: "The posting partner is briefly unavailable. Ripple sends it again in a few minutes.",
   BAD_REQUEST: `The posting partner did not accept this post. ${RESCHEDULE} ${SUPPORT}`,
+  // Trial reels (any 4xx with the code; also Ripple's own check before any debit).
+  TRIAL_REEL_NOT_ELIGIBLE: "Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post, and the credits for it are back.",
+  TRIAL_REEL_DAILY_CAP: "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post, and the credits for it are back.",
   // ── Our own settlements ─────────────────────────────────────────────────
   NOT_RECEIVED: `The posting partner never received this post. It was not sent again. ${RESCHEDULE}`,
   CONFIRMATION_EXPIRED: `This post was not confirmed in time, so it was taken off the schedule. ${RESCHEDULE}`,
@@ -133,4 +136,20 @@ export function swelloRefusalCopy(code: string | null | undefined): string {
   if (!code) return SWELLO_REFUSAL_FALLBACK;
   const key = code.replace(/^RETRY:/i, "").toUpperCase();
   return Object.prototype.hasOwnProperty.call(SWELLO_REFUSAL_COPY, key) ? SWELLO_REFUSAL_COPY[key as SwelloRefusalCode] : SWELLO_REFUSAL_FALLBACK;
+}
+
+/** A refused trial reel whose credits did NOT come back, because the target was
+ * never charged (refused at authorization, D5, priced 0) or no share refund is
+ * on the ledger: the same sentence without the credits claim.
+ * ⚠️ DELIBERATE SPEC DEVIATION (for the owner): the SPEC's exact strings end
+ * "...and the credits for it are back." That clause is kept wherever a refund
+ * is on the ledger; it is dropped only here, where nothing was charged or the
+ * refund is blocked, because the claim would be false. */
+const TRIAL_REEL_NO_CREDITS_COPY: Record<string, string> = {
+  TRIAL_REEL_NOT_ELIGIBLE: "Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post.",
+  TRIAL_REEL_DAILY_CAP: "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post.",
+};
+/** swelloRefusalCopy, minus any "credits are back" claim for a trial reel. */
+export function swelloRefusalCopyNoCredits(code: string | null | undefined): string {
+  return TRIAL_REEL_NO_CREDITS_COPY[code?.toUpperCase() ?? ""] ?? swelloRefusalCopy(code);
 }

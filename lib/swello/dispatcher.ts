@@ -3,7 +3,7 @@ import type { SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { SwelloClient } from "./client";
-import { classifySwelloMutationError, currentSwelloScheduleGroup, SwelloError } from "./errors";
+import { classifySwelloMutationError, currentSwelloScheduleGroup, isRefusedTrialReelSchedule, SwelloError } from "./errors";
 import { swelloScheduleDispatchConfig } from "./config";
 import { canonicalSwelloRequest, confirmSwelloScheduleReceipt, recordSwelloAttempt } from "./operation-journal";
 import { swelloReferenceAgrees, type SwelloScheduleInput } from "./types";
@@ -83,7 +83,8 @@ async function settleNeverSent(
     if (holder === "INTENT" ? current.state !== "INTENT" || current.version !== op.version || current.firstAttemptAt || current.attemptToken || current.leaseExpiresAt : current.state !== "ATTEMPTING" || current.attemptToken !== holder.attemptToken) return null;
     if (options.onlyWithRefusedSibling) {
       const { group } = currentSwelloScheduleGroup(await tx.swelloOperation.findMany({ where: { scheduledPostId: op.scheduledPostId }, orderBy: { id: "asc" } }));
-      if (!group.some(row => row.id !== current.id && row.state === "REFUSED")) return null;
+      // A refused trial reel fails only its own target (D6): it never strands a sibling.
+      if (!group.some(row => row.id !== current.id && row.state === "REFUSED" && !isRefusedTrialReelSchedule(row))) return null;
     }
     return refuseSwelloScheduleInTx(tx, current, outcome);
   }, TX);
@@ -117,7 +118,7 @@ export async function dispatchSwelloSchedule(
   const digest = createHash("sha256").update(canonicalSwelloRequest(body)).digest("hex");
   if (digest !== first.requestHash || !Array.isArray(body.accounts) || body.accounts.length !== 1 || body.accounts[0] !== first.remoteAccountId ||
       (body.client_reference !== undefined && body.client_reference !== first.clientReference) ||
-      (body.facebook_crosspost !== undefined && first.accountMapping.platform !== "INSTAGRAM") || body.force === true || first.accountMapping.platform === "FACEBOOK") {
+      ((body.facebook_crosspost !== undefined || body.trial_reel !== undefined) && first.accountMapping.platform !== "INSTAGRAM") || body.force === true || first.accountMapping.platform === "FACEBOOK") {
     return { status: "SKIPPED", reason: "INVALID_BINDING" };
   }
   const settled = async (holder: { attemptToken: string } | "INTENT", refusalCode: string, message: string, options?: { onlyWithRefusedSibling?: boolean }): Promise<SwelloDispatchResult | null> => {

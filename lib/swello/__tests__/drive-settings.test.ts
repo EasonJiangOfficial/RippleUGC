@@ -58,12 +58,21 @@ it("preserves same-scope sound and refuses malformed or non-TikTok intent", asyn
 });
 it("preserves omitted Instagram intent and distinguishes false from native revocation", () => {
   expect(driveInstagramFields({})).toEqual({});
-  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false } })).toEqual({ igFacebookCrosspost: false });
-  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: true } })).toEqual({ igFacebookCrosspost: true });
-  expect(driveInstagramFields({ igTrialReelType: null })).toEqual({ igFacebookCrosspost: null });
-  expect(driveInstagramFields({ premiumRail: true, igTrialReelType: "manual" })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
-  expect(driveInstagramFields({ instagramSettings: { trialReel: false, trialReelType: "manual" } })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
+  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false } })).toEqual({ igFacebookCrosspost: false, swelloTrialReel: null });
+  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: true } })).toEqual({ igFacebookCrosspost: true, swelloTrialReel: null });
+  expect(driveInstagramFields({ igTrialReelType: null })).toEqual({ igFacebookCrosspost: null, swelloTrialReel: null });
+  expect(driveInstagramFields({ premiumRail: true, igTrialReelType: "manual" })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null, swelloTrialReel: null });
+  expect(driveInstagramFields({ instagramSettings: { trialReel: false, trialReelType: "manual" } })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null, swelloTrialReel: null });
   expect(() => driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false }, igTrialReelType: "manual" })).toThrow();
+});
+
+it("a Boosted save that clears Swello Instagram consent clears the saved trial reel too (D4)", () => {
+  // The body the folder UI sends when the trial is off and the Instagram choice was reset.
+  expect(driveInstagramFields({ premiumRail: true, igTrialReelType: null })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null, swelloTrialReel: null });
+  expect(driveInstagramFields({ igTrialReelType: null })).toHaveProperty("swelloTrialReel", null);
+  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: true, trialReel: true } })).toEqual({ igFacebookCrosspost: true, swelloTrialReel: true });
+  // A save with no Instagram choice at all leaves it alone.
+  expect(driveInstagramFields({})).toEqual({});
 });
 
 it("only an explicit mode grants consent; native settings revoke it", () => {
@@ -167,4 +176,18 @@ it("no creator-facing Drive refusal names the posting partner", () => {
   const messages = [...source.matchAll(/DriveSwelloSettingsRefusal\("((?:[^"\\]|\\.)*)"\)/g)].map(match => match[1]);
   expect(messages.length).toBeGreaterThanOrEqual(9);
   for (const message of [...messages, new DriveSwelloSettingsRefusal().message, BOOSTED_TIKTOK_DEFAULTS_REQUIRED]) expect(message).not.toMatch(/swello/i);
+});
+it("saves a Drive trial reel only for a trial-reel-eligible Instagram account", async () => {
+  account.platform = "INSTAGRAM";
+  mapping.platform = "INSTAGRAM";
+  mapping.trialReelEligible = false;
+  const data = { swelloUseAccountDefaults: false, igFacebookCrosspost: false, swelloTrialReel: true };
+  await expect(validate(data)).rejects.toThrow(DriveSwelloSettingsRefusal);
+  mapping.trialReelEligible = true;
+  await expect(validate(data)).resolves.toBeUndefined();
+});
+it("rejects a trial reel changed after the import snapshot", async () => {
+  current.swelloTrialReel = true;
+  await expect(lockDriveImportSettingsInTx(tx, snapshot)).rejects.toThrow("changed");
+  await expect(lockDriveImportSettingsInTx(tx, { ...snapshot, swelloTrialReel: true })).resolves.toEqual([account]);
 });

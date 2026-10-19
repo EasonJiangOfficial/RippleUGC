@@ -14,6 +14,7 @@ import { NextRequest } from "next/server";
 import { prisma as db } from "@/lib/prisma";
 import { grantCycleCredits } from "@/lib/credits/cycle";
 import { priceCredits } from "@/lib/credits/rates";
+import { HELD_BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 
 export const M = 60_000;
 export const H = 60 * M;
@@ -36,6 +37,14 @@ export function boostedSlot(minLeadMs: number, from = Date.now()): Date {
   let t = Math.ceil((from + minLeadMs) / step) * step;
   for (let i = 0; i < 2000 && (etHour(t) < 10 || etHour(t) > 22); i++) t += step;
   return new Date(t);
+}
+
+/** A held Boosted post's slot. The save door refuses a held time under
+ * HELD_BOOSTED_MIN_LEAD_MS (4h10m, #1802), so a bare `boostedSlot(4 * H)`
+ * failed whenever now + 4h landed inside the window (about 06:00-18:00 ET).
+ * One minute more covers the door's own later clock read. */
+export function heldSlot(from = Date.now()): Date {
+  return boostedSlot(HELD_BOOSTED_MIN_LEAD_MS + M, from);
 }
 
 /** One Boosted platform unit (PREMIUM_POST), the price of a plain target. */

@@ -139,3 +139,38 @@ it.each(["CONFIRMATION_REQUIRED", "ACCEPTED"] as const)("unknown codes never rea
   expect(screen.queryByRole("list")).toBeNull();
   expect(document.body.textContent).not.toMatch(/private-provider-text/);
 });
+it.each([
+  ["TRIAL_REEL_NOT_ELIGIBLE", "Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post, and the credits for it are back."],
+  ["TRIAL_REEL_DAILY_CAP", "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post, and the credits for it are back."],
+])("N2: a confirm refused with %s shows the refusal in words, never 'not confirmed'", async (code, copy) => {
+  const confirm = vi.fn(async () => ({ status: "REFUSED", code }));
+  render(<SwelloSubmissionStatus onConfirm={confirm} targets={[{ submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "operation", expectedVersion: 2 } }]} />);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm and schedule" }));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(copy));
+  expect(screen.getByRole("status")).not.toHaveTextContent("not confirmed");
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+});
+it.each([
+  [true, "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post, and the credits for it are back."],
+  [false, "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post."],
+])("F2: actual post page keeps a refused confirm's words after the refetch drops the failed target (creditsBack %s)", async (creditsBack, copy) => {
+  const ig = { id: "ig", status: "SCHEDULED", submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "operation", expectedVersion: 2 }, connectedAccount: { id: "a1", platform: "INSTAGRAM", username: "synthetic" } };
+  const tt = { id: "tt", status: "SCHEDULED", submissionStatus: "ACCEPTED", connectedAccount: { id: "a2", platform: "TIKTOK", username: "synthetic" } };
+  let post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", description: "Synthetic post", scheduledAt: "2026-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], campaign: null, targets: [ig, tt] };
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      // The server settled it: the Instagram target is FAILED on the next read.
+      post = { ...post, targets: [{ ...ig, status: "FAILED", submissionStatus: "REFUSED", confirmationAction: null } as never, tt] };
+      return Response.json({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP", creditsBack });
+    }
+    return Response.json(url.endsWith("/view-history") ? { series: [] } : post);
+  });
+  vi.stubGlobal("fetch", fetcher); render(<PostDetailPage />);
+  await waitFor(() => expect(screen.getByRole("checkbox")).toBeInTheDocument()); fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(screen.getByRole("button", { name: "Confirm and schedule" }));
+  await waitFor(() => expect(fetcher.mock.calls.filter(([u]) => String(u).endsWith("/synthetic-post")).length).toBeGreaterThanOrEqual(2));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(copy));
+  expect(screen.getByRole("status").textContent).toBe(copy);
+  expect(screen.getByText(/INSTAGRAM · @synthetic/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+});

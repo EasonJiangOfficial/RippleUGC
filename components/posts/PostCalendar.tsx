@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { SnapchatIcon } from "@/components/ui/PlatformIcon";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
@@ -127,6 +128,7 @@ function PlatformGlyph({
       />
     );
   }
+  if (p === "snapchat") return <SnapchatIcon className={`${className ?? ""} text-themed`} />;
   return <TikTokIcon className={className} />;
 }
 

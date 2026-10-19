@@ -59,8 +59,8 @@ import { notifyApprovalRequest, type PostForNotification } from "../index";
 import { premiumApproveCredits } from "@/lib/plan/premium-rail";
 
 /** The row the dispatcher reads to price the approval. */
-function railRow(premiumRail: boolean, targets: number) {
-  return { premiumRail, _count: { targets } };
+function railRow(premiumRail: boolean, targets: number, platform = "INSTAGRAM") {
+  return { premiumRail, targets: Array.from({ length: targets }, () => ({ connectedAccount: { platform } })) };
 }
 
 function postFixture(
@@ -126,6 +126,17 @@ describe("notifyApprovalRequest carries the approval price", () => {
     expect(slackSend.mock.calls[0][1].approveCredits).toBe(
       premiumApproveCredits(3),
     );
+  });
+
+  it("D2: a Snapchat target is never priced; a Snapchat-only Boosted post approves for 0", async () => {
+    scheduledPostFindUnique.mockResolvedValue({ premiumRail: true, targets: [{ connectedAccount: { platform: "INSTAGRAM" } }, { connectedAccount: { platform: "SNAPCHAT" } }] });
+    await notifyApprovalRequest(postFixture());
+    expect(discordSend.mock.calls[0][1].approveCredits).toBe(premiumApproveCredits(1));
+    vi.clearAllMocks();
+    discordSend.mockResolvedValue("discord-msg-2"); slackSend.mockResolvedValue("1700.0002");
+    scheduledPostFindUnique.mockResolvedValue(railRow(true, 1, "SNAPCHAT"));
+    await notifyApprovalRequest(postFixture());
+    expect(discordSend.mock.calls[0][1].approveCredits).toBe(0);
   });
 
   it("a FREE post carries no price — the surfaces render nothing", async () => {

@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({
   tx: vi.fn(), campaign: vi.fn(), mappingList: vi.fn(), mappingGet: vi.fn(), mappingFind: vi.fn(), mappingCreate: vi.fn(), rotate: vi.fn(), cursorUpdate: vi.fn(),
-  accountGet: vi.fn(), accountList: vi.fn(), accountCreate: vi.fn(), accountUpdate: vi.fn(), occupied: vi.fn(), connectCreate: vi.fn(), connectUpdate: vi.fn(), attribution: vi.fn(), legacyElsewhere: vi.fn(),
+  accountGet: vi.fn(), accountList: vi.fn(), accountCreate: vi.fn(), accountUpdate: vi.fn(), occupied: vi.fn(), connectCreate: vi.fn(), connectUpdate: vi.fn(), attribution: vi.fn(), legacyElsewhere: vi.fn(), absentNull: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   $transaction: f.tx, swelloCreatorMapping: { findMany: f.mappingList, updateMany: f.rotate },
 } }));
 import { syncVerifiedSwelloAccounts, verifySwelloCreatorMapping } from "../account-mapping";
+import { swelloCreatorsSchema } from "../types";
+import live from "./fixtures/swello-live-2026-10-19.json";
 const now = new Date("2026-09-07T10:00:00Z");
 const mapping = { id:"m1",remoteCreatorId:100,creatorUserId:"u1",campaignId:"c1",verifiedByUserId:"admin",updatedAt:now,revokedAt:null };
 const account = { id:200, username:"renamed",platform:"instagram" as const,schedulable:true,unschedulable_reason:null as string | null,facebook_linked:true };
@@ -25,7 +27,7 @@ beforeEach(() => {
     $queryRaw: vi.fn().mockResolvedValue([]),
     campaign:{findUnique:f.campaign},
     swelloCreatorMapping:{findUnique:f.mappingGet,findFirst:f.mappingFind,create:f.mappingCreate,update:f.cursorUpdate},
-    swelloAccountMapping:{findUnique:f.accountGet,findMany:f.accountList,create:f.accountCreate,update:f.accountUpdate},
+    swelloAccountMapping:{findUnique:f.accountGet,findMany:f.accountList,create:f.accountCreate,update:f.accountUpdate,updateMany:f.absentNull},
     connectedAccount:{findFirst:f.occupied,findMany:f.legacyElsewhere,create:f.connectCreate,update:f.connectUpdate},
     adminAccountConnection:{create:f.attribution},
   }));
@@ -190,4 +192,47 @@ it("advances past an unavailable campaign without importing or reviving anything
   expect((await syncVerifiedSwelloAccounts(remote(), now)).counts).toEqual({ campaign_unavailable: 1 });
   expect(f.cursorUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { lastSyncedAccountId: 200 } }));
   expect(f.connectCreate).not.toHaveBeenCalled(); expect(f.connectUpdate).not.toHaveBeenCalled();
+});
+
+describe("trial reel eligibility and Snapchat (live 2026-10-19 rows)", () => {
+  // Creator 42's and 58's live account rows, parsed exactly as the sync tick does.
+  const liveSnapshot = () => swelloCreatorsSchema.parse({ data: { creators: [{ id: 100, name: "Kent", status: "active", accounts: live.creatorAccounts }], unassigned_accounts: [] } });
+  const createdBy = (remoteAccountId: number) => f.accountCreate.mock.calls.map(c => c[0].data).find(d => d.remoteAccountId === remoteAccountId);
+
+  it("stores trialReelEligible true/false on Instagram and null elsewhere, importing SNAPCHAT on a non-shared deal", async () => {
+    await syncVerifiedSwelloAccounts(liveSnapshot(), now);
+    expect(createdBy(749)).toMatchObject({ platform: "INSTAGRAM", trialReelEligible: true, facebookLinked: true });
+    expect(createdBy(682)).toMatchObject({ platform: "INSTAGRAM", trialReelEligible: false });
+    expect(createdBy(590)).toMatchObject({ platform: "TIKTOK", trialReelEligible: null, facebookLinked: null });
+    expect(createdBy(747)).toMatchObject({ platform: "SNAPCHAT", trialReelEligible: null, facebookLinked: null, schedulable: true });
+    expect(f.connectCreate.mock.calls.map(c => c[0].data).find(d => d.platformUserId === "partner:swello:747")).toMatchObject({ platform: "SNAPCHAT", username: "kenthustles", provider: "PARTNER", accessToken: "" });
+  });
+
+  it("an Instagram row without the flag stores null, never false", async () => {
+    const snapshot = remote(); snapshot.data.creators[0].accounts[0] = { ...account };
+    await syncVerifiedSwelloAccounts(snapshot, now);
+    expect(f.accountCreate.mock.calls[0][0].data.trialReelEligible).toBeNull();
+  });
+
+  it("refreshes trialReelEligible on a known Instagram account", async () => {
+    f.accountGet.mockResolvedValue(known);
+    const snapshot = remote(); snapshot.data.creators[0].accounts[0] = { ...account, trial_reel_eligible: true } as typeof account;
+    await syncVerifiedSwelloAccounts(snapshot, now);
+    expect(f.accountUpdate.mock.calls[0][0].data).toMatchObject({ trialReelEligible: true, facebookLinked: true });
+  });
+
+  it("nulls trialReelEligible with facebookLinked when the Instagram account leaves the feed", async () => {
+    f.mappingGet.mockResolvedValue({ ...mapping, lastSyncedAt: now });
+    f.accountList.mockResolvedValue([{ id: "am9", remoteAccountId: 749, connectedAccount: { ...connected, id: "a9", providerAccountId: "749", platformUserId: "partner:swello:749" } }]);
+    await syncVerifiedSwelloAccounts({ data: { creators: [], unassigned_accounts: [] } }, now);
+    expect(f.absentNull).toHaveBeenCalledOnce();
+    expect(f.absentNull.mock.calls[0][0].data).toEqual({ facebookLinked: null, trialReelEligible: null, observedAt: now });
+  });
+
+  it("a shared creator (two deals) never auto-imports its Snapchat account", async () => {
+    f.mappingFind.mockResolvedValue({ id: "m2" });
+    const snapshot = liveSnapshot(); snapshot.data.creators[0].accounts = snapshot.data.creators[0].accounts.filter(a => a.platform === "snapchat");
+    expect((await syncVerifiedSwelloAccounts(snapshot, now)).counts).toEqual({ shared_creator: 1 });
+    expect(f.connectCreate).not.toHaveBeenCalled();
+  });
 });

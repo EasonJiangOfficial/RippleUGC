@@ -5,25 +5,31 @@ import { escapeHtml } from "@/lib/email/video-card";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { createHash } from "node:crypto";
 import { canonicalSwelloRequest } from "./operation-journal";
+import { platformDisplayName } from "@/lib/platform-display";
 
 type Destination = {
   platform: string; username: string | null; status: string;
   assignedAt: Date | null; publishedAt: Date | null; url: string | null;
   facebookCrosspost: boolean;
 };
+/** SPEC copy (D9): appended to every live notice and email for Snapchat only. */
+export const SNAPCHAT_LIVE_CAVEAT = "Snapchat may limit reach on some videos, so it may not show on the page.";
+const name = platformDisplayName;
 const time = (date: Date | null) => date ? `${date.toISOString().slice(0, 19).replace("T", " ")} UTC` : "Not confirmed";
 
 export function renderSwelloPublicationEmail(platform: string, destinations: Destination[]) {
-  return emailShell(emailHeading(`${escapeHtml(platform)} is live`) +
+  return emailShell(emailHeading(`${escapeHtml(name(platform))} is live`) +
     emailParagraph("One destination has confirmed publication. Other destinations may still be pending. All times below are UTC.") +
-    destinations.map(row => emailParagraph(
-      `<strong>${escapeHtml(row.platform)}${row.username ? ` · @${escapeHtml(row.username)}` : ""}</strong><br>` +
-      `${row.status === "PUBLISHED" ? "Live" : row.status === "FAILED" ? "Failed" : row.status === "CANCELLED" ? "Cancelled" : "Pending"}<br>` +
-      `Assigned time: ${time(row.assignedAt)}<br>` +
-      (row.status === "PUBLISHED" ? `Published: ${time(row.publishedAt)}<br>` : "") +
-      (row.status === "PUBLISHED" && row.url ? `<a href="${escapeHtml(row.url)}">View live post</a><br>` : "") +
-      (row.facebookCrosspost ? "Facebook: Scheduled via Instagram. Publication is tracked separately." : "")
-    )).join(""));
+    destinations.map(row => emailParagraph([
+      `<strong>${escapeHtml(name(row.platform))}${row.username ? ` · @${escapeHtml(row.username)}` : ""}</strong>`,
+      row.status === "PUBLISHED" ? "Live" : row.status === "FAILED" ? "Failed" : row.status === "CANCELLED" ? "Cancelled" : "Pending",
+      `Assigned time: ${time(row.assignedAt)}`,
+      row.status === "PUBLISHED" ? `Published: ${time(row.publishedAt)}` : "",
+      row.status === "PUBLISHED" && row.url ? `<a href="${escapeHtml(row.url)}">View live post</a>` : "",
+      row.facebookCrosspost ? "Facebook: Scheduled via Instagram. Publication is tracked separately." : "",
+      // Only a live Snapchat row: a pending one has no reach to limit yet.
+      row.platform === "SNAPCHAT" && row.status === "PUBLISHED" ? escapeHtml(SNAPCHAT_LIVE_CAVEAT) : "",
+    ].filter(Boolean).join("<br>"))).join(""));
 }
 
 /** Called only within the status-sync locks after verified publication. The
@@ -79,7 +85,7 @@ export async function enqueueSwelloPublicationEmailInTx(
   });
   await enqueueEmail({
     messageKey: `swello-publication:${event.operationId}`,
-    to: user.email, subject: `Your ${published.connectedAccount.platform} post is live`,
+    to: user.email, subject: `Your ${name(published.connectedAccount.platform)} post is live`,
     html: renderSwelloPublicationEmail(published.connectedAccount.platform, destinations),
     costOwnerUserId: event.userId,
   }, tx);

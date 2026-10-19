@@ -11,7 +11,7 @@ const scheduledCalendarDate = z
     return Number.isFinite(parsed.getTime())
       && parsed.toISOString().slice(0, 10) === value;
   }, "Invalid calendar date");
-const platform = z.enum(["instagram", "tiktok", "youtube", "facebook"]);
+const platform = z.enum(["instagram", "tiktok", "youtube", "facebook", "snapchat"]);
 // Scheduling handoff v1 (September 7): human-run accounts are assigned, then
 // "in progress" while publishing. Both still belong to the scheduled group.
 const state = z.enum(["scheduled", "queued", "assigned", "in progress", "posted", "failed", "cancelled"]);
@@ -26,10 +26,16 @@ export const swelloAccountSchema = z
     schedulable: z.boolean(),
     unschedulable_reason: z.string().nullable(),
     facebook_linked: z.boolean(),
+    /** Instagram rows only (absent elsewhere). Nullish so a row without it can
+     * never fail the whole /v1/creators response (the 10-06 class). A
+     * non-boolean reads as null (not eligible): it can never turn a trial reel
+     * on, and it can never stop the sync for every deal. */
+    trial_reel_eligible: z.boolean().nullish().catch(null),
   })
   .passthrough();
 /** A creator's account list, minus accounts on platforms Ripple does not post
- * to. Production 2026-10-06: Swello returned a `snapchat` account and the
+ * to. Production 2026-10-06: Swello returned a `snapchat` account (then
+ * unsupported; Snapchat is a Boosted platform since 2026-10-18) and the
  * strict enum rejected the WHOLE /v1/creators response, so every account-sync
  * tick failed and auto-link, receipt and stuck-schedule reconciliation stopped
  * for every boosted deal. An unsupported platform is skipped; a malformed
@@ -122,7 +128,7 @@ export function swelloReferenceAgrees(echo: unknown, ours: string): boolean {
 }
 
 /** The same rule as the account list, for GET /v1/posts. Production
- * 2026-10-16: the feed returned six `snapchat` posts and the strict enum
+ * 2026-10-16: the feed returned six `snapchat` posts (then unsupported) and the strict enum
  * rejected the WHOLE page, so no edit readback, receipt or status page could
  * be read ("Last change request was not confirmed" while Swello had already
  * moved the post). Ripple never posts to an unsupported platform, so those
@@ -248,6 +254,8 @@ export interface SwelloScheduleInput {
   client_reference: string;
   title?: string;
   facebook_crosspost?: boolean;
+  /** Only ever `true` (D8: never emit a false key). */
+  trial_reel?: true;
   sound_url?: string;
   source_url?: string;
   force?: boolean;

@@ -157,6 +157,8 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
     campaignId: string | null;
     boostedFacebookCrosspost?: boolean | null;
     swelloFacebookLinked?: boolean | null;
+    /** Swello's observed trial-reel eligibility (Instagram only; null = unknown). */
+    swelloTrialReelEligible?: boolean | null;
     facebookScrapeUrl?: string | null;
     facebookResourceKind?: "PAGE" | "PROFILE";
   }>;
@@ -182,7 +184,7 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
         campaignId: true,
         boostedFacebookScrapeUrl: true,
         boostedFacebookSyncState: true,
-        swelloAccountMapping: { select: { facebookLinked: true } },
+        swelloAccountMapping: { select: { facebookLinked: true, trialReelEligible: true } },
       },
       orderBy: { platform: "asc" },
     })
@@ -208,6 +210,7 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
       // The deal default, shown only on this deal's partner Instagram row.
       boostedFacebookCrosspost: a.campaignId === campaign.id ? partnerInstagramFacebookDefault(a, campaign.boostedFacebookCrosspost) : null,
       swelloFacebookLinked: a.swelloAccountMapping?.facebookLinked ?? null,
+      swelloTrialReelEligible: a.swelloAccountMapping?.trialReelEligible ?? null,
       ...(a.platform === "INSTAGRAM" ? {
         facebookScrapeUrl: a.boostedFacebookScrapeUrl ?? null,
         facebookResourceKind: facebookResourceKind(a.boostedFacebookSyncState),
@@ -310,10 +313,13 @@ async function postHandler(req: Request, { params }: Params) {
     }
     // Attachment has committed. A failed public-read probe is only an advisory,
     // never a refusal that invites the admin to attach the account again.
-    const readability = await probeBoostedReadability(
-      parsed.data.platform, result.account?.username ?? parsed.data.handle,
-      parsed.data.facebookResourceKind,
-    );
+    // Snapchat has no public feed reader, so there is nothing to probe.
+    const readability = parsed.data.platform === "SNAPCHAT"
+      ? { status: "unknown" as const, message: "Saved. Snapchat views are not tracked yet." }
+      : await probeBoostedReadability(
+        parsed.data.platform, result.account?.username ?? parsed.data.handle,
+        parsed.data.facebookResourceKind,
+      );
     return NextResponse.json({ ...result, readability });
   }
 

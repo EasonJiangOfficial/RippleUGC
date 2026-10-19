@@ -81,7 +81,7 @@ import { Instagram, Youtube } from "lucide-react";
 
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import { Switch } from "@/components/shadcn/switch";
-import { TikTokIcon, FacebookIcon } from "@/components/ui/PlatformIcon";
+import { TikTokIcon, FacebookIcon, SnapchatIcon } from "@/components/ui/PlatformIcon";
 import { PENDING_BOOST_NOTE } from "@/lib/creator/partner-call";
 import { formatHandle } from "@/lib/platform-display";
 
@@ -104,6 +104,8 @@ const PARTNER_RAIL_PLATFORMS = [
   { key: "TIKTOK", label: "TikTok", tint: "var(--color-tiktok)", Icon: TikTokIcon },
   { key: "YOUTUBE", label: "YouTube", tint: "var(--chart-youtube)", Icon: Youtube },
   { key: "FACEBOOK", label: "Facebook", tint: "var(--chart-facebook)", Icon: FacebookIcon },
+  // Boosted-only (D1). Shown once a partner attaches one: most deals have none.
+  { key: "SNAPCHAT", label: "Snapchat", tint: "currentColor", Icon: SnapchatIcon },
 ] as const;
 
 export interface BoostedAccountCardsProps {
@@ -165,7 +167,7 @@ export function BoostedAccountCards({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {PARTNER_RAIL_PLATFORMS.map(({ key, label, tint, Icon }) => {
+        {PARTNER_RAIL_PLATFORMS.filter(({ key }) => key !== "SNAPCHAT" || accounts.some((a) => a.platform.toUpperCase() === key)).map(({ key, label, tint, Icon }) => {
           const attached = accounts.filter(
             (a) => a.platform.toUpperCase() === key,
           );

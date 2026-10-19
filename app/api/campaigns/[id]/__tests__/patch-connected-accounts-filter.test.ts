@@ -139,7 +139,7 @@ describe("PATCH /api/campaigns/[id] — connectedAccounts include filter", () =>
     const body = await res.json();
 
     expect(body.connectedAccounts).toEqual([
-      { id: "acc-live", platform: "INSTAGRAM", disconnectedAt: null, boostedFacebookCrosspost: null, swelloFacebookLinked: null },
+      { id: "acc-live", platform: "INSTAGRAM", disconnectedAt: null, boostedFacebookCrosspost: null, swelloFacebookLinked: null, swelloTrialReelAvailable: false },
     ]);
   });
   it.each([
@@ -155,7 +155,7 @@ describe("PATCH /api/campaigns/[id] — connectedAccounts include filter", () =>
     }] });
     const res = await PATCH(patchReq({ name: "Renamed" }), params());
     const body = await res.json();
-    expect(body.connectedAccounts[0]).toMatchObject({ boostedFacebookCrosspost: true, swelloFacebookLinked: expected });
+    expect(body.connectedAccounts[0]).toMatchObject({ boostedFacebookCrosspost: true, swelloFacebookLinked: expected, swelloTrialReelAvailable: false });
     expect(body.connectedAccounts[0]).not.toHaveProperty("swelloAccountMapping");
   });
 });

@@ -320,6 +320,18 @@ describe('<VaBrandApprovalCard /> — Approve spends credits', () => {
     expect(note.textContent).toMatch(/credit/i);
   });
 
+  it('D2: prices only billable platforms, so Snapchat is never a paid platform', () => {
+    render(
+      <VaBrandApprovalCard
+        post={makeRow({ premiumRail: true, platforms: [{ platform: 'INSTAGRAM', username: 'a' }, { platform: 'SNAPCHAT', username: 'b' }] })}
+        onApprove={noop}
+        onNeedsChanges={noop}
+        onSendToBrand={noop}
+      />,
+    );
+    expect(screen.getByTestId('approve-spends-credits').textContent).toContain('0.5 credits');
+  });
+
   it('hides the charge sentence on an ordinary row', () => {
     render(
       <VaBrandApprovalCard
