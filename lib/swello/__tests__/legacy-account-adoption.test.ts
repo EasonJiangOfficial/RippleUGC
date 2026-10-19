@@ -76,3 +76,31 @@ it("takes parent locks before account locks", async () => {
   const sql = f.lock.mock.calls.map(([text]) => text.join("?"));
   expect(sql.slice(0, 4).map(s => s.match(/FROM "(\w+)"/)?.[1])).toEqual(["User", "Campaign", "SwelloCreatorMapping", "ConnectedAccount"]);
 });
+
+it("adopts IG+TT+YT+SNAPCHAT in one plan and stores trial reel eligibility on Instagram only", async () => {
+  const four = { ...plan, accounts: [
+    { connectedAccountId: "a", remoteAccountId: 470, platform: "INSTAGRAM" as const },
+    { connectedAccountId: "b", remoteAccountId: 471, platform: "TIKTOK" as const },
+    { connectedAccountId: "c", remoteAccountId: 472, platform: "YOUTUBE" as const },
+    { connectedAccountId: "d", remoteAccountId: 747, platform: "SNAPCHAT" as const },
+  ] };
+  const [base] = await f.accounts();
+  f.accounts.mockResolvedValue(four.accounts.map(a => ({ ...base, id: a.connectedAccountId, platform: a.platform, platformUserId: `partner:${a.connectedAccountId}` })));
+  const feed = () => Promise.resolve({ data: { creators: [{ id: 19, name: "x", status: "active", accounts: [
+    { id: 470, platform: "instagram", username: "i", schedulable: true, unschedulable_reason: null, facebook_linked: true, trial_reel_eligible: true },
+    { id: 471, platform: "tiktok", username: "t", schedulable: true, unschedulable_reason: null, facebook_linked: false },
+    { id: 472, platform: "youtube", username: "y", schedulable: true, unschedulable_reason: null, facebook_linked: false },
+    { id: 747, platform: "snapchat", username: "kenthustles", schedulable: true, unschedulable_reason: null, facebook_linked: false },
+  ] }], unassigned_accounts: [] } });
+  expect((await reconcileSwelloLegacyAccounts(four, feed, { apply: true })).accounts.map(a => [a.platform, a.outcome])).toEqual([
+    ["INSTAGRAM", "adopted"], ["TIKTOK", "adopted"], ["YOUTUBE", "adopted"], ["SNAPCHAT", "adopted"],
+  ]);
+  const created = f.create.mock.calls.map(c => c[0].data);
+  expect(created.map(d => [d.platform, d.trialReelEligible, d.facebookLinked])).toEqual([
+    ["INSTAGRAM", true, true], ["TIKTOK", null, null], ["YOUTUBE", null, null], ["SNAPCHAT", null, null],
+  ]);
+});
+it("stores trialReelEligible null when an Instagram row omits it", async () => {
+  await reconcileSwelloLegacyAccounts(plan, remote, { apply: true });
+  expect(f.create.mock.calls[0][0].data.trialReelEligible).toBeNull();
+});

@@ -57,7 +57,7 @@ vi.mock("@/lib/connected-account/admin-connect", () => ({
   adminDetachAccountFromCampaign: (...a: unknown[]) => driver.detach(...a),
   resolveCampaignConnectMode: (...a: unknown[]) => driver.resolveMode(...a),
   listAdminConnections: (...a: unknown[]) => driver.list(...a),
-  PARTNER_HANDLE_PLATFORMS: ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"],
+  PARTNER_HANDLE_PLATFORMS: ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK", "SNAPCHAT"],
 }));
 
 // GET now also loads campaign identity + the owner's connected accounts via a
@@ -188,6 +188,25 @@ it("returns an advisory without undoing a saved partner attachment", async () =>
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ ok: true, readability: { status: "unknown" } });
   expect(probeMock).toHaveBeenCalledWith("INSTAGRAM", "jamie", undefined);
+});
+
+it("attaches a SNAPCHAT partner handle without probing a feed that does not exist", async () => {
+  const response = await POST(post({ platform: "SNAPCHAT", handle: "kenthustles" }), params("c1"));
+  expect(response.status).toBe(200);
+  expect(driver.attachPartner).toHaveBeenCalledWith(expect.objectContaining({ platform: "SNAPCHAT", handle: "kenthustles" }));
+  expect(await response.json()).toMatchObject({ ok: true, readability: { status: "unknown", message: "Saved. Snapchat views are not tracked yet." } });
+  expect(probeMock).not.toHaveBeenCalled();
+});
+
+it("surfaces Swello trial reel eligibility read-only next to the Facebook link", async () => {
+  prismaMock.accountFindMany.mockResolvedValue([
+    { id: "ig", platform: "INSTAGRAM", username: "kentinvests", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, swelloAccountMapping: { facebookLinked: true, trialReelEligible: true } },
+    { id: "ig2", platform: "INSTAGRAM", username: "krishdoesai", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, swelloAccountMapping: { facebookLinked: true, trialReelEligible: false } },
+    { id: "sc", platform: "SNAPCHAT", username: "kenthustles", provider: "PARTNER", campaignId: "c1", disconnectedAt: null, swelloAccountMapping: { facebookLinked: null, trialReelEligible: null } },
+  ]);
+  const body = await (await GET(undefined as never, params("c1"))).json();
+  expect(body.creatorAccounts.map((a: { id: string; swelloTrialReelEligible: unknown }) => [a.id, a.swelloTrialReelEligible])).toEqual([["ig", true], ["ig2", false], ["sc", null]]);
+  expect(prismaMock.accountFindMany.mock.calls[0][0].select.swelloAccountMapping).toEqual({ select: { facebookLinked: true, trialReelEligible: true } });
 });
 
 it("never probes refused attachments or ordinary OAuth bindings", async () => {
@@ -435,8 +454,8 @@ describe("GET also surfaces campaign identity + the owner's accounts, for the at
     const body = await (await GET(undefined as never, params("c1"))).json();
     expect(body.campaignName).toBe("Summer push");
     expect(body.creatorAccounts).toEqual([
-      { id: "a1", platform: "INSTAGRAM", username: "x", provider: "META_DIRECT", disconnectedAt: null, campaignId: "c1", boostedFacebookCrosspost: null, swelloFacebookLinked: null, facebookScrapeUrl: null, facebookResourceKind: "PAGE" },
-      { id: "a2", platform: "TIKTOK", username: "y", provider: "PARTNER", disconnectedAt: null, campaignId: null, boostedFacebookCrosspost: null, swelloFacebookLinked: null },
+      { id: "a1", platform: "INSTAGRAM", username: "x", provider: "META_DIRECT", disconnectedAt: null, campaignId: "c1", boostedFacebookCrosspost: null, swelloFacebookLinked: null, swelloTrialReelEligible: null, facebookScrapeUrl: null, facebookResourceKind: "PAGE" },
+      { id: "a2", platform: "TIKTOK", username: "y", provider: "PARTNER", disconnectedAt: null, campaignId: null, boostedFacebookCrosspost: null, swelloFacebookLinked: null, swelloTrialReelEligible: null },
     ]);
     // Scoped to the CAMPAIGN OWNER, not the acting admin.
     expect(prismaMock.accountFindMany).toHaveBeenCalledWith(

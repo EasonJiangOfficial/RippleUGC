@@ -124,6 +124,8 @@ export const PARTNER_HANDLE_PLATFORMS = [
   "TIKTOK",
   "YOUTUBE",
   "FACEBOOK",
+  // Boosted-only (Swello Spotlight). No views scraper or analytics identity yet.
+  "SNAPCHAT",
 ] as const;
 
 export type PartnerHandlePlatform = (typeof PARTNER_HANDLE_PLATFORMS)[number];
@@ -723,7 +725,7 @@ export async function adminAttachPartnerHandle(
     return {
       ok: false,
       reason: "INVALID_PLATFORM",
-      message: "Choose Instagram, TikTok, YouTube, or Facebook.",
+      message: "Choose Instagram, TikTok, YouTube, or Snapchat.",
     };
   }
 

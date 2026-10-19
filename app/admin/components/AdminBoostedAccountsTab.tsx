@@ -53,6 +53,7 @@ const PARTNER_PLATFORM_LABEL: Record<(typeof PARTNER_HANDLE_PLATFORMS)[number], 
   TIKTOK: "TikTok",
   YOUTUBE: "YouTube",
   FACEBOOK: "Facebook",
+  SNAPCHAT: "Snapchat",
 };
 
 interface BoostedCampaignListItem {
@@ -113,6 +114,7 @@ interface CreatorAccountRow {
   campaignId: string | null;
   boostedFacebookCrosspost?: boolean | null;
   swelloFacebookLinked?: boolean | null;
+  swelloTrialReelEligible?: boolean | null;
   facebookScrapeUrl?: string | null;
   facebookResourceKind?: "PAGE" | "PROFILE";
 }
@@ -985,7 +987,7 @@ export default function AdminBoostedAccountsTab() {
                 <div className="border-t border-themed pt-4 space-y-3">
                   <p className={labelCls}>Verified analytics identity</p>
                   <p className="text-xs text-themed-muted">Choose the exact live Post for Me account that represents each partner account. This is audited and rechecked on every refresh.</p>
-                  {(detail?.creatorAccounts ?? []).filter(a => a.provider === PARTNER_PROVIDER && a.platform !== "FACEBOOK" && a.campaignId === detail.campaignId).flatMap(target => {
+                  {(detail?.creatorAccounts ?? []).filter(a => a.provider === PARTNER_PROVIDER && a.platform !== "FACEBOOK" && a.platform !== "SNAPCHAT" && a.campaignId === detail.campaignId).flatMap(target => {
                     const platforms = target.platform === "INSTAGRAM" ? ["INSTAGRAM", ...(target.swelloFacebookLinked === true ? ["FACEBOOK"] : [])] : [target.platform];
                     return platforms.map(metricPlatform => {
                       const key = `${target.id}:${metricPlatform}`;
@@ -1037,6 +1039,7 @@ export default function AdminBoostedAccountsTab() {
                       </label>
                       <p className="text-xs text-themed-muted">{account.swelloFacebookLinked === true ? "Facebook page linked." : account.swelloFacebookLinked === false ? "No linked Facebook page." : "Facebook page link not confirmed. Refresh after checking the posting provider."} This setting does not connect a page.</p>
                       {account.boostedFacebookCrosspost === true && account.swelloFacebookLinked !== true && <p className="text-xs text-themed-muted">Waiting for the Facebook link in Swello. Posts go to Instagram only.</p>}
+                      <p className="text-xs text-themed-muted">Trial reels: {account.swelloTrialReelEligible === true ? "on" : account.swelloTrialReelEligible === false ? "off" : "unknown"}</p>
                       <div className="pt-3 mt-3 border-t border-themed space-y-2">
                         <div className="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)_auto] sm:items-end">
                           <label className="text-xs text-themed-muted">

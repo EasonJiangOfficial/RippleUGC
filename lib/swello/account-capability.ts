@@ -8,16 +8,22 @@ export async function loadSwelloTikTokDefaultsAvailability(userId: string, accou
 export async function loadSwelloYouTubeDefaultsAvailability(userId: string, accounts: readonly { id: string; campaignId: string }[]): Promise<Set<string>> {
   return loadDefaultsAvailability(userId, accounts, "YOUTUBE");
 }
+/** `trialReel` = the account may post a Swello trial reel: same Instagram
+ * predicate plus `trialReelEligible === true` (Swello's own flag; unknown is no). */
 export async function loadSwelloInstagramAvailability(userId: string, accounts: readonly { id: string; campaignId: string }[]) {
-  const [instagram, facebook] = await Promise.all([loadDefaultsAvailability(userId, accounts, "INSTAGRAM"), loadDefaultsAvailability(userId, accounts, "INSTAGRAM", true)]);
-  return { instagram, facebook: new Set([...facebook].filter(id => instagram.has(id))) };
+  const [instagram, facebook, trialReel] = await Promise.all([
+    loadDefaultsAvailability(userId, accounts, "INSTAGRAM"),
+    loadDefaultsAvailability(userId, accounts, "INSTAGRAM", { facebookLinked: true }),
+    loadDefaultsAvailability(userId, accounts, "INSTAGRAM", { trialReelEligible: true }),
+  ]);
+  return { instagram, facebook: new Set([...facebook].filter(id => instagram.has(id))), trialReel: new Set([...trialReel].filter(id => instagram.has(id))) };
 }
-async function loadDefaultsAvailability(userId: string, accounts: readonly { id: string; campaignId: string }[], platform: "TIKTOK" | "YOUTUBE" | "INSTAGRAM", facebook = false): Promise<Set<string>> {
+async function loadDefaultsAvailability(userId: string, accounts: readonly { id: string; campaignId: string }[], platform: "TIKTOK" | "YOUTUBE" | "INSTAGRAM", flag: { facebookLinked: true } | { trialReelEligible: true } | null = null): Promise<Set<string>> {
   if (!userId || accounts.length === 0) return new Set();
   const rows = await prisma.swelloAccountMapping.findMany({
     where: {
       platform, schedulable: true, connectedAccountId: { in: accounts.map(a => a.id) },
-      ...(facebook ? { facebookLinked: true } : {}),
+      ...flag,
       creatorMapping: { creatorUserId: userId, revokedAt: null, campaign: { userId, archivedAt: null, fulfilment: "BOOSTED" }, creator: { OR: [{ role: "CREATOR" }, { role: "BRAND", isCreatorEnabled: true }] } },
       connectedAccount: { userId, disconnectedAt: null, provider: "PARTNER", accessToken: "", platform },
     },
