@@ -888,6 +888,9 @@ export async function recordScheduledPostsCreated(
       chargeKey = paidEntry.key;
     }
     const unitCount = await premiumPostUnitCount(intent, postId);
+    // Every target is a free Boosted platform (Snapchat, D2): nothing to debit,
+    // and priceCredits refuses a 0 unit count.
+    if (unitCount === 0) continue;
     const debit = await debitCreditsInTx(tx, {
       userId: intent.userId,
       plan,
@@ -1448,6 +1451,7 @@ export async function recordScheduledPostPublishable(
   // own. `unitCount` comes from the caller's validated set or from a read
   // fenced inside that transaction — never an unfenced count.
   const unitCount = await premiumPostUnitCount(intent, postId);
+  if (unitCount === 0) return { charged: false };
   const input = {
     userId: intent.userId,
     plan,

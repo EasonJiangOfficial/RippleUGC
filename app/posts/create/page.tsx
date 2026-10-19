@@ -119,6 +119,7 @@ interface CampaignAccount {
   swelloYouTubeDefaultsAvailable?: boolean;
   swelloInstagramAvailable?: boolean;
   swelloFacebookCrosspostAvailable?: boolean;
+  swelloTrialReelAvailable?: boolean;
   swelloLinkState?: SwelloLinkState | null;
   boostedFacebookCrosspost?: boolean | null;
   id: string;
@@ -925,6 +926,7 @@ function AutoPosterPageInner() {
                   swelloYouTubeDefaultsAvailable: a.swelloYouTubeDefaultsAvailable,
                   swelloInstagramAvailable: a.swelloInstagramAvailable,
                   swelloFacebookCrosspostAvailable: a.swelloFacebookCrosspostAvailable,
+                  swelloTrialReelAvailable: a.swelloTrialReelAvailable,
                   swelloLinkState: a.swelloLinkState ?? null,
                   boostedFacebookCrosspost: a.boostedFacebookCrosspost,
                 })),
@@ -1012,6 +1014,7 @@ function AutoPosterPageInner() {
               swelloYouTubeDefaultsAvailable: a.swelloYouTubeDefaultsAvailable === true,
               swelloInstagramAvailable: a.swelloInstagramAvailable === true,
               swelloFacebookCrosspostAvailable: a.swelloFacebookCrosspostAvailable === true,
+              swelloTrialReelAvailable: a.swelloTrialReelAvailable === true,
               boostedFacebookCrosspost: a.boostedFacebookCrosspost ?? null,
               id: a.id,
               platform: a.platform,
@@ -1029,6 +1032,7 @@ function AutoPosterPageInner() {
                 swelloYouTubeDefaultsAvailable: a.swelloYouTubeDefaultsAvailable === true,
                 swelloInstagramAvailable: a.swelloInstagramAvailable === true,
                 swelloFacebookCrosspostAvailable: a.swelloFacebookCrosspostAvailable === true,
+                swelloTrialReelAvailable: a.swelloTrialReelAvailable === true,
                 boostedFacebookCrosspost: a.boostedFacebookCrosspost ?? null,
                 id: a.id,
                 platform: a.platform,

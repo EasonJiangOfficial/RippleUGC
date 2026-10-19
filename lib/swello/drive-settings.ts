@@ -59,6 +59,7 @@ type FolderSnapshot = {
   id: string; userId: string; campaignId: string; updatedAt: Date;
   swelloUseAccountDefaults?: boolean | null; premiumRail: boolean | null; postToAccountIds: string[];
   igFacebookCrosspost?: boolean | null;
+  swelloTrialReel?: boolean | null;
   tiktokSoundUrl?: string | null;
 };
 
@@ -103,7 +104,7 @@ export async function validateDriveSwelloSettingsInTx(tx: Prisma.TransactionClie
   if ((effective.swelloUseAccountDefaults === true && !tiktok.length) || (typeof effective.igFacebookCrosspost === "boolean" && !instagram.length) || [...tiktok, ...instagram].some(account => account.provider !== "PARTNER")) throw new DriveSwelloSettingsRefusal("Every selected account must be connected for Boosted posting. One folder can't mix Boosted posting and normal posting accounts. Remove the other accounts, or switch this folder to normal posting.");
   try {
     await lockSwelloTikTokDefaultsInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: tiktok.map(account => account.id) });
-    await lockSwelloInstagramInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: instagram.map(account => account.id), settings: Object.fromEntries(instagram.map(account => [account.id, { mode: "SWELLO", facebookCrosspost: effective.igFacebookCrosspost as boolean }])) });
+    await lockSwelloInstagramInTx(tx, { userId: input.userId, campaignId: input.campaignId, premiumRail, accountIds: instagram.map(account => account.id), settings: Object.fromEntries(instagram.map(account => [account.id, { mode: "SWELLO", facebookCrosspost: effective.igFacebookCrosspost as boolean, ...(effective.swelloTrialReel === true ? { trialReel: true } : {}) }])) });
   } catch (error) {
     if (error instanceof SwelloTikTokSettingsRefusal) throw new DriveSwelloSettingsRefusal();
     throw error;
@@ -120,6 +121,7 @@ export async function lockDriveImportSettingsInTx(tx: Prisma.TransactionClient, 
   if (!current?.isActive || !campaign || campaign.userId !== folder.userId || campaign.archivedAt ||
       current.swelloUseAccountDefaults !== folder.swelloUseAccountDefaults ||
       current.igFacebookCrosspost !== folder.igFacebookCrosspost ||
+      (current.swelloTrialReel ?? null) !== (folder.swelloTrialReel ?? null) ||
       (current.tiktokSoundUrl ?? null) !== (folder.tiktokSoundUrl ?? null) ||
       current.premiumRail !== folder.premiumRail ||
       JSON.stringify(current.postToAccountIds) !== JSON.stringify(folder.postToAccountIds) ||

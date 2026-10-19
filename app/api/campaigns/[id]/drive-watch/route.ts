@@ -204,6 +204,7 @@ function sanitizeWatchFolder(wf: {
   swelloUseAccountDefaults?: boolean | null;
   tiktokSoundUrl?: string | null;
   igFacebookCrosspost?: boolean | null;
+  swelloTrialReel?: boolean | null;
   tiktokAllowComment: boolean;
   tiktokAllowDuet: boolean;
   tiktokAllowStitch: boolean;
@@ -244,6 +245,7 @@ function sanitizeWatchFolder(wf: {
     swelloUseAccountDefaults: wf.swelloUseAccountDefaults ?? null,
     tiktokSoundUrl: wf.tiktokSoundUrl ?? null,
     igFacebookCrosspost: wf.igFacebookCrosspost ?? null,
+    swelloTrialReel: wf.swelloTrialReel ?? null,
     tiktokAllowComment: wf.tiktokAllowComment,
     tiktokAllowDuet: wf.tiktokAllowDuet,
     tiktokAllowStitch: wf.tiktokAllowStitch,
@@ -661,7 +663,7 @@ export async function POST(
   if (existing) {
     try {
       watchFolder = await withDriveConsentValidation(existing, userId!, campaign, { ...platformDefaults, ...ultraFolderFields, folderId, postToAccountIds }, tx => tx.driveWatchFolder.update({
-        where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...postCredentialGuard },
+        where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, swelloTrialReel: existing.swelloTrialReel ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...postCredentialGuard },
         data: {
           folderId,
           folderName,
@@ -1225,7 +1227,7 @@ export async function PATCH(
   let updated;
   try {
     updated = await withDriveConsentValidation(existing, userId!, campaign, data, tx => tx.driveWatchFolder.update({
-      where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...patchCredentialGuard },
+      where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, swelloTrialReel: existing.swelloTrialReel ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...patchCredentialGuard },
       data,
     }));
   } catch (err) {

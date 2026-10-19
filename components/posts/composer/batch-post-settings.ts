@@ -10,6 +10,7 @@ import { isYouTubeSettingsValid } from "@/components/posts/YouTubePostSettings";
 import { tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import type { PlatformSettingsGap } from "@/lib/planner/composer-steps";
 import { postNeedsApproval, type ApprovalCampaignInput } from "@/lib/approval/gate";
+import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
 
 export interface BatchPostSettings {
   readonly rail: PostRail;
@@ -21,6 +22,8 @@ export interface BatchPostSettings {
   readonly instagramByAccount: Readonly<Record<string, InstagramSettings>>;
   /** Separate because boosted Instagram uses a different wire DTO. */
   readonly facebookByAccount: Readonly<Record<string, boolean | null>>;
+  /** Boosted Instagram trial reel, per account. Only true is a choice. */
+  readonly trialReelByAccount?: Readonly<Record<string, boolean>>;
   readonly swelloDefaultsByAccount?: Readonly<Record<string, boolean>>;
   readonly swelloSoundByAccount?: Readonly<Record<string, string>>;
 }
@@ -37,6 +40,7 @@ export interface BatchSettingsAccount {
   readonly swelloYouTubeDefaultsAvailable?: boolean;
   readonly swelloInstagramAvailable?: boolean;
   readonly swelloFacebookCrosspostAvailable?: boolean;
+  readonly swelloTrialReelAvailable?: boolean;
 }
 
 export interface ResolvedBatchPostSettings extends BatchPostSettings {
@@ -71,7 +75,8 @@ export const facebookChoice = (
 /** Facebook seeds null (follow the UGC deal); the server resolves it once, at
  * authorization. A stored choice exists only where the creator differs. */
 export function seedBatchPostSettings(rail: PostRail, accounts: ReadonlyArray<BatchSettingsAccount>): BatchPostSettings {
-  const selected = accounts.filter(account => accountMatchesRail(account, rail));
+  // Snapchat is never preselected: it isn't reliable yet, so it is opt-in.
+  const selected = accounts.filter(account => accountMatchesRail(account, rail) && account.platform.toUpperCase() !== "SNAPCHAT");
   return { ...EMPTY_SETTINGS, rail, selectedAccountIds: selected.map(account => account.id),
     facebookByAccount: Object.fromEntries(selected.filter(account => account.platform === "INSTAGRAM").map(account => [account.id, null])),
     swelloDefaultsByAccount: Object.fromEntries(selected.filter(account => rail === "BOOSTED" && ((account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable) || (account.platform === "YOUTUBE" && account.swelloYouTubeDefaultsAvailable))).map(account => [account.id, true])),
@@ -83,9 +88,14 @@ export function batchPlatformGaps(settings: ResolvedBatchPostSettings): Platform
     const platform = account.platform.toUpperCase();
     const username = account.username ?? account.id;
     if (settings.rail === "BOOSTED") {
+      // Snapchat has no settings: Swello posts it as Spotlight, for free.
+      if (platform === "SNAPCHAT") return [];
       const available = platform === "TIKTOK" ? account.swelloTikTokDefaultsAvailable : platform === "YOUTUBE" ? account.swelloYouTubeDefaultsAvailable : account.swelloInstagramAvailable;
       if (!available) return [{ username, reason: "swello-unavailable" as const }];
-      if (platform === "INSTAGRAM") return settings.facebookByAccount[account.id] === true && !account.swelloFacebookCrosspostAvailable ? [{ username, reason: "swello-facebook" as const }] : [];
+      if (platform === "INSTAGRAM") {
+        if (settings.trialReelByAccount?.[account.id] === true && !account.swelloTrialReelAvailable) return [{ username, reason: "swello-trial-reel" as const }];
+        return settings.facebookByAccount[account.id] === true && !account.swelloFacebookCrosspostAvailable ? [{ username, reason: "swello-facebook" as const }] : [];
+      }
       if (!settings.swelloDefaultsByAccount?.[account.id]) return [{ username, reason: "swello-consent" as const }];
       if (platform === "TIKTOK") {
         const sound = settings.swelloSoundByAccount?.[account.id];
@@ -152,11 +162,15 @@ export function serializeBatchPostSettings(
             .filter(
               (account) =>
                 account.platform.toUpperCase() === "INSTAGRAM" &&
-                typeof settings.facebookByAccount[account.id] === "boolean",
+                (typeof settings.facebookByAccount[account.id] === "boolean" || settings.trialReelByAccount?.[account.id] === true),
             )
             .map((account) => [
               account.id,
-              { mode: "SWELLO", facebookCrosspost: settings.facebookByAccount[account.id] },
+              // A trial reel needs an explicit Facebook choice (C1): the one
+              // the creator sees, so the deal's default is frozen for it.
+              settings.trialReelByAccount?.[account.id] === true
+                ? { mode: "SWELLO", facebookCrosspost: previewsFacebookCrosspost(settings.facebookByAccount[account.id], account), trialReel: true }
+                : { mode: "SWELLO", facebookCrosspost: settings.facebookByAccount[account.id] },
             ]),
         )
       : selectedMap(settings, "INSTAGRAM", settings.instagramByAccount);
@@ -177,7 +191,8 @@ export function batchPostCost(settings: ResolvedBatchPostSettings): {
             previewsFacebookCrosspost(settings.facebookByAccount[account.id], account),
         ).length
       : 0;
-  const destinations = settings.selectedAccountIds.length + facebookDestinations;
+  // Free Boosted platforms (Snapchat) cost nothing.
+  const destinations = billableBoostedTargetCount(settings.accounts.map(account => account.platform)) + facebookDestinations;
   if (destinations === 0) return { destinations: 0, credits: 0 };
   return {
     destinations,

@@ -46,6 +46,19 @@ describe("buildDriveTargetSeeds", () => {
       { connectedAccountId: "ig", status: "PENDING_APPROVAL", igFacebookCrosspost },
     ]);
   });
+  it("stamps a Boosted trial reel onto Instagram seeds of a Boosted folder only", () => {
+    const ig = [{ id: "ig", platform: "INSTAGRAM", username: "ig" }];
+    expect(buildDriveTargetSeeds({ ...folder, premiumRail: true, igFacebookCrosspost: true, swelloTrialReel: true }, ig, "SCHEDULED", "Title", "test")).toEqual([
+      { connectedAccountId: "ig", status: "SCHEDULED", igFacebookCrosspost: true, swelloTrialReel: true },
+    ]);
+    expect(buildDriveTargetSeeds({ ...folder, premiumRail: false, igFacebookCrosspost: false, swelloTrialReel: true }, ig, "SCHEDULED", "Title", "test")[0]).not.toHaveProperty("swelloTrialReel");
+    expect(buildDriveTargetSeeds({ ...folder, premiumRail: true, igFacebookCrosspost: false, swelloTrialReel: null }, ig, "SCHEDULED", "Title", "test")[0]).not.toHaveProperty("swelloTrialReel");
+  });
+  it("seeds Snapchat with no settings on a Boosted folder and refuses it on a normal one", () => {
+    const snap = [{ id: "sc", platform: "SNAPCHAT", username: "kenthustles" }];
+    expect(buildDriveTargetSeeds({ ...folder, premiumRail: true }, snap, "SCHEDULED", "Title", "test")).toEqual([{ connectedAccountId: "sc", status: "SCHEDULED" }]);
+    expect(() => buildDriveTargetSeeds({ ...folder, premiumRail: false }, snap, "SCHEDULED", "Title", "test")).toThrow(/Snapchat posts only through Boosted posting/);
+  });
   it("does not stamp Trial Reels onto boosted Drive posts", () => {
     expect(buildDriveTargetSeeds({ ...folder, premiumRail: true, igTrialReelType: "manual" }, [
       { id: "ig", platform: "INSTAGRAM", username: "ig" },

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { SnapchatIcon } from "@/components/ui/PlatformIcon";
 import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { ProviderScheduleTimes, ProviderTimeChangeNotice, ScheduleTimingInfo, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
 import { usePostDetailRefresh } from "./usePostDetailRefresh";
@@ -107,6 +108,8 @@ import {
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
+import { billableBoostedTargetCount, isFreeBoostedPlatform } from "@/lib/swello/free-platforms";
+import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   BOOSTED_MIN_LEAD_MINUTES,
@@ -178,6 +181,7 @@ interface CampaignAccountInfo {
   swelloYouTubeDefaultsAvailable?: boolean;
   swelloInstagramAvailable?: boolean;
   swelloFacebookCrosspostAvailable?: boolean;
+  swelloTrialReelAvailable?: boolean;
   id: string;
   platform: string;
   username: string;
@@ -383,6 +387,7 @@ interface ExistingPost {
     swelloUseAccountDefaults?: boolean | null;
     tiktokSoundUrl?: string | null;
     igFacebookCrosspost?: boolean | null;
+    swelloTrialReel?: boolean | null;
     youtubeTitle?: string | null;
     id: string;
     remoteScheduledFor?: string | null;
@@ -475,6 +480,9 @@ const TikTokIcon = ({ className }: { className?: string }) => (
  * TikTok token is `#010101` in Day and `#ffffff` in Night, which is the flip
  * that mark actually needs.
  */
+/** Snapchat isn't reliable yet (Swello, 2026-10-18), so it is offered but never preselected. */
+const preselectable = (account: { platform: string }) => account.platform.toUpperCase() !== "SNAPCHAT";
+
 function PlatformGlyph({ platform, className }: { platform: string; className?: string }) {
   const p = platform.toLowerCase();
   if (p === "instagram") {
@@ -486,6 +494,7 @@ function PlatformGlyph({ platform, className }: { platform: string; className?: 
   if (p === "facebook") {
     return <Facebook className={`${className ?? ""} text-[var(--chart-facebook)]`} />;
   }
+  if (p === "snapchat") return <SnapchatIcon className={`${className ?? ""} text-themed`} />;
   return <TikTokIcon className={`${className ?? ""} fill-[var(--color-tiktok)]`} />;
 }
 
@@ -769,6 +778,7 @@ export function PlannerSlideout({
   >({});
   const [isSavingInstagram, setIsSavingInstagram] = useState(false);
   const [editSwelloInstagram, setEditSwelloInstagram] = useState<Record<string, boolean | null>>({});
+  const [editTrialReel, setEditTrialReel] = useState<Record<string, boolean>>({});
   const existingInstagramAccount = (accountId: string) => (allCampaigns?.find(c => c.id === existingPost?.campaign?.id)?.connectedAccounts ?? (existingPost?.campaign?.id === initialCampaignId ? initialAccounts : [])).find(account => account.id === accountId && account.platform === "INSTAGRAM");
   const existingInstagramAvailable = (accountId: string) => existingPost?.premiumRail === true && existingInstagramAccount(accountId)?.swelloInstagramAvailable === true;
   const existingFacebookAvailable = (accountId: string) => existingInstagramAvailable(accountId) && existingInstagramAccount(accountId)?.swelloFacebookCrosspostAvailable === true;
@@ -1033,6 +1043,10 @@ export function PlannerSlideout({
     Record<string, InstagramSettings>
   >({});
   const [swelloInstagramByAccount, setSwelloInstagramByAccount] = useState<Record<string, boolean | null>>({});
+  // Boosted trial reel per account. Only true is a choice. Every reset of the
+  // Instagram choices resets it too (resetSwelloInstagram).
+  const [swelloTrialReelByAccount, setSwelloTrialReelByAccount] = useState<Record<string, boolean>>({});
+  const resetSwelloInstagram = () => { setSwelloInstagramByAccount({}); setSwelloTrialReelByAccount({}); };
   const instagramSwelloAvailable = (account: CampaignAccountInfo) => premiumRail && boostLive && account.swelloInstagramAvailable === true;
 
   // ─── Record Warmup state ───────────────────────────────────────────────────
@@ -1296,7 +1310,8 @@ export function PlannerSlideout({
     return new Date(a.tokenExpiresAt) > new Date();
   });
   // Facebook shares Instagram's remote target but adds one billable platform.
-  const scheduleBillablePlatforms = selectedAccounts.size + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(swelloInstagramByAccount[a.id], a)).length : 0);
+  // Free Boosted platforms (Snapchat) are never billed.
+  const scheduleBillablePlatforms = billableBoostedTargetCount([...selectedAccounts].map(id => validAccounts.find(a => a.id === id)?.platform ?? "")) + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(swelloInstagramByAccount[a.id], a)).length : 0);
   // A target not yet authorized follows the UGC deal while its value is null;
   // once the post is authorized (publishTransport "SWELLO") the server never
   // stamps again, so only what was stored shows. Display only: the server
@@ -1305,7 +1320,7 @@ export function PlannerSlideout({
   const fbOn = (t: NonNullable<typeof existingPost>["targets"][number]) => isPreSend(t)
     ? previewsFacebookCrosspost(t.igFacebookCrosspost, existingInstagramAccount(t.connectedAccount.id) ?? { boostedFacebookCrosspost: null, swelloFacebookCrosspostAvailable: false })
     : t.igFacebookCrosspost === true;
-  const existingBillablePlatforms = (existingPost?.targets.length ?? 0) + (existingPost?.premiumRail ? existingPost.targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && fbOn(t)).length : 0);
+  const existingBillablePlatforms = billableBoostedTargetCount((existingPost?.targets ?? []).map(t => t.connectedAccount.platform)) + (existingPost?.premiumRail ? existingPost.targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && fbOn(t)).length : 0);
   // Boosted YouTube title: the caption-derived title (the server's own rule)
   // until the creator types one. An empty box also follows the caption.
   const derivedYouTubeTitle = resolveYouTubeTitle({ caption: description, videoName: file?.name ?? persistedVideoFilename });
@@ -1367,8 +1382,8 @@ export function PlannerSlideout({
     railSeedRef.current = rail;
     setSwelloSoundByAccount({});
     setSwelloDefaultsByAccount({});
-    setSwelloInstagramByAccount({});
-    setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+    resetSwelloInstagram();
+    setSelectedAccounts(new Set(validAccounts.filter(preselectable).map((a) => a.id)));
     toast.info(railSwitchNotice(rail));
     // `validAccounts` is a fresh array each render; the ref guard above is what
     // makes this fire once per actual flip rather than once per render.
@@ -1412,7 +1427,7 @@ export function PlannerSlideout({
     // session in the same slideout instance leaks into a new post (and a
     // draft without IG settings would keep the stale map too). Codex review.
     setInstagramSettingsByAccount({});
-    setSwelloInstagramByAccount({});
+    resetSwelloInstagram();
     setEditSwelloInstagram({});
     setPersistedVideoId(null);
     setPersistedVideoFilename(null);
@@ -1449,7 +1464,7 @@ export function PlannerSlideout({
       if (draft.selectedAccountIds.length > 0) {
         setSelectedAccounts(new Set(draft.selectedAccountIds));
       } else {
-        setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+        setSelectedAccounts(new Set(validAccounts.filter(preselectable).map((a) => a.id)));
       }
 
       // Restore uploaded-video reference when the upload completed before
@@ -1534,7 +1549,7 @@ export function PlannerSlideout({
       }
 
       // Pre-select all valid accounts
-      setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+      setSelectedAccounts(new Set(validAccounts.filter(preselectable).map((a) => a.id)));
     }
 
     // Fetch existing post if editing
@@ -1926,12 +1941,27 @@ export function PlannerSlideout({
       if (!existingInstagramAvailable(id)) return toast.error("Boosted Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
       if (choice && !existingFacebookAvailable(id)) return toast.error("Facebook crossposting is unavailable for this account. Your saved choice has not changed.");
     }
+    for (const [id, on] of Object.entries(editTrialReel)) {
+      if (on && !(existingInstagramAvailable(id) && existingInstagramAccount(id)?.swelloTrialReelAvailable === true)) return toast.error("Trial reels aren't available for this account. Turn it off to continue.");
+    }
+    // A trial reel (or turning one off) needs the explicit Facebook value the
+    // card shows (C1); only a target whose trial-reel state matters sends it.
+    const savedTrialReel = (id: string) => existingPost.targets.some(t => t.connectedAccount.id === id && t.swelloTrialReel === true);
+    const instagramBody = (id: string, native: InstagramSettings) => {
+      const choice = editSwelloInstagram[id];
+      const trial = editTrialReel[id] === true;
+      if (trial || savedTrialReel(id)) {
+        const account = existingInstagramAccount(id) ?? { boostedFacebookCrosspost: null, swelloFacebookCrosspostAvailable: false };
+        return { mode: "SWELLO", facebookCrosspost: previewsFacebookCrosspost(choice, account), ...(trial ? { trialReel: true } : {}) };
+      }
+      return typeof choice === "boolean" ? { mode: "SWELLO", facebookCrosspost: choice } : native;
+    };
     setIsSavingInstagram(true);
     try {
       const res = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ instagramSettings: Object.fromEntries(Object.entries(editInstagramByAccount).map(([id, native]) => [id, typeof editSwelloInstagram[id] === "boolean" ? { mode: "SWELLO", facebookCrosspost: editSwelloInstagram[id] } : native])) }),
+        body: JSON.stringify({ instagramSettings: Object.fromEntries(Object.entries(editInstagramByAccount).map(([id, native]) => [id, instagramBody(id, native)])) }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -2391,7 +2421,7 @@ export function PlannerSlideout({
       setPersistedVideoId(null);
       setSwelloSoundByAccount({});
       setPersistedVideoFilename(null);
-      setSwelloInstagramByAccount({});
+      resetSwelloInstagram();
       setExistingPost((prev) =>
         prev
           ? { ...prev, video: null, reviewLink: patchBody.reviewLink ?? null }
@@ -2545,6 +2575,7 @@ export function PlannerSlideout({
       setSwelloDefaultsByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
       setSwelloYouTubeByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
       setSwelloInstagramByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
+      setSwelloTrialReelByAccount(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
       // Drop TikTok settings for an account that's no longer selected
       setTiktokSettingsByAccount((prev) => {
         if (!(id in prev)) return prev;
@@ -2588,7 +2619,7 @@ export function PlannerSlideout({
     setIsDragging(false);
     const droppedFile = e.dataTransfer.files[0];
     if (droppedFile?.type.startsWith("video/")) {
-      setSwelloInstagramByAccount({});
+      resetSwelloInstagram();
       // Blank-draft: attach immediately so the public review URL mints under
       // the upload. Brand-new composer (no draft id) keeps the File local
       // until Schedule submit, unchanged.
@@ -2611,7 +2642,7 @@ export function PlannerSlideout({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
     if (selectedFile?.type.startsWith("video/")) {
-      setSwelloInstagramByAccount({});
+      resetSwelloInstagram();
       if (isBlankDraftMode) {
         void handleBlankDraftFileUpload(selectedFile);
         return;
@@ -2760,6 +2791,10 @@ export function PlannerSlideout({
       if (typeof choice !== "boolean") continue;
       if (!instagramSwelloAvailable(account)) return toast.error("Boosted Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
       if (choice && account.swelloFacebookCrosspostAvailable !== true) return toast.error("Facebook crossposting is unavailable for this account. Your saved choice has not changed.");
+    }
+    for (const id of instagramAccountIds) {
+      const account = validAccounts.find(a => a.id === id)!;
+      if (swelloTrialReelByAccount[id] === true && !(instagramSwelloAvailable(account) && account.swelloTrialReelAvailable === true)) return toast.error("Trial reels aren't available for this account. Turn it off to continue.");
     }
     for (const id of youtubeAccountIds) {
       const acc = validAccounts.find((a) => a.id === id);
@@ -2933,6 +2968,8 @@ export function PlannerSlideout({
                       (id) =>
                         [
                           id,
+                          // A trial reel carries the Facebook value the card shows (C1).
+                          swelloTrialReelByAccount[id] === true ? { mode: "SWELLO", facebookCrosspost: previewsFacebookCrosspost(swelloInstagramByAccount[id], validAccounts.find(a => a.id === id)!), trialReel: true } :
                           typeof swelloInstagramByAccount[id] === "boolean" ? { mode: "SWELLO", facebookCrosspost: swelloInstagramByAccount[id] } : instagramSettingsByAccount[id] ?? {
                             ...DEFAULT_INSTAGRAM_SETTINGS,
                           },
@@ -4319,6 +4356,7 @@ export function PlannerSlideout({
                       }
                       setEditInstagramByAccount(seed);
                       setEditSwelloInstagram(Object.fromEntries(igTargets.map(t => [t.connectedAccount.id, t.igFacebookCrosspost ?? null])));
+                      setEditTrialReel(Object.fromEntries(igTargets.map(t => [t.connectedAccount.id, t.swelloTrialReel === true])));
                       setIsEditingInstagram(true);
                     }}
                     className="text-xs text-[var(--link)] hover:underline transition-colors"
@@ -4332,7 +4370,7 @@ export function PlannerSlideout({
                 <div className="space-y-3">
                   {igTargets.map((t) => (
                     <div key={t.connectedAccount.id} className="space-y-3">
-                    {(existingInstagramAvailable(t.connectedAccount.id) || typeof editSwelloInstagram[t.connectedAccount.id] === "boolean") && <SwelloInstagramSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} value={editSwelloInstagram[t.connectedAccount.id] ?? null} available={existingInstagramAvailable(t.connectedAccount.id)} facebookAvailable={existingFacebookAvailable(t.connectedAccount.id)} defaultFacebook={existingInstagramAccount(t.connectedAccount.id)?.boostedFacebookCrosspost === true} disabled={isSavingInstagram} onChange={value => setEditSwelloInstagram(prev => ({ ...prev, [t.connectedAccount.id]: value }))} />}
+                    {(existingInstagramAvailable(t.connectedAccount.id) || typeof editSwelloInstagram[t.connectedAccount.id] === "boolean") && <SwelloInstagramSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} value={editSwelloInstagram[t.connectedAccount.id] ?? null} available={existingInstagramAvailable(t.connectedAccount.id)} facebookAvailable={existingFacebookAvailable(t.connectedAccount.id)} defaultFacebook={existingInstagramAccount(t.connectedAccount.id)?.boostedFacebookCrosspost === true} disabled={isSavingInstagram} onChange={value => setEditSwelloInstagram(prev => ({ ...prev, [t.connectedAccount.id]: value }))} trialReelAvailable={existingInstagramAvailable(t.connectedAccount.id) && existingInstagramAccount(t.connectedAccount.id)?.swelloTrialReelAvailable === true} trialReel={editTrialReel[t.connectedAccount.id] === true} trialReelReadOnly={existingPost.publishTransport != null} onTrialReelChange={value => setEditTrialReel(prev => ({ ...prev, [t.connectedAccount.id]: value }))} />}
                     {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && !existingPost.premiumRail && <InstagramPostSettings
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
@@ -4378,7 +4416,7 @@ export function PlannerSlideout({
                       {/* Wraps, never truncates: the deal note is the point of this line at 390px. */}
                       <span className="min-w-0 break-words">
                         {formatHandle(t.connectedAccount.username)}:{" "}
-                        {existingPost.premiumRail === true || typeof t.igFacebookCrosspost === "boolean" ? `Boosted posting · standard Reel · ${fbOn(t) ? "Facebook on" : "Instagram only"}${t.igFacebookCrosspost == null ? " · UGC deal setting" : ""}${typeof t.igFacebookCrosspost === "boolean" && (!existingInstagramAvailable(t.connectedAccount.id) || (t.igFacebookCrosspost && !existingFacebookAvailable(t.connectedAccount.id))) ? " · settings unavailable; choice retained" : ""}` : instagramSummaryLine(t)}
+                        {existingPost.premiumRail === true || typeof t.igFacebookCrosspost === "boolean" ? `Boosted posting · ${t.swelloTrialReel === true ? "trial reel" : "standard Reel"} · ${fbOn(t) ? "Facebook on" : "Instagram only"}${t.igFacebookCrosspost == null ? " · UGC deal setting" : ""}${typeof t.igFacebookCrosspost === "boolean" && (!existingInstagramAvailable(t.connectedAccount.id) || (t.igFacebookCrosspost && !existingFacebookAvailable(t.connectedAccount.id))) ? " · settings unavailable; choice retained" : ""}` : instagramSummaryLine(t)}
                       </span>
                     </div>
                   ))}
@@ -4683,7 +4721,7 @@ export function PlannerSlideout({
                 setDescription("");
                 setHashtags(campaignDefaultHashtags ?? "");
                 setScheduledAt("");
-                setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+                setSelectedAccounts(new Set(validAccounts.filter(preselectable).map((a) => a.id)));
                 setSelectedCampaignId(initialCampaignId);
                 setInspirationVideoId(null);
                 setPersistedVideoId(null);
@@ -4694,7 +4732,7 @@ export function PlannerSlideout({
                 setYoutubeSettingsByAccount({});
                 setSwelloYouTubeByAccount({});
                 setInstagramSettingsByAccount({});
-                setSwelloInstagramByAccount({});
+                resetSwelloInstagram();
                 setNeedsReattachVideo(false);
               }}
               className="text-xs font-medium text-[var(--link)] hover:underline transition-colors px-2 py-1"
@@ -4776,12 +4814,12 @@ export function PlannerSlideout({
                   setSelectedCampaignId(c.id);
                   setSwelloSoundByAccount({});
                   setSwelloDefaultsByAccount({});
-                  setSwelloInstagramByAccount({});
+                  resetSwelloInstagram();
                   setHashtags(c.defaultHashtags ?? "");
                   setSelectedAccounts(
                     new Set(
                       c.connectedAccounts
-                        .filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
+                        .filter((a) => preselectable(a) && (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()))
                         .map((a) => a.id)
                     )
                   );
@@ -5167,7 +5205,7 @@ export function PlannerSlideout({
           <div className="flex gap-2 mb-3">
             <button
               type="button"
-              onClick={() => { if (uploadMode !== "file") setSwelloInstagramByAccount({}); setUploadMode("file"); }}
+              onClick={() => { if (uploadMode !== "file") resetSwelloInstagram(); setUploadMode("file"); }}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "file"
                   ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]"
@@ -5179,7 +5217,7 @@ export function PlannerSlideout({
             </button>
             <button
               type="button"
-              onClick={() => { if (uploadMode !== "drive") setSwelloInstagramByAccount({}); setUploadMode("drive"); }}
+              onClick={() => { if (uploadMode !== "drive") resetSwelloInstagram(); setUploadMode("drive"); }}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "drive"
                   ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]"
@@ -5316,7 +5354,7 @@ export function PlannerSlideout({
                         sent stop being billed. */}
                     <button
                       type="button"
-                      onClick={() => { setSwelloInstagramByAccount({}); if (isUploading) cancelUpload(); else setFile(null); }}
+                      onClick={() => { resetSwelloInstagram(); if (isUploading) cancelUpload(); else setFile(null); }}
                       aria-label={isUploading ? "Cancel upload" : "Remove selected video"}
                       title={isUploading ? "Cancel upload" : "Remove selected video"}
                       className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors"
@@ -5333,7 +5371,7 @@ export function PlannerSlideout({
                 type="url"
                 placeholder="https://drive.google.com/file/d/..."
                 value={driveUrl}
-                onChange={(e) => { setDriveUrl(e.target.value); setSwelloInstagramByAccount({}); }}
+                onChange={(e) => { setDriveUrl(e.target.value); resetSwelloInstagram(); }}
                 className="w-full"
                 disabled={isUploading}
               />
@@ -5428,7 +5466,7 @@ export function PlannerSlideout({
                 // upload paths set, so accepting left both empty and Schedule
                 // said "Please select a video file." until a reopen. Same
                 // state writes as an upload's attach (patchBlankDraftVideoId).
-                if (uploadMode !== "file") setSwelloInstagramByAccount({});
+                if (uploadMode !== "file") resetSwelloInstagram();
                 setUploadMode("file");
                 setPersistedVideoId(videoId);
                 setPersistedVideoFilename(existingPost.editedVideo?.filename ?? null);
@@ -5758,6 +5796,11 @@ export function PlannerSlideout({
                         {acc.platform}
                       </p>
                     </div>
+                    {listRail === "BOOSTED" && isFreeBoostedPlatform(acc.platform) && (
+                      <span data-testid={`account-free-badge-${acc.id}`} title="No credits" className="shrink-0 rounded-full border border-[var(--color-success)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
+                        Free
+                      </span>
+                    )}
                     {/* Required platforms (owner request 2026-07-22): forced
                         ON, not deselectable — a distinct badge instead of the
                         plain checkmark so it's clear WHY this one can't be
@@ -5778,6 +5821,12 @@ export function PlannerSlideout({
                 );
               })}
             </div>
+          )}
+
+          {validAccounts.some((a) => selectedAccounts.has(a.id) && a.platform === "SNAPCHAT") && (
+            <p role="note" data-testid="planner-snapchat-warning" className="mt-2 rounded-xl border border-[var(--color-warning)] px-3 py-2 text-xs leading-relaxed text-themed">
+              {SNAPCHAT_WARNING}
+            </p>
           )}
 
           {/* YouTube Shorts hint */}
@@ -5876,7 +5925,7 @@ export function PlannerSlideout({
           )
           .map((acc) => (
             <div key={acc.id} className="space-y-3">
-            {(instagramSwelloAvailable(acc) || typeof swelloInstagramByAccount[acc.id] === "boolean") && <SwelloInstagramSettings accountId={acc.id} username={acc.username} value={swelloInstagramByAccount[acc.id] ?? null} available={instagramSwelloAvailable(acc)} facebookAvailable={acc.swelloFacebookCrosspostAvailable === true} defaultFacebook={acc.boostedFacebookCrosspost === true} disabled={isSubmitting} onChange={value => setSwelloInstagramByAccount(prev => ({ ...prev, [acc.id]: value }))} />}
+            {(instagramSwelloAvailable(acc) || typeof swelloInstagramByAccount[acc.id] === "boolean") && <SwelloInstagramSettings accountId={acc.id} username={acc.username} value={swelloInstagramByAccount[acc.id] ?? null} available={instagramSwelloAvailable(acc)} facebookAvailable={acc.swelloFacebookCrosspostAvailable === true} defaultFacebook={acc.boostedFacebookCrosspost === true} disabled={isSubmitting} onChange={value => setSwelloInstagramByAccount(prev => ({ ...prev, [acc.id]: value }))} trialReelAvailable={instagramSwelloAvailable(acc) && acc.swelloTrialReelAvailable === true} trialReel={swelloTrialReelByAccount[acc.id] === true} onTrialReelChange={value => setSwelloTrialReelByAccount(prev => ({ ...prev, [acc.id]: value }))} />}
             {typeof swelloInstagramByAccount[acc.id] !== "boolean" && !premiumRail && <InstagramPostSettings
               accountId={acc.id}
               username={acc.username}

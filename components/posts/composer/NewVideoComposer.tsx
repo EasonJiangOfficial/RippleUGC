@@ -259,6 +259,7 @@ import {
 } from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
+import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import {
   EditCostNote,
@@ -288,6 +289,8 @@ export interface ComposerAccount {
   readonly swelloYouTubeDefaultsAvailable?: boolean;
   readonly swelloInstagramAvailable?: boolean;
   readonly swelloFacebookCrosspostAvailable?: boolean;
+  /** Swello may post a trial reel for this Instagram account (GET /api/campaigns). */
+  readonly swelloTrialReelAvailable?: boolean;
   /** Why a partner account is unavailable for Boosted posting (GET /api/campaigns). */
   readonly swelloLinkState?: SwelloLinkState | null;
   readonly boostedFacebookCrosspost?: boolean | null;
@@ -451,6 +454,8 @@ function eligibleAccounts(
 ): ComposerAccount[] {
   return accounts.filter(
     (a) =>
+      // Seeds only: Snapchat is offered on Boosted but never preselected.
+      a.platform.toUpperCase() !== "SNAPCHAT" &&
       selectablePlatform(a.platform, rail) && (!rail || accountMatchesRail(a, rail)) &&
       (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()),
   );
@@ -919,6 +924,7 @@ export function NewVideoComposer({
   const [swelloDefaultsByAccount, setSwelloDefaultsByAccount] = useState<Record<string, boolean>>({});
   const [swelloSoundByAccount, setSwelloSoundByAccount] = useState<Record<string, string>>({});
   const [facebookByAccount, setFacebookByAccount] = useState<Record<string, boolean | null>>({});
+  const [trialReelByAccount, setTrialReelByAccount] = useState<Record<string, boolean>>({});
 
   // ─── Derived ──────────────────────────────────────────────────────────────
 
@@ -1088,7 +1094,8 @@ export function NewVideoComposer({
    * (app/api/posts/route.ts:453). A pending deal therefore gets the note and
    * the note tells it that nothing is charged yet.
    */
-  const billablePlatforms = accountIds.length + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(facebookByAccount[a.id], a)).length : 0);
+  // Free Boosted platforms (Snapchat) are never billed.
+  const billablePlatforms = billableBoostedTargetCount(accountIds.map(id => (campaign?.connectedAccounts ?? []).find(a => a.id === id)?.platform ?? "")) + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(facebookByAccount[a.id], a)).length : 0);
   const postCostNote = (
     <PremiumPostCostNote
       /* FOLLOWS THE TOGGLE once the boost is live: a normal pick is free, so a
@@ -1493,8 +1500,9 @@ export function NewVideoComposer({
     selectedAccountIds: accountIds, accounts: selectedAccounts,
     tiktokByAccount, youtubeByAccount: Object.fromEntries(youtubeSelected.map(account => [account.id, resolveYouTube(account.id)])), instagramByAccount,
     facebookByAccount: Object.fromEntries(instagramSelected.map(account => [account.id, account.id in facebookByAccount ? facebookByAccount[account.id] : null])),
+    trialReelByAccount: Object.fromEntries(instagramSelected.filter(account => trialReelByAccount[account.id] === true).map(account => [account.id, true])),
     swelloDefaultsByAccount, swelloSoundByAccount,
-  }), [premiumRail, accountIds, selectedAccounts, tiktokByAccount, youtubeSelected, resolveYouTube, instagramByAccount, instagramSelected, facebookByAccount, swelloDefaultsByAccount, swelloSoundByAccount]);
+  }), [premiumRail, accountIds, selectedAccounts, tiktokByAccount, youtubeSelected, resolveYouTube, instagramByAccount, instagramSelected, facebookByAccount, trialReelByAccount, swelloDefaultsByAccount, swelloSoundByAccount]);
 
   /**
    * The flow's SHAPE is data-dependent on TWO facts: the campaign step exists
@@ -2431,6 +2439,7 @@ export function NewVideoComposer({
     setSwelloDefaultsByAccount({});
     setSwelloSoundByAccount({});
     setFacebookByAccount({});
+    setTrialReelByAccount({});
     setOutcomes(null);
     setBatchNotices({});
     // ⛳ A FRESH BATCH IS A FRESH IDENTITY. Every staged item is gone, so the
@@ -5119,6 +5128,8 @@ export function NewVideoComposer({
                         onSwelloConsent={(id, checked) => updateBatchSettings(item.ref, current => ({ ...current, swelloDefaultsByAccount: { ...current.swelloDefaultsByAccount, [id]: checked } }))}
                         onSwelloSound={(id, value) => updateBatchSettings(item.ref, current => ({ ...current, swelloSoundByAccount: { ...current.swelloSoundByAccount, [id]: value } }))}
                         onFacebook={(id, value) => updateBatchSettings(item.ref, current => ({ ...current, facebookByAccount: { ...current.facebookByAccount, [id]: value } }))}
+                        trialReelByAccount={row.trialReelByAccount}
+                        onTrialReel={(id, value) => updateBatchSettings(item.ref, current => ({ ...current, trialReelByAccount: { ...current.trialReelByAccount, [id]: value } }))}
                       />
                       <p className="mt-2 text-xs text-themed-muted" data-testid={`composer-batch-cost-${item.ref}`}>{row.rail === "BOOSTED" ? `${rowCost.credits} credits · ${rowCost.destinations} destinations` : "Normal posting · 0 credits"}</p>
                     </section>
@@ -5186,6 +5197,8 @@ export function NewVideoComposer({
               onSwelloConsent={(id, checked) => setSwelloDefaultsByAccount(prev => ({ ...prev, [id]: checked }))}
               onSwelloSound={(id, value) => setSwelloSoundByAccount(prev => ({ ...prev, [id]: value }))}
               onFacebook={(id, value) => setFacebookByAccount(prev => ({ ...prev, [id]: value }))}
+              trialReelByAccount={singleSettings.trialReelByAccount}
+              onTrialReel={(id, value) => setTrialReelByAccount(prev => ({ ...prev, [id]: value }))}
             />
             )
           )}
