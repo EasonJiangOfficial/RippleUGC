@@ -41,7 +41,7 @@ vi.mock("@/lib/swello/transport-selection", () => ({ selectSwelloTransportInTx: 
 import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 
 const fp = createFakePrisma();
-Object.assign(fp.client.postTarget, { findFirst: async () => null });
+Object.assign(fp.client.postTarget, { findFirst: async () => null, findMany: async () => [] });
 holder.current = fp.client;
 
 import { refundCredits } from "@/lib/credits/refund";

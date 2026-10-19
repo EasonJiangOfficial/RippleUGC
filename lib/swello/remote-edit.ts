@@ -358,7 +358,7 @@ export async function editRemoteSwelloPost(scope: Scope, edit: Edit, dependencie
   return { status: "RESULTS", results, ...(prepared.offAccounts?.length ? { offAccounts: prepared.offAccounts } : {}) };
 }
 
-const PLATFORM_NAME: Record<string, string> = { instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube", facebook: "Facebook" };
+const PLATFORM_NAME: Record<string, string> = { instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube", facebook: "Facebook", snapchat: "Snapchat" };
 const platformName = (platform: string) => PLATFORM_NAME[platform.toLowerCase()] ?? platform;
 
 /** "@a on TikTok stays off this post" / "@a on TikTok and @b on YouTube stay off this post". */

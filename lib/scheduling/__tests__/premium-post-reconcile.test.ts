@@ -35,11 +35,16 @@ const led = vi.hoisted(() => ({
   hasAccount: true,
   /** Set to answer as `debitCreditsInTx` does for a FULL admin (check 0a). */
   exempt: false,
+  /** The post's target platforms as written before the reconcile. */
+  platforms: [] as string[],
 }));
 
 const db = vi.hoisted(() => ({
   creditAccount: {
     findUnique: vi.fn(async () => (led.hasAccount ? { id: "acct-1" } : null)),
+  },
+  postTarget: {
+    findMany: vi.fn(async () => led.platforms.map((platform) => ({ connectedAccount: { platform } }))),
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -154,6 +159,7 @@ beforeEach(() => {
   led.insufficient = false;
   led.hasAccount = true;
   led.exempt = false;
+  led.platforms = [];
 });
 
 describe("the per-target price is real", () => {
@@ -396,5 +402,24 @@ describe("⛔ IT CORRECTS A CHARGE, IT NEVER CREATES THE FIRST ONE", () => {
 
     expect(r).toEqual({ charged: 0, refunded: 0, netCredits: 0 });
     expect(led.entries.length).toBe(after);
+  });
+});
+
+describe("a free Boosted platform (Snapchat, D2) costs nothing on a retarget", () => {
+  it("IG → IG + Snapchat moves no money", async () => {
+    seedOriginalCharge(1);
+    led.platforms = ["INSTAGRAM", "SNAPCHAT"];
+    expect(await reconcile(2)).toEqual({ charged: 0, refunded: 0, netCredits: 0.5 });
+    expect(net()).toBe(0.5);
+  });
+  it("IG + TikTok → TikTok + Snapchat refunds Instagram's unit only", async () => {
+    seedOriginalCharge(2);
+    led.platforms = ["TIKTOK", "SNAPCHAT"];
+    expect(await reconcile(2)).toEqual({ charged: 0, refunded: 0.5, netCredits: 0.5 });
+  });
+  it("adding a paid platform alongside Snapchat charges only that platform", async () => {
+    seedOriginalCharge(1);
+    led.platforms = ["INSTAGRAM", "SNAPCHAT", "YOUTUBE"];
+    expect(await reconcile(3)).toEqual({ charged: 0.5, refunded: 0, netCredits: 1 });
   });
 });

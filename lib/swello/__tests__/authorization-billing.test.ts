@@ -27,6 +27,8 @@ vi.mock("../operation-journal", () => ({ canonicalSwelloRequest: JSON.stringify,
 vi.mock("../schedule-snapshot", () => ({ SWELLO_SOURCE_KIND: "ripple-swello-source-v2", buildSwelloScheduleSnapshotInTx: async () => f.source }));
 // These fixtures carry their own facebookCrosspost; the deal stamp is covered by authorization-facebook-follow.test.ts.
 vi.mock("@/lib/connected-account/boosted-facebook-crosspost", () => ({ inheritBoostedFacebookCrosspostForNewTargets: async () => 0 }));
+const settle = vi.hoisted(() => ({ refuse: vi.fn(async () => ({ userId: "user", refundedCredits: 0 })), notify: vi.fn(async () => undefined) }));
+vi.mock("../unknown-schedule-reconciliation", () => ({ refuseSwelloScheduleInTx: settle.refuse, notifySwelloScheduleRefused: settle.notify }));
 import { authorizeSwelloSchedule, parseSwelloScheduleAuthorization } from "../authorization";
 const run = () => authorizeSwelloSchedule({ userId: "user", scheduledPostId: "post", revision: 1, transport: "SWELLO" });
 beforeEach(() => {
@@ -130,4 +132,58 @@ it.each(["version", "total", "allocation"])("persisted parser fails closed on co
   expect(parseSwelloScheduleAuthorization(f.stamp)).toBeNull();
   await expect(run()).rejects.toMatchObject({ reason: "PRIOR_OPERATION" });
   expect(f.debit).toHaveBeenCalledOnce();
+});
+
+// ─── D2 Snapchat is free; D5 an ineligible trial reel is refused, never billed ──
+it("a Snapchat-only post debits nothing: the funded stamp requires 0 with a 0 billing share", async () => {
+  f.source.targets = [{ targetId: "sc", connectedAccountId: "sc", accountMappingId: "sc", remoteAccountId: 747, platform: "SNAPCHAT" }];
+  expect(await run()).toMatchObject({ operationIds: ["op-sc"], replayed: false });
+  expect(f.debit).not.toHaveBeenCalled();
+  expect(f.stamp.credit).toEqual({ accountId: "credit", required: 0, charged: 0, refunded: 0, billing: { version: 1, rateVersion: 3, targetCredits: { sc: 0 } } });
+  expect(parseSwelloScheduleAuthorization(f.stamp)).not.toBeNull();
+  expect(await run()).toMatchObject({ replayed: true });
+});
+it("a required-0 stamp WITHOUT billing on a funded account is not authority", async () => {
+  f.source.targets = [{ targetId: "sc", connectedAccountId: "sc", accountMappingId: "sc", remoteAccountId: 747, platform: "SNAPCHAT" }];
+  await run();
+  const { billing: _billing, ...credit } = f.stamp.credit;
+  expect(parseSwelloScheduleAuthorization({ ...f.stamp, credit })).toBeNull();
+});
+it("Instagram + Facebook + Snapchat charges Instagram's two units only", async () => {
+  f.source.targets = [f.source.targets[0], { targetId: "sc", connectedAccountId: "sc", accountMappingId: "sc", remoteAccountId: 747, platform: "SNAPCHAT" }];
+  await run();
+  expect(f.debit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ unitCount: 2 }));
+  expect(f.stamp.credit).toMatchObject({ required: 1, billing: { targetCredits: { ig: 1, sc: 0 } } });
+});
+it("a legacy pre-funded post holds one unit per billable target, Snapchat none", async () => {
+  f.source.targets = [f.source.targets[1], { targetId: "sc", connectedAccountId: "sc", accountMappingId: "sc", remoteAccountId: 747, platform: "SNAPCHAT" }];
+  f.funding = f.charged = 0.5;
+  await run();
+  expect(f.debit).not.toHaveBeenCalled();
+  expect(f.stamp.credit).toEqual({ accountId: "credit", required: 0.5, charged: 0.5, refunded: 0 });
+  expect(parseSwelloScheduleAuthorization(f.stamp)).not.toBeNull();
+});
+it("D5: an ineligible trial reel is refused on its own operation before any send, priced 0; the rest is charged and sent", async () => {
+  settle.refuse.mockClear(); settle.notify.mockClear();
+  Object.assign(f.source.targets[0], { trialReel: true, trialReelRefused: true });
+  const result = await run();
+  // TikTok + YouTube only; Instagram's Facebook unit is not charged either.
+  expect(f.debit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ unitCount: 2 }));
+  expect(f.stamp.credit).toMatchObject({ required: 1, billing: { targetCredits: { ig: 0, tt: 0.5, yt: 0.5 } } });
+  expect(f.operations).toHaveLength(3);
+  expect(f.operations[0].requestBody).toMatchObject({ trial_reel: true });
+  expect(settle.refuse).toHaveBeenCalledOnce();
+  expect(settle.refuse).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "op-ig", accountMappingId: "ig" }), expect.objectContaining({ refusalCode: "TRIAL_REEL_NOT_ELIGIBLE", level: "WARN" }));
+  expect(result).toMatchObject({ replayed: false, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }] });
+  expect(settle.notify).toHaveBeenCalledOnce();
+  expect(settle.notify).toHaveBeenCalledWith(expect.objectContaining({ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }));
+});
+it("an eligible trial reel costs like a normal reel and is sent as one", async () => {
+  settle.refuse.mockClear();
+  Object.assign(f.source.targets[0], { trialReel: true });
+  await run();
+  expect(f.stamp.credit).toMatchObject({ required: 2, billing: { targetCredits: { ig: 1, tt: 0.5, yt: 0.5 } } });
+  expect(f.operations[0].requestBody).toMatchObject({ trial_reel: true, facebook_crosspost: true });
+  expect(f.operations[1].requestBody).not.toHaveProperty("trial_reel");
+  expect(settle.refuse).not.toHaveBeenCalled();
 });
