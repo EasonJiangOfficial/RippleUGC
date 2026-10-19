@@ -828,6 +828,27 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // Owner 2026-10-19: "this should be on the autoposter page aswell" — the
+    // REAL Finances EarningsCalendar below the planner, list then calendar.
+    slug: "auto-poster-planner-earnings-list",
+    path: "/review/harness/auto-poster?world=earnings&tab=planner",
+    settleMs: 1200,
+    action: async (page) => {
+      await page.getByText("Earnings calendar").first().waitFor();
+    },
+  },
+  {
+    slug: "auto-poster-planner-earnings-calendar",
+    path: "/review/harness/auto-poster?world=earnings&tab=planner",
+    settleMs: 1200,
+    action: async (page) => {
+      await page.getByTestId("planner-view-control").click();
+      await page.getByRole("menuitemradio", { name: "Calendar" }).click();
+      await page.getByText("Earnings calendar").first().waitFor();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
     // D13 — the combined menu OPEN in List mode, showing all three sections
     // (Group / Sort / View) so the new View section is visible in one shot.
     slug: "auto-poster-view-control-menu",
@@ -3311,6 +3332,12 @@ const SURFACES: Surface[] = [
         .getByRole("button", { name: "Over time" })
         .click();
     },
+  },
+  {
+    // The Profit / Money Lost stat row (Expenses and Margin cards removed).
+    slug: "finances-profit-row",
+    path: "/review/harness/finances-expenses",
+    settleMs: 800,
   },
   // ═══ Standalone inspiration transcription tool (feat/inspiration-transcribe) ═══
   // The REAL TranscribeUrlPanel in six states at once: empty, the 202 poll,

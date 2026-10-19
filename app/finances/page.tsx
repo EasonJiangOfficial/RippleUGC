@@ -68,9 +68,7 @@ import {
   EyeOff,
   RotateCcw,
   X,
-  Receipt,
   Wallet,
-  Percent,
 } from "lucide-react";
 // Aliased: `Tooltip` is already taken in this file by recharts' chart tooltip.
 import {
@@ -94,7 +92,6 @@ import {
 import { formatHandle } from "@/lib/platform-display";
 import { ExpensesCard, type ExpenseItem } from "@/components/finances/ExpensesCard";
 import {
-  formatMargin,
   periodWindow,
   profitOf,
   toCents,
@@ -438,7 +435,6 @@ function BrandEarningsSummary({
                     <span className={`font-semibold ${p.profitCents < 0 ? "text-[var(--color-danger)]" : "text-themed"}`}>
                       {fmtMoney(p.profitCents / 100)}
                     </span>
-                    {" · "}Margin {formatMargin(p.marginPct)}
                   </span>
                 </div>
               );
@@ -941,9 +937,7 @@ export default function FinancesPage() {
   const profitStats =
     expenseTotals && profit
       ? [
-          { label: "Expenses", value: fmtMoney(expenseTotals.totalCents / 100), icon: Receipt, meaning: "money" as const, negative: false },
           { label: "Profit", value: fmtMoney(profit.profitCents / 100), icon: Wallet, meaning: "money" as const, negative: profit.profitCents < 0 },
-          { label: "Margin", value: formatMargin(profit.marginPct), icon: Percent, meaning: "performance" as const, negative: profit.profitCents < 0 },
         ]
       : [];
 
@@ -1079,9 +1073,7 @@ export default function FinancesPage() {
       {incomeView === "current" && (profitStats.length > 0 || monthLoss) && (
         <div
           data-testid="profit-summary"
-          className={`grid grid-cols-1 gap-4 ${
-            monthLoss ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"
-          }`}
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
         >
           {profitStats.map((stat) => (
             <Card key={stat.label} className="p-5 min-w-0">
