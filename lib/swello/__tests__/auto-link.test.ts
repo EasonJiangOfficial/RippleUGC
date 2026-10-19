@@ -21,6 +21,7 @@ vi.mock("../legacy-account-adoption", async () => {
 
 import { normaliseHandle, planSwelloAutoLinks, runSwelloAutoLink, type AutoLinkDeal } from "../auto-link";
 import { SwelloMappingRefusal } from "../account-mapping";
+import { legacyAdoptionPlanSchema } from "../legacy-account-adoption";
 
 const acct = (id: number, platform: string, username: string, schedulable = true) => ({ id, platform, username, schedulable, unschedulable_reason: null, facebook_linked: false });
 const snapshot = (creators: { id: number; accounts: ReturnType<typeof acct>[] }[]) => ({ data: { creators, unassigned_accounts: [] } }) as never;
@@ -87,6 +88,37 @@ it("production shape: Kent (42) backs Higgsfield and Invo, each gets only its ow
       { connectedAccountId: "i-ig", remoteAccountId: 4205, platform: "INSTAGRAM" },
     ] },
   ]);
+});
+
+// Live 2026-10-19: Kent's Snapchat is Swello account 747 "kenthustles" on creator 42.
+const KENT_WITH_SNAP = { ...KENT_REMOTE, accounts: [...KENT_REMOTE.accounts, acct(747, "snapchat", "kenthustles")] };
+
+it("a SNAPCHAT handle on exactly one of Kent's deals is adopted there", () => {
+  const higgsfield = deal("higgsfield", [...HIGGSFIELD.accounts, legacy("h-sc", "SNAPCHAT", "@kenthustles")]);
+  const [h, i] = planSwelloAutoLinks([higgsfield, INVO], snapshot([KENT_WITH_SNAP]), new Set());
+  expect(h).toMatchObject({ campaignId: "higgsfield", remoteCreatorId: 42 });
+  expect("accounts" in h && h.accounts).toContainEqual({ connectedAccountId: "h-sc", remoteAccountId: 747, platform: "SNAPCHAT" });
+  expect("accounts" in i && i.accounts.some(a => a.platform === "SNAPCHAT")).toBe(false);
+});
+
+it("the same SNAPCHAT handle on both of Kent's deals goes to neither", () => {
+  const higgsfield = deal("higgsfield", [legacy("h-sc", "SNAPCHAT", "kenthustles")]);
+  const invo = deal("invo", [legacy("i-sc", "SNAPCHAT", "kenthustles")]);
+  expect(planSwelloAutoLinks([higgsfield, invo], snapshot([KENT_WITH_SNAP]), new Set())).toEqual([
+    { campaignId: "higgsfield", refusal: "account_matches_several_deals" },
+    { campaignId: "invo", refusal: "account_matches_several_deals" },
+  ]);
+});
+
+it("a deal with IG+TT+YT+SNAPCHAT handles plans all four, and the adoption schema accepts the plan", () => {
+  const remote = { id: 50, accounts: [acct(1, "instagram", "four"), acct(2, "tiktok", "four"), acct(3, "youtube", "four"), acct(4, "snapchat", "four")] };
+  const four = deal("four", [legacy("ig", "INSTAGRAM", "four"), legacy("tt", "TIKTOK", "four"), legacy("yt", "YOUTUBE", "four"), legacy("sc", "SNAPCHAT", "four")]);
+  const [plan] = planSwelloAutoLinks([four], snapshot([remote]), new Set());
+  expect("accounts" in plan && plan.accounts.map(a => a.platform)).toEqual(["INSTAGRAM", "TIKTOK", "YOUTUBE", "SNAPCHAT"]);
+  // The ZodError wedge: a plan the schema refuses is not a LegacyAdoptionRefusal,
+  // so auto-link would log retry_next_tick for this deal on every tick forever.
+  if (!("accounts" in plan)) throw new Error("expected a plan");
+  expect(() => legacyAdoptionPlanSchema.parse({ campaignId: plan.campaignId, creatorUserId: plan.creatorUserId, remoteCreatorId: plan.remoteCreatorId, accounts: plan.accounts })).not.toThrow();
 });
 
 it("no match, and a handle only on another platform, are named apart", () => {

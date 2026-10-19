@@ -8,7 +8,7 @@ import { swelloCreatorsSchema } from "./types";
 export const legacyAdoptionPlanSchema = z.object({
   campaignId: z.string().min(1), creatorUserId: z.string().min(1),
   remoteCreatorId: z.number().int().positive().max(2_147_483_647),
-  accounts: z.array(z.object({ connectedAccountId: z.string().min(1), remoteAccountId: z.number().int().positive().max(2_147_483_647), platform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE"]) }).strict()).min(1).max(3),
+  accounts: z.array(z.object({ connectedAccountId: z.string().min(1), remoteAccountId: z.number().int().positive().max(2_147_483_647), platform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE", "SNAPCHAT"]) }).strict()).min(1).max(4),
 }).strict().refine(p => ["connectedAccountId", "remoteAccountId", "platform"].every(key => new Set(p.accounts.map(a => a[key as keyof typeof a])).size === p.accounts.length));
 export class LegacyAdoptionRefusal extends Error {
   constructor(readonly reason: string) { super(`Legacy adoption refused: ${reason}`); }
@@ -63,7 +63,7 @@ export async function reconcileSwelloLegacyAccounts(rawPlan: unknown, fetchCreat
       if (adopted) continue;
       const changed = await tx.connectedAccount.updateMany({ where: { id: account.id, userId: plan.creatorUserId, campaignId: plan.campaignId, provider: "PARTNER", accessToken: "", refreshToken: null, tokenExpiresAt: null, platformUserId: account.platformUserId, providerAccountId: null, disconnectedAt: null }, data: { platformUserId: identity, providerAccountId: String(entry.remoteAccountId) } });
       if (changed.count !== 1) return refuse("CONCURRENT_CHANGE");
-      await tx.swelloAccountMapping.create({ data: { remoteAccountId: entry.remoteAccountId, creatorMappingId: current.id, connectedAccountId: account.id, platform: entry.platform, schedulable: entry.remote.schedulable, unschedulableReason: entry.remote.unschedulable_reason, observedAt, facebookLinked: entry.platform === "INSTAGRAM" ? entry.remote.facebook_linked : null } });
+      await tx.swelloAccountMapping.create({ data: { remoteAccountId: entry.remoteAccountId, creatorMappingId: current.id, connectedAccountId: account.id, platform: entry.platform, schedulable: entry.remote.schedulable, unschedulableReason: entry.remote.unschedulable_reason, observedAt, facebookLinked: entry.platform === "INSTAGRAM" ? entry.remote.facebook_linked : null, trialReelEligible: entry.platform === "INSTAGRAM" ? (entry.remote.trial_reel_eligible ?? null) : null } });
     }
     return { dryRun: !options.apply, campaignId: plan.campaignId, remoteCreatorId: plan.remoteCreatorId, targetCount: targets.length, accounts: actions.map(({ entry, adopted }) => ({ connectedAccountId: entry.connectedAccountId, remoteAccountId: entry.remoteAccountId, platform: entry.platform, outcome: adopted ? "already_adopted" : options.apply ? "adopted" : "would_adopt" })) };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });

@@ -4,9 +4,9 @@ vi.mock("@/lib/prisma", () => ({ prisma: { swelloAccountMapping: { findMany } } 
 import { loadSwelloInstagramAvailability, loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability } from "../account-capability";
 beforeEach(() => findMany.mockReset());
 it("never exposes Facebook availability without the Instagram capability from the same display snapshot", async () => {
-  findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ connectedAccountId: "instagram", remoteAccountId: 9, creatorMapping: { campaignId: "campaign" }, connectedAccount: { campaignId: "campaign", providerAccountId: "9", platformUserId: "partner:swello:9" } }]);
+  findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ connectedAccountId: "instagram", remoteAccountId: 9, creatorMapping: { campaignId: "campaign" }, connectedAccount: { campaignId: "campaign", providerAccountId: "9", platformUserId: "partner:swello:9" } }]).mockResolvedValueOnce([]);
   const result = await loadSwelloInstagramAvailability("owner", [{ id: "instagram", campaignId: "campaign" }]);
-  expect(result).toEqual({ instagram: new Set(), facebook: new Set() });
+  expect(result).toEqual({ instagram: new Set(), facebook: new Set(), trialReel: new Set() });
   expect(findMany.mock.calls[1][0].where).toMatchObject({ platform: "INSTAGRAM", facebookLinked: true, schedulable: true });
 });
 it("keeps YouTube mapping and account proof platform-specific", async () => {
@@ -45,4 +45,15 @@ it("admin link states use the SAME predicate without a creator scope, and a revo
   const where = findMany.mock.calls[0][0].where;
   expect(where).toMatchObject({ connectedAccountId: { in: ["adopted", "handle-only"] }, creatorMapping: { revokedAt: null } });
   expect(where.connectedAccount).toBeUndefined();
+});
+
+it("trial reel availability needs Swello's trialReelEligible flag on top of the Instagram capability", async () => {
+  const row = (id: string) => ({ connectedAccountId: id, remoteAccountId: 9, creatorMapping: { campaignId: "campaign" }, connectedAccount: { campaignId: "campaign", providerAccountId: "9", platformUserId: "partner:swello:9" } });
+  // instagram, facebook, trialReel queries in that order.
+  findMany.mockResolvedValueOnce([row("eligible")]).mockResolvedValueOnce([]).mockResolvedValueOnce([row("eligible"), row("not-instagram")]);
+  const result = await loadSwelloInstagramAvailability("owner", [{ id: "eligible", campaignId: "campaign" }, { id: "not-instagram", campaignId: "campaign" }]);
+  expect(result.trialReel).toEqual(new Set(["eligible"]));
+  expect(findMany.mock.calls[2][0].where).toMatchObject({ platform: "INSTAGRAM", trialReelEligible: true, schedulable: true, connectedAccount: { platform: "INSTAGRAM" } });
+  expect(findMany.mock.calls[2][0].where).not.toHaveProperty("facebookLinked");
+  expect(findMany.mock.calls[1][0].where).not.toHaveProperty("trialReelEligible");
 });

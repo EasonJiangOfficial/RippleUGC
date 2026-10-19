@@ -198,6 +198,7 @@ export async function GET(req: NextRequest) {
         swelloYouTubeDefaultsAvailable: swelloYouTubeDefaults.has(a.id),
         swelloInstagramAvailable: swelloInstagram.instagram.has(a.id),
         swelloFacebookCrosspostAvailable: swelloInstagram.facebook.has(a.id),
+        swelloTrialReelAvailable: swelloInstagram.trialReel.has(a.id),
         swelloLinkState: swelloLinkStates.get(a.id) ?? null,
       })),
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),

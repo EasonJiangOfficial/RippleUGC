@@ -579,3 +579,11 @@ it("validates producer payloads without credentials or network and preserves cap
   ])
     expect(() => validateSwelloScheduleInput(invalid)).toThrow(SwelloError);
 });
+
+it("accepts trial_reel only as true (D8: a false key is never sent)", () => {
+  const trial = { ...scheduleInput, trial_reel: true as const };
+  expect(validateSwelloScheduleInput(trial)).toEqual(trial);
+  expect(validateSwelloScheduleInput({ ...trial, facebook_crosspost: true })).toMatchObject({ trial_reel: true, facebook_crosspost: true });
+  for (const invalid of [{ ...scheduleInput, trial_reel: false }, { ...scheduleInput, trial_reel: "true" }, { ...scheduleInput, trial_reel: null }])
+    expect(() => validateSwelloScheduleInput(invalid as never)).toThrow(SwelloError);
+});

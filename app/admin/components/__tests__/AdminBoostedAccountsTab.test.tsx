@@ -549,6 +549,13 @@ describe("add the handles the partner manages", () => {
     expect(screen.queryByLabelText("Handle the partner manages")).toBeNull();
   });
 
+  it("renders a Snapchat handle row (Boosted posting via Swello Spotlight)", async () => {
+    await openPartnerMode();
+    const input = screen.getByLabelText("Snapchat handle") as HTMLInputElement;
+    expect(input.tagName).toBe("INPUT");
+    expect(input.value).toBe("");
+  });
+
   // ⚠️ OWNER RULING, 2026-08-29: *"I shouldnt have to enter the handle 2x"*.
   // The confirm field is DELETED. What survives is an echo of the normalised
   // handle, PER ROW, so the admin still sees the exact string that will be
@@ -815,6 +822,32 @@ describe("Instagram Facebook crosspost preference", () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);
     finish();
     await waitFor(() => expect(toggle).toBeChecked());
+  });
+});
+
+describe("Swello trial reel eligibility and Snapchat rows", () => {
+  function serve(creatorAccounts: unknown[]) {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, analyticsAccountLinks: [], creatorAccounts });
+    });
+  }
+  const ig = (id: string, username: string, swelloTrialReelEligible: boolean | null) =>
+    ({ id, platform: "INSTAGRAM", username, provider: "PARTNER", disconnectedAt: null, campaignId: "camp_1", boostedFacebookCrosspost: false, swelloFacebookLinked: true, swelloTrialReelEligible });
+  it("shows each Instagram account's trial reel state read-only", async () => {
+    serve([ig("a", "kentinvests", true), ig("b", "krishdoesai", false), ig("c", "newone", null)]);
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await screen.findByRole("switch", { name: "Crosspost @kentinvests to Facebook" });
+    expect(screen.getAllByText(/^Trial reels: /).map(n => n.textContent)).toEqual(["Trial reels: on", "Trial reels: off", "Trial reels: unknown"]);
+    expect(screen.queryByRole("switch", { name: /trial reel/i })).toBeNull();
+  });
+  it("never offers a Snapchat account in the analytics-identity picker", async () => {
+    serve([ig("a", "kentinvests", true), { id: "sc", platform: "SNAPCHAT", username: "kenthustles", provider: "PARTNER", disconnectedAt: null, campaignId: "camp_1" }]);
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await screen.findByLabelText("Analytics source for @kentinvests INSTAGRAM");
+    expect(screen.queryByLabelText(/Analytics source for @kenthustles/)).toBeNull();
   });
 });
 

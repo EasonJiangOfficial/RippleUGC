@@ -13,7 +13,7 @@ import { legacyAdoptionPlanSchema, LegacyAdoptionRefusal, reconcileSwelloLegacyA
 const bodySchema = z.object({
   creatorUserId: z.string().min(1), remoteCreatorId: z.number().int().positive().max(2_147_483_647),
 }).strict();
-const adoptionSchema = z.object({ creatorUserId: z.string().min(1), remoteCreatorId: z.number().int().positive(), accounts: z.array(z.object({ connectedAccountId: z.string().min(1), remoteAccountId: z.number().int().positive(), platform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE"]) }).strict()).min(1).max(3), adoptionMode: z.enum(["preview", "apply"]).optional() }).strict();
+const adoptionSchema = z.object({ creatorUserId: z.string().min(1), remoteCreatorId: z.number().int().positive(), accounts: z.array(z.object({ connectedAccountId: z.string().min(1), remoteAccountId: z.number().int().positive(), platform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE", "SNAPCHAT"]) }).strict()).min(1).max(4), adoptionMode: z.enum(["preview", "apply"]).optional() }).strict();
 
 export const POST = routeHandler("admin/campaigns/[id]/swello-mapping POST", async (req, ctx: { params: Promise<{ id: string }> }) => {
   const { userId, error } = await requireAdmin("boosted-accounts.attach");

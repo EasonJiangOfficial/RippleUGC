@@ -71,22 +71,31 @@ function isBrandSponsoredReplica(campaign: {
 // (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
 // order-dependently — adversarial review findings 4 + 5, PR #280).
 const facebookCapabilitySelect = {
-  remoteAccountId: true, connectedAccountId: true, platform: true, schedulable: true, facebookLinked: true,
+  remoteAccountId: true, connectedAccountId: true, platform: true, schedulable: true, facebookLinked: true, trialReelEligible: true,
   creatorMapping: { select: { campaignId: true, creatorUserId: true, revokedAt: true } },
 } as const;
 
-function facebookCapability(account: {
+type SwelloCapabilityAccount = {
   id: string; provider: string; platform: string; platformUserId: string; providerAccountId: string | null;
   swelloAccountMapping?: { remoteAccountId: number; connectedAccountId: string | null; platform: string; schedulable: boolean; facebookLinked: boolean | null;
+    trialReelEligible?: boolean | null;
     creatorMapping: { campaignId: string; creatorUserId: string; revokedAt: Date | null } } | null;
-}, campaign: { id: string; userId: string }): boolean | null {
+};
+/** The scoped, schedulable Swello mapping of this deal's partner Instagram row, or null. */
+function verifiedInstagramMapping(account: SwelloCapabilityAccount, campaign: { id: string; userId: string }) {
   const mapping = account.swelloAccountMapping;
   return account.provider === "PARTNER" && account.platform === "INSTAGRAM" &&
     mapping?.connectedAccountId === account.id && mapping.platform === "INSTAGRAM" && mapping.schedulable &&
     account.providerAccountId === String(mapping.remoteAccountId) && account.platformUserId === `partner:swello:${mapping.remoteAccountId}` &&
     !mapping.creatorMapping.revokedAt && mapping.creatorMapping.campaignId === campaign.id &&
     mapping.creatorMapping.creatorUserId === campaign.userId
-    ? mapping.facebookLinked : null;
+    ? mapping : null;
+}
+function facebookCapability(account: SwelloCapabilityAccount, campaign: { id: string; userId: string }): boolean | null {
+  return verifiedInstagramMapping(account, campaign)?.facebookLinked ?? null;
+}
+function trialReelAvailable(account: SwelloCapabilityAccount, campaign: { id: string; userId: string }): boolean {
+  return verifiedInstagramMapping(account, campaign)?.trialReelEligible === true;
 }
 
 const viewBonusTierSchema = z.object({
@@ -539,6 +548,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         partnerManaged,
         boostedFacebookCrosspost: partnerInstagramFacebookDefault(a, campaign.boostedFacebookCrosspost),
         swelloFacebookLinked: facebookCapability(a, campaign),
+        swelloTrialReelAvailable: trialReelAvailable(a, campaign),
         // TikTok access tokens expire every 24h. Normally the worker refreshes
         // them via the refresh token; if it can't (refresh token revoked, app
         // un-authorized, etc.) the access token stays expired and posting will
@@ -784,6 +794,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         ...account,
         boostedFacebookCrosspost: partnerInstagramFacebookDefault(account, updated.boostedFacebookCrosspost),
         swelloFacebookLinked: facebookCapability({ ...account, swelloAccountMapping, providerAccountId }, updated),
+        swelloTrialReelAvailable: trialReelAvailable({ ...account, swelloAccountMapping, providerAccountId }, updated),
       })),
       paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
       cpmRate: toNumOrNull(updated.cpmRate),
