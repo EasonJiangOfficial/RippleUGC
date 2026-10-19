@@ -6,7 +6,6 @@ import { describe, it, expect } from "vitest";
 import {
   dayNumber,
   expenseCentsInWindow,
-  formatMargin,
   periodWindow,
   profitOf,
   toCents,
@@ -133,9 +132,6 @@ describe("per-deal split and profit", () => {
     expect(profitOf(1000, 2500).profitCents).toBe(-1500);
     expect(profitOf(1000, 2500).marginPct).toBe(-150);
     expect(profitOf(0, 500)).toEqual({ profitCents: -500, marginPct: null });
-    expect(formatMargin(null)).toBe("-");
-    expect(formatMargin(66.666)).toBe("66.7%");
-    expect(formatMargin(-150)).toBe("-150%");
   });
 
   it("dollars from the API become exact cents", () => {

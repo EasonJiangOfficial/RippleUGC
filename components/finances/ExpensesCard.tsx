@@ -2,7 +2,7 @@
 
 /**
  * ExpensesCard — the creator's own costs on the Finances page (add, edit,
- * delete). Profit + Margin tiles on the page read the same rows through
+ * delete). The Profit tile on the page read the same rows through
  * lib/finances/expenses.ts. Display only: never feeds payouts.
  */
 import { useState } from "react";

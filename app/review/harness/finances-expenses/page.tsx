@@ -4,7 +4,7 @@ import { FinancesExpensesHarness } from "./FinancesExpensesHarness";
 
 /**
  * Visual-verification harness for the Finances page's Expenses card and the
- * Profit / Margin tiles. Renders the SHIPPED page against a stubbed fetch.
+ * Profit / Money Lost tiles. Renders the SHIPPED page against a stubbed fetch.
  * `?empty=1` starts with no expenses. Dark mode: set localStorage.theme
  * before boot (a post-load class toggle is reverted by the theme provider).
  * Gated out of production. Fixture only. No query.

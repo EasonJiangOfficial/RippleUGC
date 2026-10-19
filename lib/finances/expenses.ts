@@ -157,11 +157,6 @@ export function profitOf(earningsCents: number, expenseCents: number): Profit {
   };
 }
 
-export function formatMargin(pct: number | null): string {
-  if (pct === null) return "-";
-  return `${pct.toFixed(Math.abs(pct) >= 100 ? 0 : 1)}%`;
-}
-
 export type FinancePeriod = "day" | "week" | "month" | "year" | "all" | "custom";
 
 /**

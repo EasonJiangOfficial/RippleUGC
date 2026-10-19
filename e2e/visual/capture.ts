@@ -3277,6 +3277,12 @@ const SURFACES: Surface[] = [
         .click();
     },
   },
+  {
+    // The Profit / Money Lost stat row (Expenses and Margin cards removed).
+    slug: "finances-profit-row",
+    path: "/review/harness/finances-expenses",
+    settleMs: 800,
+  },
   // ═══ Standalone inspiration transcription tool (feat/inspiration-transcribe) ═══
   // The REAL TranscribeUrlPanel in six states at once: empty, the 202 poll,
   // a returned transcript, an exhausted daily ASR budget (must read as
