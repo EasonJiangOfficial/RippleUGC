@@ -6,12 +6,16 @@ import { Button } from "@/components/shadcn/button";
 import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
 import { normalizeConfirmationWarningCodes } from "@/lib/swello/confirmation-warning-codes";
 import { isSwelloEditUnconfirmed } from "@/lib/swello/edit-response";
-import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
+import { swelloRefusalCopy, swelloRefusalCopyNoCredits } from "@/lib/swello/refusal-copy";
 import { APPROVAL_DEADLINE_LEAD_MS, SWELLO_MAX_JITTER_MS } from "@/lib/scheduling/lead-time";
 
 export type SwelloConfirmationAction = { operationId: string; expectedVersion: number };
 /** The confirm endpoint's answer: a status, or a refusal with its reason code. */
-export type SwelloConfirmOutcome = string | { status: string; code?: string | null };
+export type SwelloConfirmOutcome = string | { status: string; code?: string | null; creditsBack?: boolean };
+/** A refused confirm in words; "credits are back" only when the server says so. */
+function refusedCopy(result: Exclude<SwelloConfirmOutcome, string>) {
+  return result.creditsBack === false ? swelloRefusalCopyNoCredits(result.code) : swelloRefusalCopy(result.code);
+}
 type Confirm = (action: SwelloConfirmationAction) => Promise<SwelloConfirmOutcome>;
 type Target = { label?: string; submissionStatus?: SwelloSubmissionState | null; confirmationWarningCodes?: readonly string[] | null; confirmationAction?: SwelloConfirmationAction | null };
 const WARNING_COPY: Record<string, string> = {
@@ -249,8 +253,8 @@ function ConfirmationControl({ action, onConfirm, attempt }: { action: SwelloCon
     await onConfirm(action);
   };
   if (result) {
-    const { status, code } = typeof result === "string" ? { status: result, code: null } : result;
-    if (status === "REFUSED") return <p role="status" className="mt-3 text-themed-muted">{swelloRefusalCopy(code)}</p>;
+    const status = typeof result === "string" ? result : result.status;
+    if (typeof result !== "string" && status === "REFUSED") return <p role="status" className="mt-3 text-themed-muted">{refusedCopy(result)}</p>;
     return <p role="status" className="mt-3 text-themed-muted">{status === "RECEIPT_PENDING" ? "Schedule received; acceptance has not been verified." : status === "IN_PROGRESS" ? "Confirmation is being processed. Status will refresh without sending again." : "Scheduling is not confirmed. Status will refresh without sending again."}</p>;
   }
   return <div className="mt-3 space-y-3">
@@ -265,6 +269,10 @@ export function SwelloSubmissionStatus({ targets, onConfirm }: { targets: readon
   // missing descriptor must never offer another send for the same version.
   const consumed = useRef(new Set<string>());
   const [attempts, setAttempts] = useState<Record<string, AttemptView>>({});
+  // F2: a refused confirm FAILS its target, so the page's refetch drops that
+  // row (and its control). Remember the label so the refusal stays on screen.
+  const labels = useRef(new Map<string, string | undefined>());
+  for (const target of targets) if (target.confirmationAction) labels.current.set(`${target.confirmationAction.operationId}:${target.confirmationAction.expectedVersion}`, target.label);
   const confirm: Confirm = async action => {
     const key = `${action.operationId}:${action.expectedVersion}`;
     if (consumed.current.has(key) || !onConfirm) return "UNKNOWN";
@@ -275,11 +283,19 @@ export function SwelloSubmissionStatus({ targets, onConfirm }: { targets: readon
     setAttempts(previous => ({ ...previous, [key]: { pending: false, result } }));
     return result;
   };
-  if (!targets.length) return null;
+  const shownKeys = new Set(targets.flatMap(target => target.confirmationAction ? [`${target.confirmationAction.operationId}:${target.confirmationAction.expectedVersion}`] : []));
+  const orphanRefusals = Object.entries(attempts).flatMap(([key, attempt]) => attempt.result && typeof attempt.result !== "string" && attempt.result.status === "REFUSED" && !shownKeys.has(key) ? [{ key, label: labels.current.get(key), copy: refusedCopy(attempt.result) }] : []);
+  if (!targets.length && !orphanRefusals.length) return null;
   return (
     <div className="space-y-2" aria-label="Boosted posting status">
       <p className="text-xs font-medium text-themed-muted">Scheduling status</p>
       <div className="space-y-2">
+        {orphanRefusals.map(refusal => (
+          <div key={refusal.key} className="min-w-0 break-words rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs">
+            <p className="font-medium text-themed">{refusal.label && <span>{refusal.label} · </span>}Not posted</p>
+            <p role="status" className="mt-1 text-themed-muted">{refusal.copy}</p>
+          </div>
+        ))}
         {targets.map((target, index) => {
           const state = target.submissionStatus && Object.hasOwn(COPY, target.submissionStatus) ? target.submissionStatus : "UNCONFIRMED";
           const copy = COPY[state];

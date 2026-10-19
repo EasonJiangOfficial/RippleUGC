@@ -1353,7 +1353,7 @@ export default function PostDetailPage() {
                     if (response.ok) {
                       const body = await response.json();
                       if (["RECEIPT_PENDING", "IN_PROGRESS"].includes(body.status)) status = body.status;
-                      else if (body.status === "REFUSED") status = { status: "REFUSED", code: typeof body.code === "string" ? body.code : null };
+                      else if (body.status === "REFUSED") status = { status: "REFUSED", code: typeof body.code === "string" ? body.code : null, ...(typeof body.creditsBack === "boolean" ? { creditsBack: body.creditsBack } : {}) };
                     }
                   } catch { /* An uncertain response never authorizes another send. */ }
                   if (confirmationPostIdRef.current === id) await fetchPost();

@@ -9,9 +9,9 @@ import { refundableCredits, refundCreditsInTx } from "@/lib/credits/refund";
 import { debitCreditsInTx, isCreditExempt } from "@/lib/credits/debit";
 import { creditSpendRefusal } from "@/lib/credits/kill-switch";
 import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE, premiumPostChargeState } from "@/lib/scheduling/hooks";
-import { buildSwelloBillingAllocation, readSwelloBillingAllocation, swelloBillingSchema, swelloShareRefundsInTx, type SwelloBillingAllocation } from "./billing-allocation";
+import { buildSwelloBillingAllocation, readSwelloBillingAllocation, swelloBillingSchema, swelloShareRefundsInTx, swelloTrialReelRefundKey, type SwelloBillingAllocation } from "./billing-allocation";
 import { billableBoostedTargetCount } from "./free-platforms";
-import { swelloRefusalCopyNoCredits } from "./refusal-copy";
+import { swelloRefusalCopy, swelloRefusalCopyNoCredits } from "./refusal-copy";
 import { canonicalSwelloRequest, prepareSwelloOperationInTx } from "./operation-journal";
 import { buildSwelloScheduleSnapshotInTx, SWELLO_SOURCE_KIND } from "./schedule-snapshot";
 import { isPostVideoOwner } from "./post-video-owner";
@@ -116,7 +116,7 @@ export function parseSwelloScheduleAuthorization(value: unknown): SwelloSchedule
  */
 export async function authorizeSwelloSchedule(input: {
   userId: string; scheduledPostId: string; revision: number; transport: "SWELLO";
-}): Promise<{ operationIds: string[]; groupId: string; replayed: boolean; refused?: Array<{ operationId: string; code: string }> }> {
+}): Promise<{ operationIds: string[]; groupId: string; replayed: boolean; refused?: Array<{ operationId: string; code: string; creditsBack: boolean }> }> {
   if (!swelloScheduleDispatchConfig()) return refuse("DISABLED");
   if (input.transport !== "SWELLO" || !input.userId || !input.scheduledPostId || !Number.isSafeInteger(input.revision) || input.revision < 1) return refuse("INVALID_INPUT");
 
@@ -211,7 +211,9 @@ export async function authorizeSwelloSchedule(input: {
       if (new Set(prior.map(op => op.accountMappingId)).size !== source.targets.length || source.targets.some(t => !prior.some(op => op.accountMappingId === t.accountMappingId && op.remoteAccountId === t.remoteAccountId))) return refuse("PRIOR_OPERATION");
       if ((stamp.credit.exempt ? !exempt || (stamp.credit.accountId !== undefined && stamp.credit.accountId !== account?.id) : stamp.credit.accountId !== account?.id) || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded + trialRefunds !== funding.alreadyRefundedCredits || funding.refundableCredits !== stamp.credit.required - trialRefunds) return refuse("FUNDING_CHANGED");
       if (+new Date(stamp.media.issuedAt) > Date.now() || +new Date(stamp.media.expiresAt) - Date.now() <= SWELLO_MEDIA_MIN_REMAINING_MS) return refuse("MEDIA_EXPIRED");
-      return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: true, refused: trialRefused.map(op => ({ operationId: op.id, code: op.refusalCode! })) };
+      // A pre-funded post's refused trial reel got its unit back at the first pass.
+      const creditsBack = trialRefused.length > 0 && (await tx.creditLedgerEntry.findMany({ where: { idempotencyKey: swelloTrialReelRefundKey(input.scheduledPostId, input.revision) }, select: { id: true } })).length > 0;
+      return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: true, refused: trialRefused.map(op => ({ operationId: op.id, code: op.refusalCode!, creditsBack })) };
     }
     // Revision 1 claims an unowned or selected post; a later revision keeps the
     // SWELLO owner its dead revision already holds.
@@ -229,6 +231,8 @@ export async function authorizeSwelloSchedule(input: {
     // Set when an exempt user's post holds funding that does not match the
     // full requirement (taken before the exemption). Nothing more is charged.
     let partlyFunded = false;
+    // Set when a pre-funded post's refused trial reel got its unit back (D6).
+    let trialReelRefunded = false;
     if (funding.refundableCredits === 0 && exempt) {
       // UNFUNDED. A credit-exempt user is never debited (check 0a would waive
       // the charge anyway): nothing is allocated and nothing is refundable.
@@ -251,8 +255,9 @@ export async function authorizeSwelloSchedule(input: {
       // exactly that unit, never block the siblings over it (D6).
       const refusedUnits = PREMIUM_POST_CREDITS * billableBoostedTargetCount(source.targets.filter(t => t.trialReelRefused).map(t => t.platform));
       if (refusedUnits > 0 && funding.refundableCredits === required + refusedUnits) {
-        const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, credits: refusedUnits, idempotencyKey: `swello:trial-reel-refused:${input.scheduledPostId}:r${input.revision}`, memo: "Boosted post: the Instagram trial reel was not posted" });
+        const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, credits: refusedUnits, idempotencyKey: swelloTrialReelRefundKey(input.scheduledPostId, input.revision), memo: "Boosted post: the Instagram trial reel was not posted" });
         if (!refund.ok) return refuse("FUNDING_CHANGED");
+        trialReelRefunded = true;
         funding = await totals();
       }
       if (funding.refundableCredits !== required) {
@@ -291,12 +296,13 @@ export async function authorizeSwelloSchedule(input: {
     // send, on its own operation (priced 0 above, so never billed). Never a
     // normal reel instead: that would go on the grid. Its target FAILS; every
     // other target of the post stays a paid intent and is sent.
-    const refused: Array<{ operationId: string; code: string }> = [];
+    const refused: Array<{ operationId: string; code: string; creditsBack: boolean }> = [];
+    const refusalCopy = trialReelRefunded ? swelloRefusalCopy : swelloRefusalCopyNoCredits;
     for (const target of source.targets.filter(t => t.trialReelRefused)) {
       const op = operations.find(row => row.accountMappingId === target.accountMappingId)!;
       const { refuseSwelloScheduleInTx } = await import("./unknown-schedule-reconciliation");
-      await refuseSwelloScheduleInTx(tx, { id: op.id, scheduledPostId: input.scheduledPostId, accountMappingId: op.accountMappingId, authorizationSnapshot: stamp as unknown as Prisma.JsonValue }, { refusalCode: "TRIAL_REEL_NOT_ELIGIBLE", level: "WARN", message: `Boosted posting: ${swelloRefusalCopyNoCredits("TRIAL_REEL_NOT_ELIGIBLE")}` });
-      refused.push({ operationId: op.id, code: "TRIAL_REEL_NOT_ELIGIBLE" });
+      await refuseSwelloScheduleInTx(tx, { id: op.id, scheduledPostId: input.scheduledPostId, accountMappingId: op.accountMappingId, authorizationSnapshot: stamp as unknown as Prisma.JsonValue }, { refusalCode: "TRIAL_REEL_NOT_ELIGIBLE", level: "WARN", message: `Boosted posting: ${refusalCopy("TRIAL_REEL_NOT_ELIGIBLE")}` });
+      refused.push({ operationId: op.id, code: "TRIAL_REEL_NOT_ELIGIBLE", creditsBack: trialReelRefunded });
     }
     return { operationIds: stamp.operationIds, groupId: stamp.groupId, replayed: false, ...(refused.length ? { refused } : {}) };
   }, { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });

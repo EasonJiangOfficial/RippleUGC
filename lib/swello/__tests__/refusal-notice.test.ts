@@ -108,6 +108,14 @@ describe("AUTH-NOTICE: a trial reel refused at authorization was never charged",
     expect(notice.body).not.toMatch(/credit/i);
   });
 
+  it("F3: a PRE-FUNDED post's trial reel refused at authorization says its credits are back (post+revision refund key)", async () => {
+    f.ops = [op("ig", {}), op("tt", {})];
+    refuse("ig", "TRIAL_REEL_NOT_ELIGIBLE", 0);
+    f.ledger.set("swello:trial-reel-refused:post:r1", 0.5);
+    await notify("ig", "TRIAL_REEL_NOT_ELIGIBLE");
+    expect(f.inbox.get("swello-refused:post:r1")!.body).toBe(`@fixture_ig on Instagram was not scheduled. ${swelloRefusalCopy("TRIAL_REEL_NOT_ELIGIBLE")} Its 0.5 credits came back.`);
+  });
+
   it("a trial reel Swello refused after the charge keeps 'the credits for it are back'", async () => {
     f.ops = [op("ig", {}), live("tt")];
     refuse("ig", "TRIAL_REEL_DAILY_CAP"); await notify("ig", "TRIAL_REEL_DAILY_CAP");

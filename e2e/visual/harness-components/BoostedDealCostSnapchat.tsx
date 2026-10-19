@@ -1,8 +1,8 @@
 "use client";
 /**
- * BoostedDealCostSummary with and without a Snapchat account on the deal
- * (Swello note, 2026-10-18): the "Snapchat: Free" chip shows only when the
- * deal has one. Real component; balance and quote fetches stubbed (MAX, metered).
+ * BoostedDealCostSummary as the wizard renders it (no props beyond the
+ * quote): the "Snapchat posts are free" rate chip sits beside the
+ * per-platform price. Real component; balance and quote fetches stubbed.
  */
 import { useState } from "react";
 import { BoostedDealCostSummary } from "@/components/campaigns/BoostedDealCostSummary";
@@ -22,12 +22,8 @@ export function BoostedDealCostSnapchat() {
   useState(() => { if (typeof window !== "undefined") installStubFetch(); return null; });
   return <div className="max-w-md space-y-6" data-testid="boosted-deal-cost-snapchat">
     <section className="surface-card space-y-3 p-5" data-testid="cost-with-snapchat">
-      <h2 className="text-sm font-semibold text-themed">Deal with Instagram + Snapchat</h2>
-      <BoostedDealCostSummary quote={QUOTE as never} platforms={["INSTAGRAM", "SNAPCHAT"]} />
-    </section>
-    <section className="surface-card space-y-3 p-5" data-testid="cost-without-snapchat">
-      <h2 className="text-sm font-semibold text-themed">Deal with Instagram + TikTok</h2>
-      <BoostedDealCostSummary quote={QUOTE as never} platforms={["INSTAGRAM", "TIKTOK"]} />
+      <h2 className="text-sm font-semibold text-themed">Boosted UGC deal price</h2>
+      <BoostedDealCostSummary quote={QUOTE as never} />
     </section>
   </div>;
 }

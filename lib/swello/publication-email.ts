@@ -5,6 +5,7 @@ import { escapeHtml } from "@/lib/email/video-card";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { createHash } from "node:crypto";
 import { canonicalSwelloRequest } from "./operation-journal";
+import { platformDisplayName } from "@/lib/platform-display";
 
 type Destination = {
   platform: string; username: string | null; status: string;
@@ -13,13 +14,14 @@ type Destination = {
 };
 /** SPEC copy (D9): appended to every live notice and email for Snapchat only. */
 export const SNAPCHAT_LIVE_CAVEAT = "Snapchat may limit reach on some videos, so it may not show on the page.";
+const name = platformDisplayName;
 const time = (date: Date | null) => date ? `${date.toISOString().slice(0, 19).replace("T", " ")} UTC` : "Not confirmed";
 
 export function renderSwelloPublicationEmail(platform: string, destinations: Destination[]) {
-  return emailShell(emailHeading(`${escapeHtml(platform)} is live`) +
+  return emailShell(emailHeading(`${escapeHtml(name(platform))} is live`) +
     emailParagraph("One destination has confirmed publication. Other destinations may still be pending. All times below are UTC.") +
     destinations.map(row => emailParagraph([
-      `<strong>${escapeHtml(row.platform)}${row.username ? ` · @${escapeHtml(row.username)}` : ""}</strong>`,
+      `<strong>${escapeHtml(name(row.platform))}${row.username ? ` · @${escapeHtml(row.username)}` : ""}</strong>`,
       row.status === "PUBLISHED" ? "Live" : row.status === "FAILED" ? "Failed" : row.status === "CANCELLED" ? "Cancelled" : "Pending",
       `Assigned time: ${time(row.assignedAt)}`,
       row.status === "PUBLISHED" ? `Published: ${time(row.publishedAt)}` : "",
@@ -83,7 +85,7 @@ export async function enqueueSwelloPublicationEmailInTx(
   });
   await enqueueEmail({
     messageKey: `swello-publication:${event.operationId}`,
-    to: user.email, subject: `Your ${published.connectedAccount.platform} post is live`,
+    to: user.email, subject: `Your ${name(published.connectedAccount.platform)} post is live`,
     html: renderSwelloPublicationEmail(published.connectedAccount.platform, destinations),
     costOwnerUserId: event.userId,
   }, tx);

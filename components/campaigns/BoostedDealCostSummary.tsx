@@ -54,9 +54,9 @@ import {
 } from "@/lib/plan/boosted-campaigns";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
-import { isFreeBoostedPlatform } from "@/lib/swello/free-platforms";
+import { FREE_BOOSTED_PLATFORMS } from "@/lib/swello/free-platforms";
+import { platformDisplayName } from "@/lib/platform-display";
 
-const platformDisplayName = (platform: string) => platform.charAt(0) + platform.slice(1).toLowerCase();
 
 /** `0.5 -> "$0.50"`. 1 credit is exactly $1.00 (lib/credits/cash-value.ts). */
 /* The dollar equivalent used to sit beside every credit figure here ("30
@@ -70,13 +70,9 @@ export interface BoostedDealCostSummaryProps {
   /** Rendered under the chips, inside the SAME eligibility gate, so a timing
    *  sentence can never appear on a screen that is showing no price. */
   readonly footnote?: ReactNode;
-  /** The deal's account platforms. A free one (Snapchat) gets its own chip;
-   *  a deal with none shows no free-platform chip at all. */
-  readonly platforms?: readonly string[];
 }
 
-export function BoostedDealCostSummary({ footnote, quote, platforms = [] }: BoostedDealCostSummaryProps) {
-  const freePlatforms = [...new Set(platforms.filter(isFreeBoostedPlatform))];
+export function BoostedDealCostSummary({ footnote, quote }: BoostedDealCostSummaryProps) {
   const { balance, loading } = useCreditBalance();
   const plan = (balance?.plan ?? null) as PrismaPlan | null;
   // Unknown while the balance hasn't resolved — never assume ineligible on a
@@ -301,13 +297,13 @@ export function BoostedDealCostSummary({ footnote, quote, platforms = [] }: Boos
         <span className="font-mono tabular-nums">{PREMIUM_POST_CREDITS}</span>{" "}
         credits per platform, per post
       </span>
-      {/* Free Boosted platforms (Swello's unmetered ones) are never billed;
-          named only when this deal has such an account. */}
-      {freePlatforms.length > 0 && (
-        <span data-testid="boosted-free-platforms" className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
-          {freePlatforms.map(platformDisplayName).join(", ")}: Free
-        </span>
-      )}
+      {/* Free Boosted platforms (Swello's unmetered ones) are never billed.
+          A rate fact like the chip above, shown on every deal: the wizard
+          runs before any partner account is attached (admins attach them
+          later), so there is no per-deal platform list to narrow it by. */}
+      <span data-testid="boosted-free-platforms" className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
+        {FREE_BOOSTED_PLATFORMS.map(platformDisplayName).join(", ")} posts are free
+      </span>
       {footnote && (
         <span
           data-testid="boosted-cost-timing"

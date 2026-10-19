@@ -59,7 +59,7 @@ export async function submitReadySwelloPost(
     // save says why in the same words as its notice.
     const refusedHere = authorized.refused?.find(row => row.operationId === operationId);
     if (refusedHere) {
-      operations.push({ operationId, result: { status: "REFUSED", reason: refusedHere.code, message: `Boosted posting: ${swelloRefusalCopyNoCredits(refusedHere.code)}` } });
+      operations.push({ operationId, result: { status: "REFUSED", reason: refusedHere.code, message: `Boosted posting: ${(refusedHere.creditsBack ? swelloRefusalCopy : swelloRefusalCopyNoCredits)(refusedHere.code)}` } });
       continue;
     }
     try {

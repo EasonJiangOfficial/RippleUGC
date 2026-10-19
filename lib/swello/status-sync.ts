@@ -9,6 +9,7 @@ import { swelloReferenceAgrees, type SwelloPost } from "./types";
 import { createHash } from "node:crypto";
 import { linkSwelloPlatformPostInTx } from "./platform-post-link";
 import { enqueueSwelloPublicationEmailInTx, SNAPCHAT_LIVE_CAVEAT } from "./publication-email";
+import { platformDisplayName } from "@/lib/platform-display";
 import { linkFacebookCrosspostInTx } from "./facebook-crosspost-link";
 import { createNotification } from "@/lib/notification-service";
 import { swelloRefusalCopy } from "./refusal-copy";
@@ -191,12 +192,11 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
 }
 
 type StatusNotice = { kind: "posted" | "failed"; userId: string; postId: string; operationId: string; platform: string; code?: string | null; refundedCredits?: number; unapproved?: boolean; denied?: boolean };
-const PLATFORM_NAME: Record<string, string> = { INSTAGRAM: "Instagram", TIKTOK: "TikTok", YOUTUBE: "YouTube", FACEBOOK: "Facebook", SNAPCHAT: "Snapchat" };
 
 /** After commit, once per operation and outcome. Best effort. The posted
  * email stays with the publication outbox, so this one is in-app only. */
 async function sendStatusNotice(notice: StatusNotice) {
-  const platform = PLATFORM_NAME[notice.platform] ?? notice.platform;
+  const platform = platformDisplayName(notice.platform);
   await createNotification(notice.kind === "posted"
     ? { userId: notice.userId, type: "POST_PUBLISHED", title: `Your Boosted post is live on ${platform}`, body: `Your Boosted post went out on ${platform}.${notice.platform === "SNAPCHAT" ? ` ${SNAPCHAT_LIVE_CAVEAT}` : ""}`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-posted:${notice.operationId}`, skipEmail: true }
     : { userId: notice.userId, type: "POST_FAILED", title: `Your Boosted post did not go out on ${platform}`, body: `${swelloRefusalCopy(notice.code ?? "PLATFORM_REJECTED")}${notice.refundedCredits ? ` Its ${notice.refundedCredits} credits came back.` : ""}`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-failed:${notice.operationId}` },

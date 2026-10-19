@@ -140,7 +140,11 @@ export function swelloRefusalCopy(code: string | null | undefined): string {
 
 /** A refused trial reel whose credits did NOT come back, because the target was
  * never charged (refused at authorization, D5, priced 0) or no share refund is
- * on the ledger: the same sentence without the credits claim. */
+ * on the ledger: the same sentence without the credits claim.
+ * ⚠️ DELIBERATE SPEC DEVIATION (for the owner): the SPEC's exact strings end
+ * "...and the credits for it are back." That clause is kept wherever a refund
+ * is on the ledger; it is dropped only here, where nothing was charged or the
+ * refund is blocked, because the claim would be false. */
 const TRIAL_REEL_NO_CREDITS_COPY: Record<string, string> = {
   TRIAL_REEL_NOT_ELIGIBLE: "Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post.",
   TRIAL_REEL_DAILY_CAP: "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post.",

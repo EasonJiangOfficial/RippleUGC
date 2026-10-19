@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ proof: vi.fn(), send: vi.fn(), owned: vi.fn(), attempt: null as any, operation: null as any, updates: vi.fn(), transactions: Promise.resolve() }));
+const f = vi.hoisted(() => ({ proof: vi.fn(), send: vi.fn(), owned: vi.fn(), attempt: null as any, operation: null as any, updates: vi.fn(), transactions: Promise.resolve(), strandedSiblings: [] as Array<{ id: string }>, ledger: [] as string[], hideOuterOnce: false }));
 vi.mock("../authorized-claim", () => ({ validateSwelloScheduleClaimInTx: f.proof }));
 vi.mock("../confirmation-sender", () => ({ sendSwelloConfirmation: f.send }));
 const settle = vi.hoisted(() => ({ refuse: vi.fn(async (_tx: unknown, op: any) => { op.state = "REFUSED"; return { userId: "owner", refundedCredits: 0.5 }; }), notify: vi.fn(async () => undefined) }));
@@ -11,10 +11,11 @@ vi.mock("@/lib/prisma", () => {
     update: async ({ data }: any) => Object.assign(f.attempt, data),
   }, swelloOperation: {
     findFirst: async () => f.operation,
+    findMany: async ({ where }: any) => where.refusalCode === "SIBLING_REFUSED" ? f.strandedSiblings : [],
     updateMany: async ({ where, data }: any) => { if (f.operation.version !== where.version || f.operation.state !== where.state || f.operation.attemptToken !== where.attemptToken) return { count: 0 }; f.updates(data); Object.assign(f.operation, data, { version: f.operation.version + 1 }); return { count: 1 }; },
     update: async ({ data }: any) => { f.updates(data); return Object.assign(f.operation, data, { version: f.operation.version + 1 }); },
   } };
-  return { prisma: { swelloConfirmationAttempt: { findFirst: async ({ where }: any) => where.userId === "owner" ? f.attempt : null }, swelloOperation: { findFirst: f.owned },
+  return { prisma: { creditLedgerEntry: { findMany: async ({ where }: any) => where.idempotencyKey.in.filter((key: string) => f.ledger.includes(key)).map(() => ({ amountCredits: { toNumber: () => 0.5 } })) }, swelloConfirmationAttempt: { findFirst: async ({ where }: any) => { if (f.hideOuterOnce) { f.hideOuterOnce = false; return null; } return where.userId === "owner" ? f.attempt : null; } }, swelloOperation: { findFirst: f.owned },
     $transaction: (fn: (tx: unknown) => Promise<unknown>) => { const result = f.transactions.then(() => fn(tx)); f.transactions = result.then(() => undefined, () => undefined); return result; },
   } };
 });
@@ -22,7 +23,7 @@ import { confirmSwelloWarnings } from "../confirmation-service";
 const input = { userId: "owner", scheduledPostId: "post", operationId: "op", expectedVersion: 2 };
 afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
-  vi.clearAllMocks(); f.transactions = Promise.resolve(); f.attempt = null;
+  vi.clearAllMocks(); f.transactions = Promise.resolve(); f.attempt = null; f.strandedSiblings = []; f.ledger = ["swello:share:op"];
   vi.stubEnv("SWELLO_API_KEY", "synthetic"); vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
   f.operation = { id: "op", accountMappingId: "mapping", scheduledPostId: "post", state: "CONFIRMATION_REQUIRED", version: 2, attemptToken: "original", requestHash: "hash", requestBody: { caption: "original" }, confirmationWarningEvidence: { codes: ["duplicate_video"], attemptToken: "original", requestHash: "hash", version: 2 } };
   f.owned.mockImplementation(async ({ where }) => where.scheduledPost.userId === "owner" ? { id: "op" } : null);
@@ -84,7 +85,7 @@ it("an uncertain forced send is never confirmed", async () => {
 it("D6: a trial reel refused on the forced resend settles that target as a trial reel refusal and tells the creator", async () => {
   Object.assign(f.operation, { remoteContentId: null, remotePostId: null, receiptObservedAt: null });
   f.send.mockResolvedValue({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" });
-  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" });
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP", creditsBack: true });
   expect(settle.refuse).toHaveBeenCalledOnce();
   expect(settle.refuse).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "op" }), expect.objectContaining({ refusalCode: "TRIAL_REEL_DAILY_CAP", level: "WARN" }));
   expect(f.attempt.state).toBe("REFUSED");
@@ -103,7 +104,7 @@ it("N1: a trial reel refusal still settles when lease recovery moved the op to U
     Object.assign(f.operation, { state: "UNKNOWN", remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptObservedAt: null });
     return { status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" };
   });
-  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" });
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP", creditsBack: true });
   expect(settle.refuse).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "op" }), expect.objectContaining({ refusalCode: "TRIAL_REEL_DAILY_CAP" }));
   expect(f.attempt.state).toBe("REFUSED");
   expect(settle.notify).toHaveBeenCalledOnce();
@@ -123,25 +124,51 @@ it("N1 ordering: reconciliation commits NOT_RECEIVED first; the trial reel code 
     Object.assign(f.operation, { state: "REFUSED", refusalCode: "NOT_RECEIVED", remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptObservedAt: null });
     return { status: "REFUSED", code: "TRIAL_REEL_NOT_ELIGIBLE" };
   });
-  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_NOT_ELIGIBLE" });
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_NOT_ELIGIBLE", creditsBack: true });
   expect(f.operation).toMatchObject({ state: "REFUSED", refusalCode: "TRIAL_REEL_NOT_ELIGIBLE" });
   // Already settled (target FAILED, share back) by reconciliation: never twice.
   expect(settle.refuse).not.toHaveBeenCalled();
   expect(f.attempt).toMatchObject({ state: "REFUSED", completedAt: expect.any(Date) });
   expect(settle.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operationId: "op", code: "TRIAL_REEL_NOT_ELIGIBLE" }));
 });
-it.each([["REFUSED", "SIBLING_REFUSED"], ["CANCELLED", null]])("N1 ordering: the op is already terminal (%s %s): the attempt is completed, the op is left alone", async (state, refusalCode) => {
+it.each([
+  ["REFUSED", "SIBLING_REFUSED", { status: "REFUSED", code: "SIBLING_REFUSED", creditsBack: true }, "REFUSED"],
+  ["CANCELLED", null, { status: "UNKNOWN" }, "UNKNOWN"],
+] as const)("F4: the op is already terminal (%s %s): the answer is the op's real state, the op is left alone", async (state, refusalCode, answer, attemptState) => {
   f.send.mockImplementation(async () => {
     Object.assign(f.operation, { state, refusalCode, remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptObservedAt: null });
     return { status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" };
   });
-  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" });
+  expect(await confirmSwelloWarnings(input)).toEqual(answer);
   expect(f.operation).toMatchObject({ state, refusalCode });
-  expect(f.attempt).toMatchObject({ state: "REFUSED", completedAt: expect.any(Date) });
+  expect(f.attempt).toMatchObject({ state: attemptState, completedAt: expect.any(Date) });
   expect(settle.refuse).not.toHaveBeenCalled(); expect(settle.notify).not.toHaveBeenCalled();
 });
+it("F4: a refusal whose share is NOT on the ledger (refund blocked) says creditsBack false", async () => {
+  f.ledger = [];
+  f.send.mockResolvedValue({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" });
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP", creditsBack: false });
+});
+it("F8: NOT_RECEIVED already stranded a sibling: the code is NOT rewritten, the answer is NOT_RECEIVED", async () => {
+  f.strandedSiblings = [{ id: "sibling" }];
+  f.send.mockImplementation(async () => {
+    Object.assign(f.operation, { state: "REFUSED", refusalCode: "NOT_RECEIVED", remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptObservedAt: null });
+    return { status: "REFUSED", code: "TRIAL_REEL_NOT_ELIGIBLE" };
+  });
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "NOT_RECEIVED", creditsBack: true });
+  expect(f.operation).toMatchObject({ state: "REFUSED", refusalCode: "NOT_RECEIVED" });
+  expect(f.attempt).toMatchObject({ state: "REFUSED" });
+  expect(settle.notify).not.toHaveBeenCalled();
+});
 it("N2: a reload of a refused attempt shows it refused, with its reason, never UNKNOWN", async () => {
-  f.attempt = { state: "REFUSED", createdAt: new Date(Date.now() - 60_000), operation: { refusalCode: "TRIAL_REEL_NOT_ELIGIBLE" } };
-  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_NOT_ELIGIBLE" });
+  f.attempt = { state: "REFUSED", operationId: "op", createdAt: new Date(Date.now() - 60_000), operation: { refusalCode: "TRIAL_REEL_NOT_ELIGIBLE" } };
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_NOT_ELIGIBLE", creditsBack: true });
+  expect(f.send).not.toHaveBeenCalled();
+});
+it("F7: a refused prior attempt found inside the claim keeps its trial reel code", async () => {
+  // The first lookup misses (a click committed between the read and the claim).
+  f.hideOuterOnce = true;
+  f.attempt = { state: "REFUSED", operationId: "op", createdAt: new Date(Date.now() - 60_000), operation: { refusalCode: "TRIAL_REEL_DAILY_CAP" } };
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP", creditsBack: true });
   expect(f.send).not.toHaveBeenCalled();
 });

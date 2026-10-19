@@ -4343,6 +4343,10 @@ export function PlannerSlideout({
               t.status !== "PUBLISHING",
           );
           if (igTargets.length === 0) return null;
+          // D10: once Swello holds the post (SWELLO; SWELLO_PENDING was never
+          // sent and the server hands it back), a settings save 409s
+          // POST_TRANSPORT_OWNED, so nothing in this card may offer one.
+          const instagramSettingsFrozen = existingPost.publishTransport != null && existingPost.publishTransport !== "SWELLO_PENDING";
           return (
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -4373,7 +4377,7 @@ export function PlannerSlideout({
                 <div className="space-y-3">
                   {igTargets.map((t) => (
                     <div key={t.connectedAccount.id} className="space-y-3">
-                    {(existingInstagramAvailable(t.connectedAccount.id) || typeof editSwelloInstagram[t.connectedAccount.id] === "boolean") && <SwelloInstagramSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} value={editSwelloInstagram[t.connectedAccount.id] ?? null} available={existingInstagramAvailable(t.connectedAccount.id)} facebookAvailable={existingFacebookAvailable(t.connectedAccount.id)} defaultFacebook={existingInstagramAccount(t.connectedAccount.id)?.boostedFacebookCrosspost === true} disabled={isSavingInstagram} onChange={value => setEditSwelloInstagram(prev => ({ ...prev, [t.connectedAccount.id]: value }))} trialReelAvailable={existingInstagramAvailable(t.connectedAccount.id) && existingInstagramAccount(t.connectedAccount.id)?.swelloTrialReelAvailable === true} trialReel={editTrialReel[t.connectedAccount.id] === true} trialReelReadOnly={existingPost.publishTransport != null} onTrialReelChange={value => setEditTrialReel(prev => ({ ...prev, [t.connectedAccount.id]: value }))} />}
+                    {(existingInstagramAvailable(t.connectedAccount.id) || typeof editSwelloInstagram[t.connectedAccount.id] === "boolean") && <SwelloInstagramSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} value={editSwelloInstagram[t.connectedAccount.id] ?? null} available={existingInstagramAvailable(t.connectedAccount.id)} facebookAvailable={existingFacebookAvailable(t.connectedAccount.id)} defaultFacebook={existingInstagramAccount(t.connectedAccount.id)?.boostedFacebookCrosspost === true} disabled={isSavingInstagram} onChange={value => setEditSwelloInstagram(prev => ({ ...prev, [t.connectedAccount.id]: value }))} trialReelAvailable={existingInstagramAvailable(t.connectedAccount.id) && existingInstagramAccount(t.connectedAccount.id)?.swelloTrialReelAvailable === true} trialReel={editTrialReel[t.connectedAccount.id] === true} readOnly={instagramSettingsFrozen} onTrialReelChange={value => setEditTrialReel(prev => ({ ...prev, [t.connectedAccount.id]: value }))} />}
                     {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && !existingPost.premiumRail && <InstagramPostSettings
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
@@ -4394,7 +4398,7 @@ export function PlannerSlideout({
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       onClick={handleSaveInstagram}
-                      disabled={isSavingInstagram}
+                      disabled={isSavingInstagram || instagramSettingsFrozen}
                       className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
                       data-testid="instagram-settings-save"
                     >

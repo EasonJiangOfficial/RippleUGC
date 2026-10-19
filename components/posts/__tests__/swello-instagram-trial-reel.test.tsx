@@ -40,7 +40,14 @@ it("keeps a saved ON visible after eligibility is lost, so it can only be turned
 
 it("is read-only once the post is with Boosted posting (Swello cannot change trial_reel)", () => {
   const onTrialReelChange = vi.fn();
-  render(<SwelloInstagramSettings {...props} trialReelAvailable trialReel trialReelReadOnly onTrialReelChange={onTrialReelChange} />);
+  const onChange = vi.fn();
+  render(<SwelloInstagramSettings {...props} value={true} onChange={onChange} trialReelAvailable trialReel readOnly onTrialReelChange={onTrialReelChange} />);
+  // F5: the Facebook switch is frozen too (a save would 409 POST_TRANSPORT_OWNED).
+  const facebook = screen.getByRole("switch", { name: "Also post to Facebook" });
+  expect(facebook).toBeDisabled();
+  fireEvent.click(facebook);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByTestId("swello-instagram-read-only")).toHaveTextContent("can't change now");
   expect(trialSwitch()).toBeDisabled();
   expect(trialSwitch()).toHaveAttribute("aria-checked", "true");
   fireEvent.click(trialSwitch()!);

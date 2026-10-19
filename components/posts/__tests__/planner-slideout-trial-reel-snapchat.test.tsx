@@ -67,6 +67,17 @@ it("shows a sent post's trial reel read-only", async () => {
   fireEvent.click(screen.getByTestId("instagram-settings-edit"));
   expect(trial()).toBeDisabled();
   expect(trial()).toHaveAttribute("aria-checked", "true");
+  // F5: the whole card is frozen, not only the trial reel.
+  expect(screen.getByRole("switch", { name: "Also post to Facebook" })).toBeDisabled();
+  expect(screen.getByTestId("instagram-settings-save")).toBeDisabled();
+});
+
+it("a SWELLO_PENDING post was never sent: its Instagram settings stay editable", async () => {
+  stubExisting(existing([igTarget({ swelloTrialReel: true })], { publishTransport: "SWELLO_PENDING" }));
+  render(<PlannerSlideout {...propsFor([ig])} existingPostId="post" />);
+  fireEvent.click(await screen.findByTestId("instagram-settings-edit"));
+  await waitFor(() => expect(trial()).toBeEnabled());
+  expect(screen.getByTestId("instagram-settings-save")).toBeEnabled();
 });
 
 const existing = (targets: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) => ({ id: "post", status: "SCHEDULED", publishTransport: null, premiumRail: true, description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Kent", color: "#123456" }, targets, totalViews: 0, logs: [], ...extra });

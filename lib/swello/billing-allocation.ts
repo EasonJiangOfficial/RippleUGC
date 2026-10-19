@@ -91,3 +91,7 @@ export async function facebookSkipRefundsInTx(db: Pick<Prisma.TransactionClient,
   const rows = operationIds.length ? await db.creditLedgerEntry.findMany({ where: { type: "REFUND", idempotencyKey: { in: operationIds.map(facebookSkipKey) } }, select: { idempotencyKey: true, amountCredits: true } }) : [];
   return new Map(rows.map(row => [row.idempotencyKey.slice(FACEBOOK_SKIP.length), row.amountCredits.toNumber()]));
 }
+
+/** The refund key for a trial reel refused at authorization on a pre-funded
+ * post: one unit for the post's revision, not a per-operation share. */
+export const swelloTrialReelRefundKey = (scheduledPostId: string, revision: number) => `swello:trial-reel-refused:${scheduledPostId}:r${revision}`;

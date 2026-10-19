@@ -10,6 +10,7 @@ import { refundSkippedFacebookCrosspost } from "./remote-cancellation";
 import { NOT_RECEIVED, notifySwelloScheduleRefused, refuseSwelloScheduleInTx } from "./unknown-schedule-reconciliation";
 import { TRIAL_REEL_REFUSAL_CODES } from "./errors";
 import { swelloRefusalCopy } from "./refusal-copy";
+import { swelloShareRefundsInTx } from "./billing-allocation";
 
 export class SwelloConfirmationRefusal extends Error {
   constructor(readonly reason: "NOT_FOUND" | "DISABLED" | "STALE_CONFIRMATION") { super(`Swello confirmation refused: ${reason}`); }
@@ -19,13 +20,19 @@ const scope = (input: ConfirmationInput) => ({ id: input.operationId, scheduledP
 function displayState(attempt: { state: string; createdAt: Date }, now: Date) {
   return attempt.state === "RECEIPT_PENDING" ? "RECEIPT_PENDING" as const : attempt.state === "REFUSED" ? "REFUSED" as const : attempt.state === "ATTEMPTING" && +now - +attempt.createdAt < 30_000 ? "IN_PROGRESS" as const : "UNKNOWN" as const;
 }
-/** What a click (or a reload) shows: a refused attempt keeps its reason code. */
-function shown(attempt: { state: string; createdAt: Date; operation?: { refusalCode: string | null } | null }, now: Date) {
-  const status = displayState(attempt, now);
-  return status === "REFUSED" ? { status, code: attempt.operation?.refusalCode ?? null } : { status };
+/** A refusal as the creator sees it: its reason code, and whether its share is
+ * on the ledger (the copy claims "credits are back" only then). */
+async function refused(operationId: string, code: string | null) {
+  return { status: "REFUSED" as const, code, creditsBack: await swelloShareRefundsInTx(prisma, [operationId]) > 0 };
 }
+/** What a click (or a reload) shows: a refused attempt keeps its reason code. */
+async function shown(attempt: { state: string; createdAt: Date; operationId: string; operation?: { refusalCode: string | null } | null }, now: Date) {
+  const status = displayState(attempt, now);
+  return status === "REFUSED" ? refused(attempt.operationId, attempt.operation?.refusalCode ?? null) : { status };
+}
+const WITH_CODE = { operation: { select: { refusalCode: true } } } as const;
 async function existingOwned(input: ConfirmationInput) {
-  return prisma.swelloConfirmationAttempt.findFirst({ where: { operationId: input.operationId, userId: input.userId, operation: scope(input) }, include: { operation: { select: { refusalCode: true } } } });
+  return prisma.swelloConfirmationAttempt.findFirst({ where: { operationId: input.operationId, userId: input.userId, operation: scope(input) }, include: WITH_CODE });
 }
 
 /** Claim is the linearization point. One immutable record consumes consent even
@@ -41,7 +48,7 @@ export async function confirmSwelloWarnings(input: ConfirmationInput, dependenci
     claim = await prisma.$transaction(async tx => {
       const proof = await validateSwelloScheduleClaimInTx(tx, input.operationId, input.userId, clock, true);
       if (!proof || proof.current.scheduledPostId !== input.scheduledPostId) throw new SwelloConfirmationRefusal("NOT_FOUND");
-      const prior = await tx.swelloConfirmationAttempt.findUnique({ where: { operationId: input.operationId } });
+      const prior = await tx.swelloConfirmationAttempt.findUnique({ where: { operationId: input.operationId }, include: WITH_CODE });
       if (prior) return { prior };
       const current = proof.current;
       if (current.version !== input.expectedVersion || !readConfirmationWarningCodes(current.confirmationWarningEvidence, current)) throw new SwelloConfirmationRefusal("STALE_CONFIRMATION");
@@ -59,7 +66,7 @@ export async function confirmSwelloWarnings(input: ConfirmationInput, dependenci
     if (prior) return shown(prior, clock());
     throw error;
   }
-  if ("prior" in claim) return { status: displayState(claim.prior!, clock()) };
+  if ("prior" in claim) return shown(claim.prior!, clock());
   const outcome = await sendSwelloConfirmation(claim.operation!, claim.platform!, claim.attempt!.idempotencyKey, dependencies);
   // K14: the receipt says Facebook was skipped, or says nothing after the
   // creator confirmed facebook_not_linked. The receipt write records the unit
@@ -99,21 +106,32 @@ async function settleRefusedConfirmation(input: ConfirmationInput, attemptId: st
     // N1: reconciliation committed first. NOT_RECEIVED already failed the
     // target and returned its share; the trial reel code is the truer reason,
     // and only it lets the unsent siblings still go (isRefusedTrialReelSchedule).
-    if (current.state === "REFUSED" && current.refusalCode === NOT_RECEIVED && TRIAL_REEL_REFUSAL_CODES.includes(code)) {
+    // F8: unless a sibling was already settled as stranded by that NOT_RECEIVED
+    // in the meantime: then the group's story is "choose a new time", and a
+    // trial reel code ("your other platforms still post") would contradict it.
+    const stranded = current.state === "REFUSED" && current.refusalCode === NOT_RECEIVED && (await tx.swelloOperation.findMany({ where: { scheduledPostId: current.scheduledPostId, action: "SCHEDULE", revision: current.revision, state: "REFUSED", refusalCode: "SIBLING_REFUSED" }, select: { id: true } })).length > 0;
+    if (current.state === "REFUSED" && current.refusalCode === NOT_RECEIVED && TRIAL_REEL_REFUSAL_CODES.includes(code) && !stranded) {
       await tx.swelloOperation.update({ where: { id: current.id }, data: { refusalCode: code, version: { increment: 1 } } });
       await tx.postLog.create({ data: { scheduledPostId: current.scheduledPostId, level: "WARN", message } });
       await done();
       return "SETTLED" as const;
     }
-    // Any other terminal state stays as it is; the attempt is completed with
-    // Swello's answer, never left ATTEMPTING.
-    await done();
-    return "TERMINAL" as const;
+    // Any other terminal state stays as it is; the attempt is completed, never
+    // left ATTEMPTING. It reports what the operation really is (F4): a refusal
+    // under its own code, anything else (e.g. CANCELLED) as not confirmed.
+    if (current.state === "REFUSED") {
+      await done();
+      return { terminal: current.refusalCode };
+    }
+    await tx.swelloConfirmationAttempt.update({ where: { id: attempt.id }, data: { state: "UNKNOWN", completedAt: now } });
+    return "UNKNOWN" as const;
   }, CREDIT_TX_OPTIONS);
   // Never strand the attempt at ATTEMPTING: record it like any uncertain send.
   if (settled === "RECORD") return recordConfirmationResult(input, attemptId, token, { status: "UNKNOWN" }, now, false);
-  if (settled === "SETTLED") await notifySwelloScheduleRefused({ userId: input.userId, scheduledPostId: input.scheduledPostId, operationId: input.operationId, code });
-  return { status: "REFUSED" as const, code };
+  if (settled === "UNKNOWN") return { status: "UNKNOWN" as const };
+  if (typeof settled === "object") return refused(input.operationId, settled.terminal);
+  await notifySwelloScheduleRefused({ userId: input.userId, scheduledPostId: input.scheduledPostId, operationId: input.operationId, code });
+  return refused(input.operationId, code);
 }
 
 async function recordConfirmationResult(input: ConfirmationInput, attemptId: string, token: string, outcome: ConfirmationSendResult, now: Date, facebookSkipped: boolean) {

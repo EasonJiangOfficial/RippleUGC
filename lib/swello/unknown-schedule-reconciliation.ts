@@ -12,6 +12,7 @@ import { isDeadSwelloSchedule, isNotLiveSwelloSchedule, isRefusedTrialReelSchedu
 import { swelloRefusalCopy, swelloRefusalCopyNoCredits } from "./refusal-copy";
 import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 import { recordAlert } from "@/lib/alerts/record";
+import { swelloTrialReelRefundKey } from "./billing-allocation";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
 const TX = { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
@@ -279,12 +280,16 @@ async function refusalNotice(input: { scheduledPostId: string; operationId: stri
   const group = all.filter(row => row.action === "SCHEDULE" && row.revision === op.revision);
   const refused = group.filter(row => row.state === "REFUSED" && row.remoteContentId === null && row.remotePostId === null);
   if (!refused.length) return null;
-  const returned = await prisma.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: refused.map(row => `swello:share:${row.id}`) } }, select: { amountCredits: true, idempotencyKey: true } });
+  // A pre-funded post's trial reel refused at authorization gets its unit back
+  // under the post+revision key (authorization.ts), not a per-op share key.
+  const trialKey = swelloTrialReelRefundKey(input.scheduledPostId, op.revision);
+  const returned = await prisma.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: [...refused.map(row => `swello:share:${row.id}`), trialKey] } }, select: { amountCredits: true, idempotencyKey: true } });
   const credits = returned.reduce((sum, row) => sum + row.amountCredits.toNumber(), 0);
-  // A row whose share is not on the ledger never says its credits came back
-  // (a trial reel refused at authorization was never charged, D5).
+  // A row with no refund on the ledger never says its credits came back
+  // (a trial reel refused at authorization on an unfunded save was never charged, D5).
   const refunded = new Set(returned.map(row => row.idempotencyKey));
-  const sentences = [...new Set(refused.map(row => row.id === op.id && input.detail ? input.detail : refunded.has(`swello:share:${row.id}`) ? swelloRefusalCopy(row.refusalCode) : swelloRefusalCopyNoCredits(row.refusalCode)))];
+  const back = (row: (typeof refused)[number]) => refunded.has(`swello:share:${row.id}`) || (refunded.has(trialKey) && isRefusedTrialReelSchedule(row));
+  const sentences = [...new Set(refused.map(row => row.id === op.id && input.detail ? input.detail : back(row) ? swelloRefusalCopy(row.refusalCode) : swelloRefusalCopyNoCredits(row.refusalCode)))];
   const reasons = (sentences.length > 1 ? sentences.filter(sentence => sentence !== SIBLING_COPY) : sentences).join(" ");
   const dedupeKey = `swello-refused:${input.scheduledPostId}:r${op.revision}`;
   // Live = at the partner or in flight. Anything else left in the revision is

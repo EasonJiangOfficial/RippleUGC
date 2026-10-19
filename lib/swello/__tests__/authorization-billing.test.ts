@@ -176,7 +176,7 @@ it("D5: an ineligible trial reel is refused on its own operation before any send
   expect(f.operations[0].requestBody).toMatchObject({ trial_reel: true });
   expect(settle.refuse).toHaveBeenCalledOnce();
   expect(settle.refuse).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "op-ig", accountMappingId: "ig" }), expect.objectContaining({ refusalCode: "TRIAL_REEL_NOT_ELIGIBLE", level: "WARN" }));
-  expect(result).toMatchObject({ replayed: false, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }] });
+  expect(result).toMatchObject({ replayed: false, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE", creditsBack: false }] });
   expect(settle.notify).toHaveBeenCalledOnce();
   expect(settle.notify).toHaveBeenCalledWith(expect.objectContaining({ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }));
 });
@@ -198,7 +198,9 @@ it("D6: a pre-funded post whose trial reel became ineligible returns that unit a
   expect(f.refund).toHaveBeenCalledOnce();
   expect(f.refund).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ credits: 0.5, refId: "post", idempotencyKey: "swello:trial-reel-refused:post:r1" }));
   expect(f.stamp.credit).toEqual({ accountId: "credit", required: 1, charged: 1.5, refunded: 0.5 });
-  expect(result).toMatchObject({ replayed: false, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }] });
+  expect(result).toMatchObject({ replayed: false, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE", creditsBack: true }] });
+  // F3: the PostLog line says the unit came back.
+  expect(settle.refuse).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ message: expect.stringContaining("and the credits for it are back") }));
   expect(await run()).toMatchObject({ replayed: true });
   expect(f.refund).toHaveBeenCalledOnce();
 });
@@ -223,7 +225,9 @@ it("AUTH-NOTICE: the refusal is logged without a credits claim, and a replay re-
   // Mark the op as the refusal left it, then replay.
   Object.assign(f.operations[0], { state: "REFUSED", refusalCode: "TRIAL_REEL_NOT_ELIGIBLE", remoteContentId: null, remotePostId: null });
   settle.notify.mockResolvedValue(undefined);
-  expect(await run()).toMatchObject({ replayed: true, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }] });
+  expect(await run()).toMatchObject({ replayed: true, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE", creditsBack: false }] });
+  // F6: the replay itself sends it (the first, crashed call does not count).
+  expect(settle.notify).toHaveBeenCalledTimes(2);
   expect(settle.notify).toHaveBeenLastCalledWith(expect.objectContaining({ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE", scheduledPostId: "post" }));
   expect(f.debit).toHaveBeenCalledOnce();
 });
