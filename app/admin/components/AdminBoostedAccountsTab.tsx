@@ -1016,7 +1016,7 @@ export default function AdminBoostedAccountsTab() {
                   })}
                   {/* Snapchat has no views source, so it is never offered here; say so. */}
                   {(detail?.creatorAccounts ?? []).filter(a => a.provider === PARTNER_PROVIDER && a.platform === "SNAPCHAT" && a.campaignId === detail.campaignId && !a.disconnectedAt).map(a => (
-                    <p key={a.id} data-testid="analytics-snapchat-note" className="text-xs text-themed-dim">@{a.username} · Snapchat: Snapchat views are not tracked yet.</p>
+                    <p key={a.id} data-testid="analytics-snapchat-note" className="text-xs text-themed-dim">@{a.username} · Snapchat views are not tracked yet.</p>
                   ))}
                 </div>
               )}

@@ -38,6 +38,7 @@ import {
   mayBeOfferedPremiumRail,
   premiumApproveCredits,
   premiumApproveCreditsForPlatforms,
+  facebookCrosspostUnits,
   premiumRailCostNote,
   premiumRailCredits,
   type PremiumRailGate,
@@ -331,6 +332,18 @@ describe("approveSpendsCreditsCopy — the approval-screen charge sentence", () 
   it("prices per platform, not at the 1-platform floor", () => {
     expect(premiumApproveCredits(3)).toBe(PREMIUM_RAIL_CREDIT_COST * 3);
     expect(premiumApproveCredits(0)).toBe(PREMIUM_RAIL_CREDIT_COST);
+  });
+
+  it("M2: a billed Facebook crosspost is one more unit; explicit choice wins, null follows the deal, an unlinked Page is unbilled", () => {
+    const ig = (igFacebookCrosspost: boolean | null, facebookLinked: boolean | null = true, provider = "PARTNER") => ({ igFacebookCrosspost, connectedAccount: { platform: "INSTAGRAM", provider, swelloAccountMapping: { facebookLinked } } });
+    expect(facebookCrosspostUnits([ig(true)], false)).toBe(1);
+    expect(facebookCrosspostUnits([ig(null)], true)).toBe(1);
+    expect(facebookCrosspostUnits([ig(null)], false)).toBe(0);
+    expect(facebookCrosspostUnits([ig(false)], true)).toBe(0);
+    expect(facebookCrosspostUnits([ig(true, false)], true)).toBe(0);
+    expect(facebookCrosspostUnits([ig(true, true, "META_DIRECT")], true)).toBe(0);
+    expect(facebookCrosspostUnits([{ igFacebookCrosspost: true, connectedAccount: { platform: "SNAPCHAT", provider: "PARTNER", swelloAccountMapping: { facebookLinked: true } } }], true)).toBe(0);
+    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "SNAPCHAT"], 1)).toBe(PREMIUM_RAIL_CREDIT_COST * 3);
   });
 
   it("Snapchat targets are priced like every platform (owner 2026-10-19)", () => {

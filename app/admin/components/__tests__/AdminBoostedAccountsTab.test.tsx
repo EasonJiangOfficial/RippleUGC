@@ -849,7 +849,7 @@ describe("Swello trial reel eligibility and Snapchat rows", () => {
     await screen.findByLabelText("Analytics source for @kentinvests INSTAGRAM");
     expect(screen.queryByLabelText(/Analytics source for @kenthustles/)).toBeNull();
     // A8: but it says why.
-    expect(screen.getByTestId("analytics-snapchat-note")).toHaveTextContent("@kenthustles · Snapchat: Snapchat views are not tracked yet.");
+    expect(screen.getByTestId("analytics-snapchat-note")).toHaveTextContent(/^@kenthustles · Snapchat views are not tracked yet\.$/);
   });
   it("A7: lists every live partner account on the deal, even a sync-imported one with no audit row, by platform name", async () => {
     serve([ig("a", "kentinvests", false), { id: "sc", platform: "SNAPCHAT", username: "kenthustles", provider: "PARTNER", disconnectedAt: null, campaignId: "camp_1" }, { id: "gone", platform: "TIKTOK", username: "old", provider: "PARTNER", disconnectedAt: "2026-09-01T00:00:00.000Z", campaignId: "camp_1" }]);

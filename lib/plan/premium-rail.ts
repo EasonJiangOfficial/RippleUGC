@@ -394,9 +394,30 @@ export function premiumApproveCredits(platformCount: number, selectedCount?: num
   return PREMIUM_RAIL_CREDIT_COST * Math.max(1, Math.trunc(platformCount));
 }
 
-/** The approve price for a post's target platforms (see free-platforms.ts). */
-export function premiumApproveCreditsForPlatforms(platforms: readonly string[]): number {
-  return premiumApproveCredits(billableBoostedTargetCount(platforms), platforms.length);
+/** The approve price for a post's target platforms (see free-platforms.ts),
+ * plus one unit per billed Instagram -> Facebook crosspost (`facebookUnits`,
+ * from `facebookCrosspostUnits`), as the authorization debit charges it. */
+export function premiumApproveCreditsForPlatforms(platforms: readonly string[], facebookUnits = 0): number {
+  return premiumApproveCredits(billableBoostedTargetCount(platforms) + facebookUnits, platforms.length);
+}
+
+/** Selects the rows `facebookCrosspostUnits` reads. Spread into a target select. */
+export const FACEBOOK_CROSSPOST_TARGET_SELECT = {
+  igFacebookCrosspost: true,
+  connectedAccount: { select: { platform: true, provider: true, swelloAccountMapping: { select: { facebookLinked: true } } } },
+} as const;
+
+/** How many Instagram targets carry a billed Facebook crosspost: an explicit
+ * choice, or else (null) the UGC deal default, and only where the Page is
+ * linked (schedule-snapshot.ts downgrades an unlinked one, unbilled). Display
+ * only: the server decides at authorization. */
+export function facebookCrosspostUnits(
+  targets: readonly { igFacebookCrosspost: boolean | null; connectedAccount: { platform: string; provider: string; swelloAccountMapping: { facebookLinked: boolean | null } | null } | null }[],
+  dealFacebookCrosspost: boolean,
+): number {
+  return targets.filter(t => t.connectedAccount?.platform === "INSTAGRAM" && t.connectedAccount.provider === "PARTNER"
+    && t.connectedAccount.swelloAccountMapping?.facebookLinked === true
+    && (t.igFacebookCrosspost ?? dealFacebookCrosspost)).length;
 }
 
 export function approveSpendsCreditsCopy(args: {

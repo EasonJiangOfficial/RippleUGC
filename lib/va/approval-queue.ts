@@ -25,6 +25,7 @@ import {
 } from "@/lib/va/managed-creator";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import { facebookCrosspostUnits } from "@/lib/plan/premium-rail";
 
 /** Signed-URL TTL for the preview + the shareable "send to brand" link (10 min). */
 const PREVIEW_TTL_SECONDS = 600;
@@ -56,6 +57,8 @@ export interface VaApprovalQueueRow {
   readonly isBrandSponsored: boolean;
   /** True when Approve will debit the creator's boosted credits (V2). */
   readonly premiumRail?: boolean;
+  /** Billed Instagram -> Facebook crossposts (one more unit each). Absent ⇒ 0. */
+  readonly facebookCrosspostUnits?: number;
   readonly campaign: {
     readonly id: string;
     readonly name: string;
@@ -136,12 +139,14 @@ export async function getVaApprovalQueue(
           // knows whether to render the brand affordances.
           brandId: true,
           brand: { select: { name: true, orgType: true } },
+          boostedFacebookCrosspost: true,
         },
       },
       video: { select: { id: true, filename: true, storagePath: true } },
       targets: {
         select: {
-          connectedAccount: { select: { platform: true, username: true } },
+          igFacebookCrosspost: true,
+          connectedAccount: { select: { platform: true, username: true, provider: true, swelloAccountMapping: { select: { facebookLinked: true } } } },
         },
       },
     },
@@ -184,6 +189,7 @@ export async function getVaApprovalQueue(
         student: { id: post.user.id, name: post.user.name },
         isBrandSponsored: isBrandSponsoredCampaign(post.campaign),
         premiumRail: post.premiumRail,
+        facebookCrosspostUnits: facebookCrosspostUnits(post.targets, post.campaign?.boostedFacebookCrosspost === true),
         campaign: post.campaign
           ? {
               id: post.campaign.id,

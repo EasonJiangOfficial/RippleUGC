@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, type ComponentType } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
@@ -31,7 +31,6 @@ import {
   Building2,
   CreditCard,
   RefreshCw,
-  Instagram,
   UserCheck,
 
   Trash2,
@@ -41,7 +40,12 @@ import {
   Server,
   Zap,
 } from "lucide-react";
-import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { FacebookIcon, InstagramIcon, SnapchatIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+
+/** One tile per platformBreakdown row (the route's labels). */
+const PLATFORM_TILE_ICONS: Record<string, ComponentType<{ className?: string }>> = {
+  Instagram: InstagramIcon, TikTok: TikTokIcon, Facebook: FacebookIcon, Snapchat: SnapchatIcon, YouTube: YouTubeIcon,
+};
 import { AdminPlanControl } from "./AdminPlanControl";
 import { PLAN_TIERS, PLAN_TIER_LABELS } from "@/lib/plan-tiers";
 import { StatCard } from "@/components/ui/StatCard";
@@ -454,7 +458,7 @@ export default function AdminStatsTab({
                     Last {usageRange}d
                   </span>
                 </div>
-                {usageData.apiCalls.total > 0 ? (
+                {usageData.platformBreakdown.some((p) => p.posts > 0) || (usageData.apiCalls.youtube ?? 0) > 0 ? (
                   <>
                     <ResponsiveContainer width="100%" height={250}>
                       <BarChart data={usageData.platformBreakdown} barGap={16}>
@@ -472,32 +476,19 @@ export default function AdminStatsTab({
                         <Bar dataKey="posts" fill="var(--chart-1)" radius={[4, 4, 0, 0]} name="Posts" />
                       </BarChart>
                     </ResponsiveContainer>
-                    <div className={`grid gap-4 mt-4 pt-4 border-t border-themed ${
-                      (usageData.apiCalls.youtube ?? 0) > 0 ? "grid-cols-3" : "grid-cols-2"
-                    }`}>
-                      <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-                        <div className="flex items-center justify-center gap-2 mb-1">
-                          <Instagram className="h-4 w-4 text-[var(--chart-instagram)]" />
-                          <span className="text-xs text-themed-muted">Instagram</span>
-                        </div>
-                        <p className="nums text-body-lg text-themed">{usageData.apiCalls.instagram}</p>
-                      </div>
-                      <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-                        <div className="flex items-center justify-center gap-2 mb-1">
-                          <TikTokIcon className="h-4 w-4 text-themed" />
-                          <span className="text-xs text-themed-muted">TikTok</span>
-                        </div>
-                        <p className="nums text-body-lg text-themed">{usageData.apiCalls.tiktok}</p>
-                      </div>
-                      {(usageData.apiCalls.youtube ?? 0) > 0 && (
-                        <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
-                          <div className="flex items-center justify-center gap-2 mb-1">
-                            <YouTubeIcon className="h-4 w-4 text-[var(--chart-youtube)]" />
-                            <span className="text-xs text-themed-muted">YouTube</span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4 pt-4 border-t border-themed">
+                      {[...usageData.platformBreakdown, ...((usageData.apiCalls.youtube ?? 0) > 0 ? [{ platform: "YouTube", posts: usageData.apiCalls.youtube ?? 0 }] : [])].map(({ platform, posts }) => {
+                        const Icon = PLATFORM_TILE_ICONS[platform];
+                        return (
+                          <div key={platform} className="rounded-xl surface-secondary border border-themed p-3 text-center">
+                            <div className="flex items-center justify-center gap-2 mb-1">
+                              {Icon && <Icon className="h-4 w-4 text-themed" />}
+                              <span className="text-xs text-themed-muted">{platform}</span>
+                            </div>
+                            <p className="nums text-body-lg text-themed">{posts}</p>
                           </div>
-                          <p className="nums text-body-lg text-themed">{usageData.apiCalls.youtube ?? 0}</p>
-                        </div>
-                      )}
+                        );
+                      })}
                     </div>
                   </>
                 ) : (

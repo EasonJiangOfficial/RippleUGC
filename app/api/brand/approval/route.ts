@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { createSignedDownloadUrl } from "@/lib/storage";
+import { facebookCrosspostUnits } from "@/lib/plan/premium-rail";
 
 /** Signed-URL TTL for the on-site preview (10 min). */
 const PREVIEW_TTL_SECONDS = 600;
@@ -42,13 +43,14 @@ export async function GET(_req: NextRequest) {
       createdAt: true,
       premiumRail: true,
       user: { select: { id: true, name: true, email: true } },
-      campaign: { select: { id: true, name: true } },
+      campaign: { select: { id: true, name: true, boostedFacebookCrosspost: true } },
       video: { select: { id: true, filename: true, storagePath: true } },
       targets: {
         select: {
           id: true,
+          igFacebookCrosspost: true,
           connectedAccount: {
-            select: { id: true, platform: true, username: true },
+            select: { id: true, platform: true, username: true, provider: true, swelloAccountMapping: { select: { facebookLinked: true } } },
           },
         },
       },
@@ -70,8 +72,12 @@ export async function GET(_req: NextRequest) {
           videoUrl = null;
         }
       }
+      const { targets, campaign, ...rest } = post;
       return {
-        ...post,
+        ...rest,
+        campaign: campaign ? { id: campaign.id, name: campaign.name } : null,
+        targets: targets.map((t) => ({ id: t.id, connectedAccount: t.connectedAccount ? { id: t.connectedAccount.id, platform: t.connectedAccount.platform, username: t.connectedAccount.username } : null })),
+        facebookCrosspostUnits: facebookCrosspostUnits(targets, campaign?.boostedFacebookCrosspost === true),
         video: post.video
           ? { id: post.video.id, filename: post.video.filename, videoUrl }
           : null,

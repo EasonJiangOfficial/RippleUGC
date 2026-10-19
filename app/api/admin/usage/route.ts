@@ -496,7 +496,9 @@ export async function GET(req: NextRequest) {
     apiCalls: {
       instagram: instagramPosts,
       tiktok: tiktokPosts,
-      total: instagramPosts + tiktokPosts,
+      facebook: facebookPosts,
+      snapchat: snapchatPosts,
+      total: instagramPosts + tiktokPosts + facebookPosts + snapchatPosts,
     },
     activeUsers: {
       last7d: active7d,

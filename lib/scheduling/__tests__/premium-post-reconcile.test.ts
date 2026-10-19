@@ -35,8 +35,6 @@ const led = vi.hoisted(() => ({
   hasAccount: true,
   /** Set to answer as `debitCreditsInTx` does for a FULL admin (check 0a). */
   exempt: false,
-  /** The post's target platforms as written before the reconcile. */
-  platforms: [] as string[],
 }));
 
 const db = vi.hoisted(() => ({
@@ -44,7 +42,9 @@ const db = vi.hoisted(() => ({
     findUnique: vi.fn(async () => (led.hasAccount ? { id: "acct-1" } : null)),
   },
   postTarget: {
-    findMany: vi.fn(async () => led.platforms.map((platform) => ({ connectedAccount: { platform } }))),
+    // The reconcile prices by target count alone (every platform billed). A
+    // free-platform branch reading target rows would call this; it must not.
+    findMany: vi.fn(async () => []),
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -159,7 +159,6 @@ beforeEach(() => {
   led.insufficient = false;
   led.hasAccount = true;
   led.exempt = false;
-  led.platforms = [];
 });
 
 describe("the per-target price is real", () => {
@@ -408,18 +407,21 @@ describe("⛔ IT CORRECTS A CHARGE, IT NEVER CREATES THE FIRST ONE", () => {
 describe("Snapchat is billed like every Boosted platform on a retarget (owner 2026-10-19)", () => {
   it("IG → IG + Snapchat charges Snapchat's 0.5", async () => {
     seedOriginalCharge(1);
-    led.platforms = ["INSTAGRAM", "SNAPCHAT"];
     expect(await reconcile(2)).toEqual({ charged: 0.5, refunded: 0, netCredits: 1 });
     expect(net()).toBe(1);
   });
   it("IG + TikTok → TikTok + Snapchat moves no money: two platforms either way", async () => {
     seedOriginalCharge(2);
-    led.platforms = ["TIKTOK", "SNAPCHAT"];
     expect(await reconcile(2)).toEqual({ charged: 0, refunded: 0, netCredits: 1 });
   });
   it("IG → IG + Snapchat + YouTube charges both added platforms", async () => {
     seedOriginalCharge(1);
-    led.platforms = ["INSTAGRAM", "SNAPCHAT", "YOUTUBE"];
     expect(await reconcile(3)).toEqual({ charged: 1, refunded: 0, netCredits: 1.5 });
+  });
+  it("prices by target count alone: never reads target platforms", async () => {
+    db.postTarget.findMany.mockClear();
+    seedOriginalCharge(1);
+    await reconcile(2);
+    expect(db.postTarget.findMany).not.toHaveBeenCalled();
   });
 });

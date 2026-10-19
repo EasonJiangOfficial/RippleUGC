@@ -175,6 +175,14 @@ it("a legacy pre-funded post holds one unit per target, Snapchat included", asyn
   expect(f.stamp.credit).toEqual({ accountId: "credit", required: 1, charged: 1, refunded: 0 });
   expect(parseSwelloScheduleAuthorization(f.stamp)).not.toBeNull();
 });
+it("M1: a post pre-funded while Snapchat was free keeps its historic 0.5 charge, never FUNDING_CHANGED", async () => {
+  f.source.targets = [f.source.targets[1], SNAP];
+  f.funding = f.charged = 0.5;
+  await run();
+  expect(f.debit).not.toHaveBeenCalled();
+  expect(f.stamp.credit).toEqual({ accountId: "credit", required: 0.5, charged: 0.5, refunded: 0 });
+  expect(parseSwelloScheduleAuthorization(f.stamp)).not.toBeNull();
+});
 it("D5: an ineligible trial reel is refused on its own operation before any send, priced 0; the rest is charged and sent", async () => {
   settle.refuse.mockClear(); settle.notify.mockClear();
   Object.assign(f.source.targets[0], { trialReel: true, trialReelRefused: true });

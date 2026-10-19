@@ -254,6 +254,10 @@ export async function authorizeSwelloSchedule(input: {
       // The save took a unit for a trial reel refused below (D5). Hand back
       // exactly that unit, never block the siblings over it (D6).
       const refusedUnits = PREMIUM_POST_CREDITS * billableBoostedTargetCount(source.targets.filter(t => t.trialReelRefused).map(t => t.platform));
+      // Funded before Snapchat cost credits (2026-10-19): keep that historic
+      // charge, never refuse the post over the newer price.
+      const legacyRequired = PREMIUM_POST_CREDITS * billableBoostedTargetCount(source.targets.filter(t => !t.trialReelRefused && t.platform !== "SNAPCHAT").map(t => t.platform));
+      if (legacyRequired > 0 && legacyRequired !== required && (funding.refundableCredits === legacyRequired || funding.refundableCredits === legacyRequired + refusedUnits)) required = legacyRequired;
       if (refusedUnits > 0 && funding.refundableCredits === required + refusedUnits) {
         const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, credits: refusedUnits, idempotencyKey: swelloTrialReelRefundKey(input.scheduledPostId, input.revision), memo: "Boosted post: the Instagram trial reel was not posted" });
         if (!refund.ok) return refuse("FUNDING_CHANGED");

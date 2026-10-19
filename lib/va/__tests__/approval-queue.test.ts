@@ -266,6 +266,16 @@ describe("getVaApprovalQueue — roster predicate (brand coupling retired)", () 
     expect(call.where.campaign).toBeUndefined();
   });
 
+  it("M2: carries the billed Facebook crosspost count for the approve price", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValueOnce([row({
+      campaign: { ...row().campaign!, boostedFacebookCrosspost: true } as Row["campaign"],
+      targets: [{ igFacebookCrosspost: null, connectedAccount: { platform: "INSTAGRAM", username: "a", provider: "PARTNER", swelloAccountMapping: { facebookLinked: true } } }] as unknown as Row["targets"],
+    })]);
+    const [only] = await getVaApprovalQueue(["cA"]);
+    expect(only.facebookCrosspostUnits).toBe(1);
+    expect(only.platforms).toEqual([{ platform: "INSTAGRAM", username: "a" }]);
+  });
+
   it("empty assignment scope → [] with NO DB read (IDOR short-circuit preserved)", async () => {
     const rows = await getVaApprovalQueue([]);
     expect(rows).toEqual([]);

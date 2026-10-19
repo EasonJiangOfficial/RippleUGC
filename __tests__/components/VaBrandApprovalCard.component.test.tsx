@@ -333,6 +333,18 @@ describe('<VaBrandApprovalCard /> — Approve spends credits', () => {
     expect(screen.getByTestId('approve-spends-credits').textContent).not.toContain('0.5 credits');
   });
 
+  it('M2: adds the billed Facebook crosspost unit: Instagram + Facebook + Snapchat is 1.5 credits', () => {
+    render(
+      <VaBrandApprovalCard
+        post={makeRow({ premiumRail: true, facebookCrosspostUnits: 1, platforms: [{ platform: 'INSTAGRAM', username: 'a' }, { platform: 'SNAPCHAT', username: 'b' }] })}
+        onApprove={noop}
+        onNeedsChanges={noop}
+        onSendToBrand={noop}
+      />,
+    );
+    expect(screen.getByTestId('approve-spends-credits').textContent).toContain('1.5 credits');
+  });
+
   it('hides the charge sentence on an ordinary row', () => {
     render(
       <VaBrandApprovalCard

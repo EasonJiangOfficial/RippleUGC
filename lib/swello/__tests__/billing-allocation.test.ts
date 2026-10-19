@@ -26,3 +26,19 @@ it.each([
 it("rejects a stamped total differing from the allocations",()=>{
  expect(readSwelloBillingAllocation({required:1.5,billing:buildSwelloBillingAllocation(targets)},targets)).toBeNull();
 });
+// M1: stamps written while Snapchat cost 0 (before 2026-10-19) must keep parsing
+// across the deploy, or their paid siblings' refunds and cancels break.
+const mixed = [{ accountMappingId: "ig", platform: "INSTAGRAM" }, { accountMappingId: "sc", platform: "SNAPCHAT" }];
+it("reads an old mixed stamp that gave Snapchat a 0 share", () => {
+ expect(readSwelloBillingAllocation({ required: 0.5, billing: { version: 1, rateVersion: 3, targetCredits: { ig: 0.5, sc: 0 } } }, mixed)).toEqual({ ig: 0.5, sc: 0 });
+});
+it("reads an old Snapchat-only stamp that required 0", () => {
+ expect(readSwelloBillingAllocation({ required: 0, billing: { version: 1, rateVersion: 3, targetCredits: { sc: 0 } } }, [mixed[1]])).toEqual({ sc: 0 });
+});
+it("reads an old pre-funded legacy stamp that charged Snapchat nothing", () => {
+ expect(readSwelloBillingAllocation({ required: 0.5 }, mixed)).toEqual({ ig: 0.5, sc: 0 });
+});
+it("still reads the new 0.5 Snapchat share, and still rejects a 0 share on a non-Snapchat target", () => {
+ expect(readSwelloBillingAllocation({ required: 1, billing: buildSwelloBillingAllocation(mixed) }, mixed)).toEqual({ ig: 0.5, sc: 0.5 });
+ expect(readSwelloBillingAllocation({ required: 0.5, billing: { version: 1, rateVersion: 3, targetCredits: { ig: 0, sc: 0.5 } } }, mixed)).toBeNull();
+});

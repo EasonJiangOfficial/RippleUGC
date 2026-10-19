@@ -15,3 +15,7 @@ it("counts and charts Instagram, TikTok, Facebook and Snapchat posts", () => {
   const breakdown = SRC.slice(SRC.indexOf("platformBreakdown: ["), SRC.indexOf("],", SRC.indexOf("platformBreakdown: [")));
   expect(breakdown.match(/platform: "(\w+)"/g)).toEqual(['platform: "Instagram"', 'platform: "TikTok"', 'platform: "Facebook"', 'platform: "Snapchat"']);
 });
+
+it("F1: apiCalls.total counts Facebook and Snapchat too, so a Snapchat-only range is not 0", () => {
+  expect(SRC).toContain("total: instagramPosts + tiktokPosts + facebookPosts + snapchatPosts,");
+});

@@ -157,7 +157,7 @@ export function VaBrandApprovalCard({
         post.premiumRail
           ? approveSpendsCreditsCopy({
               audience: "reviewer",
-              credits: premiumApproveCreditsForPlatforms(post.platforms.map((p) => p.platform)),
+              credits: premiumApproveCreditsForPlatforms(post.platforms.map((p) => p.platform), post.facebookCrosspostUnits ?? 0),
             })
           : null
       }

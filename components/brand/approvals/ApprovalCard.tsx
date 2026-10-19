@@ -326,7 +326,7 @@ export function ApprovalCard({ post, onApprove, onReject }: ApprovalCardProps) {
         post.premiumRail
           ? approveSpendsCreditsCopy({
               audience: "reviewer",
-              credits: premiumApproveCreditsForPlatforms(post.targets.map((t) => t.connectedAccount?.platform ?? "")),
+              credits: premiumApproveCreditsForPlatforms(post.targets.map((t) => t.connectedAccount?.platform ?? ""), post.facebookCrosspostUnits ?? 0),
             })
           : null
       }

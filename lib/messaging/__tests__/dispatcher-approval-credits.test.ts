@@ -139,6 +139,15 @@ describe("notifyApprovalRequest carries the approval price", () => {
     expect(discordSend.mock.calls[0][1].approveCredits).toBe(0.5);
   });
 
+  it("M2: an Instagram -> Facebook crosspost the deal turns on adds its unit, as the debit charges it", async () => {
+    scheduledPostFindUnique.mockResolvedValue({ premiumRail: true, campaign: { boostedFacebookCrosspost: true }, targets: [
+      { igFacebookCrosspost: null, connectedAccount: { platform: "INSTAGRAM", provider: "PARTNER", swelloAccountMapping: { facebookLinked: true } } },
+      { igFacebookCrosspost: null, connectedAccount: { platform: "SNAPCHAT", provider: "PARTNER", swelloAccountMapping: null } },
+    ] });
+    await notifyApprovalRequest(postFixture());
+    expect(discordSend.mock.calls[0][1].approveCredits).toBe(premiumApproveCredits(3));
+  });
+
   it("a FREE post carries no price — the surfaces render nothing", async () => {
     scheduledPostFindUnique.mockResolvedValue(railRow(false, 3));
 
