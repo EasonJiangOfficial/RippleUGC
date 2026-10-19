@@ -98,6 +98,14 @@ describe("CreditCalculator", () => {
     expect(screen.getByTestId("calculator-total")).toHaveTextContent("120 credits / month");
     expect(screen.getByText(/Included deals are not charged here/)).toBeInTheDocument();
   });
+  it("offers Snapchat unticked; ticking it adds 0.5 per video in Boosted", () => {
+    render(<CreditCalculator />);
+    const snap = screen.getByLabelText("Snapchat");
+    expect(snap).not.toBeChecked();
+    expect(screen.getByTestId("calculator-total")).toHaveTextContent("60 credits / month");
+    fireEvent.click(snap);
+    expect(screen.getByTestId("calculator-total")).toHaveTextContent("75 credits / month");
+  });
   it("refuses no destinations and recovers after a selection", () => {
     render(<CreditCalculator />);
     for (const label of ["TikTok", "Instagram", "YouTube", "Facebook"]) fireEvent.click(screen.getByLabelText(label));

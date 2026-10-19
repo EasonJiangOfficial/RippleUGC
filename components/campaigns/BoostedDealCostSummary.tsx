@@ -54,9 +54,6 @@ import {
 } from "@/lib/plan/boosted-campaigns";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
-import { FREE_BOOSTED_PLATFORMS } from "@/lib/swello/free-platforms";
-import { platformDisplayName } from "@/lib/platform-display";
-
 
 /** `0.5 -> "$0.50"`. 1 credit is exactly $1.00 (lib/credits/cash-value.ts). */
 /* The dollar equivalent used to sit beside every credit figure here ("30
@@ -296,13 +293,6 @@ export function BoostedDealCostSummary({ footnote, quote }: BoostedDealCostSumma
       <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
         <span className="font-mono tabular-nums">{PREMIUM_POST_CREDITS}</span>{" "}
         credits per platform, per post
-      </span>
-      {/* Free Boosted platforms (Swello's unmetered ones) are never billed.
-          A rate fact like the chip above, shown on every deal: the wizard
-          runs before any partner account is attached (admins attach them
-          later), so there is no per-deal platform list to narrow it by. */}
-      <span data-testid="boosted-free-platforms" className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
-        {FREE_BOOSTED_PLATFORMS.map(platformDisplayName).join(", ")} posts are free
       </span>
       {footnote && (
         <span

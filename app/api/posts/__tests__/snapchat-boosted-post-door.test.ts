@@ -1,6 +1,7 @@
 /**
- * POST /api/posts and Boosted Snapchat (D1, D2): Snapchat is free and
- * Boosted-only. Runs the real charge engine, so "free" is a ledger fact.
+ * POST /api/posts and Boosted Snapchat (D1): Snapchat costs 0.5 like every
+ * platform (owner 2026-10-19) and is Boosted-only. Runs the real charge
+ * engine, so the price is a ledger fact.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 // Per-deal Boosted coverage (owner 2026-10-19) has its own suites; covered here.
@@ -233,17 +234,17 @@ afterEach(() => {
 });
 
 describe("Boosted Snapchat at the POST door", () => {
-  it("charges only the paid platforms of a mixed post", async () => {
+  it("charges every platform of a mixed post, Snapchat included", async () => {
     const res = await POST(req([ACCOUNT_ID, SNAP_ID]));
     expect(res.status).toBe(201);
-    expect(netCharged()).toBe(PREMIUM);
+    expect(netCharged()).toBe(2 * PREMIUM);
     const data = scheduledPost.create.mock.calls[0][0].data as { targets: { create: Record<string, unknown>[] } };
     expect(data.targets.create.find(t => t.connectedAccountId === SNAP_ID)).toEqual({ connectedAccountId: SNAP_ID, status: "SCHEDULED" });
   });
-  it("creates a Snapchat-only post and charges nothing", async () => {
+  it("creates a Snapchat-only post and charges one unit", async () => {
     const res = await POST(req([SNAP_ID]));
     expect(res.status).toBe(201);
-    expect(netCharged()).toBe(0);
+    expect(netCharged()).toBe(PREMIUM);
   });
   it("refuses Snapchat on the normal rail before any write", async () => {
     const res = await POST(req([ACCOUNT_ID, SNAP_ID], false));

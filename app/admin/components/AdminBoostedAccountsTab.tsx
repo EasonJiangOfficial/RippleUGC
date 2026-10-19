@@ -47,6 +47,10 @@ import {
   PARTNER_PROVIDER,
   normalizePartnerHandle,
 } from "@/lib/connected-account/admin-connect";
+import { platformDisplayName } from "@/lib/platform-display";
+
+/** Instagram's trial-reel state from the posting service (null = not reported yet). */
+const trialReelState = (eligible: boolean | null | undefined) => eligible === true ? "on" : eligible === false ? "off" : "unknown";
 
 const PARTNER_PLATFORM_LABEL: Record<(typeof PARTNER_HANDLE_PLATFORMS)[number], string> = {
   INSTAGRAM: "Instagram",
@@ -791,7 +795,7 @@ export default function AdminBoostedAccountsTab() {
                   {detail.creatorAccounts.some(a => a.provider === PARTNER_PROVIDER && a.campaignId === detail.campaignId && !a.disconnectedAt) ? (
                     <ul className="mt-2 flex flex-wrap gap-2">
                       {detail.creatorAccounts.filter(a => a.provider === PARTNER_PROVIDER && a.campaignId === detail.campaignId && !a.disconnectedAt).map(a => (
-                        <li key={a.id} className="rounded border border-themed px-2 py-1 text-xs break-all">{a.platform} · @{a.username}</li>
+                        <li key={a.id} className="rounded border border-themed px-2 py-1 text-xs break-all">{platformDisplayName(a.platform)} · @{a.username}{a.platform === "INSTAGRAM" ? ` · Trial reels: ${trialReelState(a.swelloTrialReelEligible)}` : ""}</li>
                       ))}
                     </ul>
                   ) : detail.creatorAccountsUnavailable || detail.campaignUnavailable ? (
@@ -852,7 +856,7 @@ export default function AdminBoostedAccountsTab() {
                         </option>
                         {attachableAccounts.map((a) => (
                           <option key={a.id} value={a.id}>
-                          {a.platform} · @{a.username}
+                          {platformDisplayName(a.platform)} · @{a.username}
                           {youtubeRouteLabel(a)}
                           {a.provider === PARTNER_PROVIDER ? " · partner" : ""}
                           {a.campaignId ? " (currently on another campaign)" : ""}
@@ -995,7 +999,7 @@ export default function AdminBoostedAccountsTab() {
                       const current = recorded?.valid ? recorded : null;
                       const sources = detail.creatorAccounts.filter(a => a.provider === "POST_FOR_ME" && a.platform === metricPlatform && !a.disconnectedAt);
                       return <div key={key} className="rounded-lg border border-themed p-3 space-y-2">
-                        <p className="text-sm text-themed">@{target.username} · {metricPlatform}</p>
+                        <p className="text-sm text-themed">@{target.username} · {platformDisplayName(metricPlatform)}</p>
                         {current && <p className="text-xs text-themed-muted">Verified source: @{current.sourceAccount.username}</p>}
                         {recorded && !recorded.valid && <p className="text-xs text-[var(--color-warning)]">Recorded source @{recorded.sourceAccount.username} is {recorded.invalidReason === "REVOKED" ? "revoked" : "stale"} and is not used.</p>}
                         <div className="flex flex-wrap gap-2">
@@ -1010,6 +1014,10 @@ export default function AdminBoostedAccountsTab() {
                       </div>;
                     });
                   })}
+                  {/* Snapchat has no views source, so it is never offered here; say so. */}
+                  {(detail?.creatorAccounts ?? []).filter(a => a.provider === PARTNER_PROVIDER && a.platform === "SNAPCHAT" && a.campaignId === detail.campaignId && !a.disconnectedAt).map(a => (
+                    <p key={a.id} data-testid="analytics-snapchat-note" className="text-xs text-themed-dim">@{a.username} · Snapchat views are not tracked yet.</p>
+                  ))}
                 </div>
               )}
 
@@ -1039,7 +1047,6 @@ export default function AdminBoostedAccountsTab() {
                       </label>
                       <p className="text-xs text-themed-muted">{account.swelloFacebookLinked === true ? "Facebook page linked." : account.swelloFacebookLinked === false ? "No linked Facebook page." : "Facebook page link not confirmed. Refresh after checking the posting provider."} This setting does not connect a page.</p>
                       {account.boostedFacebookCrosspost === true && account.swelloFacebookLinked !== true && <p className="text-xs text-themed-muted">Waiting for the Facebook link in Swello. Posts go to Instagram only.</p>}
-                      <p className="text-xs text-themed-muted">Trial reels: {account.swelloTrialReelEligible === true ? "on" : account.swelloTrialReelEligible === false ? "off" : "unknown"}</p>
                       <div className="pt-3 mt-3 border-t border-themed space-y-2">
                         <div className="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)_auto] sm:items-end">
                           <label className="text-xs text-themed-muted">
@@ -1087,6 +1094,27 @@ export default function AdminBoostedAccountsTab() {
                 </div>
               )}
 
+              {/* Every live partner account on this deal, including ones the
+                  posting-service sync imported (those have no audit row). */}
+              {selectedCampaign?.boosted !== false && (
+                <div className="border-t border-themed pt-4" data-testid="deal-partner-accounts">
+                  <p className={labelCls}>Accounts on this deal</p>
+                  {detail.creatorAccounts.some(a => a.provider === PARTNER_PROVIDER && a.campaignId === detail.campaignId && !a.disconnectedAt) ? (
+                    <ul className="space-y-1.5">
+                      {detail.creatorAccounts.filter(a => a.provider === PARTNER_PROVIDER && a.campaignId === detail.campaignId && !a.disconnectedAt).map(a => (
+                        <li key={a.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg border border-themed px-3 py-2 text-sm text-themed">
+                          <span className="min-w-0 break-all">{platformDisplayName(a.platform)} · @{a.username}</span>
+                          {a.platform === "INSTAGRAM" && <span className="text-xs text-themed-muted">Trial reels: {trialReelState(a.swelloTrialReelEligible)}</span>}
+                          {a.platform === "SNAPCHAT" && <span className="text-xs text-themed-muted">Views not tracked yet</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-themed-dim">{detail.creatorAccountsUnavailable || detail.campaignUnavailable ? "Partner accounts could not be checked." : "No partner accounts on this deal yet."}</p>
+                  )}
+                </div>
+              )}
+
               {/* Audit trail */}
               <div className="border-t border-themed pt-4">
                 <p className={labelCls}>
@@ -1113,7 +1141,7 @@ export default function AdminBoostedAccountsTab() {
                     <div className="space-y-2 sm:hidden">
                       {detail.connections.map(c => {
                         const account = detail.creatorAccounts.find(a => a.id === c.connectedAccountId);
-                        const label = account ? `${account.platform} · @${account.username}` : c.connectedAccountId;
+                        const label = account ? `${platformDisplayName(account.platform)} · @${account.username}` : c.connectedAccountId;
                         const live = c.detachedAt === null;
                         return <div key={c.id} className="rounded-lg border border-themed p-3 text-xs space-y-1 text-themed-muted">
                           <p className="break-all text-sm text-themed">{label}</p>
@@ -1141,7 +1169,7 @@ export default function AdminBoostedAccountsTab() {
                             (a) => a.id === c.connectedAccountId,
                           );
                           const label = account
-                            ? `${account.platform} · @${account.username}`
+                            ? `${platformDisplayName(account.platform)} · @${account.username}`
                             : c.connectedAccountId;
                           const live = c.detachedAt === null;
                           return (

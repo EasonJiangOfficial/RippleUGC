@@ -293,7 +293,7 @@ export interface UsageData {
     redis: { queuedJobs: number; estimatedCost: number };
     email: { usersWithFailedPosts: number; estimatedCost: number };
   };
-  apiCalls: { instagram: number; tiktok: number; youtube?: number; total: number };
+  apiCalls: { instagram: number; tiktok: number; facebook?: number; snapchat?: number; youtube?: number; total: number };
   activeUsers: { last7d: number; last30d: number };
   totalMonthlyCost: number;
   stripeRevenue: number;

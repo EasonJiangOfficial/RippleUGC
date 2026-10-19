@@ -29,6 +29,10 @@ export interface BoostedLimits {
   /** Swello's own lead floor. Ripple's 3-hour rule (lead-time.ts) is stricter and still applies. */
   readonly minLeadHours: number;
   readonly maxDaysOut: number;
+  /** Swello's `stale_after_hours`: a post still not out this long after its
+   * time will not go out. Optional so older literals keep compiling; absent
+   * reads as 24 (the value Swello returned on 2026-10-19). */
+  readonly staleAfterHours?: number;
   /** Where these values came from on this read. */
   readonly source: "live" | "cached" | "fallback";
 }
@@ -48,6 +52,7 @@ export const LAST_KNOWN_BOOSTED_LIMITS: BoostedLimits = {
   timezone: "America/New_York",
   minLeadHours: 2,
   maxDaysOut: 120,
+  staleAfterHours: 24,
   source: "fallback",
 };
 

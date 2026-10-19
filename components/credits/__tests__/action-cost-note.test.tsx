@@ -165,12 +165,12 @@ describe("PremiumPostCostNote", () => {
     expect(note.textContent).not.toContain("0 credits");
   });
 
-  it("D2: accounts selected but none billable (Snapchat only) is free, not the floor", async () => {
+  it("a Snapchat-only selection is priced as one platform, never free (owner 2026-10-19)", async () => {
     stubBalance(METERED);
-    render(<PremiumPostCostNote partnerRail boostLive platformCount={0} selectedCount={1} />);
+    render(<PremiumPostCostNote partnerRail boostLive platformCount={1} selectedCount={1} />);
     const note = await screen.findByTestId("premium-post-cost-note");
-    expect(note.textContent).toContain("costs no credits");
-    expect(note.textContent).not.toContain("3 credits");
+    expect(note.textContent).toContain("3 credits for the 1 platform");
+    expect(note.textContent).not.toMatch(/no credits|free/i);
   });
 
   it("quotes the per-platform RATE alone when the count is unknowable", async () => {
@@ -267,12 +267,12 @@ describe("PremiumPostCostSuffix — the label agrees with the billing module", (
     expect(label.textContent).not.toContain("0 credits");
   });
 
-  it("D2: a Snapchat-only selection labels the button Free", async () => {
+  it("a Snapchat-only selection labels the button with its price, never Free", async () => {
     stubBalance(METERED);
-    render(<PremiumPostCostSuffix partnerRail boostLive platformCount={0} selectedCount={1} />);
+    render(<PremiumPostCostSuffix partnerRail boostLive platformCount={1} selectedCount={1} />);
     const label = await screen.findByTestId("premium-post-cost-label");
-    expect(label.textContent).toContain("Free");
-    expect(label.textContent).not.toContain("credits");
+    expect(label.textContent).toContain("3 credits");
+    expect(label.textContent).not.toContain("Free");
   });
 
   it("⛳ a PENDING boost puts NO charge on the button", async () => {

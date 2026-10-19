@@ -12,6 +12,8 @@ export const swelloMappingStatusSchema = z.object({
     accounts: z.array(z.object({
       id: z.string(), platform: z.string(), username: z.string().nullable(),
       state: z.enum(["ready", "waiting", "disconnected"]), reason: z.string().nullable(),
+      // Instagram only: whether Swello lets this account post trial reels (null = not reported yet).
+      trialReelEligible: z.boolean().nullable().optional(),
     })),
   }).nullable(),
 });

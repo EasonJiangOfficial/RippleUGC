@@ -6,6 +6,7 @@ import { swelloScheduleDispatchConfig } from "./config";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { SNAPCHAT_NOT_LANDED, SNAPCHAT_NOT_LANDED_COPY, SNAPCHAT_NOT_LANDED_PLAIN_COPY } from "./snapchat-not-landed";
 
 type VisiblePost = {
   id: string; userId: string; campaignId: string | null; publishTransport?: string | null;
@@ -27,6 +28,11 @@ export type SwelloTargetDetail = {
   providerPermalink: string | null;
   providerPostedAt: string | null;
   providerObservedAt: string | null;
+  /** Ripple's own settlement sentence for this target (a Snapchat post that
+   * never landed), else null. */
+  providerNote?: string | null;
+  /** Snapchat only: this account's share is already back on the ledger. */
+  shareRefunded?: boolean;
 };
 
 /** Read only after the caller's post/role scope. Recheck current ownership and
@@ -52,7 +58,7 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[], req
       id: true, state: true, revision: true, requestHash: true, authorizationSnapshot: true, remoteAccountId: true, remotePostId: true, remoteContentId: true,
       attemptToken: true, version: true, confirmationWarningEvidence: true,
       confirmationAttempt: { select: { id: true } },
-      scheduledPostId: true, remoteScheduledFor: true, remoteStatus: true, remoteUrl: true, remotePostedAt: true, remoteObservedAt: true,
+      scheduledPostId: true, remoteScheduledFor: true, remoteStatus: true, refusalCode: true, remoteUrl: true, remotePostedAt: true, remoteObservedAt: true,
       accountMapping: { select: { id: true, platform: true, remoteAccountId: true, connectedAccountId: true, connectedAccount: { select: { platform: true, provider: true, providerAccountId: true, platformUserId: true, scheduledPosts: { where: { scheduledPostId: { in: scopes.map(p => p.id) } }, select: { id: true, scheduledPostId: true, status: true, publishedAt: true, providerPostId: true } } } } } },
     },
     orderBy: [{ revision: "desc" }, { createdAt: "desc" }, { id: "desc" }],
@@ -62,6 +68,10 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[], req
     select: { action: true, scheduledPostId: true, accountMappingId: true, remoteAccountId: true, remoteContentId: true, remotePostId: true, requestBody: true, requestHash: true, remoteScheduledFor: true, revision: true },
     orderBy: [{ revision: "desc" }, { id: "desc" }],
   }) : [];
+  // Snapchat rows only (owner 2026-10-19): whose share came back, under the key
+  // every share refund uses (lib/swello/snapchat-not-landed.ts).
+  const snapchatIds = rows.filter(row => row.accountMapping.platform === "SNAPCHAT").map(row => `swello:share:${row.id}`);
+  const refunded = new Set(snapchatIds.length ? (await prisma.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: snapchatIds } }, select: { idempotencyKey: true } })).map(entry => entry.idempotencyKey) : []);
   const seen = new Set<string>();
   for (const row of rows) {
     const accountId = row.accountMapping.connectedAccountId;
@@ -110,6 +120,12 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[], req
       providerPermalink: status === "posted" ? safeSwelloPostUrl(row.remoteUrl, binding.platform.toLowerCase()) : null,
       providerPostedAt: status === "posted" ? row.remotePostedAt!.toISOString() : null,
       providerObservedAt: status ? row.remoteObservedAt!.toISOString() : null,
+      ...(binding.platform === "SNAPCHAT" ? {
+        // "The credits are back" only when the ledger says so (an exempt or
+        // unfunded post held nothing; the activity log has the full reason).
+        providerNote: target.status === "FAILED" && row.refusalCode === SNAPCHAT_NOT_LANDED ? (refunded.has(`swello:share:${row.id}`) ? SNAPCHAT_NOT_LANDED_COPY : SNAPCHAT_NOT_LANDED_PLAIN_COPY) : null,
+        shareRefunded: refunded.has(`swello:share:${row.id}`),
+      } : {}),
     });
     result.set(row.scheduledPostId, times);
   }

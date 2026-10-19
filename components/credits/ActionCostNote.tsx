@@ -180,7 +180,7 @@ export function PremiumPostCostSuffix({
   readonly partnerRail: boolean;
   readonly boostLive: boolean;
   readonly platformCount: number | null;
-  /** Accounts selected; with none billable (Snapchat only) the post is free. */
+  /** Accounts selected (see premiumPostTotalCredits). */
   readonly selectedCount?: number;
   readonly testId?: string;
 }) {
@@ -195,13 +195,6 @@ export function PremiumPostCostSuffix({
   if (!partnerRail || !boostLive || !balance?.metered) return null;
   const total = premiumPostTotalCredits(balance.postCostCredits, platformCount, selectedCount);
   if (total === null) return null;
-  if (total === 0) {
-    return (
-      <span data-testid={testId} className="ml-1">
-        {"\u00b7 Free"}
-      </span>
-    );
-  }
   return (
     // `ml-1` rather than a leading space: the button is a flex row, so a
     // leading text-node space collapses and the label reads "Post· 2 credits".
@@ -221,7 +214,7 @@ export function PremiumPostCostNote({
   className,
   testId = "premium-post-cost-note",
 }: {
-  /** Accounts selected; with none billable (Snapchat only) the post is free. */
+  /** Accounts selected (see premiumPostTotalCredits). */
   readonly selectedCount?: number;
   /** `isPartnerRailCampaign(deal)`. False renders nothing: a normal deal posts
    *  through the API for free on every plan, and a price on that would be a
@@ -265,13 +258,6 @@ export function PremiumPostCostNote({
 
   const count = platformCount === null ? null : Math.max(1, Math.trunc(platformCount));
   const total = premiumPostTotalCredits(unit, platformCount, selectedCount);
-  if (total === 0) {
-    return (
-      <p className={cn(NOTE, className)} data-testid={testId}>
-        Snapchat posting is free, so this post costs no credits.
-      </p>
-    );
-  }
   const taken = chargedOnApproval
     ? "taken when it is approved"
     : "taken when it is scheduled";

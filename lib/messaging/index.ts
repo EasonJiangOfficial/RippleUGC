@@ -79,7 +79,7 @@ class ApprovalClaimLostError extends Error {
 import { resolveMessagingSourceCampaignId } from "./source-campaign";
 import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
-import { premiumApproveCreditsForPlatforms } from "@/lib/plan/premium-rail";
+import { FACEBOOK_CROSSPOST_TARGET_SELECT, facebookCrosspostUnits, premiumApproveCreditsForPlatforms } from "@/lib/plan/premium-rail";
 import { boostedDealUncoveredMessage } from "@/lib/plan/boosted-campaigns";
 import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 
@@ -240,10 +240,10 @@ export async function notifyApprovalRequest(
   try {
     const row = await prisma.scheduledPost.findUnique({
       where: { id: post.id },
-      select: { premiumRail: true, targets: { select: { connectedAccount: { select: { platform: true } } } } },
+      select: { premiumRail: true, campaign: { select: { boostedFacebookCrosspost: true } }, targets: { select: FACEBOOK_CROSSPOST_TARGET_SELECT } },
     });
     if (row?.premiumRail) {
-      approveCredits = premiumApproveCreditsForPlatforms(row.targets.map((t) => t.connectedAccount.platform));
+      approveCredits = premiumApproveCreditsForPlatforms(row.targets.map((t) => t.connectedAccount.platform), facebookCrosspostUnits(row.targets, row.campaign?.boostedFacebookCrosspost === true));
     }
   } catch (err) {
     console.warn("[messaging] Failed to price the approval (no cost shown):", err);

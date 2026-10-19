@@ -19,3 +19,16 @@ it("ignores an old campaign status and mapping response after selection changes"
  await act(async () => finishPost(response({ id: "old", campaignId: "c1", remoteCreatorId: 72 })));
  expect(fetcher).toHaveBeenCalledTimes(3); expect(screen.queryByText(/Identity verified/)).toBeNull();
 });
+it("labels mapped accounts by platform name, shows Instagram trial-reel state, and no stale 'not enabled' footer", async () => {
+ fetcher.mockResolvedValue(response({ ...ready, mapping: { remoteCreatorId: 72, revoked: false, lastSyncedAt: null, accounts: [
+  { id: "m-ig", platform: "INSTAGRAM", username: "kentinvests", state: "ready", reason: null, trialReelEligible: true },
+  { id: "m-ig2", platform: "INSTAGRAM", username: "kentclips", state: "ready", reason: null, trialReelEligible: null },
+  { id: "m-sc", platform: "SNAPCHAT", username: "kenthustles", state: "ready", reason: null, trialReelEligible: null },
+ ] } }));
+ render(<AdminSwelloMapping campaignId="c1" />);
+ expect(await screen.findByText("Snapchat @kenthustles")).toBeTruthy();
+ expect(screen.getByText("Instagram @kentinvests")).toBeTruthy();
+ expect(screen.queryByText(/SNAPCHAT|INSTAGRAM/)).toBeNull();
+ expect(screen.getAllByTestId("swello-mapping-trial-reels").map(n => n.textContent)).toEqual(["Trial reels: on", "Trial reels: unknown"]);
+ expect(screen.queryByText(/Boosted publishing has not been enabled/)).toBeNull();
+});

@@ -32,6 +32,7 @@ import { timeAgo } from "@/lib/relative-time";
 import { BOOSTED_MIN_LEAD_MINUTES, boostedFreezeLockReason, HELD_BOOSTED_MIN_LEAD_MINUTES } from "@/lib/scheduling/lead-time";
 import { isSwelloEditUnconfirmed, SWELLO_EDIT_LOCKED, SWELLO_EDIT_UNCONFIRMED } from "@/lib/swello/edit-response";
 import { BoostedMark } from "@/components/posts/BoostedMark";
+import { SnapchatTargetNote } from "@/components/posts/SnapchatTargetNote";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
 import { boostedSaveNotice, heldApproval, SwelloSubmissionStatus, swelloSubmissionLabel, WaitingForApprovalChip, type SwelloConfirmOutcome } from "@/components/posts/SwelloSubmissionStatus";
@@ -94,6 +95,9 @@ interface PostTarget {
   readonly remoteScheduledFor?: string | null;
   readonly providerStatus?: string | null;
   readonly providerPermalink?: string | null;
+  /** Snapchat (Boosted): Ripple's settlement sentence and whether its share is back. */
+  readonly providerNote?: string | null;
+  readonly shareRefunded?: boolean;
   readonly platformPostId: string | null;
   readonly status: string;
   readonly publishedAt: string | null;
@@ -1851,6 +1855,13 @@ export default function PostDetailPage() {
                     linkId={target.linkId}
                     onUnlinked={() => fetchPost()}
                   />
+                )}
+
+                {/* Snapchat (Boosted): Ripple's "didn't post" sentence, and the
+                    admin-only refund for a post Snapchat hides. Last, so it
+                    takes its own full-width line under the row. */}
+                {target.connectedAccount.platform.toUpperCase() === "SNAPCHAT" && post.publishTransport === "SWELLO" && target.shareRefunded !== undefined && (
+                  <SnapchatTargetNote postId={post.id} target={target} onRefunded={() => fetchPost().catch(() => {})} />
                 )}
               </div>
             );

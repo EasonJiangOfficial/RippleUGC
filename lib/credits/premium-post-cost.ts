@@ -42,7 +42,7 @@ export function premiumPostTotalCredits(
   unitCredits: number,
   platformCount: number | null,
   /** Accounts actually selected. When some are selected but none is billable
-   *  (Snapchat only, D2), the post is free: 0, not the one-platform floor. */
+   *  (no such platform today, see free-platforms.ts), the total is 0. */
   selectedCount?: number,
 ): number | null {
   if (platformCount === null) return null;

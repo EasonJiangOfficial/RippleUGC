@@ -136,29 +136,47 @@ it.each(["version", "total", "allocation"])("persisted parser fails closed on co
   expect(f.debit).toHaveBeenCalledOnce();
 });
 
-// ─── D2 Snapchat is free; D5 an ineligible trial reel is refused, never billed ──
-it("a Snapchat-only post debits nothing: the funded stamp requires 0 with a 0 billing share", async () => {
-  f.source.targets = [{ targetId: "sc", connectedAccountId: "sc", accountMappingId: "sc", remoteAccountId: 747, platform: "SNAPCHAT" }];
+// ─── Snapchat costs 0.5 like every platform (owner 2026-10-19); D5 an ineligible trial reel is refused, never billed ──
+const SNAP = { targetId: "sc", connectedAccountId: "sc", accountMappingId: "sc", remoteAccountId: 747, platform: "SNAPCHAT" };
+it("a Snapchat-only post debits 0.5 at authorization: one billed unit", async () => {
+  f.source.targets = [SNAP];
   expect(await run()).toMatchObject({ operationIds: ["op-sc"], replayed: false });
-  expect(f.debit).not.toHaveBeenCalled();
-  expect(f.stamp.credit).toEqual({ accountId: "credit", required: 0, charged: 0, refunded: 0, billing: { version: 1, rateVersion: 3, targetCredits: { sc: 0 } } });
+  expect(f.debit).toHaveBeenCalledOnce();
+  expect(f.debit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ unitCount: 1 }));
+  expect(f.stamp.credit).toMatchObject({ accountId: "credit", required: 0.5, billing: { version: 1, rateVersion: 3, targetCredits: { sc: 0.5 } } });
   expect(parseSwelloScheduleAuthorization(f.stamp)).not.toBeNull();
-  expect(await run()).toMatchObject({ replayed: true });
+});
+it("a post whose only target is a refused trial reel debits nothing: the funded stamp requires 0 with a 0 billing share", async () => {
+  settle.refuse.mockClear();
+  f.source.targets = [{ ...f.source.targets[0], trialReel: true, trialReelRefused: true }];
+  await run();
+  expect(f.debit).not.toHaveBeenCalled();
+  expect(f.stamp.credit).toEqual({ accountId: "credit", required: 0, charged: 0, refunded: 0, billing: { version: 1, rateVersion: 3, targetCredits: { ig: 0 } } });
+  expect(parseSwelloScheduleAuthorization(f.stamp)).not.toBeNull();
 });
 it("a required-0 stamp WITHOUT billing on a funded account is not authority", async () => {
-  f.source.targets = [{ targetId: "sc", connectedAccountId: "sc", accountMappingId: "sc", remoteAccountId: 747, platform: "SNAPCHAT" }];
+  settle.refuse.mockClear();
+  f.source.targets = [{ ...f.source.targets[0], trialReel: true, trialReelRefused: true }];
   await run();
   const { billing: _billing, ...credit } = f.stamp.credit;
   expect(parseSwelloScheduleAuthorization({ ...f.stamp, credit })).toBeNull();
 });
-it("Instagram + Facebook + Snapchat charges Instagram's two units only", async () => {
-  f.source.targets = [f.source.targets[0], { targetId: "sc", connectedAccountId: "sc", accountMappingId: "sc", remoteAccountId: 747, platform: "SNAPCHAT" }];
+it("Instagram + Facebook + Snapchat charges three units: 1.5 credits", async () => {
+  f.source.targets = [f.source.targets[0], SNAP];
   await run();
-  expect(f.debit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ unitCount: 2 }));
-  expect(f.stamp.credit).toMatchObject({ required: 1, billing: { targetCredits: { ig: 1, sc: 0 } } });
+  expect(f.debit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ unitCount: 3 }));
+  expect(f.stamp.credit).toMatchObject({ required: 1.5, billing: { targetCredits: { ig: 1, sc: 0.5 } } });
 });
-it("a legacy pre-funded post holds one unit per billable target, Snapchat none", async () => {
-  f.source.targets = [f.source.targets[1], { targetId: "sc", connectedAccountId: "sc", accountMappingId: "sc", remoteAccountId: 747, platform: "SNAPCHAT" }];
+it("a legacy pre-funded post holds one unit per target, Snapchat included", async () => {
+  f.source.targets = [f.source.targets[1], SNAP];
+  f.funding = f.charged = 1;
+  await run();
+  expect(f.debit).not.toHaveBeenCalled();
+  expect(f.stamp.credit).toEqual({ accountId: "credit", required: 1, charged: 1, refunded: 0 });
+  expect(parseSwelloScheduleAuthorization(f.stamp)).not.toBeNull();
+});
+it("M1: a post pre-funded while Snapchat was free keeps its historic 0.5 charge, never FUNDING_CHANGED", async () => {
+  f.source.targets = [f.source.targets[1], SNAP];
   f.funding = f.charged = 0.5;
   await run();
   expect(f.debit).not.toHaveBeenCalled();

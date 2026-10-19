@@ -386,17 +386,38 @@ export function mayBeOfferedPremiumRail(plan: PrismaPlan): boolean {
 export type ApproveCreditAudience = "anonymous" | "reviewer" | "creator";
 
 /** `PREMIUM_POST` is 0.5 credits per platform target. Floor is one platform,
- * except a selection with no billable target (Snapchat only, D2): that is 0.
+ * except a selection with no billable target (none today: every Boosted
+ * platform is billed): that is 0.
  * `selectedCount` is how many targets the post has. */
 export function premiumApproveCredits(platformCount: number, selectedCount?: number): number {
   if (selectedCount !== undefined && selectedCount > 0 && Math.trunc(platformCount) <= 0) return 0;
   return PREMIUM_RAIL_CREDIT_COST * Math.max(1, Math.trunc(platformCount));
 }
 
-/** The approve price for a post's target platforms: free platforms
- * (Snapchat) are never billed. */
-export function premiumApproveCreditsForPlatforms(platforms: readonly string[]): number {
-  return premiumApproveCredits(billableBoostedTargetCount(platforms), platforms.length);
+/** The approve price for a post's target platforms (see free-platforms.ts),
+ * plus one unit per billed Instagram -> Facebook crosspost (`facebookUnits`,
+ * from `facebookCrosspostUnits`), as the authorization debit charges it. */
+export function premiumApproveCreditsForPlatforms(platforms: readonly string[], facebookUnits = 0): number {
+  return premiumApproveCredits(billableBoostedTargetCount(platforms) + facebookUnits, platforms.length);
+}
+
+/** Selects the rows `facebookCrosspostUnits` reads. Spread into a target select. */
+export const FACEBOOK_CROSSPOST_TARGET_SELECT = {
+  igFacebookCrosspost: true,
+  connectedAccount: { select: { platform: true, provider: true, swelloAccountMapping: { select: { facebookLinked: true } } } },
+} as const;
+
+/** How many Instagram targets carry a billed Facebook crosspost: an explicit
+ * choice, or else (null) the UGC deal default, and only where the Page is
+ * linked (schedule-snapshot.ts downgrades an unlinked one, unbilled). Display
+ * only: the server decides at authorization. */
+export function facebookCrosspostUnits(
+  targets: readonly { igFacebookCrosspost: boolean | null; connectedAccount: { platform: string; provider: string; swelloAccountMapping: { facebookLinked: boolean | null } | null } | null }[],
+  dealFacebookCrosspost: boolean,
+): number {
+  return targets.filter(t => t.connectedAccount?.platform === "INSTAGRAM" && t.connectedAccount.provider === "PARTNER"
+    && t.connectedAccount.swelloAccountMapping?.facebookLinked === true
+    && (t.igFacebookCrosspost ?? dealFacebookCrosspost)).length;
 }
 
 export function approveSpendsCreditsCopy(args: {
@@ -410,12 +431,10 @@ export function approveSpendsCreditsCopy(args: {
         "They will not get those credits back from this page."
       );
     case "reviewer":
-      if (args.credits === 0) return "Approving spends no credits: Snapchat posting is free.";
       return args.credits != null
         ? `Approving spends ${premiumRailCredits(args.credits)} from this creator. Charged now, not at publish.`
         : "Approving spends this creator's credits for a boosted post. Charged now, not at publish.";
     case "creator":
-      if (args.credits === 0) return "Approving spends no credits: Snapchat posting is free.";
       return args.credits != null
         ? `Approving spends ${premiumRailCredits(args.credits)}. Charged when you approve.`
         : "Approving spends your boosted credits. Charged when you approve.";

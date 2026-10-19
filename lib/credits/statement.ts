@@ -102,8 +102,8 @@ export function describeCreditEntry(row: {
           return "Video edit";
         case "PREMIUM_POST":
           return row.unitCount && row.unitCount > 1
-            ? `Premium post to ${row.unitCount} platforms`
-            : "Premium post";
+            ? `Boosted post to ${row.unitCount} platforms`
+            : "Boosted post";
         case "BOOSTED_CAMPAIGN":
           return "Boosted campaign";
         case "POST":

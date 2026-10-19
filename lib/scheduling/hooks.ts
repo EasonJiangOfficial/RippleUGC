@@ -68,7 +68,6 @@ import { createNotification } from "@/lib/notification-service";
 import { loadCampaignBoosted, type PublishDestination } from "./destination";
 import type { Plan } from "@prisma/client";
 import type { ScheduleIntent, ScheduleOrigin } from "./types";
-import { billableBoostedTargetCount, FREE_BOOSTED_PLATFORMS } from "@/lib/swello/free-platforms";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // WHAT A POST COSTS, AND WHICH ROWS ARE POSTS
@@ -601,13 +600,7 @@ async function premiumPostUnitCount(
   const count = await intent.tx.postTarget.count({
     where: { scheduledPostId: postId },
   });
-  if (count === 0) return 1;
-  // Free Boosted platforms (Snapchat, D2) are never billed: a post whose every
-  // target is free counts 0. No targets at all keeps the one-platform floor.
-  const free = await intent.tx.postTarget.count({
-    where: { scheduledPostId: postId, connectedAccount: { platform: { in: [...FREE_BOOSTED_PLATFORMS] } } },
-  });
-  return count - free;
+  return Math.max(1, count);
 }
 
 /**
@@ -894,9 +887,6 @@ export async function recordScheduledPostsCreated(
       chargeKey = paidEntry.key;
     }
     const unitCount = await premiumPostUnitCount(intent, postId);
-    // Every target is a free Boosted platform (Snapchat, D2): nothing to debit,
-    // and priceCredits refuses a 0 unit count.
-    if (unitCount === 0) continue;
     const debit = await debitCreditsInTx(tx, {
       userId: intent.userId,
       plan,
@@ -1247,16 +1237,9 @@ export async function reconcilePremiumPostCharge(args: {
   // is nothing to correct in either direction.
   if (net === 0) return { charged: 0, refunded: 0, netCredits: 0 };
 
-  // Free Boosted platforms (Snapchat, D2) cost nothing, so a retarget that
-  // adds or drops one moves no money. The callers write the targets before
-  // they reconcile, so the rows ARE the post after this write. Read only past
-  // the net-0 return above: the free rail's hot path stays query-free.
-  const platforms = onPremiumRail && targetCount > 0
-    ? (await tx.postTarget.findMany({ where: { scheduledPostId: postId }, select: { connectedAccount: { select: { platform: true } } } })).map(t => t.connectedAccount.platform)
-    : [];
-  const free = platforms.length - billableBoostedTargetCount(platforms);
+  // Every Boosted platform is billed, Snapchat included (owner 2026-10-19).
   const desired = onPremiumRail
-    ? PREMIUM_POST_CREDITS * Math.max(0, targetCount - free)
+    ? PREMIUM_POST_CREDITS * Math.max(0, targetCount)
     : 0;
 
   if (desired === net) return { charged: 0, refunded: 0, netCredits: net };
@@ -1457,7 +1440,6 @@ export async function recordScheduledPostPublishable(
   // own. `unitCount` comes from the caller's validated set or from a read
   // fenced inside that transaction — never an unfenced count.
   const unitCount = await premiumPostUnitCount(intent, postId);
-  if (unitCount === 0) return { charged: false };
   const input = {
     userId: intent.userId,
     plan,

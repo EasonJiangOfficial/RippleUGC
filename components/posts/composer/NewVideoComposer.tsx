@@ -1123,7 +1123,7 @@ export function NewVideoComposer({
    * (app/api/posts/route.ts:453). A pending deal therefore gets the note and
    * the note tells it that nothing is charged yet.
    */
-  // Free Boosted platforms (Snapchat) are never billed.
+  // Billable Boosted targets (every platform today, Snapchat included).
   const billablePlatforms = billableBoostedTargetCount(accountIds.map(id => (campaign?.connectedAccounts ?? []).find(a => a.id === id)?.platform ?? "")) + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(facebookByAccount[a.id], a)).length : 0);
   const postCostNote = (
     <PremiumPostCostNote

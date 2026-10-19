@@ -75,6 +75,12 @@ const TINY_WEBM = Buffer.from(
 
 /** The Drive panel shows nothing until a deal is picked (a Radix Select, so
  * it is clicked). Then bring the TikTok settings to the top of the page. */
+/** Admin > Boosted accounts harness: open the Krea deal's detail. */
+async function openKreaDeal(page: Page) {
+  await page.getByRole("button", { name: /Krea/ }).click();
+  await page.getByTestId("deal-partner-accounts").waitFor();
+}
+
 async function pickDriveDealAndShowTikTok(page: Page) {
   await page.getByTestId("drive-campaign-select").click();
   await page.getByRole("option", { name: /Mohammed Studies/ }).click();
@@ -102,7 +108,7 @@ const SURFACES: Surface[] = [
     settleMs: 400,
   })),
   // ═══ Boosted Snapchat + Instagram trial reels (Swello note, 2026-10-18) ══
-  ...(["snapchat", "snapchat-only", "trial-on", "trial-ineligible"] as const).map((state) => ({
+  ...(["snapchat", "snapchat-nofb", "snapchat-only", "snapchat-trial", "trial-on", "trial-ineligible"] as const).map((state) => ({
     slug: `boosted-snapchat-trial-reel-${state}`,
     path: `/review/harness/boosted-snapchat-trial-reel?state=${state}`,
     settleMs: 400,
@@ -145,6 +151,112 @@ const SURFACES: Surface[] = [
       const trial = page.getByRole("switch", { name: "Boosted trial reel" });
       await trial.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
       await page.waitForTimeout(300);
+    },
+  },
+  // ═══ Snapchat card always shown + admin Snapchat/trial reels (2026-10-19) ══
+  ...(["cards-empty", "cards-attached"] as const).map((state) => ({
+    slug: `boosted-snapchat-admin-${state}`,
+    path: `/review/harness/boosted-snapchat-admin?state=${state}`,
+    settleMs: 400,
+  })),
+  ...([
+    ["admin-empty", "admin-empty"], ["admin-attached", "admin-attached"],
+    ["admin-trial-off", "admin-attached&trial=off"], ["admin-trial-unknown", "admin-attached&trial=unknown"],
+  ] as const).map(([slug, query]) => ({
+    slug: `boosted-snapchat-admin-${slug}`,
+    path: `/review/harness/boosted-snapchat-admin?state=${query}`,
+    settleMs: 800,
+    action: async (page: Page) => {
+      await openKreaDeal(page);
+      await page.getByText("Use existing Ripple accounts").click();
+      await page.waitForTimeout(600);
+    },
+  })),
+  {
+    // The attach picker offers a Snapchat account that is on the creator.
+    slug: "boosted-snapchat-admin-picker",
+    path: "/review/harness/boosted-snapchat-admin?state=admin-picker",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await openKreaDeal(page);
+      await page.getByLabel("Account to attach").selectOption("acc-sc2");
+      await page.getByLabel("Account to attach").evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The partner-handle form with a Snapchat handle typed (its preview line).
+    slug: "boosted-snapchat-admin-partner-handle",
+    path: "/review/harness/boosted-snapchat-admin?state=admin-picker",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await openKreaDeal(page);
+      await page.getByLabel("How to attach").selectOption("partner-handle");
+      await page.getByLabel("Snapchat handle").fill("kentsnaps");
+      await page.getByTestId("partner-handle-rows").evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Detach @kenthustles: the confirm text is checked, then the after state.
+    slug: "boosted-snapchat-admin-detached",
+    path: "/review/harness/boosted-snapchat-admin?state=admin-attached",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await openKreaDeal(page);
+      page.once("dialog", (dialog) => {
+        if (!/Detach .*kenthustles/.test(dialog.message())) throw new Error(`unexpected confirm: ${dialog.message()}`);
+        void dialog.accept();
+      });
+      await page.getByRole("button", { name: "Detach" }).last().click();
+      const done = page.getByRole("status").filter({ hasText: "Detached Snapchat · @kenthustles." });
+      await done.waitFor();
+      await done.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    // The calculator as an admin first sees it: Snapchat unchecked.
+    slug: "boosted-snapchat-admin-calculator",
+    path: "/review/harness/boosted-snapchat-admin?state=calculator",
+    settleMs: 800,
+  },
+  {
+    slug: "boosted-snapchat-admin-calculator-snapchat",
+    path: "/review/harness/boosted-snapchat-admin?state=calculator",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByLabel("Snapchat").click();
+      await page.getByLabel("Snapchat").evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Normal (API) mode with Snapchat ticked: refused (Snapchat is Boosted-only).
+    slug: "boosted-snapchat-admin-calculator-native",
+    path: "/review/harness/boosted-snapchat-admin?state=calculator",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByLabel("Snapchat").click();
+      await page.getByLabel("Normal (API)").click();
+      await page.getByRole("alert").filter({ hasText: "Snapchat" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  },
+  { slug: "boosted-snapchat-admin-stats", path: "/review/harness/boosted-snapchat-admin?state=stats", settleMs: 1200 },
+  // ═══ Snapchat that never lands + admin refund (owner 2026-10-19) ══════════
+  { slug: "boosted-snapchat-not-landed", path: "/review/harness/boosted-snapchat-not-landed/harness-not-landed", settleMs: 1200 },
+  { slug: "boosted-snapchat-admin-refund-before", path: "/review/harness/boosted-snapchat-not-landed/harness-admin-limited", settleMs: 1200 },
+  { slug: "boosted-snapchat-not-landed-uncharged", path: "/review/harness/boosted-snapchat-not-landed/harness-not-landed-uncharged", settleMs: 1200 },
+  { slug: "boosted-snapchat-admin-queued", path: "/review/harness/boosted-snapchat-not-landed/harness-admin-queued", settleMs: 1200 },
+  {
+    slug: "boosted-snapchat-admin-refund-after",
+    path: "/review/harness/boosted-snapchat-not-landed/harness-admin-limited",
+    settleMs: 1200,
+    action: async (page: Page) => {
+      await page.getByRole("button", { name: "Refund Snapchat credits" }).click();
+      await page.getByText("Snapchat credits refunded.").waitFor();
+      await page.waitForTimeout(600);
     },
   },
   { slug: "boosted-snapchat-live-email", path: "/review/harness/boosted-snapchat-live-email", settleMs: 600 },

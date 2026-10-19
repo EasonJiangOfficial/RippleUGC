@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** Boosted Snapchat (free, opt-in, warned) and Instagram trial reels, through the real composer. */
+/** Boosted Snapchat (0.5 credits like every platform, opt-in, warned) and Instagram trial reels, through the real composer. */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -118,33 +118,34 @@ async function toPlatforms(c: ComposerCampaign) {
 const snapRow = () => screen.getByRole("button", { name: /@kenthustles snapchat/i });
 
 describe("Boosted Snapchat in the composer", () => {
-  it("is offered with a Free badge, never preselected, and warns once picked", async () => {
+  it("is offered with no Free badge, never preselected, and warns once picked", async () => {
     const user = await toPlatforms(campaign());
     expect(snapRow()).toHaveAttribute("aria-pressed", "false");
-    expect(within(snapRow()).getByText("Free")).toBeInTheDocument();
+    expect(within(snapRow()).queryByText("Free")).toBeNull();
+    expect(screen.queryByTestId("composer-free-badge")).toBeNull();
     expect(screen.queryByText(SNAPCHAT_WARNING)).toBeNull();
     await user.click(snapRow());
     expect(snapRow()).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("composer-snapchat-warning")).toHaveTextContent(SNAPCHAT_WARNING);
   });
-  it("is left out of the price and sent with no settings", async () => {
+  it("is priced at 0.5 (IG + Snapchat = 1 credit) and sent with no settings", async () => {
     const user = await toPlatforms(campaign());
     await user.click(snapRow());
     await advanceTo(user, "When should it go out?");
-    expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("0.5 credits");
+    expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("1 credit");
     await user.click(screen.getByRole("button", { name: /Schedule it/ }));
     const finalize = patchBodies[patchBodies.length - 1];
     expect(finalize.postToAccountIds).toEqual(expect.arrayContaining(["ig-partner", "sc-partner"]));
     expect(JSON.stringify(finalize)).not.toContain('"sc-partner":');
   });
-  it("a Snapchat-only post is priced free, never at the one-platform floor (D2)", async () => {
+  it("a Snapchat-only post is priced as one platform, 0.5 credits, never free", async () => {
     const user = await toPlatforms(campaign());
     await user.click(screen.getByRole("button", { name: /@kentinvests instagram/i }));
     await user.click(snapRow());
     await advanceTo(user, "When should it go out?");
-    expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("Free");
-    expect(screen.getByTestId("schedule-post-cost-label")).not.toHaveTextContent("credits");
-    expect(screen.getByTestId("premium-post-cost-note")).toHaveTextContent("costs no credits");
+    expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("0.5 credits");
+    expect(screen.getByTestId("schedule-post-cost-label")).not.toHaveTextContent("Free");
+    expect(screen.getByTestId("premium-post-cost-note")).not.toHaveTextContent(/no credits|free/i);
     await user.click(screen.getByRole("button", { name: /Schedule it/ }));
     expect(patchBodies[patchBodies.length - 1].postToAccountIds).toEqual(["sc-partner"]);
   });

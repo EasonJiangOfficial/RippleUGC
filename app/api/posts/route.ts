@@ -525,7 +525,7 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  // Free Boosted platforms (Snapchat) are never billed (D2): this is the unit
+  // Billable Boosted targets (every platform, Snapchat included): this is the unit
   // count both charge seams below price against.
   const billableTargetCount = billableBoostedTargetCount(accounts.map((a) => a.platform));
 

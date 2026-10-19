@@ -51,7 +51,6 @@ import { facebookChoice, previewsFacebookCrosspost } from "@/components/posts/co
 import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
 import { SwelloYouTubeSettings } from "@/components/posts/SwelloYouTubeSettings";
 import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
-import { isFreeBoostedPlatform } from "@/lib/swello/free-platforms";
 import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
 
 /** Stable empty default — a fresh `[]` per render would re-trigger memo deps. */
@@ -295,15 +294,6 @@ export function PlatformsStep({
                     {a.platform.toLowerCase()}
                   </span>
                 </span>
-                {boosted && isFreeBoostedPlatform(a.platform) && (
-                  <span
-                    data-testid="composer-free-badge"
-                    title="No credits"
-                    className="shrink-0 rounded-full border border-[var(--color-success)] px-2 py-0.5 text-caption font-medium text-[var(--color-success)]"
-                  >
-                    Free
-                  </span>
-                )}
                 {selected && (
                   <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
                 )}

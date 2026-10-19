@@ -10,18 +10,23 @@ export const swelloBillingSchema = z.object({
 }).strict();
 export type SwelloBillingAllocation = z.infer<typeof swelloBillingSchema>;
 
-/** A target that costs nothing: a free platform (Snapchat, D2), or a trial
+/** A target that costs nothing: a free platform (none today), or a trial
  * reel Ripple refused before any debit (D5). An explicit branch, never
  * priceCredits(..., 0): that throws, and a throw is a silent transient block.
  * ponytail: a free share does not lift the funded CreditAccount gate
  * (authorization.ts): a Snapchat-only post still needs a metered account. */
 export const isZeroShareTarget = (target: BillingTarget) => isFreeBoostedPlatform(target.platform) || target.trialReelRefused === true;
 
+/** The rule before 2026-10-19, when Snapchat cost 0 (SPEC D2). A stamp or a
+ * pre-funded charge written under it keeps validating against it, so a post
+ * authorized or funded across the deploy still refunds and cancels. */
+export const isLegacyZeroShareTarget = (target: BillingTarget) => isZeroShareTarget(target) || target.platform === "SNAPCHAT";
+
 /** Only call with the locked, server-validated schedule snapshot. Facebook
  * shares Instagram's remote operation, but is a separate billable platform. */
-export function buildSwelloBillingAllocation(targets: readonly BillingTarget[]): SwelloBillingAllocation {
+export function buildSwelloBillingAllocation(targets: readonly BillingTarget[], zeroShare: (target: BillingTarget) => boolean = isZeroShareTarget): SwelloBillingAllocation {
   return { version: 1, rateVersion: 3, targetCredits: Object.fromEntries(targets.map(target => [
-    target.accountMappingId, isZeroShareTarget(target) ? 0 : priceCredits("PREMIUM_POST", target.platform === "INSTAGRAM" && target.facebookCrosspost === true ? 2 : 1, 3),
+    target.accountMappingId, zeroShare(target) ? 0 : priceCredits("PREMIUM_POST", target.platform === "INSTAGRAM" && target.facebookCrosspost === true ? 2 : 1, 3),
   ])) };
 }
 
@@ -50,16 +55,20 @@ export function readSwelloBillingAllocation(credit: { exempt?: boolean; required
     return allocation;
   }
   if (credit.billing === undefined) {
-    // Legacy: one unit per billable target (authorization.ts pre-funded branch).
-    const billable = targets.filter(t => !isZeroShareTarget(t)).length;
-    const unit = billable ? credit.required / billable : NaN;
-    return unit === priceCredits("PREMIUM_POST", 1, 3) ? Object.fromEntries(targets.map(t => [t.accountMappingId, isZeroShareTarget(t) ? 0 : unit])) : null;
+    // Legacy: one unit per billable target (authorization.ts pre-funded branch),
+    // under today's rule or the pre-2026-10-19 free-Snapchat rule.
+    for (const zeroShare of [isZeroShareTarget, isLegacyZeroShareTarget]) {
+      const billable = targets.filter(t => !zeroShare(t)).length;
+      const unit = billable ? credit.required / billable : NaN;
+      if (unit === priceCredits("PREMIUM_POST", 1, 3)) return Object.fromEntries(targets.map(t => [t.accountMappingId, zeroShare(t) ? 0 : unit]));
+    }
+    return null;
   }
   const parsed = swelloBillingSchema.safeParse(credit.billing);
   if (!parsed.success) return null;
   const allocation = parsed.data.targetCredits;
-  const expected = buildSwelloBillingAllocation(targets).targetCredits;
-  if (Object.keys(allocation).length !== targets.length || targets.some(t => allocation[t.accountMappingId] !== expected[t.accountMappingId]) || Object.values(allocation).reduce((a, b) => a + b, 0) !== credit.required) return null;
+  const matches = (zeroShare: (target: BillingTarget) => boolean) => { const expected = buildSwelloBillingAllocation(targets, zeroShare).targetCredits; return targets.every(t => allocation[t.accountMappingId] === expected[t.accountMappingId]); };
+  if (Object.keys(allocation).length !== targets.length || !(matches(isZeroShareTarget) || matches(isLegacyZeroShareTarget)) || Object.values(allocation).reduce((a, b) => a + b, 0) !== credit.required) return null;
   return allocation;
 }
 

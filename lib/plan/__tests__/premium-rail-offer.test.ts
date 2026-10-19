@@ -38,6 +38,7 @@ import {
   mayBeOfferedPremiumRail,
   premiumApproveCredits,
   premiumApproveCreditsForPlatforms,
+  facebookCrosspostUnits,
   premiumRailCostNote,
   premiumRailCredits,
   type PremiumRailGate,
@@ -333,13 +334,27 @@ describe("approveSpendsCreditsCopy — the approval-screen charge sentence", () 
     expect(premiumApproveCredits(0)).toBe(PREMIUM_RAIL_CREDIT_COST);
   });
 
-  it("D2: Snapchat targets are never priced; a Snapchat-only post approves for 0", () => {
-    expect(premiumApproveCreditsForPlatforms(["SNAPCHAT"])).toBe(0);
-    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST);
-    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "TIKTOK", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST * 2);
+  it("M2: a billed Facebook crosspost is one more unit; explicit choice wins, null follows the deal, an unlinked Page is unbilled", () => {
+    const ig = (igFacebookCrosspost: boolean | null, facebookLinked: boolean | null = true, provider = "PARTNER") => ({ igFacebookCrosspost, connectedAccount: { platform: "INSTAGRAM", provider, swelloAccountMapping: { facebookLinked } } });
+    expect(facebookCrosspostUnits([ig(true)], false)).toBe(1);
+    expect(facebookCrosspostUnits([ig(null)], true)).toBe(1);
+    expect(facebookCrosspostUnits([ig(null)], false)).toBe(0);
+    expect(facebookCrosspostUnits([ig(false)], true)).toBe(0);
+    expect(facebookCrosspostUnits([ig(true, false)], true)).toBe(0);
+    expect(facebookCrosspostUnits([ig(true, true, "META_DIRECT")], true)).toBe(0);
+    expect(facebookCrosspostUnits([{ igFacebookCrosspost: true, connectedAccount: { platform: "SNAPCHAT", provider: "PARTNER", swelloAccountMapping: { facebookLinked: true } } }], true)).toBe(0);
+    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "SNAPCHAT"], 1)).toBe(PREMIUM_RAIL_CREDIT_COST * 3);
+  });
+
+  it("Snapchat targets are priced like every platform (owner 2026-10-19)", () => {
+    expect(premiumApproveCreditsForPlatforms(["SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST);
+    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST * 2);
+    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "TIKTOK", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST * 3);
     expect(premiumApproveCreditsForPlatforms([])).toBe(PREMIUM_RAIL_CREDIT_COST);
-    expect(approveSpendsCreditsCopy({ audience: "reviewer", credits: 0 })).toBe("Approving spends no credits: Snapchat posting is free.");
-    expect(approveSpendsCreditsCopy({ audience: "creator", credits: 0 })).toBe("Approving spends no credits: Snapchat posting is free.");
+    for (const audience of ["reviewer", "creator"] as const) {
+      expect(approveSpendsCreditsCopy({ audience, credits: 0 })).not.toMatch(/snapchat|free/i);
+      expect(approveSpendsCreditsCopy({ audience, credits: 0.5 })).toMatch(/0\.5 credits/);
+    }
   });
 
   it("the anonymous page names the spend and that it cannot be undone here", () => {

@@ -80,8 +80,8 @@ const authorizationSchema = z.object({
   operationHashes: z.record(digestSchema),
   media: z.object({ issuedAt: z.string().datetime(), expiresAt: z.string().datetime(), sourceHash: digestSchema }).strict(),
   // required 0 is accepted with the explicit exempt marker, or on a funded
-  // stamp whose per-target billing proves every target free (Snapchat, or a
-  // trial reel refused before the debit). Consumers still recheck the
+  // stamp whose per-target billing proves every target free (a trial reel
+  // refused before the debit). Consumers still recheck the
   // exemption itself under their own locks. An exempt stamp binds an account
   // exactly when it holds credits (required > 0).
   credit: z.union([
@@ -240,7 +240,7 @@ export async function authorizeSwelloSchedule(input: {
       required = 0;
       billing = undefined;
     } else if (funding.refundableCredits === 0 && required === 0) {
-      // Every target is free (Snapchat, or a refused trial reel): no debit.
+      // Every target is free (a refused trial reel): no debit.
       // The funded CreditAccount gate above still applied.
     } else if (funding.refundableCredits === 0) {
       const charge = await premiumPostChargeState(input.userId, input.scheduledPostId, tx);
@@ -254,6 +254,10 @@ export async function authorizeSwelloSchedule(input: {
       // The save took a unit for a trial reel refused below (D5). Hand back
       // exactly that unit, never block the siblings over it (D6).
       const refusedUnits = PREMIUM_POST_CREDITS * billableBoostedTargetCount(source.targets.filter(t => t.trialReelRefused).map(t => t.platform));
+      // Funded before Snapchat cost credits (2026-10-19): keep that historic
+      // charge, never refuse the post over the newer price.
+      const legacyRequired = PREMIUM_POST_CREDITS * billableBoostedTargetCount(source.targets.filter(t => !t.trialReelRefused && t.platform !== "SNAPCHAT").map(t => t.platform));
+      if (legacyRequired > 0 && legacyRequired !== required && (funding.refundableCredits === legacyRequired || funding.refundableCredits === legacyRequired + refusedUnits)) required = legacyRequired;
       if (refusedUnits > 0 && funding.refundableCredits === required + refusedUnits) {
         const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, credits: refusedUnits, idempotencyKey: swelloTrialReelRefundKey(input.scheduledPostId, input.revision), memo: "Boosted post: the Instagram trial reel was not posted" });
         if (!refund.ok) return refuse("FUNDING_CHANGED");

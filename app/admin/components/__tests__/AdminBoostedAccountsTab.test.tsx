@@ -9,7 +9,7 @@
  *   2. The not-yet-migrated state renders legibly rather than crashing.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, act, within } from "@testing-library/react";
 
 import AdminBoostedAccountsTab from "@/app/admin/components/AdminBoostedAccountsTab";
 
@@ -165,7 +165,7 @@ describe("the campaign picker", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Legacy link/ }));
     expect(screen.getByText("Not boosted / needs review")).toBeTruthy();
     await waitFor(() => expect(screen.getByText(/no longer boosted/)).toBeTruthy());
-    expect(screen.getByText("TIKTOK · @handle2")).toBeTruthy();
+    expect(screen.getByText("TikTok · @handle2")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Attach$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Detach$/ })).toBeNull();
     expect(screen.queryByText("Boosted account link")).toBeNull();
@@ -766,7 +766,7 @@ describe("Instagram Facebook crosspost preference", () => {
     setupPreference(null, true);
     const toggle = await open();
     expect(toggle).not.toBeChecked();
-    expect(screen.getByText(/legacy.page/)).toBeInTheDocument();
+    expect(screen.getByText(/Legacy Facebook account: @legacy.page/)).toBeInTheDocument();
     fireEvent.click(toggle);
     await waitFor(() => expect(screen.getByRole("switch", { name: "Crosspost @handle1 to Facebook" })).toBeChecked());
     const writes = fetchMock.mock.calls.filter(([, init]) => init?.method);
@@ -848,6 +848,31 @@ describe("Swello trial reel eligibility and Snapchat rows", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
     await screen.findByLabelText("Analytics source for @kentinvests INSTAGRAM");
     expect(screen.queryByLabelText(/Analytics source for @kenthustles/)).toBeNull();
+    // A8: but it says why.
+    expect(screen.getByTestId("analytics-snapchat-note")).toHaveTextContent(/^@kenthustles · Snapchat views are not tracked yet\.$/);
+  });
+  it("A7: lists every live partner account on the deal, even a sync-imported one with no audit row, by platform name", async () => {
+    serve([ig("a", "kentinvests", false), { id: "sc", platform: "SNAPCHAT", username: "kenthustles", provider: "PARTNER", disconnectedAt: null, campaignId: "camp_1" }, { id: "gone", platform: "TIKTOK", username: "old", provider: "PARTNER", disconnectedAt: "2026-09-01T00:00:00.000Z", campaignId: "camp_1" }]);
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    const list = within(await screen.findByTestId("deal-partner-accounts"));
+    expect(list.getByText("Snapchat · @kenthustles")).toBeTruthy();
+    expect(list.getByText("Instagram · @kentinvests")).toBeTruthy();
+    // A5: the trial-reel state sits on the account row, not only inside the Facebook card.
+    expect(list.getByText("Trial reels: off")).toBeTruthy();
+    expect(list.queryByText(/@old/)).toBeNull();
+    expect(screen.queryByText(/SNAPCHAT ·|INSTAGRAM ·/)).toBeNull();
+  });
+  it("A6: the audit trail names the platform, never the raw enum", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/admin/campaigns/boosted") return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, analyticsAccountLinks: [], connections: [{ ...DETAIL_ADMIN_CONTROLLED.connections[0], connectedAccountId: "sc" }], creatorAccounts: [{ id: "sc", platform: "SNAPCHAT", username: "kenthustles", provider: "PARTNER", disconnectedAt: null, campaignId: "camp_1" }] });
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await screen.findByTestId("deal-partner-accounts");
+    expect(screen.getAllByText("Snapchat · @kenthustles").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("SNAPCHAT · @kenthustles")).toBeNull();
   });
 });
 

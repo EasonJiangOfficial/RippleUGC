@@ -42,6 +42,8 @@ export interface ApprovalQueuePost {
    * Optional so older cached payloads still typecheck; absent ⇒ no spend.
    */
   readonly premiumRail?: boolean;
+  /** Billed Instagram -> Facebook crossposts (one more unit each). Absent ⇒ 0. */
+  readonly facebookCrosspostUnits?: number;
 }
 
 /** Display name for the creator who submitted a held post. */

@@ -400,6 +400,8 @@ export function createFakePrisma() {
         refType?: string | null;
         refId?: string | null;
         type?: { in: string[] } | string;
+        // Swello share/cancel refunds are read back by key (remote-cancellation.ts).
+        idempotencyKey?: { in: string[] };
       };
       select?: unknown;
       orderBy?: { createdAt?: "asc" | "desc" };
@@ -417,6 +419,7 @@ export function createFakePrisma() {
         if (where?.type && typeof where.type === "object" && !where.type.in.includes(e.type)) {
           continue;
         }
+        if (where?.idempotencyKey && !where.idempotencyKey.in.includes(e.idempotencyKey)) continue;
         out.push(decimalRow({ ...e }, LEDGER_ENTRY_DECIMAL_KEYS));
       }
       const dir = orderBy?.createdAt === "desc" ? -1 : 1;

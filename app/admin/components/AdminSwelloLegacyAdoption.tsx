@@ -1,6 +1,8 @@
 "use client";
 import { useRef, useState } from "react";
-const platforms = ["INSTAGRAM", "TIKTOK", "YOUTUBE"] as const;
+import { platformDisplayName } from "@/lib/platform-display";
+// The same four the API accepts (swello-mapping/route.ts adoptionSchema).
+const platforms = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "SNAPCHAT"] as const;
 export default function AdminSwelloLegacyAdoption({ campaignId, creatorUserId, remoteCreatorId, onApplied }: { campaignId: string; creatorUserId: string; remoteCreatorId: number; onApplied: () => void }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [reviewed, setReviewed] = useState<string | null>(null);
@@ -25,7 +27,7 @@ export default function AdminSwelloLegacyAdoption({ campaignId, creatorUserId, r
   }
   return <details className="border-t border-themed pt-3"><summary className="cursor-pointer text-sm font-semibold text-themed">Use existing Ripple accounts</summary><div className="mt-3 space-y-3">
     <p className="text-sm text-themed-dim">For legacy Boosted handles only. Enter the exact Ripple account ID and its verified posting-service account ID. Preview does not change accounts.</p>
-    {platforms.map(platform => <fieldset key={platform} disabled={busy} className="grid gap-2 sm:grid-cols-2"><legend className="text-xs font-semibold text-themed">{platform}</legend>{["local", "remote"].map(kind => <label key={kind} className="text-xs text-themed-muted">{platform} {kind === "local" ? "Ripple" : "Posting-service"} account ID<input value={values[`${platform}-${kind}`] ?? ""} onChange={e => { setValues(v => ({ ...v, [`${platform}-${kind}`]: e.target.value })); setReviewed(null); }} className="mt-1 w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed" /></label>)}</fieldset>)}
+    {platforms.map(platform => <fieldset key={platform} disabled={busy} className="grid gap-2 sm:grid-cols-2"><legend className="text-xs font-semibold text-themed">{platformDisplayName(platform)}</legend>{["local", "remote"].map(kind => <label key={kind} className="text-xs text-themed-muted">{platformDisplayName(platform)} {kind === "local" ? "Ripple" : "Posting-service"} account ID<input value={values[`${platform}-${kind}`] ?? ""} onChange={e => { setValues(v => ({ ...v, [`${platform}-${kind}`]: e.target.value })); setReviewed(null); }} className="mt-1 w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed" /></label>)}</fieldset>)}
     {message && <p role={error ? "alert" : "status"} className="text-sm text-themed-muted">{message}</p>}
     <p className="text-xs text-themed-dim">Applying preserves history and consent. It makes accounts available to normal scheduling; resolve any old Sheet ownership first.</p>
     <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={()=>void submit(false)} className="rounded-lg border border-themed px-3 py-2 text-sm text-themed disabled:opacity-40">Preview account adoption</button><button type="button" disabled={busy || reviewed !== signature} onClick={()=>void submit(true)} className="rounded-lg glass-button-primary px-3 py-2 text-sm font-semibold disabled:opacity-40">Apply reviewed selection</button></div>

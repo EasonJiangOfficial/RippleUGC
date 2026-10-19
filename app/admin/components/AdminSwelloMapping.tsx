@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import AdminSwelloLegacyAdoption from "./AdminSwelloLegacyAdoption";
 import { swelloMappingStatusSchema, type SwelloMappingStatus } from "@/lib/swello/mapping-status";
+import { platformDisplayName } from "@/lib/platform-display";
 
 export default function AdminSwelloMapping({ campaignId }: { campaignId: string }) {
   const [status, setStatus] = useState<SwelloMappingStatus | null>(null);
@@ -63,13 +64,13 @@ export default function AdminSwelloMapping({ campaignId }: { campaignId: string 
       <p className="text-sm text-themed">Posting-service creator <span className="font-mono">{mapping.remoteCreatorId}</span> · {mapping.revoked ? "Link revoked" : "Identity verified"}</p>
       {!mapping.revoked && currentStatus.creatorUserId ? <AdminSwelloLegacyAdoption key={`${campaignId}-${mapping.remoteCreatorId}`} campaignId={campaignId} creatorUserId={currentStatus.creatorUserId} remoteCreatorId={mapping.remoteCreatorId} onApplied={() => void load()} /> : null}
       {!mapping.revoked && mapping.accounts.length === 0 ? <p className="text-sm text-themed-dim">Waiting for Benson to connect accounts. They will appear after the next account check.</p> : null}
-      {!mapping.revoked && mapping.accounts.length > 0 ? <ul className="space-y-2">{mapping.accounts.map(account => <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-themed"><span className="min-w-0 break-all">{account.platform} {account.username ? `@${account.username}` : ""}</span><span className="text-themed-dim">{account.state === "ready" ? "Account linked" : account.state === "waiting" ? "Waiting on posting service" : "Disconnected"}</span>{account.state === "waiting" && account.reason ? <span className="w-full break-words text-themed-dim">{account.reason}</span> : null}</li>)}</ul> : null}
+      {!mapping.revoked && mapping.accounts.length > 0 ? <ul className="space-y-2">{mapping.accounts.map(account => <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-themed"><span className="min-w-0 break-all">{platformDisplayName(account.platform)} {account.username ? `@${account.username}` : ""}</span><span className="text-themed-dim">{account.state === "ready" ? "Account linked" : account.state === "waiting" ? "Waiting on posting service" : "Disconnected"}</span>{account.platform === "INSTAGRAM" ? <span data-testid="swello-mapping-trial-reels" className="text-themed-dim">Trial reels: {account.trialReelEligible === true ? "on" : account.trialReelEligible === false ? "off" : "unknown"}</span> : null}{account.state === "waiting" && account.reason ? <span className="w-full break-words text-themed-dim">{account.reason}</span> : null}</li>)}</ul> : null}
     </div> : null}
     {!currentLoading && currentStatus?.available && !mapping ? <form onSubmit={save} className="space-y-3">
       <div><label htmlFor={`swello-creator-${campaignId}`} className="mb-1 block text-sm font-semibold text-themed">Posting-service creator ID</label><input id={`swello-creator-${campaignId}`} inputMode="numeric" value={remoteId} onChange={event => setRemoteId(event.target.value)} disabled={saving} placeholder="Enter the verified creator ID" className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim" /></div>
       <p className="text-sm text-themed-dim">Use the exact ID for this creator and deal, not a username.</p>
       <button type="submit" disabled={saving || !remoteId.trim()} className="rounded-lg glass-button-primary px-3.5 py-2 text-sm font-semibold disabled:opacity-40">{saving ? "Verifying…" : "Verify creator link"}</button>
     </form> : null}
-    <p className="text-sm text-themed-dim">This connects account identities only. Boosted publishing has not been enabled.</p>
+    <p className="text-sm text-themed-dim">Accounts marked Account linked take Boosted posts.</p>
   </Card>;
 }

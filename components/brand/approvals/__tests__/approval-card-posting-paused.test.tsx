@@ -85,8 +85,8 @@ describe("brand approval card while posting is paused", () => {
   });
 });
 
-describe("brand approval card price (D2)", () => {
-  it("a Boosted Instagram + Snapchat post prices Instagram only", () => {
+describe("brand approval card price (Snapchat billed, owner 2026-10-19)", () => {
+  it("a Boosted Instagram + Snapchat post prices both platforms", () => {
     render(
       <PostingPausedProvider paused={false}>
         <ApprovalCard post={{ ...POST, premiumRail: true, targets: [
@@ -95,6 +95,17 @@ describe("brand approval card price (D2)", () => {
         ] } as ApprovalQueuePost} onApprove={vi.fn()} onReject={vi.fn()} />
       </PostingPausedProvider>,
     );
-    expect(screen.getByText(/Approving spends 0\.5 credits/)).toBeInTheDocument();
+    expect(screen.getByText(/Approving spends 1 credit\b/)).toBeInTheDocument();
+  });
+  it("M2: an Instagram -> Facebook crosspost adds its unit, as the debit charges it", () => {
+    render(
+      <PostingPausedProvider paused={false}>
+        <ApprovalCard post={{ ...POST, premiumRail: true, facebookCrosspostUnits: 1, targets: [
+          { id: "t-1", connectedAccount: { id: "acc-1", platform: "INSTAGRAM", username: "@a" } },
+          { id: "t-2", connectedAccount: { id: "acc-2", platform: "SNAPCHAT", username: "@b" } },
+        ] } as ApprovalQueuePost} onApprove={vi.fn()} onReject={vi.fn()} />
+      </PostingPausedProvider>,
+    );
+    expect(screen.getByText(/Approving spends 1\.5 credits\b/)).toBeInTheDocument();
   });
 });

@@ -63,7 +63,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { swelloScheduleDispatchConfig, type SwelloConfig } from "./config";
 import { EDIT_HOLD_REQUEST_SELECT, hasOpenPaidEditRequest, isOutAtEditor } from "@/lib/posts/editor-hold";
-import { platformLabel } from "@/lib/community/platform-labels";
+import { platformDisplayName } from "@/lib/platform-display";
 import { createNotification } from "@/lib/notification-service";
 
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
@@ -92,7 +92,7 @@ export async function swelloAccountLabels(db: Pick<Prisma.TransactionClient, "sw
   for (const id of accountMappingIds) {
     const row = await db.swelloAccountMapping.findUnique({ where: { id }, select: { platform: true, connectedAccount: { select: { username: true } } } });
     const handle = row?.connectedAccount?.username?.trim().replace(/^@/, "");
-    labels.set(id, !row ? "one account" : handle ? `@${handle} on ${platformLabel(row.platform)}` : `your ${platformLabel(row.platform)} account`);
+    labels.set(id, !row ? "one account" : handle ? `@${handle} on ${platformDisplayName(row.platform)}` : `your ${platformDisplayName(row.platform)} account`);
   }
   return labels;
 }
@@ -296,19 +296,31 @@ export async function refundUnpostedSwelloGroupInTx(tx: Prisma.TransactionClient
   return money.refunded;
 }
 
+/** One account's share of a Swello schedule, returned once under
+ * `swello:share:<op>`: the key every share refund uses (Swello failed it, a
+ * Snapchat post that never landed, an admin's Snapchat refund), so no two of
+ * them can return it twice. Caller holds the post, target and operation locks.
+ * null: the operation carries no readable stamp, so nothing is owed. */
+export async function refundSwelloShareInTx(tx: Prisma.TransactionClient, op: Pick<SwelloOperation, "id" | "scheduledPostId" | "accountMappingId" | "authorizationSnapshot">, memo: (label: string) => string) {
+  const stamp = parseSwelloScheduleAuthorization(op.authorizationSnapshot);
+  const shares = stamp && readSwelloBillingAllocation(stamp.credit, stamp.source.targets);
+  if (!stamp || !shares) return null;
+  const label = (await swelloAccountLabels(tx, [op.accountMappingId])).get(op.accountMappingId)!;
+  // A Facebook unit skipped at the receipt (K14) is already back: only the rest
+  // of the share is owed, or the creator gets that unit twice.
+  const skipped = Math.abs((await facebookSkipRefundsInTx(tx, [op.id])).get(op.id) ?? 0);
+  const money = await refundSharesInTx(tx, { userId: stamp.source.userId, scheduledPostId: op.scheduledPostId }, stamp, [{ operationId: op.id, credits: Math.max(0, Math.round(((shares[op.accountMappingId] ?? 0) - skipped) * 100) / 100), memo: memo(label) }]);
+  return { label, money, userId: stamp.source.userId };
+}
+
 /** Status sync (K4/K5): Swello failed or cancelled this schedule on its own,
  * so nothing went out on that account. Its share comes back once, under the
  * same `swello:share:<op>` key, inside the caller's transaction (which holds
  * the post, target and operation locks). Returns the credits returned now. */
 export async function refundFailedSwelloShareInTx(tx: Prisma.TransactionClient, op: Pick<SwelloOperation, "id" | "scheduledPostId" | "accountMappingId" | "authorizationSnapshot">): Promise<number> {
-  const stamp = parseSwelloScheduleAuthorization(op.authorizationSnapshot);
-  const shares = stamp && readSwelloBillingAllocation(stamp.credit, stamp.source.targets);
-  if (!stamp || !shares) return 0;
-  const label = (await swelloAccountLabels(tx, [op.accountMappingId])).get(op.accountMappingId)!;
-  // A Facebook unit skipped at the receipt (K14) is already back: only the rest
-  // of the share is owed, or the creator gets that unit twice.
-  const skipped = Math.abs((await facebookSkipRefundsInTx(tx, [op.id])).get(op.id) ?? 0);
-  const money = await refundSharesInTx(tx, { userId: stamp.source.userId, scheduledPostId: op.scheduledPostId }, stamp, [{ operationId: op.id, credits: Math.max(0, Math.round(((shares[op.accountMappingId] ?? 0) - skipped) * 100) / 100), memo: `Boosted post: ${label} did not go out` }]);
+  const share = await refundSwelloShareInTx(tx, op, label => `Boosted post: ${label} did not go out`);
+  if (!share) return 0;
+  const { label, money } = share;
   if (money.blocked) await tx.postLog.create({ data: { scheduledPostId: op.scheduledPostId, level: "WARN", message: `Boosted posting: ${label} did not go out, but this post's credits changed since it was scheduled, so they were not returned automatically. Message support in your private Discord channel to get them back.` } });
   else if (money.refunded > 0) await tx.postLog.create({ data: { scheduledPostId: op.scheduledPostId, level: "INFO", message: `Boosted posting: ${money.refunded} credits returned for ${label}, which did not go out.` } });
   return money.refunded;
@@ -463,8 +475,12 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     const completed = scope.tied.filter(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED");
     // A sibling's share may already be back with no confirmed cancel row: a
     // refusal (no NOT_LIVE row yet, e.g. it landed while this cancel was in
-    // flight), or a post Swello failed or cancelled itself (status sync).
-    const refusedKeys = scope.group.filter(schedule => isDeadSwelloSchedule(schedule, []) && !completed.some(row => isTiedToSwelloSchedule(row, schedule.id))).map(schedule => `swello:share:${schedule.id}`);
+    // flight), a post Swello failed or cancelled itself (status sync), or a
+    // Snapchat share returned on a schedule that is still live: settled as not
+    // landed while its DELETE was locked, or an admin's limited-reach refund
+    // (snapchat-not-landed.ts). Every share key counts, whatever the schedule's
+    // state, or that refund reads as drift and the siblings' cancel is refused.
+    const refusedKeys = scope.group.filter(schedule => !completed.some(row => isTiedToSwelloSchedule(row, schedule.id))).map(schedule => `swello:share:${schedule.id}`);
     const returnedAtRefusal = refusedKeys.length ? await tx.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: refusedKeys } }, select: { idempotencyKey: true } }) : [];
     let targetRefund = scope.targetRefunds[op.accountMappingId];
     let completedRefunds = completed.reduce((total, row) => total + scope.targetRefunds[row.accountMappingId], 0) +

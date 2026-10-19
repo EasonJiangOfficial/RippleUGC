@@ -16,6 +16,11 @@ describe("credit calculator", () => {
     expect(calculateCreditUsage({ ...input, videosPerDay: 4, editedVideos: 0 })).toMatchObject({ ok: true, postingCredits: 240, totalCredits: 240 });
     expect(calculateCreditUsage({ ...input, videosPerDay: 4, editedVideos: 120 })).toMatchObject({ ok: true, postingCredits: 240, editingCredits: 480, totalCredits: 720 });
   });
+  it("prices Boosted Snapchat at 0.5 per video like every platform, and refuses it in normal mode", () => {
+    expect(calculateCreditUsage({ ...input, editedVideos: 0, platforms: ["INSTAGRAM", "SNAPCHAT"] })).toMatchObject({ ok: true, billableDestinations: 2, postingCredits: priceCredits("PREMIUM_POST", 120), totalCredits: 60 });
+    expect(calculateCreditUsage({ ...input, editedVideos: 0, platforms: ["SNAPCHAT"] })).toMatchObject({ ok: true, postingCredits: 30 });
+    expect(calculateCreditUsage({ ...input, mode: "NATIVE", platforms: ["TIKTOK", "SNAPCHAT"] })).toMatchObject({ ok: false, errors: { platforms: expect.stringMatching(/Snapchat posts only through Boosted/) } });
+  });
   it("keeps native Facebook independent and posting free", () => {
     expect(calculateCreditUsage({ ...input, mode: "NATIVE", platforms: ["FACEBOOK"] })).toMatchObject({ ok: true, postingCredits: 0, editingCredits: 40, totalCredits: 40, destinationPosts: 60 });
   });
