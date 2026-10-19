@@ -143,7 +143,12 @@ export async function dispatchSwelloSchedule(
     // Permanent refusals settle; anything that may still clear (funding,
     // source, a sibling awaiting confirmation) stays an intent until it does
     // or its slot runs out. A refused sibling strands the rest for good.
-    const permanent = error.reason === "LEAD_TIME" ? await settled("INTENT", "LEAD_TIME", LEAD_LOG)
+    // ⛳ OWNER 2026-10-19: Boosted posting on this deal is no longer covered.
+    // DECIDED: a post not yet at Swello is settled now (refunded, the creator
+    // told why with both ways out), never held with its credits until its slot.
+    // If the plan comes back the deal works again; this post is re-scheduled.
+    const permanent = error.reason === "BOOSTED_DEAL_UNCOVERED" || error.reason === "BOOSTED_DEAL_UNPAID" ? await settled("INTENT", error.reason, swelloRefusalCopy(error.reason))
+      : error.reason === "LEAD_TIME" ? await settled("INTENT", "LEAD_TIME", LEAD_LOG)
       : error.reason === "MEDIA_EXPIRED" ? await settled("INTENT", "MEDIA_EXPIRED", MEDIA_LOG)
       : ["SOURCE_CHANGED", "INVALID_AUTHORIZATION"].includes(error.reason) ? await settled("INTENT", "SIBLING_REFUSED", SIBLING_LOG, { onlyWithRefusedSibling: true })
       : null;

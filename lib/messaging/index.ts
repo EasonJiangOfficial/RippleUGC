@@ -80,6 +80,8 @@ import { resolveMessagingSourceCampaignId } from "./source-campaign";
 import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
 import { FACEBOOK_CROSSPOST_TARGET_SELECT, facebookCrosspostUnits, premiumApproveCreditsForPlatforms } from "@/lib/plan/premium-rail";
+import { boostedDealUncoveredMessage } from "@/lib/plan/boosted-campaigns";
+import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 
 // Re-export for the existing import sites (the resolver moved to its own
 // module so ./feedback.ts can use it without importing this barrel back).
@@ -575,6 +577,20 @@ export async function handleApprovalDecision(
   }
   if (decision === "APPROVED" && !isApprovalVideoReady(post)) {
     return { success: false, error: APPROVAL_VIDEO_NOT_READY };
+  }
+  // ⛳ APPROVAL IS THE POSTING GATE (owner, 2026-10-16), SO IT IS A DOOR
+  // (owner, 2026-10-19: *"u cant post more vids unless u switch it back to
+  // normal campaign"*). DECIDED ON THE OWNER'S BEHALF: a held post the posting
+  // partner ALREADY holds (`publishTransport === "SWELLO"`) was authorized and
+  // paid before the plan changed, so approving it only releases it and it goes
+  // out, the same as an approved post Swello holds. Approving a post that is
+  // NOT yet with Swello would send a NEW Boosted post, so that is refused with
+  // the reason and the ways out. (A Swello intent that was never sent is
+  // stopped at the send itself: the snapshot refuses it and the dispatcher
+  // settles and refunds it.) Rejecting stays allowed.
+  if (decision === "APPROVED" && post.premiumRail && post.publishTransport !== "SWELLO") {
+    const coverage = await loadBoostedDealCoverage(post.campaignId);
+    if (!coverage.covered) return { success: false, error: boostedDealUncoveredMessage(coverage.reason) };
   }
 
   // Channel binding (Codex defense-in-depth). Only enforced for a platform-

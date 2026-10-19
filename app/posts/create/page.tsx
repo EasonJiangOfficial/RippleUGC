@@ -92,6 +92,7 @@ import { SLIDEOUT_EXIT_MS } from "@/components/ui/SlideoutPanel";
 // two feature tabs (below) plus the sidebar Roadmap row, not a checklist.
 import { TrendingInspirationStrip } from "@/components/posts/PlannerEmptyState";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
+import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
 import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
 import { startCreditTopup } from "@/components/credits/start-topup";
@@ -166,6 +167,9 @@ interface Campaign {
    * just names it on the wire type. Stamps the campaign rail downstream.
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /** ⛳ OWNER 2026-10-19: `false` when the plan no longer covers Boosted posting here. */
+  boostedPostingCovered?: boolean | null;
+  boostedPostingUncoveredReason?: "PLAN" | "UNPAID" | null;
   /**
    * ⛳ PICKED AS BOOSTED, AWAITING THE PARTNER CALL (owner, 2026-08-27).
    * `fulfilment` is still NORMAL and nothing has been charged. `/api/campaigns`
@@ -510,6 +514,24 @@ function AutoPosterPageInner() {
       })
       .catch(() => {});
   }, [plannerKey]);
+
+  // ═══ THE FINANCES EARNINGS CALENDAR, ON THE PLANNER (owner, 2026-10-19) ═══
+  // *"this should be on the autoposter page aswell"*. The SAME component
+  // `/finances` mounts (it fetches its own month), shown only to users the
+  // Finances guard admits — `/api/creator/finances-access` runs that guard's
+  // exact decision. FAILS CLOSED: nothing renders, and /api/finances is never
+  // read, until the server says yes. Asked once, the first time the planner
+  // tab opens, so the composer tab costs nothing.
+  const [financesOpen, setFinancesOpen] = useState(false);
+  const financesAskedRef = useRef(false);
+  useEffect(() => {
+    if (activeTab !== "planner" || financesAskedRef.current) return;
+    financesAskedRef.current = true;
+    fetch("/api/creator/finances-access")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { open?: unknown } | null) => setFinancesOpen(data?.open === true))
+      .catch(() => {});
+  }, [activeTab]);
 
   const setupLoaded = campaignsLoaded && accountsLoaded;
   // We asked, and we did not get an answer. That is NOT evidence of a
@@ -898,6 +920,8 @@ function AutoPosterPageInner() {
                 // ⛳ Campaign rail stamp — premium
                 // posting only exists inside a boosted campaign (2026-08-12).
                 fulfilment: c.fulfilment ?? null,
+                boostedPostingCovered: c.boostedPostingCovered ?? null,
+                boostedPostingUncoveredReason: c.boostedPostingUncoveredReason ?? null,
                 // ⛳ And the PENDING half of the same fact, so the picker's
                 // boosted mark covers a deal whose partner call has not landed
                 // yet. Display only — the premium-rail flag still reads
@@ -943,6 +967,12 @@ function AutoPosterPageInner() {
       ) : (
         <SectionErrorBoundary name="planner" label="your planner">
           {plannerBody}
+        </SectionErrorBoundary>
+      )}
+
+      {activeTab === "planner" && financesOpen && (
+        <SectionErrorBoundary name="earnings-calendar" label="your earnings calendar">
+          <EarningsCalendar />
         </SectionErrorBoundary>
       )}
 
@@ -1052,6 +1082,8 @@ function AutoPosterPageInner() {
               // ⛳ Campaign rail — premium posting only exists
               // inside a boosted campaign (2026-08-12).
               fulfilment: c.fulfilment ?? null,
+              boostedPostingCovered: c.boostedPostingCovered ?? null,
+              boostedPostingUncoveredReason: c.boostedPostingUncoveredReason ?? null,
               // ⛳ The PENDING half. `PlannerSlideout.CampaignOption` has read
               // this since its own conversion, but this map never sent it — so
               // the field was always `undefined` there and the converted

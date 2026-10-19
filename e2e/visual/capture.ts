@@ -369,6 +369,41 @@ const SURFACES: Surface[] = [
     path: "/review/harness/accounts-boosted-mark",
     settleMs: 700,
   },
+  // ═══ A boosted UGC deal the plan no longer covers (owner 2026-10-19) ═══
+  // "naw it'll just be there but u cant post more vids unless u switch it back
+  // to normal campaign": still boosted, the reason, both ways out; the switch's
+  // confirm step; the unpaid-charge variant (top-up, not upgrade); and the
+  // planner on that deal, which opens on Normal posting and refuses Boosted
+  // with the reason once it is picked.
+  ...(["deal", "confirm", "unpaid"] as const).map((state) => ({
+    slug: `boosted-plan-lapse-${state}`,
+    path: `/review/harness/boosted-plan-lapse?state=${state}`,
+    settleMs: 1200,
+  })),
+  {
+    slug: "boosted-plan-lapse-planner-default",
+    path: "/review/harness/boosted-plan-lapse?state=planner",
+    settleMs: 1200,
+    action: async (page: Page) => {
+      const toggle = page.getByTestId("post-rail-toggle").first();
+      await toggle.waitFor({ timeout: 10_000 });
+      await toggle.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    },
+  },
+  ...(["planner", "planner-unpaid"] as const).map((state) => ({
+    slug: `boosted-plan-lapse-${state}`,
+    path: `/review/harness/boosted-plan-lapse?state=${state}`,
+    settleMs: 1200,
+    action: async (page: Page) => {
+      // The radio is `sr-only`; a DOM click is what a label press dispatches.
+      await page.getByTestId("post-rail-toggle-BOOSTED").first().evaluate((el) => (el as HTMLInputElement).click());
+      const notice = page.getByTestId("boosted-deal-uncovered");
+      await notice.waitFor({ timeout: 10_000 });
+      await notice.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      // Let the segment and account-card transitions finish before the shot.
+      await page.waitForTimeout(900);
+    },
+  })),
   // ═══ The boosted inclusion, after the 2026-08-31 ruling ═══════════════════
   // Owner: *"For Pro Yeah limited to three boosted campaigns ... Also make sure
   // the limiting to three shows up in the UI"*. Three states on one page: below
@@ -901,6 +936,27 @@ const SURFACES: Surface[] = [
     action: async (page) => {
       await page.getByTestId("planner-view-control").click();
       await page.getByRole("menuitemradio", { name: "Calendar" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // Owner 2026-10-19: "this should be on the autoposter page aswell" — the
+    // REAL Finances EarningsCalendar below the planner, list then calendar.
+    slug: "auto-poster-planner-earnings-list",
+    path: "/review/harness/auto-poster?world=earnings&tab=planner",
+    settleMs: 1200,
+    action: async (page) => {
+      await page.getByText("Earnings calendar").first().waitFor();
+    },
+  },
+  {
+    slug: "auto-poster-planner-earnings-calendar",
+    path: "/review/harness/auto-poster?world=earnings&tab=planner",
+    settleMs: 1200,
+    action: async (page) => {
+      await page.getByTestId("planner-view-control").click();
+      await page.getByRole("menuitemradio", { name: "Calendar" }).click();
+      await page.getByText("Earnings calendar").first().waitFor();
       await page.waitForTimeout(500);
     },
   },
@@ -3388,6 +3444,12 @@ const SURFACES: Surface[] = [
         .getByRole("button", { name: "Over time" })
         .click();
     },
+  },
+  {
+    // The Profit / Money Lost stat row (Expenses and Margin cards removed).
+    slug: "finances-profit-row",
+    path: "/review/harness/finances-expenses",
+    settleMs: 800,
   },
   // ═══ Standalone inspiration transcription tool (feat/inspiration-transcribe) ═══
   // The REAL TranscribeUrlPanel in six states at once: empty, the 202 poll,

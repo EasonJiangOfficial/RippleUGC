@@ -495,11 +495,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // Read-only preflight at 12:42:04 UTC: all 196 applied (the SNAPCHAT enum and
 // trial-reel columns landed with #1814 at 07:02:35), this one pending, zero
 // unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 197;
+// 197 -> 198 on 2026-10-19: 20261019120000_campaign_boost_unpaid_at (one
+// nullable column, no backfill). Read-only preflight at 22:40:26 UTC: all 197
+// applied (the Kent Snapchat attach landed with #1817 at 12:59:18), this one
+// pending, zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 198;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261019100000_attach_kent_snapchat_krea",
+  "20261019120000_campaign_boost_unpaid_at",
 ];
 
 function migrationDirs(): string[] {

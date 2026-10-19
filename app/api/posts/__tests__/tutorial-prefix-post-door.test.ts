@@ -33,6 +33,8 @@
  * credit engine (video/account/campaign/post) are stubbed.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+// Per-deal Boosted coverage (owner 2026-10-19) has its own suites; covered here.
+vi.mock("@/lib/plan/boosted-coverage", () => ({ loadBoostedDealCoverage: async () => ({ boosted: true, covered: true }), loadBoostedCoverageForUser: async () => null }));
 import { NextRequest } from "next/server";
 
 const holder = vi.hoisted(() => ({ current: null as unknown }));

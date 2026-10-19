@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { CREDIT_EFFECTIVE_PLAN_SELECT, loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { unpaidTrialOverAt } from "@/lib/trial-gate";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 import { isApprovalVideoReady } from "@/lib/posts/approval-ready";
 import { evaluateEditGates, editGateRequestsForPost, EDIT_GATE_REQUEST_SELECT } from "@/lib/posts/edit-gates";
 import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
@@ -12,7 +13,7 @@ import { isPostVideoOwner } from "./post-video-owner";
 import { isRefusedTrialReelSchedule } from "./errors";
 
 export class SwelloScheduleRefusal extends Error {
-  constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "POST_NOT_READY" | "PLAN_INELIGIBLE" | "BOOSTED_BEYOND_TRIAL" | "VIDEO_NOT_READY" | "TARGET_NOT_READY" | "UNSUPPORTED_FACEBOOK" | "UNSUPPORTED_SETTINGS") {
+  constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "POST_NOT_READY" | "PLAN_INELIGIBLE" | "BOOSTED_DEAL_UNPAID" | "BOOSTED_BEYOND_TRIAL" | "VIDEO_NOT_READY" | "TARGET_NOT_READY" | "UNSUPPORTED_FACEBOOK" | "UNSUPPORTED_SETTINGS") {
     super(`Swello schedule refused: ${reason}`);
   }
 }
@@ -48,6 +49,16 @@ export async function buildSwelloScheduleSnapshotInTx(
   if (!user) return refuse("SCOPE_CHANGED");
   const plan = await loadEffectivePlan(input.userId, tx, now);
   if (!plan || !isExternalHandoffPlan(plan)) return refuse("PLAN_INELIGIBLE");
+  // ⛳ PER-DEAL COVERAGE, NOT JUST THE TIER (owner, 2026-10-19). A PRO/MAX plan
+  // is not enough: the deal must be one of the plan's included deals or a paid
+  // one whose renewal went through, inside the ceiling. Every send path
+  // (authorization, dispatcher claim, recovery, Drive retry, reschedule,
+  // remote edit) builds this snapshot, so this is the one choke point: a post
+  // not yet at Swello never goes out on an uncovered deal. The plan reason
+  // keeps PLAN_INELIGIBLE; an unpaid renewal has its own code and sentence
+  // (its way out is a top-up, not an upgrade).
+  const coverage = await loadBoostedDealCoverage(post.campaignId, now, tx);
+  if (!coverage.covered) return refuse(coverage.reason === "UNPAID" ? "BOOSTED_DEAL_UNPAID" : "PLAN_INELIGIBLE");
   if (user.adminRole !== "ADMIN" && unpaidTrialOverAt(user, post.scheduledAt)) return refuse("BOOSTED_BEYOND_TRIAL");
 
   // Parent row locks block concurrent child insertion through foreign keys;

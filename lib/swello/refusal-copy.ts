@@ -12,6 +12,8 @@
  * its post `failure_reason`s, its warning codes, and our own settlements.
  * Lookup is case-insensitive, so Swello's lower_snake codes resolve too.
  */
+import { BOOSTED_DEAL_UNCOVERED_MESSAGE, BOOSTED_DEAL_UNPAID_MESSAGE } from "@/lib/plan/boosted-campaigns";
+
 const RESCHEDULE = "Pick a new time to send it again.";
 const REFRESH = "Refresh the post and try again.";
 const SUPPORT = "If it keeps happening, message support in your private Discord channel.";
@@ -33,7 +35,12 @@ export const SWELLO_REFUSAL_COPY = {
   MISSING_SCHEDULE_PROOF: `The posting partner has not told us this post's time yet. Try again in a few minutes. ${SUPPORT}`,
   INVALID_SCHEDULE: "Boosted posts need at least 3 hours of lead time and can be scheduled up to 120 days ahead.",
   BOOSTED_BEYOND_TRIAL: "This time is after your free trial ends. Upgrade to schedule it, or pick an earlier time.",
-  PLAN_INELIGIBLE: "Your plan does not include Boosted posting. Upgrade to schedule this post.",
+  // The plan no longer covers Boosted posting on this deal (owner, 2026-10-19).
+  // One sentence for every door, with both ways out.
+  PLAN_INELIGIBLE: BOOSTED_DEAL_UNCOVERED_MESSAGE,
+  BOOSTED_DEAL_UNCOVERED: BOOSTED_DEAL_UNCOVERED_MESSAGE,
+  // The plan includes it; only the monthly charge has not gone through.
+  BOOSTED_DEAL_UNPAID: BOOSTED_DEAL_UNPAID_MESSAGE,
   LOCKED: "This post is about to go out, so the posting partner has locked it. It can no longer be changed.",
   SCOPE_CHANGED: `This post's Boosted account changed. ${REFRESH}`,
   UNAVAILABLE: `This change could not be finished right now. ${REFRESH}`,
