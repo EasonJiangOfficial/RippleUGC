@@ -1,6 +1,6 @@
 /**
- * Creator expenses and profit — DISPLAY ONLY. Profit = earnings − expenses,
- * margin = profit ÷ earnings. Never feeds payouts, pay cycles or balances.
+ * Creator expenses and profit — DISPLAY ONLY. Profit = earnings − expenses.
+ * Never feeds payouts, pay cycles or balances.
  *
  * Dates are calendar days (`YYYY-MM-DD`) end to end: the column is
  * `@db.Date`, the API sends the first ten characters of the ISO string, and
@@ -145,16 +145,10 @@ export function toCents(dollars: number): number {
 
 export interface Profit {
   profitCents: number;
-  /** Profit as a % of earnings; null when there are no earnings. */
-  marginPct: number | null;
 }
 
 export function profitOf(earningsCents: number, expenseCents: number): Profit {
-  const profitCents = earningsCents - expenseCents;
-  return {
-    profitCents,
-    marginPct: earningsCents > 0 ? (profitCents / earningsCents) * 100 : null,
-  };
+  return { profitCents: earningsCents - expenseCents };
 }
 
 export type FinancePeriod = "day" | "week" | "month" | "year" | "all" | "custom";

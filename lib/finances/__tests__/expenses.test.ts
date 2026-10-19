@@ -127,11 +127,10 @@ describe("per-deal split and profit", () => {
     expect(totalExpenses(rows, w, TODAY, "folk")).toEqual({ totalCents: 2000, byCampaign: { folk: 2000 }, generalCents: 0 });
   });
 
-  it("profit and margin, including a loss and no earnings", () => {
-    expect(profitOf(toCents(60), 2000)).toEqual({ profitCents: 4000, marginPct: (4000 / 6000) * 100 });
-    expect(profitOf(1000, 2500).profitCents).toBe(-1500);
-    expect(profitOf(1000, 2500).marginPct).toBe(-150);
-    expect(profitOf(0, 500)).toEqual({ profitCents: -500, marginPct: null });
+  it("profit, including a loss and no earnings", () => {
+    expect(profitOf(toCents(60), 2000)).toEqual({ profitCents: 4000 });
+    expect(profitOf(1000, 2500)).toEqual({ profitCents: -1500 });
+    expect(profitOf(0, 500)).toEqual({ profitCents: -500 });
   });
 
   it("dollars from the API become exact cents", () => {
