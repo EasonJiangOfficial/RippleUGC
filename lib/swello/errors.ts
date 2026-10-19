@@ -141,14 +141,21 @@ export function isTiedToSwelloSchedule(row: Pick<SwelloOperation, "action" | "re
   return row.action !== "SCHEDULE" && record(row.requestBody) && row.requestBody.scheduleOperationId === scheduleId;
 }
 
+/** refusalCode of a Snapchat schedule Ripple settled as not landed: still not
+ * out a stale window after its time, its share returned (snapchat-not-landed.ts). */
+export const SNAPCHAT_NOT_LANDED = "SNAPCHAT_NOT_LANDED";
+
 /** A SCHEDULE that can never post: refused with nothing at Swello, cancelled
- * there with proof, or failed or cancelled BY Swello (status sync returned its
- * share then, K5). Only these may be replaced by a new revision, and an edit
- * leaves them off the post. */
-export function isDeadSwelloSchedule(op: OpFacts & Pick<SwelloOperation, "remoteStatus">, all: readonly OpFacts[]): boolean {
+ * there with proof, failed or cancelled BY Swello (status sync returned its
+ * share then, K5), or a Snapchat post Ripple settled as not landed (its share
+ * returned; the DELETE may have met Swello's lock) until Swello says it posted.
+ * Only these may be replaced by a new revision, and an edit leaves them off
+ * the post, so a reschedule never sends a refunded post out again. */
+export function isDeadSwelloSchedule(op: OpFacts & Pick<SwelloOperation, "remoteStatus" | "refusalCode">, all: readonly OpFacts[]): boolean {
   if (op.action !== "SCHEDULE") return false;
   if (op.state === "REFUSED" && op.remoteContentId === null && op.remotePostId === null) return true;
   if (op.state === "RECEIPT_CONFIRMED" && (op.remoteStatus === "failed" || op.remoteStatus === "cancelled")) return true;
+  if (op.state === "RECEIPT_CONFIRMED" && op.refusalCode === SNAPCHAT_NOT_LANDED && op.remoteStatus !== "posted") return true;
   return all.some(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED" && isTiedToSwelloSchedule(row, op.id));
 }
 

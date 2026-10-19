@@ -475,8 +475,12 @@ export async function finalizeRemoteSwelloCancellation(input: Scope, operationId
     const completed = scope.tied.filter(row => row.action === "CANCEL" && row.state === "CANCEL_CONFIRMED");
     // A sibling's share may already be back with no confirmed cancel row: a
     // refusal (no NOT_LIVE row yet, e.g. it landed while this cancel was in
-    // flight), or a post Swello failed or cancelled itself (status sync).
-    const refusedKeys = scope.group.filter(schedule => isDeadSwelloSchedule(schedule, []) && !completed.some(row => isTiedToSwelloSchedule(row, schedule.id))).map(schedule => `swello:share:${schedule.id}`);
+    // flight), a post Swello failed or cancelled itself (status sync), or a
+    // Snapchat share returned on a schedule that is still live: settled as not
+    // landed while its DELETE was locked, or an admin's limited-reach refund
+    // (snapchat-not-landed.ts). Every share key counts, whatever the schedule's
+    // state, or that refund reads as drift and the siblings' cancel is refused.
+    const refusedKeys = scope.group.filter(schedule => !completed.some(row => isTiedToSwelloSchedule(row, schedule.id))).map(schedule => `swello:share:${schedule.id}`);
     const returnedAtRefusal = refusedKeys.length ? await tx.creditLedgerEntry.findMany({ where: { idempotencyKey: { in: refusedKeys } }, select: { idempotencyKey: true } }) : [];
     let targetRefund = scope.targetRefunds[op.accountMappingId];
     let completedRefunds = completed.reduce((total, row) => total + scope.targetRefunds[row.accountMappingId], 0) +

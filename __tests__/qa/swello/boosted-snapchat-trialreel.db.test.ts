@@ -413,18 +413,18 @@ describe("R3: an admin refunds a Snapchat target's credits (limited reach)", () 
     expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
   });
 
-  it("admin then R2: the stale settlement pays nothing more, and still tells the creator once", async () => {
+  it("a Snapchat target not posted yet is refused (NOT_POSTED) and nothing moves; R2 later refunds it once", async () => {
     const w = await useWorld(null);
     const pid = await trialReelPost(w, { snapchatOnly: true });
     await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
     asAdmin(w);
-    expect((await refundAsAdmin(pid, target(await row(pid), w.snap.id).id)).body).toEqual({ status: "REFUNDED", credits: UNIT });
+    expect(await refundAsAdmin(pid, target(await row(pid), w.snap.id).id)).toMatchObject({ status: 409, body: { code: "NOT_POSTED" } });
     expect(target(await row(pid), w.snap.id).status).toBe("SCHEDULED");
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: 0 });
     travelTo(staleAt());
     await syncSwelloPostStatuses();
     expect(target(await row(pid), w.snap.id).status).toBe("FAILED");
     expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
-    expect((await ledger(w.uid, pid)).filter(e => e.type === "REFUND")).toHaveLength(1);
     expect(await failedNotices(w)).toEqual([expect.objectContaining({ body: NOT_LANDED })]);
   });
 
@@ -440,5 +440,93 @@ describe("R3: an admin refunds a Snapchat target's credits (limited reach)", () 
     asAdmin(w);
     expect(await refundAsAdmin(pid, target(await row(pid), w.accounts.TIKTOK.id).id)).toMatchObject({ status: 400, body: { code: "NOT_SNAPCHAT" } });
     expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 0 });
+  });
+});
+
+// Review 2026-10-19 (F1/F2): a share returned on a schedule still live at Swello
+// (admin limited-reach refund, or R2 whose DELETE met the lock) must not read
+// as funding drift, or the creator can never cancel the rest of the post.
+describe("a returned Snapchat share never blocks cancelling the siblings", () => {
+  const deleteAs = async (pid: string) => { const res = await deletePost(request(`/api/posts/${pid}`, "DELETE"), params({ id: pid })); return { status: res.status, body: await res.clone().text() }; };
+  const siblings = (w: World & { snap: Snap }) => [w.accounts.INSTAGRAM.id, w.accounts.TIKTOK.id, w.accounts.YOUTUBE.id];
+
+  it("F1: admin refunds the posted Snapchat share, then the creator cancels IG/TikTok/YouTube: 200, each share back once, 2 of 2 returned", async () => {
+    const w = await useWorld(true);
+    const pid = await sentPost(w);
+    Object.assign(snapPost(), { status: "posted", posted_at: new Date(Date.now() - M).toISOString() });
+    travelTo(Date.now() + 2 * M);
+    await syncSwelloPostStatuses();
+    const snapTarget = target(await row(pid), w.snap.id);
+    expect(snapTarget.status).toBe("PUBLISHED");
+    asAdmin(w);
+    expect((await refundAsAdmin(pid, snapTarget.id)).body).toEqual({ status: "REFUNDED", credits: UNIT });
+    const res = await deleteAs(pid);
+    // The posted Snapchat target cannot be taken off (the usual partial answer);
+    // before the fix this was 409 SWELLO_CANCEL_FUNDING_CHANGED with nothing back.
+    expect(JSON.parse(res.body), res.body).toMatchObject({ code: "SWELLO_CANCEL_PARTIAL", cancelledCount: 3 });
+    const after = await row(pid);
+    for (const id of siblings(w)) expect(target(after, id).status).toBe("CANCELLED");
+    expect(target(after, w.snap.id).status).toBe("PUBLISHED");
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 4 * UNIT });
+    expect(schedules(after.swelloOperations).length).toBe(4);
+    expect(after.swelloOperations.filter(op => op.action === "CANCEL" && op.state !== "CANCEL_CONFIRMED" && op.remoteAccountId !== w.snap.remote)).toEqual([]);
+  });
+
+  it("F2: R2 settles Snapchat while its DELETE is locked (423), then the creator cancels the rest: 200, nothing paid twice", async () => {
+    const w = await useWorld(true);
+    const pid = await sentPost(w);
+    sim.once("DELETE", () => swelloError(423, "locked"), /^\/v1\/schedule\/\d+$/);
+    travelTo(staleAt());
+    await syncSwelloPostStatuses();
+    expect(target(await row(pid), w.snap.id).status).toBe("FAILED");
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: UNIT });
+    expect(snapPost().status).toBe("queued");
+    const res = await deleteAs(pid);
+    expect(res.status, res.body).toBe(200);
+    const after = await row(pid);
+    for (const id of siblings(w)) expect(target(after, id).status).toBe("CANCELLED");
+    // The creator cancelled the whole post: its DELETE now took Snapchat off too.
+    expect(target(after, w.snap.id).status).toBe("CANCELLED");
+    expect(after.status).toBe("CANCELLED");
+    expect(await money(w, pid)).toEqual({ charged: 4 * UNIT, refunded: 4 * UNIT });
+    // Settled not landed and still queued at Swello: a dead schedule, so a
+    // later edit or reschedule leaves it off the post.
+    const { isDeadSwelloSchedule } = await import("@/lib/swello/errors");
+    const op = await snapOp(pid, w);
+    expect(op).toMatchObject({ refusalCode: "SNAPCHAT_NOT_LANDED" });
+    expect(isDeadSwelloSchedule({ ...op, remoteStatus: "queued" }, [])).toBe(true);
+    expect(isDeadSwelloSchedule({ ...op, remoteStatus: "posted" }, [])).toBe(false);
+  });
+});
+
+describe("F3/F4: the not-landed sentence matches the money, and a feed row without scheduled_for still settles", () => {
+  it("an exempt (unfunded) Snapchat post is settled with 'Nothing was charged', never 'the credits are back'", async () => {
+    const w = await useWorld(null);
+    await db.user.update({ where: { id: w.uid }, data: { adminRole: "ADMIN" } });
+    const pid = await trialReelPost(w, { snapchatOnly: true });
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
+    expect(await money(w, pid)).toEqual({ charged: 0, refunded: 0 });
+    travelTo(staleAt());
+    await syncSwelloPostStatuses();
+    const after = await row(pid);
+    expect(target(after, w.snap.id).status).toBe("FAILED");
+    const uncharged = "Snapchat didn't post this one. Nothing was charged for it.";
+    expect(await failedNotices(w)).toEqual([expect.objectContaining({ body: uncharged })]);
+    const messages = (await logs(pid)).map(l => l.message);
+    expect(messages).toContain(uncharged);
+    expect(messages).not.toContain(NOT_LANDED);
+    expect((await loadSwelloTargetDetails([{ id: pid, userId: w.uid, campaignId: w.cid, publishTransport: after.publishTransport }])).get(pid)!.get(w.snap.id)).toMatchObject({ providerNote: "Snapchat didn't post this one.", shareRefunded: false });
+  });
+
+  it("Swello's row carries no scheduled_for: Ripple's time + 24h still settles it", async () => {
+    const w = await useWorld(null);
+    const pid = await trialReelPost(w, { snapchatOnly: true });
+    await submitReadySwelloPost({ userId: w.uid, scheduledPostId: pid });
+    const at = (await row(pid)).scheduledAt!.getTime();
+    delete (snapPost() as { scheduled_for?: string }).scheduled_for;
+    travelTo(at + 24 * H + 5 * M);
+    await syncSwelloPostStatuses();
+    expect(target(await row(pid), w.snap.id).status).toBe("FAILED");
+    expect(await money(w, pid)).toEqual({ charged: UNIT, refunded: UNIT });
   });
 });

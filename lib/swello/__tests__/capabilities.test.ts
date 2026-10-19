@@ -25,7 +25,8 @@ describe("Swello capabilities", () => {
   it("reads stale_after_hours (the Snapchat not-landed window), 24 when absent", async () => {
     expect(parseBoostedLimits(live({ stale_after_hours: 36 }))?.staleAfterHours).toBe(36);
     expect(parseBoostedLimits(live())?.staleAfterHours).toBe(24);
-    expect(parseBoostedLimits(live({ stale_after_hours: -1 }))).toBeNull();
+    // A malformed stale window falls back alone; the other limits still read live.
+    for (const bad of [-1, 721, "24"]) expect(parseBoostedLimits(live({ stale_after_hours: bad, spacing_warning_hours: 4 }))).toMatchObject({ staleAfterHours: 24, spacingHours: 4, source: "live" });
   });
 
   it("caches for the TTL, then reads again", async () => {

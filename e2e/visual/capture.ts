@@ -247,6 +247,8 @@ const SURFACES: Surface[] = [
   // ═══ Snapchat that never lands + admin refund (owner 2026-10-19) ══════════
   { slug: "boosted-snapchat-not-landed", path: "/review/harness/boosted-snapchat-not-landed/harness-not-landed", settleMs: 1200 },
   { slug: "boosted-snapchat-admin-refund-before", path: "/review/harness/boosted-snapchat-not-landed/harness-admin-limited", settleMs: 1200 },
+  { slug: "boosted-snapchat-not-landed-uncharged", path: "/review/harness/boosted-snapchat-not-landed/harness-not-landed-uncharged", settleMs: 1200 },
+  { slug: "boosted-snapchat-admin-queued", path: "/review/harness/boosted-snapchat-not-landed/harness-admin-queued", settleMs: 1200 },
   {
     slug: "boosted-snapchat-admin-refund-after",
     path: "/review/harness/boosted-snapchat-not-landed/harness-admin-limited",

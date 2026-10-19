@@ -10,7 +10,9 @@
  * as they are; the activity log names the admin. No creator self-refund: this
  * is the only door, and it is admin-only (the credits grant).
  *
- * requireAdmin never swaps to an act-as user, so it works from View-as too.
+ * Like every non-GET /api route, it is refused (403 read_only_session) while a
+ * View-as or preview cookie is set (lib/community/mutation-guard.ts); the
+ * control says so. Use "Log in as" instead.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -25,6 +27,7 @@ const REFUSED: Record<string, { status: number; error: string }> = {
   NOT_FOUND: { status: 404, error: "This post or account was not found." },
   NOT_SNAPCHAT: { status: 400, error: "Only a Snapchat account's credits can be refunded here." },
   NOT_AT_PARTNER: { status: 409, error: "This Snapchat account was never scheduled with the posting partner, so nothing was charged for it." },
+  NOT_POSTED: { status: 409, error: "This Snapchat post has not gone out yet. If it never does, its credits come back on their own." },
   FUNDING_CHANGED: { status: 409, error: "This post's credits changed since it was scheduled, so this refund cannot be worked out automatically. Use the credits adjustment instead." },
   NOTHING_OWED: { status: 409, error: "Nothing was charged for this Snapchat account." },
 };

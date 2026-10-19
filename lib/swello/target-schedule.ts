@@ -6,7 +6,7 @@ import { swelloScheduleDispatchConfig } from "./config";
 import { canonicalSwelloRequest } from "./operation-journal";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { SNAPCHAT_NOT_LANDED, SNAPCHAT_NOT_LANDED_COPY } from "./snapchat-not-landed";
+import { SNAPCHAT_NOT_LANDED, SNAPCHAT_NOT_LANDED_COPY, SNAPCHAT_NOT_LANDED_PLAIN_COPY } from "./snapchat-not-landed";
 
 type VisiblePost = {
   id: string; userId: string; campaignId: string | null; publishTransport?: string | null;
@@ -121,7 +121,9 @@ export async function loadSwelloTargetDetails(posts: readonly VisiblePost[], req
       providerPostedAt: status === "posted" ? row.remotePostedAt!.toISOString() : null,
       providerObservedAt: status ? row.remoteObservedAt!.toISOString() : null,
       ...(binding.platform === "SNAPCHAT" ? {
-        providerNote: target.status === "FAILED" && row.refusalCode === SNAPCHAT_NOT_LANDED ? SNAPCHAT_NOT_LANDED_COPY : null,
+        // "The credits are back" only when the ledger says so (an exempt or
+        // unfunded post held nothing; the activity log has the full reason).
+        providerNote: target.status === "FAILED" && row.refusalCode === SNAPCHAT_NOT_LANDED ? (refunded.has(`swello:share:${row.id}`) ? SNAPCHAT_NOT_LANDED_COPY : SNAPCHAT_NOT_LANDED_PLAIN_COPY) : null,
         shareRefunded: refunded.has(`swello:share:${row.id}`),
       } : {}),
     });

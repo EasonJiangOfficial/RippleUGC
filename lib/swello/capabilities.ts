@@ -23,7 +23,8 @@ const limitsSchema = z.object({
       max_days_out: z.number().int().positive().max(3650).optional(),
       posting_window_et: z.object({ open: hm, close: hm }).optional(),
       timezone: z.string().min(1).optional(),
-      stale_after_hours: z.number().positive().max(24 * 30).optional(),
+      // Lenient: a bad stale window falls back to 24 on its own, never the other limits.
+      stale_after_hours: z.number().positive().max(24 * 30).optional().catch(undefined),
     }).passthrough(),
   }).passthrough(),
 }).passthrough();

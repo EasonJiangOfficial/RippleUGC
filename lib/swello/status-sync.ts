@@ -16,9 +16,8 @@ import { swelloRefusalCopy } from "./refusal-copy";
 import { swelloFeedSince } from "./unknown-schedule-reconciliation";
 import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 import { refundFailedSwelloShareInTx, refundSwelloShareInTx, swelloAccountLabels } from "./remote-cancellation";
-import { cancelNotLandedAtSwello, isSnapchatNotLanded, SNAPCHAT_NOT_LANDED, SNAPCHAT_NOT_LANDED_COPY } from "./snapchat-not-landed";
+import { cancelNotLandedAtSwello, isSnapchatNotLanded, SNAPCHAT_NOT_LANDED, snapchatNotLandedCopy } from "./snapchat-not-landed";
 import { getBoostedLimits } from "./capabilities";
-import { swelloRefusalCopyNoCredits } from "./refusal-copy";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
@@ -77,7 +76,7 @@ export function safeSwelloPostUrl(raw: string | null, platform: string): string 
 const candidateSelect = {
   id: true, version: true, scheduledPostId: true, accountMappingId: true, clientReference: true,
   remoteAccountId: true, remoteContentId: true, remotePostId: true, firstAttemptAt: true,
-  scheduledPost: { select: { userId: true, campaignId: true } },
+  scheduledPost: { select: { userId: true, campaignId: true, scheduledAt: true } },
   accountMapping: { select: { platform: true, creatorMappingId: true, connectedAccountId: true } },
 } as const;
 type Candidate = Prisma.SwelloOperationGetPayload<{ select: typeof candidateSelect }>;
@@ -190,9 +189,14 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
       await tx.postTarget.update({ where: { id: target.id }, data: { status: "FAILED" } });
       const share = await refundSwelloShareInTx(tx, op, label => `Boosted post: ${label} did not post on Snapchat`);
       const blocked = !share || share.money.blocked;
-      await tx.postLog.create({ data: { scheduledPostId: post.id, level: blocked ? "WARN" : "INFO", message: blocked ? swelloRefusalCopyNoCredits(SNAPCHAT_NOT_LANDED) : SNAPCHAT_NOT_LANDED_COPY } });
+      // "The credits are back" only when they are: refunded now or before. An
+      // exempt or unfunded post, or a stamp from when Snapchat was free, held
+      // nothing for it (a 0 share).
+      const back = !blocked && !!await tx.creditLedgerEntry.findUnique({ where: { idempotencyKey: `swello:share:${op.id}` }, select: { id: true } });
+      const copy = snapchatNotLandedCopy(back, blocked);
+      await tx.postLog.create({ data: { scheduledPostId: post.id, level: blocked ? "WARN" : "INFO", message: copy } });
       const label = share?.label ?? (await swelloAccountLabels(tx, [op.accountMappingId])).get(op.accountMappingId)!;
-      notice = { kind: "failed", userId: uid, postId: post.id, operationId: op.id, platform: source.platform, code: SNAPCHAT_NOT_LANDED, refundedCredits: share?.money.refunded ?? 0, blocked, cancel: op.remoteContentId ? { remoteContentId: op.remoteContentId, label } : undefined };
+      notice = { kind: "failed", userId: uid, postId: post.id, operationId: op.id, platform: source.platform, code: SNAPCHAT_NOT_LANDED, refundedCredits: share?.money.refunded ?? 0, body: copy, cancel: op.remoteContentId ? { remoteContentId: op.remoteContentId, label } : undefined };
     }
     const freshTargets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, select: { status: true } });
     const terminal = freshTargets.every(row => ["PUBLISHED", "FAILED", "CANCELLED"].includes(row.status));
@@ -215,7 +219,7 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
   }, OBSERVATION_TX);
 }
 
-type StatusNotice = { kind: "posted" | "failed"; userId: string; postId: string; operationId: string; platform: string; code?: string | null; refundedCredits?: number; unapproved?: boolean; denied?: boolean; blocked?: boolean; cancel?: { remoteContentId: number; label: string } };
+type StatusNotice = { kind: "posted" | "failed"; userId: string; postId: string; operationId: string; platform: string; code?: string | null; refundedCredits?: number; unapproved?: boolean; denied?: boolean; body?: string; cancel?: { remoteContentId: number; label: string } };
 
 /** After commit, once per operation and outcome. Best effort. The posted
  * email stays with the publication outbox, so this one is in-app only. */
@@ -223,7 +227,7 @@ async function sendStatusNotice(notice: StatusNotice) {
   const platform = platformDisplayName(notice.platform);
   await createNotification(notice.kind === "posted"
     ? { userId: notice.userId, type: "POST_PUBLISHED", title: `Your Boosted post is live on ${platform}`, body: `Your Boosted post went out on ${platform}.${notice.platform === "SNAPCHAT" ? ` ${SNAPCHAT_LIVE_CAVEAT}` : ""}`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-posted:${notice.operationId}`, skipEmail: true }
-    : { userId: notice.userId, type: "POST_FAILED", title: `Your Boosted post did not go out on ${platform}`, body: notice.code === SNAPCHAT_NOT_LANDED ? (notice.blocked ? swelloRefusalCopyNoCredits(SNAPCHAT_NOT_LANDED) : SNAPCHAT_NOT_LANDED_COPY) : `${swelloRefusalCopy(notice.code ?? "PLATFORM_REJECTED")}${notice.refundedCredits ? ` Its ${notice.refundedCredits} credits came back.` : ""}`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-failed:${notice.operationId}` },
+    : { userId: notice.userId, type: "POST_FAILED", title: `Your Boosted post did not go out on ${platform}`, body: notice.body ?? `${swelloRefusalCopy(notice.code ?? "PLATFORM_REJECTED")}${notice.refundedCredits ? ` Its ${notice.refundedCredits} credits came back.` : ""}`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-failed:${notice.operationId}` },
   ).catch(() => undefined);
   // Once per operation: the target leaves its status in that one write.
   // recordAlert never throws (lib/alerts/record.ts).
@@ -314,7 +318,8 @@ export async function syncSwelloPostStatuses(dependencies: { fetch?: typeof fetc
   const now = new Date();
   const snapchatOverdue = batch.some(candidate => {
     const match = candidate.accountMapping.platform === "SNAPCHAT" && !conflicting.has(candidate.remotePostId!) ? found.get(candidate.remotePostId!) : undefined;
-    return match ? isSnapchatNotLanded(match, null, now, 0) : false;
+    // Ripple's time when the feed row carries no scheduled_for, as persistObservation does.
+    return match ? isSnapchatNotLanded(match, candidate.scheduledPost.scheduledAt, now, 0) : false;
   });
   const staleAfterHours = snapchatOverdue ? (await getBoostedLimits({ fetch: dependencies.fetch })).staleAfterHours ?? 24 : null;
   let cooldownStored = false;
