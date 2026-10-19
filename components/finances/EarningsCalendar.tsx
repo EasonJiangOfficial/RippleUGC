@@ -261,7 +261,9 @@ export function EarningsCalendarView({
                           className="inline-flex items-center gap-0.5 text-[10px] text-themed-dim"
                           title={t(v.dayCountKey, { count: day.videoCount })}
                         >
-                          <v.countIcon className="h-2.5 w-2.5" />
+                          {/* Icon hidden below sm: at 390px a two-digit day
+                              plus icon plus count overflowed the cell edge. */}
+                          <v.countIcon className="hidden h-2.5 w-2.5 sm:block" />
                           {day.videoCount}
                         </span>
                       )}
