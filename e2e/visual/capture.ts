@@ -102,7 +102,7 @@ const SURFACES: Surface[] = [
     settleMs: 400,
   })),
   // ═══ Boosted Snapchat + Instagram trial reels (Swello note, 2026-10-18) ══
-  ...(["snapchat", "snapchat-only", "trial-on", "trial-ineligible"] as const).map((state) => ({
+  ...(["snapchat", "snapchat-nofb", "snapchat-only", "trial-on", "trial-ineligible"] as const).map((state) => ({
     slug: `boosted-snapchat-trial-reel-${state}`,
     path: `/review/harness/boosted-snapchat-trial-reel?state=${state}`,
     settleMs: 400,
@@ -144,6 +144,33 @@ const SURFACES: Surface[] = [
       await page.getByTestId("instagram-settings-edit").click();
       const trial = page.getByRole("switch", { name: "Boosted trial reel" });
       await trial.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  },
+  // ═══ Snapchat card always shown + admin Snapchat/trial reels (2026-10-19) ══
+  ...(["cards-empty", "cards-attached"] as const).map((state) => ({
+    slug: `boosted-snapchat-admin-${state}`,
+    path: `/review/harness/boosted-snapchat-admin?state=${state}`,
+    settleMs: 400,
+  })),
+  ...(["admin-empty", "admin-attached"] as const).map((state) => ({
+    slug: `boosted-snapchat-admin-${state}`,
+    path: `/review/harness/boosted-snapchat-admin?state=${state}`,
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("button", { name: /Krea/ }).click();
+      await page.getByTestId("deal-partner-accounts").waitFor();
+      await page.getByText("Use existing Ripple accounts").click();
+      await page.waitForTimeout(600);
+    },
+  })),
+  {
+    slug: "boosted-snapchat-admin-calculator",
+    path: "/review/harness/boosted-snapchat-admin?state=calculator",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByLabel("Snapchat").click();
+      await page.getByLabel("Snapchat").evaluate((el) => el.scrollIntoView({ block: "center" }));
       await page.waitForTimeout(300);
     },
   },
