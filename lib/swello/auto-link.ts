@@ -41,11 +41,11 @@ export interface AutoLinkDeal {
   readonly mappedRemoteCreatorId: number | null;
   readonly accounts: readonly { id: string; platform: string; username: string; platformUserId: string; providerAccountId: string | null }[];
 }
-export type AutoLinkAccount = { connectedAccountId: string; remoteAccountId: number; platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" };
+export type AutoLinkAccount = { connectedAccountId: string; remoteAccountId: number; platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "SNAPCHAT" };
 export type AutoLinkPlan = { campaignId: string; creatorUserId: string; remoteCreatorId: number; needsMapping: boolean; accounts: AutoLinkAccount[] };
 export type AutoLinkResult = AutoLinkPlan | { campaignId: string; refusal: AutoLinkRefusal };
 
-const ADOPTABLE = new Set(["INSTAGRAM", "TIKTOK", "YOUTUBE"]);
+const ADOPTABLE = new Set(["INSTAGRAM", "TIKTOK", "YOUTUBE", "SNAPCHAT"]);
 export { normaliseHandle };
 /** An admin-set handle row the adoption path can take: `partner:<handle>`, no remote id yet. */
 const isLegacyHandle = (a: AutoLinkDeal["accounts"][number]) =>

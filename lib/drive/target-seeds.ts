@@ -8,6 +8,7 @@
 export type DriveTargetSeed = {
   tiktokSoundUrl?: string;
   igFacebookCrosspost?: boolean;
+  swelloTrialReel?: true;
   swelloUseAccountDefaults?: boolean;
   connectedAccountId: string;
   status: "PENDING_APPROVAL" | "SCHEDULED";
@@ -28,6 +29,7 @@ export type DriveTargetSeed = {
 export type DriveFolderPlatformDefaults = {
   tiktokSoundUrl?: string | null;
   igFacebookCrosspost?: boolean | null;
+  swelloTrialReel?: boolean | null;
   swelloUseAccountDefaults?: boolean | null;
   youtubePrivacy: string | null;
   youtubeCategoryId: string | null;
@@ -59,6 +61,9 @@ export function buildDriveTargetSeeds(
 ): DriveTargetSeed[] {
   if (folder.premiumRail && accounts.some(account => account.platform === "FACEBOOK")) {
     throw new Error("Boosted Facebook posting uses the Instagram cross-post setting. Replace the separate Facebook account in this Drive folder with its Instagram account before importing.");
+  }
+  if (!folder.premiumRail && accounts.some(account => account.platform === "SNAPCHAT")) {
+    throw new Error("Snapchat posts only through Boosted posting. Remove the Snapchat account from this Drive folder, or switch the folder to Boosted posting.");
   }
   const seeds: DriveTargetSeed[] = [];
   for (const account of accounts) {
@@ -114,7 +119,8 @@ export function buildDriveTargetSeeds(
       });
     } else if (account.platform === "INSTAGRAM") {
       if (typeof folder.igFacebookCrosspost === "boolean") {
-        seeds.push({ connectedAccountId: account.id, status, igFacebookCrosspost: folder.igFacebookCrosspost });
+        // Trial reels are a Boosted-only (Swello) choice; never on a normal folder.
+        seeds.push({ connectedAccountId: account.id, status, igFacebookCrosspost: folder.igFacebookCrosspost, ...(folder.premiumRail && folder.swelloTrialReel === true ? { swelloTrialReel: true as const } : {}) });
         continue;
       }
       seeds.push({

@@ -83,6 +83,7 @@ import { priceCredits } from "@/lib/credits/rates";
 import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { isExternalHandoffPlan } from "./publish-routing";
+import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
 
 /**
  * What ONE premium (partner warmup + post) costs, in whole credits.
@@ -384,9 +385,18 @@ export function mayBeOfferedPremiumRail(plan: PrismaPlan): boolean {
  */
 export type ApproveCreditAudience = "anonymous" | "reviewer" | "creator";
 
-/** `PREMIUM_POST` is 0.5 credits per platform target. Floor is one platform. */
-export function premiumApproveCredits(platformCount: number): number {
+/** `PREMIUM_POST` is 0.5 credits per platform target. Floor is one platform,
+ * except a selection with no billable target (Snapchat only, D2): that is 0.
+ * `selectedCount` is how many targets the post has. */
+export function premiumApproveCredits(platformCount: number, selectedCount?: number): number {
+  if (selectedCount !== undefined && selectedCount > 0 && Math.trunc(platformCount) <= 0) return 0;
   return PREMIUM_RAIL_CREDIT_COST * Math.max(1, Math.trunc(platformCount));
+}
+
+/** The approve price for a post's target platforms: free platforms
+ * (Snapchat) are never billed. */
+export function premiumApproveCreditsForPlatforms(platforms: readonly string[]): number {
+  return premiumApproveCredits(billableBoostedTargetCount(platforms), platforms.length);
 }
 
 export function approveSpendsCreditsCopy(args: {
@@ -400,10 +410,12 @@ export function approveSpendsCreditsCopy(args: {
         "They will not get those credits back from this page."
       );
     case "reviewer":
+      if (args.credits === 0) return "Approving spends no credits: Snapchat posting is free.";
       return args.credits != null
         ? `Approving spends ${premiumRailCredits(args.credits)} from this creator. Charged now, not at publish.`
         : "Approving spends this creator's credits for a boosted post. Charged now, not at publish.";
     case "creator":
+      if (args.credits === 0) return "Approving spends no credits: Snapchat posting is free.";
       return args.credits != null
         ? `Approving spends ${premiumRailCredits(args.credits)}. Charged when you approve.`
         : "Approving spends your boosted credits. Charged when you approve.";

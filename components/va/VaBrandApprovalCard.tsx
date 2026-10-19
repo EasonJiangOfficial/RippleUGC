@@ -31,7 +31,7 @@ import type { VaApprovalQueueRow } from "@/lib/va/approval-queue";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 import {
   approveSpendsCreditsCopy,
-  premiumApproveCredits,
+  premiumApproveCreditsForPlatforms,
 } from "@/lib/plan/premium-rail";
 
 interface VaBrandApprovalCardProps {
@@ -157,7 +157,7 @@ export function VaBrandApprovalCard({
         post.premiumRail
           ? approveSpendsCreditsCopy({
               audience: "reviewer",
-              credits: premiumApproveCredits(post.platforms.length),
+              credits: premiumApproveCreditsForPlatforms(post.platforms.map((p) => p.platform)),
             })
           : null
       }

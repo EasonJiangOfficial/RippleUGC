@@ -340,6 +340,7 @@ export async function PATCH(
         campaignId,
         swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null,
         igFacebookCrosspost: existing.igFacebookCrosspost ?? null,
+        swelloTrialReel: existing.swelloTrialReel ?? null,
         tiktokSoundUrl: existing.tiktokSoundUrl ?? null,
         ...credentialGuard,
       },

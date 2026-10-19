@@ -28,6 +28,7 @@ import {
 import { ReviewLinkShare } from "./ReviewLinkShare";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { formatHandle } from "@/lib/platform-display";
+import { SnapchatIcon } from "@/components/ui/PlatformIcon";
 import { formatCompactCount } from "@/lib/format-views";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
@@ -144,6 +145,7 @@ export function PostCard({
   const ttTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "tiktok");
   const ytTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "youtube");
   const fbTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "facebook");
+  const scTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "snapchat");
   const totalViews = targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
   const targetlessStatusArgs = {
     status,
@@ -209,6 +211,13 @@ export function PostCard({
       Icon: Facebook,
       iconClass: "text-[var(--chart-facebook)]",
       label: formatHandle(fbTarget.connectedAccount.username),
+      href: null,
+    },
+    scTarget && {
+      key: "snapchat",
+      Icon: SnapchatIcon,
+      iconClass: "text-themed",
+      label: formatHandle(scTarget.connectedAccount.username),
       href: null,
     },
   ].filter(Boolean) as ReadonlyArray<{

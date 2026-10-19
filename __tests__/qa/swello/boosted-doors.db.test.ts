@@ -29,7 +29,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
 import {
-  assertQaDatabase, boostedSlot, cleanupWorld, H, logs, M, money, notices, params, RAW_CODE, request, row,
+  assertQaDatabase, boostedSlot, heldSlot, cleanupWorld, H, logs, M, money, notices, params, RAW_CODE, request, row,
   schedules, seedPost, seedWorld, swelloError, SwelloSim, targetStatuses, UNIT, type World,
 } from "./helpers/boosted-lifecycle";
 import { cancelAnswer } from "./helpers/boosted-money";
@@ -664,7 +664,7 @@ describe("7. races (Promise.all): one consistent state, no duplicate POST, no do
     ["after the sweep's grace", APPROVAL_DEADLINE_SWEEP_GRACE_MS + 5_000, "too late, taken off"],
   ] as const)("approve vs the deadline sweep %s (offset %i ms): %s", async (_label, offset, expected) => {
     const w = await useWorld();
-    const { pid } = await heldAtSwello(w, boostedSlot(4 * H));
+    const { pid } = await heldAtSwello(w, heldSlot());
     const ids = contentIds();
     const instant = deadline() + offset;
     clockAt(instant);
@@ -838,7 +838,7 @@ describe("8. 'Require approval' off then on around the deadline (spec §2.8, B5)
 
   it("off, on, then the decided lock; Approve sends nothing; past the deadline the approved post is left alone", async () => {
     const w = await useWorld();
-    const { pid } = await heldAtSwello(w, boostedSlot(4 * H));
+    const { pid } = await heldAtSwello(w, heldSlot());
     for (const [on, status] of [[false, "SCHEDULED"], [true, "PENDING_APPROVAL"]] as const) {
       const res = await toggle(pid, on);
       neverTransportOwned(res);
@@ -869,7 +869,7 @@ describe("8. 'Require approval' off then on around the deadline (spec §2.8, B5)
 
   it("off before the deadline, then on after it: refused in words, it stays scheduled, nothing re-sent", async () => {
     const w = await useWorld();
-    const { pid } = await heldAtSwello(w, boostedSlot(4 * H));
+    const { pid } = await heldAtSwello(w, heldSlot());
     const off = await toggle(pid, false);
     expect(off.status, JSON.stringify(off.body)).toBe(200);
     expect(off.body).toMatchObject({ status: "SCHEDULED", held: false, swello: "AT_SWELLO" });
@@ -954,7 +954,7 @@ describe("9. a held post whose video is the editor's accepted cut (lib/swello/po
   it("slideout finalize (held) of a planner row holding the cut: sent at save with the editor's cut", async () => {
     const w = await useWorld();
     const { pid, vid, path } = await cutRow(w);
-    const at = boostedSlot(4 * H);
+    const at = heldSlot();
     const res = await read(await patch(pid, slideoutFinalizeBody(w, { videoId: vid, at, held: true, description: "Editor cut row" })));
     await expectSentAtSave(w, pid, res, true, at, { videoPath: path });
     expect(await row(pid)).toMatchObject({ videoId: vid, editedVideoId: vid });
@@ -963,7 +963,7 @@ describe("9. a held post whose video is the editor's accepted cut (lib/swello/po
   it("slideout finalize (unheld) with the cut, 'Require approval' on, then the deadline cancel: off Swello, refunded once, told once, approval too late", async () => {
     const w = await useWorld();
     const { pid, vid, path } = await cutRow(w);
-    const at = boostedSlot(4 * H);
+    const at = heldSlot();
     const res = await read(await patch(pid, slideoutFinalizeBody(w, { videoId: vid, at, held: false, description: "Editor cut row" })));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({ held: false, swello: "RECEIPT_PENDING" });

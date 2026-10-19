@@ -99,3 +99,21 @@ it.each(["disabled", "lead-passed"])("%s never accesses the network", async vari
   if (variant === "lead-passed") candidate.authorizationSnapshot.media.expiresAt = new Date(+at + 3_600_000).toISOString();
   expect(await sendSwelloConfirmation(candidate as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => at })).toEqual({ status: "UNKNOWN" }); expect(fetcher).not.toHaveBeenCalled();
 });
+it("a confirmed trial reel is resent as a trial reel: trial_reel rides along with force, unchanged", async () => {
+  const trial = structuredClone(operation);
+  const trialBody = { ...body, trial_reel: true, facebook_crosspost: true };
+  trial.requestBody = trialBody as never;
+  trial.authorizationSnapshot.operationHashes.op = hash(trialBody);
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(receipt()));
+  expect(await sendSwelloConfirmation(trial as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => now })).toMatchObject({ status: "RECEIPT_PENDING" });
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ ...trialBody, video_url: FRESH, client_reference: "original-reference", force: true });
+});
+it.each([["trial_reel_daily_cap", "TRIAL_REEL_DAILY_CAP"], ["trial_reel_not_eligible", "TRIAL_REEL_NOT_ELIGIBLE"]])("D6: a forced resend refused with %s is a trial reel refusal, not UNKNOWN", async (wire, code) => {
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ error: { code: wire, message: "synthetic" } }, { status: 400 }));
+  expect(await run(fetcher)).toEqual({ status: "REFUSED", code });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+it("any other 400 refusal on a forced resend still consumes the attempt as UNKNOWN", async () => {
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ error: { code: "invalid_caption" } }, { status: 400 }));
+  expect(await run(fetcher)).toEqual({ status: "UNKNOWN" });
+});

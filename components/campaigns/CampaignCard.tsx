@@ -30,6 +30,7 @@ import { BoostedMark } from "@/components/posts/BoostedMark";
 import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 import {
   FacebookIcon,
+  SnapchatIcon,
   TikTokIcon,
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
@@ -100,6 +101,8 @@ function PlatformGlyph({ platform }: { platform: string }) {
     return <YouTubeIcon className="h-3 w-3 text-[var(--chart-youtube)]" />;
   if (key === "FACEBOOK")
     return <FacebookIcon className="h-3 w-3 text-[var(--chart-facebook)]" />;
+  if (key === "SNAPCHAT")
+    return <SnapchatIcon className="h-3 w-3 text-themed" />;
   return <TikTokIcon className="h-3 w-3 text-tiktok" />;
 }
 

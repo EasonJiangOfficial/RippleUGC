@@ -94,6 +94,8 @@ import {
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
+import { isFreeBoostedPlatform } from "@/lib/swello/free-platforms";
+import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
 import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
@@ -124,7 +126,7 @@ import {
 } from "@/components/posts/InstagramPostSettings";
 import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { SnapchatIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   readApiFailure,
   networkApiFailure,
@@ -151,6 +153,7 @@ interface CampaignAccount {
   swelloTikTokDefaultsAvailable?: boolean;
   swelloInstagramAvailable?: boolean;
   swelloFacebookCrosspostAvailable?: boolean;
+  swelloTrialReelAvailable?: boolean;
   /** The deal's Facebook cross-post setting, filled on partner Instagram rows by GET /api/campaigns. */
   boostedFacebookCrosspost?: boolean | null;
 }
@@ -187,6 +190,7 @@ interface DriveWatchConfig {
   swelloUseAccountDefaults?: boolean | null;
   tiktokSoundUrl?: string | null;
   igFacebookCrosspost?: boolean | null;
+  swelloTrialReel?: boolean | null;
   id: string;
   campaignId: string;
   folderId: string;
@@ -597,7 +601,11 @@ export function DriveAutoPostSettings({
   const [driveSwelloConsent, setDriveSwelloConsent] = useState(false);
   const [driveTikTokSound, setDriveTikTokSound] = useState("");
   const [driveSwelloReconfirmationRequired, setDriveSwelloReconfirmationRequired] = useState(false);
-  const [driveSwelloInstagram, setDriveSwelloInstagram] = useState<boolean | null>(null);
+  const [driveSwelloInstagram, setDriveSwelloInstagramChoice] = useState<boolean | null>(null);
+  // Folder-wide Boosted trial reel. Cleared with the Instagram choice (every
+  // reset of it passes null), and set from the saved folder separately.
+  const [driveSwelloTrialReel, setDriveSwelloTrialReel] = useState(false);
+  const setDriveSwelloInstagram = (value: boolean | null) => { setDriveSwelloInstagramChoice(value); if (value === null) setDriveSwelloTrialReel(false); };
   const [driveInstagramReconfirmationRequired, setDriveInstagramReconfirmationRequired] = useState(false);
   // Folder-level YouTube defaults — one config applied to every auto-scheduled
   // YouTube post from this folder (title is per-video, derived from filename).
@@ -751,9 +759,13 @@ export function DriveAutoPostSettings({
     }
   };
   const selectedInstagramAccounts = driveAccountsOnCampaign.filter(account => account.platform === "INSTAGRAM" && driveSelectedAccounts.has(account.id));
-  const driveInstagramIntent = driveSwelloInstagram !== null || driveInstagramReconfirmationRequired;
+  const driveInstagramIntent = driveSwelloInstagram !== null || driveSwelloTrialReel || driveInstagramReconfirmationRequired;
   const driveInstagramAvailable = driveRail === "BOOSTED" && selectedInstagramAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => selectableDriveAccountIds.has(id)) && selectedInstagramAccounts.every(account => account.provider === "PARTNER" && account.swelloInstagramAvailable === true);
   const driveFacebookAvailable = driveInstagramAvailable && selectedInstagramAccounts.every(account => account.swelloFacebookCrosspostAvailable === true);
+  // Swello refuses a trial reel for the whole request unless every Instagram
+  // account in it is eligible, so the folder offers it only then.
+  const driveTrialReelAvailable = driveInstagramAvailable && selectedInstagramAccounts.every(account => account.swelloTrialReelAvailable === true);
+  const driveDefaultFacebook = selectedInstagramAccounts.length > 0 && selectedInstagramAccounts.every(a => a.boostedFacebookCrosspost === true);
   const resetInstagramConsent = () => {
     // null now means "follow the deal", so a reset has nothing to reconfirm.
     if (driveInstagramIntent) setDriveSwelloInstagram(null);
@@ -816,6 +828,7 @@ export function DriveAutoPostSettings({
           setDriveYoutube(youtubeSettingsFromWatch(data));
           setDriveInstagram(instagramSettingsFromWatch(data));
           setDriveSwelloInstagram(data.igFacebookCrosspost ?? null);
+                setDriveSwelloTrialReel(data.swelloTrialReel === true);
           setDriveInstagramReconfirmationRequired(false);
           setCaptionMode(normalizeDriveCaptionMode(data.captionMode));
           setCustomCaption(data.customCaption ?? "");
@@ -872,7 +885,8 @@ export function DriveAutoPostSettings({
           setDriveSwelloReconfirmationRequired(false);
           setDriveYoutube(DEFAULT_YOUTUBE_SETTINGS);
           setDriveInstagram(DEFAULT_INSTAGRAM_SETTINGS);
-          const validIds = driveCampaignAccounts.map((a) => a.id);
+          // Snapchat is offered but never preselected (not reliable yet).
+      const validIds = driveCampaignAccounts.filter((a) => a.platform !== "SNAPCHAT").map((a) => a.id);
           setDriveSelectedAccounts(new Set(validIds));
         }
         // ⛳ Re-apply anything chosen before the Google consent redirect — see
@@ -924,7 +938,8 @@ export function DriveAutoPostSettings({
   // ─── Auto-select all accounts when campaign changes (no existing config) ───
   useEffect(() => {
     if (driveCampaignId && !driveWatch) {
-      const validIds = driveCampaignAccounts.map((a) => a.id);
+      // Snapchat is offered but never preselected (not reliable yet).
+      const validIds = driveCampaignAccounts.filter((a) => a.platform !== "SNAPCHAT").map((a) => a.id);
       setDriveSelectedAccounts(new Set(validIds));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -965,6 +980,7 @@ export function DriveAutoPostSettings({
                 setDriveYoutube(youtubeSettingsFromWatch(data));
                 setDriveInstagram(instagramSettingsFromWatch(data));
                 setDriveSwelloInstagram(data.igFacebookCrosspost ?? null);
+                setDriveSwelloTrialReel(data.swelloTrialReel === true);
                 setDriveInstagramReconfirmationRequired(false);
               }
               toast.success("Google Drive connected!");
@@ -1031,6 +1047,7 @@ export function DriveAutoPostSettings({
                 setDriveYoutube(youtubeSettingsFromWatch(data));
                 setDriveInstagram(instagramSettingsFromWatch(data));
                 setDriveSwelloInstagram(data.igFacebookCrosspost ?? null);
+                setDriveSwelloTrialReel(data.swelloTrialReel === true);
                 setDriveInstagramReconfirmationRequired(false);
               }
             })
@@ -1155,7 +1172,7 @@ export function DriveAutoPostSettings({
     if (next !== driveRail) resetTikTokConsent();
     if (next !== driveRail) resetInstagramConsent();
     setDrivePremiumRail(next === "BOOSTED");
-    const nextAccounts = new Set(driveAccountsOnCampaign.filter(a => selectablePlatform(a.platform, next) && accountMatchesRail(a, next)).map(a => a.id));
+    const nextAccounts = new Set(driveAccountsOnCampaign.filter(a => a.platform !== "SNAPCHAT" && selectablePlatform(a.platform, next) && accountMatchesRail(a, next)).map(a => a.id));
     if (driveSwelloIntent && (nextAccounts.size !== driveSelectedAccounts.size || Array.from(nextAccounts).some(id => !driveSelectedAccounts.has(id)))) {
       // Consent belongs to the selected accounts, not every future rail target.
       // Retain the intent so a rail change cannot silently become native settings.
@@ -1178,6 +1195,7 @@ export function DriveAutoPostSettings({
     if (driveInstagramIntent && !driveInstagramAvailable) { toast.error("Boosted Instagram posting requires eligible selected accounts. Review your accounts before saving."); return; }
     if (driveInstagramReconfirmationRequired) { toast.error("Confirm the Boosted Instagram settings again for the selected accounts and folder before saving."); return; }
     if (driveSwelloInstagram === true && !driveFacebookAvailable) { toast.error("Facebook crossposting is unavailable for a selected account. Your saved choice has not changed."); return; }
+    if (driveSwelloTrialReel && !driveTrialReelAvailable) { toast.error("Trial reels aren't available for every selected Instagram account. Turn it off to continue."); return; }
     if (!selectedFolderId) {
       toast.error("Please select a folder.");
       return;
@@ -1321,7 +1339,10 @@ export function DriveAutoPostSettings({
       const hasInstagram = driveCampaignAccounts.some(
         (a) => a.platform === "INSTAGRAM" && driveSelectedAccounts.has(a.id),
       );
-      if (driveSwelloInstagram !== null) {
+      if (driveSwelloTrialReel) {
+        // A trial reel needs the explicit Facebook value the card shows (C1).
+        body.instagramSettings = { mode: "SWELLO", facebookCrosspost: driveSwelloInstagram ?? (driveDefaultFacebook && driveFacebookAvailable), trialReel: true };
+      } else if (driveSwelloInstagram !== null) {
         body.instagramSettings = { mode: "SWELLO", facebookCrosspost: driveSwelloInstagram };
       } else if (hasInstagram) {
         body.igTrialReelType =
@@ -2277,6 +2298,8 @@ export function DriveAutoPostSettings({
                                   <Youtube className="w-3.5 h-3.5 text-[var(--color-danger)]" />
                                 ) : acc.platform.toLowerCase() === "facebook" ? (
                                   <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
+                                ) : acc.platform.toLowerCase() === "snapchat" ? (
+                                  <SnapchatIcon className="w-3.5 h-3.5 text-themed" />
                                 ) : (
                                   <TikTokIcon className="w-3.5 h-3.5 fill-current text-themed" />
                                 )}
@@ -2289,12 +2312,30 @@ export function DriveAutoPostSettings({
                                   {acc.platform}
                                 </p>
                               </div>
+                              {driveRail === "BOOSTED" && isFreeBoostedPlatform(acc.platform) && (
+                                <span
+                                  data-testid="drive-free-badge"
+                                  title="No credits"
+                                  className="shrink-0 rounded-full border border-[var(--color-success)] px-2 py-0.5 text-caption font-medium text-[var(--color-success)]"
+                                >
+                                  Free
+                                </span>
+                              )}
                               {driveSelectedAccounts.has(acc.id) && (
                                 <CheckCircle2 className="w-4 h-4 text-[var(--link)] shrink-0" />
                               )}
                             </label>
                           ))}
                         </div>
+                      )}
+                      {driveCampaignAccounts.some(acc => acc.platform === "SNAPCHAT" && driveSelectedAccounts.has(acc.id)) && (
+                        <p
+                          role="note"
+                          data-testid="drive-snapchat-warning"
+                          className="mt-2 rounded-xl border border-[var(--color-warning)] px-4 py-3 text-caption leading-relaxed text-themed"
+                        >
+                          {SNAPCHAT_WARNING}
+                        </p>
                       )}
                       {legacyFacebookSelections.map(account => (
                         <div key={account.id} role="alert" className="mt-2 rounded-lg border border-themed p-3 text-xs text-themed-muted">
@@ -2464,9 +2505,12 @@ export function DriveAutoPostSettings({
                             value={driveSwelloInstagram}
                             available={driveInstagramAvailable}
                             facebookAvailable={driveFacebookAvailable}
-                            defaultFacebook={selectedInstagramAccounts.length > 0 && selectedInstagramAccounts.every(a => a.boostedFacebookCrosspost === true)}
+                            defaultFacebook={driveDefaultFacebook}
                             disabled={driveSaving}
-                            onChange={value => { setDriveSwelloInstagram(value); setDriveInstagramReconfirmationRequired(false); }}
+                            onChange={value => { setDriveSwelloInstagramChoice(value); setDriveInstagramReconfirmationRequired(false); }}
+                            trialReelAvailable={driveTrialReelAvailable}
+                            trialReel={driveSwelloTrialReel}
+                            onTrialReelChange={value => { setDriveSwelloTrialReel(value); setDriveInstagramReconfirmationRequired(false); }}
                           />}
                           {driveInstagramReconfirmationRequired && <p role="alert" className="text-xs text-themed-muted">Confirm the Boosted Instagram settings again for the selected accounts and folder before saving.</p>}
                           {!driveInstagramIntent &&

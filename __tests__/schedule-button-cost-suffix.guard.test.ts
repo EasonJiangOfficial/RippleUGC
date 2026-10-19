@@ -63,14 +63,15 @@ describe("the price is on the control that spends it", () => {
         const derived = src.match(new RegExp(`const ${count} = ([^\\n]+);`))?.[1] ?? "";
         if (rel.includes("NewVideoComposer")) {
           expect(count).toBe("billablePlatforms");
-          expect(derived).toMatch(/^accountIds\.length \+ \(premiumRail \?/);
+          // Free Boosted platforms (Snapchat) are left out of the count (D2).
+          expect(derived).toMatch(/^billableBoostedTargetCount\(accountIds\.map\([^\n]+\) \+ \(premiumRail \?/);
           expect(derived).toContain("accountIds.includes(a.id)");
           expect(derived).toContain('a.provider === "PARTNER"');
           expect(derived).toContain('a.platform === "INSTAGRAM"');
           // The deal value is not link-gated: the helper counts it only when the Page is linked.
           expect(derived).toContain("previewsFacebookCrosspost(facebookByAccount[a.id], a)");
         } else if (count === "existingBillablePlatforms") {
-          expect(derived).toMatch(/^\(existingPost\?\.targets\.length \?\? 0\) \+/);
+          expect(derived).toMatch(/^billableBoostedTargetCount\(\(existingPost\?\.targets \?\? \[\]\)\.map\(t => t\.connectedAccount\.platform\)\) \+/);
           expect(derived).toContain("existingPost?.premiumRail");
           expect(derived).toContain("existingPost.targets.filter");
           expect(derived).toContain('t.connectedAccount.platform === "INSTAGRAM"');
@@ -81,7 +82,7 @@ describe("the price is on the control that spends it", () => {
           expect(src).toMatch(/const fbOn = [\s\S]{0,400}t\.igFacebookCrosspost === true/);
         } else {
           expect(count).toBe("scheduleBillablePlatforms");
-          expect(derived).toMatch(/^selectedAccounts\.size \+ \(premiumRail \?/);
+          expect(derived).toMatch(/^billableBoostedTargetCount\(\[\.\.\.selectedAccounts\]\.map\([^\n]+\) \+ \(premiumRail \?/);
           expect(derived).toContain("selectedAccounts.has(a.id)");
           expect(derived).toContain('a.provider === "PARTNER"');
           expect(derived).toContain('a.platform === "INSTAGRAM"');

@@ -3,7 +3,7 @@ import { hasExplicitSwelloIntent, instagramSettingsSchema, instagramTargetFields
 
 it.each([false, true])("preserves explicit crosspost %s without overwriting native Trial Reel preferences", facebookCrosspost => {
   const value = instagramSettingsSchema.parse({ mode: "SWELLO", facebookCrosspost });
-  expect(instagramTargetFields(value)).toEqual({ igFacebookCrosspost: facebookCrosspost });
+  expect(instagramTargetFields(value)).toEqual({ igFacebookCrosspost: facebookCrosspost, swelloTrialReel: null });
   expect(hasExplicitSwelloIntent(instagramTargetFields(value))).toBe(true);
 });
 it("native writes revoke explicit mode and restore native trial semantics", () => {

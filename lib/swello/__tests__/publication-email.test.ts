@@ -54,12 +54,32 @@ describe("Swello publication email", () => {
       { platform: "TIKTOK", username: "creator", status: "SCHEDULED", assignedAt: null, publishedAt: null, url: null, facebookCrosspost: false },
       { platform: "YOUTUBE", username: "creator", status: "FAILED", assignedAt: null, publishedAt: null, url: null, facebookCrosspost: false },
     ]);
-    expect(html).toContain("INSTAGRAM is live");
+    expect(html).toContain("Instagram is live");
+    // F10: display names, never the raw enum.
+    expect(html).not.toContain("INSTAGRAM");
+    expect(html).toContain("<strong>TikTok · @creator</strong>");
     expect(html).toContain("2026-11-01 08:30:00 UTC");
     expect(html).toContain("Pending");
     expect(html).toContain("Failed");
     expect(html).toContain("Facebook: Scheduled via Instagram. Publication is tracked separately.");
     expect(html).not.toContain("Facebook is live");
     expect(html).toContain("&lt;creator&gt;");
+  });
+  it("EMAIL: the Snapchat caveat sits only on a live Snapchat row, on its own line", () => {
+    const html = renderSwelloPublicationEmail("SNAPCHAT", [
+      { platform: "SNAPCHAT", username: "live_snap", status: "PUBLISHED", assignedAt: null, publishedAt: new Date("2026-11-01T08:31:00Z"), url: null, facebookCrosspost: false },
+      { platform: "SNAPCHAT", username: "pending_snap", status: "SCHEDULED", assignedAt: null, publishedAt: null, url: null, facebookCrosspost: false },
+      { platform: "TIKTOK", username: "creator", status: "PUBLISHED", assignedAt: null, publishedAt: new Date("2026-11-01T08:31:00Z"), url: null, facebookCrosspost: false },
+    ]);
+    expect(html.split("Snapchat may limit reach").length - 1).toBe(1);
+    expect(html).toContain("Published: 2026-11-01 08:31:00 UTC<br>Snapchat may limit reach on some videos, so it may not show on the page.");
+    const pending = html.slice(html.indexOf("pending_snap"), html.indexOf("TikTok"));
+    expect(pending).not.toContain("Snapchat may limit reach");
+  });
+  it("EMAIL: every line of a row is separated by <br>, Facebook included", () => {
+    const html = renderSwelloPublicationEmail("INSTAGRAM", [
+      { platform: "INSTAGRAM", username: "creator", status: "PUBLISHED", assignedAt: null, publishedAt: new Date("2026-11-01T08:31:00Z"), url: "https://instagram.com/reel/abc/", facebookCrosspost: true },
+    ]);
+    expect(html).toContain('View live post</a><br>Facebook: Scheduled via Instagram.');
   });
 });

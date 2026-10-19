@@ -84,3 +84,17 @@ describe("brand approval card while posting is paused", () => {
     expect(screen.queryByTestId("posting-paused-note")).toBeNull();
   });
 });
+
+describe("brand approval card price (D2)", () => {
+  it("a Boosted Instagram + Snapchat post prices Instagram only", () => {
+    render(
+      <PostingPausedProvider paused={false}>
+        <ApprovalCard post={{ ...POST, premiumRail: true, targets: [
+          { id: "t-1", connectedAccount: { id: "acc-1", platform: "INSTAGRAM", username: "@a" } },
+          { id: "t-2", connectedAccount: { id: "acc-2", platform: "SNAPCHAT", username: "@b" } },
+        ] } as ApprovalQueuePost} onApprove={vi.fn()} onReject={vi.fn()} />
+      </PostingPausedProvider>,
+    );
+    expect(screen.getByText(/Approving spends 0\.5 credits/)).toBeInTheDocument();
+  });
+});

@@ -3,6 +3,7 @@
  * PATCH  /api/posts/[id] — update description/scheduledAt/videoId (only if SCHEDULED)
  * DELETE /api/posts/[id] — cancel a scheduled post
  */
+import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
 import { NextRequest, NextResponse } from "next/server";
 import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal, SwelloSettingsStaleRefusal } from "@/lib/swello/tiktok-settings";
 import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
@@ -3605,7 +3606,8 @@ async function patchHandler(
   // exists so the price and the delivery cannot disagree. So when this request
   // writes no target set of its own it now passes NOTHING and lets the seam read
   // the count under the row lock (see the transaction on the charge below).
-  const promotionTargetCount = ownedAccountsForRetarget?.length;
+  // Free Boosted platforms (Snapchat, D2) are never billed, the same count POST /api/posts charges.
+  const promotionTargetCount = ownedAccountsForRetarget ? billableBoostedTargetCount(ownedAccountsForRetarget.map((a) => a.platform)) : undefined;
 
   // ⛳ THE RAIL AT FINALIZE — THE SAME ONE DERIVATION `POST /api/posts` USES.
   //
@@ -4728,13 +4730,15 @@ async function patchHandler(
             scheduledPostId: id,
             connectedAccount: { platform: "INSTAGRAM" },
           },
-          select: { connectedAccountId: true, igTrialReelType: true, igFacebookCrosspost: true },
+          select: { connectedAccountId: true, igTrialReelType: true, igFacebookCrosspost: true, swelloTrialReel: true },
         });
     const instagramSettingsMap: Record<string, InstagramPostInput> = { ...instagramSettings };
     for (const account of ownedAccounts.filter(a => a.platform === "INSTAGRAM")) {
       if (instagramSettingsMap[account.id] !== undefined) continue;
       const prior = existingInstagramTargets.find(t => t.connectedAccountId === account.id);
-      if (typeof prior?.igFacebookCrosspost === "boolean") instagramSettingsMap[account.id] = { mode: "SWELLO", facebookCrosspost: prior.igFacebookCrosspost };
+      // The trial reel rides along, so the lock re-checks eligibility and an
+      // accounts-only save can never drop it (or resurrect one).
+      if (typeof prior?.igFacebookCrosspost === "boolean") instagramSettingsMap[account.id] = { mode: "SWELLO", facebookCrosspost: prior.igFacebookCrosspost, ...(prior.swelloTrialReel === true ? { trialReel: true } : {}) };
     }
     swelloInstagramAccountIds(instagramSettingsMap, ownedAccounts.filter(a => a.platform === "INSTAGRAM").map(a => a.id));
 
@@ -4841,7 +4845,7 @@ async function patchHandler(
       // Ripple's at this request's read (owned posts returned above), owned
       // now: a concurrent save of the same post won (D6). A conflict to reload.
       if (locked.publishTransport !== null) throw new SwelloSettingsStaleRefusal();
-      const freshInstagramTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "INSTAGRAM" } }, select: { connectedAccountId: true, igTrialReelType: true, igFacebookCrosspost: true } });
+      const freshInstagramTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "INSTAGRAM" } }, select: { connectedAccountId: true, igTrialReelType: true, igFacebookCrosspost: true, swelloTrialReel: true } });
       for (const account of ownedAccounts.filter(a => a.platform === "INSTAGRAM")) {
         if (instagramSettings?.[account.id] !== undefined) continue;
         const before = existingInstagramTargets.find(t => t.connectedAccountId === account.id);
@@ -5101,6 +5105,10 @@ async function patchHandler(
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const owner = await tx.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
       if (!owner || owner.publishTransport !== null) throw new PostTransportOwnedError();
+      // A trial reel is refused unless Swello says the account is eligible (D5),
+      // on this path too, not only on the parent-CAS one.
+      const trialReelIds = Object.entries(instagramSettings ?? {}).filter(([, value]) => usesSwelloInstagram(value) && value.trialReel === true).map(([accountId]) => accountId);
+      if (trialReelIds.length) await lockSwelloInstagramInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: trialReelIds, scheduledPostId: id, settings: instagramSettings ?? {} });
       const targets = await tx.postTarget.findMany({
         where: { scheduledPostId: id },
         include: {

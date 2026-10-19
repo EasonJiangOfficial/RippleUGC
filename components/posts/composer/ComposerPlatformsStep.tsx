@@ -41,6 +41,7 @@ import {
 import {
   FacebookIcon,
   InstagramIcon,
+  SnapchatIcon,
   TikTokIcon,
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
@@ -50,6 +51,8 @@ import { facebookChoice, previewsFacebookCrosspost } from "@/components/posts/co
 import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
 import { SwelloYouTubeSettings } from "@/components/posts/SwelloYouTubeSettings";
 import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
+import { isFreeBoostedPlatform } from "@/lib/swello/free-platforms";
+import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
 
 /** Stable empty default — a fresh `[]` per render would re-trigger memo deps. */
 const EMPTY_ACCOUNTS: ReadonlyArray<ComposerAccount> = [];
@@ -65,6 +68,8 @@ export function PlatformGlyph({ platform }: { readonly platform: string }) {
       return <YouTubeIcon className={cls} />;
     case "FACEBOOK":
       return <FacebookIcon className={`${cls} text-[var(--chart-facebook)]`} />;
+    case "SNAPCHAT":
+      return <SnapchatIcon className={`${cls} text-themed`} />;
     default:
       return <Film className={`${cls} text-themed-dim`} />;
   }
@@ -97,9 +102,11 @@ export function PlatformsStep({
   swelloDefaultsByAccount = {},
   swelloSoundByAccount = {},
   facebookByAccount = {},
+  trialReelByAccount = {},
   onSwelloConsent,
   onSwelloSound,
   onFacebook,
+  onTrialReel,
 }: {
   readonly hasCampaigns: boolean;
   readonly accounts: ReadonlyArray<ComposerAccount>;
@@ -191,6 +198,8 @@ export function PlatformsStep({
   readonly onSwelloConsent?: (id: string, checked: boolean) => void;
   readonly onSwelloSound?: (id: string, value: string) => void;
   readonly onFacebook?: (id: string, value: boolean | null) => void;
+  readonly trialReelByAccount?: Readonly<Record<string, boolean>>;
+  readonly onTrialReel?: (id: string, value: boolean) => void;
 }) {
   // ⛳ ONE FLAT GROUP when the caller has no grouping of its own. The heading is
   // dropped at a single group (see the render), so this is the same flat list
@@ -199,6 +208,9 @@ export function PlatformsStep({
   const hasAdvanced =
     tiktokSelected.length + youtubeSelected.length + instagramSelected.length >
     0;
+  const snapchatSelected = boosted && accounts.some(
+    (a) => a.platform.toUpperCase() === "SNAPCHAT" && accountIds.includes(a.id),
+  );
 
   return (
     <div className="space-y-4">
@@ -283,6 +295,15 @@ export function PlatformsStep({
                     {a.platform.toLowerCase()}
                   </span>
                 </span>
+                {boosted && isFreeBoostedPlatform(a.platform) && (
+                  <span
+                    data-testid="composer-free-badge"
+                    title="No credits"
+                    className="shrink-0 rounded-full border border-[var(--color-success)] px-2 py-0.5 text-caption font-medium text-[var(--color-success)]"
+                  >
+                    Free
+                  </span>
+                )}
                 {selected && (
                   <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
                 )}
@@ -341,6 +362,16 @@ export function PlatformsStep({
             Reconnect
           </Button>
         </div>
+      )}
+
+      {snapchatSelected && (
+        <p
+          role="note"
+          data-testid="composer-snapchat-warning"
+          className="rounded-xl border border-[var(--color-warning)] px-4 py-3 text-caption leading-relaxed text-themed"
+        >
+          {SNAPCHAT_WARNING}
+        </p>
       )}
 
       {/* THE PRICE, UNDER THE THING THAT SETS IT. Rendered by the caller and
@@ -420,7 +451,7 @@ export function PlatformsStep({
               ))}
               {instagramSelected
                 .filter(() => boosted)
-                .map(a => <SwelloInstagramSettings key={a.id} accountId={a.id} username={a.username} value={facebookByAccount[a.id] ?? null} defaultFacebook={a.boostedFacebookCrosspost === true} onChange={value => onFacebook?.(a.id, value)} available={a.swelloInstagramAvailable === true} facebookAvailable={a.swelloFacebookCrosspostAvailable === true} linkState={a.swelloLinkState} />)}
+                .map(a => <SwelloInstagramSettings key={a.id} accountId={a.id} username={a.username} value={facebookByAccount[a.id] ?? null} defaultFacebook={a.boostedFacebookCrosspost === true} onChange={value => onFacebook?.(a.id, value)} available={a.swelloInstagramAvailable === true} facebookAvailable={a.swelloFacebookCrosspostAvailable === true} linkState={a.swelloLinkState} trialReelAvailable={a.swelloTrialReelAvailable === true} trialReel={trialReelByAccount[a.id] === true} onTrialReelChange={value => onTrialReel?.(a.id, value)} />)}
               {instagramSelected
                 .filter((a) =>
                   shouldShowInstagramSettings(a.platform, { boosted }),

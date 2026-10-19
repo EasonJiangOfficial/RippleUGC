@@ -104,6 +104,22 @@ describe("GET /api/campaigns/[id] — partnerManaged projection", () => {
     expect(body.connectedAccounts[0].swelloFacebookLinked).toBe(expected);
     expect(body.connectedAccounts[0]).not.toHaveProperty("swelloAccountMapping");
   });
+  it.each([
+    { change: { trialReelEligible: true }, expected: true },
+    { change: { trialReelEligible: false }, expected: false },
+    { change: { trialReelEligible: null }, expected: false },
+    { change: { trialReelEligible: true, schedulable: false }, expected: false },
+    { change: { trialReelEligible: true, creatorMapping: { campaignId: "other", creatorUserId: USER_ID, revokedAt: null } }, expected: false },
+  ])("exposes swelloTrialReelAvailable only for a scoped, schedulable, eligible mapping %j", async ({ change, expected }) => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign({ connectedAccounts: [partnerAccount({
+      platform: "INSTAGRAM", providerAccountId: "470", platformUserId: "partner:swello:470",
+      swelloAccountMapping: { remoteAccountId: 470, connectedAccountId: "acct-partner", platform: "INSTAGRAM", schedulable: true, facebookLinked: true,
+        creatorMapping: { campaignId: CAMPAIGN_ID, creatorUserId: USER_ID, revokedAt: null }, ...change },
+    })] }));
+    const body = await (await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params())).json();
+    expect(body.connectedAccounts[0].swelloTrialReelAvailable).toBe(expected);
+    expect(mocks.prisma.campaign.findFirst.mock.calls[0][0].include.connectedAccounts.select.swelloAccountMapping.select).toMatchObject({ trialReelEligible: true });
+  });
   it.each([true, false])("fills the per-account Facebook default from the deal (%s) on the partner Instagram row only", async deal => {
     mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign({ boostedFacebookCrosspost: deal, connectedAccounts: [
       partnerAccount({ id: "ig", platform: "INSTAGRAM" }),

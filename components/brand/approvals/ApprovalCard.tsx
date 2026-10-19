@@ -42,7 +42,7 @@ import {
 } from "@/lib/approval/queue-types";
 import {
   approveSpendsCreditsCopy,
-  premiumApproveCredits,
+  premiumApproveCreditsForPlatforms,
 } from "@/lib/plan/premium-rail";
 
 /** Render the brand glyph for a target platform (TikTok / Instagram / YouTube). */
@@ -326,7 +326,7 @@ export function ApprovalCard({ post, onApprove, onReject }: ApprovalCardProps) {
         post.premiumRail
           ? approveSpendsCreditsCopy({
               audience: "reviewer",
-              credits: premiumApproveCredits(post.targets.length),
+              credits: premiumApproveCreditsForPlatforms(post.targets.map((t) => t.connectedAccount?.platform ?? "")),
             })
           : null
       }

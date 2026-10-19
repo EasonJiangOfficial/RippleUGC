@@ -1,6 +1,6 @@
 "use client";
 
-import { FacebookIcon, InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { FacebookIcon, InstagramIcon, SnapchatIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { Info } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -44,6 +44,7 @@ export function ProviderScheduleTimes({ times, compact = false }: { times: reado
       {key.includes("FACEBOOK") && <FacebookIcon className="h-3.5 w-3.5 text-[#1877F2]" />}
       {key.includes("TIKTOK") && <TikTokIcon className="h-3.5 w-3.5 text-themed" />}
       {key.includes("YOUTUBE") && <YouTubeIcon className="h-3.5 w-3.5" />}
+      {key.includes("SNAPCHAT") && <SnapchatIcon className="h-3.5 w-3.5 text-themed" />}
     </span>;
   };
   return (

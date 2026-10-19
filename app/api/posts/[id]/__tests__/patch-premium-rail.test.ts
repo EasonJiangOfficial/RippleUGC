@@ -515,6 +515,16 @@ describe("2 — promotion preserves THIS REQUEST'S rail before Swello authorizat
     expect(writtenData()).not.toHaveProperty("premiumRail");
   });
 
+  it("D2: the promotion count leaves a free Snapchat target out of the price", async () => {
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
+    prismaMock.campaign.findFirst.mockResolvedValue({ id: "camp-boosted", userId: USER_ID, brandId: null, fulfilment: "NORMAL" });
+    prismaMock.connectedAccount.findMany.mockImplementation(async (a: { where?: { id?: { in?: string[] } } }) =>
+      (a?.where?.id?.in ?? []).map((id) => ({ id, userId: USER_ID, platform: id === "acct-sc" ? "SNAPCHAT" : "INSTAGRAM", username: "creator", tokenExpiresAt: null, provider: null })));
+    const res = await PATCH(makeReq({ postToAccountIds: ["acct-1", "acct-sc"] }), { params });
+    expect(chargeCalls.intents).toHaveLength(1);
+    expect(chargeCalls.intents[0].targetCount).toBe(1);
+  });
+
   it("a row that opted in EARLIER still selects Swello when finalized later", async () => {
     // The two compose surfaces send the flag with the targets, but nothing
     // forces that: a two-step client that set the rail first must still pay.

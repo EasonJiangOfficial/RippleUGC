@@ -263,6 +263,12 @@ describe("PATCH drive-watch — the folder's rail is a real choice", () => {
     expect(patchWritten()!.premiumRail).toBe(true);
   });
 
+  it("D4: a Boosted save with the trial off and no Instagram choice clears the saved trial reel", async () => {
+    const res = await PATCH(patchReq({ premiumRail: true, igTrialReelType: null }), { params });
+    expect(res.status).toBe(200);
+    expect(patchWritten()).toMatchObject({ igFacebookCrosspost: null, swelloTrialReel: null });
+  });
+
   it("persists an explicit NORMAL choice — the whole point of the feature", () => {
     // The one state a boolean-with-a-default column could not have expressed,
     // and the one the owner actually asked for on a boosted deal.

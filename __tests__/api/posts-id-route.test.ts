@@ -566,7 +566,7 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
     // The caller asks to attach two accounts, but only one is owned by
     // the session user. The handler MUST reject the whole request.
     connectedAccountFindManyMock.mockResolvedValueOnce([
-      { id: "acct-owned" },
+      { id: "acct-owned", platform: "INSTAGRAM", username: "creator" },
       // Note: acct-stolen is NOT returned — owner mismatch.
     ]);
 
@@ -586,7 +586,7 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
   });
 
   it("scopes the ownership query by session userId", async () => {
-    connectedAccountFindManyMock.mockResolvedValueOnce([{ id: "acct-1" }]);
+    connectedAccountFindManyMock.mockResolvedValueOnce([{ id: "acct-1", platform: "INSTAGRAM", username: "creator" }]);
 
     await PATCH(
       makePatch("post-1", { postToAccountIds: ["acct-1"] }),
@@ -604,8 +604,8 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
 
   it("replaces targets atomically when ownership passes (deleteMany + bulk createMany inside one transaction)", async () => {
     connectedAccountFindManyMock.mockResolvedValueOnce([
-      { id: "acct-1" },
-      { id: "acct-2" },
+      { id: "acct-1", platform: "INSTAGRAM", username: "creator" },
+      { id: "acct-2", platform: "INSTAGRAM", username: "creator" },
     ]);
 
     const res = await PATCH(
@@ -706,8 +706,8 @@ describe("PATCH /api/posts/[id] — transactional target re-create", () => {
     // NOT wiped (the throw aborts the whole transaction before commit) and
     // the route surfaces an error instead of stranding a partial/empty set.
     connectedAccountFindManyMock.mockResolvedValueOnce([
-      { id: "acct-1" },
-      { id: "acct-2" },
+      { id: "acct-1", platform: "INSTAGRAM", username: "creator" },
+      { id: "acct-2", platform: "INSTAGRAM", username: "creator" },
     ]);
     // Simulate the unique-constraint failure on the bulk insert.
     postTargetCreateManyMock.mockRejectedValueOnce(

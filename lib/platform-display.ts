@@ -245,6 +245,12 @@ export function getPlatformProfileUrl(
   return null;
 }
 
+/** Creator-facing platform names; an unknown enum shows as itself. */
+const PLATFORM_DISPLAY_NAME: Record<string, string> = { INSTAGRAM: "Instagram", TIKTOK: "TikTok", YOUTUBE: "YouTube", FACEBOOK: "Facebook", SNAPCHAT: "Snapchat" };
+export function platformDisplayName(platform: string): string {
+  return PLATFORM_DISPLAY_NAME[platform] ?? platform;
+}
+
 /**
  * Two-letter badge label for a stored platform — IG / TT / YT / FB.
  *
@@ -271,6 +277,8 @@ export function platformShortLabel(platform: string): string {
       return "YT";
     case "FACEBOOK":
       return "FB";
+    case "SNAPCHAT":
+      return "SC";
     default:
       return "?";
   }

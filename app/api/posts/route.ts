@@ -8,6 +8,7 @@ import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTik
 import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
 import { youtubeCreateSettingsSchema, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
 import { instagramSettingsSchema, instagramTargetFields, swelloInstagramAccountIds, lockSwelloInstagramInTx } from "@/lib/swello/instagram-settings";
+import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
 import {
   EDIT_HOLD_REQUEST_SELECT,
   EDIT_REQUEST_OPEN_STATUSES,
@@ -504,6 +505,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Snapchat posts only through Boosted posting (D1); never on the normal rail.
+  if (!stampedPremiumRail && accounts.some((a) => a.platform === "SNAPCHAT")) {
+    return NextResponse.json(
+      { error: "Snapchat posts only through Boosted posting. Remove the Snapchat account, or post this with Boosted posting.", code: "SNAPCHAT_BOOSTED_ONLY" },
+      { status: 400 },
+    );
+  }
+  // Free Boosted platforms (Snapchat) are never billed (D2): this is the unit
+  // count both charge seams below price against.
+  const billableTargetCount = billableBoostedTargetCount(accounts.map((a) => a.platform));
+
   // ⛳ THE TARGETS MUST BE ON THE STAMPED RAIL — see
   // lib/connected-account/rail-mismatch.ts for why. `accounts` above is
   // resolved by OWNERSHIP ONLY, so without this a boosted-stamped post could
@@ -807,7 +819,7 @@ export async function POST(req: NextRequest) {
         // and ScheduleIntent.targetCount's docblock. `accounts` is exactly the
         // set of PostTarget rows this create writes (see `targets: { create:
         // accounts.map(...) }` above), so its length IS the unit count.
-        targetCount: accounts.length,
+        targetCount: billableTargetCount,
         willPublish: !needsApproval,
         // The rail decides the CHARGE as well as the destination — one
         // predicate, `resolvePublishRouting`, read by both. Passing it here is
@@ -1071,7 +1083,7 @@ export async function POST(req: NextRequest) {
           // Matches the creation charge's unit count — see the comment there.
           // This call replay-acks the same idempotency key when already
           // charged, but must still resolve to a positive integer.
-          targetCount: accounts.length,
+          targetCount: billableTargetCount,
           willPublish: true,
           premiumRail: stampedPremiumRail,
           // ⛳ THE SAME CAMPAIGN DECISION THE CREATION CHARGE WAS POSTED
@@ -1317,6 +1329,7 @@ export async function GET(req: NextRequest) {
         // Preserve all three intent states on the planner wire: true, false,
         // and null (unset/account default) are semantically different.
         igFacebookCrosspost: true,
+        swelloTrialReel: true,
         connectedAccount: {
           select: { id: true, platform: true, username: true },
         },

@@ -103,6 +103,16 @@ describe("BoostedAccountCards", () => {
     ]);
   });
 
+  it("shows an attached Snapchat handle on its own card, and no Snapchat card when none is attached", async () => {
+    const { unmount } = render(<BoostedAccountCards facebookCrosspost={false} accounts={[{ platform: "SNAPCHAT", username: "kenthustles" }]} pending={false} />);
+    const card = await screen.findByTestId("boosted-account-card-snapchat");
+    expect(card).toHaveTextContent("Snapchat");
+    expect(card).toHaveTextContent("@kenthustles");
+    unmount();
+    render(<BoostedAccountCards facebookCrosspost={false} accounts={[]} pending={false} />);
+    expect(screen.queryByTestId("boosted-account-card-snapchat")).toBeNull();
+  });
+
   it("offers NO booking action of its own — the deal has exactly one, and it is not here", async () => {
     render(<BoostedAccountCards facebookCrosspost={false} accounts={[]} pending />);
 

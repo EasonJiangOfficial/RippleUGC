@@ -101,6 +101,9 @@ export function rollupCreatorShares(
   const byCreator = new Map<string, CreatorAgg>();
 
   for (const r of rows) {
+    // A platform this chart has no slot for (SNAPCHAT, or anything newer) is
+    // skipped whole: `+= 1` on a missing key is NaN, and NaN spreads to totals.
+    if (!Object.prototype.hasOwnProperty.call(postsByPlatform, r.platform)) continue;
     postsByPlatform[r.platform] += 1;
 
     let agg = byCreator.get(r.creatorId);

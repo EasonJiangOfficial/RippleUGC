@@ -247,3 +247,18 @@ describe("aggregateCreatorShares · prisma read", () => {
     expect(data.postsByPlatform.TIKTOK).toBe(1);
   });
 });
+
+describe("rollupCreatorShares · a platform with no slot (Snapchat)", () => {
+  it("skips the row whole: no NaN in counts, views or totals", () => {
+    const { creators, postsByPlatform } = rollupCreatorShares(
+      [
+        row({ creatorId: "alice", platform: "INSTAGRAM", views: 100 }),
+        row({ creatorId: "alice", platform: "SNAPCHAT" as CreatorSharePlatform, views: 999, likes: 5 }),
+      ],
+      NAMES,
+    );
+    expect(postsByPlatform).toEqual({ INSTAGRAM: 1, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 });
+    expect(creators[0]).toMatchObject({ totalViews: 100, videos: 1, viewsByPlatform: { INSTAGRAM: 100, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 } });
+    expect(JSON.stringify({ creators, postsByPlatform })).not.toContain("null");
+  });
+});

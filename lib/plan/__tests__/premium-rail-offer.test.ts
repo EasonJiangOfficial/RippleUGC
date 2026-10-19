@@ -37,6 +37,7 @@ import {
   evaluatePremiumRailOffer,
   mayBeOfferedPremiumRail,
   premiumApproveCredits,
+  premiumApproveCreditsForPlatforms,
   premiumRailCostNote,
   premiumRailCredits,
   type PremiumRailGate,
@@ -330,6 +331,15 @@ describe("approveSpendsCreditsCopy — the approval-screen charge sentence", () 
   it("prices per platform, not at the 1-platform floor", () => {
     expect(premiumApproveCredits(3)).toBe(PREMIUM_RAIL_CREDIT_COST * 3);
     expect(premiumApproveCredits(0)).toBe(PREMIUM_RAIL_CREDIT_COST);
+  });
+
+  it("D2: Snapchat targets are never priced; a Snapchat-only post approves for 0", () => {
+    expect(premiumApproveCreditsForPlatforms(["SNAPCHAT"])).toBe(0);
+    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST);
+    expect(premiumApproveCreditsForPlatforms(["INSTAGRAM", "TIKTOK", "SNAPCHAT"])).toBe(PREMIUM_RAIL_CREDIT_COST * 2);
+    expect(premiumApproveCreditsForPlatforms([])).toBe(PREMIUM_RAIL_CREDIT_COST);
+    expect(approveSpendsCreditsCopy({ audience: "reviewer", credits: 0 })).toBe("Approving spends no credits: Snapchat posting is free.");
+    expect(approveSpendsCreditsCopy({ audience: "creator", credits: 0 })).toBe("Approving spends no credits: Snapchat posting is free.");
   });
 
   it("the anonymous page names the spend and that it cannot be undone here", () => {

@@ -46,6 +46,12 @@ cd "$ROOT"
 
 npx tsx "$HERE/lane-db.mts" create "$LANE"
 
+# The template is minted once and lags main's migrations, so a fresh clone can
+# miss tables and columns (a whole hunt suite red on "column does not exist").
+# Apply what is pending to THIS lane only, inside the same sealed env (qa.sh
+# re-sources env.sh with QA_LANE, which points DATABASE_URL at the lane).
+QA_LANE="$LANE" "$HERE/qa.sh" node node_modules/prisma/build/index.js migrate deploy
+
 DB="ripplev2_qa_${LANE}"
 echo
 echo "Point a lane at it with:"
