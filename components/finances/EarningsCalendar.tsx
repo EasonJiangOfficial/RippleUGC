@@ -152,17 +152,19 @@ export function EarningsCalendarView({
   ];
 
   const pager = (
-    <div className="flex items-center gap-1" role="group" aria-label={t("calendar.pager.ariaLabel")}>
+    <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label={t("calendar.pager.ariaLabel")}>
       <button
         type="button"
         aria-label={t("calendar.pager.prev")}
         disabled={!canPrev}
         onClick={onPrev}
-        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
+        className="inline-flex h-7 w-6 sm:w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
       >
         <ChevronLeft className="h-3.5 w-3.5" />
       </button>
-      <span className="min-w-[4.75rem] text-center text-label tabular-nums text-themed">
+      {/* Below `sm` the fixed label width and wide buttons squeezed the card
+          title to "Earnings calen..." at 390px; they only matter on desktop. */}
+      <span className="whitespace-nowrap sm:min-w-[4.75rem] text-center text-label tabular-nums text-themed">
         {formatLocalMonthHeading(month)}
       </span>
       <button
@@ -170,7 +172,7 @@ export function EarningsCalendarView({
         aria-label={t("calendar.pager.next")}
         disabled={!canNext}
         onClick={onNext}
-        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
+        className="inline-flex h-7 w-6 sm:w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
       >
         <ChevronRight className="h-3.5 w-3.5" />
       </button>

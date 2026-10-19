@@ -793,6 +793,27 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // Owner 2026-10-19: "this should be on the autoposter page aswell" — the
+    // REAL Finances EarningsCalendar below the planner, list then calendar.
+    slug: "auto-poster-planner-earnings-list",
+    path: "/review/harness/auto-poster?world=earnings&tab=planner",
+    settleMs: 1200,
+    action: async (page) => {
+      await page.getByText("Earnings calendar").first().waitFor();
+    },
+  },
+  {
+    slug: "auto-poster-planner-earnings-calendar",
+    path: "/review/harness/auto-poster?world=earnings&tab=planner",
+    settleMs: 1200,
+    action: async (page) => {
+      await page.getByTestId("planner-view-control").click();
+      await page.getByRole("menuitemradio", { name: "Calendar" }).click();
+      await page.getByText("Earnings calendar").first().waitFor();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
     // D13 — the combined menu OPEN in List mode, showing all three sections
     // (Group / Sort / View) so the new View section is visible in one shot.
     slug: "auto-poster-view-control-menu",

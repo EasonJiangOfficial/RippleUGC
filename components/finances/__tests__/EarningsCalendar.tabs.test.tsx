@@ -83,4 +83,23 @@ describe("EarningsCalendarView tabs", () => {
     expect(screen.queryByText("By UGC Deal")).toBeNull();
     expect(screen.queryByLabelText("Previous month")).toBeNull();
   });
+
+  it("keeps the month pager narrow below sm so the title is not truncated at 390px", () => {
+    render(
+      <EarningsCalendarView
+        model={MODEL}
+        month="2026-08"
+        canPrev
+        canNext={false}
+        onPrev={() => undefined}
+        onNext={() => undefined}
+      />,
+    );
+    const prev = screen.getByLabelText("Previous month");
+    const label = prev.nextElementSibling as HTMLElement;
+    // The fixed label width and the 28px button width apply only from `sm` up.
+    expect(label.className.split(/\s+/)).not.toContain("min-w-[4.75rem]");
+    expect(label.className).toContain("sm:min-w-[4.75rem]");
+    expect(prev.className.split(/\s+/)).not.toContain("w-7");
+  });
 });
