@@ -91,7 +91,7 @@ describe("BoostedAccountCards", () => {
     expect(facebook.getByText(/Instagram setup is needed/)).toBeTruthy();
     expect(facebook.queryByText("Cross-posted from Instagram")).toBeNull();
   });
-  it("renders all four platform cards, in the self-serve grid's order", async () => {
+  it("renders all five platform cards, in the self-serve grid's order, Snapchat last", async () => {
     render(<BoostedAccountCards facebookCrosspost={false} accounts={[]} pending={false} />);
 
     const wrapper = await screen.findByTestId("boosted-accounts-cards");
@@ -100,17 +100,21 @@ describe("BoostedAccountCards", () => {
       "TikTok",
       "YouTube",
       "Facebook",
+      "Snapchat",
     ]);
   });
 
-  it("shows an attached Snapchat handle on its own card, and no Snapchat card when none is attached", async () => {
+  it("shows an attached Snapchat handle on its own card, and the dashed connect slot when none is attached", async () => {
     const { unmount } = render(<BoostedAccountCards facebookCrosspost={false} accounts={[{ platform: "SNAPCHAT", username: "kenthustles" }]} pending={false} />);
     const card = await screen.findByTestId("boosted-account-card-snapchat");
     expect(card).toHaveTextContent("Snapchat");
     expect(card).toHaveTextContent("@kenthustles");
     unmount();
     render(<BoostedAccountCards facebookCrosspost={false} accounts={[]} pending={false} />);
-    expect(screen.queryByTestId("boosted-account-card-snapchat")).toBeNull();
+    // Owner 2026-10-19: never hide the card, or nobody knows how Snapchat gets connected.
+    expect(screen.getByTestId("boosted-account-card-snapchat")).toBeTruthy();
+    expect(screen.getByTestId("boosted-account-empty-snapchat")).toHaveTextContent("Not connected yet. A Ripple partner connects your Snapchat account on the setup call.");
+    expect(screen.getByTestId("boosted-account-empty-snapchat").className).toContain("border-dashed");
   });
 
   it("offers NO booking action of its own — the deal has exactly one, and it is not here", async () => {
@@ -164,7 +168,7 @@ describe("BoostedAccountCards", () => {
     const card = screen.getByTestId("boosted-account-card-instagram");
     expect(card.className).toContain("border-l-[var(--color-primary)]");
     // The word channel.
-    expect(screen.getAllByText(/^Partner run$/)).toHaveLength(4);
+    expect(screen.getAllByText(/^Partner run$/)).toHaveLength(5);
   });
 
   it("shows a partner-attached handle read-only, with no way to detach it", async () => {

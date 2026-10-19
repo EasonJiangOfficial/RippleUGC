@@ -92,7 +92,7 @@ export interface BoostedRailAccount {
 }
 
 /**
- * The four platforms this rail covers, in the same order the self-serve grid
+ * The five platforms this rail covers, in the same order the self-serve grid
  * lists them so the two do not read as different products.
  *
  * `tint` is the platform's own token, exactly as the self-serve cards use it:
@@ -104,7 +104,8 @@ const PARTNER_RAIL_PLATFORMS = [
   { key: "TIKTOK", label: "TikTok", tint: "var(--color-tiktok)", Icon: TikTokIcon },
   { key: "YOUTUBE", label: "YouTube", tint: "var(--chart-youtube)", Icon: Youtube },
   { key: "FACEBOOK", label: "Facebook", tint: "var(--chart-facebook)", Icon: FacebookIcon },
-  // Boosted-only (D1). Shown once a partner attaches one: most deals have none.
+  // Boosted-only (D1). Always shown, like the other four (owner 2026-10-19:
+  // a hidden card tells a creator nothing about how Snapchat gets connected).
   { key: "SNAPCHAT", label: "Snapchat", tint: "currentColor", Icon: SnapchatIcon },
 ] as const;
 
@@ -167,7 +168,7 @@ export function BoostedAccountCards({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {PARTNER_RAIL_PLATFORMS.filter(({ key }) => key !== "SNAPCHAT" || accounts.some((a) => a.platform.toUpperCase() === key)).map(({ key, label, tint, Icon }) => {
+        {PARTNER_RAIL_PLATFORMS.map(({ key, label, tint, Icon }) => {
           const attached = accounts.filter(
             (a) => a.platform.toUpperCase() === key,
           );
@@ -178,7 +179,9 @@ export function BoostedAccountCards({
               /* Radius 0 + a 3px Klein edge + a Klein ground. The self-serve
                  card is `rounded-xl`, neutral-bordered and untinted, so the
                  two cannot be mistaken for each other at a glance. */
-              className="flex flex-col gap-3 border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] border-l-[3px] border-l-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] p-5"
+              /* An odd last card (Snapchat, the fifth) spans the row, so it
+                 never sits as a half-width orphan. */
+              className="flex flex-col gap-3 sm:odd:last:col-span-2 border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] border-l-[3px] border-l-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] p-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
