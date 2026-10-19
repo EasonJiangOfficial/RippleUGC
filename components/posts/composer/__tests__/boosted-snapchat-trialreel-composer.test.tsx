@@ -137,6 +137,17 @@ describe("Boosted Snapchat in the composer", () => {
     expect(finalize.postToAccountIds).toEqual(expect.arrayContaining(["ig-partner", "sc-partner"]));
     expect(JSON.stringify(finalize)).not.toContain('"sc-partner":');
   });
+  it("a Snapchat-only post is priced free, never at the one-platform floor (D2)", async () => {
+    const user = await toPlatforms(campaign());
+    await user.click(screen.getByRole("button", { name: /@kentinvests instagram/i }));
+    await user.click(snapRow());
+    await advanceTo(user, "When should it go out?");
+    expect(screen.getByTestId("schedule-post-cost-label")).toHaveTextContent("Free");
+    expect(screen.getByTestId("schedule-post-cost-label")).not.toHaveTextContent("credits");
+    expect(screen.getByTestId("premium-post-cost-note")).toHaveTextContent("costs no credits");
+    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
+    expect(patchBodies[patchBodies.length - 1].postToAccountIds).toEqual(["sc-partner"]);
+  });
 });
 
 describe("Boosted Instagram trial reel in the composer", () => {

@@ -50,8 +50,13 @@ describe("swelloCreatorsSchema: the live 2026-10-19 rows", () => {
     expect(parsed.data.unassigned_accounts.map(a => a.id)).toEqual([747]);
   });
 
-  it("accepts an Instagram row with trial_reel_eligible absent or null, and refuses a non-boolean", () => {
+  it("accepts an Instagram row with trial_reel_eligible absent or null", () => {
     expect(swelloCreatorsSchema.safeParse(envelope([acct(1, "instagram"), acct(2, "instagram", { trial_reel_eligible: null })])).success).toBe(true);
-    expect(swelloCreatorsSchema.safeParse(envelope([acct(1, "instagram", { trial_reel_eligible: "yes" })])).success).toBe(false);
+  });
+
+  it.each(["yes", "true", 1])("a malformed trial_reel_eligible (%j) reads as not eligible and never sinks the whole sync", value => {
+    const parsed = swelloCreatorsSchema.safeParse(envelope([acct(1, "instagram", { trial_reel_eligible: value }), acct(2, "instagram", { trial_reel_eligible: true })]));
+    expect(parsed.success).toBe(true);
+    expect(parsed.data!.data.creators[0].accounts.map(a => a.trial_reel_eligible)).toEqual([null, true]);
   });
 });

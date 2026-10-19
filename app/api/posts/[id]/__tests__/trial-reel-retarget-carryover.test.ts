@@ -44,12 +44,14 @@ vi.mock("@/lib/swello/youtube-settings", async importOriginal => ({
 }));
 
 const lockInstagram = vi.hoisted(() => vi.fn(async () => undefined));
+const targetUpdateMock = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("@/lib/swello/instagram-settings", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/swello/instagram-settings")>()),
   lockSwelloInstagramInTx: lockInstagram,
 }));
 
 import { PATCH } from "@/app/api/posts/[id]/route";
+import { SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
 
 const USER_ID = "user-1";
 const POST_ID = "post-1";
@@ -149,6 +151,7 @@ beforeEach(() => {
             status: "SCHEDULED",
             campaignId: null,
           })),
+          updateMany: vi.fn(async () => ({ count: 1 })),
         },
         campaign: {
           findUnique: async () => null,
@@ -158,6 +161,7 @@ beforeEach(() => {
           count: prismaMock.postTarget.count,
           deleteMany: vi.fn(),
           createMany: createManyMock,
+          update: targetUpdateMock,
           // Live-target scan (status ∈ PUBLISHING/PUBLISHED) — none here.
           findMany: prismaMock.postTarget.findMany,
         },
@@ -179,5 +183,29 @@ describe("PATCH /api/posts/[id]: Boosted trial reel carry-over on an accounts-on
     const res = await PATCH(makeReq({ postToAccountIds: [TT_ID, IG_ID] }), { params });
     expect(res.status).toBe(200);
     expect(igRow()).toMatchObject({ igFacebookCrosspost: true, swelloTrialReel: null });
+  });
+});
+
+describe("PATCH /api/posts/[id]: settings-only trial reel save (D5)", () => {
+  const body = { instagramSettings: { [IG_ID]: { mode: "SWELLO", facebookCrosspost: false, trialReel: true } } };
+  const igTarget = { id: "t-ig", connectedAccountId: IG_ID, status: "SCHEDULED", connectedAccount: { id: IG_ID, platform: "INSTAGRAM", username: "kentinvests" } };
+  beforeEach(() => {
+    // The post already targets this Instagram account (settings-only edit).
+    const byPlatform = prismaMock.postTarget.findMany.getMockImplementation()!;
+    prismaMock.postTarget.findMany.mockImplementation(async (args: { where: { connectedAccount?: { platform?: string } } }) =>
+      args?.where?.connectedAccount?.platform ? byPlatform(args) : [igTarget]);
+  });
+  it("locks the trial reel's eligibility before writing any target", async () => {
+    // (The fake stops after the target writes; they are what this test reads.)
+    await PATCH(makeReq(body), { params });
+    expect(lockInstagram).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ accountIds: [IG_ID], scheduledPostId: POST_ID, settings: body.instagramSettings }));
+    expect(targetUpdateMock).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ swelloTrialReel: true, igFacebookCrosspost: false }) }));
+  });
+  it("refuses an ineligible trial reel with 409 and writes nothing", async () => {
+    lockInstagram.mockRejectedValueOnce(new SwelloTikTokSettingsRefusal());
+    const res = await PATCH(makeReq(body), { params });
+    expect(res.status).toBe(409);
+    expect(lockInstagram).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ accountIds: [IG_ID] }));
+    expect(targetUpdateMock).not.toHaveBeenCalled();
   });
 });

@@ -94,6 +94,8 @@ import {
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
+import { isFreeBoostedPlatform } from "@/lib/swello/free-platforms";
+import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
 import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
@@ -124,7 +126,7 @@ import {
 } from "@/components/posts/InstagramPostSettings";
 import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { SnapchatIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   readApiFailure,
   networkApiFailure,
@@ -2296,6 +2298,8 @@ export function DriveAutoPostSettings({
                                   <Youtube className="w-3.5 h-3.5 text-[var(--color-danger)]" />
                                 ) : acc.platform.toLowerCase() === "facebook" ? (
                                   <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
+                                ) : acc.platform.toLowerCase() === "snapchat" ? (
+                                  <SnapchatIcon className="w-3.5 h-3.5 text-themed" />
                                 ) : (
                                   <TikTokIcon className="w-3.5 h-3.5 fill-current text-themed" />
                                 )}
@@ -2308,12 +2312,30 @@ export function DriveAutoPostSettings({
                                   {acc.platform}
                                 </p>
                               </div>
+                              {driveRail === "BOOSTED" && isFreeBoostedPlatform(acc.platform) && (
+                                <span
+                                  data-testid="drive-free-badge"
+                                  title="No credits"
+                                  className="shrink-0 rounded-full border border-[var(--color-success)] px-2 py-0.5 text-caption font-medium text-[var(--color-success)]"
+                                >
+                                  Free
+                                </span>
+                              )}
                               {driveSelectedAccounts.has(acc.id) && (
                                 <CheckCircle2 className="w-4 h-4 text-[var(--link)] shrink-0" />
                               )}
                             </label>
                           ))}
                         </div>
+                      )}
+                      {driveCampaignAccounts.some(acc => acc.platform === "SNAPCHAT" && driveSelectedAccounts.has(acc.id)) && (
+                        <p
+                          role="note"
+                          data-testid="drive-snapchat-warning"
+                          className="mt-2 rounded-xl border border-[var(--color-warning)] px-4 py-3 text-caption leading-relaxed text-themed"
+                        >
+                          {SNAPCHAT_WARNING}
+                        </p>
                       )}
                       {legacyFacebookSelections.map(account => (
                         <div key={account.id} role="alert" className="mt-2 rounded-lg border border-themed p-3 text-xs text-themed-muted">

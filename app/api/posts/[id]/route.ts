@@ -3,6 +3,7 @@
  * PATCH  /api/posts/[id] — update description/scheduledAt/videoId (only if SCHEDULED)
  * DELETE /api/posts/[id] — cancel a scheduled post
  */
+import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
 import { NextRequest, NextResponse } from "next/server";
 import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal, SwelloSettingsStaleRefusal } from "@/lib/swello/tiktok-settings";
 import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
@@ -3605,7 +3606,8 @@ async function patchHandler(
   // exists so the price and the delivery cannot disagree. So when this request
   // writes no target set of its own it now passes NOTHING and lets the seam read
   // the count under the row lock (see the transaction on the charge below).
-  const promotionTargetCount = ownedAccountsForRetarget?.length;
+  // Free Boosted platforms (Snapchat, D2) are never billed, the same count POST /api/posts charges.
+  const promotionTargetCount = ownedAccountsForRetarget ? billableBoostedTargetCount(ownedAccountsForRetarget.map((a) => a.platform)) : undefined;
 
   // ⛳ THE RAIL AT FINALIZE — THE SAME ONE DERIVATION `POST /api/posts` USES.
   //

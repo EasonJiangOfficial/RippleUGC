@@ -68,3 +68,51 @@ it("shows a sent post's trial reel read-only", async () => {
   expect(trial()).toBeDisabled();
   expect(trial()).toHaveAttribute("aria-checked", "true");
 });
+
+const existing = (targets: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) => ({ id: "post", status: "SCHEDULED", publishTransport: null, premiumRail: true, description: "Synthetic", scheduledAt: "2077-10-01T12:00:00Z", createdAt: "2026-09-01T12:00:00Z", video: null, videoUrl: null, campaign: { id: "campaign", name: "Kent", color: "#123456" }, targets, totalViews: 0, logs: [], ...extra });
+const igTarget = (extra: Record<string, unknown> = {}) => ({ id: "t-ig", status: "SCHEDULED", igFacebookCrosspost: true, swelloTrialReel: null, connectedAccount: ig, metrics: null, ...extra });
+const scTarget = { id: "t-sc", status: "SCHEDULED", igFacebookCrosspost: null, swelloTrialReel: null, connectedAccount: snap, metrics: null };
+function stubExisting(post: ReturnType<typeof existing>) {
+  const request = vi.fn(async (url: string, options?: RequestInit) => ({ ok: url === "/api/posts/post", json: async () => url === "/api/posts/post" && (options?.method ?? "GET") === "GET" ? post : {} }));
+  vi.stubGlobal("fetch", request);
+  return request;
+}
+const patchBody = (request: ReturnType<typeof vi.fn>) => JSON.parse(String(request.mock.calls.find(([url, options]) => url === "/api/posts/post" && (options as RequestInit | undefined)?.method === "PATCH")?.[1]?.body));
+
+it("edit: turning a trial reel on saves it with the explicit Facebook value shown", async () => {
+  const request = stubExisting(existing([igTarget()]));
+  render(<PlannerSlideout {...propsFor([ig])} existingPostId="post" />);
+  fireEvent.click(await screen.findByTestId("instagram-settings-edit"));
+  await waitFor(() => expect(trial()).toHaveAttribute("aria-checked", "false"));
+  fireEvent.click(trial()!);
+  fireEvent.click(screen.getByTestId("instagram-settings-save"));
+  await waitFor(() => expect(request.mock.calls.some(([url, options]) => url === "/api/posts/post" && options?.method === "PATCH")).toBe(true));
+  expect(patchBody(request).instagramSettings).toEqual({ ig: { mode: "SWELLO", facebookCrosspost: true, trialReel: true } });
+});
+
+it("edit: turning a saved trial reel off sends a standard Boosted Reel, never the trial key", async () => {
+  const request = stubExisting(existing([igTarget({ swelloTrialReel: true, igFacebookCrosspost: false })]));
+  render(<PlannerSlideout {...propsFor([ig])} existingPostId="post" />);
+  fireEvent.click(await screen.findByTestId("instagram-settings-edit"));
+  await waitFor(() => expect(trial()).toHaveAttribute("aria-checked", "true"));
+  fireEvent.click(trial()!);
+  fireEvent.click(screen.getByTestId("instagram-settings-save"));
+  await waitFor(() => expect(request.mock.calls.some(([url, options]) => url === "/api/posts/post" && options?.method === "PATCH")).toBe(true));
+  expect(patchBody(request).instagramSettings).toEqual({ ig: { mode: "SWELLO", facebookCrosspost: false } });
+});
+
+it("an existing held post prices Instagram only, never its Snapchat target", async () => {
+  f.metered = true;
+  stubExisting(existing([igTarget({ igFacebookCrosspost: false }), scTarget], { status: "PENDING_APPROVAL", creatorRequireApproval: true, approvalReady: true }));
+  render(<PlannerSlideout {...propsFor([ig, snap])} existingPostId="post" />);
+  expect(await screen.findByTestId("self-approve-cost-label")).toHaveTextContent("0.5 credits");
+  expect(screen.getByText(/Approving spends 0\.5 credits/)).toBeInTheDocument();
+});
+
+it("an existing held Snapchat-only post is free to approve", async () => {
+  f.metered = true;
+  stubExisting(existing([scTarget], { status: "PENDING_APPROVAL", creatorRequireApproval: true, approvalReady: true }));
+  render(<PlannerSlideout {...propsFor([snap])} existingPostId="post" />);
+  expect(await screen.findByTestId("self-approve-cost-label")).toHaveTextContent("Free");
+  expect(screen.getByText("Approving spends no credits: Snapchat posting is free.")).toBeInTheDocument();
+});

@@ -675,7 +675,7 @@ describe("igTrialReelType folder default — POST/PATCH round trip", () => {
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
       where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null },
-      data: { igTrialReelType: "performance", igFacebookCrosspost: null },
+      data: { igTrialReelType: "performance", igFacebookCrosspost: null, swelloTrialReel: null },
     });
     const body = await res.json();
     expect(body.igTrialReelType).toBe("performance");
@@ -691,7 +691,7 @@ describe("igTrialReelType folder default — POST/PATCH round trip", () => {
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
       where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null },
-      data: { igTrialReelType: null, igFacebookCrosspost: null },
+      data: { igTrialReelType: null, igFacebookCrosspost: null, swelloTrialReel: null },
     });
     const body = await res.json();
     expect(body.igTrialReelType).toBeNull();

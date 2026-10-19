@@ -108,6 +108,11 @@ const SURFACES: Surface[] = [
     settleMs: 400,
   })),
   {
+    slug: "boosted-snapchat-surfaces",
+    path: "/review/harness/boosted-snapchat-surfaces",
+    settleMs: 600,
+  },
+  {
     slug: "planner-trial-reel-create",
     path: "/review/harness/planner-trial-reel",
     settleMs: 1200,
@@ -128,6 +133,19 @@ const SURFACES: Surface[] = [
       await page.getByRole("button", { name: /Save Settings/ }).waitFor();
       await page.waitForTimeout(500);
       await page.getByRole("switch", { name: "Boosted trial reel" }).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "drive-snapchat",
+    path: "/review/harness/drive-snapchat",
+    settleMs: 700,
+    action: async (page: Page) => {
+      await page.getByTestId("drive-campaign-select").click();
+      await page.getByRole("option", { name: /Kent Invests/ }).click();
+      await page.getByRole("button", { name: /Save Settings/ }).waitFor();
+      await page.waitForTimeout(500);
+      await page.getByTestId("drive-snapchat-warning").evaluate((el) => el.scrollIntoView({ block: "center" }));
       await page.waitForTimeout(300);
     },
   },

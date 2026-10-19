@@ -527,7 +527,8 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
    */
   it("charges per PostTarget row when the caller omitted targetCount", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
-    postTarget.count.mockResolvedValue(4);
+    // 4 targets, none of them a free platform.
+    postTarget.count.mockImplementation((async ({ where }: { where: { connectedAccount?: unknown } }) => where.connectedAccount ? 0 : 4) as never);
 
     await recordScheduledPostPublishable(
       intent({ targetCount: undefined, tx: txWithTargets }),
@@ -537,6 +538,21 @@ describe("PER-PLATFORM PRICING — an intent with no targetCount reads the REAL 
 
     expect(await balance()).toBe(PRO_CREDITS - PREMIUM * 4);
     expect(debitEntries()[0].unitCount).toBe(4);
+  });
+
+  it("D2: the fallback count leaves free Snapchat targets out of the price", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    // 3 targets, one of them Snapchat.
+    postTarget.count.mockImplementation((async ({ where }: { where: { connectedAccount?: unknown } }) => where.connectedAccount ? 1 : 3) as never);
+
+    await recordScheduledPostPublishable(
+      intent({ targetCount: undefined, tx: txWithTargets }),
+      POST,
+      "EXTERNAL_SHEET",
+    );
+
+    expect(await balance()).toBe(PRO_CREDITS - PREMIUM * 2);
+    expect(postTarget.count).toHaveBeenCalledWith({ where: { scheduledPostId: POST, connectedAccount: { platform: { in: ["SNAPCHAT"] } } } });
   });
 
   // ═══ ⛔ AND THE COUNT MAY NOT COME FROM ANYWHERE ELSE ════════════════════

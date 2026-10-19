@@ -1110,6 +1110,7 @@ export function NewVideoComposer({
       }
       boostLive={composerCampaignBoosted}
       platformCount={billablePlatforms}
+      selectedCount={accountIds.length}
     />
   );
 
@@ -5460,6 +5461,7 @@ export function NewVideoComposer({
                       partnerRail={premiumRail}
                       boostLive={composerCampaignBoosted}
                       platformCount={billablePlatforms}
+                      selectedCount={accountIds.length}
                       /* Same id the planner slide-out's suffix carries, so one
                          assertion covers both schedule controls. */
                       testId="schedule-post-cost-label"

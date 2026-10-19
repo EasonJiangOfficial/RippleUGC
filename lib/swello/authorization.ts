@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { buildFinalCaption } from "@/lib/posts/final-caption";
 import { acquireCreditAccountLock, CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
-import { refundableCredits } from "@/lib/credits/refund";
+import { refundableCredits, refundCreditsInTx } from "@/lib/credits/refund";
 import { debitCreditsInTx, isCreditExempt } from "@/lib/credits/debit";
 import { creditSpendRefusal } from "@/lib/credits/kill-switch";
 import { PREMIUM_POST_CREDITS, SCHEDULED_POST_REF_TYPE, premiumPostChargeState } from "@/lib/scheduling/hooks";
@@ -247,6 +247,14 @@ export async function authorizeSwelloSchedule(input: {
       // No retroactive surcharge, refund, or inferred new billing allocation.
       required = PREMIUM_POST_CREDITS * billableBoostedTargetCount(source.targets.filter(t => !t.trialReelRefused).map(t => t.platform));
       billing = undefined;
+      // The save took a unit for a trial reel refused below (D5). Hand back
+      // exactly that unit, never block the siblings over it (D6).
+      const refusedUnits = PREMIUM_POST_CREDITS * billableBoostedTargetCount(source.targets.filter(t => t.trialReelRefused).map(t => t.platform));
+      if (refusedUnits > 0 && funding.refundableCredits === required + refusedUnits) {
+        const refund = await refundCreditsInTx(tx, { userId: input.userId, refType: SCHEDULED_POST_REF_TYPE, refId: input.scheduledPostId, credits: refusedUnits, idempotencyKey: `swello:trial-reel-refused:${input.scheduledPostId}:r${input.revision}`, memo: "Boosted post: the Instagram trial reel was not posted" });
+        if (!refund.ok) return refuse("FUNDING_CHANGED");
+        funding = await totals();
+      }
       if (funding.refundableCredits !== required) {
         // A post funded before its owner became credit-exempt (e.g. 0.5 for one
         // platform, then a second platform added as a full admin: the reconcile

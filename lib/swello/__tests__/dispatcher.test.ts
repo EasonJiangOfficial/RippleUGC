@@ -146,6 +146,12 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   mocks.group.mockResolvedValue([{id:"operation",action:"SCHEDULE",revision:1,state:"INTENT",requestBody:{}},{id:"sibling",action:"SCHEDULE",revision:1,state:"REFUSED",requestBody:{}}]);
   expect(await run()).toMatchObject({status:"REFUSED",reason:"SIBLING_REFUSED"});expect(mocks.refuse).toHaveBeenCalledTimes(1);
  });
+ it("D6: a refused trial reel sibling never strands this intent as SIBLING_REFUSED",async()=>{
+  mocks.claim.mockRejectedValue(new SwelloAuthorizedClaimRefusal("SOURCE_CHANGED"));
+  mocks.current.mockResolvedValue({id:"operation",state:"INTENT",version:0,firstAttemptAt:null,attemptToken:null,leaseExpiresAt:null,remoteContentId:null,remotePostId:null,scheduledPostId:"post"});
+  mocks.group.mockResolvedValue([{id:"operation",action:"SCHEDULE",revision:1,state:"INTENT",requestBody:{}},{id:"ig",action:"SCHEDULE",revision:1,state:"REFUSED",refusalCode:"TRIAL_REEL_NOT_ELIGIBLE",remoteContentId:null,remotePostId:null,requestBody:{}}]);
+  expect(await run()).toEqual({status:"SKIPPED",reason:"NOT_AUTHORIZED",detail:"SOURCE_CHANGED"});expect(mocks.refuse).not.toHaveBeenCalled();
+ });
  it("a send just under three hours (the door's earliest slot, seconds later) is not refused for lead",async()=>{
   mocks.find.mockResolvedValue(make({...body,scheduled_for:new Date(+now+3*3_600_000-30_000).toISOString()}));expect(await run()).not.toEqual({status:"SKIPPED",reason:"LEAD_TIME"});
  });

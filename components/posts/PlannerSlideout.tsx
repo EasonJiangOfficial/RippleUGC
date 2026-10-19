@@ -3227,6 +3227,7 @@ export function PlannerSlideout({
                   partnerRail={existingPost.premiumRail === true}
                   boostLive={existingPost.premiumRail === true}
                   platformCount={existingBillablePlatforms}
+                  selectedCount={existingPost.targets.length}
                   testId="self-approve-cost-label"
                 />
                 )}
@@ -3236,10 +3237,12 @@ export function PlannerSlideout({
                   ? "Approving doesn’t spend credits. They’re charged when a post is scheduled with the posting partner."
                   : existingPost.premiumRail
                   ? hasExplicitSwelloConsent
-                    ? `Posting costs ${premiumApproveCredits(existingBillablePlatforms)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
+                    ? premiumApproveCredits(existingBillablePlatforms, existingPost.targets.length) === 0
+                      ? "Snapchat posting is free, so this post costs no credits."
+                      : `Posting costs ${premiumApproveCredits(existingBillablePlatforms, existingPost.targets.length)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
                     : approveSpendsCreditsCopy({
                       audience: "creator",
-                      credits: premiumApproveCredits(existingBillablePlatforms),
+                      credits: premiumApproveCredits(existingBillablePlatforms, existingPost.targets.length),
                     })
                   : "Publishes at the scheduled time once approved."}
               </span>
@@ -6084,6 +6087,7 @@ export function PlannerSlideout({
             activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
           }
           platformCount={scheduleBillablePlatforms}
+          selectedCount={selectedAccounts.size}
           // A HELD post is not debited on create — `POST /api/posts` passes
           // `willPublish: !needsApproval` — so the sentence must say WHEN, or
           // it promises a charge that does not land until Approve is pressed.
@@ -6129,6 +6133,7 @@ export function PlannerSlideout({
               activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
             }
             platformCount={scheduleBillablePlatforms}
+            selectedCount={selectedAccounts.size}
             testId="schedule-post-cost-label"
           />
         </Button>

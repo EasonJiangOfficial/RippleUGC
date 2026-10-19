@@ -108,3 +108,12 @@ it("a confirmed trial reel is resent as a trial reel: trial_reel rides along wit
   expect(await sendSwelloConfirmation(trial as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => now })).toMatchObject({ status: "RECEIPT_PENDING" });
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ ...trialBody, video_url: FRESH, client_reference: "original-reference", force: true });
 });
+it.each([["trial_reel_daily_cap", "TRIAL_REEL_DAILY_CAP"], ["trial_reel_not_eligible", "TRIAL_REEL_NOT_ELIGIBLE"]])("D6: a forced resend refused with %s is a trial reel refusal, not UNKNOWN", async (wire, code) => {
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ error: { code: wire, message: "synthetic" } }, { status: 400 }));
+  expect(await run(fetcher)).toEqual({ status: "REFUSED", code });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+it("any other 400 refusal on a forced resend still consumes the attempt as UNKNOWN", async () => {
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ error: { code: "invalid_caption" } }, { status: 400 }));
+  expect(await run(fetcher)).toEqual({ status: "UNKNOWN" });
+});

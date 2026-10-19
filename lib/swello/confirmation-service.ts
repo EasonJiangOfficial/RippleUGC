@@ -7,6 +7,8 @@ import { confirmedFacebookNotLinked, facebookCrosspostSkipped, readConfirmationW
 import { swelloScheduleDispatchConfig } from "./config";
 import { sendSwelloConfirmation, type ConfirmationSendResult } from "./confirmation-sender";
 import { refundSkippedFacebookCrosspost } from "./remote-cancellation";
+import { notifySwelloScheduleRefused, refuseSwelloScheduleInTx } from "./unknown-schedule-reconciliation";
+import { swelloRefusalCopy } from "./refusal-copy";
 
 export class SwelloConfirmationRefusal extends Error {
   constructor(readonly reason: "NOT_FOUND" | "DISABLED" | "STALE_CONFIRMATION") { super(`Swello confirmation refused: ${reason}`); }
@@ -57,11 +59,34 @@ export async function confirmSwelloWarnings(input: ConfirmationInput, dependenci
   // creator confirmed facebook_not_linked. The receipt write records the unit
   // as owed (facebookSkip), so a refund that fails here is retried next tick.
   const facebookSkipped = outcome.status === "RECEIPT_PENDING" && facebookCrosspostSkipped(outcome.facebookCrosspost, confirmedFacebookNotLinked(claim.attempt!.warningEvidence));
+  if (outcome.status === "REFUSED") return await settleRefusedConfirmation(input, claim.attempt!.id, claim.attempt!.attemptToken, outcome.code, clock());
   const result = await recordConfirmationResult(input, claim.attempt!.id, claim.attempt!.attemptToken, outcome, clock(), facebookSkipped);
   if (result.status === "RECEIPT_PENDING" && outcome.status === "RECEIPT_PENDING" && facebookSkipped) {
     await refundSkippedFacebookCrosspost({ userId: input.userId, operationId: input.operationId, remotePostId: outcome.remotePostId });
   }
   return result;
+}
+
+/** The forced send was refused as a trial reel (D6): settle it as the
+ * dispatcher does (operation REFUSED, target FAILED, its share back), under
+ * the post, target and operation locks in that order. Only the attempt this
+ * call owns, with nothing at Swello, may settle. */
+async function settleRefusedConfirmation(input: ConfirmationInput, attemptId: string, token: string, code: string, now: Date) {
+  const message = `Boosted posting: the posting partner refused this post for one account. ${swelloRefusalCopy(code)}`;
+  const settled = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${input.scheduledPostId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${input.scheduledPostId} ORDER BY id FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "SwelloOperation" WHERE "scheduledPostId"=${input.scheduledPostId} ORDER BY id FOR UPDATE`;
+    const current = await tx.swelloOperation.findFirst({ where: scope(input) });
+    const attempt = await tx.swelloConfirmationAttempt.findFirst({ where: { id: attemptId, operationId: input.operationId, userId: input.userId, attemptToken: token } });
+    if (!current || !attempt || attempt.state !== "ATTEMPTING" || current.state !== "ATTEMPTING" || current.attemptToken !== token || current.remoteContentId !== null || current.remotePostId !== null || current.receiptObservedAt !== null) return false;
+    await refuseSwelloScheduleInTx(tx, current, { refusalCode: code, level: "WARN", message });
+    await tx.swelloConfirmationAttempt.update({ where: { id: attempt.id }, data: { state: "REFUSED", completedAt: now } });
+    return true;
+  }, CREDIT_TX_OPTIONS);
+  if (!settled) return { status: "UNKNOWN" as const };
+  await notifySwelloScheduleRefused({ userId: input.userId, scheduledPostId: input.scheduledPostId, operationId: input.operationId, code });
+  return { status: "REFUSED" as const };
 }
 
 async function recordConfirmationResult(input: ConfirmationInput, attemptId: string, token: string, outcome: ConfirmationSendResult, now: Date, facebookSkipped: boolean) {

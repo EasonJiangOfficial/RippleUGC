@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({ proof: vi.fn(), send: vi.fn(), owned: vi.fn(), attempt: null as any, operation: null as any, updates: vi.fn(), transactions: Promise.resolve() }));
 vi.mock("../authorized-claim", () => ({ validateSwelloScheduleClaimInTx: f.proof }));
 vi.mock("../confirmation-sender", () => ({ sendSwelloConfirmation: f.send }));
+const settle = vi.hoisted(() => ({ refuse: vi.fn(async (_tx: unknown, op: any) => { op.state = "REFUSED"; return { userId: "owner", refundedCredits: 0.5 }; }), notify: vi.fn(async () => undefined) }));
+vi.mock("../unknown-schedule-reconciliation", () => ({ refuseSwelloScheduleInTx: settle.refuse, notifySwelloScheduleRefused: settle.notify }));
 vi.mock("@/lib/prisma", () => {
   const tx = { $queryRaw: vi.fn(), swelloConfirmationAttempt: {
     findUnique: async () => f.attempt, findFirst: async () => f.attempt,
@@ -78,4 +80,19 @@ it("an uncertain forced send is never confirmed", async () => {
   f.send.mockResolvedValue({ status: "UNKNOWN" });
   await confirmSwelloWarnings(input);
   expect(f.operation.state).toBe("UNKNOWN"); expect(f.operation.receiptConfirmedAt).toBeUndefined();
+});
+it("D6: a trial reel refused on the forced resend settles that target as a trial reel refusal and tells the creator", async () => {
+  Object.assign(f.operation, { remoteContentId: null, remotePostId: null, receiptObservedAt: null });
+  f.send.mockResolvedValue({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" });
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "REFUSED" });
+  expect(settle.refuse).toHaveBeenCalledOnce();
+  expect(settle.refuse).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "op" }), expect.objectContaining({ refusalCode: "TRIAL_REEL_DAILY_CAP", level: "WARN" }));
+  expect(f.attempt.state).toBe("REFUSED");
+  expect(settle.notify).toHaveBeenCalledWith(expect.objectContaining({ operationId: "op", code: "TRIAL_REEL_DAILY_CAP" }));
+});
+it("D6: a trial reel refusal never settles over receipt evidence reconciliation already holds", async () => {
+  Object.assign(f.operation, { remoteContentId: 5, remotePostId: "instagram_1", receiptObservedAt: new Date() });
+  f.send.mockResolvedValue({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP" });
+  expect(await confirmSwelloWarnings(input)).toEqual({ status: "UNKNOWN" });
+  expect(settle.refuse).not.toHaveBeenCalled(); expect(settle.notify).not.toHaveBeenCalled();
 });

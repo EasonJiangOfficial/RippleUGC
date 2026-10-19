@@ -3,7 +3,7 @@ import type { SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { SwelloClient } from "./client";
-import { classifySwelloMutationError, currentSwelloScheduleGroup, SwelloError } from "./errors";
+import { classifySwelloMutationError, currentSwelloScheduleGroup, isRefusedTrialReelSchedule, SwelloError } from "./errors";
 import { swelloScheduleDispatchConfig } from "./config";
 import { canonicalSwelloRequest, confirmSwelloScheduleReceipt, recordSwelloAttempt } from "./operation-journal";
 import { swelloReferenceAgrees, type SwelloScheduleInput } from "./types";
@@ -83,7 +83,8 @@ async function settleNeverSent(
     if (holder === "INTENT" ? current.state !== "INTENT" || current.version !== op.version || current.firstAttemptAt || current.attemptToken || current.leaseExpiresAt : current.state !== "ATTEMPTING" || current.attemptToken !== holder.attemptToken) return null;
     if (options.onlyWithRefusedSibling) {
       const { group } = currentSwelloScheduleGroup(await tx.swelloOperation.findMany({ where: { scheduledPostId: op.scheduledPostId }, orderBy: { id: "asc" } }));
-      if (!group.some(row => row.id !== current.id && row.state === "REFUSED")) return null;
+      // A refused trial reel fails only its own target (D6): it never strands a sibling.
+      if (!group.some(row => row.id !== current.id && row.state === "REFUSED" && !isRefusedTrialReelSchedule(row))) return null;
     }
     return refuseSwelloScheduleInTx(tx, current, outcome);
   }, TX);

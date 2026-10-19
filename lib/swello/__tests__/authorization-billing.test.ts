@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-const f = vi.hoisted(() => ({ source: {} as any, funding: 0, charged: 0, transport: null as string | null, operations: [] as any[], debit: vi.fn(), stamp: undefined as any }));
+const f = vi.hoisted(() => ({ source: {} as any, funding: 0, charged: 0, transport: null as string | null, operations: [] as any[], debit: vi.fn(), refund: vi.fn(), stamp: undefined as any }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   scheduledPost: { findUnique: async () => ({ userId: "user", video: { ...f.source.video, userId: "user", sizeBytes: BigInt(100) } }) },
   $transaction: async (fn: (tx: unknown) => unknown) => fn({
@@ -13,7 +13,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
 } }));
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: async () => "https://example.invalid/video.mp4" }));
 vi.mock("@/lib/credits/tx", () => ({ CREDIT_TX_OPTIONS: {}, acquireCreditAccountLock: vi.fn() }));
-vi.mock("@/lib/credits/refund", () => ({ refundableCredits: async () => ({ chargedCredits: f.charged, alreadyRefundedCredits: f.charged - f.funding, refundableCredits: f.funding }) }));
+vi.mock("@/lib/credits/refund", () => ({ refundableCredits: async () => ({ chargedCredits: f.charged, alreadyRefundedCredits: f.charged - f.funding, refundableCredits: f.funding }), refundCreditsInTx: (...args: unknown[]) => f.refund(...args) }));
 vi.mock("@/lib/credits/debit", () => ({ debitCreditsInTx: (...args: unknown[]) => f.debit(...args), isCreditExempt: async () => false }));
 vi.mock("@/lib/credits/kill-switch", () => ({ creditSpendRefusal: async () => ({ refused: false }) }));
 vi.mock("@/lib/scheduling/hooks", () => ({ PREMIUM_POST_CREDITS: 0.5, SCHEDULED_POST_REF_TYPE: "SCHEDULED_POST", premiumPostChargeState: async () => ({ idempotencyKey: "stable-charge" }) }));
@@ -38,6 +38,7 @@ beforeEach(() => {
     { targetId: "tt", connectedAccountId: "tt", accountMappingId: "tt", remoteAccountId: 2, platform: "TIKTOK" },
     { targetId: "yt", connectedAccountId: "yt", accountMappingId: "yt", remoteAccountId: 3, platform: "YOUTUBE" },
   ] };
+  f.refund.mockReset().mockImplementation(async (_tx, input) => { f.funding -= input.credits; return { ok: true, refundedCredits: input.credits }; });
   f.debit.mockReset().mockImplementation(async (_tx, input) => { f.funding = input.unitCount * 0.5; f.charged += f.funding; return { ok: true, metered: true }; });
 });
 it("charges four platform units once while sending only three remote targets, and replays without debit", async () => {
@@ -186,4 +187,17 @@ it("an eligible trial reel costs like a normal reel and is sent as one", async (
   expect(f.operations[0].requestBody).toMatchObject({ trial_reel: true, facebook_crosspost: true });
   expect(f.operations[1].requestBody).not.toHaveProperty("trial_reel");
   expect(settle.refuse).not.toHaveBeenCalled();
+});
+it("D6: a pre-funded post whose trial reel became ineligible returns that unit and still sends the rest", async () => {
+  settle.refuse.mockClear();
+  Object.assign(f.source.targets[0], { trialReel: true, trialReelRefused: true });
+  f.funding = f.charged = 1.5; // one legacy unit each for IG, TikTok, YouTube
+  const result = await run();
+  expect(f.debit).not.toHaveBeenCalled();
+  expect(f.refund).toHaveBeenCalledOnce();
+  expect(f.refund).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ credits: 0.5, refId: "post", idempotencyKey: "swello:trial-reel-refused:post:r1" }));
+  expect(f.stamp.credit).toEqual({ accountId: "credit", required: 1, charged: 1.5, refunded: 0.5 });
+  expect(result).toMatchObject({ replayed: false, refused: [{ operationId: "op-ig", code: "TRIAL_REEL_NOT_ELIGIBLE" }] });
+  expect(await run()).toMatchObject({ replayed: true });
+  expect(f.refund).toHaveBeenCalledOnce();
 });

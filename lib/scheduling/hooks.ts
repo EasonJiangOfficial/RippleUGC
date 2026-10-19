@@ -68,7 +68,7 @@ import { createNotification } from "@/lib/notification-service";
 import { loadCampaignBoosted, type PublishDestination } from "./destination";
 import type { Plan } from "@prisma/client";
 import type { ScheduleIntent, ScheduleOrigin } from "./types";
-import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
+import { billableBoostedTargetCount, FREE_BOOSTED_PLATFORMS } from "@/lib/swello/free-platforms";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // WHAT A POST COSTS, AND WHICH ROWS ARE POSTS
@@ -601,7 +601,13 @@ async function premiumPostUnitCount(
   const count = await intent.tx.postTarget.count({
     where: { scheduledPostId: postId },
   });
-  return Math.max(1, count);
+  if (count === 0) return 1;
+  // Free Boosted platforms (Snapchat, D2) are never billed: a post whose every
+  // target is free counts 0. No targets at all keeps the one-platform floor.
+  const free = await intent.tx.postTarget.count({
+    where: { scheduledPostId: postId, connectedAccount: { platform: { in: [...FREE_BOOSTED_PLATFORMS] } } },
+  });
+  return count - free;
 }
 
 /**

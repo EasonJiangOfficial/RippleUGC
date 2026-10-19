@@ -60,10 +60,19 @@ it("preserves omitted Instagram intent and distinguishes false from native revoc
   expect(driveInstagramFields({})).toEqual({});
   expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false } })).toEqual({ igFacebookCrosspost: false, swelloTrialReel: null });
   expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: true } })).toEqual({ igFacebookCrosspost: true, swelloTrialReel: null });
-  expect(driveInstagramFields({ igTrialReelType: null })).toEqual({ igFacebookCrosspost: null });
-  expect(driveInstagramFields({ premiumRail: true, igTrialReelType: "manual" })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
-  expect(driveInstagramFields({ instagramSettings: { trialReel: false, trialReelType: "manual" } })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
+  expect(driveInstagramFields({ igTrialReelType: null })).toEqual({ igFacebookCrosspost: null, swelloTrialReel: null });
+  expect(driveInstagramFields({ premiumRail: true, igTrialReelType: "manual" })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null, swelloTrialReel: null });
+  expect(driveInstagramFields({ instagramSettings: { trialReel: false, trialReelType: "manual" } })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null, swelloTrialReel: null });
   expect(() => driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false }, igTrialReelType: "manual" })).toThrow();
+});
+
+it("a Boosted save that clears Swello Instagram consent clears the saved trial reel too (D4)", () => {
+  // The body the folder UI sends when the trial is off and the Instagram choice was reset.
+  expect(driveInstagramFields({ premiumRail: true, igTrialReelType: null })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null, swelloTrialReel: null });
+  expect(driveInstagramFields({ igTrialReelType: null })).toHaveProperty("swelloTrialReel", null);
+  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: true, trialReel: true } })).toEqual({ igFacebookCrosspost: true, swelloTrialReel: true });
+  // A save with no Instagram choice at all leaves it alone.
+  expect(driveInstagramFields({})).toEqual({});
 });
 
 it("only an explicit mode grants consent; native settings revoke it", () => {

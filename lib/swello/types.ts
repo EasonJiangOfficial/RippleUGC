@@ -27,8 +27,10 @@ export const swelloAccountSchema = z
     unschedulable_reason: z.string().nullable(),
     facebook_linked: z.boolean(),
     /** Instagram rows only (absent elsewhere). Nullish so a row without it can
-     * never fail the whole /v1/creators response (the 10-06 class). */
-    trial_reel_eligible: z.boolean().nullish(),
+     * never fail the whole /v1/creators response (the 10-06 class). A
+     * non-boolean reads as null (not eligible): it can never turn a trial reel
+     * on, and it can never stop the sync for every deal. */
+    trial_reel_eligible: z.boolean().nullish().catch(null),
   })
   .passthrough();
 /** A creator's account list, minus accounts on platforms Ripple does not post

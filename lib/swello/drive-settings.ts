@@ -23,13 +23,16 @@ export function driveTikTokFields(input: Record<string, unknown> & { tiktokSetti
 
 export function driveInstagramFields(input: Record<string, unknown> & { instagramSettings?: InstagramPostInput }) {
   if (input.instagramSettings !== undefined && input.igTrialReelType !== undefined) throw new DriveSwelloSettingsRefusal("Choose either the Boosted posting Instagram settings or Trial Reel settings, not both.");
+  // A saved trial reel is Swello Instagram consent (D4): every save that clears
+  // that consent (igFacebookCrosspost null) clears the trial reel with it, or
+  // it reloads as ON and comes back on the next save.
   if (input.instagramSettings !== undefined) {
-    return instagramTargetFields(input.instagramSettings, {
+    return { swelloTrialReel: null, ...instagramTargetFields(input.instagramSettings, {
       boosted: input.premiumRail === true,
-    });
+    }) };
   }
-  if (input.premiumRail === true) return { igFacebookCrosspost: null, igTrialReelType: null };
-  return input.igTrialReelType !== undefined ? { igFacebookCrosspost: null } : {};
+  if (input.premiumRail === true) return { igFacebookCrosspost: null, igTrialReelType: null, swelloTrialReel: null };
+  return input.igTrialReelType !== undefined ? { igFacebookCrosspost: null, swelloTrialReel: null } : {};
 }
 
 export const BOOSTED_TIKTOK_DEFAULTS_REQUIRED = "TikTok on Boosted posting uses the account's own posting settings. Turn on \"Use this account's posting defaults\" for TikTok, or switch this folder to normal posting.";
