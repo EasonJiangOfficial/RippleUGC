@@ -55,6 +55,13 @@ export async function submitReadySwelloPost(
   const operations: Extract<SwelloReadyPostResult, { groupId: string }>["operations"] = [];
   for (const operationId of authorized.operationIds) {
     let result: (typeof operations)[number]["result"];
+    // A trial reel refused at authorization (D5) is settled: never sent. The
+    // save says why in the same words as its notice.
+    const refusedHere = authorized.refused?.find(row => row.operationId === operationId);
+    if (refusedHere) {
+      operations.push({ operationId, result: { status: "REFUSED", reason: refusedHere.code, message: `Boosted posting: ${swelloRefusalCopy(refusedHere.code)}` } });
+      continue;
+    }
     try {
       result = await dispatchSwelloSchedule({ operationId, userId: input.userId }, dependencies);
     } catch {

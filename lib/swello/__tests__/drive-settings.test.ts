@@ -58,8 +58,8 @@ it("preserves same-scope sound and refuses malformed or non-TikTok intent", asyn
 });
 it("preserves omitted Instagram intent and distinguishes false from native revocation", () => {
   expect(driveInstagramFields({})).toEqual({});
-  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false } })).toEqual({ igFacebookCrosspost: false });
-  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: true } })).toEqual({ igFacebookCrosspost: true });
+  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: false } })).toEqual({ igFacebookCrosspost: false, swelloTrialReel: null });
+  expect(driveInstagramFields({ instagramSettings: { mode: "SWELLO", facebookCrosspost: true } })).toEqual({ igFacebookCrosspost: true, swelloTrialReel: null });
   expect(driveInstagramFields({ igTrialReelType: null })).toEqual({ igFacebookCrosspost: null });
   expect(driveInstagramFields({ premiumRail: true, igTrialReelType: "manual" })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });
   expect(driveInstagramFields({ instagramSettings: { trialReel: false, trialReelType: "manual" } })).toEqual({ igFacebookCrosspost: null, igTrialReelType: null });

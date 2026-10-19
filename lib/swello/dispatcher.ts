@@ -117,7 +117,7 @@ export async function dispatchSwelloSchedule(
   const digest = createHash("sha256").update(canonicalSwelloRequest(body)).digest("hex");
   if (digest !== first.requestHash || !Array.isArray(body.accounts) || body.accounts.length !== 1 || body.accounts[0] !== first.remoteAccountId ||
       (body.client_reference !== undefined && body.client_reference !== first.clientReference) ||
-      (body.facebook_crosspost !== undefined && first.accountMapping.platform !== "INSTAGRAM") || body.force === true || first.accountMapping.platform === "FACEBOOK") {
+      ((body.facebook_crosspost !== undefined || body.trial_reel !== undefined) && first.accountMapping.platform !== "INSTAGRAM") || body.force === true || first.accountMapping.platform === "FACEBOOK") {
     return { status: "SKIPPED", reason: "INVALID_BINDING" };
   }
   const settled = async (holder: { attemptToken: string } | "INTENT", refusalCode: string, message: string, options?: { onlyWithRefusedSibling?: boolean }): Promise<SwelloDispatchResult | null> => {

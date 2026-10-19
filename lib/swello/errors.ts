@@ -44,6 +44,23 @@ export function swelloErrorCode(error: unknown): string | null {
   return typeof code === "string" && /^[a-z0-9_]{1,64}$/.test(code) ? code : null;
 }
 
+/** Swello's trial reel refusal codes, upper-cased as stored in refusalCode. */
+export const TRIAL_REEL_REFUSAL_CODES: readonly string[] = ["TRIAL_REEL_NOT_ELIGIBLE", "TRIAL_REEL_DAILY_CAP"];
+
+/** The envelope's trial reel refusal code (any letter case), upper-cased, or null. */
+function trialReelRefusalCode(error: SwelloError): string | null {
+  const detail = record(error.response) && record(error.response.error) ? error.response.error : null;
+  const code = typeof detail?.code === "string" && /^[A-Za-z0-9_]{1,64}$/.test(detail.code) ? detail.code.toUpperCase() : null;
+  return code && TRIAL_REEL_REFUSAL_CODES.includes(code) ? code : null;
+}
+
+/** A trial reel refused with nothing at Swello: by Swello (attempted) or by
+ * Ripple before any debit (never attempted). Only that Instagram target fails;
+ * its unsent siblings still go (D5/D6). */
+export function isRefusedTrialReelSchedule(op: Pick<SwelloOperation, "action" | "state" | "refusalCode" | "remoteContentId" | "remotePostId">): boolean {
+  return op.action === "SCHEDULE" && op.state === "REFUSED" && TRIAL_REEL_REFUSAL_CODES.includes(op.refusalCode ?? "") && op.remoteContentId === null && op.remotePostId === null;
+}
+
 /** What a failed POST/PATCH means, per the owner's Swello docs (spec §3):
  *  REFUSED   - a documented definitive error (400 + code, 401, 404, or a local
  *              refusal before any HTTP). Swello wrote nothing.
@@ -67,6 +84,17 @@ export function classifySwelloMutationError(error: unknown): SwelloMutationVerdi
   if (error.kind === "INVALID_INPUT") return { kind: "REFUSED", code: "INVALID_INPUT" };
   if (error.kind === "BACKOFF") return { kind: "RETRYABLE", code: "RATE_LIMITED", retryAfterMs: retryAfter(60_000) };
   if (error.kind !== "HTTP") return { kind: "UNKNOWN" };
+  // Swello refuses a trial reel the account cannot post (not eligible, or its
+  // 10th of the day already went) and schedules nothing. Any 4xx carrying the
+  // code is that refusal, whatever the status. Ripple sends one account per
+  // request, so only that Instagram target fails (D6).
+  // ponytail: no local 10-a-day trial reel counter. Ripple's 6h same-account
+  // spacing inside the 08:00-02:00 ET window (boosted-slot-guard.ts,
+  // boosted-window.ts) caps Ripple at ~4 posts per account per day, so the cap
+  // only bites when other Swello clients post trial reels on the same account.
+  // Add a per-account ET-day count before the send if this refusal shows up.
+  const trialCode = trialReelRefusalCode(error);
+  if (trialCode && error.status !== null && error.status >= 400 && error.status < 500) return { kind: "REFUSED", code: trialCode };
   const code = swelloErrorCode(error);
   switch (error.status) {
     // A 400 without Swello's envelope may be a proxy page: not proof.

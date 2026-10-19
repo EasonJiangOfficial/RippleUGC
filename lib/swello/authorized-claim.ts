@@ -13,8 +13,8 @@ import { canonicalSwelloRequest, claimSwelloOperationInTx, SwelloJournalRefusal,
 import { validateSwelloScheduleInput } from "./client";
 import { swelloScheduleDispatchConfig } from "./config";
 import { readConfirmationWarningCodes } from "./confirmation-warning-codes";
-import { currentSwelloScheduleGroup, isDeadSwelloSchedule } from "./errors";
-import { facebookSkipRefundsInTx } from "./billing-allocation";
+import { currentSwelloScheduleGroup, isDeadSwelloSchedule, isRefusedTrialReelSchedule } from "./errors";
+import { facebookSkipRefundsInTx, swelloShareRefundsInTx } from "./billing-allocation";
 
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const PROGRESS_STATES = new Set(["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED"]);
@@ -85,11 +85,16 @@ export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClie
       const fullSource = { ...source, caption: buildFinalCaption(source.description, source.hashtags, campaign.defaultHashtags) };
       if (digest(fullSource) !== stamp.sourceHash || stamp.source.userId !== userId || stamp.source.scheduledPostId !== initial.scheduledPostId || source.targets.length !== group.length) return refuse("SOURCE_CHANGED");
       if (new Set(group.map(op => op.accountMappingId)).size !== group.length) return refuse("INVALID_AUTHORIZATION");
+      // D6: a refused trial reel fails only its own target. Its settled row
+      // stays in the paid group (the source still names it) and never blocks
+      // a sibling; it can never be claimed itself.
+      const trialRefused = group.filter(op => op.id !== operationId && isRefusedTrialReelSchedule(op));
       for (const op of group) {
+        const refusedTrial = trialRefused.includes(op);
         const target = source.targets.find(t => t.accountMappingId === op.accountMappingId);
         const warningSibling = allowWarnings && op.state === "CONFIRMATION_REQUIRED" && readConfirmationWarningCodes(op.confirmationWarningEvidence, op) && op.refusalCode === "NEEDS_CONFIRMATION" && op.remoteContentId === null && op.remotePostId === null && op.remoteScheduledFor === null && op.receiptObservedAt === null && op.receiptConfirmedAt === null;
-        if (!target || target.remoteAccountId !== op.remoteAccountId || op.action !== "SCHEDULE" || op.revision !== stamp.revision || (!PROGRESS_STATES.has(op.state) && !warningSibling) || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp) || stamp.operationHashes[op.id] !== op.requestHash || digest(op.requestBody) !== op.requestHash) return refuse("INVALID_AUTHORIZATION");
-        if ((op.state === "INTENT" && (op.firstAttemptAt || op.attemptToken || op.leaseExpiresAt)) || (op.state !== "INTENT" && (!op.firstAttemptAt || !op.attemptToken))) return refuse("INVALID_AUTHORIZATION");
+        if (!target || target.remoteAccountId !== op.remoteAccountId || op.action !== "SCHEDULE" || op.revision !== stamp.revision || (!PROGRESS_STATES.has(op.state) && !warningSibling && !refusedTrial) || canonicalSwelloRequest(op.authorizationSnapshot) !== canonicalSwelloRequest(stamp) || stamp.operationHashes[op.id] !== op.requestHash || digest(op.requestBody) !== op.requestHash) return refuse("INVALID_AUTHORIZATION");
+        if ((op.state === "INTENT" && (op.firstAttemptAt || op.attemptToken || op.leaseExpiresAt)) || (op.state !== "INTENT" && !refusedTrial && (!op.firstAttemptAt || !op.attemptToken))) return refuse("INVALID_AUTHORIZATION");
         try {
           const body = op.requestBody as Prisma.JsonObject;
           const wire = validateSwelloScheduleInput({ ...body, client_reference: op.clientReference });
@@ -106,7 +111,8 @@ export async function validateSwelloScheduleClaimInTx(tx: Prisma.TransactionClie
       // K14: a Facebook unit Swello skipped came back at its receipt; it is the
       // one refund a live group may carry. Refunds only add, so matching
       // totals mean there is none to read. Any other refund is still drift.
-      const skipped = stamp.credit.refunded === funding.alreadyRefundedCredits ? 0 : [...(await facebookSkipRefundsInTx(tx, group.map(op => op.id))).values()].reduce((a, b) => a + b, 0);
+      // D6: so is a refused trial reel's share (`swello:share:<op>`).
+      const skipped = stamp.credit.refunded === funding.alreadyRefundedCredits ? 0 : [...(await facebookSkipRefundsInTx(tx, group.map(op => op.id))).values()].reduce((a, b) => a + b, 0) + await swelloShareRefundsInTx(tx, trialRefused.map(op => op.id));
       const required = stamp.credit.required - skipped;
       if (freshAccount?.status === "FROZEN" || (await creditSpendRefusal(tx)).refused || stamp.credit.charged !== funding.chargedCredits || stamp.credit.refunded + skipped !== funding.alreadyRefundedCredits || funding.chargedCredits - funding.alreadyRefundedCredits !== required) return refuse("FUNDING_CHANGED");
       const beforeLease = clock();

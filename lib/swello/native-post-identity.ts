@@ -2,6 +2,9 @@ import { safeSwelloPostUrl } from "./status-sync";
 
 /** Public native identity only; provider operation IDs are never native IDs. */
 export function swelloNativePostIdentity(raw: string | null, platform: string): string | null {
+  // Never SNAPCHAT (D9): no Spotlight URL or stats exist yet, so no views or
+  // earnings import. metrics-sync/-read, platform-post-link and
+  // boosted-metrics-origin keep the same three-platform list.
   if (!["INSTAGRAM", "TIKTOK", "YOUTUBE"].includes(platform)) return null;
   const safe = safeSwelloPostUrl(raw, platform.toLowerCase());
   if (!safe) return null;
