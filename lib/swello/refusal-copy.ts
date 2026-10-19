@@ -95,6 +95,9 @@ export const SWELLO_REFUSAL_COPY = {
   RATE_LIMITED: "The posting partner is busy right now. Ripple sends it again in a few minutes.",
   TEMPORARILY_UNAVAILABLE: "The posting partner is briefly unavailable. Ripple sends it again in a few minutes.",
   BAD_REQUEST: `The posting partner did not accept this post. ${RESCHEDULE} ${SUPPORT}`,
+  // Trial reels (any 4xx with the code; also Ripple's own check before any debit).
+  TRIAL_REEL_NOT_ELIGIBLE: "Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post, and the credits for it are back.",
+  TRIAL_REEL_DAILY_CAP: "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post, and the credits for it are back.",
   // ── Our own settlements ─────────────────────────────────────────────────
   NOT_RECEIVED: `The posting partner never received this post. It was not sent again. ${RESCHEDULE}`,
   CONFIRMATION_EXPIRED: `This post was not confirmed in time, so it was taken off the schedule. ${RESCHEDULE}`,

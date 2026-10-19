@@ -99,3 +99,12 @@ it.each(["disabled", "lead-passed"])("%s never accesses the network", async vari
   if (variant === "lead-passed") candidate.authorizationSnapshot.media.expiresAt = new Date(+at + 3_600_000).toISOString();
   expect(await sendSwelloConfirmation(candidate as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => at })).toEqual({ status: "UNKNOWN" }); expect(fetcher).not.toHaveBeenCalled();
 });
+it("a confirmed trial reel is resent as a trial reel: trial_reel rides along with force, unchanged", async () => {
+  const trial = structuredClone(operation);
+  const trialBody = { ...body, trial_reel: true, facebook_crosspost: true };
+  trial.requestBody = trialBody as never;
+  trial.authorizationSnapshot.operationHashes.op = hash(trialBody);
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(receipt()));
+  expect(await sendSwelloConfirmation(trial as never, "INSTAGRAM", "fixed-attempt-key", { fetch: fetcher, now: () => now })).toMatchObject({ status: "RECEIPT_PENDING" });
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ ...trialBody, video_url: FRESH, client_reference: "original-reference", force: true });
+});

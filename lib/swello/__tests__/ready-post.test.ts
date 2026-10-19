@@ -36,6 +36,12 @@ describe("ready-post coordinator", () => {
     expect(await submitReadySwelloPost(input)).toEqual({ status: "BLOCKED", reason: error.reason });
     expect(m.dispatch).not.toHaveBeenCalled();
   });
+  it("D5: a trial reel refused at authorization is never dispatched; its siblings are, and the save says why", async () => {
+    m.authorize.mockResolvedValueOnce({ groupId: "group", operationIds: ["one", "two"], replayed: false, refused: [{ operationId: "one", code: "TRIAL_REEL_NOT_ELIGIBLE" }] });
+    const result = await submitReadySwelloPost(input);
+    expect(m.dispatch.mock.calls.map(call => call[0].operationId)).toEqual(["two"]);
+    expect(result).toMatchObject({ status: "REFUSED", reason: "TRIAL_REEL_NOT_ELIGIBLE", message: "Boosted posting: Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post, and the credits for it are back." });
+  });
   it("does not retry an unknown target and still handles its independent sibling", async () => {
     m.dispatch.mockResolvedValueOnce({ status: "UNKNOWN" });
     const result = await submitReadySwelloPost(input);

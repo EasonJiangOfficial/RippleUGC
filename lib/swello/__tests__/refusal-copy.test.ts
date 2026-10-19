@@ -14,7 +14,7 @@ const REASONS = {
   dispatchSkipped: ["DISABLED_OR_UNCONFIGURED", "NOT_FOUND", "UNSUPPORTED_INTENT", "INVALID_BINDING", "LEAD_TIME", "NOT_CLAIMED", "SCOPE_CHANGED", "NOT_AUTHORIZED"],
   cancelPendingBlocked: ["NOT_FOUND", "NOT_PENDING", "OPERATIONS_EXIST", "EDITOR_ACTIVE", "STATE_CHANGED", "HAS_FOOTAGE"],
   storedRefusalCodes: ["NOT_RECEIVED", "CONFIRMATION_EXPIRED", "CANCELLED_BEFORE_SEND", "SIBLING_REFUSED", "NOT_LIVE", "SUPERSEDED", "NOT_SENT", "CANCELLED", "NEEDS_CONFIRMATION", "UNAUTHORIZED", "REMOTE_NOT_FOUND", "RATE_LIMITED", "TEMPORARILY_UNAVAILABLE", "LOCKED", "MEDIA_EXPIRED", "LEAD_TIME"],
-  swello400: ["no_accounts", "too_many_accounts", "unknown_account", "account_unschedulable", "missing_caption", "invalid_scheduled_for", "scheduled_in_past", "scheduled_too_soon", "scheduled_too_far", "video_unreachable", "video_not_a_file", "video_too_large"],
+  swello400: ["no_accounts", "too_many_accounts", "unknown_account", "account_unschedulable", "missing_caption", "invalid_scheduled_for", "scheduled_in_past", "scheduled_too_soon", "scheduled_too_far", "video_unreachable", "video_not_a_file", "video_too_large", "trial_reel_not_eligible", "trial_reel_daily_cap"],
   swelloFailureReason: ["media_rejected", "account_unavailable", "platform_rejected", "stale", "device_error"],
   swelloWarnings: ["posts_too_close", "outside_posting_window", "drive_url", "facebook_not_linked", "duplicate_video"],
 };
@@ -52,4 +52,10 @@ it("the busy and unavailable sentences say Ripple sends it again", () => {
     expect(swelloRefusalCopy(code)).toMatch(/Ripple sends it again in a few minutes\.$/);
     expect(swelloRefusalCopy(code)).not.toMatch(/tries again/i);
   }
+});
+
+// SPEC copy (owner-approved, 2026-10-18): exact strings for the two trial reel refusals.
+it("trial reel refusals read the SPEC sentences, in either letter case", () => {
+  expect(swelloRefusalCopy("trial_reel_not_eligible")).toBe("Instagram hasn't turned on trial reels for this account yet, so this one wasn't posted. Your other platforms still post, and the credits for it are back.");
+  expect(swelloRefusalCopy("TRIAL_REEL_DAILY_CAP")).toBe("This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post, and the credits for it are back.");
 });

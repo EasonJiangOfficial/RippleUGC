@@ -11,6 +11,8 @@ type Destination = {
   assignedAt: Date | null; publishedAt: Date | null; url: string | null;
   facebookCrosspost: boolean;
 };
+/** SPEC copy (D9): appended to every live notice and email for Snapchat only. */
+export const SNAPCHAT_LIVE_CAVEAT = "Snapchat may limit reach on some videos, so it may not show on the page.";
 const time = (date: Date | null) => date ? `${date.toISOString().slice(0, 19).replace("T", " ")} UTC` : "Not confirmed";
 
 export function renderSwelloPublicationEmail(platform: string, destinations: Destination[]) {
@@ -22,7 +24,8 @@ export function renderSwelloPublicationEmail(platform: string, destinations: Des
       `Assigned time: ${time(row.assignedAt)}<br>` +
       (row.status === "PUBLISHED" ? `Published: ${time(row.publishedAt)}<br>` : "") +
       (row.status === "PUBLISHED" && row.url ? `<a href="${escapeHtml(row.url)}">View live post</a><br>` : "") +
-      (row.facebookCrosspost ? "Facebook: Scheduled via Instagram. Publication is tracked separately." : "")
+      (row.facebookCrosspost ? "Facebook: Scheduled via Instagram. Publication is tracked separately." : "") +
+      (row.platform === "SNAPCHAT" ? escapeHtml(SNAPCHAT_LIVE_CAVEAT) : "")
     )).join(""));
 }
 

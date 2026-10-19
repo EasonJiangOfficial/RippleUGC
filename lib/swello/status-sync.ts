@@ -8,7 +8,7 @@ import { canonicalSwelloRequest } from "./operation-journal";
 import { swelloReferenceAgrees, type SwelloPost } from "./types";
 import { createHash } from "node:crypto";
 import { linkSwelloPlatformPostInTx } from "./platform-post-link";
-import { enqueueSwelloPublicationEmailInTx } from "./publication-email";
+import { enqueueSwelloPublicationEmailInTx, SNAPCHAT_LIVE_CAVEAT } from "./publication-email";
 import { linkFacebookCrosspostInTx } from "./facebook-crosspost-link";
 import { createNotification } from "@/lib/notification-service";
 import { swelloRefusalCopy } from "./refusal-copy";
@@ -58,6 +58,9 @@ export function safeSwelloPostUrl(raw: string | null, platform: string): string 
     const allowed = platform === "instagram" ? /^(www\.)?instagram\.com$/.test(host) && /^\/(p|reel|tv)\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)
       : platform === "tiktok" ? /^(www\.)?tiktok\.com$/.test(host) && /^\/@[A-Za-z0-9._-]+\/video\/\d+\/?$/.test(url.pathname)
       : platform === "youtube" ? /^(www\.)?youtube\.com$/.test(host) && (/^\/shorts\/[A-Za-z0-9_-]{11}\/?$/.test(url.pathname) || (url.pathname === "/watch" && /^[A-Za-z0-9_-]{11}$/.test(url.searchParams.get("v") ?? "")))
+      // No Spotlight URL has ever been observed (2026-10-19): host only, a
+      // plain path, query and fragment dropped below.
+      : platform === "snapchat" ? /^(www\.)?snapchat\.com$/.test(host) && /^\/[A-Za-z0-9._~@\/-]{1,512}$/.test(url.pathname)
       : false;
     if (!allowed) return null;
     const video = platform === "youtube" && url.pathname === "/watch" ? url.searchParams.get("v") : null;
@@ -188,13 +191,14 @@ async function persistObservation(candidate: Candidate, observation: SwelloPost 
 }
 
 type StatusNotice = { kind: "posted" | "failed"; userId: string; postId: string; operationId: string; platform: string; code?: string | null; refundedCredits?: number; unapproved?: boolean; denied?: boolean };
-const PLATFORM_NAME: Record<string, string> = { INSTAGRAM: "Instagram", TIKTOK: "TikTok", YOUTUBE: "YouTube", FACEBOOK: "Facebook" };
+const PLATFORM_NAME: Record<string, string> = { INSTAGRAM: "Instagram", TIKTOK: "TikTok", YOUTUBE: "YouTube", FACEBOOK: "Facebook", SNAPCHAT: "Snapchat" };
+
 /** After commit, once per operation and outcome. Best effort. The posted
  * email stays with the publication outbox, so this one is in-app only. */
 async function sendStatusNotice(notice: StatusNotice) {
   const platform = PLATFORM_NAME[notice.platform] ?? notice.platform;
   await createNotification(notice.kind === "posted"
-    ? { userId: notice.userId, type: "POST_PUBLISHED", title: `Your Boosted post is live on ${platform}`, body: `Your Boosted post went out on ${platform}.`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-posted:${notice.operationId}`, skipEmail: true }
+    ? { userId: notice.userId, type: "POST_PUBLISHED", title: `Your Boosted post is live on ${platform}`, body: `Your Boosted post went out on ${platform}.${notice.platform === "SNAPCHAT" ? ` ${SNAPCHAT_LIVE_CAVEAT}` : ""}`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-posted:${notice.operationId}`, skipEmail: true }
     : { userId: notice.userId, type: "POST_FAILED", title: `Your Boosted post did not go out on ${platform}`, body: `${swelloRefusalCopy(notice.code ?? "PLATFORM_REJECTED")}${notice.refundedCredits ? ` Its ${notice.refundedCredits} credits came back.` : ""}`, linkUrl: `/posts/${notice.postId}`, dedupeKey: `swello-failed:${notice.operationId}` },
   ).catch(() => undefined);
   // Once per operation: the target leaves its status in that one write.

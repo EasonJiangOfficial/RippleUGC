@@ -55,6 +55,17 @@ describe("schedule dispatcher fail-closed boundaries",()=>{
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({accounts:[287],facebook_crosspost});
  });
+ it("dispatches an authorized Instagram trial reel with trial_reel unchanged",async()=>{
+  const operation=make({...body,trial_reel:true});
+  mocks.find.mockResolvedValue(operation);mocks.claim.mockResolvedValue({...operation,version:1,attemptToken:"lease-token"});
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({accounts:[287],trial_reel:true});
+ });
+ it.each(["YOUTUBE","TIKTOK","SNAPCHAT"])("refuses a trial_reel body bound to a %s identity",async platform=>{
+  mocks.find.mockResolvedValue({...make({...body,trial_reel:true}),accountMapping:{platform}});
+  expect(await run()).toEqual({status:"SKIPPED",reason:"INVALID_BINDING"});
+  expect(mocks.claim).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
+ });
  it.each([false,true])("refuses facebook_crosspost=%s on a non-Instagram identity",async facebook_crosspost=>{
   mocks.find.mockResolvedValue({...make({...body,facebook_crosspost}),accountMapping:{platform:"YOUTUBE"}});
   expect(await run()).toEqual({status:"SKIPPED",reason:"INVALID_BINDING"});

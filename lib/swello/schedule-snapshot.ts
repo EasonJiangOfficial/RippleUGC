@@ -9,6 +9,7 @@ import { lockSwelloOperationScopeInTx } from "./operation-journal";
 import { tikTokSoundUrlSchema } from "./tiktok-sound-settings";
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
 import { isPostVideoOwner } from "./post-video-owner";
+import { isRefusedTrialReelSchedule } from "./errors";
 
 export class SwelloScheduleRefusal extends Error {
   constructor(readonly reason: "INVALID_INPUT" | "SCOPE_CHANGED" | "POST_NOT_READY" | "PLAN_INELIGIBLE" | "BOOSTED_BEYOND_TRIAL" | "VIDEO_NOT_READY" | "TARGET_NOT_READY" | "UNSUPPORTED_FACEBOOK" | "UNSUPPORTED_SETTINGS") {
@@ -26,7 +27,8 @@ const HELD_OR_SCHEDULED = new Set(["SCHEDULED", "PENDING_APPROVAL"]);
  * Re-read readiness before later dispatch; a snapshot never grants future access. */
 export async function buildSwelloScheduleSnapshotInTx(
   tx: Prisma.TransactionClient,
-  input: { userId: string; scheduledPostId: string },
+  /** `revision`: the group being authorized. Omitted (a claim), the newest. */
+  input: { userId: string; scheduledPostId: string; revision?: number },
   now = new Date(),
 ) {
   if (!input.userId || !input.scheduledPostId || !Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
@@ -67,12 +69,22 @@ export async function buildSwelloScheduleSnapshotInTx(
   const targets = await tx.postTarget.findMany({ where: { scheduledPostId: post.id }, include: { connectedAccount: { select: { platform: true } } }, orderBy: { id: "asc" } });
   if (!targets.length) return refuse("TARGET_NOT_READY");
   if (targets.some(t => t.connectedAccount.platform === "FACEBOOK")) return refuse("UNSUPPORTED_FACEBOOK");
+  // Trial reels only: this revision's schedule rows, read so a refused trial
+  // reel strands no sibling (D6). Never read for any other post, so nothing
+  // else about the snapshot (or its hash) changes.
+  const trialReels = targets.some(t => t.swelloTrialReel === true);
+  const schedules = trialReels ? await tx.swelloOperation.findMany({ where: { scheduledPostId: post.id, action: "SCHEDULE" }, select: { accountMappingId: true, revision: true, action: true, state: true, refusalCode: true, remoteContentId: true, remotePostId: true, firstAttemptAt: true } }) : [];
+  const revision = input.revision ?? Math.max(0, ...schedules.map(op => op.revision));
   const snapshots = [];
   for (const target of targets) {
-    // Targets move with their post: all held, or all scheduled.
-    if (target.status !== post.status || target.providerPostId || target.platformPostId || target.publishedAt) return refuse("TARGET_NOT_READY");
     const platform = target.connectedAccount.platform;
+    const trialReel = platform === "INSTAGRAM" && target.swelloTrialReel === true;
+    // Targets move with their post: all held, or all scheduled. A trial reel
+    // refused with nothing sent is FAILED but stays in the source (checked
+    // against its own refused row below), so its siblings still send.
+    if (target.providerPostId || target.platformPostId || target.publishedAt || (target.status !== post.status && !(trialReel && target.status === "FAILED"))) return refuse("TARGET_NOT_READY");
     if (platform !== "INSTAGRAM" && target.igTrialReelType) return refuse("UNSUPPORTED_SETTINGS");
+    if (platform !== "INSTAGRAM" && target.swelloTrialReel != null) return refuse("UNSUPPORTED_SETTINGS");
     const swelloTikTok = platform === "TIKTOK" && target.swelloUseAccountDefaults === true;
     if (target.tiktokSoundUrl != null && (!swelloTikTok || !tikTokSoundUrlSchema.safeParse(target.tiktokSoundUrl).success)) return refuse("UNSUPPORTED_SETTINGS");
     const swelloYouTube = platform === "YOUTUBE" && target.swelloUseAccountDefaults === true;
@@ -86,7 +98,8 @@ export async function buildSwelloScheduleSnapshotInTx(
       : platform === "YOUTUBE" && target.youtubeTitle !== null ? target.youtubeTitle : undefined;
     // Only explicit consent supersedes saved native interaction/privacy choices.
     // Commercial disclosure requirements are never discarded by this mode.
-    if ((!swelloTikTok && !["INSTAGRAM", "YOUTUBE"].includes(platform)) || (target.swelloUseAccountDefaults === true && !swelloTikTok && !swelloYouTube) || (!swelloTikTok && (target.tiktokAllowComment || target.tiktokAllowDuet || target.tiktokAllowStitch)) || target.tiktokIsBrandOrganic || target.tiktokIsBrandedContent || (!swelloYouTube && target.youtubeCategoryId)) return refuse("UNSUPPORTED_SETTINGS");
+    // Snapchat (Spotlight, free) takes no settings at all (D1/D2).
+    if ((!swelloTikTok && !["INSTAGRAM", "YOUTUBE", "SNAPCHAT"].includes(platform)) || (target.swelloUseAccountDefaults === true && !swelloTikTok && !swelloYouTube) || (!swelloTikTok && (target.tiktokAllowComment || target.tiktokAllowDuet || target.tiktokAllowStitch)) || target.tiktokIsBrandOrganic || target.tiktokIsBrandedContent || (!swelloYouTube && target.youtubeCategoryId)) return refuse("UNSUPPORTED_SETTINGS");
     // Public privacy and not-for-kids are fixed on Swello. They need no wire
     // fields, but an explicit conflicting choice must never be discarded.
     if (!swelloTikTok && target.tiktokPrivacyLevel !== null) return refuse("UNSUPPORTED_SETTINGS");
@@ -101,7 +114,17 @@ export async function buildSwelloScheduleSnapshotInTx(
     // to Instagram-only. Derived from locked reads only, so a claim-time rebuild
     // reaches the same hash; the wire and billing both read facebookCrosspost.
     const facebookDowngraded = swelloInstagram && target.igFacebookCrosspost === true && current.facebookLinked !== true;
-    snapshots.push(Object.freeze({ targetId: target.id, connectedAccountId: target.connectedAccountId, accountMappingId: current.id, remoteAccountId: current.remoteAccountId, platform: current.platform, ...(swelloInstagram ? { facebookCrosspost: target.igFacebookCrosspost! && !facebookDowngraded } : {}), ...(facebookDowngraded ? { facebookDowngraded: true as const } : {}), ...(swelloTikTok || swelloYouTube ? { swelloUseAccountDefaults: true } : {}), ...(swelloTikTok && target.tiktokSoundUrl != null ? { soundUrl: target.tiktokSoundUrl } : {}), ...(title !== undefined ? { title } : {}) }));
+    // Trial reel (D5/D6/D8). With no row in this revision yet (authorizing it),
+    // the LOCKED mapping decides: not eligible marks it refused (priced 0,
+    // refused before any send, never downgraded to a grid reel). Once rows
+    // exist, they decide, whatever eligibility reads now, so every rebuild of
+    // the paid source hashes the same: a live target is sent as a trial reel
+    // (Swello has the last word), a FAILED one only with its own refused row.
+    const rows = trialReel ? schedules.filter(op => op.revision === revision && op.accountMappingId === current.id) : [];
+    const refusedRow = rows.find(isRefusedTrialReelSchedule);
+    if (trialReel && target.status === "FAILED" && !refusedRow) return refuse("TARGET_NOT_READY");
+    const trialReelRefused = trialReel && (rows.length ? !!refusedRow && !refusedRow.firstAttemptAt : current.trialReelEligible !== true);
+    snapshots.push(Object.freeze({ targetId: target.id, connectedAccountId: target.connectedAccountId, accountMappingId: current.id, remoteAccountId: current.remoteAccountId, platform: current.platform, ...(swelloInstagram ? { facebookCrosspost: target.igFacebookCrosspost! && !facebookDowngraded } : {}), ...(facebookDowngraded ? { facebookDowngraded: true as const } : {}), ...(trialReel ? { trialReel: true as const } : {}), ...(trialReelRefused ? { trialReelRefused: true as const } : {}), ...(swelloTikTok || swelloYouTube ? { swelloUseAccountDefaults: true } : {}), ...(swelloTikTok && target.tiktokSoundUrl != null ? { soundUrl: target.tiktokSoundUrl } : {}), ...(title !== undefined ? { title } : {}) }));
   }
   return Object.freeze({
     // Canonical publishing facts, not the row's generic edit clock. Link mint/
