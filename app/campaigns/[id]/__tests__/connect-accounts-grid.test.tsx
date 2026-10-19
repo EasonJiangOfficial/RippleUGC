@@ -239,7 +239,7 @@ describe("CampaignDetailPage — connect-accounts grid layout", () => {
    * survives verbatim below, and is now joined by the four cards the owner
    * asked for.
    */
-  it("a boosted deal keeps all four platform cards and never says Connect", async () => {
+  it("a boosted deal keeps all five platform cards (Snapchat always shown) and never says Connect", async () => {
     mockFetchWithCampaign(campaignFixture({ fulfilment: "BOOSTED" }));
     await renderPage();
 
@@ -249,6 +249,9 @@ describe("CampaignDetailPage — connect-accounts grid layout", () => {
       "TikTok",
       "YouTube",
       "Facebook",
+      // Owner 2026-10-19: "dont hide the card how would the user know how to
+      // connect with snapchat if the card to connect is hidden".
+      "Snapchat",
     ]);
     // The property the old banner test protected, unchanged.
     expect(screen.queryByRole("button", { name: /^Connect$/ })).toBeNull();
