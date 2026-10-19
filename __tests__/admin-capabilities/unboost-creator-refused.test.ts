@@ -152,3 +152,51 @@ describe("an admin holding BOOSTED_CAMPAIGNS keeps the escape hatch", () => {
     expect(res.status).toBe(404);
   });
 });
+
+// ⛳ OWNER, 2026-10-19 (to a creator whose Pro might lapse): "naw it'll just be
+// there but u cant post more vids unless u switch it back to normal campaign".
+// The creator's way out: on a deal their plan NO LONGER covers, they switch it
+// to normal posting themselves. A covered deal stays one-way (above).
+describe("a creator CAN switch a deal their plan no longer covers", () => {
+  beforeEach(() => {
+    getServerSessionMock.mockResolvedValue({ user: { id: "u1", adminRole: "USER" } });
+    userAuthFindUnique.mockResolvedValue({ adminRole: "USER", adminCapabilities: [] });
+  });
+
+  it("PRO → LITE: DELETE switches it to normal posting and detaches only partner-run accounts", async () => {
+    fp.users.get("u1")!.plan = "LITE";
+    fp.connectedAccounts.push(
+      { id: "partner", campaignId: "c1", accessToken: "" },
+      { id: "own", campaignId: "c1", accessToken: "enc-token" },
+    );
+
+    const res = await DELETE(new Request("http://localhost/x"), params("c1"));
+
+    // RED BEFORE 2026-10-19: 403 ADMIN_ONLY on every plan.
+    expect(res.status).toBe(200);
+    expect(fp.campaigns.get("c1")!.fulfilment).toBe("NORMAL");
+    expect(fp.connectedAccounts.find((a) => a.id === "partner")!.campaignId).toBeNull();
+    expect(fp.connectedAccounts.find((a) => a.id === "own")!.campaignId).toBe("c1");
+  });
+
+  it("an UNPAID paid deal on PRO can be switched too", async () => {
+    fp.seedCampaign({ id: "c0", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-05-01") });
+    fp.campaigns.get("c1")!.boostUnpaidAt = new Date("2026-07-20");
+
+    const res = await DELETE(new Request("http://localhost/x"), params("c1"));
+    expect(res.status).toBe(200);
+    expect(fp.campaigns.get("c1")!.fulfilment).toBe("NORMAL");
+    expect(fp.campaigns.get("c1")!.boostUnpaidAt).toBeNull();
+    // The covered deal is untouched.
+    expect(fp.campaigns.get("c0")!.fulfilment).toBe("BOOSTED");
+  });
+
+  it("keeps the 3-hour freeze: a Boosted post the partner is about to post blocks the switch", async () => {
+    fp.users.get("u1")!.plan = "LITE";
+    fp.scheduledPosts.push({ campaignId: "c1", premiumRail: true, scheduledAt: new Date(Date.now() + 60 * 60 * 1000), status: "SCHEDULED" });
+
+    const res = await DELETE(new Request("http://localhost/x"), params("c1"));
+    expect(res.status).toBe(409);
+    expect(fp.campaigns.get("c1")!.fulfilment).toBe("BOOSTED");
+  });
+});

@@ -218,41 +218,34 @@ export async function POST(req: Request, { params }: Params) {
 }
 
 /**
- * ⛔ BOOSTING IS ONE-WAY FOR A CREATOR (owner 2026-08-26).
+ * ⛔ BOOSTING IS ONE-WAY FOR A CREATOR (owner 2026-08-26) — EXCEPT ON A DEAL
+ * THEIR PLAN NO LONGER COVERS (owner 2026-10-19).
  *
- * Verbatim: *"and for the boosted campaigns you shouldnt be able to revert it
- * to normal"*. This verb used to sit behind `requireCreatorWithPlan()` and was
- * the creator's own turn-off button. It now answers only to a FULL admin or a
- * scoped admin holding BOOSTED_CAMPAIGNS (lib/admin/capabilities.ts), which
- * keeps an operational way back for when a partner engagement genuinely ends
- * without leaving a self-serve one.
+ * 2026-08-26, verbatim: *"and for the boosted campaigns you shouldnt be able
+ * to revert it to normal"*. A FULL admin or a scoped admin holding
+ * BOOSTED_CAMPAIGNS (lib/admin/capabilities.ts) can always switch a deal.
  *
- * ⚠️ This is NOT the only writer of NORMAL, and the other one must keep
- * working: `runBoostedCampaignCharges()` takes a deal off the partner rail
- * when the creator cannot pay for it, and is untouched by this change. It has
- * to stay, or the owner keeps paying a partner for a deal nobody funds.
+ * ⛳ 2026-10-19, verbatim (to a creator whose Pro might lapse): *"naw it'll
+ * just be there but u cant post more vids unless u switch it back to normal
+ * campaign"*. So the CREATOR may switch a deal to normal posting themselves
+ * when, and only when, Boosted posting on it is no longer covered by their
+ * plan (`classifyBoostedDeals`). `unboostCampaign({ requireUncovered })`
+ * re-checks that inside its own transaction, keeps the 3-hour freeze guard and
+ * detaches only the partner-run accounts. A covered deal answers the same 403
+ * as before.
  *
  * `unboostCampaign` is scoped by the OWNER's userId, never the caller's, so
- * the owner is resolved from the deal first. A caller who is not an admin gets
- * a readable 403, not a 500 and not a silent no-op.
+ * the owner is resolved from the deal first.
  */
 export async function DELETE(_req: Request, { params }: Params) {
+  const { id } = await params;
   const { error } = await requireAdmin("boosted-accounts.unboost");
   if (error) {
-    // 401 (no session at all) passes through unchanged; a 403 gets the reason
-    // a creator actually needs to read.
+    // 401 (no session at all) passes through unchanged.
     if (error.status !== 403) return error;
-    return NextResponse.json(
-      {
-        error:
-          "Boosting cannot be switched back to normal for this UGC Deal. Contact the team if you need it changed.",
-        reason: "ADMIN_ONLY",
-      },
-      { status: 403 },
-    );
+    return creatorSwitchToNormal(id);
   }
 
-  const { id } = await params;
   // The deal's OWNER, not the admin doing the work.
   const owner = await prisma.campaign.findUnique({
     where: { id },
@@ -263,7 +256,31 @@ export async function DELETE(_req: Request, { params }: Params) {
   }
 
   const result = await unboostCampaign({ userId: owner.userId, campaignId: id });
+  return unboostResponse(result);
+}
 
+/** The creator's own switch to normal posting. Only on an uncovered deal. */
+async function creatorSwitchToNormal(id: string): Promise<Response> {
+  const { userId, error } = await requireCreatorWithPlan();
+  if (error) return error;
+  // A state change on the creator's deal: never under a leader's "View as".
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+  const result = await unboostCampaign({ userId, campaignId: id, requireUncovered: true });
+  if (!result.ok && result.reason === "COVERED") {
+    return NextResponse.json(
+      {
+        error:
+          "Boosting cannot be switched back to normal for this UGC Deal. Contact the team if you need it changed.",
+        reason: "ADMIN_ONLY",
+      },
+      { status: 403 },
+    );
+  }
+  return unboostResponse(result);
+}
+
+function unboostResponse(result: Awaited<ReturnType<typeof unboostCampaign>>): Response {
   if (!result.ok) {
     if (result.reason === "FROZEN_POSTS") {
       return NextResponse.json(
@@ -277,7 +294,7 @@ export async function DELETE(_req: Request, { params }: Params) {
     }
     return NextResponse.json(
       { error: result.message, reason: result.reason },
-      { status: REFUSAL_STATUS[result.reason ?? "NOT_FOUND"] },
+      { status: result.reason === "COVERED" ? 403 : REFUSAL_STATUS[result.reason ?? "NOT_FOUND"] },
     );
   }
 

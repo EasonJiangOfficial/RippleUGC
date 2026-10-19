@@ -246,7 +246,7 @@ import {
   type BatchPostSettings,
   type BatchPostSettingsByRef,
 } from "@/components/posts/composer/batch-post-settings";
-import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
+import { boostedDealUncoveredMessage, isPartnerRailCampaign, type BoostedUncoveredReason } from "@/lib/plan/boosted-campaigns";
 import {
   PostRailChoice,
   emptyRailNotice,
@@ -378,6 +378,13 @@ export interface ComposerCampaign {
    * direction (never stamp a partner rail the server would refuse).
    */
   readonly fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * ⛳ OWNER 2026-10-19. `false` on a boosted deal whose Boosted posting the
+   * plan no longer covers (from /api/campaigns). Absent/null = covered or N/A.
+   */
+  readonly boostedPostingCovered?: boolean | null;
+  /** Why it is uncovered: the plan, or an unpaid monthly charge. */
+  readonly boostedPostingUncoveredReason?: BoostedUncoveredReason | null;
   // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
   // Nothing displays a pending boost any more (owner: *"what is pending
   // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
@@ -958,6 +965,27 @@ export function NewVideoComposer({
    */
   const [rail, setRail] = useState<PostRail>("BOOSTED");
   const premiumRail = composerCampaignBoosted && rail === "BOOSTED";
+  /** Boosted posting is paused on this deal (owner 2026-10-19). */
+  const dealUncovered = composerCampaignBoosted && campaign?.boostedPostingCovered === false;
+  const boostedUncovered = premiumRail && dealUncovered;
+  const uncoveredReason = campaign?.boostedPostingUncoveredReason ?? null;
+  /**
+   * Set when the rail is moved to Normal for the creator (below), so the flip
+   * effect does not announce a swap they did not make.
+   */
+  const autoRailRef = useRef(false);
+  /**
+   * ⛳ ON A PAUSED DEAL THE RAIL STARTS ON NORMAL. A Boosted default there is a
+   * submit that can only fail. Runs when the deal (or its coverage) changes,
+   * not on every rail change, so the creator can still pick Boosted and read
+   * why it is paused.
+   */
+  useEffect(() => {
+    if (!dealUncovered || rail === "NORMAL") return;
+    autoRailRef.current = true;
+    setRail("NORMAL");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `rail` is read, not watched: a creator's own Boosted pick must stick.
+  }, [dealUncovered, campaign?.id]);
   /**
    * ⛳ THE BOOSTED RAIL'S 3-HOUR FLOOR, IN THE UI (owner, 2026-08-31).
    *
@@ -1073,7 +1101,8 @@ export function NewVideoComposer({
         (a) => a.id,
       ),
     );
-    toast.info(railSwitchNotice(rail));
+    if (!autoRailRef.current) toast.info(railSwitchNotice(rail));
+    autoRailRef.current = false;
   }, [listRail, rail, campaign, toast]);
 
   /**
@@ -1129,6 +1158,8 @@ export function NewVideoComposer({
       rail={rail}
       onRailChange={setRail}
       className="mb-3"
+      uncoveredDealId={boostedUncovered ? campaign?.id ?? null : null}
+      uncoveredReason={uncoveredReason}
     />
   );
 
@@ -2395,8 +2426,9 @@ export function NewVideoComposer({
     );
     setScheduledAt(localDatetimeIn(60));
     // These are per-post choices. A finished or abandoned draft must not make
-    // its Normal rail or approval opt-out the defaults for the next post.
-    setRail("BOOSTED");
+    // its Normal rail or approval opt-out the defaults for the next post. A
+    // deal whose Boosted posting is paused starts on Normal (owner 2026-10-19).
+    setRail(campaign?.fulfilment === "BOOSTED" && campaign?.boostedPostingCovered === false ? "NORMAL" : "BOOSTED");
     setRequireApproval(true);
     setReference(null);
     setUploadPct(0);
@@ -3661,6 +3693,12 @@ export function NewVideoComposer({
       preflightError(leadTimeWarning);
       return;
     }
+    // Boosted posting is paused on this deal by the plan (owner 2026-10-19).
+    // The server refuses it with the same sentence; this spares the round trip.
+    if (boostedUncovered) {
+      preflightError(boostedDealUncoveredMessage(uncoveredReason));
+      return;
+    }
 
     submittingRef.current = true;
     setSubmitting(true);
@@ -3785,6 +3823,8 @@ export function NewVideoComposer({
     }
   }, [
     accountIds,
+    boostedUncovered,
+    uncoveredReason,
     pendingEditorPostId,
     reference,
     assets.length,

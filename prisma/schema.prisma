@@ -1504,9 +1504,17 @@ model Campaign {
   // newly-boosted OLD campaign jump the queue and silently push a campaign that
   // was free yesterday into the 50-credits-a-month tier.
   //
-  // Cleared when boosting is turned off — by the creator, or by the recurring
-  // charge sweep when the balance cannot cover a renewal.
+  // Cleared when boosting is turned off (an admin, or the creator on a deal
+  // their plan no longer covers). The charge sweep never clears it (2026-10-19).
   boostedAt        DateTime?
+
+  // Set by the daily boosted charge sweep when a PAID boosted UGC deal (past the
+  // plan's included ones) could not be renewed for lack of credits. While set,
+  // the deal is UNCOVERED: it stays BOOSTED with its accounts, posts and history,
+  // but no new Boosted post can go out on it (owner 2026-10-19). Cleared the
+  // moment a renewal goes through or the deal becomes an included one.
+  // See coveredBoostedCampaignIds (lib/plan/boosted-campaigns.ts).
+  boostUnpaidAt    DateTime?
 
   // ═══ THE PARTNER CALL, KEYED TO THE CAMPAIGN ══════════════════════════════
   // Owner, verbatim (2026-08-15): *"Also require a booked meeting for each new

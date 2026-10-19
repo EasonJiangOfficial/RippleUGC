@@ -19,7 +19,7 @@ import { facebookSkipRefundsInTx, swelloShareRefundsInTx } from "./billing-alloc
 const digest = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const PROGRESS_STATES = new Set(["INTENT", "ATTEMPTING", "UNKNOWN", "RECEIPT_PENDING", "RECEIPT_CONFIRMED"]);
 export class SwelloAuthorizedClaimRefusal extends Error {
-  constructor(readonly reason: "DISABLED" | "INVALID_AUTHORIZATION" | "SOURCE_CHANGED" | "FUNDING_CHANGED" | "MEDIA_EXPIRED" | "LEAD_TIME" | "CANCELLATION_REQUESTED") {
+  constructor(readonly reason: "DISABLED" | "INVALID_AUTHORIZATION" | "SOURCE_CHANGED" | "FUNDING_CHANGED" | "MEDIA_EXPIRED" | "LEAD_TIME" | "CANCELLATION_REQUESTED" | "BOOSTED_DEAL_UNCOVERED" | "BOOSTED_DEAL_UNPAID") {
     super(`Swello authorized claim refused: ${reason}`);
   }
 }
@@ -41,6 +41,12 @@ export async function claimAuthorizedSwelloSchedule(
       return claimSwelloOperationInTx(tx, validated.current.id, userId, validated.beforeLease, expected);
     }, { ...CREDIT_TX_OPTIONS, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   } catch (error) {
+    // ⛳ OWNER 2026-10-19: the deal's plan no longer covers Boosted posting.
+    // Passed through as its own reason so the dispatcher settles and refunds
+    // the never-sent post with the reason and the ways out, instead of holding
+    // its credits as a stale intent until it fails on lead time.
+    if (error instanceof SwelloScheduleRefusal && error.reason === "PLAN_INELIGIBLE") return refuse("BOOSTED_DEAL_UNCOVERED");
+    if (error instanceof SwelloScheduleRefusal && error.reason === "BOOSTED_DEAL_UNPAID") return refuse("BOOSTED_DEAL_UNPAID");
     if (error instanceof SwelloScheduleRefusal || error instanceof SwelloJournalRefusal) return refuse("SOURCE_CHANGED");
     throw error;
   }

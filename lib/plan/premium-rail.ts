@@ -286,7 +286,7 @@ export function evaluatePremiumRailOffer(
         reason: "INSUFFICIENT_CREDITS",
         detail:
           `You have ${premiumRailCredits(gate.balanceCredits)}. ` +
-          `A premium post to ${platformCount} platform${platformCount === 1 ? "" : "s"} costs ` +
+          `A Boosted post to ${platformCount} platform${platformCount === 1 ? "" : "s"} costs ` +
           `${premiumRailCredits(requiredCredits)}. Top up to use it.`,
       },
       creditMetered: true,
@@ -337,7 +337,7 @@ export const PREMIUM_RAIL_DEFAULT_NOTE =
   "Leave this off and the post goes out the normal way, free, like every other post.";
 
 export const PREMIUM_RAIL_FROZEN_DETAIL =
-  "Your credit account is on hold, so it can't pay for a premium post. Contact support to lift it.";
+  "Your credit account is on hold, so it can't pay for a Boosted post. Contact support to lift it.";
 
 /**
  * The explanation for `CAMPAIGN_NOT_BOOSTED` (owner, 2026-08-12, in substance:
@@ -346,7 +346,7 @@ export const PREMIUM_RAIL_FROZEN_DETAIL =
  * nobody anything; this one names the fix.
  */
 export const PREMIUM_RAIL_CAMPAIGN_NOT_BOOSTED_DETAIL =
-  "Premium posting is part of a boosted campaign. Boost this campaign to post from a real device.";
+  "Boosted posting is only on boosted UGC deals. Boost this UGC deal to post from a real phone.";
 
 /**
  * The cost sentence — or `null` on a plan with no credits, which is what makes

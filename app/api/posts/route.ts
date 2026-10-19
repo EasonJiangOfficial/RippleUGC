@@ -70,7 +70,8 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { effectiveCreatorPlan } from "@/lib/plan-entitlement";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
-import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { CAMPAIGN_FULFILMENT, boostedDealUncoveredBody } from "@/lib/plan/boosted-campaigns";
+import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { railMismatchRefusal } from "@/lib/connected-account/rail-mismatch";
@@ -497,12 +498,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Premium posting is part of a boosted campaign. Boost this campaign, or " +
-          "turn off the real-device toggle to post on the normal API rail.",
+          "Boosted posting is only on boosted UGC deals. Boost this UGC deal, or " +
+          "turn off Boosted posting to post the normal way.",
         code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
       },
       { status: 400 },
     );
+  }
+
+  // ⛳ THE PLAN MUST STILL COVER BOOSTED POSTING ON THIS DEAL (owner,
+  // 2026-10-19: *"naw it'll just be there but u cant post more vids unless u
+  // switch it back to normal campaign"*). Refused BEFORE any write, with both
+  // ways out. Without this the row was SAVED and the Swello send refused it
+  // afterwards, leaving a stuck post the creator had to clean up.
+  if (stampedPremiumRail && postCampaign) {
+    const coverage = await loadBoostedDealCoverage(postCampaign.id);
+    if (!coverage.covered) {
+      return NextResponse.json(boostedDealUncoveredBody(postCampaign.id, coverage.reason), { status: 403 });
+    }
   }
 
   // Snapchat posts only through Boosted posting (D1); never on the normal rail.

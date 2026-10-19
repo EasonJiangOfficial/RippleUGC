@@ -9,6 +9,9 @@
  * approval action.").
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// Per-deal Boosted coverage (owner 2026-10-19): covered unless a case says not.
+const coverage = vi.hoisted(() => ({ load: vi.fn(async () => ({ boosted: true, covered: true, reason: null as null | "PLAN" | "UNPAID" })) }));
+vi.mock("@/lib/plan/boosted-coverage", () => ({ loadBoostedDealCoverage: coverage.load, loadBoostedCoverageForUser: async () => null }));
 
 const store = vi.hoisted(() => ({ post: null as any, targets: [] as any[], ops: [] as any[], logs: [] as any[] }));
 const m = vi.hoisted(() => ({ submit: vi.fn(), cancelGroup: vi.fn(), event: vi.fn(), email: vi.fn(), feedback: vi.fn(), queueAdd: vi.fn(), select: vi.fn() }));
@@ -70,7 +73,29 @@ beforeEach(() => {
   delete process.env.POSTING_PAUSED;
   m.submit.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
   m.cancelGroup.mockResolvedValue({ status: "CANCELLED", refundedCredits: 1 });
+  coverage.load.mockResolvedValue({ boosted: true, covered: true, reason: null });
   seed();
+});
+
+// ⛳ OWNER 2026-10-19: "u cant post more vids unless u switch it back to normal
+// campaign". Decided on the owner's behalf: a held post Swello ALREADY holds was
+// authorized and paid before the plan changed, so approving it releases it. A
+// held post NOT yet with Swello would be a new Boosted send, so it is refused.
+describe("APPROVE on a boosted UGC deal the plan no longer covers", () => {
+  it("releases a held post the posting partner already holds", async () => {
+    coverage.load.mockResolvedValue({ boosted: true, covered: false, reason: "PLAN" });
+    expect(await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator")).toEqual({ success: true, swello: "AT_SWELLO" });
+    expect(store.post.status).toBe("SCHEDULED");
+  });
+
+  it("refuses a held post not yet with the posting partner, with the unpaid reason's own sentence", async () => {
+    coverage.load.mockResolvedValue({ boosted: true, covered: false, reason: "UNPAID" });
+    seed({ publishTransport: "SWELLO_PENDING" });
+    const res = await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator");
+    expect(res).toMatchObject({ success: false });
+    expect((res as { error: string }).error).toMatch(/monthly charge of 30 credits/);
+    expect(store.post.status).toBe("PENDING_APPROVAL");
+  });
 });
 
 describe("APPROVE a held Boosted post that is at Swello", () => {

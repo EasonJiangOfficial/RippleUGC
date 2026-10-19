@@ -35,24 +35,34 @@
  * period is the honest version of the same trade, and it is what
  * {@link BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST} = false is the other half of.
  *
- * ── (2) WHAT HAPPENS WHEN THE BALANCE IS SHORT AT RENEWAL? ─────────────────
- * The campaign is **SUSPENDED** — flipped back to NORMAL, `boostedAt` cleared —
- * and the creator is **TOLD**, by name, with the price, their balance and the
- * shortfall, through the inbox + email channel. Both halves are required and
- * neither is optional:
+ * ── (2) WHAT HAPPENS WHEN THE BALANCE IS SHORT AT RENEWAL, OR THE PLAN LAPSES? ──
+ * ⛳ OWNER, 2026-10-19: *"naw it'll just be there but u cant post more vids
+ * unless u switch it back to normal campaign"*. The deal is NEVER switched to
+ * NORMAL by this sweep any more (it was, from 2026-08-09, with `boostedAt`
+ * cleared, and production had deals stuck on NORMAL after their owners were
+ * back on MAX). Instead:
  *
- *   · IT DOES NOT KEEP BOOSTING. Leaving it on would bill the OWNER $25/month
- *     for a customer who has just demonstrated they cannot pay, indefinitely,
- *     and would make the credit balance decorative.
- *   · IT IS NEVER SILENT. `notifyBoostSuspended` is issued in the same sweep,
- *     deduped per (campaign, period) so a daily re-run cannot spam, and the
- *     cron raises an operator ALERT with the totals.
+ *   · SHORT BALANCE on a PAID deal: it is marked unpaid (`boostUnpaidAt`),
+ *     which makes it UNCOVERED (`classifyBoostedDeals`): it stays BOOSTED with
+ *     its accounts, posts and history, but no new Boosted post goes out on it.
+ *     The charge is retried every day; the first one that goes through clears
+ *     the mark. Nothing is charged while it is unpaid.
+ *   · PLAN NO LONGER REACHES BOOSTED POSTING (LITE / FREE / a trial that
+ *     ended): every deal is uncovered. Nothing is charged, nothing is switched.
+ *     A period already paid is NOT refunded (same rule as
+ *     BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST); the charge is idempotent per (deal,
+ *     period), so a creator back on PRO / MAX in that period is not charged
+ *     for it again.
+ *   · IT IS NEVER SILENT. The creator is told once per (deal, period) through
+ *     the inbox + email channel, with both ways out (switch the deal to normal
+ *     posting, or upgrade / top up), and the cron raises an operator alert.
  *
- * ⚠️ SUSPENSION ORDER IS THE ROSTER ORDER, so a creator who can afford SOME of
- * their boosts keeps the ones they have held LONGEST and loses the newest. That
- * is the same "first come, first free" rule the inclusion uses
- * ({@link BOOSTED_CAMPAIGN_ORDER_BY}); using one rule for both means the answer
- * to "which campaign is affected" never depends on which code path is asking.
+ * Posts the posting partner ALREADY holds still go out: they were authorized
+ * and paid when they were sent. Only NEW Boosted posting is blocked.
+ *
+ * ⚠️ AFFORDABILITY ORDER IS THE ROSTER ORDER, so a creator who can afford SOME
+ * of their paid deals keeps the ones they have held LONGEST. Same "first come,
+ * first free" rule as the inclusion ({@link BOOSTED_CAMPAIGN_ORDER_BY}).
  *
  * ⚠️ THE KILL SWITCH AND A FROZEN ACCOUNT ARE **NOT** INABILITY TO PAY, and
  * must never suspend. Both are OPERATOR states (an incident; a deliberate
@@ -124,7 +134,6 @@ import { debitCreditsInTx } from "@/lib/credits/debit";
 import {
   CREDIT_EFFECTIVE_PLAN_SELECT,
   loadEffectivePlan,
-  resolveEffectivePlan,
 } from "@/lib/credits/effective-plan";
 import { isTrialFunded } from "@/lib/trial-gate";
 import { getCreditBalance } from "@/lib/credits/account";
@@ -139,7 +148,10 @@ import {
   BOOSTED_CAMPAIGN_WHERE,
   CAMPAIGN_FULFILMENT,
   TRIAL_BOOSTED_CAMPAIGN_CAP,
+  BOOSTED_DEAL_UNCOVERED_MESSAGE,
+  type BoostedUncoveredReason,
   boostedCampaignChargeKey,
+  classifyBoostedDeals,
   includedCountForWire,
   planBoostCapMessage,
   quoteCampaignBoost,
@@ -165,6 +177,13 @@ import {
 // `runBoostedCampaignCharges`, which the Railway worker calls directly. The
 // read is cached 30s, so it is not a per-call query in practice.
 import { getPartnerCallBookingUrl } from "@/lib/site-settings";
+import {
+  boostedCoveragePlan,
+  loadBoostedDealCoverage,
+  stickyPaidCampaignIds,
+} from "@/lib/plan/boosted-coverage";
+
+export { stickyPaidCampaignIds };
 
 /**
  * The notification type string for a suspended boost. A plain string like every
@@ -253,6 +272,7 @@ const BOOST_CAMPAIGN_SELECT = {
   // partner call is part of what they are buying. See
   // `BoostPreview.partnerCallRequired`.
   partnerCallBookedAt: true,
+  boostUnpaidAt: true,
 } as const;
 
 interface BoostCampaignRow {
@@ -265,6 +285,8 @@ interface BoostCampaignRow {
   masterCampaignId: string | null;
   /** The PER-CAMPAIGN self-attested partner-call marker. Never a verified booking. */
   partnerCallBookedAt: Date | null;
+  /** Set while a PAID deal's renewal is unpaid. See schema.prisma. */
+  boostUnpaidAt?: Date | null;
 }
 
 export type BoostRefusalReason =
@@ -775,72 +797,9 @@ async function liveBoostedCampaigns(
   })) as unknown as BoostCampaignRow[];
 }
 
-/**
- * ⛳ 2026-08-14 — WHICH OF THESE LIVE CAMPAIGNS HAVE ALREADY BEEN CHARGED
- * DURING THEIR CURRENT BOOST STREAK.
- *
- * The single source `splitBoostedCampaignRoster`'s `stickyPaidIds` reads from
- * — see that parameter's docblock and `BOOSTED_CAMPAIGN_ORDER_BY`'s for the
- * bug this closes (a paid slot "sliding" onto a different campaign purely
- * because an unrelated campaign was un-boosted, owner: a paid boost "doesnt
- * transfer to another campaign").
- *
- * NO SCHEMA CHANGE: `CreditLedgerEntry` already records, per campaign per
- * period, "this campaign was charged" — {@link boostedCampaignChargeKey} is
- * `boosted-campaign:<campaignId>:<cycleKey>` on `refType`/`refId`
- * (BOOSTED_CAMPAIGN_REF_TYPE / campaign.id). A campaign is STICKY iff the NET
- * debit of the matching entries whose `createdAt` falls ON OR AFTER its
- * CURRENT `boostedAt` is greater than zero — i.e. the creator is genuinely out
- * of pocket for this streak, not merely the subject of a ledger row (a REFUND
- * is a row too: boosted-rail-06). Bounding by the current streak (rather than
- * "ever, in any past streak") is
- * what makes un-boosting a campaign and later re-boosting IT reset to the
- * back of the queue exactly as {@link BOOSTED_CAMPAIGN_ORDER_BY} already
- * documents — a stale charge from a PRIOR streak must not pin a campaign that
- * is, right now, a fresh boost.
- *
- * A campaign with `boostedAt: null` (written before that column existed) has
- * no streak start to bound by — `createdAt >= new Date(0)` is satisfied by
- * ANY past charge, so a legacy row with even one historical charge fails
- * toward STICKY (paid), the same fail-safe direction
- * `splitBoostedCampaignRoster`'s own null-handling already takes.
- */
-export async function stickyPaidCampaignIds(
-  tx: PrismaTx,
-  userId: string,
-  live: readonly BoostCampaignRow[],
-): Promise<Set<string>> {
-  const sticky = new Set<string>();
-  // One exact-match query per campaign rather than `refId: { in: [...] }` —
-  // the population is a handful of live campaigns per creator (same scale
-  // note as BOOSTED_CHARGE_PAGE_SIZE above), and an exact `refType` + `refId`
-  // match is exactly the shape `boostedCampaignChargeKey` already writes
-  // under, so it needs no new index and no new query shape.
-  await Promise.all(
-    live.map(async (c) => {
-      const since = c.boostedAt ?? new Date(0);
-      const entries = await tx.creditLedgerEntry.findMany({
-        where: { userId, refType: BOOSTED_CAMPAIGN_REF_TYPE, refId: c.id },
-        select: { createdAt: true, amountCredits: true },
-      });
-      // ⛳ NET, NOT "ANY ROW" (boosted-rail-06, 2026-09-06). This used to ask
-      // only whether a row EXISTED in the streak, and a REFUND is a row: an
-      // operator who refunded a disputed 30-credit boost left the campaign
-      // pinned as "paid" forever, so it never competed for a plan-included
-      // slot again and was re-debited 30 every cycle — on MAX with three
-      // included deals and three live, the sweep still charged 60/month.
-      // Sticky iff the creator is, on balance, OUT OF POCKET for this streak:
-      // DEBIT rows are negative and REFUND rows positive, so the net debit is
-      // the negated sum. `Number()` rather than `.toNumber()` — the column is
-      // `Decimal`, and this must also read a plain number from a fake.
-      const netDebit = -entries
-        .filter((e) => e.createdAt >= since)
-        .reduce((sum, e) => sum + Number(e.amountCredits), 0);
-      if (netDebit > 0) sticky.add(c.id);
-    }),
-  );
-  return sticky;
-}
+// `stickyPaidCampaignIds` moved to lib/plan/boosted-coverage.ts (re-exported
+// above) so the coverage check can read it without this module's notification
+// stack. Same function, same rule.
 
 /** Live, non-sticky campaigns are the ones actually competing for the
  *  inclusion — a sticky (already-paid) campaign neither consumes nor blocks a
@@ -953,7 +912,8 @@ export async function detachPartnerAccountsFromCampaign(
 
 export interface UnboostCampaignResult {
   ok: boolean;
-  reason?: "NOT_FOUND" | "BILLING_UNAVAILABLE" | "FROZEN_POSTS";
+  /** `COVERED`: a creator asked to switch a deal their plan still covers. */
+  reason?: "NOT_FOUND" | "BILLING_UNAVAILABLE" | "FROZEN_POSTS" | "COVERED";
   message?: string;
   campaignId?: string;
   frozenFrom?: Date;
@@ -1020,6 +980,14 @@ export async function unboostCampaign(input: {
   userId: string;
   campaignId: string;
   now?: Date;
+  /**
+   * ⛳ THE CREATOR'S SWITCH TO NORMAL POSTING (owner, 2026-10-19: *"u cant post
+   * more vids unless u switch it back to normal campaign"*). True on the
+   * creator path: the switch is allowed ONLY while the plan no longer covers
+   * Boosted posting on this deal, checked inside this transaction. A covered
+   * deal stays one-way for a creator (owner, 2026-08-26). Admins omit it.
+   */
+  requireUncovered?: boolean;
 }): Promise<UnboostCampaignResult> {
   const now = input.now ?? new Date();
   try {
@@ -1048,14 +1016,26 @@ export async function unboostCampaign(input: {
         return { ok: true, campaignId: campaign.id, alreadyNormal: true, paidThroughCycleKey };
       }
 
+      if (input.requireUncovered && (await loadBoostedDealCoverage(campaign.id, now, tx)).covered) {
+        return {
+          ok: false,
+          reason: "COVERED" as const,
+          message:
+            "Your plan still includes Boosted posting for this UGC deal, so it stays boosted. " +
+            "Contact the team if you need it changed.",
+          campaignId: campaign.id,
+          paidThroughCycleKey,
+        };
+      }
+
       const frozen = await findFrozenBoostedPost(campaign.id, now, tx);
       if (frozen) {
         return {
           ok: false,
           reason: "FROZEN_POSTS" as const,
           message:
-            "A partner is already holding a boosted post on this campaign. " +
-            "You can turn boosting off after that post goes live, or more than " +
+            "The posting partner is already holding a Boosted post on this UGC deal. " +
+            "You can switch it to normal posting after that post goes live, or more than " +
             "3 hours before it.",
           frozenFrom: frozen.frozenFrom,
           campaignId: campaign.id,
@@ -1065,7 +1045,7 @@ export async function unboostCampaign(input: {
 
       await tx.campaign.update({
         where: { id: campaign.id },
-        data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
+        data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null, boostUnpaidAt: null },
       });
 
       // ⛳ THE DETACH RUNS AGAINST THE STATE **AFTER** THE FLIP
@@ -1167,6 +1147,15 @@ export interface BoostPreview {
    * call is required.
    */
   partnerCallBookingUrl: string | null;
+  /**
+   * ⛳ OWNER 2026-10-19. On a BOOSTED deal: may a NEW Boosted post go out on it
+   * right now (`classifyBoostedDeals`)? `false` is the "Your plan no longer
+   * includes Boosted posting" state, with the switch-to-normal action. `null`
+   * on a NORMAL deal, where the question does not apply.
+   */
+  boostedPostingCovered: boolean | null;
+  /** Why it is not covered (`null` when covered or NORMAL): picks the sentence and the way out. */
+  boostedPostingUncoveredReason: BoostedUncoveredReason | null;
 }
 
 /**
@@ -1216,6 +1205,8 @@ export async function previewCampaignBoost(input: {
     // there is nothing to book a call ABOUT when the boost cannot happen.
     partnerCallRequired: false,
     partnerCallBookingUrl: null,
+    boostedPostingCovered: null,
+    boostedPostingUncoveredReason: null,
     ...over,
   });
 
@@ -1242,7 +1233,19 @@ export async function previewCampaignBoost(input: {
     if (!campaign) return empty({ cycleKey, blockedReason: "NOT_FOUND" });
 
     if (!eligible) {
-      return empty({ cycleKey, nextChargeAt, blockedReason: "PLAN_NOT_ELIGIBLE" });
+      // ⛳ A BOOSTED deal on a plan that lost Boosted posting is STILL boosted
+      // (owner 2026-10-19). This used to answer `boosted: false`, so the deal
+      // page showed "Normal posting" for a deal the database recorded BOOSTED.
+      const stillBoosted = campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+      return empty({
+        cycleKey,
+        nextChargeAt,
+        blockedReason: "PLAN_NOT_ELIGIBLE",
+        boosted: stillBoosted,
+        boostedAt: stillBoosted && campaign.boostedAt ? campaign.boostedAt.toISOString() : null,
+        boostedPostingCovered: stillBoosted ? false : null,
+        boostedPostingUncoveredReason: stillBoosted ? "PLAN" : null,
+      });
     }
 
     const live = (await prisma.campaign.findMany({
@@ -1310,6 +1313,7 @@ export async function previewCampaignBoost(input: {
             ? "TRIAL_BOOST_CAP"
             : null;
 
+    const coverage = boosted ? await loadBoostedDealCoverage(campaign.id, now) : null;
     return {
       available: true,
       eligible,
@@ -1339,6 +1343,8 @@ export async function previewCampaignBoost(input: {
       // `partnerCallRequired`; this field is a plain destination, and `null`
       // here means "no booking URL is configured", nothing else.
       partnerCallBookingUrl: bookingUrl,
+      boostedPostingCovered: coverage ? coverage.covered : null,
+      boostedPostingUncoveredReason: coverage ? coverage.reason : null,
     };
   } catch (err) {
     if (isBoostedBillingUnavailable(err)) {
@@ -1395,10 +1401,20 @@ export interface BoostedChargeRunSummary {
   alreadyCharged: number;
   /** Campaigns inside a plan's inclusion. Free, never charged. */
   included: number;
-  /** Campaigns un-boosted because the balance could not cover the renewal. */
+  /**
+   * PAID deals newly marked unpaid (`boostUnpaidAt`) because the balance could
+   * not cover the renewal. Since 2026-10-19 they stay BOOSTED; Boosted posting
+   * is paused on them until a renewal goes through. The name is historical.
+   */
   suspended: number;
-  /** Campaigns un-boosted because the plan no longer reaches the premium rail. */
+  /**
+   * Deals whose owner's plan no longer reaches Boosted posting, counted when
+   * the creator is newly told (once a period). They stay BOOSTED and are not
+   * charged; Boosted posting is paused. The name is historical.
+   */
   suspendedIneligible: number;
+  /** Paid deals past the plan's ceiling (e.g. MAX → PRO with 4+): neither charged nor covered. */
+  overCeiling: number;
   /**
    * Campaigns whose charge was refused by the KILL SWITCH or an account FREEZE.
    * NOT suspended — an operator state is not an inability to pay.
@@ -1406,22 +1422,12 @@ export interface BoostedChargeRunSummary {
   blocked: number;
   /** Creators skipped because their period's GRANT has not landed yet. */
   deferred: number;
-  /**
-   * Campaigns that SHOULD have been un-boosted (short balance or a lapsed
-   * plan) but were left on the rail because a partner is holding a stamped
-   * boosted post inside the 3-hour freeze (boosted-rail-04). Not a failure and
-   * not an incident: the sweep runs daily and re-tries the moment the post is
-   * clear. A number that stays non-zero across many runs IS worth a look — it
-   * means a stamped row never resolved.
-   */
-  deferredFrozen: number;
   /** Creators whose sweep threw. The run CONTINUED past each one. */
   failed: number;
   /**
-   * Un-boosts that committed but whose `createNotification` call threw — the
-   * campaign IS off the partner rail; the creator was NOT told why. Without
-   * this counter the end-of-run alert (worker/index.ts) claimed "every
-   * suspended creator was notified" even when this was nonzero.
+   * "Boosted posting paused" notices whose `createNotification` call threw:
+   * the creator was NOT told why. Without this counter the end-of-run alert
+   * (worker/index.ts) claimed "every creator was notified" when one was not.
    */
   notifyFailed: number;
   truncated: boolean;
@@ -1444,9 +1450,9 @@ const emptySummary = (): BoostedChargeRunSummary => ({
   included: 0,
   suspended: 0,
   suspendedIneligible: 0,
+  overCeiling: 0,
   blocked: 0,
   deferred: 0,
-  deferredFrozen: 0,
   failed: 0,
   notifyFailed: 0,
   truncated: false,
@@ -1548,7 +1554,8 @@ async function sweepOneUser(
   now: Date,
   summary: BoostedChargeRunSummary,
 ): Promise<void> {
-  const plan = user.adminRole === "ADMIN" ? "MAX" : resolveEffectivePlan(user, now);
+  // ONE resolution, shared with every door (lib/plan/boosted-coverage.ts).
+  const { plan, creditMetered: notTrialFunded } = boostedCoveragePlan(user, now);
   const cycleKey = billingCycleKey(user, now);
 
   const live = (await prisma.campaign.findMany({
@@ -1559,32 +1566,29 @@ async function sweepOneUser(
   if (live.length === 0) return;
 
   // ══════════════════════════════════════════════════════════════════════════
-  // NO LONGER ON A PREMIUM-RAIL PLAN (a PRO/MAX creator who dropped to LITE,
-  // or a trial that lapsed). Their entitlement is 0 and always will be, so
-  // there is nothing to charge and no future in which these campaigns become
-  // payable — every one costs the OWNER $25/month for a rail the customer no
-  // longer buys. Suspend them all, and TELL THEM, for the same reason a short
-  // balance is never a silent un-boost.
+  // ⛳⛳ NO LONGER ON A BOOSTED-POSTING PLAN (a PRO/MAX creator who dropped to
+  // LITE, or a trial that ended). OWNER, 2026-10-19: *"naw it'll just be there
+  // but u cant post more vids unless u switch it back to normal campaign"*.
+  //
+  // ⛔ THIS BRANCH USED TO SWITCH EVERY DEAL TO NORMAL AND CLEAR `boostedAt`.
+  // That is exactly what the ruling forbids: the deal stays BOOSTED with its
+  // accounts, posts and history. Nothing is charged (the entitlement is 0, and
+  // a lapsed plan is not billed for a deal it cannot post on), and every door
+  // refuses new Boosted posts through `classifyBoostedDeals`. When the plan
+  // comes back the deal works again with no action, because it never moved.
+  // The creator is told once per billing period, with both ways out.
   // ══════════════════════════════════════════════════════════════════════════
   if (!isExternalHandoffPlan(plan)) {
     for (const campaign of live) {
-      const suspended = await suspendBoost(
-        campaign,
-        cycleKey,
-        {
-          title: "Boosting stopped on " + campaign.name,
-          body:
-            `Your plan no longer includes boosted campaigns, so "${campaign.name}" has been ` +
-            `moved back to normal API posting. Nothing was charged. Upgrade to Pro or Max to ` +
-            `turn boosting back on.`,
-        },
-        summary,
-        now,
-      );
-      // Counted only when it actually happened — a deal deferred by the freeze
-      // is still boosted, and reporting it as suspended would tell the digest
-      // a campaign left the rail that did not.
-      if (suspended) summary.suspendedIneligible += 1;
+      // `dealName`: the copy guard reads `campaign.` inside a string as the noun.
+      const dealName = campaign.name;
+      const fresh = await notifyUncovered(campaign, cycleKey, {
+        title: `Boosted posting paused on ${dealName}`,
+        body: `"${dealName}" is still a boosted UGC deal. ${BOOSTED_DEAL_UNCOVERED_MESSAGE} Nothing was charged.`,
+      }, summary);
+      // Counted when the creator is newly told (once a period), so the digest
+      // and the alert do not repeat the same deal every night.
+      if (fresh) summary.suspendedIneligible += 1;
     }
     return;
   }
@@ -1658,17 +1662,19 @@ async function sweepOneUser(
   // sweep would start charging trials 30 credits per campaign per month
   // against a 27.5-credit grant. The trial cap is the answer this argument
   // wants, so it asks the question that still means it.
-  const notTrialFunded = user.adminRole === "ADMIN" || !isTrialFunded(
-    { plan, trialEndsAt: user.trialEndsAt, stripeSubscriptionId: user.stripeSubscriptionId },
-    now,
-  );
+  // (`notTrialFunded` is resolved once at the top by `boostedCoveragePlan`.)
   const stickyIds = await stickyPaidCampaignIds(prisma, user.id, live);
-  const roster = splitBoostedCampaignRoster(plan, live, 0, notTrialFunded, stickyIds);
+  // ⛳ ONE SPLIT FOR "CHARGED" AND "COVERED". A paid deal past the plan's
+  // ceiling (a MAX creator who dropped to PRO with 4+ deals) is neither charged
+  // nor covered: the owner's answer past the cap is Max, not a bill.
+  const { roster, payable, overCeiling } = classifyBoostedDeals(plan, live, notTrialFunded, stickyIds);
   summary.included += roster.included.length;
+  summary.overCeiling += overCeiling.length;
+  for (const campaign of roster.included) await clearUnpaid(campaign);
 
   // Roster order: the campaigns held LONGEST are charged first and therefore
   // survive a partial-affordability sweep. Same rule as the inclusion.
-  for (const campaign of roster.chargeable) {
+  for (const campaign of payable) {
     const debit = await prisma.$transaction(
       async (tx) =>
         debitCreditsInTx(tx, {
@@ -1691,11 +1697,16 @@ async function sweepOneUser(
         summary.charged += 1;
         summary.chargedCredits += debit.chargedCredits;
       }
+      // Paid again: Boosted posting is covered again with no other action.
+      await clearUnpaid(campaign);
       continue;
     }
     // Not metered: a full admin (the debit's check 0a, never charged). The
-    // deal stays boosted with no charge and no suspension.
-    if (debit.ok) continue;
+    // deal stays boosted and covered.
+    if (debit.ok) {
+      await clearUnpaid(campaign);
+      continue;
+    }
 
     // ⚠️ AN OPERATOR STATE IS NOT AN INABILITY TO PAY. The kill switch is an
     // incident and a freeze is a deliberate act; neither says the creator cannot
@@ -1707,90 +1718,55 @@ async function sweepOneUser(
       continue;
     }
 
+    // ⛳⛳ SHORT BALANCE ON A PAID DEAL: BLOCK IT, DO NOT SWITCH IT (owner,
+    // 2026-10-19). It used to be rewritten to NORMAL; it now stays BOOSTED and
+    // is marked unpaid, which makes it uncovered at every door. The charge is
+    // retried on every daily tick, and the first one that goes through clears
+    // the mark, so a top-up restores Boosted posting with no other action.
     const dealName = campaign.name;
-    const suspended = await suspendBoost(
-      campaign,
-      cycleKey,
-      {
-        // `dealName` rather than `campaign.name` inline: the identifier reads as
-        // the product noun to the user-facing-copy guard, and the copy rule is
-        // that a human never sees the word "campaign".
-        title: `Boosting stopped on ${dealName}`,
-        body:
-          `We could not renew the boost on "${dealName}": it costs ` +
-          `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month and your balance was ` +
-          `${debit.balanceCredits}. The UGC Deal has been moved back to normal API posting: ` +
-          `it is still running, just not on the partner rail. Top up ` +
-          `${debit.shortfallCredits} credit${debit.shortfallCredits === 1 ? "" : "s"} and turn ` +
-          `boosting back on whenever you like. Nothing was charged.`,
-      },
-      summary,
-      now,
-    );
-    if (suspended) summary.suspended += 1;
+    const newlyUnpaid = await markUnpaid(campaign, now);
+    await notifyUncovered(campaign, cycleKey, {
+      // `dealName` rather than `campaign.name` inline: the identifier reads as
+      // the product noun to the user-facing-copy guard.
+      title: `Boosted posting paused on ${dealName}`,
+      body:
+        `We could not renew Boosted posting on "${dealName}": it costs ` +
+        `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month and your balance was ` +
+        `${debit.balanceCredits}. It is still a boosted UGC deal, but new Boosted posts are ` +
+        `paused. Top up ${debit.shortfallCredits} credit${debit.shortfallCredits === 1 ? "" : "s"} ` +
+        `and it renews on the next daily check, or switch it to normal posting. Nothing was charged.`,
+    }, summary);
+    if (newlyUnpaid) summary.suspended += 1;
   }
 }
 
+/** Stamp the unpaid mark. True only when it was not already set (a new event). */
+async function markUnpaid(campaign: BoostCampaignRow, now: Date): Promise<boolean> {
+  if (campaign.boostUnpaidAt) return false;
+  await prisma.campaign.update({ where: { id: campaign.id }, data: { boostUnpaidAt: now } });
+  return true;
+}
+
+/** Clear the unpaid mark once the deal is paid again or became an included one. */
+async function clearUnpaid(campaign: BoostCampaignRow): Promise<void> {
+  if (!campaign.boostUnpaidAt) return;
+  await prisma.campaign.update({ where: { id: campaign.id }, data: { boostUnpaidAt: null } });
+}
+
 /**
- * Un-boost a campaign the creator did not choose to un-boost, and TELL THEM.
- *
- * ⚠️ THE NOTIFICATION IS NOT OPTIONAL AND IS NOT BEST-EFFORT DECORATION. The
- * owner's rule for this whole path is that a boost may stop, but it may never
- * stop SILENTLY. `createNotification` writes the inbox row AND enqueues the
- * email, deduped on (campaign, period) so the daily re-run cannot spam a creator
- * who is still short tomorrow.
- *
- * The write happens FIRST and the notification second: if the notification
- * throws, the campaign is still off the partner rail (the owner has stopped
- * paying) and the failure is counted (`summary.notifyFailed`) so the
- * end-of-run alert in worker/index.ts is a real ops signal instead of
- * console-only — a creator whose in-app/email notification failed must not
- * be indistinguishable from one who was actually told. The other order (write
- * then notify) would risk telling a creator their boost stopped while it kept
- * running and kept costing money.
+ * Tell the creator Boosted posting is paused on a deal, once per (deal,
+ * billing period). Returns true when a NEW notice was written. A failure is
+ * counted (`notifyFailed`), never thrown: nothing about the deal changed, so a
+ * lost notice only loses the reminder. The door refusals carry the same reason.
  */
-async function suspendBoost(
+async function notifyUncovered(
   campaign: BoostCampaignRow,
   cycleKey: string,
   copy: { title: string; body: string },
   summary: BoostedChargeRunSummary,
-  now: Date,
 ): Promise<boolean> {
-  // ⛳⛳ THE FREEZE BINDS THE SWEEP TOO (boosted-rail-04, 2026-09-06).
-  //
-  // `unboostCampaign` has refused FROZEN_POSTS since 2026-08-15: a deal with a
-  // stamped boosted post inside the 3-hour window cannot leave the rail,
-  // because a human at the partner is about to post that row by hand. This
-  // path — the nightly sweep — wrote `fulfilment: NORMAL` with no such check,
-  // so a short balance at 03:00 took a deal off the rail while the partner was
-  // still holding a SHEET_WRITTEN row two hours out. Nothing retracted the
-  // row, the partner posted it anyway, and the creator was told the deal had
-  // "been moved back to normal API posting" while a boosted post was live.
-  //
-  // ⚠️ THE GUARD LIVES HERE, NOT AT THE CALL SITES. Both reasons to suspend —
-  // a lapsed plan and a short balance — route through this function, and a
-  // check duplicated at two call sites is a check that will be added to one of
-  // them next time. Deferring is not dropping: the campaign is still BOOSTED,
-  // nothing was charged, and the sweep runs DAILY, so the next tick re-tries
-  // it and suspends the moment the partner is clear.
-  //
-  // ponytail: the read is outside the update's transaction (the manual path
-  // takes a row lock; this one does not). The window is sub-second and the
-  // freeze is CLOCK-driven, not write-driven, so losing that race costs one
-  // day of an un-charged boost, never a lost suspension. Wrap both in
-  // `lockCampaignRowForUpdate` if the sweep ever moves off a daily cadence.
-  const frozen = await findFrozenBoostedPost(campaign.id, now);
-  if (frozen) {
-    summary.deferredFrozen += 1;
-    return false;
-  }
-
-  await prisma.campaign.update({
-    where: { id: campaign.id },
-    data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
-  });
   try {
-    await createNotification({
+    const res = await createNotification({
       userId: campaign.userId,
       type: BOOST_SUSPENDED_NOTIFICATION_TYPE,
       title: copy.title,
@@ -1798,15 +1774,16 @@ async function suspendBoost(
       linkUrl: `/campaigns/${campaign.id}`,
       dedupeKey: `boosted-campaign-suspended:${campaign.id}:${cycleKey}`,
     });
+    return !(res as { deduped?: boolean } | undefined)?.deduped;
   } catch (err) {
     summary.notifyFailed += 1;
     console.error(
-      `[boosted-charge] campaign ${campaign.id} was un-boosted but the creator could NOT be ` +
-        `notified: ${err instanceof Error ? err.message : String(err)}`,
+      `[boosted-charge] campaign ${campaign.id}: Boosted posting is paused but the creator could ` +
+        `NOT be notified: ${err instanceof Error ? err.message : String(err)}`,
       err,
     );
+    return false;
   }
-  return true;
 }
 
 /** Run `fn` over `items` with at most `limit` in flight. Mirrors the grant

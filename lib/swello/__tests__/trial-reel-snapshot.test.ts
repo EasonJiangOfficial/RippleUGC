@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// Per-deal coverage is its own suite (schedule-snapshot.test.ts); covered here.
+vi.mock("@/lib/plan/boosted-coverage", () => ({ loadBoostedDealCoverage: async () => ({ boosted: true, covered: true }) }));
 vi.mock("@/lib/credits/effective-plan", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/credits/effective-plan")>()), CREDIT_EFFECTIVE_PLAN_SELECT: {}, loadEffectivePlan: async () => "PRO" }));
 vi.mock("@/lib/trial-gate", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/trial-gate")>()), unpaidTrialOverAt: () => false }));
 vi.mock("@/lib/plan/publish-routing", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/plan/publish-routing")>()), isExternalHandoffPlan: () => true }));
