@@ -14,6 +14,9 @@ export const UNKNOWN_BOOSTED_READABILITY: BoostedReadability = {
 export async function probeBoostedReadability(
   platform: Platform, handle: string, facebookResourceKind: "PAGE" | "PROFILE" = "PAGE",
 ): Promise<BoostedReadability> {
+  // No public Snapchat feed is read, so there is nothing to probe. Without this
+  // the scraper's host ternary would send a Snapchat handle to YouTube.
+  if (platform === "SNAPCHAT") return UNKNOWN_BOOSTED_READABILITY;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

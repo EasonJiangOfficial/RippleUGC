@@ -21,3 +21,8 @@ it("bounds a stalled probe and does not launch its next request", async () => {
   expect(await pending).toMatchObject({ status: "unknown" });
   expect(mocks.posts).not.toHaveBeenCalled();
 });
+it("never probes a Snapchat handle (no public feed; the scraper would fall through to YouTube)", async () => {
+  expect(await probeBoostedReadability("SNAPCHAT", "handle")).toMatchObject({ status: "unknown" });
+  expect(mocks.resolve).not.toHaveBeenCalled();
+  expect(mocks.posts).not.toHaveBeenCalled();
+});

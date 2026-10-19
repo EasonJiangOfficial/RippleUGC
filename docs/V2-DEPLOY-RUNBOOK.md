@@ -1,9 +1,9 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-18 03:30:12 UTC read-only refresh:**
-the candidate has 194 migration directories. All 193 older local names are
-applied in production (including `20261017180000_swello_operation_facebook_skip`, applied with #1807 at 2026-10-17 09:54:55 UTC);
-only `20261018040000_turn_on_invo_drive_tiktok_defaults` is pending, with zero unresolved
+**Latest verified snapshot — 2026-10-19 06:52:16 UTC read-only refresh:**
+the candidate has 196 migration directories. All 194 older local names are
+applied in production (including `20261018040000_turn_on_invo_drive_tiktok_defaults`, applied with #1811 at 2026-10-18 03:42:44 UTC);
+only `20261018050000_platform_snapchat` and `20261018050100_swello_trial_reel` are pending, with zero unresolved
 rows. No production write was performed. This
 supersedes historical pending counts below. Repeat §6 before applying any migration.
 
@@ -144,8 +144,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 194 migration
-   directories and 1 pending** against the 2026-10-18 03:30:12 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 196 migration
+   directories and 2 pending** against the 2026-10-19 06:52:16 UTC read-only refresh (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -443,22 +443,28 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-18 03:30:12 UTC read-only refresh
+### Current production snapshot — 2026-10-19 06:52:16 UTC read-only refresh
 
-`prisma/migrations/` has **194** migration directories in this branch. A fresh
-read-only production query verified all 193 older local names applied and zero
+`prisma/migrations/` has **196** migration directories in this branch. A fresh
+read-only production query verified all 194 older local names applied and zero
 unresolved migrations.
-**1 is pending** in the local candidate:
+**2 are pending** in the local candidate:
 
 ```text
-20261018040000_turn_on_invo_drive_tiktok_defaults
+20261018050000_platform_snapchat
+20261018050100_swello_trial_reel
 ```
 
-`20261018040000_turn_on_invo_drive_tiktok_defaults` is data only: one UPDATE of one `DriveWatchFolder` row (Kent's Invo
-Boosted folder). It adds the deal's one live, schedulable PARTNER TikTok account to `postToAccountIds` and sets
-`swelloUseAccountDefaults = true`, the state the folder settings save writes with "Use this account's posting defaults"
-on. No DDL, no post touched; a no-op if the folder or account is absent or already changed. Its WHERE clause matched
-exactly that one row in a READ ONLY dry run on 2026-10-18.
+`20261018050000_platform_snapchat` is one statement, `ALTER TYPE "Platform" ADD VALUE IF NOT EXISTS 'SNAPCHAT'`, alone
+in its file because Postgres cannot use a new enum value in the transaction that adds it (55P04). Nothing writes
+SNAPCHAT in the same release: the Swello wire enum still filters snapchat rows, so every running Prisma client learns
+the value before any row carries it.
+
+`20261018050100_swello_trial_reel` adds three nullable BOOLEAN columns with `ADD COLUMN IF NOT EXISTS`, no default and
+no backfill: `SwelloAccountMapping.trialReelEligible`, `PostTarget.swelloTrialReel`, `DriveWatchFolder.swelloTrialReel`.
+
+The now-applied `20261018040000_turn_on_invo_drive_tiktok_defaults` came with #1811 (data only: one Drive folder got
+its TikTok account with account defaults; applied 2026-10-18 03:42:44 UTC).
 
 The now-applied `20261017180000_swello_operation_facebook_skip` came with #1807 (one nullable TEXT column,
 `SwelloOperation.facebookSkip`, no default and no backfill; applied 2026-10-17 09:54:55 UTC).
