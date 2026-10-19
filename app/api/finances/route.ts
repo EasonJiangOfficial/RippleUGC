@@ -68,7 +68,10 @@ import {
   type ProjGranularity,
 } from "@/lib/finances/creator-projection";
 import { dropCrossRailCopies } from "@/lib/finances/cross-rail-dedupe";
-import { getPlatformAvgPerVideo } from "@/lib/finances/platform-rate";
+import {
+  getPlatformAvgPerVideo,
+  priorPayByDeal,
+} from "@/lib/finances/platform-rate";
 import { startOfMonth } from "date-fns";
 
 interface ContentRow {
@@ -310,11 +313,6 @@ export async function GET(req: NextRequest) {
     retainerEnabled: c.retainerEnabled,
     retainerAmount: toNumOrNull(c.retainerAmount),
   }));
-  // The estimate's last-resort rate, only for the calendar's loss read.
-  const platformAvgPerVideo =
-    searchParams.get("lossRates") === "1"
-      ? await getPlatformAvgPerVideo()
-      : undefined;
 
   // Build a map of connectedAccountId → campaign identity + fallback rate.
   // The fallback is used ONLY when a PlatformPost has no snapshot (legacy
@@ -356,6 +354,26 @@ export async function GET(req: NextRequest) {
   }
 
   const accountIds = [...accountToCampaign.keys()];
+
+  // The calendar's loss read only (lossRates=1): Ripple's average (rate
+  // level 5) and this creator's per-deal pay sums from BEFORE the read's
+  // start (the all-time part of levels 2 and 4). Narrow reads, display only;
+  // each degrades to null on failure instead of failing the response.
+  const lossExtras =
+    searchParams.get("lossRates") === "1"
+      ? await Promise.all([
+          getPlatformAvgPerVideo(),
+          startDate
+            ? priorPayByDeal({
+                accountToDeal: accountToCampaign,
+                before: new Date(startDate),
+              })
+            : Promise.resolve({}),
+        ]).then(([platformAvgPerVideo, priorRates]) => ({
+          platformAvgPerVideo,
+          priorRates,
+        }))
+      : {};
   if (accountIds.length === 0) {
     // A campaign with no connected accounts still has a meaningful PROJECTED
     // number (max posts × base pay) — include the projection when requested.
@@ -377,7 +395,7 @@ export async function GET(req: NextRequest) {
       campaignEarnings: [],
       campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
       dealTargets,
-      ...(platformAvgPerVideo !== undefined ? { platformAvgPerVideo } : {}),
+      ...lossExtras,
       ...(projection ? { projection } : {}),
     });
   }
@@ -768,7 +786,7 @@ export async function GET(req: NextRequest) {
     campaignEarnings,
     campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
     dealTargets,
-    ...(platformAvgPerVideo !== undefined ? { platformAvgPerVideo } : {}),
+    ...lossExtras,
     ...(projection ? { projection } : {}),
   });
 }

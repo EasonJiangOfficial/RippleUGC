@@ -3441,6 +3441,12 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   {
+    // The last-resort floor: no rate anywhere still reads "-$X lost", never "-$0".
+    slug: "finances-earnings-calendar-floor",
+    path: "/review/harness/finances-earnings-calendar?state=floor",
+    settleMs: 500,
+  },
+  {
     slug: "finances-earnings-over-time",
     path: "/review/harness/finances-earnings-calendar",
     viewports: ["desktop"],

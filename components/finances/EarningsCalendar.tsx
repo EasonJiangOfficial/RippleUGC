@@ -9,12 +9,13 @@
  * latest contributing day (lib/finances/earnings-calendar.ts). Unknown
  * readings render the no-reading glyph, never a fake $0.
  *
- * Money Lost (owner, 2026-10-17; dollars only since 2026-10-19): a second,
- * all-time read up to the month's end prices each completed day's missed
+ * Money Lost (owner, 2026-10-17; dollars only since 2026-10-19): a second
+ * read of the trailing LOSS_RATE_WINDOW_DAYS + month span, plus server-side
+ * prior sums and Ripple's average, prices each completed day's missed
  * daily-target videos (computeMissedEarnings) at the first rate that exists
  * (30-day, all-time, deal terms, creator, Ripple average). It is an ESTIMATE
- * shown in red and never joins a total; if that read fails the calendar
- * renders without it.
+ * shown in red and never joins a total; the month paints without waiting for
+ * it, and if that read fails the calendar renders without it.
  */
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -44,6 +45,7 @@ import {
   formatDayMoney,
   formatLossMoney,
   formatLossMoneyCompact,
+  LOSS_RATE_WINDOW_DAYS,
   formatHighlightDate,
   formatLocalMonthHeading,
   localMonthKey,
@@ -56,6 +58,7 @@ import {
   type CalendarEarningRow,
   type DayLoss,
   type EarningsCalendarModel,
+  type MonthLoss,
 } from "@/lib/finances/earnings-calendar";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
@@ -559,6 +562,7 @@ interface LossPayload {
   contentRows?: CalendarContentRow[];
   dealTargets?: CalendarDealTarget[];
   platformAvgPerVideo?: number | null;
+  priorRates?: Record<string, { sum: number; n: number }> | null;
 }
 
 /** What the page's "Money Lost" card reads from the displayed month. */
@@ -594,12 +598,22 @@ export function EarningsCalendar({
     params.set("end", end.toISOString());
     if (campaignId) params.set("campaignId", campaignId);
 
-    // The rate behind each day's loss falls back to the deal's and the
-    // creator's ALL-TIME average, so the loss read has no start. Its own
-    // request: the month read's totals (and its bonus re-match) must stay
-    // month-scoped. lossRates=1 adds Ripple's average, the last fallback.
+    // The loss read: the trailing LOSS_RATE_WINDOW_DAYS + month span (the
+    // 30-day rates), plus the server's `priorRates` for everything older (the
+    // all-time rates) and Ripple's average (lossRates=1). Its own request: the
+    // month read's totals (and its bonus re-match) must stay month-scoped. It
+    // reads EVERY deal, so the creator-wide fallback holds in a deal filter;
+    // only the filtered deal's targets are priced.
     const lossParams = new URLSearchParams(params);
-    lossParams.delete("start");
+    lossParams.delete("campaignId");
+    lossParams.set(
+      "start",
+      new Date(
+        start.getFullYear(),
+        start.getMonth(),
+        start.getDate() - (LOSS_RATE_WINDOW_DAYS - 1),
+      ).toISOString(),
+    );
     lossParams.set("lossRates", "1");
     const lossRead: Promise<LossPayload | null> = fetch(
       `/api/finances?${lossParams}`,
@@ -607,38 +621,20 @@ export function EarningsCalendar({
       .then((res) => (res.ok ? (res.json() as Promise<LossPayload>) : null))
       .catch(() => null);
 
-    Promise.all([
-      fetch(`/api/finances?${params}`).then((res) => {
+    fetch(`/api/finances?${params}`)
+      .then((res) => {
         if (!res.ok) throw new Error(t("calendar.error.loadFailed"));
         return res.json();
-      }),
-      lossRead,
-    ])
-      .then(([data, lossData]: [{
+      })
+      .then((data: {
         earnings?: CalendarEarningRow[];
         contentRows?: CalendarContentRow[];
         campaignEarnings?: CalendarCampaignLine[];
         summary?: { totalEarned?: number; avgPerVideo?: number };
-      }, LossPayload | null]) => {
+      }) => {
         if (cancelled) return;
         setError("");
-        const loss =
-          // No deal with a daily target: nothing to miss, so no Money Lost
-          // card claiming "every target met".
-          lossData &&
-          Array.isArray(lossData.dealTargets) &&
-          lossData.dealTargets.some((d) => d.dailyVideos > 0)
-            ? computeMissedEarnings({
-                month,
-                targets: lossData.dealTargets,
-                rows: lossData.earnings ?? [],
-                contentRows: Array.isArray(lossData.contentRows)
-                  ? lossData.contentRows
-                  : [],
-                platformAvgPerVideo: lossData.platformAvgPerVideo,
-              })
-            : null;
-        setModel(
+        const build = (loss: MonthLoss | null) =>
           buildEarningsCalendar({
             rows: data.earnings ?? [],
             contentRows: Array.isArray(data.contentRows)
@@ -649,9 +645,35 @@ export function EarningsCalendar({
             thisMonth: data.summary?.totalEarned,
             avgPerVideo: data.summary?.avgPerVideo,
             loss,
-          }),
-        );
+          });
+        // The month paints now; the estimate joins when its read lands.
+        setModel(build(null));
         setLoadedKey(requestKey);
+        void lossRead.then((lossData) => {
+          if (cancelled) return;
+          const targets = Array.isArray(lossData?.dealTargets)
+            ? lossData.dealTargets.filter(
+                (d) => !campaignId || d.campaignId === campaignId,
+              )
+            : [];
+          // No deal with a daily target: nothing to miss, so no Money Lost
+          // card claiming "every target met".
+          if (!lossData || !targets.some((d) => d.dailyVideos > 0)) return;
+          setModel(
+            build(
+              computeMissedEarnings({
+                month,
+                targets,
+                rows: lossData.earnings ?? [],
+                contentRows: Array.isArray(lossData.contentRows)
+                  ? lossData.contentRows
+                  : [],
+                platformAvgPerVideo: lossData.platformAvgPerVideo,
+                priorRates: lossData.priorRates,
+              }),
+            ),
+          );
+        });
       })
       .catch((err: unknown) => {
         if (cancelled) return;

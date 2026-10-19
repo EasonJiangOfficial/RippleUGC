@@ -1929,4 +1929,50 @@ describe("GET /api/finances — Money Lost inputs", () => {
     expect(loss.summary.totalEarned).toBe(plain.summary.totalEarned);
     resetPlatformAvgCache();
   });
+
+  it("the windowed loss read carries the creator's prior per-deal sums (narrow read)", async () => {
+    resetPlatformAvgCache();
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-p", accountIds: ["acct-1"] }),
+    ]);
+    const start = "2026-07-03T00:00:00.000Z";
+    mocks.prisma.platformPost.findMany.mockImplementation(
+      async (q: { where: { postedAt?: { lt?: Date } }; take?: number }) =>
+        q.where.postedAt?.lt
+          ? [makePlatformPost({ id: "old-1", connectedAccountId: "acct-1", paymentPerVideoSnapshot: 9 })]
+          : [],
+    );
+    const body = await (await GET(getRequest({ lossRates: "1", start }))).json();
+    expect(body.priorRates).toEqual({ "camp-p": { sum: 9, n: 1 } });
+    type Q = { where: { postedAt?: { lt?: Date } }; select: Record<string, unknown> };
+    const priorCall = (mocks.prisma.platformPost.findMany.mock.calls as unknown as [Q][])
+      .map(([q]) => q)
+      .find((q) => q.where.postedAt?.lt)!;
+    expect(priorCall.where.postedAt!.lt!.toISOString()).toBe(start);
+    // Narrow: no caption, media or other display columns.
+    expect(priorCall.select).not.toHaveProperty("caption");
+    expect(priorCall.select).not.toHaveProperty("mediaUrl");
+    resetPlatformAvgCache();
+  });
+
+  it("a failed Ripple-average read never fails the loss read", async () => {
+    resetPlatformAvgCache();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-f", accountIds: ["acct-1"] }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockImplementation(async (q: { take?: number }) => {
+      if (q.take) throw new Error("statement timeout");
+      return [makePlatformPost({ id: "pp-1", connectedAccountId: "acct-1", paymentPerVideoSnapshot: 12 })];
+    });
+    const res = await GET(getRequest({ lossRates: "1" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.platformAvgPerVideo).toBeNull();
+    expect(body.dealTargets).toHaveLength(1);
+    err.mockRestore();
+    resetPlatformAvgCache();
+  });
 });

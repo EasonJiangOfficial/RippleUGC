@@ -162,6 +162,35 @@ const EMPTY_MODEL = buildEarningsCalendar({
   loss: EMPTY_LOSS,
 });
 
+// `?state=floor`: the last resort. A CPM-only deal (no base pay, no
+// retainer), no pay history anywhere and Ripple's average unavailable: each
+// miss prices at MIN_LOSS_RATE_PER_VIDEO, never "-$0".
+const FLOOR_LOSS = computeMissedEarnings({
+  month: "2026-08",
+  targets: [
+    {
+      campaignId: "deal-cpm",
+      dailyVideos: 2,
+      createdAt: "2026-07-01T09:00:00",
+      archivedAt: null,
+    },
+  ],
+  rows: [],
+  contentRows: [],
+  platformAvgPerVideo: null,
+  now: NOW,
+});
+
+const FLOOR_MODEL = buildEarningsCalendar({
+  rows: [],
+  lines: [],
+  month: "2026-08",
+  now: NOW,
+  thisMonth: 0,
+  avgPerVideo: 0,
+  loss: FLOOR_LOSS,
+});
+
 const TREND: UnifiedChartPoint[] = [
   { ts: Date.parse("2026-08-03T00:00:00Z"), week: "Aug 3", earnings: 25, bonus: 0, projected: 30 },
   { ts: Date.parse("2026-08-10T00:00:00Z"), week: "Aug 10", earnings: 40, bonus: 50, projected: 55 },
@@ -171,11 +200,13 @@ const TREND: UnifiedChartPoint[] = [
 
 export function FinancesEarningsCalendarHarness({
   empty = false,
+  floor = false,
 }: {
   empty?: boolean;
+  floor?: boolean;
 }) {
-  const loss = empty ? EMPTY_LOSS : LOSS;
-  const model = empty ? EMPTY_MODEL : MODEL;
+  const loss = floor ? FLOOR_LOSS : empty ? EMPTY_LOSS : LOSS;
+  const model = floor ? FLOOR_MODEL : empty ? EMPTY_MODEL : MODEL;
   return (
     <div className="min-h-screen bg-[var(--background)] p-6">
       <div className="mx-auto max-w-[1120px] space-y-4">

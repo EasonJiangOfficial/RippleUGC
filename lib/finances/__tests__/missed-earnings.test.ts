@@ -18,6 +18,7 @@ import {
   buildEarningsCalendar,
   computeMissedEarnings,
   isDealActiveOnDay,
+  MIN_LOSS_RATE_PER_VIDEO,
   type CalendarContentRow,
   type CalendarDealTarget,
   type CalendarEarningRow,
@@ -74,6 +75,7 @@ function run(args: {
   month?: string;
   now?: Date;
   platformAvg?: number | null;
+  prior?: Record<string, { sum: number; n: number }> | null;
 }) {
   return computeMissedEarnings({
     month: args.month ?? "2026-08",
@@ -81,6 +83,7 @@ function run(args: {
     rows: args.rows ?? [],
     contentRows: args.posts ?? [],
     platformAvgPerVideo: args.platformAvg,
+    priorRates: args.prior,
     now: args.now ?? NOW,
   });
 }
@@ -187,9 +190,44 @@ describe("computeMissedEarnings", () => {
     expect(loss.total).toBe(13.5 * 19); // Aug 1-19
   });
 
-  it("with every source empty the miss still carries a dollar amount", () => {
-    const loss = run({ targets: [target({ dailyVideos: 2 })] });
-    expect(loss.days.get("2026-08-10")).toEqual({ missed: 2, amount: 0 });
+  it("with every source empty the miss is priced at the floor, never $0", () => {
+    // A CPM-only deal, no history, Ripple's average unavailable (null).
+    const loss = run({ targets: [target({ dailyVideos: 2 })], platformAvg: null });
+    expect(loss.days.get("2026-08-10")).toEqual({
+      missed: 2,
+      amount: 2 * MIN_LOSS_RATE_PER_VIDEO,
+    });
+    expect(loss.total).toBeGreaterThan(0);
+  });
+
+  it("level 2 never reads a row on the priced day itself (strictly before X)", () => {
+    // Aug 10's 30-day window holds only its own $0 row (skipped), so level 2
+    // decides. Strictly before Aug 10 that is the May $10 row alone: $10, not
+    // (10 + 0) / 2 = $5 from counting the priced day's own row.
+    const loss = run({
+      targets: [target({ dailyVideos: 2, paymentPerVideo: 99 })],
+      rows: [
+        money("2026-05-01T10:00:00", 10),
+        money("2026-08-10T11:00:00", 0, "A", { totalViews: 50 }),
+      ],
+      posts: [post("2026-08-10T11:00:00")],
+    });
+    expect(loss.days.get("2026-08-10")).toEqual({ missed: 1, amount: 10 });
+  });
+
+  it("level 2 and 4 include the server's prior sums (rows older than the read)", () => {
+    const deal = run({
+      targets: [target({ paymentPerVideo: 99 })],
+      prior: { A: { sum: 30, n: 2 } },
+      platformAvg: 1234,
+    });
+    expect(deal.days.get("2026-08-10")?.amount).toBe(15);
+    const creator = run({
+      targets: [target({ campaignId: "NEW" })],
+      prior: { OLD: { sum: 9, n: 1 }, OTHER: { sum: 3, n: 1 } },
+      platformAvg: 1234,
+    });
+    expect(creator.days.get("2026-08-10")?.amount).toBe(6);
   });
 
   it("a $0 source is skipped, not taken as the rate", () => {

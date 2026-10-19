@@ -211,7 +211,7 @@ describe("EarningsCalendar loss read", () => {
     vi.useRealTimers();
   });
 
-  it("reads all time (plus Ripple's average) for the rate and reports the month's loss", async () => {
+  it("reads the 30-day + month window (plus prior sums and Ripple's average) and reports the month's loss", async () => {
     const monthStart = localMonthRange("2026-08").start;
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
@@ -269,11 +269,88 @@ describe("EarningsCalendar loss read", () => {
     );
     expect(urls.map((q) => q.get("start"))).toContain(monthStart.toISOString());
     const lossUrl = urls.find((q) => q.get("lossRates") === "1");
-    expect(lossUrl?.get("start")).toBeNull(); // all-time averages
+    // Windowed, never all-time: older history arrives as server `priorRates`.
+    expect(lossUrl?.get("start")).toBe(
+      new Date(2026, 6, 3).toISOString(), // Aug 1 - 29 days
+    );
     expect(lossUrl?.get("end")).toBe(localMonthRange("2026-08").end.toISOString());
     expect(screen.getByTestId("loss-nudge").textContent).toBe(
       "Post 1 more today or lose $20.00",
     );
+  });
+
+  it("paints the month before the loss read lands", async () => {
+    let releaseLoss: () => void = () => {};
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      const body = {
+        earnings: [],
+        contentRows: [],
+        campaignEarnings: [],
+        summary: { totalEarned: 0 },
+        dealTargets: [
+          { campaignId: "deal-1", dailyVideos: 1, createdAt: "2026-07-01T09:00:00", archivedAt: null },
+        ],
+        platformAvgPerVideo: 5,
+      };
+      const res = { ok: true, json: async () => body };
+      if (url.searchParams.get("lossRates") === "1") {
+        return new Promise((r) => (releaseLoss = () => r(res)));
+      }
+      return Promise.resolve(res);
+    });
+    const onLossChange = vi.fn();
+    render(<EarningsCalendar onLossChange={onLossChange} />);
+    await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
+    expect(screen.queryByText("Lost this month")).toBeNull();
+    releaseLoss();
+    await waitFor(() =>
+      expect(onLossChange).toHaveBeenLastCalledWith({ month: "2026-08", total: 23 * 5, missed: 23 }),
+    );
+  });
+
+  it("with a deal filter, reads every deal but prices only the filtered deal", async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve({
+        ok: true,
+        json: async () => ({
+          earnings: [
+            {
+              campaignId: "deal-2",
+              campaignName: "Other",
+              description: "clip",
+              postedAt: "2026-07-30T14:00:00",
+              totalViews: 400,
+              basePay: 40,
+              cpm: 0,
+              bonus: 0,
+              totalEarned: 40,
+              tier: null,
+              excluded: false,
+            },
+          ],
+          contentRows: [],
+          campaignEarnings: [],
+          summary: { totalEarned: 0 },
+          dealTargets: [
+            { campaignId: "deal-1", dailyVideos: 1, createdAt: "2026-07-01T09:00:00", archivedAt: null },
+            { campaignId: "deal-2", dailyVideos: 3, createdAt: "2026-07-01T09:00:00", archivedAt: null },
+          ],
+          platformAvgPerVideo: 1,
+        }),
+      }),
+    );
+    const onLossChange = vi.fn();
+    render(<EarningsCalendar campaignId="deal-1" onLossChange={onLossChange} />);
+    // deal-1 only (1 a day), priced at the creator's cross-deal average ($40).
+    await waitFor(() =>
+      expect(onLossChange).toHaveBeenLastCalledWith({ month: "2026-08", total: 23 * 40, missed: 23 }),
+    );
+    const urls = fetchMock.mock.calls.map(
+      ([u]) => new URL(String(u), "http://localhost").searchParams,
+    );
+    expect(urls.find((q) => q.get("lossRates") !== "1")?.get("campaignId")).toBe("deal-1");
+    expect(urls.find((q) => q.get("lossRates") === "1")?.get("campaignId")).toBeNull();
   });
 
   it("still renders the calendar when the loss read fails", async () => {
