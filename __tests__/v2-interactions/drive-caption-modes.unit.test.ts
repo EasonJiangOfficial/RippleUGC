@@ -130,7 +130,7 @@ describe("PATCH refuses an empty 'one caption for all' before any write", () => 
     expect(saved.igFacebookCrosspost).toBeNull();
     expect(saved.tiktokSoundUrl).toBeNull();
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: marker, igFacebookCrosspost: null, tiktokSoundUrl: null },
+      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: marker, igFacebookCrosspost: null, tiktokSoundUrl: null, swelloTrialReel: null },
       data: {
         captionMode: DRIVE_CAPTION_MODE_FILENAME,
         customCaption: null,
