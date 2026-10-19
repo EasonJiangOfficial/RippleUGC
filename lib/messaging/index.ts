@@ -80,6 +80,8 @@ import { resolveMessagingSourceCampaignId } from "./source-campaign";
 import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
 import { premiumApproveCreditsForPlatforms } from "@/lib/plan/premium-rail";
+import { BOOSTED_DEAL_UNCOVERED_MESSAGE } from "@/lib/plan/boosted-campaigns";
+import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 
 // Re-export for the existing import sites (the resolver moved to its own
 // module so ./feedback.ts can use it without importing this barrel back).
@@ -575,6 +577,15 @@ export async function handleApprovalDecision(
   }
   if (decision === "APPROVED" && !isApprovalVideoReady(post)) {
     return { success: false, error: APPROVAL_VIDEO_NOT_READY };
+  }
+  // ⛳ APPROVAL IS THE POSTING GATE (owner, 2026-10-16), SO IT IS A DOOR
+  // (owner, 2026-10-19: *"u cant post more vids unless u switch it back to
+  // normal campaign"*). Approving a held Boosted post on a deal the plan no
+  // longer covers would send a NEW Boosted post out, so it is refused. A post
+  // Swello already holds is then cancelled and refunded by the existing
+  // approval-deadline sweep before its cutoff. Rejecting stays allowed.
+  if (decision === "APPROVED" && post.premiumRail && !(await loadBoostedDealCoverage(post.campaignId)).covered) {
+    return { success: false, error: BOOSTED_DEAL_UNCOVERED_MESSAGE };
   }
 
   // Channel binding (Codex defense-in-depth). Only enforced for a platform-

@@ -46,6 +46,9 @@ import {
 } from "@/components/dashboard/RangeControls";
 import { postRailCost, type PostRail } from "@/lib/credits/premium-post-cost";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
+import { BOOSTED_DEAL_UNCOVERED_MESSAGE } from "@/lib/plan/boosted-campaigns";
+import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 
 const NOTE = "text-control text-themed-dim";
 
@@ -110,6 +113,33 @@ export function NormalRailWarmupNote({
  * The VALUES are `PostRail`, so the control is the rail, with no mapping layer
  * between what is on screen and what is stamped.
  */
+/**
+ * ⛳ BOOSTED POSTING IS PAUSED ON THIS DEAL (owner 2026-10-19). The server's
+ * own sentence and both ways out, as links: the deal page holds the switch to
+ * normal posting, and the plan page the upgrade.
+ */
+export function BoostedDealUncoveredNotice({
+  dealId,
+  className,
+}: {
+  readonly dealId: string;
+  readonly className?: string;
+}) {
+  return (
+    <div data-testid="boosted-deal-uncovered" role="status" className={cn("space-y-1", className)}>
+      <p className="text-control text-[var(--color-danger)]">{BOOSTED_DEAL_UNCOVERED_MESSAGE}</p>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-control">
+        <Link href={`/campaigns/${dealId}`} data-testid="boosted-deal-uncovered-switch" className="font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]">
+          Switch to normal posting
+        </Link>
+        <Link href={PLAN_UPGRADE_ACTION.href} data-testid="boosted-deal-uncovered-upgrade" className="font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]">
+          {PLAN_UPGRADE_ACTION.label}
+        </Link>
+      </p>
+    </div>
+  );
+}
+
 const RAIL_OPTIONS: ReadonlyArray<SegmentedTabOption<PostRail>> = [
   // `accent`: the SELECTED boosted segment wears the product's boosted blue.
   // Only this one takes it — see `SegmentedTabOption.accent`.
@@ -128,9 +158,17 @@ export function PostRailChoice({
   onRailChange,
   className,
   testId = "post-rail-toggle",
+  uncoveredDealId = null,
 }: {
   /** `Campaign.fulfilment === BOOSTED` — the same test the server stamps with. */
   readonly boostLive: boolean;
+  /**
+   * ⛳ OWNER 2026-10-19. The deal id when the plan no longer covers Boosted
+   * posting on this boosted deal. Picking Boosted then shows why, with both
+   * ways out (switch the deal to normal posting on its page, or upgrade). The
+   * server refuses the save with the same sentence.
+   */
+  readonly uncoveredDealId?: string | null;
   readonly rail: PostRail;
   readonly onRailChange: (next: PostRail) => void;
   readonly className?: string;
@@ -178,6 +216,9 @@ export function PostRailChoice({
           wrapper closes up rather than leaving the gap behind. */}
       {rail === "NORMAL" && (
         <NormalRailWarmupNote canSwitchToBoosted className="ps-2" />
+      )}
+      {rail === "BOOSTED" && uncoveredDealId && (
+        <BoostedDealUncoveredNotice dealId={uncoveredDealId} className="ps-2" />
       )}
     </div>
   );

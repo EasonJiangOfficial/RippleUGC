@@ -207,6 +207,7 @@ import { capRetryPendingMessage } from "@/lib/posts/cap-retry";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { runCreditCycle } from "@/lib/credits/cycle-driver";
 import { runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
+import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { logDrivePublishOutcome } from "./drive-publish-outcome";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
@@ -3191,7 +3192,7 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
     await heartbeat(
       "boosted-campaign-charges",
       s.failed > 0 || s.truncated ? "error" : "ok",
-      `${s.scanned} scanned, ${s.charged} charged, ${s.suspended} suspended, ` +
+      `${s.scanned} scanned, ${s.charged} charged, ${s.suspended} paused, ` +
         `${s.deferred} deferred, ${s.failed} failed` +
         `${s.truncated ? ", TRUNCATED" : ""}`,
       Date.now() - start,
@@ -3202,10 +3203,10 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
     console.log(
       `[cron] boosted-campaign-charges: ${s.scanned} creators scanned, ` +
         `${s.charged} charged (-${s.chargedCredits} credits), ${s.alreadyCharged} already-charged, ` +
-        `${s.included} inside inclusion, ${s.suspended} suspended (short balance), ` +
-        `${s.suspendedIneligible} suspended (plan no longer eligible), ${s.blocked} blocked, ` +
+        `${s.included} inside inclusion, ${s.suspended} paused (short balance), ` +
+        `${s.suspendedIneligible} paused (plan no longer covers it), ${s.overCeiling} past the plan ceiling, ${s.blocked} blocked, ` +
         `${s.deferred} deferred (grant not landed), ${s.failed} failed, ` +
-        `${s.notifyFailed} un-boost notification(s) failed` +
+        `${s.notifyFailed} pause notification(s) failed` +
         `${s.truncated ? ", TRUNCATED at the user ceiling" : ""} in ${s.durationMs}ms`,
     );
 
@@ -3243,14 +3244,14 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
         source: ALERT_SOURCES.WORKER_PROCESS,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message:
-          `Boosted-campaign charges: ${s.suspended} campaign(s) un-boosted for a short balance, ` +
-          `${s.suspendedIneligible} for an ineligible plan, ${s.blocked} blocked by the kill switch ` +
+          `Boosted-campaign charges: Boosted posting paused on ${s.suspended} deal(s) for a short balance ` +
+          `and ${s.suspendedIneligible} for a plan that no longer covers it (each stays boosted at the partner's $25/month), ${s.blocked} blocked by the kill switch ` +
           `or a frozen account, ${s.failed} creator(s) failed` +
           `${s.truncated ? ` and the run was TRUNCATED at the ${s.scanned}-creator ceiling` : ""}. ` +
           (s.notifyFailed > 0
-            ? `${s.notifyFailed} un-boosted campaign(s) could NOT be notified to their creator — ` +
-              `the boost stopped SILENTLY for them and needs a manual follow-up. `
-            : `Every suspended creator was notified. `) +
+            ? `${s.notifyFailed} creator(s) could NOT be told Boosted posting is paused — ` +
+              `they need a manual follow-up. `
+            : `Every affected creator was notified. `) +
           `A FAILED creator may be running a boosted campaign UNBILLED until the next daily ` +
           `tick retries them.` +
           (s.deferred > 0
@@ -5044,6 +5045,17 @@ async function processDriveWatchFolder(
   // bypass the plan cap and undermine downgrade reconcile.
   if (folder.campaign.archivedAt) {
     console.log(`${label} Campaign is archived — skipping import`);
+    return;
+  }
+
+  // ⛳ A BOOSTED FOLDER ON A DEAL THE PLAN NO LONGER COVERS IMPORTS NOTHING
+  // (owner, 2026-10-19: *"u cant post more vids unless u switch it back to
+  // normal campaign"*). Skipped BEFORE any Drive I/O, so no Boosted row is
+  // created for the Swello send to refuse and the pending-Drive retry to loop
+  // on. The files stay in Drive: once the deal is covered again, or the creator
+  // switches it to normal posting, the next tick imports them.
+  if (driveFolderRail(folder) && !(await loadBoostedDealCoverage(folder.campaignId)).covered) {
+    console.warn(`${label} Boosted posting is not covered by the owner's plan on this UGC deal — skipping import`);
     return;
   }
 

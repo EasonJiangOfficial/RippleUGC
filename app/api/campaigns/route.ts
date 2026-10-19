@@ -2,6 +2,7 @@
  * GET  /api/campaigns — list all campaigns with their linked accounts (for sidebar)
  * POST /api/campaigns — create a new campaign
  */
+import { loadBoostedCoverageForUser } from "@/lib/plan/boosted-coverage";
 import { NextRequest, NextResponse } from "next/server";
 import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { z } from "zod";
@@ -178,9 +179,17 @@ export async function GET(req: NextRequest) {
   // Why a partner account is unavailable, so the composer names the real
   // reason (never linked to the posting partner vs not activated yet).
   const swelloLinkStates = await loadSwelloLinkStates(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.provider === "PARTNER").map(a => a.id)));
+  // ⛳ OWNER 2026-10-19: may a NEW Boosted post go out on each boosted deal?
+  // One read for the whole list, through the same predicate every door uses,
+  // so the composer can say why Boosted posting is unavailable on a deal.
+  const boostedCoverage = scopedCampaigns.some((c) => c.fulfilment === "BOOSTED")
+    ? await loadBoostedCoverageForUser(userId!)
+    : null;
   const serialized = await Promise.all(
     scopedCampaigns.map(async (c) => ({
       ...c,
+      boostedPostingCovered:
+        c.fulfilment === "BOOSTED" ? (boostedCoverage?.covered.has(c.id) ?? false) : null,
       // The composer picks publishing targets off THIS list, so it has to be
       // told which of them can actually publish. It used to filter on
       // `tokenExpiresAt` alone, which is NULL on every Post for Me row — a

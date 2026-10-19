@@ -80,6 +80,7 @@ import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
+  BOOSTED_DEAL_UNCOVERED_MESSAGE,
   isUnlimitedIncluded,
   planBoostCapMessage,
 } from "@/lib/plan/boosted-campaigns";
@@ -113,6 +114,13 @@ export interface BoostPreviewWire {
   /** A full admin: never debited. `chargeCredits` is still the real price
    *  (the POST's accepted maximum); the copy says "Included for admins". */
   unlimited?: true;
+  /**
+   * ⛳ OWNER 2026-10-19. `false` on a BOOSTED deal whose Boosted posting the
+   * plan no longer covers: the deal stays boosted, new Boosted posts are
+   * blocked, and the creator may switch it to normal posting. `null` on a
+   * NORMAL deal. Absent on a stale payload: treated as covered.
+   */
+  boostedPostingCovered?: boolean | null;
 }
 
 /** UTC date, spelled the way the rest of the creator surfaces spell one. */
@@ -184,6 +192,8 @@ export function BoostCampaignPanel({
    * Boosted deals are unaffected — `preview.boosted` renders its own section.
    */
   const [boostOfferOpen, setBoostOfferOpen] = useState(false);
+  /** Two-step switch to normal posting, only on an uncovered deal. */
+  const [confirmingSwitch, setConfirmingSwitch] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -243,6 +253,32 @@ export function BoostCampaignPanel({
     [campaignId, load, onChanged, rawPreview?.chargeCredits],
   );
 
+
+  /**
+   * ⛳ THE CREATOR'S WAY OUT ON AN UNCOVERED DEAL (owner, 2026-10-19: *"u
+   * cant post more vids unless u switch it back to normal campaign"*). The
+   * server allows this DELETE from a creator only while the deal is
+   * uncovered; a covered deal stays one-way.
+   */
+  const switchToNormal = useCallback(async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/campaigns/${campaignId}/boost`, { method: "DELETE" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setMessage(data.error ?? "That did not work. Try again.");
+        return;
+      }
+      setConfirmingSwitch(false);
+      await load();
+      onChanged?.();
+    } catch {
+      setMessage("That did not work. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }, [campaignId, load, onChanged]);
 
   if (loading) {
     return (
@@ -318,6 +354,7 @@ export function BoostCampaignPanel({
    * Reading it as 0 here would tell a MAX subscriber they include nothing.
    */
   const unlimitedIncluded = isUnlimitedIncluded(preview.entitledCount);
+  const uncovered = preview.boosted && preview.boostedPostingCovered === false;
   const boostedSince = formatDay(preview.boostedAt);
   const nextCharge = formatDay(preview.nextChargeAt);
 
@@ -393,7 +430,12 @@ export function BoostCampaignPanel({
               preview.boosted ? "boost-one-way-copy" : "normal-posting-info"
             }
           >
-            {preview.boosted ? (
+            {uncovered ? (
+              <>
+                {BOOSTED_BENEFIT_HEADLINE} This UGC Deal is still boosted, but
+                your plan no longer includes Boosted posting for it.
+              </>
+            ) : preview.boosted ? (
               <>
                 {BOOSTED_BENEFIT_HEADLINE} Boosting stays on for this UGC Deal.
                 It cannot be switched back to normal from here. If you need it
@@ -529,8 +571,54 @@ export function BoostCampaignPanel({
         )}
       </div>
 
+      {/* ── ⛳ UNCOVERED: the deal stays boosted, Boosted posting is paused.
+          Owner, 2026-10-19: *"naw it'll just be there but u cant post more
+          vids unless u switch it back to normal campaign"*. The sentence is the
+          SERVER's own refusal (BOOSTED_DEAL_UNCOVERED_MESSAGE), so this screen
+          and every 403 say the same thing, and both ways out are buttons. ── */}
+      {uncovered && (
+        <div data-testid="boost-uncovered" className="space-y-3 border-t border-[var(--hairline)] pt-4">
+          <p className="text-body-sm text-themed">{BOOSTED_DEAL_UNCOVERED_MESSAGE}</p>
+          {confirmingSwitch ? (
+            <div className="space-y-3">
+              <p data-testid="boost-switch-confirm-copy" className="text-body-sm text-themed-muted">
+                Switch this UGC Deal to normal posting? Boosted posts the posting
+                partner already holds still go out. The accounts the Ripple team
+                runs are removed from this deal; your own accounts stay.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => void switchToNormal()} isLoading={busy} data-testid="boost-switch-confirm">
+                  Switch to normal posting
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmingSwitch(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="boost-switch-to-normal"
+                onClick={() => setConfirmingSwitch(true)}
+              >
+                Switch to normal posting
+              </Button>
+              <Link
+                href={PLAN_UPGRADE_ACTION.href}
+                data-testid="boost-uncovered-upgrade"
+                className="text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+              >
+                {PLAN_UPGRADE_ACTION.label}
+              </Link>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── Not on a plan that can boost at all. Say what would change it. ── */}
-      {!preview.eligible && (
+      {!preview.eligible && !preview.boosted && (
         <div className="border-t border-[var(--hairline)] pt-4">
           <p
             data-testid="boost-ineligible"

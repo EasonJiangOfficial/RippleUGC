@@ -166,6 +166,8 @@ interface Campaign {
    * just names it on the wire type. Stamps the campaign rail downstream.
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /** ⛳ OWNER 2026-10-19: `false` when the plan no longer covers Boosted posting here. */
+  boostedPostingCovered?: boolean | null;
   /**
    * ⛳ PICKED AS BOOSTED, AWAITING THE PARTNER CALL (owner, 2026-08-27).
    * `fulfilment` is still NORMAL and nothing has been charged. `/api/campaigns`
@@ -898,6 +900,7 @@ function AutoPosterPageInner() {
                 // ⛳ Campaign rail stamp — premium
                 // posting only exists inside a boosted campaign (2026-08-12).
                 fulfilment: c.fulfilment ?? null,
+                boostedPostingCovered: c.boostedPostingCovered ?? null,
                 // ⛳ And the PENDING half of the same fact, so the picker's
                 // boosted mark covers a deal whose partner call has not landed
                 // yet. Display only — the premium-rail flag still reads
@@ -1052,6 +1055,7 @@ function AutoPosterPageInner() {
               // ⛳ Campaign rail — premium posting only exists
               // inside a boosted campaign (2026-08-12).
               fulfilment: c.fulfilment ?? null,
+              boostedPostingCovered: c.boostedPostingCovered ?? null,
               // ⛳ The PENDING half. `PlannerSlideout.CampaignOption` has read
               // this since its own conversion, but this map never sent it — so
               // the field was always `undefined` there and the converted

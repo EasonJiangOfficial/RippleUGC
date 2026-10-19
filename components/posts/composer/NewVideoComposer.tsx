@@ -246,7 +246,7 @@ import {
   type BatchPostSettings,
   type BatchPostSettingsByRef,
 } from "@/components/posts/composer/batch-post-settings";
-import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
+import { BOOSTED_DEAL_UNCOVERED_MESSAGE, isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 import {
   PostRailChoice,
   emptyRailNotice,
@@ -378,6 +378,11 @@ export interface ComposerCampaign {
    * direction (never stamp a partner rail the server would refuse).
    */
   readonly fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * ⛳ OWNER 2026-10-19. `false` on a boosted deal whose Boosted posting the
+   * plan no longer covers (from /api/campaigns). Absent/null = covered or N/A.
+   */
+  readonly boostedPostingCovered?: boolean | null;
   // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
   // Nothing displays a pending boost any more (owner: *"what is pending
   // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
@@ -958,6 +963,8 @@ export function NewVideoComposer({
    */
   const [rail, setRail] = useState<PostRail>("BOOSTED");
   const premiumRail = composerCampaignBoosted && rail === "BOOSTED";
+  /** Boosted posting is paused on this deal by the plan (owner 2026-10-19). */
+  const boostedUncovered = premiumRail && campaign?.boostedPostingCovered === false;
   /**
    * ⛳ THE BOOSTED RAIL'S 3-HOUR FLOOR, IN THE UI (owner, 2026-08-31).
    *
@@ -1129,6 +1136,7 @@ export function NewVideoComposer({
       rail={rail}
       onRailChange={setRail}
       className="mb-3"
+      uncoveredDealId={boostedUncovered ? campaign?.id ?? null : null}
     />
   );
 
@@ -3661,6 +3669,12 @@ export function NewVideoComposer({
       preflightError(leadTimeWarning);
       return;
     }
+    // Boosted posting is paused on this deal by the plan (owner 2026-10-19).
+    // The server refuses it with the same sentence; this spares the round trip.
+    if (boostedUncovered) {
+      preflightError(BOOSTED_DEAL_UNCOVERED_MESSAGE);
+      return;
+    }
 
     submittingRef.current = true;
     setSubmitting(true);
@@ -3785,6 +3799,7 @@ export function NewVideoComposer({
     }
   }, [
     accountIds,
+    boostedUncovered,
     pendingEditorPostId,
     reference,
     assets.length,
