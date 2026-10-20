@@ -515,21 +515,28 @@ function AutoPosterPageInner() {
       .catch(() => {});
   }, [plannerKey]);
 
-  // ═══ THE FINANCES EARNINGS CALENDAR, ON EVERY TAB (owner, 2026-10-19) ═══
-  // *"this should be on the autoposter page aswell"*, then *"all tabs on
-  // autoposting page"*: New video, Planner and UGC Deals all show it. The SAME component
-  // `/finances` mounts (it fetches its own month), shown only to users the
-  // Finances guard admits — `/api/creator/finances-access` runs that guard's
-  // exact decision. FAILS CLOSED: nothing renders, and /api/finances is never
-  // read, until the server says yes. Asked once per mount; the calendar sits
-  // below the tab body, so switching tabs never remounts it (its month and
-  // cache survive the switch).
+  // ═══ THE FINANCES EARNINGS CALENDAR, ABOVE THE TABS (owner, 2026-10-19) ═══
+  // *"this should be on the autoposter page aswell"*, then *"this should be
+  // above, and present on all tabs on the auto poster page"*. The SAME
+  // component `/finances` mounts (it fetches its own month), rendered ONCE
+  // above the tab bar so every tab shows it and a tab switch never remounts
+  // it. Shown only to users the Finances guard admits —
+  // `/api/creator/finances-access` runs that guard's exact decision. FAILS
+  // CLOSED: nothing renders, and /api/finances is never read, until the
+  // server says yes. Asked once per page load. Onboarding tab locks do not
+  // touch it: it follows the Finances gate alone.
   const [financesOpen, setFinancesOpen] = useState(false);
   useEffect(() => {
+    let live = true;
     fetch("/api/creator/finances-access")
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { open?: unknown } | null) => setFinancesOpen(data?.open === true))
+      .then((data: { open?: unknown } | null) => {
+        if (live) setFinancesOpen(data?.open === true);
+      })
       .catch(() => {});
+    return () => {
+      live = false;
+    };
   }, []);
 
   const setupLoaded = campaignsLoaded && accountsLoaded;
@@ -719,6 +726,16 @@ function AutoPosterPageInner() {
           page and every other one, which is strictly more of what Q6 asked
           for. Guarded by app/posts/create/__tests__ — do not re-add a
           page-level balance card here. */}
+      {/* The earnings calendar sits ABOVE the tabs, outside every tab arm, so
+          it shows on New video, Planner and UGC Deals alike and survives a tab
+          switch without remounting (no re-fetch). Gate + rationale at the
+          `financesOpen` effect. */}
+      {financesOpen && (
+        <SectionErrorBoundary name="earnings-calendar" label="your earnings calendar">
+          <EarningsCalendar />
+        </SectionErrorBoundary>
+      )}
+
       {/* ─── Three tabs. Campaigns came back 2026-08-02 by owner request. ───
           It wraps at 390px rather than scrolling sideways, so nothing is
           reachable only by a horizontal drag. */}
@@ -966,12 +983,6 @@ function AutoPosterPageInner() {
       ) : (
         <SectionErrorBoundary name="planner" label="your planner">
           {plannerBody}
-        </SectionErrorBoundary>
-      )}
-
-      {financesOpen && (
-        <SectionErrorBoundary name="earnings-calendar" label="your earnings calendar">
-          <EarningsCalendar />
         </SectionErrorBoundary>
       )}
 

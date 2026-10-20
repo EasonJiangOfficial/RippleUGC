@@ -103,3 +103,23 @@ describe("EarningsCalendarView tabs", () => {
     expect(prev.className.split(/\s+/)).not.toContain("w-7");
   });
 });
+
+describe("EarningsCalendarView day video count", () => {
+  it("keeps the count icon visible at every width (never a bare digit on mobile)", () => {
+    render(
+      <EarningsCalendarView
+        model={MODEL}
+        month="2026-08"
+        canPrev
+        canNext={false}
+        onPrev={() => undefined}
+        onNext={() => undefined}
+      />,
+    );
+    const count = screen.getByTitle(/post/i);
+    expect(count).toHaveTextContent("1");
+    const icon = count.querySelector("svg");
+    expect(icon).not.toBeNull();
+    expect(icon!.getAttribute("class") ?? "").not.toMatch(/(^|\s)hidden(\s|$)/);
+  });
+});

@@ -277,10 +277,16 @@ export function EarningsCalendarView({
                       </span>
                       {day.videoCount > 0 && (
                         <span
-                          className="inline-flex items-center gap-0.5 text-[10px] text-themed-dim"
+                          className="inline-flex items-center gap-px text-[10px] text-themed-dim sm:gap-0.5"
                           title={t(v.dayCountKey, { count: day.videoCount })}
                         >
-                          <v.countIcon className="h-2.5 w-2.5" />
+                          {/* Icon shrinks below sm instead of hiding: a bare
+                              digit with no icon read as noise on touch, where
+                              the title never shows. */}
+                          <v.countIcon
+                            aria-hidden
+                            className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5"
+                          />
                           {day.videoCount}
                         </span>
                       )}
