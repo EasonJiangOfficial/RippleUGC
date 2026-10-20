@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 /**
- * The Finances earnings calendar on the Auto Poster planner tab
- * (owner, 2026-10-19: "this should be on the autoposter page aswell").
+ * The Finances earnings calendar on the Auto Poster (owner, 2026-10-19:
+ * "this should be on the autoposter page aswell", then "all tabs on
+ * autoposting page").
  *
- * Pins: the REAL `EarningsCalendar` mounts on the planner tab when
+ * Pins: the REAL `EarningsCalendar` mounts on EVERY tab when
  * `/api/creator/finances-access` (the Finances guard's own decision) says
  * open; it never mounts — and `/api/finances` is never read — when that
- * guard refuses or cannot be asked; the other tabs never show it; and
- * `/finances` still mounts it.
+ * guard refuses or cannot be asked; and `/finances` still mounts it.
  */
 import React from "react";
 import { readFileSync } from "node:fs";
@@ -131,7 +131,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Auto Poster planner tab — earnings calendar", () => {
+describe("Auto Poster, every tab — earnings calendar", () => {
   it("renders the Finances earnings calendar for a user the Finances guard admits", async () => {
     render(<AutoPosterPage />);
     await flush();
@@ -161,8 +161,18 @@ describe("Auto Poster planner tab — earnings calendar", () => {
     expect(financesReads()).toEqual([]);
   });
 
-  it.each(["new", "campaigns"])("does not render on the %s tab", async (tab) => {
+  it.each(["new", "campaigns"])("also renders on the %s tab", async (tab) => {
     search = `tab=${tab}`;
+    render(<AutoPosterPage />);
+    await flush();
+
+    expect(await screen.findByText("Earnings calendar")).toBeInTheDocument();
+    expect(calledUrls().some((u) => u.includes("/api/finances?"))).toBe(true);
+  });
+
+  it.each(["new", "campaigns"])("still fails closed on the %s tab", async (tab) => {
+    search = `tab=${tab}`;
+    access = { status: 200, body: { open: false } };
     render(<AutoPosterPage />);
     await flush();
 

@@ -191,24 +191,6 @@ const FLOOR_MODEL = buildEarningsCalendar({
   loss: FLOOR_LOSS,
 });
 
-// `?state=navigating` / `?state=july`: the pager went back one month. While
-// July loads, August stays up with its grid dimmed and the label already reads
-// Jul 2026; then July lands.
-const JULY_ROWS: CalendarEarningRow[] = [
-  row({ postedAt: "2026-07-07T15:00:00", totalViews: 640, totalEarned: 30 }),
-  row({ postedAt: "2026-07-15T15:00:00", totalViews: 1200, totalEarned: 55 }),
-  row({ postedAt: "2026-07-28T15:00:00", totalViews: 700, totalEarned: 25 }),
-];
-const JULY_MODEL = buildEarningsCalendar({
-  rows: JULY_ROWS,
-  lines: [{ campaignId: "deal-1", campaignName: "Glow Serum", bonusDelta: 0, totalEarned: 110 }],
-  month: "2026-07",
-  now: NOW,
-  thisMonth: 110,
-  avgPerVideo: 36.67,
-  loss: null,
-});
-
 const TREND: UnifiedChartPoint[] = [
   { ts: Date.parse("2026-08-03T00:00:00Z"), week: "Aug 3", earnings: 25, bonus: 0, projected: 30 },
   { ts: Date.parse("2026-08-10T00:00:00Z"), week: "Aug 10", earnings: 40, bonus: 50, projected: 55 },
@@ -219,15 +201,12 @@ const TREND: UnifiedChartPoint[] = [
 export function FinancesEarningsCalendarHarness({
   empty = false,
   floor = false,
-  nav,
 }: {
   empty?: boolean;
   floor?: boolean;
-  nav?: "navigating" | "july";
 }) {
   const loss = floor ? FLOOR_LOSS : empty ? EMPTY_LOSS : LOSS;
-  const model =
-    nav === "july" ? JULY_MODEL : floor ? FLOOR_MODEL : empty ? EMPTY_MODEL : MODEL;
+  const model = floor ? FLOOR_MODEL : empty ? EMPTY_MODEL : MODEL;
   return (
     <div className="min-h-screen bg-[var(--background)] p-6">
       <div className="mx-auto max-w-[1120px] space-y-4">
@@ -241,10 +220,9 @@ export function FinancesEarningsCalendarHarness({
         </div>
         <EarningsCalendarView
           model={model}
-          month={nav ? "2026-07" : "2026-08"}
-          busy={nav === "navigating"}
+          month="2026-08"
           canPrev
-          canNext={nav != null}
+          canNext={false}
           onPrev={() => undefined}
           onNext={() => undefined}
           overTime={

@@ -144,7 +144,7 @@ export function EarningsCalendarView({
   overTime?: ReactNode;
   /** "editor" swaps the vocabulary and drops the tiles an editor has no data for. */
   variant?: EarningsCalendarVariant;
-  /** `month` is still loading: `model` is the last month shown, dimmed in the grid. */
+  /** `month` is still loading: `model` is the last month shown, dimmed under the header. */
   busy?: boolean;
   /** `month` failed to load: said inside the grid area, the pager keeps working. */
   gridError?: string;
@@ -159,6 +159,11 @@ export function EarningsCalendarView({
     { value: "calendar" as const, label: t("calendar.tab.calendar") },
     { value: "trend" as const, label: t("calendar.tab.overTime") },
   ];
+
+  // ⚠️ While `busy`, everything under the header is the LAST month: dimmed and
+  // aria-busy, so none of it reads as the month the label names. The month
+  // label and the arrows stay crisp. No layout shift: only opacity changes.
+  const dim = `transition-opacity duration-150 ${busy ? "opacity-50" : ""}`;
 
   const pager = (
     <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label={t("calendar.pager.ariaLabel")}>
@@ -235,9 +240,7 @@ export function EarningsCalendarView({
             <div
               role="grid"
               aria-busy={busy || undefined}
-              className={`grid grid-cols-7 gap-1.5 transition-opacity duration-150 ${
-                busy ? "opacity-50" : ""
-              }`}
+              className={`grid grid-cols-7 gap-1.5 ${dim}`}
             >
               {model.days.map((day, i) => {
                 if (day.isPad) {
@@ -316,7 +319,7 @@ export function EarningsCalendarView({
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className={`space-y-3 ${dim}`} aria-busy={busy || undefined}>
             {v.showViewsToday && (
               <SidebarStat
                 meaning="performance"
@@ -371,12 +374,17 @@ export function EarningsCalendarView({
                 }
               />
             )}
+            {/* An action prompt for TODAY: never readable over another month.
+                Hidden, not removed, so the panel keeps its height. */}
             {model.loss?.today && model.loss.today.amount > 0 && (
               <p
                 role="status"
                 data-testid="loss-nudge"
+                aria-hidden={busy || undefined}
                 title={t("calendar.loss.estimate")}
-                className="rounded-lg border px-2.5 py-2 text-caption font-semibold leading-snug"
+                className={`rounded-lg border px-2.5 py-2 text-caption font-semibold leading-snug ${
+                  busy ? "invisible" : ""
+                }`}
                 style={{
                   color: LOSS,
                   borderColor: lossTint(30),
@@ -426,9 +434,10 @@ export function EarningsCalendarView({
         </div>
 
       <div
+        aria-busy={busy || undefined}
         className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
           v.showTopVideo ? "lg:grid-cols-4" : "lg:grid-cols-3"
-        }`}
+        } ${dim}`}
       >
         <HighlightBlock
           label={t("calendar.bestDay.label")}
@@ -615,6 +624,12 @@ function whenIdle(fn: () => void): () => void {
   return () => window.clearTimeout(id);
 }
 
+
+/** A superseded read: not an error, nothing to cache, the next visit retries. */
+const ABORTED = Symbol("aborted");
+const isAbort = (err: unknown) =>
+  err instanceof DOMException && err.name === "AbortError";
+
 /**
  * Owner, 2026-10-19: *"when I click arrows for months it refreshes all the
  * component ... it needs to just go to the next month"*.
@@ -623,31 +638,89 @@ function whenIdle(fn: () => void): () => void {
  * slot in `models` (keyed month + deal), and the card renders the slot for
  * the month the pager names. So a slow answer for an older month can never
  * paint over the month now selected: it just fills the cache. While the
- * selected slot is empty, the last month shown stays up with the grid dimmed
- * (`busy`); the pager label moves at once. Only the very first read (nothing
- * to show yet) renders the full-card loader. A failed month is said inside
- * the grid, never as a card swap, and its cache entry is dropped so the next
- * visit retries. The previous and next month are prefetched at idle.
+ * selected slot is empty, the last month shown stays up, dimmed (`busy`); the
+ * pager label moves at once. Only the very first read (nothing to show yet)
+ * renders the full-card loader. A failed month is said inside the grid, never
+ * as a card swap, and its cache entry is dropped so the next visit retries.
+ * The previous and next month are prefetched at idle; reads for a month the
+ * pager has left are aborted. The loss read is keyed by month alone (it reads
+ * every deal), so a deal switch reuses it.
+ *
+ * ⚠️ `onLossChange` reports only a SETTLED month (its loss read landed, or the
+ * month failed). Until then the parent keeps the last month's figure, so the
+ * Finances row above the card never collapses and re-grows under the cursor.
+ *
+ * `revision`: any value the parent changes when its data changed (Finances
+ * passes its `/api/finances` payload). The cache is dropped and the selected
+ * month re-read silently, with the old figures on screen until it lands.
  */
 export function EarningsCalendar({
   campaignId,
   overTime,
   onLossChange,
+  revision,
 }: {
   campaignId?: string | null;
   overTime?: ReactNode;
   /** Called with the displayed month's estimate, or null when there is none. */
   onLossChange?: (loss: CalendarMonthLoss | null) => void;
+  revision?: unknown;
 }) {
   const t = useEditorT("earnings");
   const [month, setMonth] = useState(() => localMonthKey());
   const [models, setModels] = useState<Record<string, EarningsCalendarModel>>({});
+  const [lossSettled, setLossSettled] = useState<Record<string, true>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [shownKey, setShownKey] = useState<string | null>(null);
-  // ponytail: per-mount cache, never evicted; a session browses a handful of months.
+  const [epoch, setEpoch] = useState(0);
+  // ponytail: per-mount cache, never evicted; a session browses a handful of
+  // months, each a few KB. Add an LRU if a page ever pages through years.
   const started = useRef(new Set<string>());
+  const monthReads = useRef(new Map<string, AbortController>());
+  const lossReads = useRef(
+    new Map<
+      string,
+      { ctrl: AbortController; done: boolean; read: Promise<LossPayload | null | typeof ABORTED> }
+    >(),
+  );
   const current = useMemo(() => localMonthKey(), []);
   const requestKey = `${month}::${campaignId ?? ""}`;
+
+  /** One loss read per month, shared by every deal filter. */
+  const lossFor = useCallback((m: string, start: Date, end: Date) => {
+    const hit = lossReads.current.get(m);
+    if (hit) return hit.read;
+    // The loss read: the trailing LOSS_RATE_WINDOW_DAYS + month span (the
+    // 30-day rates), plus the server's `priorRates` for everything older
+    // (the all-time rates) and Ripple's average (lossRates=1). Its own
+    // request: the month read's totals (and its bonus re-match) must stay
+    // month-scoped. It reads EVERY deal (no campaignId), so the creator-wide
+    // fallback holds in a deal filter; only the filtered deal's targets are
+    // priced.
+    const lossParams = new URLSearchParams();
+    lossParams.set(
+      "start",
+      new Date(
+        start.getFullYear(),
+        start.getMonth(),
+        start.getDate() - (LOSS_RATE_WINDOW_DAYS - 1),
+      ).toISOString(),
+    );
+    lossParams.set("end", end.toISOString());
+    lossParams.set("lossRates", "1");
+    const ctrl = new AbortController();
+    const read = fetch(`/api/finances?${lossParams}`, { signal: ctrl.signal })
+      .then((res) => (res.ok ? (res.json() as Promise<LossPayload>) : null))
+      .catch((err: unknown) => (isAbort(err) ? ABORTED : null))
+      .then((out) => {
+        if (out !== ABORTED) entry.done = true;
+        else if (lossReads.current.get(m) === entry) lossReads.current.delete(m);
+        return out;
+      });
+    const entry = { ctrl, done: false, read };
+    lossReads.current.set(m, entry);
+    return read;
+  }, []);
 
   const ensure = useCallback(
     (m: string) => {
@@ -667,35 +740,21 @@ export function EarningsCalendar({
       params.set("end", end.toISOString());
       if (campaignId) params.set("campaignId", campaignId);
 
-      // The loss read: the trailing LOSS_RATE_WINDOW_DAYS + month span (the
-      // 30-day rates), plus the server's `priorRates` for everything older
-      // (the all-time rates) and Ripple's average (lossRates=1). Its own
-      // request: the month read's totals (and its bonus re-match) must stay
-      // month-scoped. It reads EVERY deal, so the creator-wide fallback holds
-      // in a deal filter; only the filtered deal's targets are priced.
-      const lossParams = new URLSearchParams(params);
-      lossParams.delete("campaignId");
-      lossParams.set(
-        "start",
-        new Date(
-          start.getFullYear(),
-          start.getMonth(),
-          start.getDate() - (LOSS_RATE_WINDOW_DAYS - 1),
-        ).toISOString(),
-      );
-      lossParams.set("lossRates", "1");
-      const lossRead: Promise<LossPayload | null> = fetch(
-        `/api/finances?${lossParams}`,
-      )
-        .then((res) => (res.ok ? (res.json() as Promise<LossPayload>) : null))
-        .catch(() => null);
+      const lossRead = lossFor(m, start, end);
+      const ctrl = new AbortController();
+      monthReads.current.set(key, ctrl);
+      const abandon = () => {
+        if (monthReads.current.get(key) === ctrl) monthReads.current.delete(key);
+        started.current.delete(key);
+      };
 
-      fetch(`/api/finances?${params}`)
+      fetch(`/api/finances?${params}`, { signal: ctrl.signal })
         .then((res) => {
           if (!res.ok) throw new Error(t("calendar.error.loadFailed"));
           return res.json() as Promise<MonthPayload>;
         })
         .then((data) => {
+          if (monthReads.current.get(key) === ctrl) monthReads.current.delete(key);
           const build = (loss: MonthLoss | null) =>
             buildEarningsCalendar({
               rows: data.earnings ?? [],
@@ -708,9 +767,14 @@ export function EarningsCalendar({
               avgPerVideo: data.summary?.avgPerVideo,
               loss,
             });
-          // The month paints now; the estimate joins when its read lands.
-          setModels((ms) => ({ ...ms, [key]: build(null) }));
+          // The month paints now; the estimate joins when its read lands. A
+          // re-read keeps the estimate it already had until then.
+          setModels((ms) => ({ ...ms, [key]: build(ms[key]?.loss ?? null) }));
           void lossRead.then((lossData) => {
+            if (lossData === ABORTED) {
+              started.current.delete(key);
+              return;
+            }
             const targets = Array.isArray(lossData?.dealTargets)
               ? lossData.dealTargets.filter(
                   (d) => !campaignId || d.campaignId === campaignId,
@@ -718,22 +782,26 @@ export function EarningsCalendar({
               : [];
             // No deal with a daily target: nothing to miss, so no Money Lost
             // card claiming "every target met".
-            if (!lossData || !targets.some((d) => d.dailyVideos > 0)) return;
-            const loss = computeMissedEarnings({
-              month: m,
-              targets,
-              rows: lossData.earnings ?? [],
-              contentRows: Array.isArray(lossData.contentRows)
-                ? lossData.contentRows
-                : [],
-              platformAvgPerVideo: lossData.platformAvgPerVideo,
-              priorRates: lossData.priorRates,
-            });
+            const loss =
+              lossData && targets.some((d) => d.dailyVideos > 0)
+                ? computeMissedEarnings({
+                    month: m,
+                    targets,
+                    rows: lossData.earnings ?? [],
+                    contentRows: Array.isArray(lossData.contentRows)
+                      ? lossData.contentRows
+                      : [],
+                    platformAvgPerVideo: lossData.platformAvgPerVideo,
+                    priorRates: lossData.priorRates,
+                  })
+                : null;
             setModels((ms) => ({ ...ms, [key]: build(loss) }));
+            setLossSettled((s) => (s[key] ? s : { ...s, [key]: true }));
           });
         })
         .catch((err: unknown) => {
-          started.current.delete(key);
+          abandon();
+          if (isAbort(err)) return;
           setErrors((e) => ({
             ...e,
             [key]:
@@ -741,12 +809,41 @@ export function EarningsCalendar({
           }));
         });
     },
-    [campaignId, t],
+    [campaignId, t, lossFor],
   );
 
+  // The parent's data changed: drop the cache, re-read the selected month.
+  const lastRevision = useRef(revision);
   useEffect(() => {
+    const prev = lastRevision.current;
+    lastRevision.current = revision;
+    if (prev === revision || prev == null) return;
+    for (const c of monthReads.current.values()) c.abort();
+    for (const r of lossReads.current.values()) r.ctrl.abort();
+    monthReads.current.clear();
+    lossReads.current.clear();
+    started.current.clear();
+    setEpoch((n) => n + 1);
+  }, [revision]);
+
+  // Abort reads for months the pager has left (prefetches of the month just
+  // selected survive: they are now its read).
+  useEffect(() => {
+    for (const [k, c] of monthReads.current) {
+      if (k !== requestKey) {
+        c.abort();
+        monthReads.current.delete(k);
+      }
+    }
+    for (const [m, r] of lossReads.current) {
+      // Only an unfinished loss read is aborted; a settled one is cache.
+      if (m !== month && !r.done) {
+        r.ctrl.abort();
+        lossReads.current.delete(m);
+      }
+    }
     ensure(month);
-  }, [ensure, month]);
+  }, [ensure, month, requestKey, epoch]);
 
   const fresh = models[requestKey];
   const settled = fresh != null;
@@ -761,16 +858,22 @@ export function EarningsCalendar({
     });
   }, [settled, requestKey, month, current, ensure]);
 
-  const loss = fresh?.loss ?? null;
+  const error = errors[requestKey];
+  const lossReady = lossSettled[requestKey] === true;
   useEffect(() => {
-    onLossChange?.(
-      loss && fresh
-        ? { month: fresh.month, total: loss.total, missed: loss.missed }
+    if (!onLossChange) return;
+    if (error) {
+      onLossChange(null);
+      return;
+    }
+    if (!fresh || !lossReady) return; // still loading: keep the last figure
+    onLossChange(
+      fresh.loss
+        ? { month: fresh.month, total: fresh.loss.total, missed: fresh.loss.missed }
         : null,
     );
-  }, [loss, fresh, onLossChange]);
+  }, [error, fresh, lossReady, onLossChange]);
 
-  const error = errors[requestKey];
   // A failed month shows an EMPTY grid of that month under the error, never
   // the last month's figures under the new label; the pager keeps working.
   const blank = useMemo(

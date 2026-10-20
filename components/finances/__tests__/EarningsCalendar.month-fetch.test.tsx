@@ -214,4 +214,149 @@ describe("EarningsCalendar month navigation", () => {
     expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0);
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  /** Loss reads carry one 1-a-day deal, so every month has a Money Lost figure. */
+  function lossBody() {
+    return {
+      earnings: [],
+      contentRows: [],
+      dealTargets: [
+        { campaignId: "deal-1", dailyVideos: 1, createdAt: "2026-01-01T09:00:00", archivedAt: null },
+      ],
+      platformAvgPerVideo: 5,
+    };
+  }
+  const isLoss = (input: RequestInfo | URL) =>
+    new URL(String(input), "http://localhost").searchParams.has("lossRates");
+
+  it("keeps reporting the last month's loss while the next month loads (no row collapse)", async () => {
+    const july = deferred();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (isLoss(input)) return Promise.resolve(json(lossBody()));
+      if (url.searchParams.get("start") === startOf("2026-07")) return july.promise.then((b) => json(b));
+      return Promise.resolve(json(payload(99, "August Deal")));
+    });
+    const onLossChange = vi.fn();
+    render(<EarningsCalendar onLossChange={onLossChange} />);
+    await waitFor(() =>
+      expect(onLossChange).toHaveBeenLastCalledWith(expect.objectContaining({ month: "2026-08" })),
+    );
+    const before = onLossChange.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("grid").getAttribute("aria-busy")).toBe("true");
+    // Not one null while busy: the parent keeps August's figure on screen.
+    expect(onLossChange.mock.calls.slice(before).some(([l]) => l === null)).toBe(false);
+
+    await act(async () => {
+      july.resolve(payload(12, "July Deal"));
+    });
+    await waitFor(() =>
+      expect(onLossChange).toHaveBeenLastCalledWith(expect.objectContaining({ month: "2026-07" })),
+    );
+    expect(onLossChange.mock.calls.slice(before).some(([l]) => l === null)).toBe(false);
+  });
+
+  it("dims the side panel and the stat row too, and hides today's nudge, while busy", async () => {
+    const july = deferred();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (isLoss(input)) return Promise.resolve(json(lossBody()));
+      if (url.searchParams.get("start") === startOf("2026-07")) return july.promise.then((b) => json(b));
+      return Promise.resolve(json(payload(99, "August Deal")));
+    });
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByTestId("loss-nudge")).toBeTruthy());
+    const nudge = screen.getByTestId("loss-nudge");
+    expect(nudge.getAttribute("aria-hidden")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(screen.getByText("This month").closest("[aria-busy='true']")).toBeTruthy();
+    expect(screen.getByText("Best day").closest("[aria-busy='true']")).toBeTruthy();
+    expect(nudge.getAttribute("aria-hidden")).toBe("true");
+    expect(nudge.className).toMatch(/\binvisible\b/);
+    // The pager itself is never dimmed.
+    expect(screen.getByText("Jul 2026").closest("[aria-busy='true']")).toBeNull();
+  });
+
+  it("re-reads the shown month when the parent's data changes, old figures kept on screen", async () => {
+    let august = 99;
+    const next = deferred();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      if (isLoss(input)) return Promise.resolve(json(lossBody()));
+      const url = new URL(String(input), "http://localhost");
+      if (url.searchParams.get("start") === startOf("2026-08") && august !== 99) {
+        return next.promise.then((b) => json(b));
+      }
+      return Promise.resolve(json(payload(99, "August Deal")));
+    });
+    const { rerender } = render(<EarningsCalendar revision={{ v: 1 }} />);
+    await waitFor(() => expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0));
+    expect(monthReads(fetchMock, "2026-08").length).toBe(1);
+
+    august = 140;
+    rerender(<EarningsCalendar revision={{ v: 2 }} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(monthReads(fetchMock, "2026-08").length).toBe(2);
+    // Stale on screen, no loader, no dimming while it revalidates.
+    expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
+
+    await act(async () => {
+      next.resolve(payload(140, "August Deal"));
+    });
+    await waitFor(() => expect(screen.getAllByText("$140.00").length).toBeGreaterThan(0));
+  });
+
+  it("reuses the month's loss read across a deal switch", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      Promise.resolve(json(isLoss(input) ? lossBody() : payload(99, "August Deal"))),
+    );
+    const { rerender } = render(<EarningsCalendar campaignId="deal-1" />);
+    await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
+    const augustLoss = () =>
+      fetchMock.mock.calls.filter(
+        ([u]) => isLoss(u) && new URL(String(u), "http://localhost").searchParams.get("end") ===
+          localMonthRange("2026-08").end.toISOString(),
+      ).length;
+    expect(augustLoss()).toBe(1);
+
+    rerender(<EarningsCalendar campaignId="deal-2" />);
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) =>
+          String(u).includes("campaignId=deal-2"),
+        ),
+      ).toBe(true),
+    );
+    expect(augustLoss()).toBe(1);
+  });
+
+  it("aborts the read for a month the pager has already left", async () => {
+    const signals: Record<string, AbortSignal | undefined> = {};
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (!isLoss(input) && url.searchParams.get("start") === startOf("2026-07")) {
+        signals.july = init?.signal ?? undefined;
+        return new Promise(() => undefined);
+      }
+      if (!isLoss(input) && url.searchParams.get("start") === startOf("2026-06")) {
+        return Promise.resolve(json(payload(7, "June Deal")));
+      }
+      return Promise.resolve(json(payload(99, "August Deal")));
+    });
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(signals.july?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(signals.july?.aborted).toBe(true);
+    await waitFor(() => expect(screen.getAllByText("$7.00").length).toBeGreaterThan(0));
+  });
 });

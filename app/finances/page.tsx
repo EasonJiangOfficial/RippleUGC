@@ -1103,6 +1103,9 @@ export default function FinancesPage() {
       <EarningsCalendar
         campaignId={campaignFilter || null}
         onLossChange={setMonthLoss}
+        // A new /api/finances payload (an earning added, views refreshed)
+        // drops the calendar's month cache and re-reads the shown month.
+        revision={data}
         overTime={
           unifiedChartData.length > 0 ? (
             <UnifiedEarningsChart

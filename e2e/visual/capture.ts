@@ -3447,16 +3447,31 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   {
-    // Owner, 2026-10-19: month arrows must not refresh the whole card. Mid
-    // navigation: label already Jul 2026, August's grid dimmed, panel kept.
+    // Owner, 2026-10-19: month arrows must not refresh the whole card. The
+    // REAL container, mid navigation: label already on last month, this
+    // month's figures dimmed under it, Money Lost row kept (no jump).
     slug: "finances-earnings-calendar-navigating",
-    path: "/review/harness/finances-earnings-calendar?state=navigating",
-    settleMs: 500,
+    path: "/review/harness/finances-earnings-calendar?state=live",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByTestId("money-lost-card").waitFor();
+      await page.getByRole("button", { name: "Previous month" }).click();
+      await page.locator("[role=grid][aria-busy=true]").waitFor();
+    },
   },
   {
-    slug: "finances-earnings-calendar-july",
-    path: "/review/harness/finances-earnings-calendar?state=july",
-    settleMs: 500,
+    // ...and once last month's read lands.
+    slug: "finances-earnings-calendar-prev-settled",
+    path: "/review/harness/finances-earnings-calendar?state=live",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByTestId("money-lost-card").waitFor();
+      await page.getByRole("button", { name: "Previous month" }).click();
+      await page.evaluate(() =>
+        (window as unknown as { __releaseCalendar: () => void }).__releaseCalendar(),
+      );
+      await page.locator("[role=grid]:not([aria-busy])").waitFor();
+    },
   },
   {
     slug: "finances-earnings-over-time",
