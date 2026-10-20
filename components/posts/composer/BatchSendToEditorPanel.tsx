@@ -354,7 +354,7 @@ export function BatchSendToEditorPanel({
   const referenceGaps = videos.filter(
     (v) => v.materialPaths.length > 0 && !referenceByRef[v.id],
   );
-  const referenceReady = !toPool || referenceGaps.length === 0;
+  const referenceReady = referenceGaps.length === 0;
 
   /**
    * ⛳ THE GATE IS NULL WHILE THE ACCESS FETCH IS IN FLIGHT — fail closed.
@@ -389,7 +389,7 @@ export function BatchSendToEditorPanel({
 
   const run = useCallback(
     async (only?: readonly string[]) => {
-      if (running || costUnavailable) return;
+      if (running || costUnavailable || !referenceReady) return;
       setRunning(true);
       setProgress(null);
       setPoolError(null);
@@ -480,9 +480,17 @@ export function BatchSendToEditorPanel({
                   (postId, file) => uploadEditAssetFile(postId, file),
                   (ref) => referenceByRef[ref],
                 )
-              : browserBatchSendDeps((postId, file) =>
-                  uploadEditAssetFile(postId, file),
-                )),
+              : {
+                  ...browserBatchSendDeps((postId, file) => uploadEditAssetFile(postId, file)),
+                  handOff: async (postId, editorUserId, ref, note) => {
+                    const wanted = referenceByRef[ref];
+                    if (!wanted) return "Pick a reference video before sending this video to an editor.";
+                    const failed = await attachPendingReference(postId, wanted);
+                    if (failed) return failed;
+                    return browserBatchSendDeps((id, file) => uploadEditAssetFile(id, file))
+                      .handOff(postId, editorUserId, ref, note);
+                  },
+                }),
           onProgress: setProgress,
         });
         // A retry re-runs ONLY the retryable failures, so its results REPLACE
@@ -501,7 +509,7 @@ export function BatchSendToEditorPanel({
         setProgress(null);
       }
     },
-    [running, costUnavailable, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef, notesByRef, poolNote],
+    [running, costUnavailable, referenceReady, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef, notesByRef, poolNote],
   );
 
   // ── Screen ③: what happened to each one ───────────────────────────────────
@@ -661,7 +669,7 @@ export function BatchSendToEditorPanel({
               return rest;
             })
           }
-          referenceRequired={toPool}
+          referenceRequired
           noteFor={toPool ? undefined : (id) => notesByRef[id] ?? ""}
           onNoteChange={
             toPool
@@ -738,7 +746,7 @@ export function BatchSendToEditorPanel({
           take some videos out and send the rest.
         </p>
       ) : null}
-      {toPool && !referenceReady && !nothingAssigned ? (
+      {!referenceReady && !nothingAssigned ? (
         <p
           className="mt-2 text-caption text-themed-muted"
           data-testid="batch-send-reference-missing"
@@ -746,7 +754,7 @@ export function BatchSendToEditorPanel({
           {referenceGaps.length === 1
             ? "One video still needs a reference."
             : `${referenceGaps.length} videos still need a reference.`}{" "}
-          {RIPPLE_POOL_LABEL} need a video to cut toward.
+          Each editor needs a video to cut toward.
         </p>
       ) : null}
       {/* VISIBLE TEXT, never a tooltip — the defect this area has shipped

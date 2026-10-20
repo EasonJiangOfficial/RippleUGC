@@ -1184,6 +1184,7 @@ export default function PostDetailPage() {
           {!scheduledWithFinalVideo && <div className="px-3 pb-3">
             <SendClipsToEditorButton
               postId={post.id}
+              referenceVideoId={post.referenceVideoId}
               status={post.status}
               creativePhase={post.creativePhase}
               job={{

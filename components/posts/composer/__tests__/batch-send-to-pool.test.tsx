@@ -332,6 +332,27 @@ describe("what the press costs, said before the press", () => {
       .toBe(false);
   });
 
+  it("also blocks a named editor until every sendable video has a reference", async () => {
+    serve(METERED(1000), {
+      sendClips: {
+        allowed: true,
+        hasAssignedEditor: true,
+        poolEligible: false,
+        editors: [{ userId: "editor-1", name: "Priya" }],
+        editorName: "Priya",
+        defaultEditorUserId: "editor-1",
+      },
+      autoEditing: { enabled: true },
+      remainingPostsToday: null,
+    });
+    render(panel());
+    await buildBoard(1);
+    expect(await screen.findByTestId("batch-send-reference-missing")).toBeTruthy();
+    expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled).toBe(true);
+    await pickReferenceOnEveryCard();
+    expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled).toBe(false);
+  });
+
   /**
    * ⛔ THE STRONGER HALF OF THE SAME RULE, and it did not exist before: with
    * ONE box for the whole batch there was no such thing as a partly-referenced
@@ -367,6 +388,35 @@ describe("what the press costs, said before the press", () => {
 });
 
 describe("the transport, which is the only thing that can charge", () => {
+  it.each([false, true])("attaches a named editor's reference before HAND_OFF and stops on attach failure (fail=%s)", async (failReference) => {
+    const mutations: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const access = {
+      sendClips: { allowed: true, hasAssignedEditor: true, poolEligible: false, editors: [{ userId: "editor-1", name: "Priya" }], editorName: "Priya", defaultEditorUserId: "editor-1" },
+      autoEditing: { enabled: true }, remainingPostsToday: null,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method) mutations.push({ url, body: JSON.parse(String(init.body)) });
+      const reference = url.includes("/reference-video");
+      return {
+        ok: !(reference && failReference), status: reference && failReference ? 400 : 200,
+        json: async () => url === "/api/posts/draft" ? { id: "named-post" }
+          : reference ? { error: "Reference rejected" }
+          : url.includes("/credits/balance") ? METERED(1000) : access,
+      } as unknown as Response;
+    }));
+    const onSent = vi.fn();
+    render(<BatchSendToEditorPanel onSent={onSent} onCancel={() => {}} />);
+    await buildBoard(1);
+    await pickReferenceOnEveryCard();
+    await act(async () => { fireEvent.click(screen.getByTestId("batch-send-submit")); });
+    await waitFor(() => expect(onSent).toHaveBeenCalledOnce());
+    expect(mutations.map((call) => call.url)).toEqual(failReference
+      ? ["/api/posts/draft", "/api/posts/named-post/reference-video"]
+      : ["/api/posts/draft", "/api/posts/named-post/reference-video", "/api/posts/named-post"]);
+    if (!failReference) expect(mutations[2]!.body).toMatchObject({ footageAction: "HAND_OFF", handOffEditorUserId: "editor-1" });
+  });
+
   const upload = vi.fn(async () => ({}));
 
   beforeEach(() => upload.mockClear());

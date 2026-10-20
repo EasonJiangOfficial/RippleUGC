@@ -96,13 +96,14 @@ function withoutProvider(ui: ReactNode) {
 
 function batchRow() {
   return (
-    <SendClipsToEditorButton postId="p1" creativePhase="FILMING" hasVideo />
+    <SendClipsToEditorButton referenceVideoId="ref-1" postId="p1" creativePhase="FILMING" hasVideo />
   );
 }
 
 function singlePanel() {
   return (
     <SendClipsToEditorButton
+          referenceVideoId="ref-1"
       postId="p1"
       creativePhase="FILMING"
       hasVideo
@@ -252,6 +253,7 @@ describe("no video yet — the plan-flow case that used to render NOTHING", () =
     render(
       withProvider(
         <SendClipsToEditorButton
+          referenceVideoId="ref-1"
           postId="p1"
           creativePhase="NOT_STARTED"
           hasVideo={false}

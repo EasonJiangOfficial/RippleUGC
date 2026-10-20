@@ -120,12 +120,12 @@ it("stops pool send before HAND_OFF, opens the reference picker, and preserves c
   await u.click(screen.getByRole("button", { name: "Test handoff" }));
   await waitFor(() => expect(state.result).toBeNull());
 });
-it("keeps the reference optional for an assigned editor", async () => {
+it("requires a reference for an assigned editor too", async () => {
   state.recipient = "assigned-editor";
   const u = await clips();
   await u.click(screen.getByRole("button", { name: "Test handoff" }));
-  await waitFor(() => expect(state.result).toBeNull());
+  await waitFor(() => expect(state.result).toMatch(/Choose a reference video/));
   expect(
     screen.queryByRole("button", { name: "Pick reference fixture" }),
-  ).not.toBeInTheDocument();
+  ).toBeInTheDocument();
 });

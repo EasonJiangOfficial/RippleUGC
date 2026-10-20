@@ -165,6 +165,7 @@ function feedbackPost(overrides: Record<string, unknown> = {}) {
     footageApprovedAt: null,
     scheduledAt: null,
     videoId: "vid-1",
+    referenceVideoId: "ref-1",
     // The editor's delivered cut. The ledger row stamps it as
     // `supersededVideoId` so this round's cut stays identifiable once the next
     // delivery overwrites `editedVideoId`.
@@ -198,6 +199,7 @@ beforeEach(() => {
     editRevisionCount: 2,
     scheduledAt: null,
     sortOrder: 0,
+    referenceVideoId: "ref-1",
   });
 });
 
@@ -385,6 +387,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       editorState: "NOT_STARTED",
       scheduledAt: null,
       sortOrder: 0,
+      referenceVideoId: "ref-1",
     });
 
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
@@ -587,6 +590,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       footageApprovedAt: new Date(),
       scheduledAt: null,
       sortOrder: 0,
+      referenceVideoId: "ref-1",
     });
 
     const res = await PATCH(makeReq({ footageAction: "APPROVE" }), { params });
@@ -607,6 +611,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       creativePhase: "FEEDBACK",
       scheduledAt: null,
       sortOrder: 0,
+      referenceVideoId: "ref-1",
     });
 
     const res = await PATCH(makeReq({ description: "Updated caption" }), { params });
@@ -649,6 +654,7 @@ describe("PATCH /api/posts/[id] — HAND_OFF names the editor", () => {
       editRevisionCount: 0,
       scheduledAt: null,
       sortOrder: 0,
+      referenceVideoId: "ref-1",
     });
   });
 

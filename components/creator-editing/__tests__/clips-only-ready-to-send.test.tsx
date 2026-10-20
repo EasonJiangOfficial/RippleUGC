@@ -34,6 +34,7 @@ const CLIPS_ONLY = {
   editStartedAt: null,
   editorDeliveredAt: null,
   videoId: null,
+  referenceVideoId: "reference-1",
   editedVideo: null,
   editedVideoUrl: null,
   campaignLogo: null,

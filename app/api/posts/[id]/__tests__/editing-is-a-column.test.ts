@@ -106,6 +106,7 @@ function selfEditedPost(overrides: Record<string, unknown> = {}) {
     editRevisionCount: 0,
     scheduledAt: null,
     videoId: "vid-1",
+    referenceVideoId: "ref-1",
     editedVideoId: null,
     editorDeliveredAt: null,
     editClaimDueAt: null,
@@ -247,6 +248,26 @@ describe("PATCH /api/posts/[id] — Editing is an ordinary column", () => {
 });
 
 describe("PATCH /api/posts/[id] — HAND_OFF is gated on the job, never the column", () => {
+  it.each([null, "", "  "])("refuses a named send without a reference (%s), with no write or notification", async (referenceVideoId) => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(selfEditedPost({ referenceVideoId }));
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: SAM }), { params });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/reference video/i);
+    expect(writes()).toHaveLength(0);
+    expect(notifyEditorsMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a reference detached after the first read but before the locked write", async () => {
+    prismaMock.scheduledPost.findUnique.mockImplementation(async (args: { select?: Record<string, unknown> }) =>
+      args?.select?.plannedEditRequests
+        ? selfEditedPost({ referenceVideoId: null })
+        : prismaMock.scheduledPost.update(args),
+    );
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF", handOffEditorUserId: SAM }), { params });
+    expect(res.status).toBe(409);
+    expect(writes()).toHaveLength(0);
+    expect(notifyEditorsMock).not.toHaveBeenCalled();
+  });
   it.each(["FILMING", "EDITING"])(
     "sends from a plain %s card: 200, moves to EDITING, stamps the claim clock, notifies once",
     async (column) => {

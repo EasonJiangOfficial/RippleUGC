@@ -139,6 +139,7 @@ describe("PATCH /api/posts/[id] — editor/VA notification wiring", () => {
       creativePhase: "FILMING",
       scheduledAt: null,
       videoId: "vid-1",
+      referenceVideoId: "reference-1",
       campaignId: null,
       publishJobId: null,
       warmupScheduled: false, publishTransport: null,
@@ -152,6 +153,7 @@ describe("PATCH /api/posts/[id] — editor/VA notification wiring", () => {
       creativePhase: "EDITING",
       scheduledAt: null,
       sortOrder: 0,
+      referenceVideoId: "reference-1",
     });
 
     // The hand-off, NOT a phase-only PATCH. A planner label used to reach this

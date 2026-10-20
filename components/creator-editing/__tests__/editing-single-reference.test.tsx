@@ -278,13 +278,11 @@ describe("what reaches the server when the creator presses send", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("lets a NAMED editor through with no reference, because that rail is free", async () => {
+  it("requires a reference for a named editor and the default destination", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    // A hand-off to the org's own editor raises no EditRequest at all, so
-    // demanding a reference here would refuse a send the server accepts.
-    expect(await call(null, "editor-1")).toBeNull();
-    expect(await call(null, null)).toBeNull();
+    expect(await call(null, "editor-1")).toContain("Pick a reference video first");
+    expect(await call(null, null)).toContain("Pick a reference video first");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

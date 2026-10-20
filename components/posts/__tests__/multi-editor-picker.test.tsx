@@ -104,6 +104,7 @@ function mount(ui: ReactNode) {
 function panel() {
   return (
     <SendClipsToEditorButton
+          referenceVideoId="ref-1"
       postId="p1"
       creativePhase="FILMING"
       hasVideo
@@ -158,7 +159,7 @@ describe("two orgs, two editors", () => {
   it("the planner ROW gets the same choice", async () => {
     stubServer([SAM, RILEY], SAM.userId);
     mount(
-      <SendClipsToEditorButton postId="p1" creativePhase="FILMING" hasVideo />,
+      <SendClipsToEditorButton referenceVideoId="ref-1" postId="p1" creativePhase="FILMING" hasVideo />,
     );
     expect(await screen.findByTestId("send-clips-editor-picker")).toBeTruthy();
   });
@@ -228,6 +229,7 @@ describe("no surface names one editor while another is selected", () => {
     mount(
       <RawClipsArea postId="p1">
         <SendClipsToEditorButton
+          referenceVideoId="ref-1"
           postId="p1"
           creativePhase="FILMING"
           hasVideo
@@ -254,6 +256,7 @@ describe("no surface names one editor while another is selected", () => {
     mount(
       <RawClipsArea postId="p1">
         <SendClipsToEditorButton
+          referenceVideoId="ref-1"
           postId="p1"
           creativePhase="FILMING"
           hasVideo

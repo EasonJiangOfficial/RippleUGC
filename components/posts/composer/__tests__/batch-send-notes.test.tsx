@@ -23,7 +23,7 @@ vi.mock("@/components/posts/InspirationPickerPanel", () => ({
       <button
         type="button"
         data-testid="stub-pick-reference"
-        onClick={() => onPickOnly?.({ kind: "catalogue", type: "LIBRARY", referenceVideoId: `ref-${++pickSeq}`, snapshot: { title: `Reference ${pickSeq}` } })}
+        onClick={() => onPickOnly?.({ kind: "catalogue", type: "TREND_VIDEO", referenceVideoId: `ref-${++pickSeq}`, snapshot: { title: `Reference ${pickSeq}` } })}
       >
         Pick
       </button>
@@ -99,6 +99,10 @@ describe("Several, named editor: one note per video", () => {
     const calls = serve(NAMED);
     render(<BatchSendToEditorPanel onSent={() => {}} onCancel={() => {}} />);
     await buildBoard(2);
+    for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("[data-testid^='batch-pick-reference-']"))) {
+      await act(async () => { fireEvent.click(button); });
+      await act(async () => { fireEvent.click(screen.getByTestId("stub-pick-reference")); });
+    }
     const notes = cardNotes();
     expect(notes).toHaveLength(2);
     expect(screen.queryByTestId("batch-send-pool-note")).toBeNull();

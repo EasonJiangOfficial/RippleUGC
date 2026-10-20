@@ -133,6 +133,7 @@ function filmingPostInCampaign(campaignId: string | null) {
     editRevisionCount: 0,
     scheduledAt: null,
     videoId: "vid-1",
+    referenceVideoId: "ref-1",
     campaignId,
     publishJobId: null,
     warmupScheduled: false, publishTransport: null,

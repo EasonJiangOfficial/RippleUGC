@@ -37,11 +37,13 @@ export function SendClipsToEditorButton({
   creativePhase,
   job,
   hasVideo,
+  referenceVideoId,
   brandId,
   size = "row",
   costNote = true,
   onUpdated,
   beforeHandOff,
+  onChooseReference,
 }: {
   readonly postId: string | null;
   readonly videoIdToAttach?: string | null;
@@ -61,6 +63,10 @@ export function SendClipsToEditorButton({
    */
   readonly job?: Omit<SendClipsRow, "status">;
   readonly hasVideo: boolean;
+  /** Current post reference, or a pending reference that beforeHandOff will attach. */
+  readonly referenceVideoId?: string | null;
+  /** Open this surface's reference picker without discarding its upload state. */
+  readonly onChooseReference?: () => void;
   /**
    * The post's campaign org (`campaign.brandId`). Scopes the gate to the SAME
    * org the server HAND_OFF scopes it to (app/api/posts/[id]/route.ts), so an
@@ -88,8 +94,8 @@ export function SendClipsToEditorButton({
    *
    * Resolves with a sentence to ABORT (shown exactly where a server refusal
    * would be), or `null` to carry on. It is handed the destination the creator
-   * chose in THIS control's own picker, because the requirement is per rail:
-   * a named editor needs no reference, Ripple's pool does.
+   * chose in THIS control's own picker. Every destination requires a reference;
+   * pending references must be attached before sending.
    *
    * ⚠️ It must not spend anything and must not hand off. This is the same
    * shape `videoIdToAttach` already has (a PATCH before the PATCH), kept as a
@@ -230,7 +236,7 @@ export function SendClipsToEditorButton({
     // notifies every assigned editor, which is the pre-2026-08-19 behaviour
     // and still correct. A POOL send always HAS an id, because the pool option
     // is itself a destination entry.
-    if (!access.allowed || pending || inFlight.current) return;
+    if (!access.allowed || pending || inFlight.current || !referenceVideoId?.trim()) return;
     inFlight.current = true;
     const owner = { postId };
     requestOwner.current = owner;
@@ -274,6 +280,10 @@ export function SendClipsToEditorButton({
           setError(refused);
           return;
         }
+      }
+      if (!referenceVideoId?.trim()) {
+        setError("Add a reference video before sending clips to an editor.");
+        return;
       }
       const res = await fetch(`/api/posts/${id}`, {
         method: "PATCH",
@@ -386,7 +396,9 @@ export function SendClipsToEditorButton({
     onUpdated,
     pending,
     postId,
+    referenceVideoId,
     refreshAwaiting,
+    referenceVideoId,
     toast,
     videoIdToAttach,
   ]);
@@ -451,7 +463,12 @@ export function SendClipsToEditorButton({
     hasAssignedEditor: true,
     hasVideo: hasUsableFootage,
   });
-  const disabled = pending || reason !== null;
+  const missingReference = !referenceVideoId?.trim();
+  const referenceReason = missingReference
+    ? "Add a reference video before sending clips to an editor."
+    : null;
+  const refusal = reason ?? referenceReason;
+  const disabled = pending || refusal !== null;
   /**
    * ⛳ THE PRICE, ON THE CONTROL THAT SPENDS IT (owner, 2026-08-27: *"you need
    * to mention the cost of editing in all these surfaces involvign sendign
@@ -546,8 +563,8 @@ export function SendClipsToEditorButton({
           variant="secondary"
           className="h-auto min-h-9 whitespace-normal py-2 text-center"
           disabled={disabled}
-          title={reason ?? undefined}
-          aria-describedby={reason ? reasonId : undefined}
+          title={refusal ?? undefined}
+          aria-describedby={refusal ? reasonId : undefined}
           onClick={() => void run()}
           data-testid="send-clips-to-editor"
         >
@@ -564,6 +581,16 @@ export function SendClipsToEditorButton({
             "Costs 4 credits, taken when it is sent" is false on a NAMED
             editor, who is free. See the `cost` docblock above. */}
         {toPool && costNote ? <EditCostNote testId="send-clips-cost"/> : null}
+        {missingReference ? (
+          <div className="text-xs text-themed-muted" data-testid="send-clips-reference-missing">
+            <p>Add a reference video before sending clips to an editor.</p>
+            {onChooseReference ? (
+              <button type="button" className="mt-1 text-[var(--link)] hover:underline" onClick={onChooseReference}>Choose a reference video</button>
+            ) : postId ? (
+              <a className="mt-1 inline-block text-[var(--link)] hover:underline" href={`/posts/create?tab=planner&post=${encodeURIComponent(postId)}`}>Add a reference in the planner</a>
+            ) : null}
+          </div>
+        ) : null}
         {/* ── THE REFUSAL: OFF SCREEN, STILL ANNOUNCED ──────────────────────
             Owner, 2026-08-31, from a screenshot: the grey sentence under this
             button ("Attach your clips to this post first…") is gone.
@@ -579,13 +606,13 @@ export function SendClipsToEditorButton({
             ⛔ Do not delete the span, and do not make `sendClipsRefusalReason`
             return null: `disabled` above is `reason !== null`, so a null
             reason ENABLES a button the server refuses. Only the pixels went. */}
-        {reason ? (
+        {refusal ? (
           <span
             id={reasonId}
             data-testid="send-clips-refusal-reason"
             className="sr-only"
           >
-            {reason}
+            {refusal}
           </span>
         ) : null}
         {error ? (
@@ -603,7 +630,7 @@ export function SendClipsToEditorButton({
       <button
         type="button"
         disabled={disabled}
-        title={reason ?? undefined}
+        title={refusal ?? undefined}
         onClick={() => void run()}
         data-testid="send-clips-to-editor"
         className="inline-flex items-center gap-1 rounded-md bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-2 py-1 text-[11px] font-medium text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_25%,transparent)] disabled:opacity-50 dark:text-[var(--link)]"
@@ -611,6 +638,7 @@ export function SendClipsToEditorButton({
         <Send className="h-3 w-3" aria-hidden />
         {label}
       </button>
+      {missingReference ? <span className="text-[10px] text-themed-muted">Add a reference video first.</span> : null}
       {error ? <span className="text-[10px] text-[var(--color-danger)]">{error}</span> : null}
     </div>
   );
