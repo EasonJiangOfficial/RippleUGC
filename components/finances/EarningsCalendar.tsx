@@ -1062,6 +1062,7 @@ export function EarningsCalendar({
     );
     lossParams.set("end", end.toISOString());
     lossParams.set("lossRates", "1");
+    lossParams.set("activeDeals", "1");
     const ctrl = new AbortController();
     const read = fetch(`/api/finances?${lossParams}`, { signal: ctrl.signal })
       .then((res) => (res.ok ? (res.json() as Promise<LossPayload>) : null))
@@ -1093,6 +1094,7 @@ export function EarningsCalendar({
       const params = new URLSearchParams();
       params.set("start", start.toISOString());
       params.set("end", end.toISOString());
+      params.set("activeDeals", "1");
       if (campaignId) params.set("campaignId", campaignId);
       // Projected income rides THIS read (the same additive projection block
       // the Finances page asks for): one server computation per month, and

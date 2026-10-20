@@ -163,6 +163,14 @@ describe("GET /api/finances — impersonation tenant scope", () => {
     expect(postArgs.where.connectedAccountId.in).toEqual(["acct-A"]);
   });
 
+  it("calendar active-deal lens retains the impersonation org boundary", async () => {
+    const res = await GET(new NextRequest("http://localhost/api/finances?activeDeals=1"));
+    const body = await res.json();
+    expect(body.summary.totalEarned).toBe(10);
+    expect(body.campaigns).toEqual([{ id: "campA", name: "Brand A" }]);
+    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccountId.in).toEqual(["acct-A"]);
+  });
+
   it("R2-2: admits a standalone-master replica of the bound org; denies personal + foreign-master replicas", async () => {
     mockPrisma.masterRows.mockResolvedValue([
       { id: "masterA", brandId: null, userId: ORG_A },
