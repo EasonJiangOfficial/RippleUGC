@@ -153,6 +153,20 @@ describe("buildProjection over a bounded month", () => {
     expect(p.totals.projected).toBe(270);
   });
 
+  // Review F6 (2026-10-20, round 3): the campaign page's outlook
+  // (CampaignIncomeOutlook, projGranularity=month) reads the deal's OWN
+  // byCampaign line. A deal archived this month now gets a prorated line
+  // there, matching /finances, where before it had none.
+  it("the campaign-page outlook's line for a deal archived this month is prorated to its archive", async () => {
+    const p = await run(new Date("2026-07-10T00:00:00.000Z"), {
+      projStart: new Date("2026-07-01T00:00:00.000Z"),
+      projEnd: new Date("2026-07-31T23:59:59.999Z"),
+    });
+    const line = p.byCampaign.find((l) => l.campaignId === "camp1");
+    expect(line?.projected).toBe(270);
+    expect(line?.maxPosts).toBe(27);
+  });
+
   it("lifetime ('all') still skips archived deals", async () => {
     const p = await buildProjection({
       userId: CID,

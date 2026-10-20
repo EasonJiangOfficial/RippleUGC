@@ -329,7 +329,10 @@ describe("EarningsCalendar month navigation", () => {
     expect(screen.getByText("Jul 2026").closest("[aria-busy='true']")).toBeNull();
   });
 
-  it("re-reads the shown month when the parent's data changes, old figures kept on screen", async () => {
+  // Review F7 (2026-10-20, round 3): the old figures are PRE-EDIT, so the
+  // re-read draws the month as pending (placeholders), never the stale
+  // numbers with no busy state. Still no full-card loader.
+  it("re-reads the shown month when the parent's data changes, pending (not stale) until it lands", async () => {
     let august = 99;
     const next = deferred();
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
@@ -350,10 +353,11 @@ describe("EarningsCalendar month navigation", () => {
       await Promise.resolve();
     });
     expect(monthReads(fetchMock, "2026-08").length).toBe(2);
-    // Stale on screen, no loader, no placeholders while it revalidates.
-    expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0);
+    // Pre-edit figures are not shown; placeholders mark it busy; no loader.
+    expect(screen.queryAllByText("$99.00")).toHaveLength(0);
     expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
-    expect(screen.queryAllByTestId("figure-pending")).toHaveLength(0);
+    expect(screen.queryAllByTestId("figure-pending").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("calendar-stat-row").getAttribute("aria-busy")).toBe("true");
 
     await act(async () => {
       next.resolve(payload(140, "August Deal"));
@@ -554,7 +558,10 @@ describe("EarningsCalendar month navigation", () => {
   });
 
   // ═══ Review fixes (2026-10-20, second round) ═════════════════════════════
-  it("the side panel holds one shape across months below lg (nudge slot, fixed deal list)", async () => {
+  // Review round 3 F4 (2026-10-20): below lg the held slots were visible
+  // dead bands, so a settled month holds nothing and the deal list sizes to
+  // its rows there (fixed height from lg only).
+  it("a settled month holds no invisible slots; the deal list is fixed-height from lg only", async () => {
     const two = payload(99, "August Deal");
     two.campaignEarnings = [
       { campaignId: "deal-1", campaignName: "August Deal", bonusDelta: 0, totalEarned: 60 },
@@ -569,21 +576,21 @@ describe("EarningsCalendar month navigation", () => {
     });
     render(<EarningsCalendar />);
     await waitFor(() => expect(screen.getByTestId("loss-nudge")).toBeTruthy());
-    expect(screen.getByTestId("deal-list").className).toContain("h-[5.5rem]");
+    const listClasses = screen.getByTestId("deal-list").className.split(/\s+/);
+    expect(listClasses).toContain("lg:h-[5.5rem]");
+    expect(listClasses).toContain("max-h-[5.5rem]");
+    expect(listClasses).not.toContain("h-[5.5rem]");
     expect(screen.queryByTestId("loss-nudge-hold")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
     await waitFor(() => expect(screen.getAllByText("$12.00").length).toBeGreaterThan(0));
     await waitFor(() => expect(screen.getByText("Lost in Jul 2026").parentElement?.textContent).toMatch(/\$/));
-    // No nudge on a past month, but its slot is held on phones only.
+    // No nudge on a past month, and no invisible slot for it.
     expect(screen.queryByTestId("loss-nudge")).toBeNull();
-    const hold = screen.getByTestId("loss-nudge-hold");
-    expect(hold.className).toContain("invisible");
-    expect(hold.className).toContain("lg:hidden");
-    expect(hold.getAttribute("aria-hidden")).toBe("true");
-    // The solo deal's list is not drawn, its space held on phones only.
+    expect(screen.queryByTestId("loss-nudge-hold")).toBeNull();
+    // The solo deal's list is not drawn, and no space is held for it.
     expect(screen.queryByTestId("deal-list")).toBeNull();
-    expect(screen.getByTestId("deals-hold").className).toBe("invisible lg:hidden");
+    expect(screen.queryByTestId("deals-hold")).toBeNull();
   });
 
   it("while the current month is pending after a deal switch, the held nudge carries no other scope's amount", async () => {
@@ -633,5 +640,60 @@ describe("EarningsCalendar month navigation", () => {
     expect(screen.queryByText("By UGC Deal")).toBeNull();
     expect(screen.queryByText("Second Deal")).toBeNull();
     expect(screen.queryByTestId("deals-hold")).toBeNull();
+  });
+
+  // ═══ Review round 3 (2026-10-20) ═════════════════════════════════════════
+  it("F7: after a revision the carried-over loss estimate and nudge wait for the new read", async () => {
+    let lossDone = true;
+    const nextLoss = deferred();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      if (isLoss(input)) {
+        return lossDone ? Promise.resolve(json(lossBody())) : nextLoss.promise.then((b) => json(b));
+      }
+      return Promise.resolve(json(payload(99, "August Deal")));
+    });
+    const { rerender } = render(<EarningsCalendar revision={1} />);
+    await waitFor(() => expect(screen.getByTestId("loss-nudge")).toBeTruthy());
+    lossDone = false;
+    rerender(<EarningsCalendar revision={2} />);
+    await waitFor(() => expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0));
+    // The month landed, the loss has not: no pre-edit -$120.00, no nudge.
+    const lost = screen.getByText("Lost this month").parentElement as HTMLElement;
+    expect(lost.textContent).not.toContain("$120.00");
+    expect(within(lost).getByTestId("figure-pending")).toBeTruthy();
+    expect(screen.queryByTestId("loss-nudge")).toBeNull();
+    await act(async () => {
+      nextLoss.resolve(lossBody());
+    });
+    await waitFor(() => expect(screen.getByTestId("loss-nudge")).toBeTruthy());
+  });
+
+  it("F7b: a past month's Avg row names its month, like Lost and By UGC Deal", async () => {
+    route({ "2026-07": () => Promise.resolve(json(payload(12, "July Deal"))) });
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByText("Avg / video")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    await waitFor(() => expect(screen.getByText("Avg / video in Jul 2026")).toBeTruthy());
+    expect(screen.queryByText("Avg / video")).toBeNull();
+  });
+
+  it("F6b: a day's header wraps, so the count never runs into the cell border at 390", async () => {
+    route({});
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0));
+    const cell = screen.getByRole("gridcell", { name: /^2026-08-03/ });
+    const header = cell.firstElementChild as HTMLElement;
+    expect(header.className.split(/\s+/)).toContain("flex-wrap");
+  });
+
+  it("F5b: the loss estimate says it includes CPM and bonuses; the projection says base pay only", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      Promise.resolve(json(isLoss(input) ? lossBody() : payload(99, "August Deal"))),
+    );
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByText("Lost this month")).toBeTruthy());
+    const rowEl = screen.getByText("Lost this month").closest("[title]") as HTMLElement;
+    expect(rowEl.getAttribute("title")).toMatch(/CPM and bonuses included/);
+    expect(rowEl.getAttribute("title")).toMatch(/base pay only/);
   });
 });

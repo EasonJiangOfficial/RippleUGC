@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/shadcn/card";
 import {
@@ -447,6 +447,14 @@ function BrandEarningsSummary({
   );
 }
 
+/** Summary-row columns by card count: no card ever sits alone on a row. */
+const SUMMARY_COLS: Record<number, string> = {
+  1: "",
+  2: "sm:grid-cols-2",
+  3: "sm:grid-cols-3",
+  4: "sm:grid-cols-2 lg:grid-cols-4",
+};
+
 export default function FinancesPage() {
   const router = useRouter();
   const toast = useToast();
@@ -510,7 +518,21 @@ export default function FinancesPage() {
    * and re-read it (review F4, 2026-10-20).
    */
   const [calendarRevision, setCalendarRevision] = useState(0);
+  /**
+   * The selection a payload answers. `data` belongs to `dataKey`; while it
+   * differs from the live selection (a switch in flight, or one that failed)
+   * no figure from `data` is shown under the new label (review, 2026-10-20).
+   */
+  const selectionKey = [campaignFilter, timePeriod, customStart, customEnd].join("|");
+  const [dataKey, setDataKey] = useState<string | null>(null);
+  /** Only the latest page read may write `data` or clear `isLoading`. */
+  const latestRead = useRef(0);
   const fetchFinances = ({ mutated = false }: { mutated?: boolean } = {}) => {
+    // The data changed when the caller's mutation succeeded, not when this
+    // refetch does: the calendar re-reads even if the page read fails.
+    if (mutated) setCalendarRevision((n) => n + 1);
+    const seq = ++latestRead.current;
+    const key = selectionKey;
     const params = new URLSearchParams();
     if (campaignFilter) params.set("campaignId", campaignFilter);
     // Time window is applied SERVER-SIDE: the aggregate view bonus must be
@@ -552,18 +574,22 @@ export default function FinancesPage() {
         return res.json();
       })
       .then((d) => {
+        if (seq !== latestRead.current) return;
         setData(d);
+        setDataKey(key);
         setLoadError(null);
-        if (mutated) setCalendarRevision((n) => n + 1);
       })
       .catch((err) => {
+        if (seq !== latestRead.current) return;
         const message = err?.message || "We couldn't load your earnings.";
         setLoadError(message);
         // The toast is what a REFRESH failure has to lean on: the inline
         // error below only renders when there is nothing to show.
         toast.error(message);
       })
-      .finally(() => setIsLoading(false));
+      .finally(() => {
+        if (seq === latestRead.current) setIsLoading(false);
+      });
   };
 
   // ── Per-campaign pay structure (inline editing) ────────────────────────
@@ -905,6 +931,17 @@ export default function FinancesPage() {
     );
   }
 
+  // `data` answers an older selection: a switch is in flight (`isLoading`),
+  // or it failed. Busy: every data-driven section is marked aria-busy and
+  // dimmed, the top cards wait. Unavailable: no old figure under the new
+  // label at all, just the error and a retry (review, 2026-10-20).
+  const busy = isLoading;
+  const unavailable = !isLoading && dataKey !== selectionKey;
+  const regionProps = {
+    "aria-busy": busy || undefined,
+    className: busy ? "pointer-events-none select-none opacity-50 transition-opacity" : "transition-opacity",
+  };
+
   const selectedCampaignName = campaignFilter
     ? data.campaigns.find((c) => c.id === campaignFilter)?.name ?? "Unknown"
     : "All UGC Deals";
@@ -951,16 +988,22 @@ export default function FinancesPage() {
   // No missed-earnings card: the calendar side panel ("Lost this month") is
   // its only home.
   // Profit joins this row instead of sitting alone in a row of its own.
-  const stats: Array<{
+  //
+  // This Month is the calendar's own scope (same month bounds, same deal,
+  // same buildProjection): its "Projected income" and "Income earned so far"
+  // are the home, so the top row drops its Earned / Projected cards then.
+  const monthScope = timePeriod === "month";
+  const allStats: Array<{
     label: string;
     value: string;
     icon: typeof DollarSign;
     meaning: "money" | "performance" | "content";
     negative?: boolean;
+    calendarHome?: boolean;
   }> =
     incomeView === "current"
       ? [
-          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
+          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const, calendarHome: true },
           { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, meaning: "performance" as const },
           { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, meaning: "content" as const },
           ...profitStats,
@@ -968,8 +1011,8 @@ export default function FinancesPage() {
       : [
           // Named for the picked period: the calendar's "Projected income" /
           // "Income earned so far" are the displayed MONTH's (D4, review).
-          { label: `Projected · ${selectedTimeName}`, value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, meaning: "performance" as const },
-          { label: `Earned · ${selectedTimeName}`, value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
+          { label: `Projected · ${selectedTimeName}`, value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, meaning: "performance" as const, calendarHome: true },
+          { label: `Earned · ${selectedTimeName}`, value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const, calendarHome: true },
           { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, meaning: "content" as const },
           {
             label: "Avg Base Pay / Post",
@@ -981,6 +1024,7 @@ export default function FinancesPage() {
             meaning: "money" as const,
           },
         ];
+  const stats = monthScope ? allStats.filter((st) => !st.calendarHome) : allStats;
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -1059,7 +1103,7 @@ export default function FinancesPage() {
         data-testid="summary-row"
         // Three cards (no Profit: expenses private or not loaded) go three
         // across from sm, so no card sits alone on a row of its own.
-        className={`grid grid-cols-1 gap-4 ${stats.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2 lg:grid-cols-4"}`}
+        className={`grid grid-cols-1 gap-4 ${SUMMARY_COLS[stats.length] ?? SUMMARY_COLS[4]}`}
       >
         {stats.map((stat, i) => (
           <motion.div
@@ -1082,12 +1126,14 @@ export default function FinancesPage() {
               </div>
               <p
                 className={`text-xl sm:text-2xl font-bold truncate tabular-nums ${stat.negative ? "text-[var(--color-danger)]" : "text-themed"}`}
-                title={isLoading ? undefined : stat.value}
-                aria-busy={isLoading || undefined}
+                title={busy || unavailable ? undefined : stat.value}
+                aria-busy={busy || undefined}
               >
                 {/* A refetch keeps the page mounted: never the last period's
                     figure under the newly picked period's label. */}
-                {isLoading ? (
+                {unavailable ? (
+                  "—"
+                ) : busy ? (
                   <span
                     aria-hidden
                     data-testid="stat-pending"
@@ -1110,7 +1156,14 @@ export default function FinancesPage() {
         // drops the calendar's month cache and re-reads the shown month.
         revision={calendarRevision}
         overTime={
-          unifiedChartData.length > 0 ? (
+          unavailable ? (
+            <ChartEmpty
+              message={loadError ?? "We couldn't load your earnings."}
+              hint="Pick the period again to retry."
+            />
+          ) : (
+          <div {...regionProps} data-testid="over-time-region">
+          {unifiedChartData.length > 0 ? (
             <UnifiedEarningsChart
               data={unifiedChartData}
               view={incomeView}
@@ -1156,6 +1209,8 @@ export default function FinancesPage() {
               message="No earnings in this window"
               hint="Widen the range to reach older posts."
             />
+          )}
+          </div>
           )
         }
       />
@@ -1304,6 +1359,22 @@ export default function FinancesPage() {
 
       </div>
 
+      {unavailable && (
+        <Card role="alert" data-testid="selection-unavailable" className="p-8 text-center">
+          <p className="text-themed">
+            {loadError ?? "We couldn't load your earnings."}
+          </p>
+          <p className="mt-1 text-sm text-themed-muted">
+            Nothing is shown for {selectedCampaignName} · {selectedTimeName} until it loads.
+          </p>
+          <Button className="mt-4" variant="secondary" onClick={() => fetchFinances()}>
+            Try again
+          </Button>
+        </Card>
+      )}
+
+      {!unavailable && (
+      <div {...regionProps} data-testid="deal-summary-region">
       {/* Brand Campaign Summary — swaps to the projection lines on the
           Projected lens (same campaigns, display-only math). */}
       {incomeView === "current" ? (
@@ -1321,6 +1392,8 @@ export default function FinancesPage() {
       ) : (
         <ProjectionBySummary projection={projection} />
       )}
+      </div>
+      )}
 
       {expenses && (
         <ExpensesCard
@@ -1332,7 +1405,7 @@ export default function FinancesPage() {
       )}
 
       {/* Bulk-select summary bar — shows whenever ≥1 row is selected */}
-      {selectedIds.size > 0 && (
+      {!unavailable && selectedIds.size > 0 && (
         <motion.div
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -1403,7 +1476,8 @@ export default function FinancesPage() {
       )}
 
       {/* Earnings Table */}
-      <div data-tutorial="earnings-table">
+      {!unavailable && (
+      <div data-tutorial="earnings-table" data-testid="earnings-table-region" {...regionProps}>
       {filteredEarnings.length === 0 ? (
         <Card className="p-12 text-center">
           <DollarSign className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
@@ -1644,6 +1718,7 @@ export default function FinancesPage() {
         </Card>
       )}
       </div>
+      )}
 
       {/* Per-post payment control modal */}
       <AnimatePresence>

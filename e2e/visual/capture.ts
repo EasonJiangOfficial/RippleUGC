@@ -3500,7 +3500,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/finances-earnings-calendar?state=live",
     settleMs: 300,
     action: async (page) => {
-      await page.getByText("Base pay at your daily targets").waitFor();
+      await page.getByText("Base pay only, at your daily targets").waitFor();
       await page.getByText("Projected income").scrollIntoViewIfNeeded();
     },
   },

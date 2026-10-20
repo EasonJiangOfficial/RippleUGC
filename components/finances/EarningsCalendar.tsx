@@ -114,6 +114,7 @@ const CALENDAR_VARIANTS = {
     countIcon: Video,
     countLabel: "calendar.stat.postsToday",
     avgLabel: "calendar.stat.avgPerVideo",
+    avgLabelIn: "calendar.stat.avgPerVideoIn",
     dayCountKey: "calendar.dayCount.posts",
     showViewsToday: true,
     showProjection: true,
@@ -124,6 +125,7 @@ const CALENDAR_VARIANTS = {
     countIcon: Video,
     countLabel: "calendar.stat.postsToday",
     avgLabel: "calendar.stat.avgPerVideo",
+    avgLabelIn: "calendar.stat.avgPerVideoIn",
     dayCountKey: "calendar.dayCount.posts",
     showViewsToday: true,
     showProjection: true,
@@ -134,6 +136,7 @@ const CALENDAR_VARIANTS = {
     countIcon: Scissors,
     countLabel: "calendar.stat.jobsToday",
     avgLabel: "calendar.stat.avgPerJob",
+    avgLabelIn: "calendar.stat.avgPerJobIn",
     dayCountKey: "calendar.dayCount.jobs",
     showViewsToday: false,
     showProjection: false,
@@ -151,8 +154,10 @@ const CALENDAR_VARIANTS = {
 const GRID_MIN_HEIGHT = 6 * 72 + 5 * 6;
 
 /** Three deal rows (13px caption + 2px + 6px bar, 8px apart): the list's
- *  fixed height in every month, so the card never resizes (D3). */
-const DEAL_LIST_HEIGHT = "h-[5.5rem]";
+ *  fixed height beside the grid from lg (D3). Below lg the panel stacks
+ *  under the grid, so it sizes to its rows: a held height there was a
+ *  visible dead band (review, 2026-10-20). More than three rows scroll. */
+const DEAL_LIST_HEIGHT = "max-h-[5.5rem] lg:h-[5.5rem]";
 
 const NUDGE_CLASS =
   "rounded-lg border px-2.5 py-2 text-caption font-semibold leading-snug";
@@ -278,22 +283,22 @@ export function EarningsCalendarView({
   // A failed month keeps the row too (as a dash), so the card does not shrink.
   const showLossRow =
     loss != null || ((pending || lossPending || failed) && frame?.loss != null);
-  const lossValuePending = pending || (lossPending && loss == null);
+  // A re-read's carried-over estimate is pre-edit: it waits like a new one.
+  const lossValuePending = pending || lossPending;
   // Today's nudge only ever belongs to the current month, and only its own
   // figure: while pending, the slot is held with no amount in it.
   const nudge =
-    isCurrentMonth && !pending && loss?.today && loss.today.amount > 0
+    isCurrentMonth && !lossValuePending && loss?.today && loss.today.amount > 0
       ? loss.today
       : null;
-  // An absent nudge still holds its slot (D3: one card height across months):
-  // everywhere while the current month is pending and the last settled frame
-  // had one; below lg (the side panel stacks under the grid) on every month
-  // with a Lost row. On desktop the panel sits beside the taller grid.
-  const nudgeHold = nudge || !showLossRow
-    ? null
-    : isCurrentMonth && pending && (frame?.loss?.today?.amount ?? 0) > 0
+  // An absent nudge holds its slot only while the current month is pending
+  // and the last settled frame had one, so the panel does not jump when it
+  // lands. A settled month with no nudge holds nothing: below lg that slot
+  // was a visible dead band under the Lost row (review, 2026-10-20).
+  const nudgeHold =
+    !nudge && showLossRow && isCurrentMonth && lossValuePending && (frame?.loss?.today?.amount ?? 0) > 0
       ? "invisible"
-      : "invisible lg:hidden";
+      : null;
   const cells = [...model.days];
   while (cells.length % 7 !== 0) cells.push({ ...PAD_DAY });
   // undefined = still loading (placeholder), null = not known (dash).
@@ -304,8 +309,8 @@ export function EarningsCalendarView({
         ? null
         : sidebar
     : (todayStats ?? null);
-  // A solo deal's row only repeats "Income earned so far": not drawn, its
-  // space held below lg (D3). `showDeals` is off on /finances (D4).
+  // A solo deal's row only repeats "Income earned so far": not drawn (and
+  // no space held). `showDeals` is off on /finances (D4).
   const hideDeals = !failed && soloDeal(layout);
 
   // aria-disabled, not disabled: the arrow just clicked into the current
@@ -444,7 +449,9 @@ export function EarningsCalendarView({
                         : undefined,
                     }}
                   >
-                    <div className="flex items-center justify-between gap-1">
+                    {/* Wraps: at 390 a two-digit date plus the count ran
+                        into the cell border, so the count drops a line. */}
+                    <div className="flex flex-wrap items-center justify-between gap-x-1">
                       <span className="text-[11px] font-semibold tabular-nums text-themed">
                         {day.dayOfMonth}
                       </span>
@@ -541,7 +548,11 @@ export function EarningsCalendarView({
               <SidebarStat
                 meaning="performance"
                 icon={TrendingUp}
-                label={t(v.avgLabel)}
+                label={
+                  isCurrentMonth
+                    ? t(v.avgLabel)
+                    : t(v.avgLabelIn, { month: monthName })
+                }
                 value={
                   pending ? (
                     <Pending />
@@ -605,12 +616,6 @@ export function EarningsCalendarView({
               </p>
             ) : null}
 
-            {v.showDeals && hideDeals && (
-              <div aria-hidden data-testid="deals-hold" className="invisible lg:hidden">
-                <p className="mb-2 text-label">{"\u00a0"}</p>
-                <div className={DEAL_LIST_HEIGHT} />
-              </div>
-            )}
             {v.showDeals && !hideDeals && (
             <div>
               <p className="mb-2 text-label text-themed-dim">
@@ -957,8 +962,9 @@ const isAbort = (err: unknown) =>
  * every deal), so a deal switch reuses it.
  *
  * `revision`: any value the parent changes when its data changed (Finances
- * passes its `/api/finances` payload). The cache is dropped and the selected
- * month re-read silently, with the old figures on screen until it lands.
+ * passes a counter its mutations bump). Every cached month goes stale: the
+ * selected one is re-read and, until it lands, drawn as pending (its old
+ * figures are pre-edit, so they are not shown); others re-read on visit.
  *
  * Projected income (owner, 2026-10-19): the month read carries the SAME
  * `projGranularity=month` projection params the Finances page sends (one
@@ -987,6 +993,9 @@ export function EarningsCalendar({
   const [projections, setProjections] = useState<Record<string, number | null>>({});
   const [shownKey, setShownKey] = useState<string | null>(null);
   const [epoch, setEpoch] = useState(0);
+  /** key -> the epoch its model was read in. Older = stale (pre-revision). */
+  const [modelEpochs, setModelEpochs] = useState<Record<string, number>>({});
+  const epochRef = useRef(0);
   /** Some month has settled or failed: from then on, never the full loader. */
   const [primed, setPrimed] = useState(false);
   // ponytail: per-mount cache, never evicted; a session browses a handful of
@@ -1065,6 +1074,7 @@ export function EarningsCalendar({
       params.set("projEnd", end.toISOString());
 
       const lossRead = lossFor(m, start, end);
+      const readEpoch = epochRef.current;
       monthReads.current.set(key, ctrl);
       // A superseded read (revision, month bounce) must not clear the newer
       // read's claim on the key, or a second read starts while it is out.
@@ -1106,6 +1116,7 @@ export function EarningsCalendar({
           // The month paints now; the estimate joins when its read lands. A
           // re-read keeps the estimate it already had until then.
           setModels((ms) => ({ ...ms, [key]: build(ms[key]?.loss ?? null) }));
+          setModelEpochs((es) => ({ ...es, [key]: readEpoch }));
           void lossRead.then((lossData) => {
             if (lossData === ABORTED) {
               release();
@@ -1159,7 +1170,9 @@ export function EarningsCalendar({
     monthReads.current.clear();
     lossReads.current.clear();
     started.current.clear();
-    setEpoch((n) => n + 1);
+    epochRef.current += 1;
+    setLossSettled({});
+    setEpoch(epochRef.current);
   }, [revision]);
 
   // Unmount: nothing left to paint, so no read is left running.
@@ -1190,7 +1203,9 @@ export function EarningsCalendar({
     ensure(month);
   }, [ensure, month, requestKey, epoch]);
 
-  const fresh = models[requestKey];
+  // A model read before the last revision is pre-edit: not shown as fresh.
+  const isCurrentEpoch = (k: string) => modelEpochs[k] === epoch;
+  const fresh = isCurrentEpoch(requestKey) ? models[requestKey] : undefined;
   const settled = fresh != null;
   const lossReady = lossSettled[requestKey] === true;
   // The layout frame: the last month whose month AND loss reads both landed.
@@ -1223,10 +1238,12 @@ export function EarningsCalendar({
         : null,
     [needBlank, month],
   );
+  // Layout only (no figure renders from it): a stale model still has the shape.
   const frame = shownKey ? models[shownKey] : undefined;
   const shown = error ? blank : (fresh ?? blank);
   // Today's rows on a past month come from the current month's read.
-  const todayStats = models[`${current}::${campaignId ?? ""}`]?.sidebar;
+  const currentKey = `${current}::${campaignId ?? ""}`;
+  const todayStats = isCurrentEpoch(currentKey) ? models[currentKey]?.sidebar : undefined;
 
   // The full loader only before any month has ever settled or failed.
   if (!shown || (!primed && !fresh && !error)) {
@@ -1255,7 +1272,7 @@ export function EarningsCalendar({
       gridError={error}
       // Always the month the label names; undefined (not landed) is a
       // placeholder, a failed month a dash.
-      projected={error ? null : projections[requestKey]}
+      projected={error ? null : fresh ? projections[requestKey] : undefined}
       todayStats={todayStats}
     />
   );

@@ -256,6 +256,8 @@ export const earnings = {
   "calendar.stat.jobsToday": "Jobs today",
   "calendar.stat.avgPerVideo": "Avg / video",
   "calendar.stat.avgPerJob": "Avg / job",
+  "calendar.stat.avgPerVideoIn": "Avg / video in {month}",
+  "calendar.stat.avgPerJobIn": "Avg / job in {month}",
   // Money Lost (owner, 2026-10-17): an ESTIMATE of earnings missed by
   // posting under the daily target. CREATOR ONLY: the editor model carries no
   // targets, so none of these render there. {amount} arrives formatted.
@@ -264,7 +266,7 @@ export const earnings = {
   "calendar.day.lostCue": "lost",
   "calendar.day.lossAria": "{amount} lost",
   "calendar.nudge.today": "Post {count} more today or lose {amount}",
-  "calendar.loss.estimate": "Estimated from your average pay per video on each deal. With no history yet, it uses the deal's pay terms, your other deals, or Ripple's average.",
+  "calendar.loss.estimate": "Estimated from your average pay per video on each deal, CPM and bonuses included, so it can be more than Projected income (base pay only). With no history yet, it uses the deal's pay terms, your other deals, or Ripple's average.",
   "calendar.byDeal.title": "By UGC Deal",
   "calendar.byDeal.titleIn": "By UGC Deal in {month}",
   "calendar.byDeal.empty": "No deal earnings.",
@@ -278,7 +280,7 @@ export const earnings = {
   "calendar.bestWeek.range": "{start} to {end}",
   "calendar.projected.label": "Projected income",
   "calendar.projected.labelIn": "Projected for {month}",
-  "calendar.projected.hint": "Base pay at your daily targets",
+  "calendar.projected.hint": "Base pay only, at your daily targets",
   "calendar.earned.label": "Income earned so far",
   "calendar.earned.labelIn": "Earned in {month}",
 

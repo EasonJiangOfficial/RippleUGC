@@ -91,7 +91,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // hints out (4); byDeal.titleIn, projected.labelIn, earned.labelIn in (3).
   // 166 -> 165 (2026-10-20): calendar.projected.hintPast out; one base-pay
   // hint serves every month.
-  earnings: 165,
+  // 165 -> 167 (2026-10-20): calendar.stat.avgPerVideoIn / avgPerJobIn, so a
+  // past month's Avg row names its month like Lost and By UGC Deal do.
+  earnings: 167,
   // 110 -> 155 (2026-09-01): the CREATOR's own /editing page. `app/editing/page.tsx`
   // now mounts `EditorLocaleProvider`, and `components/creator-editing/**` was
   // 100% hard-coded English, so the selector on that page changed nothing. The
