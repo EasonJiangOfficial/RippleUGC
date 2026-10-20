@@ -1140,6 +1140,52 @@ describe("GET /api/finances", () => {
       projEnd: "2026-06-30T23:59:59.999Z",
     };
 
+    it("calendar opt-in uses only currently active deals for earnings, targets and projection while default keeps history", async () => {
+      authedSession();
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-06-20T12:00:00Z"));
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ id: "own", accountIds: ["own-acct"], paymentPerVideo: 10, dailyVideos: 1, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "replica", masterCampaignId: "master", accountIds: ["rep-acct"], paymentPerVideo: 20, dailyVideos: 1, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "master", isMaster: true, accountIds: ["master-acct"], paymentPerVideo: 100, dailyVideos: 9, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "archived", archivedAt: new Date("2026-06-15T00:00:00Z"), accountIds: ["old-acct"], paymentPerVideo: 50, dailyVideos: 2, createdAt: new Date("2026-06-01T00:00:00Z") }),
+      ]);
+      const posts = [
+        makePlatformPost({ id: "own-post", connectedAccountId: "own-acct", paymentPerVideoSnapshot: 10, postedAt: new Date("2026-06-10T00:00:00Z") }),
+        makePlatformPost({ id: "rep-post", connectedAccountId: "rep-acct", paymentPerVideoSnapshot: 20, postedAt: new Date("2026-06-10T00:00:00Z") }),
+        makePlatformPost({ id: "master-post", connectedAccountId: "master-acct", paymentPerVideoSnapshot: 100, postedAt: new Date("2026-06-10T00:00:00Z") }),
+        makePlatformPost({ id: "old-post", connectedAccountId: "old-acct", paymentPerVideoSnapshot: 50, postedAt: new Date("2026-06-10T00:00:00Z") }),
+      ];
+      mocks.prisma.platformPost.findMany.mockImplementation(async ({ where }: { where: { connectedAccountId: { in: string[] } } }) => posts.filter((p) => where.connectedAccountId.in.includes(p.connectedAccountId)));
+      const active = await (await GET(getRequest({ ...JUNE, activeDeals: "1" }))).json();
+      expect(active.summary.totalEarned).toBe(30);
+      expect(active.summary.totalVideos).toBe(2);
+      expect(active.contentRows).toHaveLength(2);
+      expect(active.campaignEarnings).toHaveLength(2);
+      expect(active.dealTargets.map((d: { campaignId: string }) => d.campaignId)).toEqual(["own", "replica"]);
+      expect(active.projection.totals.projected).toBe(900);
+      const historical = await (await GET(getRequest(JUNE))).json();
+      expect(historical.summary.totalEarned).toBe(180);
+      expect(historical.summary.totalVideos).toBe(4);
+    });
+
+    it("calendar past month excludes a now-archived deal and projects active targets without accounts", async () => {
+      authedSession();
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-08-20T12:00:00Z"));
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ id: "archived-after-june", archivedAt: new Date("2026-07-15T00:00:00Z"), accountIds: [], paymentPerVideo: 90, dailyVideos: 4, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "active-no-account", accountIds: [], paymentPerVideo: 7, dailyVideos: 2, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "active-zero-target", accountIds: [], paymentPerVideo: 100, dailyVideos: 0, createdAt: new Date("2026-06-01T00:00:00Z") }),
+      ]);
+      const body = await (await GET(getRequest({ ...JUNE, activeDeals: "1" }))).json();
+      expect(body.summary.totalEarned).toBe(0);
+      expect(body.dealTargets.map((d: { campaignId: string }) => d.campaignId)).toEqual(["active-no-account", "active-zero-target"]);
+      expect(body.projection.totals.projected).toBe(420);
+      expect(body.projection.totals.maxPosts).toBe(60);
+      expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+    });
+
     it("no projection params → no projection key (byte-identical payload)", async () => {
       authedSession();
       mocks.prisma.campaign.findMany.mockResolvedValue([makeCampaign()]);

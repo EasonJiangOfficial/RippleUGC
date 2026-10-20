@@ -299,9 +299,16 @@ export async function GET(req: NextRequest) {
         ).map((a) => a.id),
       )
     : null;
-  const campaigns = allowedIds
+  const scopedCampaigns = allowedIds
     ? ownCampaigns.filter((c) => allowedIds.has(c.id))
     : ownCampaigns;
+  // The calendar is a current-deal lens, including when viewing a past month.
+  // Other finance callers retain historical earnings and the existing bounded
+  // projection policy. Filter before account, post, bonus and loss reads so
+  // every figure in the calendar derives from the same eligible deal set.
+  const campaigns = searchParams.get("activeDeals") === "1"
+    ? scopedCampaigns.filter((c) => !c.isMaster && c.archivedAt === null)
+    : scopedCampaigns;
 
   // Per-deal daily targets + pay terms for the calendar's "Money Lost"
   // ESTIMATE (lib/finances/earnings-calendar.ts computeMissedEarnings).

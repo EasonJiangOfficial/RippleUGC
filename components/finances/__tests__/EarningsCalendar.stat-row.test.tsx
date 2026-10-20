@@ -113,6 +113,10 @@ describe("EarningsCalendar stat row", () => {
     expect(proj.get("projStart")).toBe(start.toISOString());
     expect(proj.get("projEnd")).toBe(end.toISOString());
     expect(proj.get("campaignId")).toBe("deal-1");
+    expect(fetchMock.mock.calls).toHaveLength(2);
+    for (const [url] of fetchMock.mock.calls) {
+      expect(new URL(String(url), "http://localhost").searchParams.get("activeDeals")).toBe("1");
+    }
   });
 
   it("month navigation updates both cards without reloading the card", async () => {
