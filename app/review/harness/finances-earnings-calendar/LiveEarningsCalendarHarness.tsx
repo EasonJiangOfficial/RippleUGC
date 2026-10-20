@@ -2,8 +2,8 @@
 
 /**
  * `?state=live`: the REAL `EarningsCalendar` container (cache, prefetch, race
- * guard, `onLossChange`) over a stubbed `/api/finances`, with the page's Money
- * Lost card driven by `onLossChange` exactly as `/finances` drives it.
+ * guard, pending month frames) over a stubbed `/api/finances`, mounted as
+ * `/finances` mounts it (variant "finances": no Avg / video).
  *
  * The current month answers at once. Every older month's MONTH read hangs
  * until `window.__releaseCalendar()` is called, so a capture can click the
@@ -11,11 +11,7 @@
  * shoot the settled one. Fixture only; the real clock picks the months.
  */
 import { useState } from "react";
-import {
-  EarningsCalendar,
-  type CalendarMonthLoss,
-} from "@/components/finances/EarningsCalendar";
-import { MoneyLostCard } from "@/components/finances/MoneyLostCard";
+import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
 import {
   localMonthKey,
   type CalendarEarningRow,
@@ -137,18 +133,12 @@ export function LiveEarningsCalendarHarness() {
   // Render phase, not an effect: child effects (the calendar's first read)
   // run before a parent's.
   useState(installStub);
-  const [loss, setLoss] = useState<CalendarMonthLoss | null>(null);
   return (
     <div className="min-h-screen bg-[var(--background)] p-6">
       <div className="mx-auto max-w-[1120px] space-y-4">
         <h1 className="text-2xl font-bold text-themed">Finances</h1>
         <p className="text-themed-muted">Track your earnings across UGC deals.</p>
-        {loss && (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <MoneyLostCard loss={loss} />
-          </div>
-        )}
-        <EarningsCalendar onLossChange={setLoss} />
+        <EarningsCalendar variant="finances" />
       </div>
     </div>
   );

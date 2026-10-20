@@ -2,8 +2,13 @@
 /**
  * Owner, 2026-10-19, on the Finances stat row: "whys there expenses? remove
  * that and margin". The Expenses and Margin stat cards are gone, and so is the
- * "· Margin X%" tail of each deal's profit line. Profit, Money Lost and the
- * expense entry section stay.
+ * "· Margin X%" tail of each deal's profit line.
+ *
+ * Owner, 2026-10-20: "dont have ui repeating same info multiple times". One
+ * home per figure: no "This Month" top card (the calendar's "Income earned so
+ * far" is the month's home), no lone Money Lost block (the calendar's "Lost
+ * this month" is), and the calendar on /finances drops its Avg / video (the
+ * top row's "Avg per Video" is). Profit sits in the top row, not alone below.
  */
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
@@ -20,12 +25,12 @@ vi.mock("@/lib/toast-context", () => ({
 
 import { FinancesExpensesHarness } from "@/app/review/harness/finances-expenses/FinancesExpensesHarness";
 
-describe("/finances profit row", () => {
+describe("/finances summary row", () => {
   it("shows Profit but no Expenses or Margin stat, and no Margin in deal lines", async () => {
     render(<FinancesExpensesHarness empty={false} />);
 
-    const row = await screen.findByTestId("profit-summary", {}, { timeout: 5000 });
-    expect(within(row).getByText("Profit")).toBeTruthy();
+    const row = await screen.findByTestId("summary-row", {}, { timeout: 5000 });
+    await waitFor(() => expect(within(row).getByText("Profit")).toBeTruthy());
     expect(within(row).queryByText("Expenses")).toBeNull();
     expect(within(row).queryByText("Margin")).toBeNull();
 
@@ -38,5 +43,23 @@ describe("/finances profit row", () => {
 
     // The expense entry section is untouched.
     expect(screen.getByRole("button", { name: /add expense/i })).toBeTruthy();
+  });
+
+  it("Current lens: one home per figure (no This Month card, no Money Lost block, no calendar Avg / video)", async () => {
+    render(<FinancesExpensesHarness empty={false} />);
+    const row = await screen.findByTestId("summary-row", {}, { timeout: 5000 });
+    await waitFor(() => expect(within(row).getByText("Profit")).toBeTruthy());
+    const labels = Array.from(row.querySelectorAll("span.text-xs")).map((el) => el.textContent);
+    expect(labels).toEqual(["Total Earned", "Avg per Video", "Total Videos", "Profit"]);
+    expect(screen.queryByTestId("profit-summary")).toBeNull();
+    expect(screen.queryByTestId("money-lost-card")).toBeNull();
+    expect(screen.queryByText("Money Lost")).toBeNull();
+
+    // The calendar has landed (its stat row), and carries no Avg / video.
+    await waitFor(() => expect(screen.getByTestId("calendar-stat-row")).toBeTruthy(), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryAllByTestId("figure-pending")).toHaveLength(0), { timeout: 5000 });
+    expect(screen.queryByText("Avg / video")).toBeNull();
+    expect(screen.getByText("Avg per Video")).toBeTruthy();
+    expect(within(screen.getByTestId("calendar-side-panel")).queryByText("This month")).toBeNull();
   });
 });

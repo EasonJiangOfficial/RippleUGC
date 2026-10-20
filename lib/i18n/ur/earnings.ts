@@ -169,8 +169,8 @@ export const earnings = {
   "calendar.weekday.sat": "ہ",
 
   // ── The tiles above the grid ─────────────────────────────────────────────
-  "calendar.stat.thisMonth": "اس مہینے",
   "calendar.stat.lostThisMonth": "اس مہینے کھوئے",
+  "calendar.stat.lostIn": "{month} میں کھوئے",
   "calendar.day.lostCue": "کھوئے",
   "calendar.day.lossAria": "{amount} کھوئے",
   "calendar.nudge.today": "آج {count} اور پوسٹ کریں ورنہ {amount} کھو دیں گے",
@@ -178,7 +178,7 @@ export const earnings = {
   "calendar.stat.avgPerJob": "اوسط / جاب",
   "calendar.stat.avgPerVideo": "اوسط / ویڈیو",
   "calendar.stat.jobsToday": "آج کے جابز",
-  "calendar.stat.postsToday": "آج کی پوسٹس",
+  "calendar.stat.postsToday": "آج شائع",
   "calendar.stat.viewsToday": "آج کے ویوز",
   "calendar.dayCount.jobs": "{count} جابز",
   "calendar.dayCount.posts": "{count} پوسٹس",
@@ -192,14 +192,14 @@ export const earnings = {
   "calendar.bestWeek.range": "{start} سے {end} تک",
   "calendar.projected.label": "متوقع آمدنی",
   "calendar.projected.hint": "اگر آپ روزانہ کے ہدف پورے کریں",
-  "calendar.projected.hintPast": "یہ مہینہ کتنا دے سکتا تھا",
+  "calendar.projected.hintPast": "{month} کتنا دے سکتا تھا",
   "calendar.earned.label": "اب تک کی آمدنی",
   "calendar.earned.hint": "اس مہینے اب تک کمایا",
   "calendar.earned.hintPast": "{month} میں کمایا",
 
   // ── The two breakdowns ───────────────────────────────────────────────────
-  "calendar.byDeal.title": "UGC ڈیل کے حساب سے",
-  "calendar.byDeal.empty": "اس مہینے کسی ڈیل سے کمائی نہیں۔",
+  "calendar.byDeal.title": "{month} میں UGC ڈیل کے حساب سے",
+  "calendar.byDeal.empty": "کسی ڈیل سے کمائی نہیں۔",
   "calendar.overTime.title": "وقت کے ساتھ کمائی",
   "calendar.overTime.subtitle": "ہفتہ وار کمائی",
   "calendar.overTime.empty": "اس دورانیے میں کوئی کمائی نہیں",

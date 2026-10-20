@@ -13,7 +13,6 @@ import {
   buildEarningsChartData,
   buildEarningsCsv,
   buildUnifiedChartData,
-  monthSummaryLabel,
   type ReportCampaignLine,
   type ReportEarningRow,
   type ReportProjectionBucket,
@@ -382,35 +381,5 @@ describe("buildUnifiedChartData", () => {
     );
     expect(data).toHaveLength(5);
     expect(data.every((d) => Number.isFinite(d.projected))).toBe(true);
-  });
-});
-
-// ── Month card label ───────────────────────────────────────────────────────
-
-describe("monthSummaryLabel", () => {
-  const now = new Date("2026-06-09T12:00:00Z");
-
-  it("relabels to 'Latest Month' for a historical custom window", () => {
-    expect(monthSummaryLabel("custom", "2026-02-28", now)).toBe("Latest Month");
-  });
-
-  it("keeps 'This Month' when the custom end is in the current month", () => {
-    // Mid-day local timestamps so the assertion holds in any timezone.
-    expect(monthSummaryLabel("custom", "2026-06-15T12:00:00", now)).toBe(
-      "This Month",
-    );
-    expect(monthSummaryLabel("custom", "2026-06-05T12:00:00", now)).toBe(
-      "This Month",
-    );
-  });
-
-  it("keeps 'This Month' for non-custom periods and open-ended customs", () => {
-    expect(monthSummaryLabel("all", "", now)).toBe("This Month");
-    expect(monthSummaryLabel("year", "2026-01-31", now)).toBe("This Month");
-    expect(monthSummaryLabel("custom", "", now)).toBe("This Month");
-  });
-
-  it("falls back to 'This Month' on an unparseable end date", () => {
-    expect(monthSummaryLabel("custom", "not-a-date", now)).toBe("This Month");
   });
 });

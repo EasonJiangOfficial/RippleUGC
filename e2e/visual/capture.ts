@@ -978,7 +978,7 @@ const SURFACES: Surface[] = [
     action: async (page) => {
       await page.getByText("Earnings calendar").first().waitFor();
       await page.getByRole("button", { name: "Previous month" }).click();
-      await page.getByText("What this month could have paid").waitFor();
+      await page.getByText(/^What .+ could have paid$/).waitFor();
       await page.getByText("Projected income").scrollIntoViewIfNeeded();
     },
   },
@@ -3480,14 +3480,15 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   {
-    // Owner, 2026-10-19: month arrows must not refresh the whole card. The
-    // REAL container, mid navigation: label already on last month, this
-    // month's figures dimmed under it, Money Lost row kept (no jump).
+    // Owner, 2026-10-19: month arrows must not refresh the whole card; and
+    // 2026-10-20: never month A's figures under month B's label. The REAL
+    // container, mid navigation: last month's own grid frame, a placeholder
+    // in every figure, the card the same height.
     slug: "finances-earnings-calendar-navigating",
     path: "/review/harness/finances-earnings-calendar?state=live",
     settleMs: 300,
     action: async (page) => {
-      await page.getByTestId("money-lost-card").waitFor();
+      await page.getByText("Lost this month").waitFor();
       await page.getByRole("button", { name: "Previous month" }).click();
       await page.locator("[role=grid][aria-busy=true]").waitFor();
     },
@@ -3509,7 +3510,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/finances-earnings-calendar?state=live",
     settleMs: 300,
     action: async (page) => {
-      await page.getByTestId("money-lost-card").waitFor();
+      await page.getByText("Lost this month").waitFor();
       await page.getByRole("button", { name: "Previous month" }).click();
       await page.evaluate(() =>
         (window as unknown as { __releaseCalendar: () => void }).__releaseCalendar(),
@@ -3530,10 +3531,26 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // The Profit / Money Lost stat row (Expenses and Margin cards removed).
+    // The REAL /finances page, Current lens, default All Time. One home per
+    // figure (owner, 2026-10-20): Total Earned, Avg per Video, Total Videos,
+    // Profit; no This Month, no lone Money Lost, calendar without Avg / video.
     slug: "finances-profit-row",
     path: "/review/harness/finances-expenses",
-    settleMs: 800,
+    settleMs: 1200,
+  },
+  {
+    // ...and the Projected lens.
+    slug: "finances-projected-lens",
+    path: "/review/harness/finances-expenses",
+    settleMs: 1200,
+    action: async (page) => {
+      await page
+        .getByRole("group", { name: "Income view" })
+        .getByRole("button", { name: "Projected" })
+        .click();
+      await page.getByText("Projected Earnings").waitFor();
+      await page.waitForTimeout(900); // the four cards stagger in
+    },
   },
   // ═══ Standalone inspiration transcription tool (feat/inspiration-transcribe) ═══
   // The REAL TranscribeUrlPanel in six states at once: empty, the 202 poll,

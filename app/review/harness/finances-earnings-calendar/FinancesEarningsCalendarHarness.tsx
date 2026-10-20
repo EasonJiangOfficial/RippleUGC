@@ -5,7 +5,6 @@
  * Fixture only. Renders the shipped EarningsCalendarView. No fetch.
  */
 import { EarningsCalendarView } from "@/components/finances/EarningsCalendar";
-import { MoneyLostCard } from "@/components/finances/MoneyLostCard";
 import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
 import type { UnifiedChartPoint } from "@/lib/finances/earnings-report";
 import {
@@ -205,19 +204,12 @@ export function FinancesEarningsCalendarHarness({
   empty?: boolean;
   floor?: boolean;
 }) {
-  const loss = floor ? FLOOR_LOSS : empty ? EMPTY_LOSS : LOSS;
   const model = floor ? FLOOR_MODEL : empty ? EMPTY_MODEL : MODEL;
   return (
     <div className="min-h-screen bg-[var(--background)] p-6">
       <div className="mx-auto max-w-[1120px] space-y-4">
         <h1 className="text-2xl font-bold text-themed">Finances</h1>
         <p className="text-themed-muted">Track your earnings across UGC deals.</p>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <MoneyLostCard
-            now={NOW}
-            loss={{ month: "2026-08", total: loss.total, missed: loss.missed }}
-          />
-        </div>
         <EarningsCalendarView
           model={model}
           month="2026-08"

@@ -2,14 +2,16 @@
 /**
  * Owner, 2026-10-19: "when I click arrows for months it refreshes all the
  * component ... it needs to just go to the next month". The card stays
- * mounted: the label moves at once, the last month stays dimmed in the grid
- * until the new one lands, loaded months come from cache, neighbours are
- * prefetched, a stale answer never paints over the selected month, and a
- * failed month is said inside the grid while the pager keeps working.
+ * mounted: the label moves at once and the grid is the NEW month's frame at
+ * once with placeholders in every figure (owner, 2026-10-20: never month A's
+ * figures under month B's label), loaded months come from cache, neighbours
+ * are prefetched, a stale answer never paints over the selected month, the
+ * grid is always six weeks (no height change), and a failed month is said
+ * inside its own grid frame while the pager keeps working.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const cache = new Map<string, unknown>();
@@ -121,24 +123,40 @@ describe("EarningsCalendar month navigation", () => {
     expect(screen.getByLabelText("Loading earnings calendar")).toBeTruthy();
   });
 
-  it("keeps the card mounted and the old grid dimmed until the new month resolves", async () => {
+  it("draws the new month's frame at once, placeholders in every figure, no old figures", async () => {
     const july = deferred();
     route({ "2026-07": () => july.promise.then((b) => json(b)) });
 
     render(<EarningsCalendar />);
-    await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
-    const sidePanelStat = screen.getByText("This month");
+    await waitFor(() => expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0));
+    const sidePanel = screen.getByTestId("calendar-side-panel");
+    const statRow = screen.getByTestId("calendar-stat-row");
     const grid = screen.getByRole("grid");
+    expect(grid.children).toHaveLength(42);
 
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
 
     // Label moves at once; nothing is swapped for a loader.
     expect(screen.getByText("Jul 2026")).toBeTruthy();
     expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
-    expect(screen.getByText("This month")).toBe(sidePanelStat);
     expect(screen.getByRole("grid")).toBe(grid);
+    expect(screen.getByTestId("calendar-side-panel")).toBe(sidePanel);
+    expect(screen.getByTestId("calendar-stat-row")).toBe(statRow);
     expect(grid.getAttribute("aria-busy")).toBe("true");
-    expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0);
+    // July's day layout, now: Jul 1 2026 is a Wednesday (3 leading blanks),
+    // 31 days, and still six weeks of cells.
+    const days = screen.getAllByRole("gridcell");
+    expect(days).toHaveLength(31);
+    expect(days[0].getAttribute("aria-label")).toMatch(/^2026-07-01/);
+    expect(Array.from(grid.children).indexOf(days[0])).toBe(3);
+    expect(grid.children).toHaveLength(42);
+    // No August figure anywhere under the July label; every figure waits.
+    expect(screen.queryByText("$99.00")).toBeNull();
+    expect(screen.queryByText("August Deal")).toBeNull();
+    expect(within(grid).getAllByTestId("figure-pending")).toHaveLength(31);
+    expect(within(sidePanel).getAllByTestId("figure-pending").length).toBeGreaterThan(0);
+    // Four values plus the Best day / Best week date hints.
+    expect(within(statRow).getAllByTestId("figure-pending").length).toBe(6);
 
     await act(async () => {
       july.resolve(payload(12, "July Deal"));
@@ -147,6 +165,19 @@ describe("EarningsCalendar month navigation", () => {
     expect(screen.queryByText("$99.00")).toBeNull();
     expect(screen.getByRole("grid")).toBe(grid);
     expect(grid.getAttribute("aria-busy")).toBeNull();
+    expect(screen.queryAllByTestId("figure-pending")).toHaveLength(0);
+  });
+
+  it("keeps six weeks of cells in a four-week month (no height change)", async () => {
+    vi.setSystemTime(new Date("2026-03-10T18:00:00"));
+    route({});
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByText("Mar 2026")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    // Feb 2026: starts on a Sunday, 28 days, four rows of days.
+    expect(screen.getByText("Feb 2026")).toBeTruthy();
+    expect(screen.getAllByRole("gridcell")).toHaveLength(28);
+    expect(screen.getByRole("grid").children).toHaveLength(42);
   });
 
   it("returns to a loaded month instantly, with no request", async () => {
@@ -235,7 +266,7 @@ describe("EarningsCalendar month navigation", () => {
   const isLoss = (input: RequestInfo | URL) =>
     new URL(String(input), "http://localhost").searchParams.has("lossRates");
 
-  it("keeps reporting the last month's loss while the next month loads (no row collapse)", async () => {
+  it("holds the Lost row in place, labelled for the new month, with a placeholder until it lands", async () => {
     const july = deferred();
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
@@ -243,31 +274,31 @@ describe("EarningsCalendar month navigation", () => {
       if (url.searchParams.get("start") === startOf("2026-07")) return july.promise.then((b) => json(b));
       return Promise.resolve(json(payload(99, "August Deal")));
     });
-    const onLossChange = vi.fn();
-    render(<EarningsCalendar onLossChange={onLossChange} />);
+    render(<EarningsCalendar />);
+    // Aug 1-24 completed, one $5 miss each.
     await waitFor(() =>
-      expect(onLossChange).toHaveBeenLastCalledWith(expect.objectContaining({ month: "2026-08" })),
+      expect(screen.getByText("Lost this month").parentElement?.textContent).toBe(
+        "Lost this month-$120.00",
+      ),
     );
-    const before = onLossChange.mock.calls.length;
 
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.getByRole("grid").getAttribute("aria-busy")).toBe("true");
-    // Not one null while busy: the parent keeps August's figure on screen.
-    expect(onLossChange.mock.calls.slice(before).some(([l]) => l === null)).toBe(false);
+    const row = screen.getByText("Lost in Jul 2026").parentElement as HTMLElement;
+    expect(within(row).getByTestId("figure-pending")).toBeTruthy();
+    expect(row.textContent).toBe("Lost in Jul 2026");
+    expect(screen.queryByText("Lost this month")).toBeNull();
 
     await act(async () => {
       july.resolve(payload(12, "July Deal"));
     });
     await waitFor(() =>
-      expect(onLossChange).toHaveBeenLastCalledWith(expect.objectContaining({ month: "2026-07" })),
+      expect(screen.getByText("Lost in Jul 2026").parentElement?.textContent).toBe(
+        "Lost in Jul 2026-$155.00",
+      ),
     );
-    expect(onLossChange.mock.calls.slice(before).some(([l]) => l === null)).toBe(false);
   });
 
-  it("dims the side panel and the stat row too, and hides today's nudge, while busy", async () => {
+  it("marks the side panel and stat row busy and drops today's nudge on a past month", async () => {
     const july = deferred();
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
@@ -281,10 +312,11 @@ describe("EarningsCalendar month navigation", () => {
     expect(nudge.getAttribute("aria-hidden")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
-    expect(screen.getByText("This month").closest("[aria-busy='true']")).toBeTruthy();
+    expect(screen.getByText("Published today").closest("[aria-busy='true']")).toBeTruthy();
     expect(screen.getByText("Best day").closest("[aria-busy='true']")).toBeTruthy();
-    expect(nudge.getAttribute("aria-hidden")).toBe("true");
-    expect(nudge.className).toMatch(/\binvisible\b/);
+    // Today's nudge belongs to today's month only: gone on a past month.
+    expect(nudge.isConnected).toBe(false);
+    expect(screen.queryByTestId("loss-nudge")).toBeNull();
     // The pager itself is never dimmed.
     expect(screen.getByText("Jul 2026").closest("[aria-busy='true']")).toBeNull();
   });
@@ -310,9 +342,10 @@ describe("EarningsCalendar month navigation", () => {
       await Promise.resolve();
     });
     expect(monthReads(fetchMock, "2026-08").length).toBe(2);
-    // Stale on screen, no loader, no dimming while it revalidates.
+    // Stale on screen, no loader, no placeholders while it revalidates.
     expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0);
     expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
+    expect(screen.queryAllByTestId("figure-pending")).toHaveLength(0);
 
     await act(async () => {
       next.resolve(payload(140, "August Deal"));

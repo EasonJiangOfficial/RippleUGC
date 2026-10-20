@@ -258,21 +258,21 @@ export const earnings = {
   // The sidebar stats. Views and the top video are CREATOR ONLY: an editor has
   // no view count, so those tiles are absent rather than dashed.
   "calendar.stat.viewsToday": "Views today",
-  "calendar.stat.postsToday": "Posts today",
+  "calendar.stat.postsToday": "Published today",
   "calendar.stat.jobsToday": "Jobs today",
   "calendar.stat.avgPerVideo": "Avg / video",
   "calendar.stat.avgPerJob": "Avg / job",
-  "calendar.stat.thisMonth": "This month",
   // Money Lost (owner, 2026-10-17): an ESTIMATE of earnings missed by
   // posting under the daily target. CREATOR ONLY: the editor model carries no
   // targets, so none of these render there. {amount} arrives formatted.
   "calendar.stat.lostThisMonth": "Lost this month",
+  "calendar.stat.lostIn": "Lost in {month}",
   "calendar.day.lostCue": "lost",
   "calendar.day.lossAria": "{amount} lost",
   "calendar.nudge.today": "Post {count} more today or lose {amount}",
   "calendar.loss.estimate": "Estimated from your average pay per video on each deal. With no history yet, it uses the deal's pay terms, your other deals, or Ripple's average.",
-  "calendar.byDeal.title": "By UGC Deal",
-  "calendar.byDeal.empty": "No deal earnings in this month.",
+  "calendar.byDeal.title": "By UGC Deal in {month}",
+  "calendar.byDeal.empty": "No deal earnings.",
 
   // The highlight blocks under the grid.
   "calendar.bestDay.label": "Best day",
@@ -283,7 +283,7 @@ export const earnings = {
   "calendar.bestWeek.range": "{start} to {end}",
   "calendar.projected.label": "Projected income",
   "calendar.projected.hint": "If you hit your daily targets",
-  "calendar.projected.hintPast": "What this month could have paid",
+  "calendar.projected.hintPast": "What {month} could have paid",
   "calendar.earned.label": "Income earned so far",
   "calendar.earned.hint": "Earned this month so far",
   "calendar.earned.hintPast": "Earned in {month}",

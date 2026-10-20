@@ -120,9 +120,43 @@ describe("EarningsCalendar stat row", () => {
 
     await waitFor(() => expect(within(card("Projected income")).getByText("$930.00")).toBeTruthy());
     expect(within(card("Income earned so far")).getByText("$300.00")).toBeTruthy();
-    expect(screen.getByText("What this month could have paid")).toBeTruthy();
+    expect(screen.getByText("What Jul 2026 could have paid")).toBeTruthy();
     expect(screen.getByText("Earned in Jul 2026")).toBeTruthy();
     expect(screen.getByRole("grid")).toBe(grid);
+  });
+
+  // ═══ One home per figure (owner, 2026-10-20) ═══════════════════════════
+  it("renders no figure twice: no side-panel This month, stat row exactly the four owner cards", async () => {
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    const row = screen.getByTestId("calendar-stat-row");
+    const labels = Array.from(row.children).map((c) => c.querySelector("p")?.textContent);
+    expect(labels).toEqual(["Best day", "Best week", "Projected income", "Income earned so far"]);
+    const panel = screen.getByTestId("calendar-side-panel");
+    expect(within(panel).queryByText("This month")).toBeNull();
+    // The month's earned total appears once on the whole card.
+    expect(screen.getAllByText("$120.00")).toHaveLength(1);
+  });
+
+  it("the Finances mount drops Avg / video (its top row has Avg per Video); Auto Poster keeps it", async () => {
+    const { unmount } = render(<EarningsCalendar variant="finances" />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    expect(screen.queryByText("Avg / video")).toBeNull();
+    unmount();
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    expect(screen.getByText("Avg / video")).toBeTruthy();
+  });
+
+  it("names the month on past-month labels", async () => {
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByText("By UGC Deal in Aug 2026")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    await waitFor(() => expect(within(card("Income earned so far")).getByText("$300.00")).toBeTruthy());
+    expect(screen.getByText("By UGC Deal in Jul 2026")).toBeTruthy();
+    expect(screen.getByText("Earned in Jul 2026")).toBeTruthy();
+    expect(screen.getByText("What Jul 2026 could have paid")).toBeTruthy();
+    expect(screen.queryByText(/this month/i)).toBeNull();
   });
 
   it("a failed projection is a dash in that card only", async () => {

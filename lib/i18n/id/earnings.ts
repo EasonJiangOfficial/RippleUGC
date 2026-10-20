@@ -201,18 +201,18 @@ export const earnings = {
 
   // The sidebar stats. Views and the top video are CREATOR ONLY.
   "calendar.stat.viewsToday": "Tayangan hari ini",
-  "calendar.stat.postsToday": "Posting hari ini",
+  "calendar.stat.postsToday": "Terbit hari ini",
   "calendar.stat.jobsToday": "Pekerjaan hari ini",
   "calendar.stat.avgPerVideo": "Rata-rata / video",
   "calendar.stat.avgPerJob": "Rata-rata / pekerjaan",
-  "calendar.stat.thisMonth": "Bulan ini",
   "calendar.stat.lostThisMonth": "Hilang bulan ini",
+  "calendar.stat.lostIn": "Hilang pada {month}",
   "calendar.day.lostCue": "hilang",
   "calendar.day.lossAria": "{amount} hilang",
   "calendar.nudge.today": "Posting {count} lagi hari ini atau kehilangan {amount}",
   "calendar.loss.estimate": "Perkiraan dari rata-rata bayaran per video kamu di tiap deal. Kalau belum ada riwayat, dipakai ketentuan bayaran deal, deal kamu yang lain, atau rata-rata Ripple.",
-  "calendar.byDeal.title": "Per Deal UGC",
-  "calendar.byDeal.empty": "Tidak ada penghasilan deal di bulan ini.",
+  "calendar.byDeal.title": "Per Deal UGC pada {month}",
+  "calendar.byDeal.empty": "Tidak ada penghasilan deal.",
 
   // The highlight blocks under the grid.
   "calendar.bestDay.label": "Hari terbaik",
@@ -223,7 +223,7 @@ export const earnings = {
   "calendar.bestWeek.range": "{start} sampai {end}",
   "calendar.projected.label": "Perkiraan pendapatan",
   "calendar.projected.hint": "Jika target harian tercapai",
-  "calendar.projected.hintPast": "Yang bisa dihasilkan bulan ini",
+  "calendar.projected.hintPast": "Yang bisa dihasilkan pada {month}",
   "calendar.earned.label": "Pendapatan sejauh ini",
   "calendar.earned.hint": "Didapat bulan ini sejauh ini",
   "calendar.earned.hintPast": "Didapat pada {month}",

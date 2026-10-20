@@ -24,7 +24,7 @@
  * OWN stacked series ("bonus"), never folded into the per-video series; in
  * the CSV it is appended as its own clearly-labelled per-campaign row.
  */
-import { format, startOfMonth, startOfWeek, endOfDay } from "date-fns";
+import { format, startOfWeek } from "date-fns";
 
 /** The row fields the chart/CSV need (structural subset of EarningRow). */
 export interface ReportEarningRow {
@@ -325,25 +325,4 @@ export function buildEarningsCsv(
   }
 
   return [headers.join(","), ...csvRows.map((r) => r.join(","))].join("\n");
-}
-
-/**
- * Label for the month summary card (Bugbot LOW, PR #280). The API anchors
- * summary.thisMonth to the EFFECTIVE END of the requested window: for any
- * window that reaches the present (All Time / This Year / rolling / custom
- * with no end or an end in the current month) it is the current calendar
- * month → "This Month". For a HISTORICAL custom window (end before the
- * current month) it is the window's most recent calendar month → relabelled
- * "Latest Month" so the card never claims a present-tense number it isn't
- * showing.
- */
-export function monthSummaryLabel(
-  timePeriod: string,
-  customEnd: string,
-  now: Date = new Date(),
-): string {
-  if (timePeriod !== "custom" || !customEnd) return "This Month";
-  const end = new Date(customEnd);
-  if (isNaN(end.getTime())) return "This Month";
-  return endOfDay(end) < startOfMonth(now) ? "Latest Month" : "This Month";
 }

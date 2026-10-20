@@ -31,14 +31,9 @@ import {
   buildEarningsChartData,
   buildEarningsCsv,
   buildUnifiedChartData,
-  monthSummaryLabel,
 } from "@/lib/finances/earnings-report";
 import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
-import {
-  EarningsCalendar,
-  type CalendarMonthLoss,
-} from "@/components/finances/EarningsCalendar";
-import { MoneyLostCard } from "@/components/finances/MoneyLostCard";
+import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
 import { ChartEmpty } from "@/app/community/dashboard/charts/chart-kit";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -496,9 +491,6 @@ export default function FinancesPage() {
   // The creator's own expenses (display only — profit = earnings − expenses).
   // `null` until loaded or when hidden (a leader viewing as a member).
   const [expenses, setExpenses] = useState<ExpenseItem[] | null>(null);
-  // The calendar's displayed month, priced as missed daily-target videos
-  // (an ESTIMATE, display only; it never joins Total Earned or Profit).
-  const [monthLoss, setMonthLoss] = useState<CalendarMonthLoss | null>(null);
   const fetchExpenses = useCallback(() => {
     fetch("/api/finances/expenses")
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error())))
@@ -941,16 +933,25 @@ export default function FinancesPage() {
         ]
       : [];
 
-  const stats =
+  // ONE HOME PER FIGURE (owner, 2026-10-20: "dont have ui repeating same
+  // info multiple times"). No "This Month" card: the calendar below, with its
+  // month arrows, is where a month's earnings live ("Income earned so far").
+  // No missed-earnings card: the calendar side panel ("Lost this month") is
+  // its only home.
+  // Profit joins this row instead of sitting alone in a row of its own.
+  const stats: Array<{
+    label: string;
+    value: string;
+    icon: typeof DollarSign;
+    meaning: "money" | "performance" | "content";
+    negative?: boolean;
+  }> =
     incomeView === "current"
       ? [
           { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
-          // The API anchors summary.thisMonth to the window's effective end —
-          // for a historical custom range the card shows the window's most
-          // recent month, so relabel it (see lib/finances/earnings-report.ts).
-          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, meaning: "schedule" as const },
           { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, meaning: "performance" as const },
           { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, meaning: "content" as const },
+          ...profitStats,
         ]
       : [
           { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, meaning: "performance" as const },
@@ -1039,7 +1040,11 @@ export default function FinancesPage() {
       )}
 
       {/* Summary Cards */}
-      <div data-tutorial="earnings-summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div
+        data-tutorial="earnings-summary"
+        data-testid="summary-row"
+        className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${stats.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-4"}`}
+      >
         {stats.map((stat, i) => (
           <motion.div
             key={stat.label}
@@ -1060,7 +1065,7 @@ export default function FinancesPage() {
                 <span className="text-xs text-themed-dim truncate">{stat.label}</span>
               </div>
               <p
-                className="text-xl sm:text-2xl font-bold text-themed truncate tabular-nums"
+                className={`text-xl sm:text-2xl font-bold truncate tabular-nums ${stat.negative ? "text-[var(--color-danger)]" : "text-themed"}`}
                 title={stat.value}
               >
                 {stat.value}
@@ -1070,39 +1075,10 @@ export default function FinancesPage() {
         ))}
       </div>
 
-      {incomeView === "current" && (profitStats.length > 0 || monthLoss) && (
-        <div
-          data-testid="profit-summary"
-          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
-        >
-          {profitStats.map((stat) => (
-            <Card key={stat.label} className="p-5 min-w-0">
-              <div className="flex items-center gap-3 mb-3 min-w-0">
-                <MeaningIcon
-                  meaning={stat.meaning}
-                  icon={stat.icon}
-                  tile
-                  tileSize={32}
-                  className="w-4 h-4"
-                  tileClassName="rounded-xl"
-                />
-                <span className="text-xs text-themed-dim truncate">{stat.label}</span>
-              </div>
-              <p
-                className={`text-xl sm:text-2xl font-bold truncate tabular-nums ${stat.negative ? "text-[var(--color-danger)]" : "text-themed"}`}
-                title={stat.value}
-              >
-                {stat.value}
-              </p>
-            </Card>
-          ))}
-          {monthLoss && <MoneyLostCard loss={monthLoss} />}
-        </div>
-      )}
-
       <EarningsCalendar
         campaignId={campaignFilter || null}
-        onLossChange={setMonthLoss}
+        // /finances shows Avg per Video in its top row: one home per figure.
+        variant="finances"
         // A new /api/finances payload (an earning added, views refreshed)
         // drops the calendar's month cache and re-reads the shown month.
         revision={data}

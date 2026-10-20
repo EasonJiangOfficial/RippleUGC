@@ -30,8 +30,9 @@
  * with no `end` bound (All Time / rolling windows) it is the current calendar
  * month, as before; with a historical `end` it is the most recent calendar
  * month OF THE WINDOW — otherwise a historical range always reads "$0 This
- * Month" beside a non-zero Total Earned (Bugbot LOW, PR #280). The client
- * relabels the card "Latest Month" for historical windows.
+ * Month" beside a non-zero Total Earned (Bugbot LOW, PR #280). /finances no
+ * longer shows it (2026-10-20, one home per figure: the earnings calendar owns
+ * per-month earnings); it stays in the payload for other readers.
  *
  * Returns:
  *   - summary: totalEarned, thisMonth, avgPerVideo, totalVideos

@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 /**
  * Money Lost on the Finances calendar: the red day line, the "Lost this month"
- * stat, today's nudge, the page card, and the trailing-window read.
+ * stat (its ONLY home: owner 2026-10-20, the lone page card is gone), today's
+ * nudge, and the trailing-window read.
  */
 import React from "react";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const cache = new Map<string, unknown>();
@@ -34,7 +35,6 @@ import {
   EarningsCalendar,
   EarningsCalendarView,
 } from "@/components/finances/EarningsCalendar";
-import { MoneyLostCard } from "@/components/finances/MoneyLostCard";
 import { iconMeaningTint } from "@/lib/design/icon-meaning";
 import {
   buildEarningsCalendar,
@@ -44,6 +44,16 @@ import {
 } from "@/lib/finances/earnings-calendar";
 
 const NOW = new Date("2026-08-24T18:00:00");
+
+// The view labels the CURRENT month "Lost this month" (a past month names
+// itself), so the view-only tests run on NOW's clock too.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 function viewWith(loss: MonthLoss | null) {
   const model = buildEarningsCalendar({
@@ -161,40 +171,8 @@ describe("sidebar loss and today's nudge", () => {
   });
 });
 
-describe("MoneyLostCard", () => {
-  it("states the month's loss plainly, in red, as a negative", () => {
-    render(<MoneyLostCard now={NOW} loss={{ month: "2026-08", total: 1234.5, missed: 23 }} />);
-    expect(screen.getByText("Money Lost")).toBeInTheDocument();
-    const value = screen.getByText("-$1,234.50");
-    expect(value.className).toContain("--color-danger");
-    expect(
-      screen.getByText(
-        "Left on the table this month. Estimated from your average pay per video.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "How money lost is estimated" })).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/missed|didn't post/i);
-  });
-
-  it("names a past month and shows dollars, never a count, at a $0 estimate", () => {
-    render(<MoneyLostCard now={NOW} loss={{ month: "2026-07", total: 0, missed: 1 }} />);
-    expect(screen.getByTestId("money-lost-card").textContent).not.toMatch(
-      /missed|didn't post|\bvideos? you/i,
-    );
-    expect(screen.getByTestId("money-lost-card").textContent).toMatch(/\$0\.00/);
-    expect(
-      screen.getByText(
-        "Left on the table in Jul 2026. Estimated from your average pay per video.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("reads as met, not red, with no miss", () => {
-    render(<MoneyLostCard now={NOW} loss={{ month: "2026-08", total: 0, missed: 0 }} />);
-    expect(screen.getByText("$0.00").className).not.toContain("--color-danger");
-    expect(screen.getByText("Every daily video target met this month")).toBeInTheDocument();
-  });
-});
+/** The side panel's Money Lost row, label + value, e.g. "Lost this month-$10.50". */
+const lostStat = () => screen.queryByText("Lost this month")?.parentElement?.textContent ?? null;
 
 describe("EarningsCalendar loss read", () => {
   const fetchMock = vi.fn();
@@ -253,17 +231,10 @@ describe("EarningsCalendar loss read", () => {
         }),
       });
     });
-    const onLossChange = vi.fn();
+    render(<EarningsCalendar />);
 
-    render(<EarningsCalendar onLossChange={onLossChange} />);
-
-    await waitFor(() => {
-      expect(onLossChange).toHaveBeenLastCalledWith({
-        month: "2026-08",
-        total: 23 * 20, // Aug 1-23 completed, 1 missed each at $20
-        missed: 23,
-      });
-    });
+    // Aug 1-23 completed, 1 missed each at $20.
+    await waitFor(() => expect(lostStat()).toBe("Lost this month-$460.00"));
     const urls = fetchMock.mock.calls.map(
       ([u]) => new URL(String(u), "http://localhost").searchParams,
     );
@@ -299,14 +270,11 @@ describe("EarningsCalendar loss read", () => {
       }
       return Promise.resolve(res);
     });
-    const onLossChange = vi.fn();
-    render(<EarningsCalendar onLossChange={onLossChange} />);
+    render(<EarningsCalendar />);
     await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
     expect(screen.queryByText("Lost this month")).toBeNull();
     releaseLoss();
-    await waitFor(() =>
-      expect(onLossChange).toHaveBeenLastCalledWith({ month: "2026-08", total: 23 * 5, missed: 23 }),
-    );
+    await waitFor(() => expect(lostStat()).toBe("Lost this month-$115.00"));
   });
 
   it("with a deal filter, reads every deal but prices only the filtered deal", async () => {
@@ -340,12 +308,9 @@ describe("EarningsCalendar loss read", () => {
         }),
       }),
     );
-    const onLossChange = vi.fn();
-    render(<EarningsCalendar campaignId="deal-1" onLossChange={onLossChange} />);
+    render(<EarningsCalendar campaignId="deal-1" />);
     // deal-1 only (1 a day), priced at the creator's cross-deal average ($40).
-    await waitFor(() =>
-      expect(onLossChange).toHaveBeenLastCalledWith({ month: "2026-08", total: 23 * 40, missed: 23 }),
-    );
+    await waitFor(() => expect(lostStat()).toBe("Lost this month-$920.00"));
     const urls = fetchMock.mock.calls.map(
       ([u]) => new URL(String(u), "http://localhost").searchParams,
     );
@@ -364,25 +329,21 @@ describe("EarningsCalendar loss read", () => {
         json: async () => ({ earnings: [], campaignEarnings: [], summary: { totalEarned: 0 } }),
       });
     });
-    const onLossChange = vi.fn();
-    render(<EarningsCalendar onLossChange={onLossChange} />);
+    render(<EarningsCalendar />);
     await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
-    // The month and the loss reads land separately, and onLossChange fires only
-    // once the month has SETTLED (the failed loss read included), so wait for it.
-    await waitFor(() => expect(onLossChange).toHaveBeenLastCalledWith(null));
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(screen.queryByText("Lost this month")).toBeNull();
+    expect(screen.queryAllByTestId("figure-pending")).toHaveLength(0);
   });
 });
 
-describe("the estimate stays display-only (D3)", () => {
-  it("app/finances/page.tsx hands the month's loss to the Money Lost card and nothing else", () => {
+describe("one home for Money Lost (owner, 2026-10-20)", () => {
+  it("/finances has no lone Money Lost block; the estimate never reaches a total or the CSV", () => {
     const src = readFileSync(join(process.cwd(), "app/finances/page.tsx"), "utf8");
-    const uses = src.split("\n").filter((l) => /\bmonthLoss\b/.test(l)).map((l) => l.trim());
-    expect(uses).toEqual([
-      "const [monthLoss, setMonthLoss] = useState<CalendarMonthLoss | null>(null);",
-      '{incomeView === "current" && (profitStats.length > 0 || monthLoss) && (',
-      "{monthLoss && <MoneyLostCard loss={monthLoss} />}",
-    ]);
+    expect(src).not.toMatch(/MoneyLostCard|onLossChange|monthLoss|Money Lost/);
+    expect(existsSync(join(process.cwd(), "components/finances/MoneyLostCard.tsx"))).toBe(false);
     // The CSV and the totals are built without it.
     expect(src).toMatch(/buildEarningsCsv\(filteredEarnings, data\?\.campaignEarnings \?\? \[\]\)/);
   });
