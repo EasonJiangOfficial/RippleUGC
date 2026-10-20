@@ -6,6 +6,8 @@ import { FinancesEarningsCalendarHarness } from "./FinancesEarningsCalendarHarne
  * Visual-verification harness for the Finances money calendar.
  * `?state=empty`: a month with no earnings (every miss priced by fallback).
  * `?state=floor`: no source has a rate, so every miss prices at the floor.
+ * `?state=navigating`: pager on Jul 2026, August still up, grid dimmed.
+ * `?state=july`: the settled July month.
  * Gated out of production. Fixture only. No query.
  */
 export default async function FinancesEarningsCalendarHarnessPage({
@@ -19,6 +21,9 @@ export default async function FinancesEarningsCalendarHarnessPage({
     <FinancesEarningsCalendarHarness
       empty={sp.state === "empty"}
       floor={sp.state === "floor"}
+      nav={
+        sp.state === "navigating" || sp.state === "july" ? sp.state : undefined
+      }
     />
   );
 }

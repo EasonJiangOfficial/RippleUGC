@@ -3447,6 +3447,18 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   {
+    // Owner, 2026-10-19: month arrows must not refresh the whole card. Mid
+    // navigation: label already Jul 2026, August's grid dimmed, panel kept.
+    slug: "finances-earnings-calendar-navigating",
+    path: "/review/harness/finances-earnings-calendar?state=navigating",
+    settleMs: 500,
+  },
+  {
+    slug: "finances-earnings-calendar-july",
+    path: "/review/harness/finances-earnings-calendar?state=july",
+    settleMs: 500,
+  },
+  {
     slug: "finances-earnings-over-time",
     path: "/review/harness/finances-earnings-calendar",
     viewports: ["desktop"],

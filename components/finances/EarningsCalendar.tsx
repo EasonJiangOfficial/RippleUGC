@@ -17,7 +17,7 @@
  * shown in red and never joins a total; the month paints without waiting for
  * it, and if that read fails the calendar renders without it.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Calendar,
@@ -132,6 +132,8 @@ export function EarningsCalendarView({
   onNext,
   overTime,
   variant = "creator",
+  busy = false,
+  gridError,
 }: {
   model: EarningsCalendarModel;
   month: string;
@@ -142,6 +144,10 @@ export function EarningsCalendarView({
   overTime?: ReactNode;
   /** "editor" swaps the vocabulary and drops the tiles an editor has no data for. */
   variant?: EarningsCalendarVariant;
+  /** `month` is still loading: `model` is the last month shown, dimmed in the grid. */
+  busy?: boolean;
+  /** `month` failed to load: said inside the grid area, the pager keeps working. */
+  gridError?: string;
 }) {
   const t = useEditorT("earnings");
   const maxDeal = model.byDeal[0]?.earnings ?? 0;
@@ -225,7 +231,14 @@ export function EarningsCalendarView({
                 </div>
               ))}
             </div>
-            <div role="grid" className="grid grid-cols-7 gap-1.5">
+            <div className="relative">
+            <div
+              role="grid"
+              aria-busy={busy || undefined}
+              className={`grid grid-cols-7 gap-1.5 transition-opacity duration-150 ${
+                busy ? "opacity-50" : ""
+              }`}
+            >
               {model.days.map((day, i) => {
                 if (day.isPad) {
                   return <div key={`pad-${i}`} role="presentation" />;
@@ -287,6 +300,19 @@ export function EarningsCalendarView({
                   </div>
                 );
               })}
+            </div>
+            {gridError && (
+              <div
+                role="alert"
+                className="absolute inset-0 flex items-center justify-center rounded-lg border p-4 text-center text-body-sm text-themed-muted"
+                style={{
+                  background: "var(--surface-secondary)",
+                  borderColor: "var(--glass-border)",
+                }}
+              >
+                {gridError}
+              </div>
+            )}
             </div>
           </div>
 
@@ -572,6 +598,37 @@ export interface CalendarMonthLoss {
   missed: number;
 }
 
+interface MonthPayload {
+  earnings?: CalendarEarningRow[];
+  contentRows?: CalendarContentRow[];
+  campaignEarnings?: CalendarCampaignLine[];
+  summary?: { totalEarned?: number; avgPerVideo?: number };
+}
+
+/** Idle callback with a timeout fallback (Safari has no requestIdleCallback). */
+function whenIdle(fn: () => void): () => void {
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(fn, { timeout: 2000 });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = window.setTimeout(fn, 200);
+  return () => window.clearTimeout(id);
+}
+
+/**
+ * Owner, 2026-10-19: *"when I click arrows for months it refreshes all the
+ * component ... it needs to just go to the next month"*.
+ *
+ * ⚠️ STALE-WHILE-REVALIDATE, KEYED. Every month's read writes only its OWN
+ * slot in `models` (keyed month + deal), and the card renders the slot for
+ * the month the pager names. So a slow answer for an older month can never
+ * paint over the month now selected: it just fills the cache. While the
+ * selected slot is empty, the last month shown stays up with the grid dimmed
+ * (`busy`); the pager label moves at once. Only the very first read (nothing
+ * to show yet) renders the full-card loader. A failed month is said inside
+ * the grid, never as a card swap, and its cache entry is dropped so the next
+ * visit retries. The previous and next month are prefetched at idle.
+ */
 export function EarningsCalendar({
   campaignId,
   overTime,
@@ -584,128 +641,148 @@ export function EarningsCalendar({
 }) {
   const t = useEditorT("earnings");
   const [month, setMonth] = useState(() => localMonthKey());
-  const [model, setModel] = useState<EarningsCalendarModel | null>(null);
-  const [error, setError] = useState("");
-  const requestKey = `${month}::${campaignId ?? ""}`;
-  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [models, setModels] = useState<Record<string, EarningsCalendarModel>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [shownKey, setShownKey] = useState<string | null>(null);
+  // ponytail: per-mount cache, never evicted; a session browses a handful of months.
+  const started = useRef(new Set<string>());
   const current = useMemo(() => localMonthKey(), []);
+  const requestKey = `${month}::${campaignId ?? ""}`;
 
-  useEffect(() => {
-    let cancelled = false;
-    const { start, end } = localMonthRange(month);
-    const params = new URLSearchParams();
-    params.set("start", start.toISOString());
-    params.set("end", end.toISOString());
-    if (campaignId) params.set("campaignId", campaignId);
-
-    // The loss read: the trailing LOSS_RATE_WINDOW_DAYS + month span (the
-    // 30-day rates), plus the server's `priorRates` for everything older (the
-    // all-time rates) and Ripple's average (lossRates=1). Its own request: the
-    // month read's totals (and its bonus re-match) must stay month-scoped. It
-    // reads EVERY deal, so the creator-wide fallback holds in a deal filter;
-    // only the filtered deal's targets are priced.
-    const lossParams = new URLSearchParams(params);
-    lossParams.delete("campaignId");
-    lossParams.set(
-      "start",
-      new Date(
-        start.getFullYear(),
-        start.getMonth(),
-        start.getDate() - (LOSS_RATE_WINDOW_DAYS - 1),
-      ).toISOString(),
-    );
-    lossParams.set("lossRates", "1");
-    const lossRead: Promise<LossPayload | null> = fetch(
-      `/api/finances?${lossParams}`,
-    )
-      .then((res) => (res.ok ? (res.json() as Promise<LossPayload>) : null))
-      .catch(() => null);
-
-    fetch(`/api/finances?${params}`)
-      .then((res) => {
-        if (!res.ok) throw new Error(t("calendar.error.loadFailed"));
-        return res.json();
-      })
-      .then((data: {
-        earnings?: CalendarEarningRow[];
-        contentRows?: CalendarContentRow[];
-        campaignEarnings?: CalendarCampaignLine[];
-        summary?: { totalEarned?: number; avgPerVideo?: number };
-      }) => {
-        if (cancelled) return;
-        setError("");
-        const build = (loss: MonthLoss | null) =>
-          buildEarningsCalendar({
-            rows: data.earnings ?? [],
-            contentRows: Array.isArray(data.contentRows)
-              ? data.contentRows
-              : (data.earnings ?? []),
-            lines: data.campaignEarnings ?? [],
-            month,
-            thisMonth: data.summary?.totalEarned,
-            avgPerVideo: data.summary?.avgPerVideo,
-            loss,
-          });
-        // The month paints now; the estimate joins when its read lands.
-        setModel(build(null));
-        setLoadedKey(requestKey);
-        void lossRead.then((lossData) => {
-          if (cancelled) return;
-          const targets = Array.isArray(lossData?.dealTargets)
-            ? lossData.dealTargets.filter(
-                (d) => !campaignId || d.campaignId === campaignId,
-              )
-            : [];
-          // No deal with a daily target: nothing to miss, so no Money Lost
-          // card claiming "every target met".
-          if (!lossData || !targets.some((d) => d.dailyVideos > 0)) return;
-          setModel(
-            build(
-              computeMissedEarnings({
-                month,
-                targets,
-                rows: lossData.earnings ?? [],
-                contentRows: Array.isArray(lossData.contentRows)
-                  ? lossData.contentRows
-                  : [],
-                platformAvgPerVideo: lossData.platformAvgPerVideo,
-                priorRates: lossData.priorRates,
-              }),
-            ),
-          );
-        });
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(
-          err instanceof Error ? err.message : t("calendar.error.loadFailed"),
-        );
+  const ensure = useCallback(
+    (m: string) => {
+      const key = `${m}::${campaignId ?? ""}`;
+      if (started.current.has(key)) return;
+      started.current.add(key);
+      setErrors((e) => {
+        if (!(key in e)) return e;
+        const next = { ...e };
+        delete next[key];
+        return next;
       });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [month, campaignId, requestKey, t]);
+      const { start, end } = localMonthRange(m);
+      const params = new URLSearchParams();
+      params.set("start", start.toISOString());
+      params.set("end", end.toISOString());
+      if (campaignId) params.set("campaignId", campaignId);
 
-  const ready = model != null && loadedKey === requestKey;
-  const loss = ready ? model.loss : null;
+      // The loss read: the trailing LOSS_RATE_WINDOW_DAYS + month span (the
+      // 30-day rates), plus the server's `priorRates` for everything older
+      // (the all-time rates) and Ripple's average (lossRates=1). Its own
+      // request: the month read's totals (and its bonus re-match) must stay
+      // month-scoped. It reads EVERY deal, so the creator-wide fallback holds
+      // in a deal filter; only the filtered deal's targets are priced.
+      const lossParams = new URLSearchParams(params);
+      lossParams.delete("campaignId");
+      lossParams.set(
+        "start",
+        new Date(
+          start.getFullYear(),
+          start.getMonth(),
+          start.getDate() - (LOSS_RATE_WINDOW_DAYS - 1),
+        ).toISOString(),
+      );
+      lossParams.set("lossRates", "1");
+      const lossRead: Promise<LossPayload | null> = fetch(
+        `/api/finances?${lossParams}`,
+      )
+        .then((res) => (res.ok ? (res.json() as Promise<LossPayload>) : null))
+        .catch(() => null);
+
+      fetch(`/api/finances?${params}`)
+        .then((res) => {
+          if (!res.ok) throw new Error(t("calendar.error.loadFailed"));
+          return res.json() as Promise<MonthPayload>;
+        })
+        .then((data) => {
+          const build = (loss: MonthLoss | null) =>
+            buildEarningsCalendar({
+              rows: data.earnings ?? [],
+              contentRows: Array.isArray(data.contentRows)
+                ? data.contentRows
+                : (data.earnings ?? []),
+              lines: data.campaignEarnings ?? [],
+              month: m,
+              thisMonth: data.summary?.totalEarned,
+              avgPerVideo: data.summary?.avgPerVideo,
+              loss,
+            });
+          // The month paints now; the estimate joins when its read lands.
+          setModels((ms) => ({ ...ms, [key]: build(null) }));
+          void lossRead.then((lossData) => {
+            const targets = Array.isArray(lossData?.dealTargets)
+              ? lossData.dealTargets.filter(
+                  (d) => !campaignId || d.campaignId === campaignId,
+                )
+              : [];
+            // No deal with a daily target: nothing to miss, so no Money Lost
+            // card claiming "every target met".
+            if (!lossData || !targets.some((d) => d.dailyVideos > 0)) return;
+            const loss = computeMissedEarnings({
+              month: m,
+              targets,
+              rows: lossData.earnings ?? [],
+              contentRows: Array.isArray(lossData.contentRows)
+                ? lossData.contentRows
+                : [],
+              platformAvgPerVideo: lossData.platformAvgPerVideo,
+              priorRates: lossData.priorRates,
+            });
+            setModels((ms) => ({ ...ms, [key]: build(loss) }));
+          });
+        })
+        .catch((err: unknown) => {
+          started.current.delete(key);
+          setErrors((e) => ({
+            ...e,
+            [key]:
+              err instanceof Error ? err.message : t("calendar.error.loadFailed"),
+          }));
+        });
+    },
+    [campaignId, t],
+  );
+
+  useEffect(() => {
+    ensure(month);
+  }, [ensure, month]);
+
+  const fresh = models[requestKey];
+  const settled = fresh != null;
+  useEffect(() => {
+    if (!settled) return;
+    setShownKey(requestKey);
+    // Neighbours at idle, low priority, same cache. Never past this month.
+    return whenIdle(() => {
+      ensure(prevLocalMonthKey(month));
+      const next = nextLocalMonthKey(month);
+      if (next <= current) ensure(next);
+    });
+  }, [settled, requestKey, month, current, ensure]);
+
+  const loss = fresh?.loss ?? null;
   useEffect(() => {
     onLossChange?.(
-      loss && model
-        ? { month: model.month, total: loss.total, missed: loss.missed }
+      loss && fresh
+        ? { month: fresh.month, total: loss.total, missed: loss.missed }
         : null,
     );
-  }, [loss, model, onLossChange]);
+  }, [loss, fresh, onLossChange]);
 
-  if (error) {
-    return (
-      <Card className="p-5">
-        <p className="text-body-sm text-themed-muted">{error}</p>
-      </Card>
-    );
-  }
+  const error = errors[requestKey];
+  // A failed month shows an EMPTY grid of that month under the error, never
+  // the last month's figures under the new label; the pager keeps working.
+  const blank = useMemo(
+    () =>
+      error
+        ? buildEarningsCalendar({ rows: [], contentRows: [], lines: [], month, loss: null })
+        : null,
+    [error, month],
+  );
+  const shown = blank ?? fresh ?? (shownKey ? models[shownKey] : undefined);
 
-  if (!model || loadedKey !== requestKey) {
+  if (!shown) {
     return (
       <Card
         className="skeleton-shimmer h-[28rem]"
@@ -717,13 +794,15 @@ export function EarningsCalendar({
 
   return (
     <EarningsCalendarView
-      model={model}
-      month={model.month}
+      model={shown}
+      month={month}
       canPrev
-      canNext={model.month < current}
-      onPrev={() => setMonth(prevLocalMonthKey(model.month))}
-      onNext={() => setMonth(nextLocalMonthKey(model.month))}
+      canNext={month < current}
+      onPrev={() => setMonth(prevLocalMonthKey(month))}
+      onNext={() => setMonth(nextLocalMonthKey(month))}
       overTime={overTime}
+      busy={!fresh && !error}
+      gridError={error}
     />
   );
 }
