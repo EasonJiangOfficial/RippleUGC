@@ -166,7 +166,8 @@ describe("EarningsCalendar month navigation", () => {
     route({});
     render(<EarningsCalendar />);
     await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
-    expect(monthReads(fetchMock, "2026-07").length).toBe(0);
+    // No "not yet" assertion here: the prefetch runs on a 200ms idle timer, so a
+    // loaded machine can fire it before the next line runs (a timing race).
     await waitFor(() => expect(monthReads(fetchMock, "2026-07").length).toBe(1));
     expect(monthReads(fetchMock, "2026-09").length).toBe(0);
   });

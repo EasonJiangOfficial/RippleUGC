@@ -367,8 +367,10 @@ describe("EarningsCalendar loss read", () => {
     const onLossChange = vi.fn();
     render(<EarningsCalendar onLossChange={onLossChange} />);
     await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
+    // The month and the loss reads land separately, and onLossChange fires only
+    // once the month has SETTLED (the failed loss read included), so wait for it.
+    await waitFor(() => expect(onLossChange).toHaveBeenLastCalledWith(null));
     expect(screen.queryByText("Lost this month")).toBeNull();
-    expect(onLossChange).toHaveBeenLastCalledWith(null);
   });
 });
 
