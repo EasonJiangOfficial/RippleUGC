@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+/**
+ * Owner, 2026-10-19: "instead of paid days and top video show projected
+ * income and income earned so far". The stat row under the grid is Best day,
+ * Best week, Projected income, Income earned so far. Projected income is the
+ * route's month projection (the Finances page's own function) for the
+ * DISPLAYED month; earned is that month's total. A failed projection is "—"
+ * in its card only.
+ */
+import React from "react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+vi.mock("framer-motion", () => {
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileHover, whileTap, ...rest } =
+            props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
+import { localMonthRange } from "@/lib/finances/earnings-calendar";
+
+const json = (body: unknown) => ({ ok: true, json: async () => body });
+
+function month(total: number) {
+  return {
+    earnings: [],
+    campaignEarnings: [],
+    summary: { totalEarned: total, avgPerVideo: 0 },
+  };
+}
+
+/** The card whose label is `label`. */
+function card(label: string): HTMLElement {
+  return screen.getByText(label).parentElement as HTMLElement;
+}
+
+describe("EarningsCalendar stat row", () => {
+  const fetchMock = vi.fn();
+  /** month → earned total, projected total (or "fail"). */
+  let byMonth: Record<string, { earned: number; projected: number | "fail" }>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-08-25T18:00:00"));
+    byMonth = {
+      "2026-08": { earned: 120, projected: 840 },
+      "2026-07": { earned: 300, projected: 930 },
+    };
+    fetchMock.mockReset();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const q = new URL(String(input), "http://localhost").searchParams;
+      if (q.get("lossRates") === "1") return Promise.resolve(json({}));
+      const m = Object.keys(byMonth).find(
+        (k) => q.get("start") === localMonthRange(k).start.toISOString(),
+      );
+      const row = m ? byMonth[m] : { earned: 0, projected: 0 };
+      if (q.get("projGranularity") === "month") {
+        if (row.projected === "fail") return Promise.resolve({ ok: false, json: async () => ({}) });
+        return Promise.resolve(
+          json({ ...month(row.earned), projection: { totals: { projected: row.projected, maxPosts: 30 } } }),
+        );
+      }
+      return Promise.resolve(json(month(row.earned)));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("shows Best day, Best week, Projected income, Income earned so far; no Paid days or Top video", async () => {
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    expect(screen.getByText("Best day")).toBeTruthy();
+    expect(screen.getByText("Best week")).toBeTruthy();
+    expect(within(card("Income earned so far")).getByText("$120.00")).toBeTruthy();
+    expect(screen.getByText("If you hit your daily targets")).toBeTruthy();
+    expect(screen.getByText("Earned this month so far")).toBeTruthy();
+    expect(screen.queryByText("Paid days")).toBeNull();
+    expect(screen.queryByText("Top video")).toBeNull();
+  });
+
+  it("asks the route for the month projection over the displayed month's full bounds", async () => {
+    render(<EarningsCalendar campaignId="deal-1" />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    const proj = fetchMock.mock.calls
+      .map(([u]) => new URL(String(u), "http://localhost").searchParams)
+      .find((q) => q.get("projGranularity") === "month")!;
+    const { start, end } = localMonthRange("2026-08");
+    expect(proj.get("projStart")).toBe(start.toISOString());
+    expect(proj.get("projEnd")).toBe(end.toISOString());
+    expect(proj.get("campaignId")).toBe("deal-1");
+  });
+
+  it("month navigation updates both cards without reloading the card", async () => {
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    const grid = screen.getByRole("grid");
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
+
+    await waitFor(() => expect(within(card("Projected income")).getByText("$930.00")).toBeTruthy());
+    expect(within(card("Income earned so far")).getByText("$300.00")).toBeTruthy();
+    expect(screen.getByText("What this month could have paid")).toBeTruthy();
+    expect(screen.getByText("Earned in Jul 2026")).toBeTruthy();
+    expect(screen.getByRole("grid")).toBe(grid);
+  });
+
+  it("a failed projection is a dash in that card only", async () => {
+    byMonth["2026-08"].projected = "fail";
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(within(card("Income earned so far")).getByText("$120.00")).toBeTruthy());
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).includes("projGranularity=month")),
+      ).toBe(true),
+    );
+    expect(within(card("Projected income")).getByText("—")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("grid")).toBeTruthy();
+  });
+});

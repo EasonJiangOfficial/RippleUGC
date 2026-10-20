@@ -96,8 +96,8 @@ const lossTint = (percent: number) =>
  * shared and only the vocabulary and the creator-only tiles are switched here.
  *
  * ⚠️ THE ABSENT TILES ARE ABSENT, NOT BLANK. An editor has no view count and no
- * top video: rendering those tiles as a dash would claim we measured something
- * and got nothing. `showViewsToday` / `showTopVideo` remove them outright.
+ * projected income: rendering those tiles as a dash would claim we measured
+ * something and got nothing. `showViewsToday` / `showProjection` remove them.
  *
  * One table, one switch. Spelling "is this the editor one?" a second time
  * inside the JSX is exactly how a shared surface drifts apart.
@@ -109,7 +109,7 @@ const CALENDAR_VARIANTS = {
     avgLabel: "calendar.stat.avgPerVideo",
     dayCountKey: "calendar.dayCount.posts",
     showViewsToday: true,
-    showTopVideo: true,
+    showProjection: true,
   },
   editor: {
     countIcon: Scissors,
@@ -117,7 +117,7 @@ const CALENDAR_VARIANTS = {
     avgLabel: "calendar.stat.avgPerJob",
     dayCountKey: "calendar.dayCount.jobs",
     showViewsToday: false,
-    showTopVideo: false,
+    showProjection: false,
   },
 } as const;
 
@@ -134,6 +134,7 @@ export function EarningsCalendarView({
   variant = "creator",
   busy = false,
   gridError,
+  projected,
 }: {
   model: EarningsCalendarModel;
   month: string;
@@ -148,6 +149,12 @@ export function EarningsCalendarView({
   busy?: boolean;
   /** `month` failed to load: said inside the grid area, the pager keeps working. */
   gridError?: string;
+  /**
+   * The month's projected income (GET /api/finances projection, the Finances
+   * page's own number). undefined = still loading, null = the read failed:
+   * both render "—" in that card only. Display only.
+   */
+  projected?: number | null;
 }) {
   const t = useEditorT("earnings");
   const maxDeal = model.byDeal[0]?.earnings ?? 0;
@@ -155,6 +162,7 @@ export function EarningsCalendarView({
   const { highlights: h, sidebar } = model;
   const [tab, setTab] = useState<EarningsTab>("calendar");
   const isCalendar = tab === "calendar" || !overTime;
+  const isCurrentMonth = month === localMonthKey();
   const earningsTabs = [
     { value: "calendar" as const, label: t("calendar.tab.calendar") },
     { value: "trend" as const, label: t("calendar.tab.overTime") },
@@ -442,7 +450,7 @@ export function EarningsCalendarView({
       <div
         aria-busy={busy || undefined}
         className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
-          v.showTopVideo ? "lg:grid-cols-4" : "lg:grid-cols-3"
+          v.showProjection ? "lg:grid-cols-4" : "lg:grid-cols-3"
         } ${dim}`}
       >
         <HighlightBlock
@@ -470,24 +478,28 @@ export function EarningsCalendarView({
               : t("calendar.bestWeek.hint")
           }
         />
-        <HighlightBlock
-          label={t("calendar.paidDays.label")}
-          value={`${h.paidDays.paid} / ${h.paidDays.elapsed}`}
-          hint={t("calendar.paidDays.hint")}
-        />
-        {v.showTopVideo && (
+        {v.showProjection && (
           <HighlightBlock
-            label={t("calendar.topVideo.label")}
-            value={
-              h.topVideo
-                ? h.topVideo.views == null
-                  ? "—"
-                  : formatViewCount(h.topVideo.views)
-                : t("calendar.topVideo.empty")
+            label={t("calendar.projected.label")}
+            value={projected == null ? "—" : fmtMoney(projected)}
+            hint={
+              isCurrentMonth
+                ? t("calendar.projected.hint")
+                : t("calendar.projected.hintPast")
             }
-            hint={h.topVideo ? h.topVideo.dealName : undefined}
           />
         )}
+        <HighlightBlock
+          label={t("calendar.earned.label")}
+          value={sidebar.thisMonth == null ? "—" : fmtMoney(sidebar.thisMonth)}
+          hint={
+            isCurrentMonth
+              ? t("calendar.earned.hint")
+              : t("calendar.earned.hintPast", {
+                  month: formatLocalMonthHeading(month),
+                })
+          }
+        />
       </div>
         </div>
       ) : (
@@ -620,6 +632,10 @@ interface MonthPayload {
   summary?: { totalEarned?: number; avgPerVideo?: number };
 }
 
+interface ProjectionRead {
+  projection?: { totals?: { projected?: number } };
+}
+
 /** Idle callback with a timeout fallback (Safari has no requestIdleCallback). */
 function whenIdle(fn: () => void): () => void {
   if (typeof window.requestIdleCallback === "function") {
@@ -659,6 +675,12 @@ const isAbort = (err: unknown) =>
  * `revision`: any value the parent changes when its data changed (Finances
  * passes its `/api/finances` payload). The cache is dropped and the selected
  * month re-read silently, with the old figures on screen until it lands.
+ *
+ * Projected income (owner, 2026-10-19): one more read per month slot, the
+ * SAME `projGranularity=month` projection the Finances page asks for (one
+ * function, lib/finances/creator-projection.ts), over the month's full local
+ * bounds. Its own request so a failed projection is "—" in its card only.
+ * It rides the month read's abort signal, cache key and prefetch.
  */
 export function EarningsCalendar({
   campaignId,
@@ -677,6 +699,8 @@ export function EarningsCalendar({
   const [models, setModels] = useState<Record<string, EarningsCalendarModel>>({});
   const [lossSettled, setLossSettled] = useState<Record<string, true>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  /** Keyed like `models`; null = the projection read failed. */
+  const [projections, setProjections] = useState<Record<string, number | null>>({});
   const [shownKey, setShownKey] = useState<string | null>(null);
   const [epoch, setEpoch] = useState(0);
   // ponytail: per-mount cache, never evicted; a session browses a handful of
@@ -753,6 +777,21 @@ export function EarningsCalendar({
         if (monthReads.current.get(key) === ctrl) monthReads.current.delete(key);
         started.current.delete(key);
       };
+
+      const projParams = new URLSearchParams(params);
+      projParams.set("projGranularity", "month");
+      projParams.set("projStart", start.toISOString());
+      projParams.set("projEnd", end.toISOString());
+      fetch(`/api/finances?${projParams}`, { signal: ctrl.signal })
+        .then((res) => (res.ok ? (res.json() as Promise<ProjectionRead>) : null))
+        .then((body) => {
+          const v = body?.projection?.totals?.projected;
+          return typeof v === "number" && Number.isFinite(v) ? v : null;
+        })
+        .catch((err: unknown) => (isAbort(err) ? ABORTED : null))
+        .then((v) => {
+          if (v !== ABORTED) setProjections((ps) => ({ ...ps, [key]: v }));
+        });
 
       fetch(`/api/finances?${params}`, { signal: ctrl.signal })
         .then((res) => {
@@ -890,6 +929,7 @@ export function EarningsCalendar({
     [error, month],
   );
   const shown = blank ?? fresh ?? (shownKey ? models[shownKey] : undefined);
+  const shownSlot = blank ? null : fresh ? requestKey : shownKey;
 
   if (!shown) {
     return (
@@ -912,6 +952,9 @@ export function EarningsCalendar({
       overTime={overTime}
       busy={!fresh && !error}
       gridError={error}
+      // The projection of the month whose figures are on screen, never a
+      // newer month's next to the last month's dimmed cards.
+      projected={shownSlot ? projections[shownSlot] : undefined}
     />
   );
 }

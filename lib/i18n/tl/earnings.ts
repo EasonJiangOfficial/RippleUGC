@@ -194,10 +194,12 @@ export const earnings = {
   "calendar.bestWeek.empty": "Wala pang 7 araw na tuloy-tuloy",
   "calendar.bestWeek.hint": "Pinakamagandang 7 araw na sunod-sunod",
   "calendar.bestWeek.range": "{start} hanggang {end}",
-  "calendar.paidDays.label": "Mga araw na may bayad",
-  "calendar.paidDays.hint": "Mga araw na may bayad ngayong buwan",
-  "calendar.topVideo.label": "Nangungunang video",
-  "calendar.topVideo.empty": "Walang video ngayong buwan",
+  "calendar.projected.label": "Inaasahang kita",
+  "calendar.projected.hint": "Kung maabot ang araw-araw na target",
+  "calendar.projected.hintPast": "Ang puwedeng naibayad ng buwang ito",
+  "calendar.earned.label": "Kitang nakuha na",
+  "calendar.earned.hint": "Kinita ngayong buwan hanggang ngayon",
+  "calendar.earned.hintPast": "Kinita noong {month}",
 
   // ═══ ADDED 2026-08-28 — see the note in this locale's workspace.ts. ═══════
 

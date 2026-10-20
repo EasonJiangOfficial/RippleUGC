@@ -221,6 +221,7 @@ export function FinancesEarningsCalendarHarness({
         <EarningsCalendarView
           model={model}
           month="2026-08"
+          projected={1240}
           canPrev
           canNext={false}
           onPrev={() => undefined}

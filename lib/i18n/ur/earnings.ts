@@ -190,10 +190,12 @@ export const earnings = {
   "calendar.bestWeek.hint": "لگاتار بہترین 7 دن",
   "calendar.bestWeek.empty": "ابھی 7 دن کا کوئی سلسلہ نہیں",
   "calendar.bestWeek.range": "{start} سے {end} تک",
-  "calendar.paidDays.label": "کمائی والے دن",
-  "calendar.paidDays.hint": "اس مہینے اب تک کمائی والے دن",
-  "calendar.topVideo.label": "بہترین ویڈیو",
-  "calendar.topVideo.empty": "اس مہینے کوئی ویڈیو نہیں",
+  "calendar.projected.label": "متوقع آمدنی",
+  "calendar.projected.hint": "اگر آپ روزانہ کے ہدف پورے کریں",
+  "calendar.projected.hintPast": "یہ مہینہ کتنا دے سکتا تھا",
+  "calendar.earned.label": "اب تک کی آمدنی",
+  "calendar.earned.hint": "اس مہینے اب تک کمایا",
+  "calendar.earned.hintPast": "{month} میں کمایا",
 
   // ── The two breakdowns ───────────────────────────────────────────────────
   "calendar.byDeal.title": "UGC ڈیل کے حساب سے",

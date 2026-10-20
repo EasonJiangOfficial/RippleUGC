@@ -115,6 +115,18 @@ function installStub() {
         totalEarned: rows.filter((r) => r.campaignId === id).reduce((s, r) => s + r.totalEarned, 0),
       })),
       summary: { totalEarned: total, avgPerVideo: rows.length ? total / rows.length : 0 },
+      // The projection read (projGranularity=month): 2 deals x 1 video/day x
+      // $20 base pay x the month's days, as lib/finances/projection.ts would.
+      ...(url.searchParams.get("projGranularity") === "month"
+        ? {
+            projection: {
+              totals: {
+                projected: 2 * 20 * new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate(),
+                maxPosts: 0,
+              },
+            },
+          }
+        : {}),
     };
     if (m === localMonthKey() || released) return Promise.resolve(reply(body));
     return new Promise<Response>((resolve) => waiting.push(() => resolve(reply(body))));

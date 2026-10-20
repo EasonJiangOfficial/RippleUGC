@@ -361,6 +361,8 @@ function earningsMonth() {
       { campaignId: "camp-north", campaignName: "Northbound", bonusDelta: 0, totalEarned: 270 },
     ],
     summary: { totalEarned: total + 50, avgPerVideo: Math.round(total / earnings.length) },
+    // Read by the calendar's Projected income card (projGranularity=month).
+    projection: { totals: { projected: 1240, maxPosts: 62 } },
     dealTargets: [
       { campaignId: "camp-glow", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null },
       { campaignId: "camp-north", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null },

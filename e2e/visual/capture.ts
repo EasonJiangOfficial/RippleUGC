@@ -970,6 +970,19 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // Owner 2026-10-19: the stat row reads Projected income + Income earned
+    // so far. Last month, so the past-month copy is on screen too.
+    slug: "auto-poster-planner-earnings-prev",
+    path: "/review/harness/auto-poster?world=earnings&tab=planner",
+    settleMs: 1200,
+    action: async (page) => {
+      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("button", { name: "Previous month" }).click();
+      await page.getByText("What this month could have paid").waitFor();
+      await page.getByText("Projected income").scrollIntoViewIfNeeded();
+    },
+  },
+  {
     slug: "auto-poster-planner-earnings-calendar",
     path: "/review/harness/auto-poster?world=earnings&tab=planner",
     settleMs: 1200,
@@ -3477,6 +3490,17 @@ const SURFACES: Surface[] = [
       await page.getByTestId("money-lost-card").waitFor();
       await page.getByRole("button", { name: "Previous month" }).click();
       await page.locator("[role=grid][aria-busy=true]").waitFor();
+    },
+  },
+  {
+    // Owner, 2026-10-19: Projected income + Income earned so far replace Paid
+    // days + Top video. The REAL container, current month, settled.
+    slug: "finances-earnings-calendar-live",
+    path: "/review/harness/finances-earnings-calendar?state=live",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByText("If you hit your daily targets").waitFor();
+      await page.getByText("Projected income").scrollIntoViewIfNeeded();
     },
   },
   {

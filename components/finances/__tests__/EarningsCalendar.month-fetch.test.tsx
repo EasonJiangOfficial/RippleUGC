@@ -67,11 +67,16 @@ function payload(thisMonth: number, dealName: string) {
 
 const startOf = (m: string) => localMonthRange(m).start.toISOString();
 
-/** The month reads (not the loss reads) whose start is month `m`. */
+/** The month reads (not the loss or projection reads) whose start is month `m`. */
 function monthReads(fetchMock: ReturnType<typeof vi.fn>, m: string) {
   return fetchMock.mock.calls
     .map(([u]) => new URL(String(u), "http://localhost"))
-    .filter((u) => !u.searchParams.has("lossRates") && u.searchParams.get("start") === startOf(m));
+    .filter(
+      (u) =>
+        !u.searchParams.has("lossRates") &&
+        !u.searchParams.has("projGranularity") &&
+        u.searchParams.get("start") === startOf(m),
+    );
 }
 
 function deferred() {

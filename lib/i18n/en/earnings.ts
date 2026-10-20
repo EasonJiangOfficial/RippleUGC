@@ -281,10 +281,12 @@ export const earnings = {
   "calendar.bestWeek.empty": "No 7-day stretch yet",
   "calendar.bestWeek.hint": "Best 7 days in a row",
   "calendar.bestWeek.range": "{start} to {end}",
-  "calendar.paidDays.label": "Paid days",
-  "calendar.paidDays.hint": "Paid days so far this month",
-  "calendar.topVideo.label": "Top video",
-  "calendar.topVideo.empty": "No videos this month",
+  "calendar.projected.label": "Projected income",
+  "calendar.projected.hint": "If you hit your daily targets",
+  "calendar.projected.hintPast": "What this month could have paid",
+  "calendar.earned.label": "Income earned so far",
+  "calendar.earned.hint": "Earned this month so far",
+  "calendar.earned.hintPast": "Earned in {month}",
 
   // ═══ ORGANIZATION CHARGING (EditorOrgChargeCard) ═════════════════════════
   // Ripple does not pay these figures. They never enter EditorEarning.

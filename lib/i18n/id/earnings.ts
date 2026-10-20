@@ -221,10 +221,12 @@ export const earnings = {
   "calendar.bestWeek.empty": "Belum ada rentang 7 hari",
   "calendar.bestWeek.hint": "7 hari berturut-turut terbaik",
   "calendar.bestWeek.range": "{start} sampai {end}",
-  "calendar.paidDays.label": "Hari berbayar",
-  "calendar.paidDays.hint": "Hari berbayar sejauh ini bulan ini",
-  "calendar.topVideo.label": "Video teratas",
-  "calendar.topVideo.empty": "Tidak ada video bulan ini",
+  "calendar.projected.label": "Perkiraan pendapatan",
+  "calendar.projected.hint": "Jika target harian tercapai",
+  "calendar.projected.hintPast": "Yang bisa dihasilkan bulan ini",
+  "calendar.earned.label": "Pendapatan sejauh ini",
+  "calendar.earned.hint": "Didapat bulan ini sejauh ini",
+  "calendar.earned.hintPast": "Didapat pada {month}",
 
   // ═══ ADDED 2026-08-28 — see the note in this locale's workspace.ts. ═══════
 
