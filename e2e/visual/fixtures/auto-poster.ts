@@ -33,7 +33,7 @@ export interface HarnessWorld {
    * absent ⇒ the calendar stays unmounted, exactly as for a user the Finances
    * guard refuses, so the other worlds' captures are unchanged.
    */
-  readonly finances?: unknown;
+  readonly finances?: unknown | ((url: string) => unknown);
 }
 
 const NOW = Date.now();
@@ -331,46 +331,77 @@ export const BOOSTED_PROVIDER: HarnessWorld = {
 
 /**
  * POPULATED plus a Finances read: two per-video deals with a 1/day target
- * across the current local month (paid days, a $0 day, missed days), so the
- * planner's earnings calendar renders every cell kind and its loss lines.
+ * across the current local month (paid days, a $0 day, missed days) and a
+ * few days of last month, so the planner's earnings calendar renders every
+ * cell kind and its loss lines.
+ *
+ * MONTH-AWARE (review F10, 2026-10-20): the route answers each read for ITS
+ * start/end window, so a capture of last month shows last month's figures,
+ * never this month's totals over last month's grid. A read carrying
+ * projection params gets 1 post a day per deal at $20 over its window.
  */
-function earningsMonth() {
+function earningsFor(url: string) {
   const today = new Date();
   const y = today.getFullYear();
   const m = today.getMonth();
-  const at = (day: number) => new Date(y, m, day, 14).toISOString();
-  const row = (day: number, campaignId: string, campaignName: string, totalViews: number, totalEarned: number) => ({
-    campaignId, campaignName, description: "hook take", postedAt: at(day),
+  const row = (at: Date, campaignId: string, campaignName: string, totalViews: number, totalEarned: number) => ({
+    campaignId, campaignName, description: "hook take", postedAt: at.toISOString(),
     totalViews, basePay: 0, cpm: 0, bonus: 0, totalEarned, tier: null, excluded: false,
   });
-  const earnings = [
+  const day = (d: number) => new Date(y, m, d, 14);
+  const all = [
     // Last month, so early days have a trailing rate to price a miss at.
-    { ...row(1, "camp-glow", "Glow Serum", 700, 25), postedAt: new Date(y, m - 1, 26, 14).toISOString() },
+    row(new Date(y, m - 1, 26, 14), "camp-glow", "Glow Serum", 700, 25),
+    row(new Date(y, m - 1, 20, 14), "camp-north", "Northbound", 1500, 60),
+    row(new Date(y, m - 1, 12, 14), "camp-glow", "Glow Serum", 920, 35),
     ...[2, 3, 6, 9, 10, 13, 16, 17]
       .filter((d) => d < today.getDate())
-      .map((d, i) => row(d, "camp-glow", "Glow Serum", 600 + i * 310, 20 + i * 12)),
-    ...[4, 11, 15].filter((d) => d < today.getDate()).map((d) => row(d, "camp-north", "Northbound", 1800, 90)),
-    ...(today.getDate() > 8 ? [row(8, "camp-glow", "Glow Serum", 0, 0)] : []),
+      .map((d, i) => row(day(d), "camp-glow", "Glow Serum", 600 + i * 310, 20 + i * 12)),
+    ...[4, 11, 15].filter((d) => d < today.getDate()).map((d) => row(day(d), "camp-north", "Northbound", 1800, 90)),
+    ...(today.getDate() > 8 ? [row(day(8), "camp-glow", "Glow Serum", 0, 0)] : []),
   ];
-  const total = earnings.reduce((s, r) => s + r.totalEarned, 0);
+  const q = new URL(url, "http://harness.local").searchParams;
+  const start = q.get("start");
+  const end = q.get("end");
+  const earnings =
+    start && end
+      ? all.filter((r) => {
+          const t = Date.parse(r.postedAt);
+          return t >= Date.parse(start) && t <= Date.parse(end);
+        })
+      : all;
+  const sum = (rs: typeof earnings) => rs.reduce((s, r) => s + r.totalEarned, 0);
+  const glow = earnings.filter((r) => r.campaignId === "camp-glow");
+  const north = earnings.filter((r) => r.campaignId === "camp-north");
+  const total = sum(earnings);
+  const projStart = q.get("projStart");
+  const projEnd = q.get("projEnd");
+  const projDays =
+    projStart && projEnd
+      ? Math.max(1, Math.round((Date.parse(projEnd) - Date.parse(projStart)) / 86_400_000))
+      : 0;
   return {
     earnings,
     contentRows: earnings,
     campaignEarnings: [
-      { campaignId: "camp-glow", campaignName: "Glow Serum", bonusDelta: 50, totalEarned: total - 270 + 50 },
-      { campaignId: "camp-north", campaignName: "Northbound", bonusDelta: 0, totalEarned: 270 },
-    ],
-    summary: { totalEarned: total + 50, avgPerVideo: Math.round(total / earnings.length) },
+      { campaignId: "camp-glow", campaignName: "Glow Serum", bonusDelta: 0, totalEarned: sum(glow), videoCount: glow.length },
+      { campaignId: "camp-north", campaignName: "Northbound", bonusDelta: 0, totalEarned: sum(north), videoCount: north.length },
+    ].filter((c) => c.videoCount > 0),
+    summary: { totalEarned: total, avgPerVideo: earnings.length ? Math.round(total / earnings.length) : 0 },
+    // Read by the calendar's Projected income card (projGranularity=month).
+    ...(q.get("projGranularity")
+      ? { projection: { totals: { projected: projDays * 2 * 20, maxPosts: projDays * 2 } } }
+      : {}),
     dealTargets: [
-      { campaignId: "camp-glow", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null, paysPerVideo: true },
-      { campaignId: "camp-north", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null, paysPerVideo: true },
+      { campaignId: "camp-glow", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null },
+      { campaignId: "camp-north", dailyVideos: 1, createdAt: new Date(y, m - 2, 1).toISOString(), archivedAt: null },
     ],
   };
 }
 
 export const HARNESS_WORLDS = {
   populated: POPULATED,
-  earnings: { ...POPULATED, finances: earningsMonth() },
+  earnings: { ...POPULATED, finances: earningsFor },
   boostedDeal: BOOSTED_DEAL,
   boostedProvider: BOOSTED_PROVIDER,
   boostedPublished: {

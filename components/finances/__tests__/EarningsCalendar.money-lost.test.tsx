@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 /**
  * Money Lost on the Finances calendar: the red day line, the "Lost this month"
- * stat, today's nudge, the page card, and the trailing-window read.
+ * stat (its ONLY home: owner 2026-10-20, the lone page card is gone), today's
+ * nudge, and the trailing-window read.
  */
 import React from "react";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const cache = new Map<string, unknown>();
@@ -32,17 +35,25 @@ import {
   EarningsCalendar,
   EarningsCalendarView,
 } from "@/components/finances/EarningsCalendar";
-import { MoneyLostCard } from "@/components/finances/MoneyLostCard";
 import { iconMeaningTint } from "@/lib/design/icon-meaning";
 import {
   buildEarningsCalendar,
   localMonthRange,
-  LOSS_RATE_WINDOW_DAYS,
   type DayLoss,
   type MonthLoss,
 } from "@/lib/finances/earnings-calendar";
 
 const NOW = new Date("2026-08-24T18:00:00");
+
+// The view labels the CURRENT month "Lost this month" (a past month names
+// itself), so the view-only tests run on NOW's clock too.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 function viewWith(loss: MonthLoss | null) {
   const model = buildEarningsCalendar({
@@ -87,27 +98,27 @@ function monthLoss(
   const values = Object.values(days);
   return {
     days: new Map(Object.entries(days)),
-    total: values.reduce((s, d) => s + (d.amount ?? 0), 0),
+    total: values.reduce((s, d) => s + d.amount, 0),
     missed: values.reduce((s, d) => s + d.missed, 0),
     today,
   };
 }
 
 describe("calendar day cell", () => {
-  it("shows a priced loss as a negative with the missed count for assistive tech", () => {
+  it("shows the loss as a negative dollar figure, for sight and assistive tech", () => {
     viewWith(monthLoss({ "2026-08-03": { missed: 2, amount: 52 } }));
     const cell = screen.getByRole("gridcell", { name: /2026-08-03/ });
-    expect(cell.getAttribute("aria-label")).toBe("2026-08-03, $25, 2 missed, -$52 lost");
+    expect(cell.getAttribute("aria-label")).toBe("2026-08-03, $25, -$52 lost");
     expect(cell.textContent).toContain("$25");
     expect(cell.textContent).toContain("-$52");
   });
 
-  it("shows only the missed count, never dollars, when there is no rate", () => {
-    viewWith(monthLoss({ "2026-08-04": { missed: 3, amount: null } }));
+  it("never renders a missed count, even for a $0 estimate (owner 2026-10-19)", () => {
+    viewWith(monthLoss({ "2026-08-04": { missed: 3, amount: 0 } }));
     const cell = screen.getByRole("gridcell", { name: /2026-08-04/ });
-    expect(cell.getAttribute("aria-label")).toBe("2026-08-04, $0, 3 missed");
-    expect(cell.textContent).not.toContain("-$");
-    expect(cell.textContent).toContain("3 missed");
+    expect(cell.getAttribute("aria-label")).toBe("2026-08-04, $0, -$0 lost");
+    expect(cell.textContent).toContain("-$0");
+    expect(document.body.textContent).not.toMatch(/missed/i);
   });
 
   it("tints a loss-only day red and leaves a paid day green", () => {
@@ -142,9 +153,16 @@ describe("sidebar loss and today's nudge", () => {
     expect(screen.queryByTestId("loss-nudge")).toBeNull();
   });
 
-  it("hides the nudge when today's miss has no rate to price it", () => {
-    viewWith(monthLoss({}, { missed: 2, amount: null }));
+  it("hides the nudge when today's miss prices at $0", () => {
+    viewWith(monthLoss({}, { missed: 2, amount: 0 }));
     expect(screen.queryByTestId("loss-nudge")).toBeNull();
+  });
+
+  it("shows Lost this month in dollars when every day priced at $0", () => {
+    viewWith(monthLoss({ "2026-08-04": { missed: 3, amount: 0 } }));
+    const stat = screen.getByText("Lost this month").parentElement?.textContent ?? "";
+    expect(stat).toMatch(/^Lost this month-?\$0\.00$/);
+    expect(stat).not.toMatch(/missed/i);
   });
 
   it("renders no loss stat when the model carries no targets (editor surface)", () => {
@@ -153,32 +171,8 @@ describe("sidebar loss and today's nudge", () => {
   });
 });
 
-describe("MoneyLostCard", () => {
-  it("states the month's loss plainly, in red, as a negative", () => {
-    render(<MoneyLostCard now={NOW} loss={{ month: "2026-08", total: 1234.5, missed: 23 }} />);
-    expect(screen.getByText("Money Lost")).toBeInTheDocument();
-    const value = screen.getByText("-$1,234.50");
-    expect(value.className).toContain("--color-danger");
-    expect(
-      screen.getByText("Left on the table this month: 23 videos you didn't post"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "How money lost is estimated" })).toBeInTheDocument();
-  });
-
-  it("names a past month and shows a count when nothing could be priced", () => {
-    render(<MoneyLostCard now={NOW} loss={{ month: "2026-07", total: 0, missed: 1 }} />);
-    expect(screen.getByText("1 missed")).toBeInTheDocument();
-    expect(
-      screen.getByText("Left on the table in Jul 2026: 1 video you didn't post"),
-    ).toBeInTheDocument();
-  });
-
-  it("reads as met, not red, with no miss", () => {
-    render(<MoneyLostCard now={NOW} loss={{ month: "2026-08", total: 0, missed: 0 }} />);
-    expect(screen.getByText("$0.00").className).not.toContain("--color-danger");
-    expect(screen.getByText("Every daily video target met this month")).toBeInTheDocument();
-  });
-});
+/** The side panel's Money Lost row, label + value, e.g. "Lost this month-$10.50". */
+const lostStat = () => screen.queryByText("Lost this month")?.parentElement?.textContent ?? null;
 
 describe("EarningsCalendar loss read", () => {
   const fetchMock = vi.fn();
@@ -195,12 +189,11 @@ describe("EarningsCalendar loss read", () => {
     vi.useRealTimers();
   });
 
-  it("reads the trailing window for the rate and reports the month's loss", async () => {
+  it("reads the 30-day + month window (plus prior sums and Ripple's average) and reports the month's loss", async () => {
     const monthStart = localMonthRange("2026-08").start;
-    const lossStart = new Date(2026, 7, 1 - (LOSS_RATE_WINDOW_DAYS - 1)).toISOString();
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
-      const isLoss = url.searchParams.get("start") === lossStart;
+      const isLoss = url.searchParams.get("lossRates") === "1";
       return Promise.resolve({
         ok: true,
         json: async () => ({
@@ -230,40 +223,105 @@ describe("EarningsCalendar loss read", () => {
                     dailyVideos: 1,
                     createdAt: "2026-07-01T09:00:00",
                     archivedAt: null,
-                    paysPerVideo: true,
                   },
                 ],
+                platformAvgPerVideo: 3,
               }
             : {}),
         }),
       });
     });
-    const onLossChange = vi.fn();
+    render(<EarningsCalendar />);
 
-    render(<EarningsCalendar onLossChange={onLossChange} />);
-
-    await waitFor(() => {
-      expect(onLossChange).toHaveBeenLastCalledWith({
-        month: "2026-08",
-        total: 23 * 20, // Aug 1-23 completed, 1 missed each at $20
-        missed: 23,
-      });
-    });
-    const starts = fetchMock.mock.calls.map(([u]) =>
-      new URL(String(u), "http://localhost").searchParams.get("start"),
+    // Aug 1-23 completed, 1 missed each at $20.
+    await waitFor(() => expect(lostStat()).toBe("Lost this month-$460.00"));
+    const urls = fetchMock.mock.calls.map(
+      ([u]) => new URL(String(u), "http://localhost").searchParams,
     );
-    expect(starts).toContain(monthStart.toISOString());
-    expect(starts).toContain(lossStart);
+    expect(urls.map((q) => q.get("start"))).toContain(monthStart.toISOString());
+    const lossUrl = urls.find((q) => q.get("lossRates") === "1");
+    // Windowed, never all-time: older history arrives as server `priorRates`.
+    expect(lossUrl?.get("start")).toBe(
+      new Date(2026, 6, 3).toISOString(), // Aug 1 - 29 days
+    );
+    expect(lossUrl?.get("end")).toBe(localMonthRange("2026-08").end.toISOString());
     expect(screen.getByTestId("loss-nudge").textContent).toBe(
       "Post 1 more today or lose $20.00",
     );
   });
 
-  it("still renders the calendar when the loss read fails", async () => {
-    const lossStart = new Date(2026, 7, 1 - (LOSS_RATE_WINDOW_DAYS - 1)).toISOString();
+  it("paints the month before the loss read lands", async () => {
+    let releaseLoss: () => void = () => {};
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
-      if (url.searchParams.get("start") === lossStart) {
+      const body = {
+        earnings: [],
+        contentRows: [],
+        campaignEarnings: [],
+        summary: { totalEarned: 0 },
+        dealTargets: [
+          { campaignId: "deal-1", dailyVideos: 1, createdAt: "2026-07-01T09:00:00", archivedAt: null },
+        ],
+        platformAvgPerVideo: 5,
+      };
+      const res = { ok: true, json: async () => body };
+      if (url.searchParams.get("lossRates") === "1") {
+        return new Promise((r) => (releaseLoss = () => r(res)));
+      }
+      return Promise.resolve(res);
+    });
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
+    expect(screen.queryByText("Lost this month")).toBeNull();
+    releaseLoss();
+    await waitFor(() => expect(lostStat()).toBe("Lost this month-$115.00"));
+  });
+
+  it("with a deal filter, reads every deal but prices only the filtered deal", async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve({
+        ok: true,
+        json: async () => ({
+          earnings: [
+            {
+              campaignId: "deal-2",
+              campaignName: "Other",
+              description: "clip",
+              postedAt: "2026-07-30T14:00:00",
+              totalViews: 400,
+              basePay: 40,
+              cpm: 0,
+              bonus: 0,
+              totalEarned: 40,
+              tier: null,
+              excluded: false,
+            },
+          ],
+          contentRows: [],
+          campaignEarnings: [],
+          summary: { totalEarned: 0 },
+          dealTargets: [
+            { campaignId: "deal-1", dailyVideos: 1, createdAt: "2026-07-01T09:00:00", archivedAt: null },
+            { campaignId: "deal-2", dailyVideos: 3, createdAt: "2026-07-01T09:00:00", archivedAt: null },
+          ],
+          platformAvgPerVideo: 1,
+        }),
+      }),
+    );
+    render(<EarningsCalendar campaignId="deal-1" />);
+    // deal-1 only (1 a day), priced at the creator's cross-deal average ($40).
+    await waitFor(() => expect(lostStat()).toBe("Lost this month-$920.00"));
+    const urls = fetchMock.mock.calls.map(
+      ([u]) => new URL(String(u), "http://localhost").searchParams,
+    );
+    expect(urls.find((q) => q.get("lossRates") !== "1")?.get("campaignId")).toBe("deal-1");
+    expect(urls.find((q) => q.get("lossRates") === "1")?.get("campaignId")).toBeNull();
+  });
+
+  it("still renders the calendar when the loss read fails", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.searchParams.get("lossRates") === "1") {
         return Promise.resolve({ ok: false, json: async () => ({}) });
       }
       return Promise.resolve({
@@ -271,10 +329,22 @@ describe("EarningsCalendar loss read", () => {
         json: async () => ({ earnings: [], campaignEarnings: [], summary: { totalEarned: 0 } }),
       });
     });
-    const onLossChange = vi.fn();
-    render(<EarningsCalendar onLossChange={onLossChange} />);
+    render(<EarningsCalendar />);
     await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(screen.queryByText("Lost this month")).toBeNull();
-    expect(onLossChange).toHaveBeenLastCalledWith(null);
+    expect(screen.queryAllByTestId("figure-pending")).toHaveLength(0);
+  });
+});
+
+describe("one home for Money Lost (owner, 2026-10-20)", () => {
+  it("/finances has no lone Money Lost block; the estimate never reaches a total or the CSV", () => {
+    const src = readFileSync(join(process.cwd(), "app/finances/page.tsx"), "utf8");
+    expect(src).not.toMatch(/MoneyLostCard|onLossChange|monthLoss|Money Lost/);
+    expect(existsSync(join(process.cwd(), "components/finances/MoneyLostCard.tsx"))).toBe(false);
+    // The CSV and the totals are built without it.
+    expect(src).toMatch(/buildEarningsCsv\(filteredEarnings, data\?\.campaignEarnings \?\? \[\]\)/);
   });
 });

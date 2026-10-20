@@ -177,8 +177,10 @@ export interface CreatorDigestData {
   readonly videosTodayByBrand: readonly DigestBrandVideoGroup[];
   /**
    * Projected income (month + today) from `projectCreatorIncome` — the SAME
-   * `buildProjection` the creator's finances page runs, so the two numbers
-   * cannot disagree. null when it is UNDERIVABLE (no creator campaigns, or no
+   * `buildProjection` the creator's finances page runs. It reads LIVE deals
+   * only, so in a month where a deal was archived the finances page's figure
+   * (which counts that deal's pre-archive days) is higher; otherwise the two
+   * agree. null when it is UNDERIVABLE (no creator campaigns, or no
    * base pay rate on any of them); the embed then omits both lines rather than
    * printing $0, which would read as "you will earn nothing".
    */

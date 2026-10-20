@@ -69,7 +69,7 @@ describe("EarningsCalendarView tabs", () => {
     );
 
     expect(screen.getByText("Earnings calendar")).toBeInTheDocument();
-    expect(screen.getByText("By UGC Deal")).toBeInTheDocument();
+    expect(screen.getByText("By UGC Deal in Aug 2026")).toBeInTheDocument();
     expect(screen.queryByText("Trend fixture")).toBeNull();
 
     fireEvent.click(
@@ -80,7 +80,7 @@ describe("EarningsCalendarView tabs", () => {
 
     expect(screen.getByText("Earnings over time")).toBeInTheDocument();
     expect(screen.getByText("Trend fixture")).toBeInTheDocument();
-    expect(screen.queryByText("By UGC Deal")).toBeNull();
+    expect(screen.queryByText("By UGC Deal in Aug 2026")).toBeNull();
     expect(screen.queryByLabelText("Previous month")).toBeNull();
   });
 

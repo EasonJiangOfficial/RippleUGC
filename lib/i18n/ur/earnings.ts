@@ -146,7 +146,6 @@ export const earnings = {
   "assignments.blurb": "اپنی ٹیم کے ایڈیٹرز کو کری ایٹرز تفویض کریں۔",
   // ═══ THE CALENDAR ITSELF (EditorEarningsCalendar) ════════════════════════
   "calendar.title": "کمائی کا کیلنڈر",
-  "calendar.subtitle": "روزانہ جمع ہوئی · {month}",
   "calendar.error.loadFailed": "کیلنڈر لوڈ نہیں ہو سکا",
   "calendar.tabs.ariaLabel": "کمائی کا منظر",
   "calendar.tab.calendar": "کیلنڈر",
@@ -154,9 +153,6 @@ export const earnings = {
   "calendar.pager.ariaLabel": "مہینہ",
   "calendar.pager.next": "اگلا مہینہ",
   "calendar.pager.prev": "پچھلا مہینہ",
-  // ⚠️ No currency symbol and no converted digits: the caller formats money.
-  "calendar.legend":
-    "کمائی والے دن پیسے والے رنگ میں ہوتے ہیں۔ آج کے دن پر مرکزی گھیرا ہوتا ہے۔ جس دن کا حساب موجود نہیں، وہاں ڈیش آتا ہے، صفر نہیں۔",
 
   // ── The day initials. One letter each, exactly as the narrow column needs;
   // جمعرات and جمعہ share ج the way English shares T and S.
@@ -169,17 +165,18 @@ export const earnings = {
   "calendar.weekday.sat": "ہ",
 
   // ── The tiles above the grid ─────────────────────────────────────────────
-  "calendar.stat.thisMonth": "اس مہینے",
   "calendar.stat.lostThisMonth": "اس مہینے کھوئے",
+  "calendar.stat.lostIn": "{month} میں کھوئے",
   "calendar.day.lostCue": "کھوئے",
-  "calendar.day.missed": "{count} رہ گئے",
-  "calendar.day.lossAria": "{count} رہ گئے، {amount} کھوئے",
+  "calendar.day.lossAria": "{amount} کھوئے",
   "calendar.nudge.today": "آج {count} اور پوسٹ کریں ورنہ {amount} کھو دیں گے",
-  "calendar.loss.estimate": "ہر ڈیل پر آپ کی فی ویڈیو اوسط سے اندازہ",
+  "calendar.loss.estimate": "ہر ڈیل پر آپ کی فی ویڈیو اوسط کمائی سے اندازہ، CPM اور بونس سمیت، اس لیے یہ متوقع آمدنی (صرف بیس پے) سے زیادہ ہو سکتا ہے۔ اگر ابھی کوئی ریکارڈ نہیں تو ڈیل کی شرائط، آپ کی دوسری ڈیلز یا Ripple کی اوسط لی جاتی ہے۔",
   "calendar.stat.avgPerJob": "اوسط / جاب",
+  "calendar.stat.avgPerVideoIn": "{month} میں اوسط / ویڈیو",
+  "calendar.stat.avgPerJobIn": "{month} میں اوسط / جاب",
   "calendar.stat.avgPerVideo": "اوسط / ویڈیو",
   "calendar.stat.jobsToday": "آج کے جابز",
-  "calendar.stat.postsToday": "آج کی پوسٹس",
+  "calendar.stat.postsToday": "آج شائع",
   "calendar.stat.viewsToday": "آج کے ویوز",
   "calendar.dayCount.jobs": "{count} جابز",
   "calendar.dayCount.posts": "{count} پوسٹس",
@@ -188,17 +185,18 @@ export const earnings = {
   "calendar.bestDay.label": "بہترین دن",
   "calendar.bestDay.empty": "ابھی کمائی والا کوئی دن نہیں",
   "calendar.bestWeek.label": "بہترین ہفتہ",
-  "calendar.bestWeek.hint": "لگاتار بہترین 7 دن",
   "calendar.bestWeek.empty": "ابھی 7 دن کا کوئی سلسلہ نہیں",
   "calendar.bestWeek.range": "{start} سے {end} تک",
-  "calendar.paidDays.label": "کمائی والے دن",
-  "calendar.paidDays.hint": "اس مہینے اب تک کمائی والے دن",
-  "calendar.topVideo.label": "بہترین ویڈیو",
-  "calendar.topVideo.empty": "اس مہینے کوئی ویڈیو نہیں",
+  "calendar.projected.label": "متوقع آمدنی",
+  "calendar.projected.labelIn": "{month} کا اندازہ",
+  "calendar.projected.hint": "صرف بیس پے، روزانہ ہدف پر",
+  "calendar.earned.label": "اب تک کی آمدنی",
+  "calendar.earned.labelIn": "{month} میں کمایا",
 
   // ── The two breakdowns ───────────────────────────────────────────────────
   "calendar.byDeal.title": "UGC ڈیل کے حساب سے",
-  "calendar.byDeal.empty": "اس مہینے کسی ڈیل سے کمائی نہیں۔",
+  "calendar.byDeal.titleIn": "{month} میں UGC ڈیل کے حساب سے",
+  "calendar.byDeal.empty": "کسی ڈیل سے کمائی نہیں۔",
   "calendar.overTime.title": "وقت کے ساتھ کمائی",
   "calendar.overTime.subtitle": "ہفتہ وار کمائی",
   "calendar.overTime.empty": "اس دورانیے میں کوئی کمائی نہیں",
@@ -231,7 +229,6 @@ export const earnings = {
   "orgCharge.emptyCreators": "اس تنظیم کے لیے ابھی کوئی مکمل ویڈیو نہیں۔",
   "orgCharge.totals": "کل",
   "orgCharge.rateHint": "1 کریڈٹ = $1.00۔ ڈیفالٹ ہر مکمل ویڈیو پر لگتا ہے جب تک آپ اس ویڈیو پر الگ ریٹ نہ سیٹ کریں۔",
-
 
   "orgCharge.defaultTitle": "ڈیفالٹ فی ویڈیو",
   "orgCharge.perVideoTitle": "ہر ویڈیو",

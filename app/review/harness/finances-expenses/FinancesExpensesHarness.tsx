@@ -53,10 +53,9 @@ const FINANCES = {
     { id: "folk", name: "Folk" },
     { id: "vanish", name: "Vanish" },
   ],
-  // A daily target, so the calendar reports missed days and the Money Lost
-  // card sits beside Profit in the stat row.
+  // A daily target, so the calendar's side panel reports Lost this month.
   dealTargets: [
-    { campaignId: "folk", dailyVideos: 1, createdAt: "2026-09-01T09:00:00", archivedAt: null, paysPerVideo: true },
+    { campaignId: "folk", dailyVideos: 1, createdAt: "2026-09-01T09:00:00", archivedAt: null },
   ],
 };
 
@@ -66,11 +65,83 @@ const SEED: ExpenseItem[] = [
   { id: "e3", amountCents: 1200, currency: "USD", spentOn: "2026-09-20", category: "ADS", note: null, campaignId: "vanish", repeatsMonthly: false, endsOn: null },
 ];
 
+const BASE_PAY: Record<string, number> = { folk: 30, vanish: 10 };
+
+/**
+ * The calendar's reads carry a start AND an end (one local month, or the
+ * loss window): answer them with THAT window's rows and totals, as the route
+ * does, so the page's period totals and the calendar's month never fake a
+ * repeat. A projection read gets 1 post a day per deal at its base pay.
+ */
+function financesFor(url: string) {
+  const q = new URL(url, "http://harness.local").searchParams;
+  const start = q.get("start");
+  const end = q.get("end");
+  let body: Record<string, unknown> = FINANCES;
+  if (start && end) {
+    const s = Date.parse(start);
+    const e = Date.parse(end);
+    const rows = EARNINGS.filter((r) => {
+      const t = Date.parse(r.postedAt);
+      return t >= s && t < e;
+    });
+    const total = rows.reduce((sum, r) => sum + r.totalEarned, 0);
+    body = {
+      ...FINANCES,
+      earnings: rows,
+      contentRows: rows,
+      summary: { totalEarned: total, thisMonth: total, avgPerVideo: rows.length ? total / rows.length : 0, totalVideos: rows.length },
+      campaignEarnings: FINANCES.campaignEarnings
+        .map((c) => {
+          const mine = rows.filter((r) => r.campaignId === c.campaignId);
+          const earned = mine.reduce((sum, r) => sum + r.totalEarned, 0);
+          return { ...c, videoCount: mine.length, totalViews: mine.reduce((v, r) => v + r.totalViews, 0), basePay: earned, totalEarned: earned };
+        })
+        .filter((c) => c.videoCount > 0),
+    };
+  }
+  const gran = q.get("projGranularity");
+  if (gran) {
+    const ps = q.get("projStart");
+    const pe = q.get("projEnd");
+    const days = ps && pe ? Math.max(1, Math.round((Date.parse(pe) - Date.parse(ps)) / 86_400_000)) : 60;
+    const byCampaign = FINANCES.campaigns.map((c) => ({
+      campaignId: c.id,
+      campaignName: c.name,
+      basePayPerPost: BASE_PAY[c.id],
+      maxPostsPerDay: 1,
+      maxPosts: days,
+      current: 0,
+      projected: BASE_PAY[c.id] * days,
+    }));
+    body = {
+      ...body,
+      projection: {
+        granularity: gran,
+        byCampaign,
+        buckets: [],
+        totals: {
+          projected: byCampaign.reduce((sum, c) => sum + c.projected, 0),
+          maxPosts: byCampaign.reduce((sum, c) => sum + c.maxPosts, 0),
+        },
+      },
+    };
+  }
+  return body;
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-export function FinancesExpensesHarness({ empty }: { empty: boolean }) {
+export function FinancesExpensesHarness({
+  empty,
+  privateExpenses = false,
+}: {
+  empty: boolean;
+  /** The expenses read answers `private` (e.g. a leader viewing as a member): no Profit card. */
+  privateExpenses?: boolean;
+}) {
   // Patched during the first render, before the page's own effects fire.
   useState(() => {
     if (typeof window === "undefined") return null;
@@ -81,7 +152,7 @@ export function FinancesExpensesHarness({ empty }: { empty: boolean }) {
       const method = init?.method ?? "GET";
       if (url.startsWith("/api/finances/expenses")) {
         const id = url.split("/api/finances/expenses/")[1];
-        if (method === "GET") return json({ expenses: rows });
+        if (method === "GET") return json(privateExpenses ? { private: true } : { expenses: rows });
         if (method === "DELETE") {
           rows = rows.filter((r) => r.id !== id);
           return json({ ok: true });
@@ -95,7 +166,7 @@ export function FinancesExpensesHarness({ empty }: { empty: boolean }) {
         rows = rows.map((r) => (r.id === id ? { ...r, ...body } : r));
         return json({ expense: rows.find((r) => r.id === id) });
       }
-      if (url.startsWith("/api/finances")) return json(FINANCES);
+      if (url.startsWith("/api/finances")) return json(financesFor(url));
       if (url.startsWith("/api/campaigns")) return json([]);
       return json({});
     }) as typeof window.fetch;

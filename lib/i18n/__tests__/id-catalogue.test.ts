@@ -84,6 +84,17 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // 136 -> 152 (2026-09-18): org-editor charging card.
   // 152 -> 160 (2026-09-18): default + per-video rates, 8 keys, all four locales.
   // 160 -> 166 (2026-10-17): the six Money Lost calendar keys, all four locales.
+  // 166 -> 165 (2026-10-19): "calendar.day.missed" deleted; money only, never a count.
+  // 165 -> 167 (2026-10-19): stat row swaps Paid days + Top video (4 keys out)
+  // for Projected income + Income earned so far (6 keys in), all locales.
+  // 167 -> 166 (2026-10-20): orphans calendar.subtitle/legend and the earned
+  // hints out (4); byDeal.titleIn, projected.labelIn, earned.labelIn in (3).
+  // 166 -> 165 (2026-10-20): calendar.projected.hintPast out; one base-pay
+  // hint serves every month.
+  // 165 -> 167 (2026-10-20): calendar.stat.avgPerVideoIn / avgPerJobIn, so a
+  // past month's Avg row names its month like Lost and By UGC Deal do.
+  // 167 -> 166 (2026-10-20): calendar.bestWeek.hint out; an empty Best
+  // week shows its empty copy in the hint slot (review F1).
   earnings: 166,
   // 110 -> 155 (2026-09-01): the CREATOR's own /editing page. `app/editing/page.tsx`
   // now mounts `EditorLocaleProvider`, and `components/creator-editing/**` was
@@ -677,7 +688,7 @@ describe("⛔ the strings are actually translated, not copied", () => {
     ["workspace", "dashboard.queue.emptyHint"],
     ["workspace", "dashboard.handback.note"],
     ["marketplace", "deliver.uploadFailedKept"],
-    ["earnings", "calendar.legend"],
+    ["earnings", "calendar.loss.estimate"],
     ["earnings", "calendar.overTime.emptyHint"],
     ["jobs", "list.step.notStarted"],
     ["jobs", "list.live.revising.for.paused"],

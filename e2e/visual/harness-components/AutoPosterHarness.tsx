@@ -121,7 +121,11 @@ function installStubFetch(world: HarnessWorldName) {
     if (pathOnly === "/api/creator/finances-access") {
       return jsonResponse({ open: "finances" in w && w.finances != null });
     }
-    if (pathOnly === "/api/finances" && "finances" in w) return jsonResponse(w.finances);
+    if (pathOnly === "/api/finances" && "finances" in w) {
+      // A function answers each read for its own window (month-aware).
+      const f = w.finances;
+      return jsonResponse(typeof f === "function" ? f(url) : f);
+    }
     if (url.includes("/api/campaigns")) return jsonResponse(w.campaigns);
     if (url.includes("/api/posts/draft")) return jsonResponse({ id: "draft-1" });
     if (url.includes("/api/videos/presign")) {

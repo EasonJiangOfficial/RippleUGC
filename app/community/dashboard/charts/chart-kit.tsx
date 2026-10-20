@@ -215,7 +215,7 @@ export const GRID_STROKE = "var(--chart-grid)";
 // ───────────────────────────── ChartCard ────────────────────────────────
 
 interface ChartCardProps {
-  title: string;
+  title: ReactNode;
   subtitle?: string;
   icon: ComponentType<{ className?: string }>;
   /** CSS color for the icon chip tint — pass a `--chart-*` var for consistency. */

@@ -68,6 +68,7 @@ vi.mock("@/components/creator/CreatorWorkspaceHub", () => ({
 
 import { ToastProvider } from "@/lib/toast-context";
 import AutoPosterPageBare from "@/app/posts/create/page";
+import { localMonthKey, localMonthRange } from "@/lib/finances/earnings-calendar";
 
 const AutoPosterPage = () => (
   <ToastProvider>
@@ -136,7 +137,16 @@ afterEach(() => {
 const TABS = ["new", "planner", "campaigns"] as const;
 const accessAsks = () =>
   calledUrls().filter((u) => u.includes("/api/creator/finances-access"));
-const monthReads = () => calledUrls().filter((u) => u.includes("/api/finances?"));
+// Reads of the CURRENT month only: a remount re-reads it, while the idle
+// prefetch of the previous month may legitimately land mid-loop under load.
+const monthReads = () => {
+  const start = localMonthRange(localMonthKey()).start.toISOString();
+  return calledUrls().filter(
+    (u) =>
+      u.includes("/api/finances?") &&
+      new URL(u, "http://localhost").searchParams.get("start") === start,
+  );
+};
 
 describe("Auto Poster — earnings calendar above the tabs", () => {
   it.each(TABS)("renders above the tab bar on the %s tab for an admitted user", async (tab) => {

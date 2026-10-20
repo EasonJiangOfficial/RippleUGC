@@ -219,7 +219,6 @@ export const earnings = {
   // month heading, the day figures and the highlight dates and passes them in
   // as tokens, so a sentence is never split into fragments around a value.
   "calendar.title": "Earnings calendar",
-  "calendar.subtitle": "Accrued per day · {month}",
   "calendar.overTime.title": "Earnings over time",
   "calendar.overTime.subtitle": "Weekly earnings",
   "calendar.overTime.empty": "No earnings in this window",
@@ -245,11 +244,6 @@ export const earnings = {
   "calendar.weekday.fri": "F",
   "calendar.weekday.sat": "S",
 
-  // ⚠️ THE `$0` IS AN EXAMPLE, NOT AN AMOUNT. It is the figure we refuse to
-  // print for a day nobody measured, so it stays inside the sentence.
-  "calendar.legend":
-    "Paid days use the money tint. Today has the primary ring. A missing reading shows as a dash, not $0.",
-
   // The little count on a day tile. TWO KEYS, ONE PER AUDIENCE: a creator
   // posts, an editor delivers jobs.
   "calendar.dayCount.posts": "{count} posts",
@@ -258,34 +252,36 @@ export const earnings = {
   // The sidebar stats. Views and the top video are CREATOR ONLY: an editor has
   // no view count, so those tiles are absent rather than dashed.
   "calendar.stat.viewsToday": "Views today",
-  "calendar.stat.postsToday": "Posts today",
+  "calendar.stat.postsToday": "Published today",
   "calendar.stat.jobsToday": "Jobs today",
   "calendar.stat.avgPerVideo": "Avg / video",
   "calendar.stat.avgPerJob": "Avg / job",
-  "calendar.stat.thisMonth": "This month",
+  "calendar.stat.avgPerVideoIn": "Avg / video in {month}",
+  "calendar.stat.avgPerJobIn": "Avg / job in {month}",
   // Money Lost (owner, 2026-10-17): an ESTIMATE of earnings missed by
   // posting under the daily target. CREATOR ONLY: the editor model carries no
   // targets, so none of these render there. {amount} arrives formatted.
   "calendar.stat.lostThisMonth": "Lost this month",
+  "calendar.stat.lostIn": "Lost in {month}",
   "calendar.day.lostCue": "lost",
-  "calendar.day.missed": "{count} missed",
-  "calendar.day.lossAria": "{count} missed, {amount} lost",
+  "calendar.day.lossAria": "{amount} lost",
   "calendar.nudge.today": "Post {count} more today or lose {amount}",
-  "calendar.loss.estimate": "Estimated from your average per video on each deal",
+  "calendar.loss.estimate": "Estimated from your average pay per video on each deal, CPM and bonuses included, so it can be more than Projected income (base pay only). With no history yet, it uses the deal's pay terms, your other deals, or Ripple's average.",
   "calendar.byDeal.title": "By UGC Deal",
-  "calendar.byDeal.empty": "No deal earnings in this month.",
+  "calendar.byDeal.titleIn": "By UGC Deal in {month}",
+  "calendar.byDeal.empty": "No deal earnings.",
 
   // The highlight blocks under the grid.
   "calendar.bestDay.label": "Best day",
   "calendar.bestDay.empty": "No paid day yet",
   "calendar.bestWeek.label": "Best week",
   "calendar.bestWeek.empty": "No 7-day stretch yet",
-  "calendar.bestWeek.hint": "Best 7 days in a row",
   "calendar.bestWeek.range": "{start} to {end}",
-  "calendar.paidDays.label": "Paid days",
-  "calendar.paidDays.hint": "Paid days so far this month",
-  "calendar.topVideo.label": "Top video",
-  "calendar.topVideo.empty": "No videos this month",
+  "calendar.projected.label": "Projected income",
+  "calendar.projected.labelIn": "Projected for {month}",
+  "calendar.projected.hint": "Base pay only, at your daily targets",
+  "calendar.earned.label": "Income earned so far",
+  "calendar.earned.labelIn": "Earned in {month}",
 
   // ═══ ORGANIZATION CHARGING (EditorOrgChargeCard) ═════════════════════════
   // Ripple does not pay these figures. They never enter EditorEarning.

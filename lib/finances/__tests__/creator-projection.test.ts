@@ -17,7 +17,10 @@ const { prismaMock } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
-import { projectCreatorIncome } from "@/lib/finances/creator-projection";
+import {
+  buildProjection,
+  projectCreatorIncome,
+} from "@/lib/finances/creator-projection";
 
 const CID = "creator1";
 // Mid-month so the month window is longer than the day window.
@@ -108,5 +111,72 @@ describe("projectCreatorIncome", () => {
     expect(prismaMock.campaign.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { userId: CID, archivedAt: null } }),
     );
+  });
+});
+
+describe("buildProjection over a bounded month", () => {
+  const JUNE = {
+    projStart: new Date("2026-06-01T00:00:00.000Z"),
+    projEnd: new Date("2026-06-30T23:59:59.999Z"),
+  };
+  const run = (archivedAt: Date | null, window = JUNE) =>
+    buildProjection({
+      userId: CID,
+      campaigns: [campaign({ archivedAt })] as never,
+      granularity: "month",
+      ...window,
+      currentByCampaign: new Map(),
+      now: NOW,
+    });
+
+  it("counts a deal archived since then, up to its archive instant", async () => {
+    // Archived Jun 10 00:00 UTC: Jun 1..Jun 9 = 9 days x 3 x $10 = $270.
+    const p = await run(new Date("2026-06-10T00:00:00.000Z"));
+    expect(p.totals.projected).toBe(270);
+    expect(p.buckets.reduce((s, b) => s + b.projected, 0)).toBe(270);
+  });
+
+  it("still skips a deal archived before the window opened", async () => {
+    const p = await run(new Date("2026-05-20T00:00:00.000Z"));
+    expect(p.totals.projected).toBe(0);
+  });
+
+  // Review F6 (2026-10-20): the open current month dropped a deal archived
+  // mid-month while its earnings still counted, so earned > projected on the
+  // calendar's default view.
+  it("an open window (this month) counts a deal archived inside it, up to its archive instant", async () => {
+    const p = await run(new Date("2026-07-10T00:00:00.000Z"), {
+      projStart: new Date("2026-07-01T00:00:00.000Z"),
+      projEnd: new Date("2026-07-31T23:59:59.999Z"),
+    });
+    // Jul 1..Jul 9 = 9 days x 3 x $10.
+    expect(p.totals.projected).toBe(270);
+  });
+
+  // Review F6 (2026-10-20, round 3): the campaign page's outlook
+  // (CampaignIncomeOutlook, projGranularity=month) reads the deal's OWN
+  // byCampaign line. A deal archived this month now gets a prorated line
+  // there, matching /finances, where before it had none.
+  it("the campaign-page outlook's line for a deal archived this month is prorated to its archive", async () => {
+    const p = await run(new Date("2026-07-10T00:00:00.000Z"), {
+      projStart: new Date("2026-07-01T00:00:00.000Z"),
+      projEnd: new Date("2026-07-31T23:59:59.999Z"),
+    });
+    const line = p.byCampaign.find((l) => l.campaignId === "camp1");
+    expect(line?.projected).toBe(270);
+    expect(line?.maxPosts).toBe(27);
+  });
+
+  it("lifetime ('all') still skips archived deals", async () => {
+    const p = await buildProjection({
+      userId: CID,
+      campaigns: [campaign({ archivedAt: new Date("2026-07-10T00:00:00.000Z") })] as never,
+      granularity: "all",
+      projStart: null,
+      projEnd: null,
+      currentByCampaign: new Map(),
+      now: NOW,
+    });
+    expect(p.totals.projected).toBe(0);
   });
 });

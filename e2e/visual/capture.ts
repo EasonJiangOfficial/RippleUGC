@@ -952,10 +952,10 @@ const SURFACES: Surface[] = [
     path: "/review/harness/auto-poster?world=earnings",
     settleMs: 1200,
     action: async (page: Page) => {
-      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("grid").first().waitFor();
       await page.getByRole("tab", { name: label }).click();
       await page.waitForTimeout(1500);
-      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("grid").first().waitFor();
     },
   })),
   {
@@ -966,7 +966,20 @@ const SURFACES: Surface[] = [
     path: "/review/harness/auto-poster?world=earnings&tab=planner",
     settleMs: 1200,
     action: async (page) => {
-      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("grid").first().waitFor();
+    },
+  },
+  {
+    // Owner 2026-10-19: the stat row reads Projected income + Income earned
+    // so far. Last month, so the past-month copy is on screen too.
+    slug: "auto-poster-planner-earnings-prev",
+    path: "/review/harness/auto-poster?world=earnings&tab=planner",
+    settleMs: 1200,
+    action: async (page) => {
+      await page.getByRole("grid").first().waitFor();
+      await page.getByRole("button", { name: "Previous month" }).click();
+      await page.getByText(/^Projected for .+$/).waitFor();
+      await page.getByText(/^Projected for .+$/).scrollIntoViewIfNeeded();
     },
   },
   {
@@ -976,7 +989,7 @@ const SURFACES: Surface[] = [
     action: async (page) => {
       await page.getByTestId("planner-view-control").click();
       await page.getByRole("menuitemradio", { name: "Calendar" }).click();
-      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("grid").first().waitFor();
       await page.waitForTimeout(500);
     },
   },
@@ -3454,6 +3467,58 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   {
+    // Owner, 2026-10-19: "money missed not posts missed". A month with no
+    // earnings: every completed day must read "-$X lost", never "N missed".
+    slug: "finances-earnings-calendar-empty",
+    path: "/review/harness/finances-earnings-calendar?state=empty",
+    settleMs: 500,
+  },
+  {
+    // The last-resort floor: no rate anywhere still reads "-$X lost", never "-$0".
+    slug: "finances-earnings-calendar-floor",
+    path: "/review/harness/finances-earnings-calendar?state=floor",
+    settleMs: 500,
+  },
+  {
+    // Owner, 2026-10-19: month arrows must not refresh the whole card; and
+    // 2026-10-20: never month A's figures under month B's label. The REAL
+    // container, mid navigation: last month's own grid frame, a placeholder
+    // in every figure, the card the same height.
+    slug: "finances-earnings-calendar-navigating",
+    path: "/review/harness/finances-earnings-calendar?state=live",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByText("Lost this month").waitFor();
+      await page.getByRole("button", { name: "Previous month" }).click();
+      await page.locator("[role=grid][aria-busy=true]").waitFor();
+    },
+  },
+  {
+    // Owner, 2026-10-19: Projected income + Income earned so far replace Paid
+    // days + Top video. The REAL container, current month, settled.
+    slug: "finances-earnings-calendar-live",
+    path: "/review/harness/finances-earnings-calendar?state=live",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByText("Base pay only, at your daily targets").waitFor();
+      await page.getByText("Projected income").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    // ...and once last month's read lands.
+    slug: "finances-earnings-calendar-prev-settled",
+    path: "/review/harness/finances-earnings-calendar?state=live",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByText("Lost this month").waitFor();
+      await page.getByRole("button", { name: "Previous month" }).click();
+      await page.evaluate(() =>
+        (window as unknown as { __releaseCalendar: () => void }).__releaseCalendar(),
+      );
+      await page.locator("[role=grid]:not([aria-busy])").waitFor();
+    },
+  },
+  {
     slug: "finances-earnings-over-time",
     path: "/review/harness/finances-earnings-calendar",
     viewports: ["desktop"],
@@ -3466,10 +3531,26 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // The Profit / Money Lost stat row (Expenses and Margin cards removed).
+    // The REAL /finances page, Current lens, default All Time. One home per
+    // figure (owner, 2026-10-20): Total Earned, Avg per Video, Total Videos,
+    // Profit; no This Month, no lone Money Lost, calendar without Avg / video.
     slug: "finances-profit-row",
     path: "/review/harness/finances-expenses",
-    settleMs: 800,
+    settleMs: 1200,
+  },
+  {
+    // ...and the Projected lens.
+    slug: "finances-projected-lens",
+    path: "/review/harness/finances-expenses",
+    settleMs: 1200,
+    action: async (page) => {
+      await page
+        .getByRole("group", { name: "Income view" })
+        .getByRole("button", { name: "Projected" })
+        .click();
+      await page.getByText("Projected · All Time").waitFor();
+      await page.waitForTimeout(900); // the four cards stagger in
+    },
   },
   // ═══ Standalone inspiration transcription tool (feat/inspiration-transcribe) ═══
   // The REAL TranscribeUrlPanel in six states at once: empty, the 202 poll,

@@ -162,7 +162,6 @@ export const earnings = {
   // ⛔ NO DATE, MONEY OR COUNT IS ASSEMBLED HERE. Every figure arrives as an
   // already formatted token; nothing adds a symbol or reorders a number.
   "calendar.title": "Kalender penghasilan",
-  "calendar.subtitle": "Terkumpul per hari · {month}",
   "calendar.overTime.title": "Penghasilan seiring waktu",
   "calendar.overTime.subtitle": "Penghasilan mingguan",
   "calendar.overTime.empty": "Tidak ada penghasilan pada rentang ini",
@@ -189,11 +188,6 @@ export const earnings = {
   "calendar.weekday.fri": "J",
   "calendar.weekday.sat": "S",
 
-  // ⚠️ THE `$0` IS AN EXAMPLE, NOT AN AMOUNT: the figure we refuse to print
-  // for a day nobody measured, so it stays inside the sentence.
-  "calendar.legend":
-    "Hari berbayar memakai warna uang. Hari ini punya lingkaran utama. Data yang tidak ada tampil sebagai tanda hubung, bukan $0.",
-
   // The little count on a day tile. TWO KEYS, ONE PER AUDIENCE: a creator
   // posts, an editor delivers jobs.
   "calendar.dayCount.posts": "{count} posting",
@@ -201,31 +195,33 @@ export const earnings = {
 
   // The sidebar stats. Views and the top video are CREATOR ONLY.
   "calendar.stat.viewsToday": "Tayangan hari ini",
-  "calendar.stat.postsToday": "Posting hari ini",
+  "calendar.stat.postsToday": "Terbit hari ini",
   "calendar.stat.jobsToday": "Pekerjaan hari ini",
   "calendar.stat.avgPerVideo": "Rata-rata / video",
   "calendar.stat.avgPerJob": "Rata-rata / pekerjaan",
-  "calendar.stat.thisMonth": "Bulan ini",
+  "calendar.stat.avgPerVideoIn": "Rata-rata / video pada {month}",
+  "calendar.stat.avgPerJobIn": "Rata-rata / pekerjaan pada {month}",
   "calendar.stat.lostThisMonth": "Hilang bulan ini",
+  "calendar.stat.lostIn": "Hilang pada {month}",
   "calendar.day.lostCue": "hilang",
-  "calendar.day.missed": "{count} terlewat",
-  "calendar.day.lossAria": "{count} terlewat, {amount} hilang",
+  "calendar.day.lossAria": "{amount} hilang",
   "calendar.nudge.today": "Posting {count} lagi hari ini atau kehilangan {amount}",
-  "calendar.loss.estimate": "Perkiraan dari rata-rata per video kamu di tiap deal",
+  "calendar.loss.estimate": "Perkiraan dari rata-rata bayaran per video kamu di tiap deal, termasuk CPM dan bonus, jadi bisa lebih besar dari proyeksi pendapatan (gaji pokok saja). Kalau belum ada riwayat, dipakai ketentuan bayaran deal, deal kamu yang lain, atau rata-rata Ripple.",
   "calendar.byDeal.title": "Per Deal UGC",
-  "calendar.byDeal.empty": "Tidak ada penghasilan deal di bulan ini.",
+  "calendar.byDeal.titleIn": "Per Deal UGC pada {month}",
+  "calendar.byDeal.empty": "Tidak ada penghasilan deal.",
 
   // The highlight blocks under the grid.
   "calendar.bestDay.label": "Hari terbaik",
   "calendar.bestDay.empty": "Belum ada hari berbayar",
   "calendar.bestWeek.label": "Minggu terbaik",
   "calendar.bestWeek.empty": "Belum ada rentang 7 hari",
-  "calendar.bestWeek.hint": "7 hari berturut-turut terbaik",
   "calendar.bestWeek.range": "{start} sampai {end}",
-  "calendar.paidDays.label": "Hari berbayar",
-  "calendar.paidDays.hint": "Hari berbayar sejauh ini bulan ini",
-  "calendar.topVideo.label": "Video teratas",
-  "calendar.topVideo.empty": "Tidak ada video bulan ini",
+  "calendar.projected.label": "Perkiraan pendapatan",
+  "calendar.projected.labelIn": "Perkiraan {month}",
+  "calendar.projected.hint": "Gaji pokok saja, sesuai target harian",
+  "calendar.earned.label": "Pendapatan sejauh ini",
+  "calendar.earned.labelIn": "Didapat pada {month}",
 
   // ═══ ADDED 2026-08-28 — see the note in this locale's workspace.ts. ═══════
 
@@ -255,7 +251,6 @@ export const earnings = {
   "orgCharge.emptyCreators": "Belum ada video selesai untuk organisasi ini.",
   "orgCharge.totals": "Total",
   "orgCharge.rateHint": "1 kredit = $1.00. Default dipakai setiap video selesai sampai Anda mengatur tarif berbeda pada video itu.",
-
 
   "orgCharge.defaultTitle": "Tarif default per video",
   "orgCharge.perVideoTitle": "Per video",

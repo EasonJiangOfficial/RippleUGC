@@ -28,8 +28,9 @@ test.describe('Finances', () => {
     await expect(page.getByText('Track your earnings across UGC deals.')).toBeVisible();
 
     // Summary stat cards
+    // No "This Month" card (2026-10-20, one home per figure: the earnings
+    // calendar owns a month's earnings).
     await expect(page.getByText('Total Earned')).toBeVisible();
-    await expect(page.getByText('This Month', { exact: true })).toBeVisible();
     await expect(page.getByText('Avg per Video')).toBeVisible();
     await expect(page.getByText('Total Videos')).toBeVisible();
   });

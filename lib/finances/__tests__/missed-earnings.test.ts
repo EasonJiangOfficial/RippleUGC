@@ -2,8 +2,11 @@
  * Money Lost: the missed daily-target ESTIMATE (computeMissedEarnings).
  * Pinned (owner ruling 2026-10-17):
  *  - missed(deal, day) = max(0, dailyVideos - posts on that deal that day)
- *  - rate: deal's 30-day average per video, else overall average, else 0
- *  - a 0 rate keeps the missed count and shows NO dollars
+ *  - rate (owner 2026-10-19, "money missed not posts missed"), first source
+ *    above $0 wins: deal 30-day avg, deal all-time avg, deal pay terms
+ *    (paymentPerVideo, else retainer / (dailyVideos x days in month)),
+ *    creator 30-day then all-time avg, Ripple's 30-day avg
+ *  - every miss carries a dollar amount, never a bare count
  *  - paused / archived / not-yet-joined deals and today never count
  *  - local day keys, including the Nov 1 2026 DST change in New York
  *  - one deal's over-delivery never offsets another deal's miss
@@ -15,6 +18,7 @@ import {
   buildEarningsCalendar,
   computeMissedEarnings,
   isDealActiveOnDay,
+  MIN_LOSS_RATE_PER_VIDEO,
   type CalendarContentRow,
   type CalendarDealTarget,
   type CalendarEarningRow,
@@ -26,7 +30,6 @@ function target(p: Partial<CalendarDealTarget> = {}): CalendarDealTarget {
     dailyVideos: 1,
     createdAt: "2026-07-01T12:00:00",
     archivedAt: null,
-    paysPerVideo: true,
     ...p,
   };
 }
@@ -71,12 +74,16 @@ function run(args: {
   posts?: CalendarContentRow[];
   month?: string;
   now?: Date;
+  platformAvg?: number | null;
+  prior?: Record<string, { sum: number; n: number }> | null;
 }) {
   return computeMissedEarnings({
     month: args.month ?? "2026-08",
     targets: args.targets,
     rows: args.rows ?? [],
     contentRows: args.posts ?? [],
+    platformAvgPerVideo: args.platformAvg,
+    priorRates: args.prior,
     now: args.now ?? NOW,
   });
 }
@@ -102,20 +109,133 @@ describe("computeMissedEarnings", () => {
     expect(loss.days.get("2026-08-10")).toEqual({ missed: 1, amount: 50 });
   });
 
-  it("with no rate anywhere keeps the missed count and shows no dollars", () => {
-    const loss = run({ targets: [target({ dailyVideos: 2 })] });
-    expect(loss.days.get("2026-08-10")).toEqual({ missed: 2, amount: null });
-    expect(loss.total).toBe(0);
-    expect(loss.missed).toBeGreaterThan(0);
+  it("the deal's 30-day window wins over every other source", () => {
+    const loss = run({
+      targets: [target({ paymentPerVideo: 99 })],
+      rows: [
+        money("2026-08-05T10:00:00", 15),
+        money("2026-05-01T10:00:00", 500), // all-time only
+        money("2026-08-05T10:00:00", 70, "OTHER"),
+      ],
+      platformAvg: 1234,
+    });
+    expect(loss.days.get("2026-08-10")).toEqual({ missed: 1, amount: 15 });
   });
 
-  it("never prices a deal that pays nothing per video at another deal's rate", () => {
+  it("level 2: the deal's all-time average when its 30-day window is empty", () => {
     const loss = run({
-      targets: [target({ campaignId: "A" }), target({ campaignId: "FREE", paysPerVideo: false })],
-      rows: [money("2026-08-09T10:00:00", 50, "A")],
-      posts: [post("2026-08-10T10:00:00", "A")],
+      targets: [target({ paymentPerVideo: 99 }), target({ campaignId: "B" })],
+      rows: [
+        money("2026-05-01T10:00:00", 8),
+        money("2026-05-02T10:00:00", 12),
+        money("2026-08-09T10:00:00", 70, "B"), // creator window, lower priority
+      ],
+      posts: [post("2026-08-10T10:00:00", "B")],
+      platformAvg: 1234,
     });
-    expect(loss.days.get("2026-08-10")).toEqual({ missed: 1, amount: null });
+    expect(loss.days.get("2026-08-10")).toEqual({ missed: 1, amount: 10 });
+  });
+
+  it("level 2 never reads a row dated after the priced day", () => {
+    const loss = run({
+      targets: [target({ paymentPerVideo: 7 })],
+      rows: [money("2026-08-15T10:00:00", 500)],
+      posts: [post("2026-08-15T10:00:00")],
+    });
+    // Aug 3: no row on or before it, so the deal's terms price it.
+    expect(loss.days.get("2026-08-03")?.amount).toBe(7);
+  });
+
+  it("level 3: a deal with only paymentPerVideo prices at that rate", () => {
+    const loss = run({
+      targets: [target({ dailyVideos: 2, paymentPerVideo: 25 })],
+      platformAvg: 1234,
+    });
+    expect(loss.days.get("2026-08-10")).toEqual({ missed: 2, amount: 50 });
+  });
+
+  it("level 3: a retainer-only deal prices at retainer / (dailyVideos x days in month)", () => {
+    const loss = run({
+      targets: [target({ dailyVideos: 2, retainerEnabled: true, retainerAmount: 620 })],
+      platformAvg: 1234,
+    });
+    // 620 / (2 x 31 August days) = $10 per video; 2 missed = $20.
+    expect(loss.days.get("2026-08-10")).toEqual({ missed: 2, amount: 20 });
+    // A disabled retainer is no pay term.
+    const off = run({
+      targets: [target({ retainerEnabled: false, retainerAmount: 620 })],
+      platformAvg: 3,
+    });
+    expect(off.days.get("2026-08-10")?.amount).toBe(3);
+  });
+
+  it("level 4: the creator's 30-day average across deals, then all-time", () => {
+    const window = run({
+      targets: [target({ campaignId: "NEW" })],
+      rows: [money("2026-08-09T10:00:00", 40, "OLD"), money("2026-04-01T10:00:00", 2, "OLD")],
+      platformAvg: 1234,
+    });
+    expect(window.days.get("2026-08-10")?.amount).toBe(40);
+    const allTime = run({
+      targets: [target({ campaignId: "NEW" })],
+      rows: [money("2026-04-01T10:00:00", 6, "OLD")],
+      platformAvg: 1234,
+    });
+    expect(allTime.days.get("2026-08-10")?.amount).toBe(6);
+  });
+
+  it("level 5: a brand-new creator with no history anywhere prices at Ripple's average", () => {
+    const loss = run({ targets: [target({ dailyVideos: 3 })], platformAvg: 4.5 });
+    expect(loss.days.get("2026-08-10")).toEqual({ missed: 3, amount: 13.5 });
+    expect(loss.total).toBe(13.5 * 19); // Aug 1-19
+  });
+
+  it("with every source empty the miss is priced at the floor, never $0", () => {
+    // A CPM-only deal, no history, Ripple's average unavailable (null).
+    const loss = run({ targets: [target({ dailyVideos: 2 })], platformAvg: null });
+    expect(loss.days.get("2026-08-10")).toEqual({
+      missed: 2,
+      amount: 2 * MIN_LOSS_RATE_PER_VIDEO,
+    });
+    expect(loss.total).toBeGreaterThan(0);
+  });
+
+  it("level 2 never reads a row on the priced day itself (strictly before X)", () => {
+    // Aug 10's 30-day window holds only its own $0 row (skipped), so level 2
+    // decides. Strictly before Aug 10 that is the May $10 row alone: $10, not
+    // (10 + 0) / 2 = $5 from counting the priced day's own row.
+    const loss = run({
+      targets: [target({ dailyVideos: 2, paymentPerVideo: 99 })],
+      rows: [
+        money("2026-05-01T10:00:00", 10),
+        money("2026-08-10T11:00:00", 0, "A", { totalViews: 50 }),
+      ],
+      posts: [post("2026-08-10T11:00:00")],
+    });
+    expect(loss.days.get("2026-08-10")).toEqual({ missed: 1, amount: 10 });
+  });
+
+  it("level 2 and 4 include the server's prior sums (rows older than the read)", () => {
+    const deal = run({
+      targets: [target({ paymentPerVideo: 99 })],
+      prior: { A: { sum: 30, n: 2 } },
+      platformAvg: 1234,
+    });
+    expect(deal.days.get("2026-08-10")?.amount).toBe(15);
+    const creator = run({
+      targets: [target({ campaignId: "NEW" })],
+      prior: { OLD: { sum: 9, n: 1 }, OTHER: { sum: 3, n: 1 } },
+      platformAvg: 1234,
+    });
+    expect(creator.days.get("2026-08-10")?.amount).toBe(6);
+  });
+
+  it("a $0 source is skipped, not taken as the rate", () => {
+    const loss = run({
+      targets: [target({ paymentPerVideo: 9 })],
+      rows: [money("2026-08-09T10:00:00", 0, "A", { totalViews: 50 })],
+    });
+    expect(loss.days.get("2026-08-10")?.amount).toBe(9);
   });
 
   it("uses only the trailing 30 local days ending on the priced day", () => {
@@ -236,7 +356,7 @@ describe("computeMissedEarnings", () => {
     });
     // (20.01 / 3) = 6.67 per missed day.
     expect(loss.days.get("2026-08-01")?.amount).toBe(6.67);
-    const sum = [...loss.days.values()].reduce((s, d) => s + (d.amount ?? 0), 0);
+    const sum = [...loss.days.values()].reduce((s, d) => s + d.amount, 0);
     expect(loss.total).toBe(Math.round(sum * 100) / 100);
   });
 });

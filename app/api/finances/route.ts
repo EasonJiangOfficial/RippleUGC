@@ -30,8 +30,9 @@
  * with no `end` bound (All Time / rolling windows) it is the current calendar
  * month, as before; with a historical `end` it is the most recent calendar
  * month OF THE WINDOW — otherwise a historical range always reads "$0 This
- * Month" beside a non-zero Total Earned (Bugbot LOW, PR #280). The client
- * relabels the card "Latest Month" for historical windows.
+ * Month" beside a non-zero Total Earned (Bugbot LOW, PR #280). /finances no
+ * longer shows it (2026-10-20, one home per figure: the earnings calendar owns
+ * per-month earnings); it stays in the payload for other readers.
  *
  * Returns:
  *   - summary: totalEarned, thisMonth, avgPerVideo, totalVideos
@@ -68,6 +69,10 @@ import {
   type ProjGranularity,
 } from "@/lib/finances/creator-projection";
 import { dropCrossRailCopies } from "@/lib/finances/cross-rail-dedupe";
+import {
+  getPlatformAvgPerVideo,
+  priorPayByDeal,
+} from "@/lib/finances/platform-rate";
 import { startOfMonth } from "date-fns";
 
 interface ContentRow {
@@ -240,6 +245,9 @@ export async function GET(req: NextRequest) {
       createdAt: true,
       dailyVideos: true,
       archivedAt: true,
+      // Money Lost estimate: the deal's own pay terms (rate level 3).
+      retainerEnabled: true,
+      retainerAmount: true,
       // Exclude soft-disconnected accounts (disconnectedAt set): a reconnect
       // mints a NEW ConnectedAccount, and the OLD account can still hold a
       // duplicate PlatformPost for the same platformPostId (per-account unique).
@@ -294,23 +302,17 @@ export async function GET(req: NextRequest) {
     ? ownCampaigns.filter((c) => allowedIds.has(c.id))
     : ownCampaigns;
 
-  // Per-deal daily targets for the calendar's "Money Lost" ESTIMATE
-  // (lib/finances/earnings-calendar.ts computeMissedEarnings). Display only:
-  // nothing here feeds a total or a payout. `paysPerVideo` uses the same
-  // "no payable component" test that hides an earnings row below, so a deal
-  // that pays nothing per video can never be priced at another deal's rate.
+  // Per-deal daily targets + pay terms for the calendar's "Money Lost"
+  // ESTIMATE (lib/finances/earnings-calendar.ts computeMissedEarnings).
+  // Display only: nothing here feeds a total or a payout.
   const dealTargets = campaigns.map((c) => ({
     campaignId: c.id,
     dailyVideos: c.dailyVideos,
     createdAt: c.createdAt.toISOString(),
     archivedAt: c.archivedAt ? c.archivedAt.toISOString() : null,
-    paysPerVideo:
-      toNum(c.paymentPerVideo) > 0 ||
-      (((c.viewBonuses as ViewBonus[] | null) ?? []).length > 0) ||
-      hasCpmComponent({
-        ratePerUnit: toNumOrNull(c.cpmRate),
-        tiers: sanitizeCpmTiers((c.cpmTiers as CpmTier[] | null) ?? null),
-      }),
+    paymentPerVideo: toNum(c.paymentPerVideo),
+    retainerEnabled: c.retainerEnabled,
+    retainerAmount: toNumOrNull(c.retainerAmount),
   }));
 
   // Build a map of connectedAccountId → campaign identity + fallback rate.
@@ -353,6 +355,26 @@ export async function GET(req: NextRequest) {
   }
 
   const accountIds = [...accountToCampaign.keys()];
+
+  // The calendar's loss read only (lossRates=1): Ripple's average (rate
+  // level 5) and this creator's per-deal pay sums from BEFORE the read's
+  // start (the all-time part of levels 2 and 4). Narrow reads, display only;
+  // each degrades to null on failure instead of failing the response.
+  const lossExtras =
+    searchParams.get("lossRates") === "1"
+      ? await Promise.all([
+          getPlatformAvgPerVideo(),
+          startDate
+            ? priorPayByDeal({
+                accountToDeal: accountToCampaign,
+                before: new Date(startDate),
+              })
+            : Promise.resolve({}),
+        ]).then(([platformAvgPerVideo, priorRates]) => ({
+          platformAvgPerVideo,
+          priorRates,
+        }))
+      : {};
   if (accountIds.length === 0) {
     // A campaign with no connected accounts still has a meaningful PROJECTED
     // number (max posts × base pay) — include the projection when requested.
@@ -374,6 +396,7 @@ export async function GET(req: NextRequest) {
       campaignEarnings: [],
       campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
       dealTargets,
+      ...lossExtras,
       ...(projection ? { projection } : {}),
     });
   }
@@ -764,6 +787,7 @@ export async function GET(req: NextRequest) {
     campaignEarnings,
     campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
     dealTargets,
+    ...lossExtras,
     ...(projection ? { projection } : {}),
   });
 }

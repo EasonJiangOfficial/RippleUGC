@@ -85,13 +85,20 @@ export function countPeriodDays(start: Date, end: Date): number {
 export function clampPeriodToCampaign(
   period: PeriodWindow,
   campaignCreatedAt: Date,
+  /** A deal archived inside the period stops counting at its archive instant. */
+  campaignArchivedAt: Date | null = null,
 ): PeriodWindow | null {
-  if (campaignCreatedAt.getTime() > period.end.getTime()) return null;
+  const end =
+    campaignArchivedAt && campaignArchivedAt.getTime() < period.end.getTime()
+      ? campaignArchivedAt
+      : period.end;
+  if (campaignCreatedAt.getTime() > end.getTime()) return null;
   const start =
     campaignCreatedAt.getTime() > period.start.getTime()
       ? campaignCreatedAt
       : period.start;
-  return { start, end: period.end };
+  if (start.getTime() > end.getTime()) return null;
+  return { start, end };
 }
 
 /**
@@ -106,13 +113,18 @@ export function maxPostsForPeriod(args: {
   dailyVideos: number;
   period: PeriodWindow;
   campaignCreatedAt: Date;
+  campaignArchivedAt?: Date | null;
 }): number {
   const daily =
     Number.isFinite(args.dailyVideos) && args.dailyVideos > 0
       ? Math.floor(args.dailyVideos)
       : 0;
   if (daily === 0) return 0;
-  const clamped = clampPeriodToCampaign(args.period, args.campaignCreatedAt);
+  const clamped = clampPeriodToCampaign(
+    args.period,
+    args.campaignCreatedAt,
+    args.campaignArchivedAt ?? null,
+  );
   if (!clamped) return 0;
   return daily * countPeriodDays(clamped.start, clamped.end);
 }
@@ -173,6 +185,7 @@ export interface BucketProjectionLine {
   /** Override-resolved base pay per post (null = no base-pay component). */
   basePayPerPost: Prisma.Decimal | number | null;
   campaignCreatedAt: Date;
+  campaignArchivedAt?: Date | null;
 }
 
 /**
@@ -198,6 +211,7 @@ export function projectedPerBucket(
               dailyVideos: line.dailyVideos,
               period: bucket,
               campaignCreatedAt: line.campaignCreatedAt,
+              campaignArchivedAt: line.campaignArchivedAt,
             }),
           ),
         ),

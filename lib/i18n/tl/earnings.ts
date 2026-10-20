@@ -142,7 +142,6 @@ export const earnings = {
   "assignments.blurb": "Magtalaga ng creator sa mga editor sa team mo.",
   // ═══ THE EARNINGS CALENDAR ═══════════════════════════════════════════════
   "calendar.title": "Kalendaryo ng kita",
-  "calendar.subtitle": "Naipon kada araw · {month}",
   "calendar.overTime.title": "Kita sa paglipas ng panahon",
   "calendar.overTime.subtitle": "Lingguhang kita",
   "calendar.overTime.empty": "Walang kita sa window na ito",
@@ -169,36 +168,36 @@ export const earnings = {
   "calendar.weekday.fri": "B",
   "calendar.weekday.sat": "S",
 
-  "calendar.legend":
-    "Ang mga araw na may bayad ay may money tint. May primary ring ang araw ngayon. Ang walang datos ay lumalabas na gitling, hindi $0.",
   "calendar.dayCount.posts": "{count} na post",
   "calendar.dayCount.jobs": "{count} na job",
 
   "calendar.stat.viewsToday": "Views ngayon",
-  "calendar.stat.postsToday": "Mga post ngayon",
+  "calendar.stat.postsToday": "Na-publish ngayon",
   "calendar.stat.jobsToday": "Mga job ngayon",
   "calendar.stat.avgPerVideo": "Avg kada video",
   "calendar.stat.avgPerJob": "Avg kada job",
-  "calendar.stat.thisMonth": "Ngayong buwan",
+  "calendar.stat.avgPerVideoIn": "Avg kada video noong {month}",
+  "calendar.stat.avgPerJobIn": "Avg kada job noong {month}",
   "calendar.stat.lostThisMonth": "Nawala ngayong buwan",
+  "calendar.stat.lostIn": "Nawala noong {month}",
   "calendar.day.lostCue": "nawala",
-  "calendar.day.missed": "{count} hindi na-post",
-  "calendar.day.lossAria": "{count} hindi na-post, {amount} nawala",
+  "calendar.day.lossAria": "{amount} nawala",
   "calendar.nudge.today": "Mag-post ng {count} pa ngayon o mawawala ang {amount}",
-  "calendar.loss.estimate": "Tantiya mula sa average mo kada video sa bawat deal",
+  "calendar.loss.estimate": "Tantiya mula sa average na bayad mo kada video sa bawat deal, kasama ang CPM at bonus, kaya puwedeng mas mataas ito sa projected income (base pay lang). Kung wala pang history, ginagamit ang bayad sa deal, ang iba mong deal, o ang average ng Ripple.",
   "calendar.byDeal.title": "Ayon sa UGC Deal",
-  "calendar.byDeal.empty": "Walang kita mula sa deal ngayong buwan.",
+  "calendar.byDeal.titleIn": "Ayon sa UGC Deal noong {month}",
+  "calendar.byDeal.empty": "Walang kita mula sa deal.",
 
   "calendar.bestDay.label": "Pinakamagandang araw",
   "calendar.bestDay.empty": "Wala pang araw na may bayad",
   "calendar.bestWeek.label": "Pinakamagandang linggo",
   "calendar.bestWeek.empty": "Wala pang 7 araw na tuloy-tuloy",
-  "calendar.bestWeek.hint": "Pinakamagandang 7 araw na sunod-sunod",
   "calendar.bestWeek.range": "{start} hanggang {end}",
-  "calendar.paidDays.label": "Mga araw na may bayad",
-  "calendar.paidDays.hint": "Mga araw na may bayad ngayong buwan",
-  "calendar.topVideo.label": "Nangungunang video",
-  "calendar.topVideo.empty": "Walang video ngayong buwan",
+  "calendar.projected.label": "Inaasahang kita",
+  "calendar.projected.labelIn": "Inaasahan noong {month}",
+  "calendar.projected.hint": "Base pay lang, sa araw-araw na target",
+  "calendar.earned.label": "Kitang nakuha na",
+  "calendar.earned.labelIn": "Kinita noong {month}",
 
   // ═══ ADDED 2026-08-28 — see the note in this locale's workspace.ts. ═══════
 
@@ -228,7 +227,6 @@ export const earnings = {
   "orgCharge.emptyCreators": "Wala pang tapos na video para sa organisasyong ito.",
   "orgCharge.totals": "Kabuuan",
   "orgCharge.rateHint": "1 credit = $1.00. Ang default ang gamit sa bawat tapos na video hanggang magtakda ka ng ibang rate sa video na iyon.",
-
 
   "orgCharge.defaultTitle": "Default kada video",
   "orgCharge.perVideoTitle": "Bawat video",

@@ -18,7 +18,10 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/shadcn/card";
-import { EarningsCalendarView } from "@/components/finances/EarningsCalendar";
+import {
+  EarningsCalendarView,
+  type CalendarTodayStats,
+} from "@/components/finances/EarningsCalendar";
 import {
   localMonthKey,
   localMonthRange,
@@ -35,10 +38,13 @@ import { useEditorT } from "@/lib/i18n/useEditorLocale";
 export function EditorEarningsCalendar() {
   const t = useEditorT("earnings");
   const [month, setMonth] = useState(() => localMonthKey());
-  const [model, setModel] = useState<EarningsCalendarModel | null>(null);
-  const [loadedMonth, setLoadedMonth] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState<{ month: string; model: EarningsCalendarModel } | null>(null);
+  const [failed, setFailed] = useState<{ month: string; message: string } | null>(null);
   const current = useMemo(() => localMonthKey(), []);
+  /** Some month settled or failed: from then on, never the full loader. */
+  const [primed, setPrimed] = useState(false);
+  /** Today's figures (the current month's read), for the today rows on a past month. */
+  const [today, setToday] = useState<CalendarTodayStats | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -60,34 +66,40 @@ export function EditorEarningsCalendar() {
       })
       .then((data) => {
         if (cancelled) return;
-        setError("");
-        setModel(
-          buildEditorEarningsCalendar({ jobs: data.jobs ?? [], month }),
-        );
-        setLoadedMonth(month);
+        const model = buildEditorEarningsCalendar({ jobs: data.jobs ?? [], month });
+        setLoaded({ month, model });
+        if (month === current) setToday(model.sidebar);
+        setPrimed(true);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : t("calendar.loadFailed"),
-        );
+        setPrimed(true);
+        setFailed({
+          month,
+          message: err instanceof Error ? err.message : t("calendar.loadFailed"),
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, [month, t]);
+  }, [month, t, current]);
 
-  if (error) {
-    return (
-      <Card className="p-5">
-        <p className="text-body-sm text-themed-muted">{error}</p>
-      </Card>
-    );
-  }
+  // Owner, 2026-10-20: never one month's figures under another month's label.
+  // A month not landed yet is THAT month's empty frame with placeholders; a
+  // failed month is its own frame with the error inside the grid.
+  const fresh = loaded?.month === month ? loaded.model : null;
+  const error = failed?.month === month ? failed.message : undefined;
+  const blank = useMemo(
+    () => buildEditorEarningsCalendar({ jobs: [], month }),
+    [month],
+  );
 
-  if (!model || loadedMonth !== month) {
+  const go = (m: string) => {
+    setFailed(null); // a revisit retries, shown as pending, not the old error
+    setMonth(m);
+  };
+
+  if (!primed) {
     return (
       <Card
         className="skeleton-shimmer h-[28rem]"
@@ -100,12 +112,16 @@ export function EditorEarningsCalendar() {
   return (
     <EarningsCalendarView
       variant="editor"
-      model={model}
-      month={model.month}
+      model={fresh ?? blank}
+      month={month}
       canPrev
-      canNext={model.month < current}
-      onPrev={() => setMonth(prevLocalMonthKey(model.month))}
-      onNext={() => setMonth(nextLocalMonthKey(model.month))}
+      canNext={month < current}
+      onPrev={() => go(prevLocalMonthKey(month))}
+      onNext={() => go(nextLocalMonthKey(month))}
+      pending={!fresh && !error}
+      frame={loaded?.model}
+      gridError={error}
+      todayStats={today}
     />
   );
 }

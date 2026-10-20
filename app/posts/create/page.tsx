@@ -660,7 +660,11 @@ function AutoPosterPageInner() {
             phone. `justify-end` keeps the buttons hanging off the right edge
             once they drop to their own row. */}
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4 gap-y-2">
-          {/* Videos today — KEPT, but quiet: small grey text, and the bar only
+          {/* Upload limit (the plan's daily upload cap). It reads as a LIMIT,
+              "3/10 used" or "Unlimited", never as a count of today's videos:
+              "Videos today" and then "Uploads today" both read as the
+              calendar's "Published today", a different count (owner,
+              2026-10-20: one figure per label; review B-F5). KEPT, but quiet: small grey text, and the bar only
               appears once the creator is actually near a limit (§4/Q5). An
               unlimited (ADMIN) plan has no cap, so there is nothing to fill
               and it must never render as a maxed-out red bar. */}
@@ -674,7 +678,7 @@ function AutoPosterPageInner() {
             return (
               <div className="flex items-center gap-2">
                 <span className="text-xs text-themed-dim whitespace-nowrap">
-                  Videos today
+                  Upload limit
                 </span>
                 {nearLimit && (
                   <div className="w-20 h-1 rounded-full bg-[var(--surface-hover)] overflow-hidden">
@@ -693,7 +697,7 @@ function AutoPosterPageInner() {
                       : "text-themed-dim"
                   }`}
                 >
-                  {counter.label}
+                  {counter.unlimited ? "Unlimited" : `${counter.label} used`}
                 </span>
               </div>
             );

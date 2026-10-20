@@ -4,7 +4,8 @@
  * `buildProjection` used to live inside app/api/finances/route.ts, where only
  * the creator's own finances page could reach it. It is here so the finances
  * page and the daily Discord rundown run the SAME function over the SAME
- * inputs: a second copy of this math would eventually disagree with the number
+ * inputs (one exception: the digest reads live deals only, so a deal archived
+ * this month counts on the page and not in the digest): a second copy of this math would eventually disagree with the number
  * the creator reads on their earnings page, and a projection that disagrees
  * with itself is worse than no projection.
  *
@@ -128,9 +129,24 @@ export async function buildProjection(opts: {
   const { userId, granularity, projStart, projEnd, currentByCampaign, now } =
     opts;
 
-  // Archived campaigns can't accept posts — projecting them would mislead.
-  // They keep contributing to the CURRENT view exactly as before.
-  const campaigns = opts.campaigns.filter((c) => c.archivedAt === null);
+  // Archived campaigns can't accept posts after their archive instant. A
+  // BOUNDED window (a month, a week, a custom range; past or still open)
+  // counts every deal live in it, up to that instant, so the window never
+  // reads earned > projected for a deal archived inside it: its earnings
+  // count in the CURRENT view, and now its days before archiving count in
+  // the projection too. "all" (lifetime) keeps skipping archived deals. The
+  // Discord digest queries live deals only, so it is unchanged, and in a
+  // month with an archived deal it reads LOWER than /finances. Every bounded
+  // caller changes with this: the campaign page's outlook (month), and the
+  // /finances Projected lens on any bounded period. Days round to the
+  // nearest whole day (countPeriodDays), as a deal's start does.
+  const boundedWindow =
+    granularity !== "all" && projStart !== null && projEnd !== null;
+  const campaigns = opts.campaigns.filter(
+    (c) =>
+      c.archivedAt === null ||
+      (boundedWindow && c.archivedAt.getTime() > projStart!.getTime()),
+  );
 
   // Per-creator payment overrides — keyed brand-wide exactly like the
   // snapshot path (lib/sync/campaign-pay-snapshot.ts): each brand has ONE
@@ -231,6 +247,7 @@ export async function buildProjection(opts: {
       dailyVideos: c.dailyVideos,
       period,
       campaignCreatedAt: c.createdAt,
+      campaignArchivedAt: c.archivedAt,
     });
     const projectedDec = projectedEarnings(basePay, maxPosts);
 
@@ -241,6 +258,7 @@ export async function buildProjection(opts: {
       dailyVideos: c.dailyVideos,
       basePayPerPost: basePay,
       campaignCreatedAt: c.createdAt,
+      campaignArchivedAt: c.archivedAt,
     });
     byCampaign.push({
       campaignId: c.id,
