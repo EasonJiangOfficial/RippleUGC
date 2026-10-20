@@ -752,13 +752,23 @@ describe("EarningsCalendar month navigation", () => {
     expect(cls).toContain("lg:grid-cols-4");
     const card = row.firstElementChild as HTMLElement;
     expect(card.className.split(/\s+/)).toEqual(expect.arrayContaining(["p-3", "sm:p-5"]));
-    // The value wraps on a phone (no clip) and truncates from sm only.
+    // Review F1/F2 (2026-10-20): below sm every slot has a fixed height. The
+    // figure is ONE line (never a mid-digit wrap), its font sized to its own
+    // length against the card's width; the label and hint reserve lines.
+    expect(card.className).toContain("[container-type:inline-size]");
+    const label = card.children[0] as HTMLElement;
+    expect(label.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-h-[2lh]", "sm:min-h-0"]));
     const value = card.children[1] as HTMLElement;
-    expect(value.className.split(/\s+/)).toEqual(expect.arrayContaining(["break-words", "sm:truncate"]));
-    expect(value.className.split(/\s+/)).not.toContain("truncate");
-    // So does the hint ("Base pay only, at your daily targets" is three lines at 360).
+    const vcls = value.className.split(/\s+/);
+    expect(vcls).toEqual(expect.arrayContaining(["whitespace-nowrap", "sm:truncate"]));
+    expect(vcls).not.toContain("break-words");
+    expect(vcls).not.toContain("truncate");
+    expect(value.style.getPropertyValue("--chars")).toBe(String(value.textContent!.length));
+    // The hint wraps on a phone (never cut) inside its reserved lines.
     const hint = card.children[2] as HTMLElement;
-    expect(hint.className.split(/\s+/)).toEqual(expect.arrayContaining(["break-words", "sm:truncate"]));
+    expect(hint.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["break-words", "min-h-[2lh]", "sm:min-h-0", "sm:truncate"]),
+    );
     expect(hint.className.split(/\s+/)).not.toContain("truncate");
   });
 });

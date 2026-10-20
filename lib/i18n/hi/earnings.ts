@@ -186,7 +186,6 @@ export const earnings = {
   "calendar.bestDay.label": "सबसे अच्छा दिन",
   "calendar.bestDay.empty": "अभी पेमेंट वाला कोई दिन नहीं",
   "calendar.bestWeek.label": "सबसे अच्छा हफ़्ता",
-  "calendar.bestWeek.hint": "लगातार सबसे अच्छे 7 दिन",
   "calendar.bestWeek.empty": "अभी 7 दिन का कोई दौर नहीं",
   "calendar.bestWeek.range": "{start} से {end} तक",
   "calendar.byDeal.title": "UGC डील के हिसाब से",

@@ -192,7 +192,6 @@ export const earnings = {
   "calendar.bestDay.empty": "Wala pang araw na may bayad",
   "calendar.bestWeek.label": "Pinakamagandang linggo",
   "calendar.bestWeek.empty": "Wala pang 7 araw na tuloy-tuloy",
-  "calendar.bestWeek.hint": "Pinakamagandang 7 araw na sunod-sunod",
   "calendar.bestWeek.range": "{start} hanggang {end}",
   "calendar.projected.label": "Inaasahang kita",
   "calendar.projected.labelIn": "Inaasahan noong {month}",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/shadcn/card";
 import {
@@ -536,7 +536,11 @@ export default function FinancesPage() {
    * selection's payload as a false "couldn't load" (review N1, 2026-10-20).
    */
   const live = useRef({ campaignFilter, timePeriod, customStart, customEnd, selectionKey });
-  live.current = { campaignFilter, timePeriod, customStart, customEnd, selectionKey };
+  // In a layout effect, not the render body: a render that never commits
+  // must not move the ref (review F3). It still lands before any handler.
+  useLayoutEffect(() => {
+    live.current = { campaignFilter, timePeriod, customStart, customEnd, selectionKey };
+  });
   const fetchFinances = ({ mutated = false }: { mutated?: boolean } = {}) => {
     // The data changed when the caller's mutation succeeded, not when this
     // refetch does: the calendar re-reads even if the page read fails.

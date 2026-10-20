@@ -227,4 +227,18 @@ describe("EarningsCalendar stat row", () => {
     expect(within(card("Best day")).getByText("No paid day yet")).toBeTruthy();
     expect(card("Best day").children).toHaveLength(3);
   });
+
+  it("an empty month puts its empty copy in the hint and a one-line dash in the figure (review F1)", async () => {
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    const [, value, hint] = Array.from(card("Best day").children) as HTMLElement[];
+    expect(value.textContent).toBe("—");
+    expect(value.style.getPropertyValue("--chars")).toBe("1");
+    expect(hint.textContent).toBe("No paid day yet");
+    // Projected's hint is three lines at 360, so it reserves three; the
+    // others reserve two.
+    const projectedHint = card("Projected income").children[2] as HTMLElement;
+    expect(projectedHint.className.split(/\s+/)).toContain("min-h-[3lh]");
+    expect(hint.className.split(/\s+/)).toContain("min-h-[2lh]");
+  });
 });

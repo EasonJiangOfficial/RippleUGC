@@ -216,7 +216,6 @@ export const earnings = {
   "calendar.bestDay.empty": "Belum ada hari berbayar",
   "calendar.bestWeek.label": "Minggu terbaik",
   "calendar.bestWeek.empty": "Belum ada rentang 7 hari",
-  "calendar.bestWeek.hint": "7 hari berturut-turut terbaik",
   "calendar.bestWeek.range": "{start} sampai {end}",
   "calendar.projected.label": "Perkiraan pendapatan",
   "calendar.projected.labelIn": "Perkiraan {month}",

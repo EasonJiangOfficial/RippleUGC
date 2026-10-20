@@ -18,7 +18,7 @@
  * it, and if that read fails the calendar renders without it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import {
   Calendar,
   ChevronLeft,
@@ -700,15 +700,20 @@ export function EarningsCalendarView({
             ) : h.bestDay ? (
               fmtMoney(h.bestDay.earnings)
             ) : (
-              t("calendar.bestDay.empty")
+              "—"
             )
           }
+          // The empty copy sits in the hint, not the figure: a sentence in
+          // the figure slot wrapped to 2-3 lines on a phone and made the row
+          // taller than a paid month (D3).
           hint={
             pending ? (
               <Pending className="h-2.5 w-14" />
-            ) : h.bestDay ? (
+            ) : failed ? undefined : h.bestDay ? (
               formatHighlightDate(h.bestDay.date)
-            ) : undefined
+            ) : (
+              t("calendar.bestDay.empty")
+            )
           }
         />
         <HighlightBlock
@@ -721,7 +726,7 @@ export function EarningsCalendarView({
             ) : h.bestWeek ? (
               fmtMoney(h.bestWeek.earnings)
             ) : (
-              t("calendar.bestWeek.empty")
+              "—"
             )
           }
           hint={
@@ -733,7 +738,7 @@ export function EarningsCalendarView({
                 end: formatHighlightDate(h.bestWeek.end),
               })
             ) : (
-              t("calendar.bestWeek.hint")
+              t("calendar.bestWeek.empty")
             )
           }
         />
@@ -756,6 +761,7 @@ export function EarningsCalendarView({
             // Base pay only (CPM and bonuses can take earnings past it). A
             // failed read is a dash with no hint under it.
             hint={projected === null ? undefined : t("calendar.projected.hint")}
+            hintLines={3}
           />
         )}
         {/* No hint: "Earned this month so far" only restated the label. */}
@@ -897,21 +903,35 @@ function HighlightBlock({
   label,
   value,
   hint,
+  hintLines = 2,
 }: {
   label: string;
   value: ReactNode;
   hint?: ReactNode;
+  /** Lines the hint reserves below sm (its longest copy at 360px). */
+  hintLines?: 2 | 3;
 }) {
+  // D3: one card height across months. Below sm the card is ~91px of text
+  // wide at 360, so every slot has a FIXED height there: the label and hint
+  // reserve their longest copy's lines, and the figure is one line whose font
+  // shrinks to fit its own length ("$123,456.78" would otherwise wrap
+  // mid-digits). From sm everything is one truncated line.
+  const chars = typeof value === "string" ? value.length : 1;
   return (
-    <Card className="min-w-0 p-3 sm:p-5">
-      <p className="text-xs text-themed-dim">{label}</p>
-      {/* Below sm the card is half a phone wide: text wraps, never clips. */}
-      <p className="mt-1.5 break-words text-lg font-bold leading-tight tabular-nums text-themed sm:mt-2 sm:truncate sm:text-xl sm:leading-normal">
+    <Card className="min-w-0 p-3 [container-type:inline-size] sm:p-5">
+      <p className="min-h-[2lh] text-xs text-themed-dim sm:min-h-0">{label}</p>
+      <p
+        className="mt-1.5 whitespace-nowrap text-[length:min(1.125rem,calc(100cqi/(var(--chars)*0.58)))] font-bold leading-[1.40625rem] tabular-nums text-themed sm:mt-2 sm:truncate sm:text-xl sm:leading-normal"
+        style={{ "--chars": chars } as CSSProperties}
+      >
         {value}
       </p>
-      {/* Always drawn (blank when there is no hint), so a card keeps one
-          height across months (D3). Wraps on a phone, never cut. */}
-      <p className="mt-1 break-words text-caption text-themed-muted sm:truncate">
+      {/* Always drawn (blank when there is no hint). Wraps on a phone. */}
+      <p
+        className={`mt-1 break-words text-caption text-themed-muted sm:min-h-0 sm:truncate ${
+          hintLines === 3 ? "min-h-[3lh]" : "min-h-[2lh]"
+        }`}
+      >
         {hint ?? "\u00a0"}
       </p>
     </Card>

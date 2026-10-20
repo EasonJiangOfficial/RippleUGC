@@ -93,7 +93,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // hint serves every month.
   // 165 -> 167 (2026-10-20): calendar.stat.avgPerVideoIn / avgPerJobIn, so a
   // past month's Avg row names its month like Lost and By UGC Deal do.
-  earnings: 167,
+  // 167 -> 166 (2026-10-20): calendar.bestWeek.hint out; an empty Best
+  // week shows its empty copy in the hint slot (review F1).
+  earnings: 166,
   // 110 -> 155 (2026-09-01): the CREATOR's own /editing page. `app/editing/page.tsx`
   // now mounts `EditorLocaleProvider`, and `components/creator-editing/**` was
   // 100% hard-coded English, so the selector on that page changed nothing. The

@@ -185,7 +185,6 @@ export const earnings = {
   "calendar.bestDay.label": "بہترین دن",
   "calendar.bestDay.empty": "ابھی کمائی والا کوئی دن نہیں",
   "calendar.bestWeek.label": "بہترین ہفتہ",
-  "calendar.bestWeek.hint": "لگاتار بہترین 7 دن",
   "calendar.bestWeek.empty": "ابھی 7 دن کا کوئی سلسلہ نہیں",
   "calendar.bestWeek.range": "{start} سے {end} تک",
   "calendar.projected.label": "متوقع آمدنی",

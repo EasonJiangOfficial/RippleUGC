@@ -276,7 +276,6 @@ export const earnings = {
   "calendar.bestDay.empty": "No paid day yet",
   "calendar.bestWeek.label": "Best week",
   "calendar.bestWeek.empty": "No 7-day stretch yet",
-  "calendar.bestWeek.hint": "Best 7 days in a row",
   "calendar.bestWeek.range": "{start} to {end}",
   "calendar.projected.label": "Projected income",
   "calendar.projected.labelIn": "Projected for {month}",
