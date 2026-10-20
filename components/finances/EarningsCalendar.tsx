@@ -4,8 +4,8 @@
  * Finances money calendar: month grid of paid / unpaid / unknown days plus
  * sidebar stats, By UGC Deal bars, and highlight blocks.
  *
- * Fetches GET /api/finances?start=&end= for the displayed LOCAL month (no
- * projection params). Day $ is row.totalEarned + bonusDelta on the deal's
+ * Fetches GET /api/finances?start=&end= for the displayed LOCAL month, with
+ * the month's projection params (Projected income). Day $ is row.totalEarned + bonusDelta on the deal's
  * latest contributing day (lib/finances/earnings-calendar.ts). Unknown
  * readings render the no-reading glyph, never a fake $0.
  *
@@ -18,7 +18,7 @@
  * it, and if that read fails the calendar renders without it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import {
   Calendar,
   ChevronLeft,
@@ -101,8 +101,10 @@ const lossTint = (percent: number) =>
  * ONE HOME PER FIGURE (owner, 2026-10-20: "dont have ui repeating same info
  * multiple times"). `finances` is the creator calendar mounted on /finances,
  * whose top row already has "Avg per Video": `showAvg` drops the side panel's
- * Avg / video there. The month's earned total lives only in the stat row's
- * "Income earned so far" (the side panel's "This month" repeated it).
+ * Avg / video there, and `showDeals` its "By UGC Deal" list (the page's own
+ * "Earnings by UGC Deal" card sits right below it). The month's earned total
+ * lives only in the stat row's "Income earned so far" (the side panel's
+ * "This month" repeated it).
  *
  * One table, one switch. Spelling "is this the editor one?" a second time
  * inside the JSX is exactly how a shared surface drifts apart.
@@ -116,6 +118,7 @@ const CALENDAR_VARIANTS = {
     showViewsToday: true,
     showProjection: true,
     showAvg: true,
+    showDeals: true,
   },
   finances: {
     countIcon: Video,
@@ -125,6 +128,7 @@ const CALENDAR_VARIANTS = {
     showViewsToday: true,
     showProjection: true,
     showAvg: false,
+    showDeals: false,
   },
   editor: {
     countIcon: Scissors,
@@ -134,6 +138,7 @@ const CALENDAR_VARIANTS = {
     showViewsToday: false,
     showProjection: false,
     showAvg: true,
+    showDeals: true,
   },
 } as const;
 
@@ -144,6 +149,18 @@ const CALENDAR_VARIANTS = {
  * five-week month carries no blank sixth row.
  */
 const GRID_MIN_HEIGHT = 6 * 72 + 5 * 6;
+
+/** Three deal rows (13px caption + 2px + 6px bar, 8px apart): the list's
+ *  fixed height in every month, so the card never resizes (D3). */
+const DEAL_LIST_HEIGHT = "h-[5.5rem]";
+
+const NUDGE_CLASS =
+  "rounded-lg border px-2.5 py-2 text-caption font-semibold leading-snug";
+const NUDGE_STYLE = {
+  color: LOSS,
+  borderColor: lossTint(30),
+  background: lossTint(8),
+} as const;
 
 /** A single deal whose earnings ARE the month's total: its row only repeats
  *  "Income earned so far" (owner, 2026-10-20), so the list is not drawn. */
@@ -174,6 +191,16 @@ function Pending({ className = "h-3 w-12" }: { className?: string }) {
 }
 
 export type EarningsCalendarVariant = keyof typeof CALENDAR_VARIANTS;
+
+/** A header icon drawn from sm up only, beside a title that is too. */
+function smOnly(Icon: typeof Calendar) {
+  function SmOnlyIcon({ className = "", ...rest }: ComponentProps<typeof Calendar>) {
+    return <Icon {...rest} className={`hidden sm:block ${className}`} />;
+  }
+  return SmOnlyIcon;
+}
+const CalendarIconSm = smOnly(Calendar);
+const TrendingUpIconSm = smOnly(TrendingUp);
 
 export function EarningsCalendarView({
   model,
@@ -248,10 +275,25 @@ export function EarningsCalendarView({
   const loss = model.loss;
   // The Lost row holds its place while its read is out if the last settled
   // month had one, so the panel does not jump when the estimate lands.
-  const showLossRow = loss != null || ((pending || lossPending) && frame?.loss != null);
+  // A failed month keeps the row too (as a dash), so the card does not shrink.
+  const showLossRow =
+    loss != null || ((pending || lossPending || failed) && frame?.loss != null);
   const lossValuePending = pending || (lossPending && loss == null);
-  // Today's nudge only ever belongs to the current month.
-  const nudge = !isCurrentMonth ? null : pending ? layout.loss?.today : loss?.today;
+  // Today's nudge only ever belongs to the current month, and only its own
+  // figure: while pending, the slot is held with no amount in it.
+  const nudge =
+    isCurrentMonth && !pending && loss?.today && loss.today.amount > 0
+      ? loss.today
+      : null;
+  // An absent nudge still holds its slot (D3: one card height across months):
+  // everywhere while the current month is pending and the last settled frame
+  // had one; below lg (the side panel stacks under the grid) on every month
+  // with a Lost row. On desktop the panel sits beside the taller grid.
+  const nudgeHold = nudge || !showLossRow
+    ? null
+    : isCurrentMonth && pending && (frame?.loss?.today?.amount ?? 0) > 0
+      ? "invisible"
+      : "invisible lg:hidden";
   const cells = [...model.days];
   while (cells.length % 7 !== 0) cells.push({ ...PAD_DAY });
   // undefined = still loading (placeholder), null = not known (dash).
@@ -262,30 +304,40 @@ export function EarningsCalendarView({
         ? null
         : sidebar
     : (todayStats ?? null);
+  // A solo deal's row only repeats "Income earned so far": not drawn, its
+  // space held below lg (D3). `showDeals` is off on /finances (D4).
   const hideDeals = !failed && soloDeal(layout);
 
+  // aria-disabled, not disabled: the arrow just clicked into the current
+  // month keeps focus (a disabled button drops it to <body>), and the month
+  // label is a live region, so the change is announced.
+  const pagerButton =
+    "inline-flex h-7 w-6 sm:w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed aria-disabled:cursor-default aria-disabled:opacity-30 aria-disabled:hover:bg-transparent";
   const pager = (
     <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label={t("calendar.pager.ariaLabel")}>
       <button
         type="button"
         aria-label={t("calendar.pager.prev")}
-        disabled={!canPrev}
-        onClick={onPrev}
-        className="inline-flex h-7 w-6 sm:w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
+        aria-disabled={!canPrev || undefined}
+        onClick={canPrev ? onPrev : undefined}
+        className={pagerButton}
       >
         <ChevronLeft className="h-3.5 w-3.5" />
       </button>
       {/* Below `sm` the fixed label width and wide buttons squeezed the card
           title to "Earnings calen..." at 390px; they only matter on desktop. */}
-      <span className="whitespace-nowrap sm:min-w-[4.75rem] text-center text-label tabular-nums text-themed">
+      <span
+        aria-live="polite"
+        className="whitespace-nowrap sm:min-w-[4.75rem] text-center text-label tabular-nums text-themed"
+      >
         {formatLocalMonthHeading(month)}
       </span>
       <button
         type="button"
         aria-label={t("calendar.pager.next")}
-        disabled={!canNext}
-        onClick={onNext}
-        className="inline-flex h-7 w-6 sm:w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
+        aria-disabled={!canNext || undefined}
+        onClick={canNext ? onNext : undefined}
+        className={pagerButton}
       >
         <ChevronRight className="h-3.5 w-3.5" />
       </button>
@@ -308,7 +360,17 @@ export function EarningsCalendarView({
       /* The calendar carries no subtitle: the month pager in `action` already
          names the period, so a second line only repeated it. */
       subtitle={isCalendar ? undefined : t("calendar.overTime.subtitle")}
-      icon={isCalendar ? Calendar : TrendingUp}
+      // Below sm with tabs the title is not drawn, so neither is its icon: a
+      // lone glyph beside the tabs read as an orphan.
+      icon={
+        overTime
+          ? isCalendar
+            ? CalendarIconSm
+            : TrendingUpIconSm
+          : isCalendar
+            ? Calendar
+            : TrendingUp
+      }
       accent="var(--chart-earnings)"
       height={isCalendar ? "auto" : 280}
       action={
@@ -516,50 +578,65 @@ export function EarningsCalendarView({
                 }
               />
             )}
-            {/* An action prompt for TODAY: never readable over another month.
-                Hidden, not removed, so the panel keeps its height. */}
-            {nudge && nudge.amount > 0 && (
+            {/* An action prompt for TODAY: never readable over another month,
+                never another scope's amount. */}
+            {nudge ? (
               <p
+                key="nudge"
                 role="status"
                 data-testid="loss-nudge"
-                aria-hidden={pending || undefined}
                 title={t("calendar.loss.estimate")}
-                className={`rounded-lg border px-2.5 py-2 text-caption font-semibold leading-snug ${
-                  pending ? "invisible" : ""
-                }`}
-                style={{
-                  color: LOSS,
-                  borderColor: lossTint(30),
-                  background: lossTint(8),
-                }}
+                className={NUDGE_CLASS}
+                style={NUDGE_STYLE}
               >
                 {t("calendar.nudge.today", {
                   count: nudge.missed,
                   amount: fmtMoney(nudge.amount),
                 })}
               </p>
-            )}
+            ) : nudgeHold ? (
+              <p
+                key="nudge-hold"
+                aria-hidden
+                data-testid="loss-nudge-hold"
+                className={`${NUDGE_CLASS} ${nudgeHold}`}
+              >
+                {t("calendar.nudge.today", { count: 1, amount: fmtMoney(0) })}
+              </p>
+            ) : null}
 
-            {!hideDeals && (
+            {v.showDeals && hideDeals && (
+              <div aria-hidden data-testid="deals-hold" className="invisible lg:hidden">
+                <p className="mb-2 text-label">{"\u00a0"}</p>
+                <div className={DEAL_LIST_HEIGHT} />
+              </div>
+            )}
+            {v.showDeals && !hideDeals && (
             <div>
               <p className="mb-2 text-label text-themed-dim">
                 {isCurrentMonth
                   ? t("calendar.byDeal.title")
                   : t("calendar.byDeal.titleIn", { month: monthName })}
               </p>
+              {/* One fixed height for every month (D3): up to three rows
+                  show, more scroll inside it. */}
+              <div className={`${DEAL_LIST_HEIGHT} overflow-y-auto`} data-testid="deal-list">
               {failed ? (
                 <p className="text-caption text-themed-muted">—</p>
-              ) : pending && layout.byDeal.length > 0 ? (
+              ) : pending ? (
                 <ul className="space-y-2" aria-hidden>
-                  {layout.byDeal.map((deal) => (
-                    <li key={deal.id}>
-                      <div className="mb-0.5 flex items-center justify-between gap-2 text-caption">
-                        <Pending className="h-2.5 w-20" />
-                        <Pending className="h-2.5 w-12" />
-                      </div>
-                      <div className="h-1.5 rounded-full bg-[var(--surface-secondary)]" />
-                    </li>
-                  ))}
+                  {Array.from(
+                    { length: Math.min(3, Math.max(1, layout.byDeal.length)) },
+                    (_, i) => (
+                      <li key={i}>
+                        <div className="mb-0.5 flex items-center justify-between gap-2 text-caption">
+                          <Pending className="h-2.5 w-20" />
+                          <Pending className="h-2.5 w-12" />
+                        </div>
+                        <div className="h-1.5 rounded-full bg-[var(--surface-secondary)]" />
+                      </li>
+                    ),
+                  )}
                 </ul>
               ) : model.byDeal.length === 0 ? (
                 <p className="text-caption text-themed-muted">
@@ -588,6 +665,7 @@ export function EarningsCalendarView({
                   ))}
                 </ul>
               )}
+              </div>
             </div>
             )}
           </div>
@@ -663,11 +741,9 @@ export function EarningsCalendarView({
                 fmtMoney(projected)
               )
             }
-            hint={
-              isCurrentMonth
-                ? t("calendar.projected.hint")
-                : t("calendar.projected.hintPast")
-            }
+            // Base pay only (CPM and bonuses can take earnings past it). A
+            // failed read is a dash with no hint under it.
+            hint={projected === null ? undefined : t("calendar.projected.hint")}
           />
         )}
         {/* No hint: "Earned this month so far" only restated the label. */}
@@ -820,9 +896,11 @@ function HighlightBlock({
       <p className="mt-2 truncate text-xl font-bold tabular-nums text-themed">
         {value}
       </p>
-      {hint && (
-        <p className="mt-1 truncate text-caption text-themed-muted">{hint}</p>
-      )}
+      {/* Always drawn (blank when there is no hint), so a card keeps one
+          height across months when the stat cards stack on a phone (D3). */}
+      <p className="mt-1 truncate text-caption text-themed-muted">
+        {hint ?? "\u00a0"}
+      </p>
     </Card>
   );
 }
@@ -840,9 +918,6 @@ interface MonthPayload {
   contentRows?: CalendarContentRow[];
   campaignEarnings?: CalendarCampaignLine[];
   summary?: { totalEarned?: number; avgPerVideo?: number };
-}
-
-interface ProjectionRead {
   projection?: { totals?: { projected?: number } };
 }
 
@@ -885,11 +960,11 @@ const isAbort = (err: unknown) =>
  * passes its `/api/finances` payload). The cache is dropped and the selected
  * month re-read silently, with the old figures on screen until it lands.
  *
- * Projected income (owner, 2026-10-19): one more read per month slot, the
- * SAME `projGranularity=month` projection the Finances page asks for (one
+ * Projected income (owner, 2026-10-19): the month read carries the SAME
+ * `projGranularity=month` projection params the Finances page sends (one
  * function, lib/finances/creator-projection.ts), over the month's full local
- * bounds. Its own request so a failed projection is "—" in its card only.
- * It rides the month read's abort signal, cache key and prefetch.
+ * bounds, so the projection shares its cache key, abort and prefetch and
+ * costs no second computation. A payload with no projection is "—".
  */
 export function EarningsCalendar({
   campaignId,
@@ -982,6 +1057,12 @@ export function EarningsCalendar({
       params.set("start", start.toISOString());
       params.set("end", end.toISOString());
       if (campaignId) params.set("campaignId", campaignId);
+      // Projected income rides THIS read (the same additive projection block
+      // the Finances page asks for): one server computation per month, and
+      // no second read that could outlive a revision or the unmount.
+      params.set("projGranularity", "month");
+      params.set("projStart", start.toISOString());
+      params.set("projEnd", end.toISOString());
 
       const lossRead = lossFor(m, start, end);
       monthReads.current.set(key, ctrl);
@@ -995,21 +1076,6 @@ export function EarningsCalendar({
         release();
       };
 
-      const projParams = new URLSearchParams(params);
-      projParams.set("projGranularity", "month");
-      projParams.set("projStart", start.toISOString());
-      projParams.set("projEnd", end.toISOString());
-      fetch(`/api/finances?${projParams}`, { signal: ctrl.signal })
-        .then((res) => (res.ok ? (res.json() as Promise<ProjectionRead>) : null))
-        .then((body) => {
-          const v = body?.projection?.totals?.projected;
-          return typeof v === "number" && Number.isFinite(v) ? v : null;
-        })
-        .catch((err: unknown) => (isAbort(err) ? ABORTED : null))
-        .then((v) => {
-          if (v !== ABORTED) setProjections((ps) => ({ ...ps, [key]: v }));
-        });
-
       fetch(`/api/finances?${params}`, { signal: ctrl.signal })
         .then((res) => {
           if (!res.ok) throw new Error(t("calendar.error.loadFailed"));
@@ -1017,6 +1083,14 @@ export function EarningsCalendar({
         })
         .then((data) => {
           if (monthReads.current.get(key) === ctrl) monthReads.current.delete(key);
+          const projected = data.projection?.totals?.projected;
+          setProjections((ps) => ({
+            ...ps,
+            [key]:
+              typeof projected === "number" && Number.isFinite(projected)
+                ? projected
+                : null,
+          }));
           const build = (loss: MonthLoss | null) =>
             buildEarningsCalendar({
               rows: data.earnings ?? [],

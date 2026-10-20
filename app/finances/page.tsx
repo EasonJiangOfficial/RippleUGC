@@ -503,7 +503,14 @@ export default function FinancesPage() {
     fetchExpenses();
   }, [fetchExpenses]);
 
-  const fetchFinances = () => {
+  /**
+   * Bumped only when the page's data CHANGED (views refreshed, a payment or
+   * pay edit, a bulk action), never on a Time-period or deal switch: the
+   * calendar reads its own month and deal, so those must not drop its cache
+   * and re-read it (review F4, 2026-10-20).
+   */
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  const fetchFinances = ({ mutated = false }: { mutated?: boolean } = {}) => {
     const params = new URLSearchParams();
     if (campaignFilter) params.set("campaignId", campaignFilter);
     // Time window is applied SERVER-SIDE: the aggregate view bonus must be
@@ -547,6 +554,7 @@ export default function FinancesPage() {
       .then((d) => {
         setData(d);
         setLoadError(null);
+        if (mutated) setCalendarRevision((n) => n + 1);
       })
       .catch((err) => {
         const message = err?.message || "We couldn't load your earnings.";
@@ -632,7 +640,7 @@ export default function FinancesPage() {
         toast.error(json.error || "Refresh failed");
       } else {
         toast.success(`Views refreshed: ${json.updated} videos synced`);
-        fetchFinances();
+        fetchFinances({ mutated: true });
       }
     } catch {
       toast.error("Failed to refresh views");
@@ -667,7 +675,7 @@ export default function FinancesPage() {
       );
     }
     toast.success("Payment updated");
-    fetchFinances();
+    fetchFinances({ mutated: true });
   };
 
   // ── Bulk-select handlers ───────────────────────────────────────────────
@@ -745,7 +753,7 @@ export default function FinancesPage() {
         for (const id of result.succeeded) next.delete(id);
         return next;
       });
-      fetchFinances();
+      fetchFinances({ mutated: true });
       // Bubble up to the caller so callers awaiting completion (e.g. the
       // bulk PaymentControlModal) know whether to close.
       if (result.failed.length > 0 && result.succeeded.length === 0) {
@@ -870,7 +878,11 @@ export default function FinancesPage() {
     toast.success("CSV exported");
   };
 
-  if (isLoading) {
+  // The loader only before the first payload: a period or deal switch (or a
+  // refresh) keeps the page, and the calendar with its month cache, mounted
+  // while the new payload loads (review F4, 2026-10-20). Swapping the whole
+  // page for a loader remounted the calendar and re-read its month each time.
+  if (isLoading && !data) {
     return (
       <div className="relative flex h-[50vh] items-center justify-center">
         <RippleLoader variant="drop" className="absolute" />
@@ -886,7 +898,7 @@ export default function FinancesPage() {
           {loadError ?? "We couldn't load your earnings."} Nothing has been
           lost. This page just could not read them.
         </p>
-        <Button variant="secondary" onClick={fetchFinances}>
+        <Button variant="secondary" onClick={() => fetchFinances()}>
           Try again
         </Button>
       </div>
@@ -954,8 +966,10 @@ export default function FinancesPage() {
           ...profitStats,
         ]
       : [
-          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, meaning: "performance" as const },
-          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
+          // Named for the picked period: the calendar's "Projected income" /
+          // "Income earned so far" are the displayed MONTH's (D4, review).
+          { label: `Projected · ${selectedTimeName}`, value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, meaning: "performance" as const },
+          { label: `Earned · ${selectedTimeName}`, value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
           { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, meaning: "content" as const },
           {
             label: "Avg Base Pay / Post",
@@ -1068,9 +1082,20 @@ export default function FinancesPage() {
               </div>
               <p
                 className={`text-xl sm:text-2xl font-bold truncate tabular-nums ${stat.negative ? "text-[var(--color-danger)]" : "text-themed"}`}
-                title={stat.value}
+                title={isLoading ? undefined : stat.value}
+                aria-busy={isLoading || undefined}
               >
-                {stat.value}
+                {/* A refetch keeps the page mounted: never the last period's
+                    figure under the newly picked period's label. */}
+                {isLoading ? (
+                  <span
+                    aria-hidden
+                    data-testid="stat-pending"
+                    className="inline-block h-6 w-24 rounded align-middle bg-[var(--surface-hover)]"
+                  />
+                ) : (
+                  stat.value
+                )}
               </p>
             </Card>
           </motion.div>
@@ -1081,9 +1106,9 @@ export default function FinancesPage() {
         campaignId={campaignFilter || null}
         // /finances shows Avg per Video in its top row: one home per figure.
         variant="finances"
-        // A new /api/finances payload (an earning added, views refreshed)
+        // Only a data change (views refreshed, a pay edit, a bulk action)
         // drops the calendar's month cache and re-reads the shown month.
-        revision={data}
+        revision={calendarRevision}
         overTime={
           unifiedChartData.length > 0 ? (
             <UnifiedEarningsChart
@@ -1289,7 +1314,7 @@ export default function FinancesPage() {
             // Repull the pay structures AND the earnings — bonus tiers feed
             // the server-side aggregate lines.
             fetchCampaignPayInfo();
-            fetchFinances();
+            fetchFinances({ mutated: true });
           }}
           expenseCentsByCampaign={expenseTotals?.byCampaign ?? {}}
         />

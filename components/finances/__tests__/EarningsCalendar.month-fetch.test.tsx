@@ -69,14 +69,13 @@ function payload(thisMonth: number, dealName: string) {
 
 const startOf = (m: string) => localMonthRange(m).start.toISOString();
 
-/** The month reads (not the loss or projection reads) whose start is month `m`. */
+/** The month reads (they carry the projection; not the loss reads) whose start is month `m`. */
 function monthReads(fetchMock: ReturnType<typeof vi.fn>, m: string) {
   return fetchMock.mock.calls
     .map(([u]) => new URL(String(u), "http://localhost"))
     .filter(
       (u) =>
         !u.searchParams.has("lossRates") &&
-        !u.searchParams.has("projGranularity") &&
         u.searchParams.get("start") === startOf(m),
     );
 }
@@ -418,7 +417,6 @@ describe("EarningsCalendar month navigation", () => {
       if (
         failAugust &&
         !url.searchParams.has("lossRates") &&
-        !url.searchParams.has("projGranularity") &&
         url.searchParams.get("start") === startOf("2026-08")
       ) {
         return fail();
@@ -476,7 +474,9 @@ describe("EarningsCalendar month navigation", () => {
       return new Promise(() => undefined);
     });
     const { unmount } = render(<EarningsCalendar />);
-    expect(signals.length).toBe(3); // month, projection, loss
+    // Review F1/F2/F5: the projection rides the month read, so there is no
+    // third read that could outlive the unmount (or a revision).
+    expect(signals.length).toBe(2); // month (with its projection), loss
     unmount();
     expect(signals.every((sig) => sig.aborted)).toBe(true);
   });
@@ -551,5 +551,87 @@ describe("EarningsCalendar month navigation", () => {
     const rowEl = screen.getByText("Lost this month").closest("[title]") as HTMLElement;
     const tile = within(rowEl).getByTestId("loss-tile");
     expect(tile.getAttribute("style")).toContain("--color-danger");
+  });
+
+  // ═══ Review fixes (2026-10-20, second round) ═════════════════════════════
+  it("the side panel holds one shape across months below lg (nudge slot, fixed deal list)", async () => {
+    const two = payload(99, "August Deal");
+    two.campaignEarnings = [
+      { campaignId: "deal-1", campaignName: "August Deal", bonusDelta: 0, totalEarned: 60 },
+      { campaignId: "deal-2", campaignName: "Second Deal", bonusDelta: 0, totalEarned: 39 },
+    ];
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (isLoss(input)) return Promise.resolve(json(lossBody()));
+      // July: a solo deal (its list is not drawn).
+      if (url.searchParams.get("start") === startOf("2026-07")) return Promise.resolve(json(payload(12, "July Deal")));
+      return Promise.resolve(json(two));
+    });
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByTestId("loss-nudge")).toBeTruthy());
+    expect(screen.getByTestId("deal-list").className).toContain("h-[5.5rem]");
+    expect(screen.queryByTestId("loss-nudge-hold")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    await waitFor(() => expect(screen.getAllByText("$12.00").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByText("Lost in Jul 2026").parentElement?.textContent).toMatch(/\$/));
+    // No nudge on a past month, but its slot is held on phones only.
+    expect(screen.queryByTestId("loss-nudge")).toBeNull();
+    const hold = screen.getByTestId("loss-nudge-hold");
+    expect(hold.className).toContain("invisible");
+    expect(hold.className).toContain("lg:hidden");
+    expect(hold.getAttribute("aria-hidden")).toBe("true");
+    // The solo deal's list is not drawn, its space held on phones only.
+    expect(screen.queryByTestId("deal-list")).toBeNull();
+    expect(screen.getByTestId("deals-hold").className).toBe("invisible lg:hidden");
+  });
+
+  it("while the current month is pending after a deal switch, the held nudge carries no other scope's amount", async () => {
+    const deal2 = deferred();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      if (isLoss(input)) return Promise.resolve(json(lossBody()));
+      if (String(input).includes("campaignId=deal-2")) return deal2.promise.then((b) => json(b));
+      return Promise.resolve(json(payload(99, "August Deal")));
+    });
+    const { rerender } = render(<EarningsCalendar campaignId="deal-1" />);
+    await waitFor(() => expect(screen.getByTestId("loss-nudge").textContent).toContain("$5.00"));
+    rerender(<EarningsCalendar campaignId="deal-2" />);
+    const hold = screen.getByTestId("loss-nudge-hold");
+    expect(hold.className.split(/\s+/)).toContain("invisible");
+    expect(hold.className).not.toContain("lg:hidden");
+    expect(hold.textContent).not.toContain("$5.00");
+    expect(screen.queryByTestId("loss-nudge")).toBeNull();
+  });
+
+  it("the next arrow into the current month stays focusable (aria-disabled) and the month label is announced", async () => {
+    route({ "2026-07": () => Promise.resolve(json(payload(12, "July Deal"))) });
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByText("Aug 2026")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    const next = screen.getByRole("button", { name: "Next month" });
+    next.focus();
+    fireEvent.click(next);
+    expect(screen.getByText("Aug 2026")).toBeTruthy();
+    expect(next.hasAttribute("disabled")).toBe(false);
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(next);
+    // An aria-disabled arrow does nothing.
+    fireEvent.click(next);
+    expect(screen.getByText("Aug 2026")).toBeTruthy();
+    expect(screen.getByText("Aug 2026").getAttribute("aria-live")).toBe("polite");
+  });
+
+  it("the Finances mount draws no By UGC Deal list (the page's own per-deal card is its home)", async () => {
+    const two = payload(99, "August Deal");
+    two.campaignEarnings = [
+      { campaignId: "deal-1", campaignName: "August Deal", bonusDelta: 0, totalEarned: 60 },
+      { campaignId: "deal-2", campaignName: "Second Deal", bonusDelta: 0, totalEarned: 39 },
+    ];
+    fetchMock.mockImplementation(() => Promise.resolve(json(two)));
+    render(<EarningsCalendar variant="finances" />);
+    await waitFor(() => expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0));
+    expect(screen.queryByText("By UGC Deal")).toBeNull();
+    expect(screen.queryByText("Second Deal")).toBeNull();
+    expect(screen.queryByTestId("deals-hold")).toBeNull();
   });
 });

@@ -114,7 +114,7 @@ describe("projectCreatorIncome", () => {
   });
 });
 
-describe("buildProjection over a closed past month", () => {
+describe("buildProjection over a bounded month", () => {
   const JUNE = {
     projStart: new Date("2026-06-01T00:00:00.000Z"),
     projEnd: new Date("2026-06-30T23:59:59.999Z"),
@@ -141,10 +141,27 @@ describe("buildProjection over a closed past month", () => {
     expect(p.totals.projected).toBe(0);
   });
 
-  it("an open window (this month) keeps skipping archived deals", async () => {
+  // Review F6 (2026-10-20): the open current month dropped a deal archived
+  // mid-month while its earnings still counted, so earned > projected on the
+  // calendar's default view.
+  it("an open window (this month) counts a deal archived inside it, up to its archive instant", async () => {
     const p = await run(new Date("2026-07-10T00:00:00.000Z"), {
       projStart: new Date("2026-07-01T00:00:00.000Z"),
       projEnd: new Date("2026-07-31T23:59:59.999Z"),
+    });
+    // Jul 1..Jul 9 = 9 days x 3 x $10.
+    expect(p.totals.projected).toBe(270);
+  });
+
+  it("lifetime ('all') still skips archived deals", async () => {
+    const p = await buildProjection({
+      userId: CID,
+      campaigns: [campaign({ archivedAt: new Date("2026-07-10T00:00:00.000Z") })] as never,
+      granularity: "all",
+      projStart: null,
+      projEnd: null,
+      currentByCampaign: new Map(),
+      now: NOW,
     });
     expect(p.totals.projected).toBe(0);
   });

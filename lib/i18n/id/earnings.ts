@@ -218,8 +218,7 @@ export const earnings = {
   "calendar.bestWeek.range": "{start} sampai {end}",
   "calendar.projected.label": "Perkiraan pendapatan",
   "calendar.projected.labelIn": "Perkiraan {month}",
-  "calendar.projected.hint": "Jika target harian tercapai",
-  "calendar.projected.hintPast": "Jika target harian tercapai saat itu",
+  "calendar.projected.hint": "Gaji pokok sesuai target harian",
   "calendar.earned.label": "Pendapatan sejauh ini",
   "calendar.earned.labelIn": "Didapat pada {month}",
 

@@ -3500,7 +3500,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/finances-earnings-calendar?state=live",
     settleMs: 300,
     action: async (page) => {
-      await page.getByText("If you hit your daily targets").waitFor();
+      await page.getByText("Base pay at your daily targets").waitFor();
       await page.getByText("Projected income").scrollIntoViewIfNeeded();
     },
   },
@@ -3548,7 +3548,7 @@ const SURFACES: Surface[] = [
         .getByRole("group", { name: "Income view" })
         .getByRole("button", { name: "Projected" })
         .click();
-      await page.getByText("Projected Earnings").waitFor();
+      await page.getByText("Projected · All Time").waitFor();
       await page.waitForTimeout(900); // the four cards stagger in
     },
   },

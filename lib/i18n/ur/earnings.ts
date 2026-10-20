@@ -188,8 +188,7 @@ export const earnings = {
   "calendar.bestWeek.range": "{start} سے {end} تک",
   "calendar.projected.label": "متوقع آمدنی",
   "calendar.projected.labelIn": "{month} کا اندازہ",
-  "calendar.projected.hint": "اگر آپ روزانہ کے ہدف پورے کریں",
-  "calendar.projected.hintPast": "اگر آپ روزانہ کے ہدف پورے کرتے",
+  "calendar.projected.hint": "روزانہ ہدف پر بیس پے",
   "calendar.earned.label": "اب تک کی آمدنی",
   "calendar.earned.labelIn": "{month} میں کمایا",
 

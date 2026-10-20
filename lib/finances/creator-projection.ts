@@ -128,21 +128,19 @@ export async function buildProjection(opts: {
   const { userId, granularity, projStart, projEnd, currentByCampaign, now } =
     opts;
 
-  // Archived campaigns can't accept posts — projecting them would mislead.
-  // A CLOSED past window (it ended before now) is the exception: its "could
-  // have paid" counts every deal live in it, up to the archive instant, so a
-  // past month never reads earned > projected for a since-archived deal. An
-  // open window (this month, the Discord digest) keeps the old rule. Archived
-  // deals keep contributing to the CURRENT view exactly as before.
-  const closedWindow =
-    granularity !== "all" &&
-    projStart !== null &&
-    projEnd !== null &&
-    projEnd.getTime() < now.getTime();
+  // Archived campaigns can't accept posts after their archive instant. A
+  // BOUNDED window (a month, a week, a custom range; past or still open)
+  // counts every deal live in it, up to that instant, so the window never
+  // reads earned > projected for a deal archived inside it: its earnings
+  // count in the CURRENT view, and now its days before archiving count in
+  // the projection too. "all" (lifetime) keeps skipping archived deals. The
+  // Discord digest queries live deals only, so it is unchanged.
+  const boundedWindow =
+    granularity !== "all" && projStart !== null && projEnd !== null;
   const campaigns = opts.campaigns.filter(
     (c) =>
       c.archivedAt === null ||
-      (closedWindow && c.archivedAt.getTime() > projStart!.getTime()),
+      (boundedWindow && c.archivedAt.getTime() > projStart!.getTime()),
   );
 
   // Per-creator payment overrides — keyed brand-wide exactly like the

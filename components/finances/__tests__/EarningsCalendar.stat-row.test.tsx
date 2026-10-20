@@ -72,7 +72,8 @@ describe("EarningsCalendar stat row", () => {
       );
       const row = m ? byMonth[m] : { earned: 0, projected: 0 };
       if (q.get("projGranularity") === "month") {
-        if (row.projected === "fail") return Promise.resolve({ ok: false, json: async () => ({}) });
+        // No projection block in the payload: the card says "—".
+        if (row.projected === "fail") return Promise.resolve(json(month(row.earned)));
         return Promise.resolve(
           json({ ...month(row.earned), projection: { totals: { projected: row.projected, maxPosts: 30 } } }),
         );
@@ -93,9 +94,10 @@ describe("EarningsCalendar stat row", () => {
     expect(screen.getByText("Best day")).toBeTruthy();
     expect(screen.getByText("Best week")).toBeTruthy();
     expect(within(card("Income earned so far")).getByText("$120.00")).toBeTruthy();
-    expect(screen.getByText("If you hit your daily targets")).toBeTruthy();
-    // No hint that only restates "Income earned so far".
-    expect(card("Income earned so far").children).toHaveLength(2);
+    expect(screen.getByText("Base pay at your daily targets")).toBeTruthy();
+    // No hint that only restates "Income earned so far": its line is blank
+    // (held so the card keeps its height).
+    expect(card("Income earned so far").children[2].textContent).toBe("\u00a0");
     expect(screen.queryByText("Earned this month so far")).toBeNull();
     expect(screen.queryByText("Paid days")).toBeNull();
     expect(screen.queryByText("Top video")).toBeNull();
@@ -123,7 +125,7 @@ describe("EarningsCalendar stat row", () => {
 
     await waitFor(() => expect(within(card("Projected for Jul 2026")).getByText("$930.00")).toBeTruthy());
     expect(within(card("Earned in Jul 2026")).getByText("$300.00")).toBeTruthy();
-    expect(screen.getByText("If you had hit your daily targets")).toBeTruthy();
+    expect(screen.getByText("Base pay at your daily targets")).toBeTruthy();
     expect(screen.getByRole("grid")).toBe(grid);
   });
 
@@ -170,11 +172,16 @@ describe("EarningsCalendar stat row", () => {
     const { unmount } = render(<EarningsCalendar overTime={<div />} />);
     await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
     expect(screen.getByText("Earnings calendar").className).toBe("sr-only sm:not-sr-only");
+    // ...and neither is its icon: no orphan glyph beside the tabs (review B-F4).
+    const header = screen.getByText("Earnings calendar").closest("h3")!.parentElement!.parentElement!;
+    expect(header.querySelector("svg")!.getAttribute("class")).toMatch(/(^|\s)hidden sm:block/);
     unmount();
     // No tabs (Auto Poster): the title fits, drawn as is.
     render(<EarningsCalendar />);
     await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
     expect(screen.getByText("Earnings calendar").tagName).toBe("H3");
+    const plainHeader = screen.getByText("Earnings calendar").parentElement!.parentElement!;
+    expect(plainHeader.querySelector("svg")!.getAttribute("class") ?? "").not.toMatch(/(^|\s)hidden(\s|$)/);
     for (const k of [
       "calendar.subtitle",
       "calendar.legend",
@@ -195,7 +202,29 @@ describe("EarningsCalendar stat row", () => {
       ).toBe(true),
     );
     expect(within(card("Projected income")).getByText("—")).toBeTruthy();
+    // A dash carries no "if you hit..." under it (review B-F7).
+    expect(screen.queryByText("Base pay at your daily targets")).toBeNull();
+    expect(card("Projected income").children[2].textContent).toBe("\u00a0");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("grid")).toBeTruthy();
+  });
+
+  it("one read per month carries the projection (review F1/F2/F5: no second read to race or outlive)", async () => {
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    const august = fetchMock.mock.calls
+      .map(([u]) => new URL(String(u), "http://localhost").searchParams)
+      .filter(
+        (q) => !q.has("lossRates") && q.get("start") === localMonthRange("2026-08").start.toISOString(),
+      );
+    expect(august).toHaveLength(1);
+    expect(august[0].get("projGranularity")).toBe("month");
+  });
+
+  it("Best day keeps its hint line with no best day, so the card's height holds (review F9)", async () => {
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    expect(within(card("Best day")).getByText("No paid day yet")).toBeTruthy();
+    expect(card("Best day").children).toHaveLength(3);
   });
 });

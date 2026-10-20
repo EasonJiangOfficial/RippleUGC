@@ -89,7 +89,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // for Projected income + Income earned so far (6 keys in), all locales.
   // 167 -> 166 (2026-10-20): orphans calendar.subtitle/legend and the earned
   // hints out (4); byDeal.titleIn, projected.labelIn, earned.labelIn in (3).
-  earnings: 166,
+  // 166 -> 165 (2026-10-20): calendar.projected.hintPast out; one base-pay
+  // hint serves every month.
+  earnings: 165,
   // 110 -> 155 (2026-09-01): the CREATOR's own /editing page. `app/editing/page.tsx`
   // now mounts `EditorLocaleProvider`, and `components/creator-editing/**` was
   // 100% hard-coded English, so the selector on that page changed nothing. The

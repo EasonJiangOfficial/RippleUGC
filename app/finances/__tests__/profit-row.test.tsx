@@ -12,7 +12,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
@@ -23,6 +23,7 @@ vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }),
 }));
 
+import { localMonthKey, localMonthRange } from "@/lib/finances/earnings-calendar";
 import { FinancesExpensesHarness } from "@/app/review/harness/finances-expenses/FinancesExpensesHarness";
 
 describe("/finances summary row", () => {
@@ -73,11 +74,55 @@ describe("/finances summary row", () => {
     expect(row.className).not.toContain("sm:grid-cols-2");
   });
 
-  it("Auto Poster's plan counter is 'Uploads today', not a second 'today' video count", async () => {
+  it("Auto Poster's plan counter reads as a limit, never a second 'today' count", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync("app/posts/create/page.tsx", "utf8");
-    expect(src).toMatch(/>\s*Uploads today\s*</);
-    expect(src).not.toMatch(/>\s*Videos today\s*</);
+    // Review B-F5: "Uploads today 0" read as the calendar's "Published today 0".
+    expect(src).toMatch(/>\s*Upload limit\s*</);
+    expect(src).toMatch(/counter\.unlimited \? "Unlimited" : `\$\{counter\.label\} used`/);
+    expect(src).not.toMatch(/>\s*(Videos|Uploads) today\s*</);
+  });
+
+  it("a Time-period switch does not re-read the calendar (revision moves only on a data change)", async () => {
+    render(<FinancesExpensesHarness empty={false} />);
+    await waitFor(() => expect(screen.getByTestId("calendar-stat-row")).toBeTruthy(), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryAllByTestId("figure-pending")).toHaveLength(0), { timeout: 5000 });
+    const shownStart = localMonthRange(localMonthKey()).start.toISOString();
+    const spy = vi.spyOn(window, "fetch");
+    const calendarReads = () =>
+      spy.mock.calls.filter(([u]) => {
+        const q = new URL(String(u), "http://localhost").searchParams;
+        // The SHOWN month (idle neighbour prefetches are not re-reads).
+        return q.has("end") && !q.has("lossRates") && q.get("start") === shownStart;
+      }).length;
+    const pageReads = () =>
+      spy.mock.calls.filter(([u]) => {
+        const q = new URL(String(u), "http://localhost").searchParams;
+        return String(u).startsWith("/api/finances?") && !q.has("end");
+      }).length;
+    fireEvent.click(screen.getByRole("button", { name: /All Time/ }));
+    fireEvent.click(screen.getByRole("button", { name: "This Year" }));
+    // The page stays mounted (no full-page loader), and the top cards wait
+    // instead of showing All Time's figures under "This Year".
+    expect(screen.getByTestId("calendar-stat-row")).toBeTruthy();
+    expect(screen.getAllByTestId("stat-pending").length).toBeGreaterThan(0);
+    await waitFor(() => expect(pageReads()).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: /This Year/ })).toBeTruthy());
+    // Let any revision effect run.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calendarReads()).toBe(0);
+    spy.mockRestore();
+  });
+
+  it("Projected lens: the top cards name the period, so they never read as the calendar's month cards", async () => {
+    render(<FinancesExpensesHarness empty={false} />);
+    await screen.findByTestId("summary-row", {}, { timeout: 5000 });
+    fireEvent.click(within(screen.getByRole("group", { name: "Income view" })).getByRole("button", { name: "Projected" }));
+    const row = screen.getByTestId("summary-row");
+    await waitFor(() => expect(within(row).getByText("Projected · All Time")).toBeTruthy());
+    expect(within(row).getByText("Earned · All Time")).toBeTruthy();
+    expect(screen.queryByText("Projected Earnings")).toBeNull();
+    expect(screen.queryByText("Current Earned")).toBeNull();
   });
 });
 
