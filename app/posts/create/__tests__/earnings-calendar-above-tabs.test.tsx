@@ -1,15 +1,5 @@
 // @vitest-environment jsdom
 /**
-<<<<<<<< HEAD:app/posts/create/__tests__/earnings-calendar-on-every-tab.test.tsx
- * The Finances earnings calendar on the Auto Poster (owner, 2026-10-19:
- * "this should be on the autoposter page aswell", then "all tabs on
- * autoposting page").
- *
- * Pins: the REAL `EarningsCalendar` mounts on EVERY tab when
- * `/api/creator/finances-access` (the Finances guard's own decision) says
- * open; it never mounts — and `/api/finances` is never read — when that
- * guard refuses or cannot be asked; and `/finances` still mounts it.
-========
  * The Finances earnings calendar on the Auto Poster page, ABOVE the tabs
  * (owner, 2026-10-19: "this should be on the autoposter page aswell", then
  * "this should be above, and present on all tabs on the auto poster page").
@@ -20,7 +10,6 @@
  * guard refuses or cannot be asked; a tab switch neither re-asks the guard nor
  * remounts the calendar; it is gone from below the planner; and `/finances`
  * still mounts it.
->>>>>>>> origin/main:app/posts/create/__tests__/earnings-calendar-above-tabs.test.tsx
  */
 import React from "react";
 import { readFileSync } from "node:fs";
@@ -144,10 +133,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-<<<<<<<< HEAD:app/posts/create/__tests__/earnings-calendar-on-every-tab.test.tsx
-describe("Auto Poster, every tab — earnings calendar", () => {
-  it("renders the Finances earnings calendar for a user the Finances guard admits", async () => {
-========
 const TABS = ["new", "planner", "campaigns"] as const;
 const accessAsks = () =>
   calledUrls().filter((u) => u.includes("/api/creator/finances-access"));
@@ -156,7 +141,6 @@ const monthReads = () => calledUrls().filter((u) => u.includes("/api/finances?")
 describe("Auto Poster — earnings calendar above the tabs", () => {
   it.each(TABS)("renders above the tab bar on the %s tab for an admitted user", async (tab) => {
     search = `tab=${tab}`;
->>>>>>>> origin/main:app/posts/create/__tests__/earnings-calendar-above-tabs.test.tsx
     render(<AutoPosterPage />);
     await flush();
 
@@ -190,25 +174,6 @@ describe("Auto Poster — earnings calendar above the tabs", () => {
     expect(financesReads()).toEqual([]);
   });
 
-<<<<<<<< HEAD:app/posts/create/__tests__/earnings-calendar-on-every-tab.test.tsx
-  it.each(["new", "campaigns"])("also renders on the %s tab", async (tab) => {
-    search = `tab=${tab}`;
-    render(<AutoPosterPage />);
-    await flush();
-
-    expect(await screen.findByText("Earnings calendar")).toBeInTheDocument();
-    expect(calledUrls().some((u) => u.includes("/api/finances?"))).toBe(true);
-  });
-
-  it.each(["new", "campaigns"])("still fails closed on the %s tab", async (tab) => {
-    search = `tab=${tab}`;
-    access = { status: 200, body: { open: false } };
-    render(<AutoPosterPage />);
-    await flush();
-
-    expect(screen.queryByText("Earnings calendar")).toBeNull();
-    expect(financesReads()).toEqual([]);
-========
   it("switching tabs neither re-asks the guard nor remounts the calendar", async () => {
     search = "tab=new";
     const { rerender } = render(<AutoPosterPage />);
@@ -235,7 +200,6 @@ describe("Auto Poster — earnings calendar above the tabs", () => {
     const heading = await screen.findByText("Earnings calendar");
     const table = screen.getByTestId("planner-table");
     expect(table.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
->>>>>>>> origin/main:app/posts/create/__tests__/earnings-calendar-above-tabs.test.tsx
   });
 
   it("/finances still mounts the same component", () => {
