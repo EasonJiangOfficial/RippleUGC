@@ -696,4 +696,69 @@ describe("EarningsCalendar month navigation", () => {
     expect(rowEl.getAttribute("title")).toMatch(/CPM and bonuses included/);
     expect(rowEl.getAttribute("title")).toMatch(/base pay only/);
   });
+
+  it("N2: after a revision, today's rows on a month two back wait for the current month's re-read, never a dash", async () => {
+    const today = {
+      ...payload(99, "August Deal"),
+      contentRows: [
+        { campaignId: "deal-1", campaignName: "August Deal", description: "today's take", postedAt: "2026-08-25T09:00:00", totalViews: 730, basePay: 0, bonus: 0, totalEarned: 0, tier: null, excluded: false },
+      ],
+    };
+    let augustReread: ReturnType<typeof deferred> | null = null;
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      const start = url.searchParams.get("start");
+      if (!isLoss(input) && start === startOf("2026-06")) return Promise.resolve(json(payload(12, "June Deal")));
+      if (!isLoss(input) && start === startOf("2026-08") && augustReread) {
+        return augustReread.promise.then((b) => json(b));
+      }
+      return Promise.resolve(json(today));
+    });
+    const { rerender } = render(<EarningsCalendar revision={1} />);
+    await waitFor(() =>
+      expect(screen.getByText("Published today").nextElementSibling?.textContent).toBe("1"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    await waitFor(() => expect(screen.getAllByText("$12.00").length).toBeGreaterThan(0));
+    const before = monthReads(fetchMock, "2026-08").length;
+
+    augustReread = deferred();
+    rerender(<EarningsCalendar revision={2} />);
+    await waitFor(() => expect(screen.getAllByText("$12.00").length).toBeGreaterThan(0));
+    // The current month is re-read without a visit; until it lands, busy.
+    expect(monthReads(fetchMock, "2026-08").length).toBe(before + 1);
+    const views = screen.getByText("Views today").nextElementSibling as HTMLElement;
+    const posts = screen.getByText("Published today").nextElementSibling as HTMLElement;
+    expect(views.textContent).not.toBe("—");
+    expect(posts.textContent).not.toBe("—");
+    expect(within(posts).getByTestId("figure-pending")).toBeTruthy();
+    await act(async () => {
+      augustReread!.resolve(today);
+    });
+    await waitFor(() => expect(posts.textContent).toBe("1"));
+    expect(views.textContent).toBe("730");
+    expect(screen.getByText("Jun 2026")).toBeTruthy();
+  });
+
+  it("M1: the stat row is 2x2 on a phone and four across from lg, with tighter cards below sm", async () => {
+    route({});
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0));
+    const row = screen.getByTestId("calendar-stat-row");
+    const cls = row.className.split(/\s+/);
+    expect(cls).toContain("grid-cols-2");
+    expect(cls).not.toContain("grid-cols-1");
+    expect(cls).toContain("lg:grid-cols-4");
+    const card = row.firstElementChild as HTMLElement;
+    expect(card.className.split(/\s+/)).toEqual(expect.arrayContaining(["p-3", "sm:p-5"]));
+    // The value wraps on a phone (no clip) and truncates from sm only.
+    const value = card.children[1] as HTMLElement;
+    expect(value.className.split(/\s+/)).toEqual(expect.arrayContaining(["break-words", "sm:truncate"]));
+    expect(value.className.split(/\s+/)).not.toContain("truncate");
+    // So does the hint ("Base pay only, at your daily targets" is three lines at 360).
+    const hint = card.children[2] as HTMLElement;
+    expect(hint.className.split(/\s+/)).toEqual(expect.arrayContaining(["break-words", "sm:truncate"]));
+    expect(hint.className.split(/\s+/)).not.toContain("truncate");
+  });
 });

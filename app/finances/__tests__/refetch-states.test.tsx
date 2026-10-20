@@ -9,10 +9,12 @@
  *   - F4: on This Month the calendar's month cards are the only home of
  *     earned and projected (no top-card repeat).
  *   - F7: a mutation re-reads the calendar even when the page read fails.
+ *   - N1: a mutation's refetch reads the LIVE selection, not its closure's.
+ *   - N4: a switch is busy from its first commit, never a role=alert flash.
  */
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { startOfMonth, startOfYear } from "date-fns";
 
 vi.mock("next/navigation", () => ({
@@ -20,17 +22,27 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/finances",
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/lib/toast-context", () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }),
-}));
+// One stable object, like the real context: a fresh one per render re-runs
+// the page's toast-keyed effects every render and starves the event loop
+// once a modal save re-renders the page.
+const toastMock = vi.hoisted(() => ({ success: () => {}, error: () => {}, info: () => {}, warning: () => {} }));
+vi.mock("@/lib/toast-context", () => ({ useToast: () => toastMock }));
 
 import FinancesPage from "@/app/finances/page";
 import { localMonthKey, localMonthRange } from "@/lib/finances/earnings-calendar";
 
+const ROW = {
+  id: "e1", description: "Row one", postedAt: "2026-01-02T12:00:00.000Z", campaignId: "d1",
+  campaignName: "Deal", videoFilename: "a.mp4", totalViews: 10, basePay: 5, bonus: 0, cpm: 0,
+  totalEarned: 5, computedAmount: 5, excluded: false, tier: null, isManualOverride: true,
+  overrideSource: "SELF", paymentOverride: 5, scheduledPostId: null, targets: [],
+};
+let pageRows: unknown[] = [];
+
 function payload(avg: number) {
   return {
     summary: { totalEarned: avg * 100, thisMonth: 0, avgPerVideo: avg, totalVideos: 100 },
-    earnings: [],
+    earnings: pageRows,
     contentRows: [],
     campaignEarnings: [
       { campaignId: "d1", campaignName: `Deal at ${avg}`, videoCount: 1, totalViews: 10, basePay: avg, cpm: 0, bonus: 0, bonusMode: "REPLACE", bonusDelta: 0, totalEarned: avg },
@@ -48,7 +60,11 @@ type PageReply = { delay: number; status?: number; avg: number };
 let pageReplies: { all: PageReply; year: PageReply; month: PageReply };
 let fetchSpy: ReturnType<typeof vi.fn>;
 
+let patchReply: Promise<Response> | null = null;
+
 beforeEach(() => {
+  pageRows = [];
+  patchReply = null;
   pageReplies = {
     all: { delay: 0, avg: 1.11 },
     year: { delay: 0, avg: 2.22 },
@@ -59,6 +75,7 @@ beforeEach(() => {
     if (url.startsWith("/api/finances/expenses")) return json({ expenses: [] });
     if (url.startsWith("/api/campaigns")) return json([]);
     if (url.startsWith("/api/dashboard") && init?.method === "POST") return json({ updated: 1 });
+    if (url.startsWith("/api/finances/post-payment")) return patchReply ?? json({ ok: true });
     if (url.startsWith("/api/finances?")) {
       const q = new URL(url, "http://t").searchParams;
       // The calendar's own reads carry an end: answer at once.
@@ -165,6 +182,48 @@ describe("/finances refetch states", () => {
     // Any other period keeps them (the calendar does not show that scope).
     pick(/This Month/, "This Year");
     await waitFor(() => expect(labels()).toContain("Projected · This Year"));
+  });
+
+  it("N1: a pay edit landing after a period switch refetches the NEW period, never a false failure", async () => {
+    pageRows = [ROW];
+    await mounted();
+    let release: (r: Response) => void = () => undefined;
+    patchReply = new Promise<Response>((r) => (release = r));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit payment for Row one" }));
+    fireEvent.click(screen.getByRole("button", { name: /Reset to default/ }));
+    // The PATCH is out; the creator switches the period meanwhile.
+    pageReplies.year = { delay: 150, avg: 2.22 };
+    pick(/All Time/, "This Year");
+    await act(async () => {
+      release(json({ ok: true }));
+    });
+    await waitFor(() => expect(screen.getByTestId("summary-row").textContent).toContain("$2.22"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByTestId("selection-unavailable")).toBeNull();
+    expect(screen.getByTestId("summary-row").textContent).toContain("$2.22");
+    // The refetch asked for This Year, not the All Time it closed over.
+    const yearStart = startOfYear(new Date()).toISOString();
+    const pageReads = fetchSpy.mock.calls
+      .map(([u]) => String(u))
+      .filter((u) => u.startsWith("/api/finances?") && !new URL(u, "http://t").searchParams.has("end"));
+    expect(new URL(pageReads[pageReads.length - 1], "http://t").searchParams.get("start")).toBe(yearStart);
+  });
+
+  it("N4: a switch never mounts the role=alert failure card before its read starts", async () => {
+    await mounted();
+    pageReplies.year = { delay: 100, avg: 2.22 };
+    const added: Element[] = [];
+    const obs = new MutationObserver((records) => {
+      for (const rec of records) rec.addedNodes.forEach((n) => n instanceof Element && added.push(n));
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+    pick(/All Time/, "This Year");
+    await waitFor(() => expect(screen.getByTestId("summary-row").textContent).toContain("$2.22"));
+    obs.disconnect();
+    const flashed = added.filter(
+      (n) => n.matches('[data-testid="selection-unavailable"]') || n.querySelector('[data-testid="selection-unavailable"]'),
+    );
+    expect(flashed).toHaveLength(0);
   });
 
   it("F7: a successful mutation re-reads the calendar even when the page read fails", async () => {

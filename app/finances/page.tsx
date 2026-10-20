@@ -525,14 +525,26 @@ export default function FinancesPage() {
    */
   const selectionKey = [campaignFilter, timePeriod, customStart, customEnd].join("|");
   const [dataKey, setDataKey] = useState<string | null>(null);
+  /** The selection whose last read FAILED (null = none). Only then "unavailable". */
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   /** Only the latest page read may write `data` or clear `isLoading`. */
   const latestRead = useRef(0);
+  /**
+   * The LIVE selection. A mutation handler awaiting its request was built in
+   * an older render: its refetch must read the selection now on screen, not
+   * the one it closed over, or it supersedes the newer read and lands the old
+   * selection's payload as a false "couldn't load" (review N1, 2026-10-20).
+   */
+  const live = useRef({ campaignFilter, timePeriod, customStart, customEnd, selectionKey });
+  live.current = { campaignFilter, timePeriod, customStart, customEnd, selectionKey };
   const fetchFinances = ({ mutated = false }: { mutated?: boolean } = {}) => {
     // The data changed when the caller's mutation succeeded, not when this
     // refetch does: the calendar re-reads even if the page read fails.
     if (mutated) setCalendarRevision((n) => n + 1);
     const seq = ++latestRead.current;
-    const key = selectionKey;
+    const { campaignFilter, timePeriod, customStart, customEnd, selectionKey: key } = live.current;
+    // A reply for a selection no longer on screen writes nothing.
+    const current = () => seq === latestRead.current && key === live.current.selectionKey;
     const params = new URLSearchParams();
     if (campaignFilter) params.set("campaignId", campaignFilter);
     // Time window is applied SERVER-SIDE: the aggregate view bonus must be
@@ -574,14 +586,16 @@ export default function FinancesPage() {
         return res.json();
       })
       .then((d) => {
-        if (seq !== latestRead.current) return;
+        if (!current()) return;
         setData(d);
         setDataKey(key);
+        setFailedKey(null);
         setLoadError(null);
       })
       .catch((err) => {
-        if (seq !== latestRead.current) return;
+        if (!current()) return;
         const message = err?.message || "We couldn't load your earnings.";
+        setFailedKey(key);
         setLoadError(message);
         // The toast is what a REFRESH failure has to lean on: the inline
         // error below only renders when there is nothing to show.
@@ -935,8 +949,13 @@ export default function FinancesPage() {
   // or it failed. Busy: every data-driven section is marked aria-busy and
   // dimmed, the top cards wait. Unavailable: no old figure under the new
   // label at all, just the error and a retry (review, 2026-10-20).
-  const busy = isLoading;
-  const unavailable = !isLoading && dataKey !== selectionKey;
+  // Derived, not only `isLoading`: the commit where the selection changed
+  // runs before the read's effect sets it, and must read as busy, never as
+  // a role=alert failure (review N4). Unavailable needs a REAL failure for
+  // the live selection.
+  const stale = dataKey !== selectionKey;
+  const unavailable = !isLoading && stale && failedKey === selectionKey;
+  const busy = isLoading || (stale && !unavailable);
   const regionProps = {
     "aria-busy": busy || undefined,
     className: busy ? "pointer-events-none select-none opacity-50 transition-opacity" : "transition-opacity",

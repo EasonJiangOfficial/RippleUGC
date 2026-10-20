@@ -222,6 +222,7 @@ export function EarningsCalendarView({
   gridError,
   projected,
   todayStats,
+  todayPending = false,
 }: {
   model: EarningsCalendarModel;
   month: string;
@@ -257,6 +258,8 @@ export function EarningsCalendarView({
    * rows stay about today (D5). undefined there = not known, a dash.
    */
   todayStats?: CalendarTodayStats;
+  /** `todayStats` is being re-read (a revision): a placeholder, not a dash. */
+  todayPending?: boolean;
 }) {
   const t = useEditorT("earnings");
   const maxDeal = model.byDeal[0]?.earnings ?? 0;
@@ -308,7 +311,9 @@ export function EarningsCalendarView({
       : failed
         ? null
         : sidebar
-    : (todayStats ?? null);
+    : todayPending
+      ? undefined
+      : (todayStats ?? null);
   // A solo deal's row only repeats "Income earned so far": not drawn (and
   // no space held). `showDeals` is off on /finances (D4).
   const hideDeals = !failed && soloDeal(layout);
@@ -679,7 +684,9 @@ export function EarningsCalendarView({
       <div
         data-testid="calendar-stat-row"
         aria-busy={pending || undefined}
-        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+        // 2x2 on a phone (one per row made the card very tall above the
+        // Auto Poster tabs); 4 across from lg.
+        className={`grid grid-cols-2 gap-3 sm:gap-4 ${
           v.showProjection ? "lg:grid-cols-4" : "lg:grid-cols-3"
         }`}
       >
@@ -896,14 +903,15 @@ function HighlightBlock({
   hint?: ReactNode;
 }) {
   return (
-    <Card className="p-5 min-w-0">
+    <Card className="min-w-0 p-3 sm:p-5">
       <p className="text-xs text-themed-dim">{label}</p>
-      <p className="mt-2 truncate text-xl font-bold tabular-nums text-themed">
+      {/* Below sm the card is half a phone wide: text wraps, never clips. */}
+      <p className="mt-1.5 break-words text-lg font-bold leading-tight tabular-nums text-themed sm:mt-2 sm:truncate sm:text-xl sm:leading-normal">
         {value}
       </p>
       {/* Always drawn (blank when there is no hint), so a card keeps one
-          height across months when the stat cards stack on a phone (D3). */}
-      <p className="mt-1 truncate text-caption text-themed-muted">
+          height across months (D3). Wraps on a phone, never cut. */}
+      <p className="mt-1 break-words text-caption text-themed-muted sm:truncate">
         {hint ?? "\u00a0"}
       </p>
     </Card>
@@ -1186,22 +1194,27 @@ export function EarningsCalendar({
 
   // Abort reads for months the pager has left (prefetches of the month just
   // selected survive: they are now its read).
+  const currentKey = `${current}::${campaignId ?? ""}`;
   useEffect(() => {
     for (const [k, c] of monthReads.current) {
-      if (k !== requestKey) {
+      // The current month's read feeds today's rows on any month: kept.
+      if (k !== requestKey && k !== currentKey) {
         c.abort();
         monthReads.current.delete(k);
       }
     }
     for (const [m, r] of lossReads.current) {
       // Only an unfinished loss read is aborted; a settled one is cache.
-      if (m !== month && !r.done) {
+      if (m !== month && m !== current && !r.done) {
         r.ctrl.abort();
         lossReads.current.delete(m);
       }
     }
     ensure(month);
-  }, [ensure, month, requestKey, epoch]);
+    // Today's rows on a past month come from the current month's read: a
+    // revision or deal switch re-reads it here, not only on a visit (N2).
+    ensure(current);
+  }, [ensure, month, requestKey, currentKey, current, epoch]);
 
   // A model read before the last revision is pre-edit: not shown as fresh.
   const isCurrentEpoch = (k: string) => modelEpochs[k] === epoch;
@@ -1241,9 +1254,10 @@ export function EarningsCalendar({
   // Layout only (no figure renders from it): a stale model still has the shape.
   const frame = shownKey ? models[shownKey] : undefined;
   const shown = error ? blank : (fresh ?? blank);
-  // Today's rows on a past month come from the current month's read.
-  const currentKey = `${current}::${campaignId ?? ""}`;
+  // Today's rows on a past month come from the current month's read; while
+  // it is re-read they are placeholders, after a failed read a dash.
   const todayStats = isCurrentEpoch(currentKey) ? models[currentKey]?.sidebar : undefined;
+  const todayPending = todayStats == null && errors[currentKey] == null;
 
   // The full loader only before any month has ever settled or failed.
   if (!shown || (!primed && !fresh && !error)) {
@@ -1274,6 +1288,7 @@ export function EarningsCalendar({
       // placeholder, a failed month a dash.
       projected={error ? null : fresh ? projections[requestKey] : undefined}
       todayStats={todayStats}
+      todayPending={todayPending}
     />
   );
 }
