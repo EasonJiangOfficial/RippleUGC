@@ -81,9 +81,11 @@ function makeCampaign(opts: {
   accountIds?: string[];
   // Projection-only fields (read only when projGranularity is requested).
   brandId?: string | null;
+  masterCampaignId?: string | null;
   createdAt?: Date;
   dailyVideos?: number;
   archivedAt?: Date | null;
+  isMaster?: boolean;
   retainerEnabled?: boolean;
   retainerAmount?: number | null;
 } = {}) {
@@ -101,9 +103,11 @@ function makeCampaign(opts: {
     cpmTiers: opts.cpmTiers ?? null,
     viewAggregationMode: opts.viewAggregationMode ?? null,
     brandId: opts.brandId ?? null,
+    masterCampaignId: opts.masterCampaignId ?? null,
     createdAt: opts.createdAt ?? new Date("2026-01-01T00:00:00Z"),
     dailyVideos: opts.dailyVideos ?? 1,
     archivedAt: opts.archivedAt ?? null,
+    isMaster: opts.isMaster ?? false,
     retainerEnabled: opts.retainerEnabled ?? false,
     retainerAmount: opts.retainerAmount ?? null,
     connectedAccounts: accountIds.map((id) => ({ id })),
@@ -1838,6 +1842,28 @@ describe("GET /api/finances — Money Lost inputs", () => {
     vi.clearAllMocks();
     mocks.prisma.postTarget.findMany.mockResolvedValue([]);
     mocks.prisma.creatorPaymentOverride.findMany.mockResolvedValue([]);
+  });
+
+  it("keeps administrative master targets out of the calendar while retaining their earnings", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "own", dailyVideos: 2, accountIds: ["acct-own"] }),
+      makeCampaign({ id: "replica", masterCampaignId: "template", dailyVideos: 1, accountIds: ["acct-replica"] }),
+      makeCampaign({ id: "template", isMaster: true, dailyVideos: 51, accountIds: ["acct-template"] }),
+      makeCampaign({ id: "paused", dailyVideos: 0, accountIds: [] }),
+      makeCampaign({ id: "archived", dailyVideos: 4, archivedAt: new Date("2026-06-02T00:00:00Z"), accountIds: [] }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({ id: "pp-template", connectedAccountId: "acct-template", paymentPerVideoSnapshot: 10 }),
+    ]);
+
+    const body = await (await GET(getRequest())).json();
+    expect(body.dealTargets.map((target: { campaignId: string }) => target.campaignId)).toEqual([
+      "own", "replica", "paused", "archived",
+    ]);
+    expect(body.dealTargets.filter((target: { dailyVideos: number; archivedAt: string | null }) => target.dailyVideos > 0 && target.archivedAt === null)
+      .reduce((sum: number, target: { dailyVideos: number }) => sum + target.dailyVideos, 0)).toBe(3);
+    expect(body.summary.totalEarned).toBe(10);
   });
 
   it("serves each deal's daily target window and tags content rows with their deal", async () => {

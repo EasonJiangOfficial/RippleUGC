@@ -245,6 +245,7 @@ export async function GET(req: NextRequest) {
       createdAt: true,
       dailyVideos: true,
       archivedAt: true,
+      isMaster: true,
       // Money Lost estimate: the deal's own pay terms (rate level 3).
       retainerEnabled: true,
       retainerAmount: true,
@@ -305,7 +306,9 @@ export async function GET(req: NextRequest) {
   // Per-deal daily targets + pay terms for the calendar's "Money Lost"
   // ESTIMATE (lib/finances/earnings-calendar.ts computeMissedEarnings).
   // Display only: nothing here feeds a total or a payout.
-  const dealTargets = campaigns.map((c) => ({
+  // Master campaigns are administrative templates, never a creator's daily
+  // posting obligation. Keep them in `campaigns` for historical money rows.
+  const dealTargets = campaigns.filter((c) => !c.isMaster).map((c) => ({
     campaignId: c.id,
     dailyVideos: c.dailyVideos,
     createdAt: c.createdAt.toISOString(),
