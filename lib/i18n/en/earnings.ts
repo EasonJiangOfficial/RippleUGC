@@ -219,7 +219,6 @@ export const earnings = {
   // month heading, the day figures and the highlight dates and passes them in
   // as tokens, so a sentence is never split into fragments around a value.
   "calendar.title": "Earnings calendar",
-  "calendar.subtitle": "Accrued per day · {month}",
   "calendar.overTime.title": "Earnings over time",
   "calendar.overTime.subtitle": "Weekly earnings",
   "calendar.overTime.empty": "No earnings in this window",
@@ -245,11 +244,6 @@ export const earnings = {
   "calendar.weekday.fri": "F",
   "calendar.weekday.sat": "S",
 
-  // ⚠️ THE `$0` IS AN EXAMPLE, NOT AN AMOUNT. It is the figure we refuse to
-  // print for a day nobody measured, so it stays inside the sentence.
-  "calendar.legend":
-    "Paid days use the money tint. Today has the primary ring. A missing reading shows as a dash, not $0.",
-
   // The little count on a day tile. TWO KEYS, ONE PER AUDIENCE: a creator
   // posts, an editor delivers jobs.
   "calendar.dayCount.posts": "{count} posts",
@@ -271,7 +265,8 @@ export const earnings = {
   "calendar.day.lossAria": "{amount} lost",
   "calendar.nudge.today": "Post {count} more today or lose {amount}",
   "calendar.loss.estimate": "Estimated from your average pay per video on each deal. With no history yet, it uses the deal's pay terms, your other deals, or Ripple's average.",
-  "calendar.byDeal.title": "By UGC Deal in {month}",
+  "calendar.byDeal.title": "By UGC Deal",
+  "calendar.byDeal.titleIn": "By UGC Deal in {month}",
   "calendar.byDeal.empty": "No deal earnings.",
 
   // The highlight blocks under the grid.
@@ -282,11 +277,11 @@ export const earnings = {
   "calendar.bestWeek.hint": "Best 7 days in a row",
   "calendar.bestWeek.range": "{start} to {end}",
   "calendar.projected.label": "Projected income",
+  "calendar.projected.labelIn": "Projected for {month}",
   "calendar.projected.hint": "If you hit your daily targets",
-  "calendar.projected.hintPast": "What {month} could have paid",
+  "calendar.projected.hintPast": "If you had hit your daily targets",
   "calendar.earned.label": "Income earned so far",
-  "calendar.earned.hint": "Earned this month so far",
-  "calendar.earned.hintPast": "Earned in {month}",
+  "calendar.earned.labelIn": "Earned in {month}",
 
   // ═══ ORGANIZATION CHARGING (EditorOrgChargeCard) ═════════════════════════
   // Ripple does not pay these figures. They never enter EditorEarning.

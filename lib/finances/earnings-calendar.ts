@@ -128,12 +128,6 @@ export interface EarningsCalendarDay {
 export interface EarningsCalendarHighlights {
   bestDay: { date: string; earnings: number } | null;
   bestWeek: { start: string; end: string; earnings: number } | null;
-  paidDays: { paid: number; elapsed: number };
-  topVideo: {
-    views: number | null;
-    dealName: string;
-    description: string;
-  } | null;
 }
 
 export interface EarningsCalendarModel {
@@ -252,8 +246,6 @@ export function buildEarningsCalendar(args: {
   }
 
   const inMonth = days.filter((d) => d.inMonth);
-  const elapsed = inMonth.filter((d) => d.date <= todayKey).length;
-  const paid = inMonth.filter((d) => d.isPaid && d.date <= todayKey).length;
 
   let bestDay: EarningsCalendarHighlights["bestDay"] = null;
   for (const d of inMonth) {
@@ -275,33 +267,6 @@ export function buildEarningsCalendar(args: {
         start: window[0]!.date,
         end: window[6]!.date,
         earnings: sum,
-      };
-    }
-  }
-
-  let topVideo: EarningsCalendarHighlights["topVideo"] = null;
-  for (const row of content) {
-    if (row.excluded) continue;
-    const at = new Date(row.postedAt);
-    if (Number.isNaN(at.getTime())) continue;
-    if (localDayKey(at).slice(0, 7) !== args.month) continue;
-    const viewsKnown = safeAmount(row.totalViews) > 0;
-    const views = viewsKnown ? row.totalViews : null;
-    if (!topVideo) {
-      topVideo = {
-        views,
-        dealName: row.campaignName,
-        description: row.description,
-      };
-      continue;
-    }
-    const prev = topVideo.views ?? -1;
-    const next = views ?? -1;
-    if (next > prev) {
-      topVideo = {
-        views,
-        dealName: row.campaignName,
-        description: row.description,
       };
     }
   }
@@ -352,7 +317,7 @@ export function buildEarningsCalendar(args: {
       thisMonth,
     },
     byDeal,
-    highlights: { bestDay, bestWeek, paidDays: { paid, elapsed }, topVideo },
+    highlights: { bestDay, bestWeek },
     loss: args.loss ?? null,
   };
 }

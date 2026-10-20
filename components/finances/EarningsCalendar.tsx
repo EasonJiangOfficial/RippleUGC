@@ -137,9 +137,26 @@ const CALENDAR_VARIANTS = {
   },
 } as const;
 
-/** Six weeks: every month draws the same number of rows, so the card never
- *  changes height when the pager moves (owner, 2026-10-20). */
-const GRID_CELLS = 42;
+/**
+ * The grid's floor: six 72px weeks and their five 6px gaps. Every month
+ * draws only its own weeks and stretches them to this height, so the card
+ * never changes height when the pager moves (owner, 2026-10-20) and a
+ * five-week month carries no blank sixth row.
+ */
+const GRID_MIN_HEIGHT = 6 * 72 + 5 * 6;
+
+/** A single deal whose earnings ARE the month's total: its row only repeats
+ *  "Income earned so far" (owner, 2026-10-20), so the list is not drawn. */
+const soloDeal = (m: EarningsCalendarModel) =>
+  m.byDeal.length === 1 &&
+  m.sidebar.thisMonth != null &&
+  m.byDeal[0]!.earnings === m.sidebar.thisMonth;
+
+/** Today's side-panel figures, whatever month the pager shows. */
+export type CalendarTodayStats = Pick<
+  EarningsCalendarModel["sidebar"],
+  "viewsToday" | "postsToday"
+>;
 
 /**
  * A figure whose month has not landed yet: a quiet bar in the value's own
@@ -172,6 +189,7 @@ export function EarningsCalendarView({
   frame,
   gridError,
   projected,
+  todayStats,
 }: {
   model: EarningsCalendarModel;
   month: string;
@@ -202,6 +220,11 @@ export function EarningsCalendarView({
    * both render "—" in that card only. Display only.
    */
   projected?: number | null;
+  /**
+   * Today's figures for a month that is not the current one: the "today"
+   * rows stay about today (D5). undefined there = not known, a dash.
+   */
+  todayStats?: CalendarTodayStats;
 }) {
   const t = useEditorT("earnings");
   const maxDeal = model.byDeal[0]?.earnings ?? 0;
@@ -210,6 +233,9 @@ export function EarningsCalendarView({
   const [tab, setTab] = useState<EarningsTab>("calendar");
   const isCalendar = tab === "calendar" || !overTime;
   const isCurrentMonth = month === localMonthKey();
+  // A failed month has no figures: every value is a dash, never an invented
+  // $0.00, 0 or "none yet" (only the grid says why).
+  const failed = gridError != null;
   const earningsTabs = [
     { value: "calendar" as const, label: t("calendar.tab.calendar") },
     { value: "trend" as const, label: t("calendar.tab.overTime") },
@@ -227,7 +253,16 @@ export function EarningsCalendarView({
   // Today's nudge only ever belongs to the current month.
   const nudge = !isCurrentMonth ? null : pending ? layout.loss?.today : loss?.today;
   const cells = [...model.days];
-  while (cells.length < GRID_CELLS) cells.push({ ...PAD_DAY });
+  while (cells.length % 7 !== 0) cells.push({ ...PAD_DAY });
+  // undefined = still loading (placeholder), null = not known (dash).
+  const today: CalendarTodayStats | null | undefined = isCurrentMonth
+    ? pending
+      ? undefined
+      : failed
+        ? null
+        : sidebar
+    : (todayStats ?? null);
+  const hideDeals = !failed && soloDeal(layout);
 
   const pager = (
     <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label={t("calendar.pager.ariaLabel")}>
@@ -257,11 +292,19 @@ export function EarningsCalendarView({
     </div>
   );
 
+  // At 390px the tabs and pager leave the title ~5 characters ("Earni..."):
+  // below sm, with tabs, the title is read out but not drawn, because the
+  // active tab ("Calendar" / "Over time") already names the view.
+  const fullTitle = isCalendar ? t("calendar.title") : t("calendar.overTime.title");
+  const cardTitle = overTime ? (
+    <span className="sr-only sm:not-sr-only">{fullTitle}</span>
+  ) : (
+    fullTitle
+  );
+
   return (
     <ChartCard
-      title={
-        isCalendar ? t("calendar.title") : t("calendar.overTime.title")
-      }
+      title={cardTitle}
       /* The calendar carries no subtitle: the month pager in `action` already
          names the period, so a second line only repeated it. */
       subtitle={isCalendar ? undefined : t("calendar.overTime.subtitle")}
@@ -305,11 +348,14 @@ export function EarningsCalendarView({
               role="grid"
               aria-busy={pending || undefined}
               className="grid grid-cols-7 gap-1.5"
+              style={{
+                minHeight: GRID_MIN_HEIGHT,
+                gridTemplateRows: `repeat(${cells.length / 7}, 1fr)`,
+              }}
             >
               {cells.map((day, i) => {
                 if (day.isPad) {
-                  // min-h like a day: an all-blank sixth week keeps its height.
-                  return <div key={`pad-${i}`} role="presentation" className="min-h-[72px]" />;
+                  return <div key={`pad-${i}`} role="presentation" />;
                 }
                 const paid = day.isPaid;
                 const unknown = day.earnings == null;
@@ -405,12 +451,12 @@ export function EarningsCalendarView({
                 icon={Eye}
                 label={t("calendar.stat.viewsToday")}
                 value={
-                  pending ? (
+                  today === undefined ? (
                     <Pending />
-                  ) : sidebar.viewsToday == null ? (
+                  ) : today?.viewsToday == null ? (
                     "—"
                   ) : (
-                    formatViewCount(sidebar.viewsToday)
+                    formatViewCount(today.viewsToday)
                   )
                 }
               />
@@ -420,12 +466,12 @@ export function EarningsCalendarView({
               icon={v.countIcon}
               label={t(v.countLabel)}
               value={
-                pending ? (
+                today === undefined ? (
                   <Pending className="h-3 w-6" />
-                ) : sidebar.postsToday == null ? (
+                ) : today?.postsToday == null ? (
                   "—"
                 ) : (
-                  String(sidebar.postsToday)
+                  String(today.postsToday)
                 )
               }
             />
@@ -437,7 +483,7 @@ export function EarningsCalendarView({
                 value={
                   pending ? (
                     <Pending />
-                  ) : sidebar.avgPerVideo == null ? (
+                  ) : failed || sidebar.avgPerVideo == null ? (
                     "—"
                   ) : (
                     fmtMoney(sidebar.avgPerVideo)
@@ -448,6 +494,7 @@ export function EarningsCalendarView({
             {showLossRow && (
               <SidebarStat
                 meaning="money"
+                loss
                 icon={TrendingDown}
                 label={
                   isCurrentMonth
@@ -457,7 +504,9 @@ export function EarningsCalendarView({
                 hint={t("calendar.loss.estimate")}
                 danger={!lossValuePending && loss != null && loss.missed > 0}
                 value={
-                  lossValuePending || loss == null ? (
+                  failed ? (
+                    "—"
+                  ) : lossValuePending || loss == null ? (
                     <Pending className="h-3 w-16" />
                   ) : loss.missed > 0 ? (
                     fmtMoney(-loss.total)
@@ -491,11 +540,16 @@ export function EarningsCalendarView({
               </p>
             )}
 
+            {!hideDeals && (
             <div>
               <p className="mb-2 text-label text-themed-dim">
-                {t("calendar.byDeal.title", { month: monthName })}
+                {isCurrentMonth
+                  ? t("calendar.byDeal.title")
+                  : t("calendar.byDeal.titleIn", { month: monthName })}
               </p>
-              {pending && layout.byDeal.length > 0 ? (
+              {failed ? (
+                <p className="text-caption text-themed-muted">—</p>
+              ) : pending && layout.byDeal.length > 0 ? (
                 <ul className="space-y-2" aria-hidden>
                   {layout.byDeal.map((deal) => (
                     <li key={deal.id}>
@@ -535,6 +589,7 @@ export function EarningsCalendarView({
                 </ul>
               )}
             </div>
+            )}
           </div>
         </div>
 
@@ -550,6 +605,8 @@ export function EarningsCalendarView({
           value={
             pending ? (
               <Pending className="h-5 w-24" />
+            ) : failed ? (
+              "—"
             ) : h.bestDay ? (
               fmtMoney(h.bestDay.earnings)
             ) : (
@@ -569,6 +626,8 @@ export function EarningsCalendarView({
           value={
             pending ? (
               <Pending className="h-5 w-24" />
+            ) : failed ? (
+              "—"
             ) : h.bestWeek ? (
               fmtMoney(h.bestWeek.earnings)
             ) : (
@@ -578,7 +637,7 @@ export function EarningsCalendarView({
           hint={
             pending ? (
               <Pending className="h-2.5 w-24" />
-            ) : h.bestWeek ? (
+            ) : failed ? undefined : h.bestWeek ? (
               t("calendar.bestWeek.range", {
                 start: formatHighlightDate(h.bestWeek.start),
                 end: formatHighlightDate(h.bestWeek.end),
@@ -590,7 +649,11 @@ export function EarningsCalendarView({
         />
         {v.showProjection && (
           <HighlightBlock
-            label={t("calendar.projected.label")}
+            label={
+              isCurrentMonth
+                ? t("calendar.projected.label")
+                : t("calendar.projected.labelIn", { month: monthName })
+            }
             value={
               projected === undefined ? (
                 <Pending className="h-5 w-24" />
@@ -603,25 +666,25 @@ export function EarningsCalendarView({
             hint={
               isCurrentMonth
                 ? t("calendar.projected.hint")
-                : t("calendar.projected.hintPast", { month: monthName })
+                : t("calendar.projected.hintPast")
             }
           />
         )}
+        {/* No hint: "Earned this month so far" only restated the label. */}
         <HighlightBlock
-          label={t("calendar.earned.label")}
+          label={
+            isCurrentMonth
+              ? t("calendar.earned.label")
+              : t("calendar.earned.labelIn", { month: monthName })
+          }
           value={
             pending ? (
               <Pending className="h-5 w-24" />
-            ) : sidebar.thisMonth == null ? (
+            ) : failed || sidebar.thisMonth == null ? (
               "—"
             ) : (
               fmtMoney(sidebar.thisMonth)
             )
-          }
-          hint={
-            isCurrentMonth
-              ? t("calendar.earned.hint")
-              : t("calendar.earned.hintPast", { month: monthName })
           }
         />
       </div>
@@ -640,7 +703,7 @@ export function EarningsCalendarView({
 
 type T = ReturnType<typeof useEditorT<"earnings">>;
 
-/** A trailing blank cell (the grid always draws six weeks). */
+/** A trailing blank cell that completes the month's last week. */
 const PAD_DAY: EarningsCalendarModel["days"][number] = {
   date: "",
   dayOfMonth: 0,
@@ -692,8 +755,11 @@ function SidebarStat({
   value,
   hint,
   danger = false,
+  loss = false,
 }: {
   meaning: "money" | "performance" | "content";
+  /** A loss row: the icon tile takes the loss red, not the meaning hue. */
+  loss?: boolean;
   icon: typeof Eye;
   label: string;
   value: ReactNode;
@@ -704,14 +770,28 @@ function SidebarStat({
 }) {
   return (
     <div className="flex items-center gap-3" title={hint}>
-      <MeaningIcon
-        meaning={meaning}
-        icon={icon}
-        tile
-        tileSize={28}
-        className="h-3.5 w-3.5"
-        tileClassName="rounded-lg"
-      />
+      {loss ? (
+        <span
+          aria-hidden="true"
+          data-testid="loss-tile"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+          style={{ backgroundColor: lossTint(14) }}
+        >
+          {(() => {
+            const Icon = icon;
+            return <Icon aria-hidden className="h-3.5 w-3.5 shrink-0" style={{ color: LOSS }} />;
+          })()}
+        </span>
+      ) : (
+        <MeaningIcon
+          meaning={meaning}
+          icon={icon}
+          tile
+          tileSize={28}
+          className="h-3.5 w-3.5"
+          tileClassName="rounded-lg"
+        />
+      )}
       <div className="min-w-0">
         <p className="text-label text-themed-dim">{label}</p>
         <p
@@ -832,9 +912,12 @@ export function EarningsCalendar({
   const [projections, setProjections] = useState<Record<string, number | null>>({});
   const [shownKey, setShownKey] = useState<string | null>(null);
   const [epoch, setEpoch] = useState(0);
+  /** Some month has settled or failed: from then on, never the full loader. */
+  const [primed, setPrimed] = useState(false);
   // ponytail: per-mount cache, never evicted; a session browses a handful of
   // months, each a few KB. Add an LRU if a page ever pages through years.
-  const started = useRef(new Set<string>());
+  /** key -> the read that owns it. Only that read may clear it. */
+  const started = useRef(new Map<string, AbortController>());
   const monthReads = useRef(new Map<string, AbortController>());
   const lossReads = useRef(
     new Map<
@@ -885,7 +968,8 @@ export function EarningsCalendar({
     (m: string) => {
       const key = `${m}::${campaignId ?? ""}`;
       if (started.current.has(key)) return;
-      started.current.add(key);
+      const ctrl = new AbortController();
+      started.current.set(key, ctrl);
       setErrors((e) => {
         if (!(key in e)) return e;
         const next = { ...e };
@@ -900,11 +984,15 @@ export function EarningsCalendar({
       if (campaignId) params.set("campaignId", campaignId);
 
       const lossRead = lossFor(m, start, end);
-      const ctrl = new AbortController();
       monthReads.current.set(key, ctrl);
+      // A superseded read (revision, month bounce) must not clear the newer
+      // read's claim on the key, or a second read starts while it is out.
+      const release = () => {
+        if (started.current.get(key) === ctrl) started.current.delete(key);
+      };
       const abandon = () => {
         if (monthReads.current.get(key) === ctrl) monthReads.current.delete(key);
-        started.current.delete(key);
+        release();
       };
 
       const projParams = new URLSearchParams(params);
@@ -946,7 +1034,7 @@ export function EarningsCalendar({
           setModels((ms) => ({ ...ms, [key]: build(ms[key]?.loss ?? null) }));
           void lossRead.then((lossData) => {
             if (lossData === ABORTED) {
-              started.current.delete(key);
+              release();
               return;
             }
             const targets = Array.isArray(lossData?.dealTargets)
@@ -1000,6 +1088,15 @@ export function EarningsCalendar({
     setEpoch((n) => n + 1);
   }, [revision]);
 
+  // Unmount: nothing left to paint, so no read is left running.
+  useEffect(
+    () => () => {
+      for (const c of monthReads.current.values()) c.abort();
+      for (const r of lossReads.current.values()) r.ctrl.abort();
+    },
+    [],
+  );
+
   // Abort reads for months the pager has left (prefetches of the month just
   // selected survive: they are now its read).
   useEffect(() => {
@@ -1037,21 +1134,28 @@ export function EarningsCalendar({
   }, [settled, requestKey, month, current, ensure]);
 
   const error = errors[requestKey];
+  useEffect(() => {
+    if (settled || error) setPrimed(true);
+  }, [settled, error]);
 
-  // A month not landed yet (or failed) is drawn as THAT month's empty frame,
-  // never the last month's figures under the new label; the pager keeps working.
-  const hasFresh = fresh != null;
+  // A month not landed yet, or failed (even with a stale cached model: a
+  // failed re-read), is drawn as THAT month's empty frame, never the last
+  // month's figures under the new label; the pager keeps working.
+  const needBlank = fresh == null || error != null;
   const blank = useMemo(
     () =>
-      hasFresh
-        ? null
-        : buildEarningsCalendar({ rows: [], contentRows: [], lines: [], month, loss: null }),
-    [hasFresh, month],
+      needBlank
+        ? buildEarningsCalendar({ rows: [], contentRows: [], lines: [], month, loss: null })
+        : null,
+    [needBlank, month],
   );
   const frame = shownKey ? models[shownKey] : undefined;
   const shown = error ? blank : (fresh ?? blank);
+  // Today's rows on a past month come from the current month's read.
+  const todayStats = models[`${current}::${campaignId ?? ""}`]?.sidebar;
 
-  if (!shown || (!fresh && !error && Object.keys(models).length === 0)) {
+  // The full loader only before any month has ever settled or failed.
+  if (!shown || (!primed && !fresh && !error)) {
     return (
       <Card
         className="skeleton-shimmer h-[28rem]"
@@ -1078,6 +1182,7 @@ export function EarningsCalendar({
       // Always the month the label names; undefined (not landed) is a
       // placeholder, a failed month a dash.
       projected={error ? null : projections[requestKey]}
+      todayStats={todayStats}
     />
   );
 }

@@ -62,4 +62,22 @@ describe("/finances summary row", () => {
     expect(screen.getByText("Avg per Video")).toBeTruthy();
     expect(within(screen.getByTestId("calendar-side-panel")).queryByText("This month")).toBeNull();
   });
+
+  it("three cards (no Profit) sit three across from sm, never one alone on a row", async () => {
+    render(<FinancesExpensesHarness empty={false} privateExpenses />);
+    const row = await screen.findByTestId("summary-row", {}, { timeout: 5000 });
+    await waitFor(() => expect(within(row).getByText("Total Videos")).toBeTruthy());
+    expect(within(row).queryByText("Profit")).toBeNull();
+    expect(row.children).toHaveLength(3);
+    expect(row.className).toContain("sm:grid-cols-3");
+    expect(row.className).not.toContain("sm:grid-cols-2");
+  });
+
+  it("Auto Poster's plan counter is 'Uploads today', not a second 'today' video count", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("app/posts/create/page.tsx", "utf8");
+    expect(src).toMatch(/>\s*Uploads today\s*</);
+    expect(src).not.toMatch(/>\s*Videos today\s*</);
+  });
 });
+

@@ -129,8 +129,21 @@ export async function buildProjection(opts: {
     opts;
 
   // Archived campaigns can't accept posts — projecting them would mislead.
-  // They keep contributing to the CURRENT view exactly as before.
-  const campaigns = opts.campaigns.filter((c) => c.archivedAt === null);
+  // A CLOSED past window (it ended before now) is the exception: its "could
+  // have paid" counts every deal live in it, up to the archive instant, so a
+  // past month never reads earned > projected for a since-archived deal. An
+  // open window (this month, the Discord digest) keeps the old rule. Archived
+  // deals keep contributing to the CURRENT view exactly as before.
+  const closedWindow =
+    granularity !== "all" &&
+    projStart !== null &&
+    projEnd !== null &&
+    projEnd.getTime() < now.getTime();
+  const campaigns = opts.campaigns.filter(
+    (c) =>
+      c.archivedAt === null ||
+      (closedWindow && c.archivedAt.getTime() > projStart!.getTime()),
+  );
 
   // Per-creator payment overrides — keyed brand-wide exactly like the
   // snapshot path (lib/sync/campaign-pay-snapshot.ts): each brand has ONE
@@ -231,6 +244,7 @@ export async function buildProjection(opts: {
       dailyVideos: c.dailyVideos,
       period,
       campaignCreatedAt: c.createdAt,
+      campaignArchivedAt: c.archivedAt,
     });
     const projectedDec = projectedEarnings(basePay, maxPosts);
 
@@ -241,6 +255,7 @@ export async function buildProjection(opts: {
       dailyVideos: c.dailyVideos,
       basePayPerPost: basePay,
       campaignCreatedAt: c.createdAt,
+      campaignArchivedAt: c.archivedAt,
     });
     byCampaign.push({
       campaignId: c.id,

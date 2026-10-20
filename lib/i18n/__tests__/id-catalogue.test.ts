@@ -87,7 +87,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // 166 -> 165 (2026-10-19): "calendar.day.missed" deleted; money only, never a count.
   // 165 -> 167 (2026-10-19): stat row swaps Paid days + Top video (4 keys out)
   // for Projected income + Income earned so far (6 keys in), all locales.
-  earnings: 167,
+  // 167 -> 166 (2026-10-20): orphans calendar.subtitle/legend and the earned
+  // hints out (4); byDeal.titleIn, projected.labelIn, earned.labelIn in (3).
+  earnings: 166,
   // 110 -> 155 (2026-09-01): the CREATOR's own /editing page. `app/editing/page.tsx`
   // now mounts `EditorLocaleProvider`, and `components/creator-editing/**` was
   // 100% hard-coded English, so the selector on that page changed nothing. The
@@ -680,7 +682,7 @@ describe("⛔ the strings are actually translated, not copied", () => {
     ["workspace", "dashboard.queue.emptyHint"],
     ["workspace", "dashboard.handback.note"],
     ["marketplace", "deliver.uploadFailedKept"],
-    ["earnings", "calendar.legend"],
+    ["earnings", "calendar.loss.estimate"],
     ["earnings", "calendar.overTime.emptyHint"],
     ["jobs", "list.step.notStarted"],
     ["jobs", "list.live.revising.for.paused"],

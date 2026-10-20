@@ -1043,7 +1043,9 @@ export default function FinancesPage() {
       <div
         data-tutorial="earnings-summary"
         data-testid="summary-row"
-        className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${stats.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-4"}`}
+        // Three cards (no Profit: expenses private or not loaded) go three
+        // across from sm, so no card sits alone on a row of its own.
+        className={`grid grid-cols-1 gap-4 ${stats.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2 lg:grid-cols-4"}`}
       >
         {stats.map((stat, i) => (
           <motion.div

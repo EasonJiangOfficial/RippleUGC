@@ -134,7 +134,14 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-export function FinancesExpensesHarness({ empty }: { empty: boolean }) {
+export function FinancesExpensesHarness({
+  empty,
+  privateExpenses = false,
+}: {
+  empty: boolean;
+  /** The expenses read answers `private` (e.g. a leader viewing as a member): no Profit card. */
+  privateExpenses?: boolean;
+}) {
   // Patched during the first render, before the page's own effects fire.
   useState(() => {
     if (typeof window === "undefined") return null;
@@ -145,7 +152,7 @@ export function FinancesExpensesHarness({ empty }: { empty: boolean }) {
       const method = init?.method ?? "GET";
       if (url.startsWith("/api/finances/expenses")) {
         const id = url.split("/api/finances/expenses/")[1];
-        if (method === "GET") return json({ expenses: rows });
+        if (method === "GET") return json(privateExpenses ? { private: true } : { expenses: rows });
         if (method === "DELETE") {
           rows = rows.filter((r) => r.id !== id);
           return json({ ok: true });

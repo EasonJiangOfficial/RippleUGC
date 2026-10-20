@@ -146,7 +146,6 @@ export const earnings = {
   "assignments.blurb": "اپنی ٹیم کے ایڈیٹرز کو کری ایٹرز تفویض کریں۔",
   // ═══ THE CALENDAR ITSELF (EditorEarningsCalendar) ════════════════════════
   "calendar.title": "کمائی کا کیلنڈر",
-  "calendar.subtitle": "روزانہ جمع ہوئی · {month}",
   "calendar.error.loadFailed": "کیلنڈر لوڈ نہیں ہو سکا",
   "calendar.tabs.ariaLabel": "کمائی کا منظر",
   "calendar.tab.calendar": "کیلنڈر",
@@ -154,9 +153,6 @@ export const earnings = {
   "calendar.pager.ariaLabel": "مہینہ",
   "calendar.pager.next": "اگلا مہینہ",
   "calendar.pager.prev": "پچھلا مہینہ",
-  // ⚠️ No currency symbol and no converted digits: the caller formats money.
-  "calendar.legend":
-    "کمائی والے دن پیسے والے رنگ میں ہوتے ہیں۔ آج کے دن پر مرکزی گھیرا ہوتا ہے۔ جس دن کا حساب موجود نہیں، وہاں ڈیش آتا ہے، صفر نہیں۔",
 
   // ── The day initials. One letter each, exactly as the narrow column needs;
   // جمعرات and جمعہ share ج the way English shares T and S.
@@ -191,14 +187,15 @@ export const earnings = {
   "calendar.bestWeek.empty": "ابھی 7 دن کا کوئی سلسلہ نہیں",
   "calendar.bestWeek.range": "{start} سے {end} تک",
   "calendar.projected.label": "متوقع آمدنی",
+  "calendar.projected.labelIn": "{month} کا اندازہ",
   "calendar.projected.hint": "اگر آپ روزانہ کے ہدف پورے کریں",
-  "calendar.projected.hintPast": "{month} کتنا دے سکتا تھا",
+  "calendar.projected.hintPast": "اگر آپ روزانہ کے ہدف پورے کرتے",
   "calendar.earned.label": "اب تک کی آمدنی",
-  "calendar.earned.hint": "اس مہینے اب تک کمایا",
-  "calendar.earned.hintPast": "{month} میں کمایا",
+  "calendar.earned.labelIn": "{month} میں کمایا",
 
   // ── The two breakdowns ───────────────────────────────────────────────────
-  "calendar.byDeal.title": "{month} میں UGC ڈیل کے حساب سے",
+  "calendar.byDeal.title": "UGC ڈیل کے حساب سے",
+  "calendar.byDeal.titleIn": "{month} میں UGC ڈیل کے حساب سے",
   "calendar.byDeal.empty": "کسی ڈیل سے کمائی نہیں۔",
   "calendar.overTime.title": "وقت کے ساتھ کمائی",
   "calendar.overTime.subtitle": "ہفتہ وار کمائی",
@@ -232,7 +229,6 @@ export const earnings = {
   "orgCharge.emptyCreators": "اس تنظیم کے لیے ابھی کوئی مکمل ویڈیو نہیں۔",
   "orgCharge.totals": "کل",
   "orgCharge.rateHint": "1 کریڈٹ = $1.00۔ ڈیفالٹ ہر مکمل ویڈیو پر لگتا ہے جب تک آپ اس ویڈیو پر الگ ریٹ نہ سیٹ کریں۔",
-
 
   "orgCharge.defaultTitle": "ڈیفالٹ فی ویڈیو",
   "orgCharge.perVideoTitle": "ہر ویڈیو",

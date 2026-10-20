@@ -132,6 +132,7 @@ describe("EarningsCalendar month navigation", () => {
     const sidePanel = screen.getByTestId("calendar-side-panel");
     const statRow = screen.getByTestId("calendar-stat-row");
     const grid = screen.getByRole("grid");
+    // Aug 2026 starts on a Saturday: six weeks.
     expect(grid.children).toHaveLength(42);
 
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
@@ -144,12 +145,12 @@ describe("EarningsCalendar month navigation", () => {
     expect(screen.getByTestId("calendar-stat-row")).toBe(statRow);
     expect(grid.getAttribute("aria-busy")).toBe("true");
     // July's day layout, now: Jul 1 2026 is a Wednesday (3 leading blanks),
-    // 31 days, and still six weeks of cells.
+    // 31 days, five weeks (no blank sixth row), stretched to the same height.
     const days = screen.getAllByRole("gridcell");
     expect(days).toHaveLength(31);
     expect(days[0].getAttribute("aria-label")).toMatch(/^2026-07-01/);
     expect(Array.from(grid.children).indexOf(days[0])).toBe(3);
-    expect(grid.children).toHaveLength(42);
+    expect(grid.children).toHaveLength(35);
     // No August figure anywhere under the July label; every figure waits.
     expect(screen.queryByText("$99.00")).toBeNull();
     expect(screen.queryByText("August Deal")).toBeNull();
@@ -168,16 +169,24 @@ describe("EarningsCalendar month navigation", () => {
     expect(screen.queryAllByTestId("figure-pending")).toHaveLength(0);
   });
 
-  it("keeps six weeks of cells in a four-week month (no height change)", async () => {
+  it("draws only the month's own weeks, stretched to one fixed height (no blank row, no height change)", async () => {
     vi.setSystemTime(new Date("2026-03-10T18:00:00"));
     route({});
     render(<EarningsCalendar />);
     await waitFor(() => expect(screen.getByText("Mar 2026")).toBeTruthy());
+    const grid = screen.getByRole("grid");
+    // Mar 2026: starts on a Sunday, 31 days, five weeks.
+    expect(grid.children).toHaveLength(35);
+    expect(grid.style.gridTemplateRows).toBe("repeat(5, 1fr)");
+    const height = grid.style.minHeight;
+    expect(height).toBe("462px");
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
-    // Feb 2026: starts on a Sunday, 28 days, four rows of days.
+    // Feb 2026: starts on a Sunday, 28 days, four rows of days and no pads.
     expect(screen.getByText("Feb 2026")).toBeTruthy();
     expect(screen.getAllByRole("gridcell")).toHaveLength(28);
-    expect(screen.getByRole("grid").children).toHaveLength(42);
+    expect(grid.children).toHaveLength(28);
+    expect(grid.style.gridTemplateRows).toBe("repeat(4, 1fr)");
+    expect(grid.style.minHeight).toBe(height);
   });
 
   it("returns to a loaded month instantly, with no request", async () => {
@@ -397,5 +406,150 @@ describe("EarningsCalendar month navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
     expect(signals.july?.aborted).toBe(true);
     await waitFor(() => expect(screen.getAllByText("$7.00").length).toBeGreaterThan(0));
+  });
+
+  // ═══ Failure paths (review findings, 2026-10-20) ═══════════════════════
+  const fail = () => Promise.resolve({ ok: false, json: async () => ({ error: "nope" }) });
+
+  it("a failed re-read of a cached month shows its error frame, never the full loader", async () => {
+    let failAugust = false;
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (
+        failAugust &&
+        !url.searchParams.has("lossRates") &&
+        !url.searchParams.has("projGranularity") &&
+        url.searchParams.get("start") === startOf("2026-08")
+      ) {
+        return fail();
+      }
+      return Promise.resolve(json(payload(99, "August Deal")));
+    });
+    const { rerender } = render(<EarningsCalendar revision={{ v: 1 }} />);
+    await waitFor(() => expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0));
+    failAugust = true;
+    rerender(<EarningsCalendar revision={{ v: 2 }} />);
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
+    expect(screen.getByRole("button", { name: "Previous month" })).toBeTruthy();
+    expect(screen.queryByText("$99.00")).toBeNull();
+  });
+
+  it("a failed month invents no figure: every side-panel and stat-row value is a dash", async () => {
+    route({ "2026-08": fail });
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    const panel = screen.getByTestId("calendar-side-panel");
+    const row = screen.getByTestId("calendar-stat-row");
+    for (const el of [panel, row]) {
+      expect(el.textContent).not.toMatch(/\$0\.00|No paid day yet|No deal earnings|No 7-day stretch/);
+    }
+    expect(screen.getByText("Published today").nextElementSibling?.textContent).toBe("—");
+    expect(screen.getByText("Avg / video").nextElementSibling?.textContent).toBe("—");
+    for (const label of ["Best day", "Best week", "Projected income", "Income earned so far"]) {
+      expect(screen.getByText(label).nextElementSibling?.textContent).toBe("—");
+    }
+  });
+
+  it("after a failed first month, an arrow keeps the card (and focus) while the next month loads", async () => {
+    const july = deferred();
+    route({ "2026-08": fail, "2026-07": () => july.promise.then((b) => json(b)) });
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    const prev = screen.getByRole("button", { name: "Previous month" });
+    prev.focus();
+    fireEvent.click(prev);
+    expect(screen.getByText("Jul 2026")).toBeTruthy();
+    expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
+    expect(prev.isConnected).toBe(true);
+    expect(document.activeElement).toBe(prev);
+    await act(async () => {
+      july.resolve(payload(12, "July Deal"));
+    });
+    await waitFor(() => expect(screen.getAllByText("$12.00").length).toBeGreaterThan(0));
+  });
+
+  it("unmounting aborts every read still in flight", async () => {
+    const signals: AbortSignal[] = [];
+    fetchMock.mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise(() => undefined);
+    });
+    const { unmount } = render(<EarningsCalendar />);
+    expect(signals.length).toBe(3); // month, projection, loss
+    unmount();
+    expect(signals.every((sig) => sig.aborted)).toBe(true);
+  });
+
+  it("today's rows stay about today on a past month", async () => {
+    const today = {
+      ...payload(99, "August Deal"),
+      contentRows: [
+        {
+          campaignId: "deal-1",
+          campaignName: "August Deal",
+          description: "today's take",
+          postedAt: "2026-08-25T09:00:00",
+          totalViews: 730,
+          basePay: 0,
+          bonus: 0,
+          totalEarned: 0,
+          tier: null,
+          excluded: false,
+        },
+      ],
+    };
+    const july = deferred();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (!url.searchParams.has("lossRates") && url.searchParams.get("start") === startOf("2026-07")) {
+        return july.promise.then((b) => json(b));
+      }
+      return Promise.resolve(json(today));
+    });
+    render(<EarningsCalendar />);
+    await waitFor(() =>
+      expect(screen.getByText("Published today").nextElementSibling?.textContent).toBe("1"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    // At once (July still loading) and after it lands: today's figures, not "—".
+    expect(screen.getByText("Published today").nextElementSibling?.textContent).toBe("1");
+    expect(screen.getByText("Views today").nextElementSibling?.textContent).toBe("730");
+    await act(async () => {
+      july.resolve(payload(12, "July Deal"));
+    });
+    await waitFor(() => expect(screen.getAllByText("$12.00").length).toBeGreaterThan(0));
+    expect(screen.getByText("Published today").nextElementSibling?.textContent).toBe("1");
+    expect(screen.getByText("Views today").nextElementSibling?.textContent).toBe("730");
+  });
+
+  it("a single deal equal to the month's total is not listed again; two deals are", async () => {
+    route({});
+    const { unmount } = render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getAllByText("$99.00").length).toBeGreaterThan(0));
+    expect(screen.queryByText("By UGC Deal")).toBeNull();
+    expect(screen.queryByText("August Deal")).toBeNull();
+    unmount();
+
+    const two = payload(99, "August Deal");
+    two.campaignEarnings = [
+      { campaignId: "deal-1", campaignName: "August Deal", bonusDelta: 0, totalEarned: 60 },
+      { campaignId: "deal-2", campaignName: "Second Deal", bonusDelta: 0, totalEarned: 39 },
+    ];
+    fetchMock.mockImplementation(() => Promise.resolve(json(two)));
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByText("Second Deal")).toBeTruthy());
+    expect(screen.getByText("By UGC Deal")).toBeTruthy();
+  });
+
+  it("the Lost row's icon tile takes the loss red, not the money green", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      Promise.resolve(json(isLoss(input) ? lossBody() : payload(99, "August Deal"))),
+    );
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(screen.getByText("Lost this month")).toBeTruthy());
+    const rowEl = screen.getByText("Lost this month").closest("[title]") as HTMLElement;
+    const tile = within(rowEl).getByTestId("loss-tile");
+    expect(tile.getAttribute("style")).toContain("--color-danger");
   });
 });

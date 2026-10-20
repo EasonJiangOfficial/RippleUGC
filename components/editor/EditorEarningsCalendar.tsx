@@ -18,7 +18,10 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/shadcn/card";
-import { EarningsCalendarView } from "@/components/finances/EarningsCalendar";
+import {
+  EarningsCalendarView,
+  type CalendarTodayStats,
+} from "@/components/finances/EarningsCalendar";
 import {
   localMonthKey,
   localMonthRange,
@@ -38,6 +41,10 @@ export function EditorEarningsCalendar() {
   const [loaded, setLoaded] = useState<{ month: string; model: EarningsCalendarModel } | null>(null);
   const [failed, setFailed] = useState<{ month: string; message: string } | null>(null);
   const current = useMemo(() => localMonthKey(), []);
+  /** Some month settled or failed: from then on, never the full loader. */
+  const [primed, setPrimed] = useState(false);
+  /** Today's figures (the current month's read), for the today rows on a past month. */
+  const [today, setToday] = useState<CalendarTodayStats | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,13 +66,14 @@ export function EditorEarningsCalendar() {
       })
       .then((data) => {
         if (cancelled) return;
-        setLoaded({
-          month,
-          model: buildEditorEarningsCalendar({ jobs: data.jobs ?? [], month }),
-        });
+        const model = buildEditorEarningsCalendar({ jobs: data.jobs ?? [], month });
+        setLoaded({ month, model });
+        if (month === current) setToday(model.sidebar);
+        setPrimed(true);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        setPrimed(true);
         setFailed({
           month,
           message: err instanceof Error ? err.message : t("calendar.loadFailed"),
@@ -74,7 +82,7 @@ export function EditorEarningsCalendar() {
     return () => {
       cancelled = true;
     };
-  }, [month, t]);
+  }, [month, t, current]);
 
   // Owner, 2026-10-20: never one month's figures under another month's label.
   // A month not landed yet is THAT month's empty frame with placeholders; a
@@ -91,7 +99,7 @@ export function EditorEarningsCalendar() {
     setMonth(m);
   };
 
-  if (!loaded && !error) {
+  if (!primed) {
     return (
       <Card
         className="skeleton-shimmer h-[28rem]"
@@ -113,6 +121,7 @@ export function EditorEarningsCalendar() {
       pending={!fresh && !error}
       frame={loaded?.model}
       gridError={error}
+      todayStats={today}
     />
   );
 }

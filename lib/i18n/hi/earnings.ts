@@ -148,7 +148,6 @@ export const earnings = {
   "assignments.blurb": "अपनी टीम के एडिटर को क्रिएटर असाइन करें।",
   // ── The month grid, its stats and the two tabs ───────────────────────────
   "calendar.title": "कमाई का कैलेंडर",
-  "calendar.subtitle": "हर दिन की जमा कमाई · {month}",
   "calendar.error.loadFailed": "कैलेंडर लोड नहीं हुआ",
   "calendar.tabs.ariaLabel": "कमाई का व्यू",
   "calendar.tab.calendar": "कैलेंडर",
@@ -156,10 +155,6 @@ export const earnings = {
   "calendar.pager.ariaLabel": "महीना",
   "calendar.pager.prev": "पिछला महीना",
   "calendar.pager.next": "अगला महीना",
-  // ⚠️ THE `$0` IS AN EXAMPLE, NOT AN AMOUNT: it is the figure we refuse to
-  // print for a day nobody measured, so it stays inside the sentence.
-  "calendar.legend":
-    "पेमेंट वाले दिनों पर पैसे वाला रंग होता है। आज पर मुख्य रिंग होती है। जिस दिन का आँकड़ा नहीं है, वहाँ एक डैश दिखता है, $0 नहीं।",
   // The narrow weekday initials, CLDR's hi forms: Sunday first.
   "calendar.weekday.sun": "र",
   "calendar.weekday.mon": "सो",
@@ -182,18 +177,19 @@ export const earnings = {
   "calendar.stat.avgPerJob": "औसत / जॉब",
   "calendar.stat.avgPerVideo": "औसत / वीडियो",
   "calendar.projected.label": "अनुमानित आय",
+  "calendar.projected.labelIn": "{month} का अनुमान",
   "calendar.projected.hint": "अगर आप रोज़ के लक्ष्य पूरे करें",
-  "calendar.projected.hintPast": "{month} कितना दे सकता था",
+  "calendar.projected.hintPast": "अगर आप रोज़ के लक्ष्य पूरे करते",
   "calendar.earned.label": "अब तक की कमाई",
-  "calendar.earned.hint": "इस महीने अब तक कमाया",
-  "calendar.earned.hintPast": "{month} में कमाया",
+  "calendar.earned.labelIn": "{month} में कमाया",
   "calendar.bestDay.label": "सबसे अच्छा दिन",
   "calendar.bestDay.empty": "अभी पेमेंट वाला कोई दिन नहीं",
   "calendar.bestWeek.label": "सबसे अच्छा हफ़्ता",
   "calendar.bestWeek.hint": "लगातार सबसे अच्छे 7 दिन",
   "calendar.bestWeek.empty": "अभी 7 दिन का कोई दौर नहीं",
   "calendar.bestWeek.range": "{start} से {end} तक",
-  "calendar.byDeal.title": "{month} में UGC डील के हिसाब से",
+  "calendar.byDeal.title": "UGC डील के हिसाब से",
+  "calendar.byDeal.titleIn": "{month} में UGC डील के हिसाब से",
   "calendar.byDeal.empty": "किसी डील से कमाई नहीं।",
   "calendar.overTime.title": "समय के साथ कमाई",
   "calendar.overTime.subtitle": "हफ़्ते की कमाई",
@@ -227,7 +223,6 @@ export const earnings = {
   "orgCharge.emptyCreators": "इस संगठन के लिए अभी कोई पूरा वीडियो नहीं है।",
   "orgCharge.totals": "कुल",
   "orgCharge.rateHint": "1 क्रेडिट = $1.00. डिफ़ॉल्ट हर पूरे वीडियो पर लगता है, जब तक आप उस वीडियो पर अलग दर न सेट करें।",
-
 
   "orgCharge.defaultTitle": "डिफ़ॉल्ट प्रति वीडियो",
   "orgCharge.perVideoTitle": "हर वीडियो",

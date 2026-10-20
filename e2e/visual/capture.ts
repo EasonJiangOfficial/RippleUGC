@@ -952,10 +952,10 @@ const SURFACES: Surface[] = [
     path: "/review/harness/auto-poster?world=earnings",
     settleMs: 1200,
     action: async (page: Page) => {
-      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("grid").first().waitFor();
       await page.getByRole("tab", { name: label }).click();
       await page.waitForTimeout(1500);
-      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("grid").first().waitFor();
     },
   })),
   {
@@ -966,7 +966,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/auto-poster?world=earnings&tab=planner",
     settleMs: 1200,
     action: async (page) => {
-      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("grid").first().waitFor();
     },
   },
   {
@@ -976,10 +976,10 @@ const SURFACES: Surface[] = [
     path: "/review/harness/auto-poster?world=earnings&tab=planner",
     settleMs: 1200,
     action: async (page) => {
-      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("grid").first().waitFor();
       await page.getByRole("button", { name: "Previous month" }).click();
-      await page.getByText(/^What .+ could have paid$/).waitFor();
-      await page.getByText("Projected income").scrollIntoViewIfNeeded();
+      await page.getByText(/^Projected for .+$/).waitFor();
+      await page.getByText(/^Projected for .+$/).scrollIntoViewIfNeeded();
     },
   },
   {
@@ -989,7 +989,7 @@ const SURFACES: Surface[] = [
     action: async (page) => {
       await page.getByTestId("planner-view-control").click();
       await page.getByRole("menuitemradio", { name: "Calendar" }).click();
-      await page.getByText("Earnings calendar").first().waitFor();
+      await page.getByRole("grid").first().waitFor();
       await page.waitForTimeout(500);
     },
   },

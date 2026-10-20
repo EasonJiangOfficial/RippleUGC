@@ -34,6 +34,7 @@ vi.mock("framer-motion", () => {
 
 import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
 import { localMonthRange } from "@/lib/finances/earnings-calendar";
+import { earnings as enEarnings } from "@/lib/i18n/en/earnings";
 
 const json = (body: unknown) => ({ ok: true, json: async () => body });
 
@@ -93,7 +94,9 @@ describe("EarningsCalendar stat row", () => {
     expect(screen.getByText("Best week")).toBeTruthy();
     expect(within(card("Income earned so far")).getByText("$120.00")).toBeTruthy();
     expect(screen.getByText("If you hit your daily targets")).toBeTruthy();
-    expect(screen.getByText("Earned this month so far")).toBeTruthy();
+    // No hint that only restates "Income earned so far".
+    expect(card("Income earned so far").children).toHaveLength(2);
+    expect(screen.queryByText("Earned this month so far")).toBeNull();
     expect(screen.queryByText("Paid days")).toBeNull();
     expect(screen.queryByText("Top video")).toBeNull();
   });
@@ -118,10 +121,9 @@ describe("EarningsCalendar stat row", () => {
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
     expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
 
-    await waitFor(() => expect(within(card("Projected income")).getByText("$930.00")).toBeTruthy());
-    expect(within(card("Income earned so far")).getByText("$300.00")).toBeTruthy();
-    expect(screen.getByText("What Jul 2026 could have paid")).toBeTruthy();
-    expect(screen.getByText("Earned in Jul 2026")).toBeTruthy();
+    await waitFor(() => expect(within(card("Projected for Jul 2026")).getByText("$930.00")).toBeTruthy());
+    expect(within(card("Earned in Jul 2026")).getByText("$300.00")).toBeTruthy();
+    expect(screen.getByText("If you had hit your daily targets")).toBeTruthy();
     expect(screen.getByRole("grid")).toBe(grid);
   });
 
@@ -148,15 +150,39 @@ describe("EarningsCalendar stat row", () => {
     expect(screen.getByText("Avg / video")).toBeTruthy();
   });
 
-  it("names the month on past-month labels", async () => {
+  it("names the month in a label only when it is not the current month", async () => {
     render(<EarningsCalendar />);
-    await waitFor(() => expect(screen.getByText("By UGC Deal in Aug 2026")).toBeTruthy());
+    // Current month: the pager already names it, so no label repeats it.
+    await waitFor(() => expect(within(card("Income earned so far")).getByText("$120.00")).toBeTruthy());
+    expect(screen.getByText("By UGC Deal")).toBeTruthy();
+    expect(screen.queryByText(/Aug 2026/)?.textContent).toBe("Aug 2026"); // the pager only
+    expect(screen.getAllByText(/Aug 2026/)).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
-    await waitFor(() => expect(within(card("Income earned so far")).getByText("$300.00")).toBeTruthy());
+    await waitFor(() => expect(within(card("Earned in Jul 2026")).getByText("$300.00")).toBeTruthy());
     expect(screen.getByText("By UGC Deal in Jul 2026")).toBeTruthy();
-    expect(screen.getByText("Earned in Jul 2026")).toBeTruthy();
-    expect(screen.getByText("What Jul 2026 could have paid")).toBeTruthy();
-    expect(screen.queryByText(/this month/i)).toBeNull();
+    expect(screen.getByText("Projected for Jul 2026")).toBeTruthy();
+    expect(screen.queryByText("Income earned so far")).toBeNull();
+    expect(screen.queryByText("Projected income")).toBeNull();
+    expect(screen.queryByText(/this month|so far/i)).toBeNull();
+  });
+
+  it("with tabs, the title is read out but not drawn below sm; orphaned keys are gone", async () => {
+    const { unmount } = render(<EarningsCalendar overTime={<div />} />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    expect(screen.getByText("Earnings calendar").className).toBe("sr-only sm:not-sr-only");
+    unmount();
+    // No tabs (Auto Poster): the title fits, drawn as is.
+    render(<EarningsCalendar />);
+    await waitFor(() => expect(within(card("Projected income")).getByText("$840.00")).toBeTruthy());
+    expect(screen.getByText("Earnings calendar").tagName).toBe("H3");
+    for (const k of [
+      "calendar.subtitle",
+      "calendar.legend",
+      "calendar.earned.hint",
+      "calendar.earned.hintPast",
+    ]) {
+      expect(k in enEarnings).toBe(false);
+    }
   });
 
   it("a failed projection is a dash in that card only", async () => {
