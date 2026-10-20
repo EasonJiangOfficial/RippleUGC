@@ -54,10 +54,6 @@ import {
   InspirationPickerPanel,
   type PendingReference,
 } from "@/components/posts/InspirationPickerPanel";
-import {
-  RIPPLE_POOL_LABEL,
-  RIPPLE_POOL_TARGET,
-} from "@/lib/editor/send-clips-copy";
 import { useToast } from "@/lib/toast-context";
 import type { EditingQueueRow } from "@/app/api/creator/editing-queue/route";
 import {
@@ -264,6 +260,7 @@ function RowActions({
         <div className="mt-1">
           <SendClipsToEditorButton
             postId={row.id}
+            referenceVideoId={row.referenceVideoId}
             status={row.status}
             creativePhase="FILMING"
             hasVideo={Boolean(row.videoId) || row.editAssetCount > 0}
@@ -479,23 +476,19 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
  * first getting a file past jsdom's file-input handling. Mounted as
  * `SendClipsToEditorButton`'s `beforeHandOff`.
  *
- * Two rules, and the second is a rail check, not a preference:
+ * Every destination requires a reference:
  *   1. A picked reference is ATTACHED FIRST. `createEditRequest` refuses
  *      `NO_REFERENCE_VIDEO` (Q12.3) before it debits, so a hand-off sent first
  *      comes back as a 400 the creator cannot act on.
- *   2. NO reference and the destination is Ripple's pool ⇒ refuse here, in
- *      words, rather than let the server say it in an error code. A hand-off to
- *      the org's OWN editor raises no EditRequest and needs none.
+ *   2. NO reference ⇒ refuse here before any hand-off is sent.
  */
 export async function replayReferenceBeforeHandOff(
   reference: PendingReference | null,
   postId: string,
-  editorUserId: string | null,
+  _editorUserId: string | null,
 ): Promise<string | null> {
   if (reference) return attachPendingReference(postId, reference);
-  return editorUserId === RIPPLE_POOL_TARGET
-    ? `Pick a reference video first. ${RIPPLE_POOL_LABEL} need a video to cut toward.`
-    : null;
+  return "Pick a reference video first. Your editor needs a video to cut toward.";
 }
 
 function ModeTab({
@@ -677,7 +670,9 @@ function SubmitPanel({
             <div className="min-w-0 lg:order-1 lg:flex-1">
               <RawClipsArea postId={postId} ensurePostId={ensureDraft} showSendToggle={false}>
                 <SendClipsToEditorButton
+                  onChooseReference={() => setPickerOpen(true)}
                   postId={postId}
+                  referenceVideoId={reference?.kind === "catalogue" ? reference.referenceVideoId : reference?.url ?? null}
                   ensurePostId={ensureDraft}
                   creativePhase="NOT_STARTED"
                   hasVideo={false}

@@ -138,6 +138,7 @@ export interface FakeEditorProfileRow {
  * time" pass while the join was broken.
  */
 export interface FakeScheduledPostRow {
+  referenceVideoId?: string | null;
   publishTransport?: string | null;
   status?: string;
   userId?: string;

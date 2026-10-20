@@ -69,6 +69,7 @@ export interface EditingQueueRow {
   readonly editStartedAt: string | null;
   readonly editorDeliveredAt: string | null;
   readonly videoId: string | null;
+  readonly referenceVideoId: string | null;
   /**
    * `ScheduledPost.status`. The row block feeds it to
    * `SendClipsToEditorButton`, which refuses to offer a hand-off on a post
@@ -214,6 +215,7 @@ export async function GET() {
       status: true,
       creativePhase: true,
       videoId: true,
+      referenceVideoId: true,
       editedVideoId: true,
       editorState: true,
       editRevisionCount: true,
@@ -294,6 +296,7 @@ export async function GET() {
     editStartedAt: p.editStartedAt?.toISOString() ?? null,
     editorDeliveredAt: p.editorDeliveredAt?.toISOString() ?? null,
     videoId: p.videoId,
+    referenceVideoId: p.referenceVideoId ?? null,
     editedVideo: p.editedVideo
       ? { id: p.editedVideo.id, filename: p.editedVideo.filename }
       : null,

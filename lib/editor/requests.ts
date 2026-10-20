@@ -1050,8 +1050,15 @@ export async function createEditRequest(
         // visible here, and nothing has been charged yet, so returning is safe.
         const clocks = await tx.scheduledPost.findUnique({
           where: { id: input.scheduledPostId },
-          select: { editClaimDueAt: true, editDeliveryDueAt: true },
+          select: { editClaimDueAt: true, editDeliveryDueAt: true, referenceVideoId: true },
         });
+        // HAND_OFF supplies the post's reference. A detach can commit between
+        // the route's first read and this row lock; reject before any debit.
+        if (input.clientKey?.startsWith("post-handoff:") &&
+            (!clocks?.referenceVideoId?.trim() || clocks.referenceVideoId.trim() !== referenceVideoId)) {
+          return { ok: false, status: 409, reason: "NO_REFERENCE_VIDEO",
+            message: "Add a reference video before sending clips to an editor." };
+        }
         if (clocks?.editClaimDueAt || clocks?.editDeliveryDueAt) return postWithNamedEditorRefusal();
       }
       // ── (3) THE FREE TRIAL'S SUBSIDISED-EDIT CAP. ───────────────────────

@@ -137,7 +137,7 @@ describe("approvalDeadlineForPost (GET)", () => {
     m.ops.mockResolvedValue([schedule()]);
     expect(await approvalDeadlineForPost({ id: "p", status: "SCHEDULED", premiumRail: true, publishTransport: "SWELLO", scheduledAt: slot })).toBeNull();
     expect(await approvalDeadlineForPost({ id: "p", status: "PENDING_APPROVAL", premiumRail: true, publishTransport: null, scheduledAt: slot })).toBeNull();
-    expect(await approvalDeadlineForPost({ id: "p", status: "PENDING_APPROVAL", premiumRail: true, publishTransport: "SWELLO", scheduledAt: slot })).toEqual({
+    expect(await approvalDeadlineForPost({ id: "p", status: "PENDING_APPROVAL", premiumRail: true, publishTransport: "SWELLO", scheduledAt: slot }, new Date("2026-10-20T00:00:00Z"))).toEqual({
       approvalDeadline: new Date(slot.getTime() - 20 * 60_000 - APPROVAL_DEADLINE_LEAD_MS).toISOString(), tooLate: false,
     });
   });

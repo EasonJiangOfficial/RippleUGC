@@ -103,6 +103,7 @@ function clipsOnlyPost() {
     editRevisionCount: 0,
     scheduledAt: null,
     videoId: null,
+    referenceVideoId: "ref-1",
     campaignId: null,
     publishJobId: null,
     warmupScheduled: false, publishTransport: null,

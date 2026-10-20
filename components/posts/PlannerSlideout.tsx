@@ -3323,7 +3323,9 @@ export function PlannerSlideout({
             you fill first is the box you meet first. */}
         <RawClipsArea postId={existingPost.id}>
           <SendClipsToEditorButton
+            onChooseReference={() => setReferencePickerOpen(true)}
             postId={existingPost.id}
+            referenceVideoId={attachedReference?.referenceVideoId ?? existingPost.referenceVideoId}
             status={existingPost.status}
             creativePhase={existingPost.creativePhase}
             job={{
@@ -4616,6 +4618,7 @@ export function PlannerSlideout({
                   return false;
                 }
                 setAttachedReference(null);
+                setExistingPost((post) => post ? { ...post, referenceVideoId: null, referenceVideoType: null, referenceVideoSnapshot: null } : post);
                 setReferenceViewerOpen(false);
                 return true;
               } catch (err) {
@@ -5023,6 +5026,7 @@ export function PlannerSlideout({
                       return false;
                     }
                     setAttachedReference(null);
+                    setExistingPost((post) => post ? { ...post, referenceVideoId: null, referenceVideoType: null, referenceVideoSnapshot: null } : post);
                     setReferenceViewerOpen(false);
                     return true;
                   } catch (err) {
@@ -5190,7 +5194,9 @@ export function PlannerSlideout({
             as one upload in the first place. */}
         <RawClipsArea postId={existingPost?.id ?? existingPostId ?? null}>
           <SendClipsToEditorButton
+            onChooseReference={() => setReferencePickerOpen(true)}
             postId={existingPost?.id ?? existingPostId ?? null}
+            referenceVideoId={attachedReference?.referenceVideoId ?? existingPost?.referenceVideoId ?? null}
             status={existingPost?.status ?? null}
             creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
             job={existingPost ? {

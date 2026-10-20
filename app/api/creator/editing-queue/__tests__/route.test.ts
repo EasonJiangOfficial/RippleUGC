@@ -216,11 +216,12 @@ describe("GET /api/creator/editing-queue", () => {
 
   it("staged clips on an unsent post are listed as READY_TO_SEND", async () => {
     mockPostFindMany.mockResolvedValue([
-      post({ id: "staged", creativePhase: "FILMING", _count: { editAssets: 4 } }),
+      post({ id: "staged", creativePhase: "FILMING", referenceVideoId: "reference-1", _count: { editAssets: 4 } }),
     ]);
     const body = await (await GET()).json();
     expect(byState(body, "READY_TO_SEND")).toEqual(["staged"]);
     expect(body.rows[0].editAssetCount).toBe(4);
+    expect(body.rows[0].referenceVideoId).toBe("reference-1");
   });
 
   it("visible follows the PAGE rule (org with editors), not the send rule", async () => {

@@ -1799,6 +1799,7 @@ async function restoreHandedBackSwelloPost(id: string): Promise<void> {
 
 /** A HAND_OFF lost to a job that committed while it waited for the row lock. */
 class HandOffJobTakenError extends Error {}
+const MISSING_HAND_OFF_REFERENCE = "Add a reference video before sending clips to an editor.";
 
 /**
  * ⚠️ THE HAND_OFF CAS ALONE CANNOT SEE A POOL SEND THAT COMMITS UNDER IT.
@@ -1825,12 +1826,14 @@ async function recheckHandOffUnderLock(tx: Prisma.TransactionClient, id: string)
       editDeliveryDueAt: true,
       videoId: true,
       editedVideoId: true,
+      referenceVideoId: true,
       plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
       batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
     },
   });
   // A vanished row is reported by the guarded write's zero count.
   if (!job) return;
+  if (!job.referenceVideoId?.trim()) throw new HandOffJobTakenError(MISSING_HAND_OFF_REFERENCE);
   const plan = planFootageTransition({ ...job, creativePhase: "", hasVideo: true }, "HAND_OFF");
   if (!plan.ok) throw new HandOffJobTakenError(plan.message);
 }
@@ -2452,6 +2455,9 @@ async function patchHandler(
       return NextResponse.json({ error: footagePlan.message }, { status: footagePlan.status });
     }
     if (footageAction === "HAND_OFF") {
+      if (!post.referenceVideoId?.trim()) {
+        return NextResponse.json({ error: MISSING_HAND_OFF_REFERENCE, reason: "NO_REFERENCE_VIDEO" }, { status: 409 });
+      }
       // Scope the gate to the post's OWN org. `resolveSendClipsAccess` used to
       // take the oldest EditorAssignment in ANY org, so a FREE creator with an
       // editor assigned by Community B could hand off a Brand A post and put

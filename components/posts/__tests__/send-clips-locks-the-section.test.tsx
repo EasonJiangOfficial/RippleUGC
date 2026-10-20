@@ -89,6 +89,7 @@ function section() {
   return wrap(
     <RawClipsArea postId="p1">
       <SendClipsToEditorButton
+          referenceVideoId="ref-1"
         postId="p1"
         status="SCHEDULED"
         creativePhase="NOT_STARTED"
@@ -211,7 +212,7 @@ describe("the raw-clips section locks itself after a send", () => {
   });
 
   it("keeps unsent notes when a draft gains its id, but never carries them to another post", async () => {
-    const control = (postId: string | null) => wrap(<SendClipsToEditorButton postId={postId} creativePhase="NOT_STARTED" hasVideo size="panel" />);
+    const control = (postId: string | null) => wrap(<SendClipsToEditorButton referenceVideoId="ref-1" postId={postId} creativePhase="NOT_STARTED" hasVideo size="panel" />);
     const view = render(control(null));
     const notes = await screen.findByLabelText("Notes for your editor (optional)");
     await userEvent.type(notes, "Keep this draft's opening.");

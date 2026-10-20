@@ -18,7 +18,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const response = (ok = true) => ({ ok, json: async () => ok ? { creativePhase: "EDITING", editorState: "PENDING" } : { error: "Old post refused" } }) as Response;
-const ui = (postId: string | null, ensurePostId?: () => Promise<string | null>) => <SendClipsToEditorButton postId={postId} ensurePostId={ensurePostId} creativePhase="NOT_STARTED" hasVideo size="panel" onUpdated={calls.updated} />;
+const ui = (postId: string | null, ensurePostId?: () => Promise<string | null>) => <SendClipsToEditorButton referenceVideoId="ref-1" postId={postId} ensurePostId={ensurePostId} creativePhase="NOT_STARTED" hasVideo size="panel" onUpdated={calls.updated} />;
 const send = () => fireEvent.click(screen.getByRole("button", { name: /Send clips to Editor/i }));
 beforeEach(() => { vi.clearAllMocks(); });
 

@@ -224,6 +224,17 @@ describe("editing-intake-05 — a duplicate submit carries clips too", () => {
 });
 
 describe("new pool intake defaults its linked post to Editing once", () => {
+  it("refuses a handoff whose post reference detached before the transaction, without debiting", async () => {
+    fake.seedUser({ id: CREATOR, plan: "PRO" });
+    await fake.seedCredits(CREATOR, 20);
+    const post = fake.seedScheduledPost("post_ref_detached", new Date());
+    post.userId = CREATOR;
+    post.referenceVideoId = null;
+    const result = await submit({ scheduledPostId: post.id, clientKey: `post-handoff:${post.id}` });
+    expect(result).toMatchObject({ ok: false, status: 409, reason: "NO_REFERENCE_VIDEO" });
+    expect(fake.editRequests.size).toBe(0);
+    expect((await db.creditAccount.findUnique({ where: { userId: CREATOR } }))?.balanceCredits.toNumber()).toBe(20);
+  });
   it("refuses a request created after its linked post was cancelled", async () => {
     fake.seedUser({ id: CREATOR, plan: "PRO" });
     await fake.seedCredits(CREATOR, 20);

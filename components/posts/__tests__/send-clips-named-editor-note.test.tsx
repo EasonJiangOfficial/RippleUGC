@@ -59,7 +59,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("One video, named editor", () => {
   it("renders the note, and sends it trimmed as handOffNotes", async () => {
-    render(wrap(<SendClipsToEditorButton postId="p1" creativePhase="FILMING" hasVideo size="panel" />));
+    render(wrap(<SendClipsToEditorButton postId="p1" referenceVideoId="reference-1" creativePhase="FILMING" hasVideo size="panel" />));
     const note = await screen.findByLabelText("Notes for your editor (optional)");
     expect(note).toHaveAttribute("maxLength", "5000");
     expect(note).toHaveAttribute(
@@ -77,7 +77,7 @@ describe("One video, named editor", () => {
   });
 
   it("sends no handOffNotes key when the note is blank", async () => {
-    render(wrap(<SendClipsToEditorButton postId="p1" creativePhase="FILMING" hasVideo size="panel" />));
+    render(wrap(<SendClipsToEditorButton postId="p1" referenceVideoId="reference-1" creativePhase="FILMING" hasVideo size="panel" />));
     await userEvent.type(await screen.findByLabelText("Notes for your editor (optional)"), "   ");
     await userEvent.click(screen.getByRole("button", { name: "Send clips to Sam" }));
     await waitFor(() => expect(patchBody()).not.toBeNull());
@@ -85,7 +85,7 @@ describe("One video, named editor", () => {
   });
 
   it("shows the counter only near the limit", async () => {
-    render(wrap(<SendClipsToEditorButton postId="p1" creativePhase="FILMING" hasVideo size="panel" />));
+    render(wrap(<SendClipsToEditorButton postId="p1" referenceVideoId="reference-1" creativePhase="FILMING" hasVideo size="panel" />));
     const note = await screen.findByLabelText("Notes for your editor (optional)");
     expect(screen.queryByTestId("send-clips-note-count")).toBeNull();
     await userEvent.click(note);

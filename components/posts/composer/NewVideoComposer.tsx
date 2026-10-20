@@ -162,7 +162,6 @@ import {
   canSeeAutoEditingUi,
   FINAL_VIDEO_AREA_TITLE,
   RAW_CLIPS_AREA_TITLE,
-  RIPPLE_POOL_TARGET,
 } from "@/lib/editor/send-clips-copy";
 import {
   BatchOrganiseScreen,
@@ -4751,17 +4750,19 @@ export function NewVideoComposer({
                     provider, same hook, so the two flows cannot drift. */}
                 <AwaitingEditorRefreshProvider value={clipsEditing.refresh}>
                   <SendClipsToEditorButton
+                    onChooseReference={() => setPickerOpen(true)}
+                    referenceVideoId={reference?.referenceVideoId ?? null}
                     postId={postId}
                     ensurePostId={ensureDraft}
                     creativePhase="NOT_STARTED"
                     hasVideo={false}
                     beforeHandOff={async (_id, recipient) => {
-                      if (recipient !== RIPPLE_POOL_TARGET || reference?.referenceVideoId)
+                      if (reference?.referenceVideoId)
                         return null;
                       // Open in place: changing steps would unmount the clips
                       // panel and lose the creator's upload list and brief.
                       setPickerOpen(true);
-                      return "Choose a reference video before sending clips to Ripple editors.";
+                      return "Choose a reference video before sending clips to an editor.";
                     }}
                     size="panel"
                   />

@@ -69,6 +69,12 @@ vi.mock("@/components/campaigns/InspirationSection", () => ({
   InspirationSection: () => null,
 }));
 
+vi.mock("@/components/posts/ReferenceVideoViewer", () => ({
+  ReferenceVideoViewer: ({ onUnlink }: { onUnlink: () => Promise<boolean> }) => (
+    <button type="button" onClick={() => void onUnlink()}>Remove reference fixture</button>
+  ),
+}));
+
 class FakeEventSource {
   onmessage: ((e: MessageEvent) => void) | null = null;
   onerror: (() => void) | null = null;
@@ -108,6 +114,7 @@ function makePost(overrides: Record<string, unknown> = {}) {
     createdAt: "2026-06-09T12:00:00.000Z",
     warmupScheduled: false,
     video: VIDEO,
+    referenceVideoId: "ref-1",
     videoUrl: null,
     campaign: {
       id: "camp-1",
@@ -257,6 +264,21 @@ async function expectRefusalHiddenButAnnounced(button: HTMLElement) {
 }
 
 describe("post planner slide-out — single existing post", () => {
+  it.each([false, true])("disables Send immediately after unlinking a saved reference (targetless=%s)", async (targetless) => {
+    stubFetch(makePost({
+      ...(targetless ? { targets: [] } : {}),
+      referenceVideoType: "TREND_VIDEO",
+      referenceVideoSnapshot: { title: "Saved reference", platform: "TIKTOK", createdAt: "2026-10-19T00:00:00Z" },
+    }), WITH_EDITOR);
+    render(<PlannerSlideout {...slideoutProps()} />);
+    const button = await control();
+    expect(button).toBeEnabled();
+    fireEvent.click(await screen.findByRole("button", { name: /Saved reference/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove reference fixture" }));
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(screen.getByTestId("send-clips-reference-missing")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Saved reference/ })).toBeNull();
+  });
   it("hides editor handoff for a scheduled final video", async () => {
     stubFetch(makePost({ videoId: VIDEO.id }), WITH_EDITOR);
     render(<PlannerSlideout {...slideoutProps()} />);
@@ -322,16 +344,24 @@ describe("post planner slide-out — single existing post", () => {
 });
 
 describe("post planner slide-out — blank draft (the plan flow)", () => {
-  it("the create form offers it once the draft has a video", async () => {
+  it("the create form offers it once the draft has a video and reference", async () => {
     // targets: [] is `isBlankDraftMode`, which renders the create form rather
     // than the existing-post panel. The video is already on the draft
     // (early-attach), so the control has something to hand off.
-    stubFetch(makePost({ targets: [] }), WITH_EDITOR);
+    stubFetch(makePost({ targets: [], referenceVideoId: "ref-1" }), WITH_EDITOR);
     render(<PlannerSlideout {...slideoutProps()} />);
 
     const button = await control();
     expect(button.disabled).toBe(false);
     expect(button.textContent).toContain("Send clips to Priya");
+  });
+
+  it("shows a visible reference cue and blocks send when the draft has clips but no reference", async () => {
+    stubFetch(makePost({ targets: [], referenceVideoId: null }), WITH_EDITOR);
+    render(<PlannerSlideout {...slideoutProps()} />);
+    const button = await control();
+    expect(button.disabled).toBe(true);
+    expect(screen.getByTestId("send-clips-reference-missing")).toHaveTextContent("Add a reference video");
   });
 
   it("a blank draft with NO video shows the control DISABLED, not absent", async () => {
