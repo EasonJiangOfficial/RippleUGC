@@ -5,6 +5,12 @@
  * schedule and surfaces a buy-top-ups upsell — so insufficiency is a TYPED
  * RESULT, not a thrown exception, because the UI has to render the upsell.
  * There is NO overdraft and NO auto-purchase.
+ *
+ * ⛔ SPEC CHANGE 2026-10-21 (owner: *"disable the credits system except for
+ * editing"*). `EDIT` is the only action a NEW debit may charge; every other
+ * action throws `CreditActionRetiredError` before any write. The engine cases
+ * below that used `PREMIUM_POST` as their sample action now use `EDIT`, with
+ * their numbers re-derived; what they assert about the ENGINE is unchanged.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -33,12 +39,9 @@ import { grantCycleCredits } from "@/lib/credits/cycle";
 import { assertCreditInvariant } from "@/lib/credits/ledger";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
 import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
-import { IdempotencyPayloadMismatchError } from "@/lib/credits/errors";
+import { CreditActionRetiredError, IdempotencyPayloadMismatchError } from "@/lib/credits/errors";
 
-/** 0.5 credits per platform at rate table v3 (unitCount defaults to 1
- *  platform below, so this is the per-call charge unless a test overrides
- *  unitCount). */
-const PREMIUM_POST_CREDITS = priceCredits("PREMIUM_POST");
+/** 4 credits per edit at rate table v3. */
 const EDIT_CREDITS = priceCredits("EDIT");
 
 beforeEach(() => {
@@ -51,29 +54,51 @@ async function fund(userId: string, credits: number) {
 }
 
 /**
- * ⬅️ `action` became `PREMIUM_POST` on 2026-08-08. `POST` is no longer a CURRENT
- * billable action at all — API posting is not credit-metered — so it does not
- * type-check as a debit input. The constant keeps its short name because every
- * assertion below is about the ENGINE, not about which action it is charging.
+ * The engine's sample charge: one EDIT (the only live action since 2026-10-21).
+ * The constant keeps its short name because every assertion below is about the
+ * ENGINE, not about which action it is charging.
  */
 const POST = {
-  action: "PREMIUM_POST" as const,
-  refType: "SCHEDULED_POST_GROUP",
+  action: "EDIT" as const,
+  refType: "EDIT_REQUEST",
   refId: "grp_1",
   cycleKey: "2026-07",
 };
 
-describe("debitCredits — pricing straight off the rate table", () => {
-  it("charges 0.5 credits for a PREMIUM post at ONE platform (warmup AND post, coupled)", async () => {
-    await fund("u1", 10);
-    const res = await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "d1" });
-    expect(res.ok).toBe(true);
-    if (!res.ok) throw new Error("unreachable");
-    expect(res.chargedCredits).toBe(PREMIUM_POST_CREDITS);
-    expect(res.chargedCredits).toBe(0.5);
-    expect(res.balanceCredits).toBe(9.5);
+describe("debitCredits — editing only (owner, 2026-10-21)", () => {
+  it.each(["PREMIUM_POST", "BOOSTED_CAMPAIGN"] as const)(
+    "%s throws CreditActionRetiredError and writes no ledger row",
+    async (action) => {
+      await fund("u1", 10);
+      const before = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+      await expect(
+        debitCredits({ userId: "u1", plan: "PRO", ...POST, action, idempotencyKey: `retired-${action}` }),
+      ).rejects.toBeInstanceOf(CreditActionRetiredError);
+      const after = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+      expect(after!.balanceCredits.toNumber()).toBe(before!.balanceCredits.toNumber());
+      expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(0);
+    },
+  );
+
+  it("refuses a retired action on every plan, even an unmetered one", async () => {
+    for (const plan of ["LITE", "FREE", "ADMIN", "MAX"] as const) {
+      await expect(
+        debitCredits({ userId: "u1", plan, ...POST, action: "PREMIUM_POST", idempotencyKey: `r-${plan}` }),
+      ).rejects.toBeInstanceOf(CreditActionRetiredError);
+    }
   });
 
+  it("EDIT still debits 4 credits per video", async () => {
+    await fund("u1", 20);
+    const res = await debitCredits({ userId: "u1", plan: "PRO", ...POST, unitCount: 3, idempotencyKey: "three" });
+    expect(res.ok).toBe(true);
+    if (!res.ok || !res.metered) throw new Error("unreachable");
+    expect(res.chargedCredits).toBe(12);
+    expect(res.balanceCredits).toBe(8);
+  });
+});
+
+describe("debitCredits — pricing straight off the rate table", () => {
   it("charges 4 credits for editing", async () => {
     await fund("u1", 10);
     const res = await debitCredits({
@@ -94,18 +119,17 @@ describe("debitCredits — pricing straight off the rate table", () => {
     await fund("u1", 10);
     await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "d1" });
     const entry = [...fp.ledgerEntries.values()].find((e) => e.type === "DEBIT")!;
-    expect(entry.action).toBe("PREMIUM_POST");
+    expect(entry.action).toBe("EDIT");
     expect(entry.unitCount).toBe(1);
-    // Stamped with the CURRENT version, so this row reprices to 0.5 forever
-    // even after a v4 lands. (v1 rows carry `POST`/1 and v2 rows carry
-    // `PREMIUM_POST`/2 flat — see lib/credits/__tests__/rates.test.ts.)
+    // Stamped with the CURRENT version, so this row reprices forever even
+    // after a v4 lands.
     expect(entry.rateVersion).toBe(CREDIT_RATE_VERSION);
     expect(entry.rateVersion).toBe(3);
-    expect(entry.refType).toBe("SCHEDULED_POST_GROUP");
+    expect(entry.refType).toBe("EDIT_REQUEST");
     expect(entry.refId).toBe("grp_1");
   });
 
-  it("FAN-OUT: five calls for the SAME post group under one idempotency key charge exactly ONE premium post total", async () => {
+  it("FAN-OUT: five calls for the SAME group under one idempotency key charge exactly ONE edit total", async () => {
     // This is the structural protection against a scheduling layer that debits
     // per PostTarget instead of per post: the reference and therefore the key
     // are per-GROUP, so the 2nd..5th calls are replay acks.
@@ -115,7 +139,7 @@ describe("debitCredits — pricing straight off the rate table", () => {
       expect(res.ok).toBe(true);
     }
     const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
-    expect(acct!.balanceCredits.toNumber()).toBe(10 - PREMIUM_POST_CREDITS);
+    expect(acct!.balanceCredits.toNumber()).toBe(10 - EDIT_CREDITS);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
   });
 });
@@ -132,8 +156,8 @@ describe("debitCredits — idempotency", () => {
     if (!first.metered || !second.metered) throw new Error("expected metered results");
     expect(first.duplicate).toBe(false);
     expect(second.duplicate).toBe(true);
-    expect(second.chargedCredits).toBe(PREMIUM_POST_CREDITS);
-    expect(second.balanceCredits).toBe(10 - PREMIUM_POST_CREDITS);
+    expect(second.chargedCredits).toBe(EDIT_CREDITS);
+    expect(second.balanceCredits).toBe(10 - EDIT_CREDITS);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
   });
 
@@ -184,7 +208,7 @@ describe("debitCredits — idempotency", () => {
   // A differing amount is not a retry. It fails CLOSED — the same
   // `IdempotencyPayloadMismatchError` the ledger raises one layer down.
   it("REFUSES to ack a replay that asks for a DIFFERENT amount (under-collection)", async () => {
-    await fund("u1", 10);
+    await fund("u1", 20);
     const first = await debitCredits({
       userId: "u1",
       plan: "PRO",
@@ -201,11 +225,11 @@ describe("debitCredits — idempotency", () => {
     // And nothing moved: one DEBIT, at the ORIGINAL amount.
     const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
     expect(debits).toHaveLength(1);
-    expect(Math.abs(Number(debits[0].amountCredits))).toBe(PREMIUM_POST_CREDITS);
+    expect(Math.abs(Number(debits[0].amountCredits))).toBe(EDIT_CREDITS);
   });
 
   it("REFUSES to ack a replay that asks for a DIFFERENT amount (over-collection)", async () => {
-    await fund("u1", 10);
+    await fund("u1", 20);
     await debitCredits({
       userId: "u1",
       plan: "PRO",
@@ -294,23 +318,18 @@ describe("debitCredits — insufficient balance BLOCKS and returns a typed upsel
     if (!exact.ok) throw new Error("unreachable");
     expect(exact.balanceCredits).toBe(0);
 
-    // Top up to ONE credit short of a FOUR-platform premium post (2 credits at
-    // 0.5/platform), so the "beyond" case is still exactly one credit beyond.
-    // A single-platform premium post (0.5 credits) leaves no room to be a
-    // whole credit short while staying a valid positive grant, which is why
-    // this uses the 4-platform total rather than PREMIUM_POST_CREDITS alone.
-    const fourPlatformTotal = PREMIUM_POST_CREDITS * 4;
+    // Top up to ONE credit short of an edit, so the "beyond" case is exactly
+    // one credit beyond.
     await grantCycleCredits({
       userId: "u1",
       plan: "PRO",
       cycleKey: "2026-08",
-      credits: fourPlatformTotal - 1,
+      credits: EDIT_CREDITS - 1,
     });
     const beyond = await debitCredits({
       userId: "u1",
       plan: "PRO",
       ...POST,
-      unitCount: 4,
       idempotencyKey: "beyond",
     });
     expect(beyond.ok).toBe(false);
@@ -355,8 +374,8 @@ describe("debitCredits — a FROZEN account is refused as a typed result too", (
 });
 
 describe("debitCredits — concurrency", () => {
-  it("two interleaved debits against a balance of ONE premium post charge ONCE; the loser writes nothing", async () => {
-    await fund("u1", PREMIUM_POST_CREDITS);
+  it("two interleaved debits against a balance of ONE edit charge ONCE; the loser writes nothing", async () => {
+    await fund("u1", EDIT_CREDITS);
     const accountId = [...fp.accounts.keys()][0];
 
     let hooked = false;
@@ -391,11 +410,10 @@ describe("debitCredits — concurrency", () => {
 
 describe("debitCredits — leaves the ledger reconciled", () => {
   it("cached balance still equals the entry sum after a mix of debits and refusals", async () => {
-    // Two premium posts + one edit spends the whole balance exactly; the fourth
-    // debit must then be refused. DERIVED so the repricing cannot leave this
-    // funding either short (never reaching the refusal) or slack (refusing for
-    // the wrong reason).
-    await fund("u1", 2 * PREMIUM_POST_CREDITS + EDIT_CREDITS);
+    // Three edits spend the whole balance exactly; the fourth debit must then
+    // be refused. DERIVED so a repricing cannot leave this funding either short
+    // (never reaching the refusal) or slack (refusing for the wrong reason).
+    await fund("u1", 3 * EDIT_CREDITS);
     await debitCredits({ userId: "u1", plan: "PRO", ...POST, refId: "g1", idempotencyKey: "1" });
     await debitCredits({ userId: "u1", plan: "PRO", ...POST, refId: "g2", idempotencyKey: "2" });
     await debitCredits({
@@ -427,7 +445,7 @@ describe("scheduled-post transport selection fails closed", () => {
     const lookup = vi.spyOn(fp.client.scheduledPost, "findUnique").mockResolvedValueOnce(
       { userId: "u1" } as unknown as { userId: string; publishTransport: string | null },
     );
-    await expect(debitCredits({ userId: "u1", plan: "PRO", action: "PREMIUM_POST", refType: "SCHEDULED_POST", refId: "post-1", idempotencyKey: "missing-transport" }))
+    await expect(debitCredits({ userId: "u1", plan: "PRO", action: "EDIT", refType: "SCHEDULED_POST", refId: "post-1", idempotencyKey: "missing-transport" }))
       .rejects.toMatchObject({ name: "ScheduledPostDebitRefusal", reason: "TRANSPORT_OWNED" });
     expect([...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT")).toHaveLength(0);
     lookup.mockRestore();

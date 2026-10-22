@@ -288,9 +288,10 @@ describe("mid-cycle plan change", () => {
     await debitCredits({
       userId: "u1",
       plan: "MAX",
-      action: "PREMIUM_POST",
-      unitCount: MAX_CREDITS / priceCredits("PREMIUM_POST"),
-      refType: "SCHEDULED_POST_GROUP",
+      // EDIT since 2026-10-21, the only action a new debit may charge.
+      action: "EDIT",
+      unitCount: MAX_CREDITS / priceCredits("EDIT"),
+      refType: "EDIT_REQUEST",
       refId: "g1",
       idempotencyKey: "debit-1",
     });

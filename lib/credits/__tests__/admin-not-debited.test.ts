@@ -56,7 +56,9 @@ function debit(userId: string, action: (typeof CURRENT_BILLABLE_ACTIONS)[number]
 }
 
 describe("debitCredits — a full admin on MAX is never charged", () => {
-  it.each(CURRENT_BILLABLE_ACTIONS)("%s: ok, metered:false, no ledger row, balance untouched", async (action) => {
+  // EDIT only since 2026-10-21: every other action now THROWS before the admin
+  // exemption (CreditActionRetiredError, debit.test.ts).
+  it.each(["EDIT"] as const)("%s: ok, metered:false, no ledger row, balance untouched", async (action) => {
     fp.seedUser({ id: "admin", plan: "MAX", adminRole: "ADMIN" });
     await fund("admin", 50);
 
@@ -72,7 +74,7 @@ describe("debitCredits — a full admin on MAX is never charged", () => {
     fp.seedUser({ id: "admin", plan: "MAX", adminRole: "ADMIN" });
     await getOrCreateCreditAccount("admin");
 
-    const res = await debit("admin", "BOOSTED_CAMPAIGN");
+    const res = await debit("admin", "EDIT");
 
     expect(res).toMatchObject({ ok: true, metered: false });
     expect(debits()).toHaveLength(0);
@@ -142,14 +144,14 @@ describe("debitCredits — a full admin on MAX is never charged", () => {
   it("an EXPLICIT refund amount cannot mint the never-taken credits either", async () => {
     fp.seedUser({ id: "admin", plan: "MAX", adminRole: "ADMIN" });
     await getOrCreateCreditAccount("admin");
-    await debit("admin", "BOOSTED_CAMPAIGN");
+    await debit("admin", "EDIT");
 
     const refund = await refundCredits({
       userId: "admin",
       refType: "SCHEDULED_POST_GROUP",
       refId: "ref_1",
       idempotencyKey: "k1:refund-explicit",
-      credits: priceCredits("BOOSTED_CAMPAIGN"),
+      credits: priceCredits("EDIT"),
     });
 
     expect(refund).toMatchObject({ ok: false, reason: "NOTHING_TO_REFUND" });

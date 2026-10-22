@@ -10,6 +10,9 @@ import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 const tier = (rows: readonly PlanEconomics[], name: PlanEconomics["tier"]) =>
   rows.find((row) => row.tier === name)!;
 
+// Re-derived 2026-10-21 for the editing-only allotments (PRO 56, MAX 80).
+// The module under test (lib/admin/credit-plan-economics.ts) still models the
+// boosted-era cost range; its owner rewrites it editing-only.
 describe("included-plan economics", () => {
   it("derives prices, account sets, and credits from canonical plan records", () => {
     const rows = calculatePlanEconomics(4);
@@ -37,39 +40,39 @@ describe("included-plan economics", () => {
       phonePostedEditedVideos: 0,
     });
     expect(tier(rows, "PRO")).toMatchObject({
-      phonePostedVideos: 45,
-      phonePostedEditedVideos: 15,
+      phonePostedVideos: 28,
+      phonePostedEditedVideos: 9,
     });
     expect(tier(rows, "MAX")).toMatchObject({
-      phonePostedVideos: 95,
-      phonePostedEditedVideos: 31,
+      phonePostedVideos: 40,
+      phonePostedEditedVideos: 13,
     });
   });
 
   it("changes video capacity with the selected destination count", () => {
     expect(tier(calculatePlanEconomics(1), "PRO")).toMatchObject({
-      phonePostedVideos: 180,
-      phonePostedEditedVideos: 20,
+      phonePostedVideos: 112,
+      phonePostedEditedVideos: 12,
     });
     expect(tier(calculatePlanEconomics(3), "MAX")).toMatchObject({
-      phonePostedVideos: 126,
-      phonePostedEditedVideos: 34,
+      phonePostedVideos: 53,
+      phonePostedEditedVideos: 14,
     });
   });
 
   it("models the full-credit direct-cost and contribution range", () => {
     const rows = calculatePlanEconomics(4);
     expect(tier(rows, "PRO")).toMatchObject({
-      directCostMinCents: 6100,
-      directCostMaxCents: 10375,
-      contributionMinCents: 4525,
-      contributionMaxCents: 8800,
+      directCostMinCents: 4740,
+      directCostMaxCents: 7400,
+      contributionMinCents: 7500,
+      contributionMaxCents: 10160,
     });
     expect(tier(rows, "MAX")).toMatchObject({
-      directCostMinCents: 15100,
-      directCostMaxCents: 24125,
-      contributionMinCents: 10775,
-      contributionMaxCents: 19800,
+      directCostMinCents: 10700,
+      directCostMaxCents: 14500,
+      contributionMinCents: 20400,
+      contributionMaxCents: 24200,
     });
   });
 

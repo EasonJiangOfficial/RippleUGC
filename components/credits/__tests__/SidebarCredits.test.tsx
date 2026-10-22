@@ -169,12 +169,15 @@ describe("metered (PRO/MAX)", () => {
     // So the rail now names WHICH post costs, and says the free rail is free.
     // The per-LINE shape is still the assertion, because that is what proves
     // they are separate elements and not one wrapped run.
+    // ⬅️ MOVED 2026-10-21 (owner: "disable the credits system except for
+    // editing"). The boosted-post line is gone: credits pay for edits only, and
+    // posting is free on every rail.
     expect(lines).toEqual([
       "Costs:",
-      `Boosted post ${credits(METERED.postCostCredits)} per platform`,
       `Edit ${credits(METERED.editCostCredits)}`,
-      "Ordinary posting free",
+      "Posting free",
     ]);
+    expect(costs.textContent).not.toMatch(/boost|premium|per platform/i);
     expect(costs.textContent).toMatch(/credits?/);
     // ⛳ IT HAS TO SAY IT IS A COST. Owner, 2026-08-26: "mention cost". Two
     // numbers beside a BALANCE readout are ambiguous — they read as another
@@ -193,9 +196,8 @@ describe("metered (PRO/MAX)", () => {
     ).map((n) => n.textContent);
     expect(lines).toEqual([
       "Costs:",
-      "Boosted post 7 credits per platform",
       "Edit 9 credits",
-      "Ordinary posting free",
+      "Posting free",
     ]);
   });
 
@@ -297,9 +299,8 @@ describe("the collapsed icon rail", () => {
     expect(
       screen.getByText(
         new RegExp(
-          `boosted post costs ${METERED.postCostCredits} credit.*` +
-            `an edit costs ${METERED.editCostCredits} credits.*` +
-            `ordinary posting is free`,
+          `An edit costs ${METERED.editCostCredits} credits.*` +
+            `posting is free`,
           "s",
         ),
       ),

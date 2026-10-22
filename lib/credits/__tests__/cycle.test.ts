@@ -209,19 +209,19 @@ describe("CREDITS ROLL OVER — the engine level (reverses spec Q2, 2026-07-31)"
     await debitCredits({
       userId: "u1",
       plan: "PRO",
-      action: "PREMIUM_POST",
-      refType: "SCHEDULED_POST_GROUP",
+      action: "EDIT",
+      refType: "EDIT_REQUEST",
       refId: "g1",
       idempotencyKey: "d1",
     });
-    // 30 granted − one premium post (2 credits at rate table v2) = 28 left over.
+    // 30 granted − one edit (4 credits; editing only since 2026-10-21) = 26 left over.
     const next = await grantCycleCredits({
       userId: "u1",
       plan: "PRO",
       cycleKey: "2026-08",
       credits: 30,
     });
-    expect(next.balanceCredits).toBe(60 - priceCredits("PREMIUM_POST"));
+    expect(next.balanceCredits).toBe(60 - priceCredits("EDIT"));
   });
 
   it("PURCHASED (TOPUP) credits roll over too — the owner was explicit", async () => {
@@ -312,30 +312,30 @@ describe("expireCycleCredits — the OPERATOR capability, never the cycle policy
     await debitCredits({
       userId: "u1",
       plan: "PRO",
-      action: "PREMIUM_POST",
-      refType: "SCHEDULED_POST_GROUP",
+      action: "EDIT",
+      refType: "EDIT_REQUEST",
       refId: "g1",
       idempotencyKey: "d1",
     });
     const res = await expireCycleCredits({ userId: "u1", cycleKey: "2026-07" });
     expect(res.duplicate).toBe(false);
-    expect(res.expiredCredits).toBe(30 - priceCredits("PREMIUM_POST"));
+    expect(res.expiredCredits).toBe(30 - priceCredits("EDIT"));
     expect(res.balanceCredits).toBe(0);
   });
 
   it("a fractional expiredCredits round-trips EXACTLY through CreditCycleEvent's write and read (Decimal, not Int, since 2026-08-15)", async () => {
-    // A genuinely fractional balance (30 - 0.5 PREMIUM_POST), same setup as
-    // "sweeps the whole remaining balance to zero" above.
-    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 30 });
+    // A genuinely fractional balance (30.5 - one 4-credit EDIT; editing only
+    // since 2026-10-21, so the half comes from the grant, not a posting debit).
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 30.5 });
     await debitCredits({
       userId: "u1",
       plan: "PRO",
-      action: "PREMIUM_POST",
-      refType: "SCHEDULED_POST_GROUP",
+      action: "EDIT",
+      refType: "EDIT_REQUEST",
       refId: "g1",
       idempotencyKey: "d1",
     });
-    const expectedFractional = 30 - priceCredits("PREMIUM_POST");
+    const expectedFractional = 30.5 - priceCredits("EDIT");
     expect(expectedFractional % 1).not.toBe(0); // sanity: this really is fractional
     // The WRITE.
     await expireCycleCredits({ userId: "u1", cycleKey: "2026-07" });

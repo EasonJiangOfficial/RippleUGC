@@ -148,15 +148,15 @@ describe("what a $1 credit IMPLIES elsewhere — the half of this pair that live
     }
   });
 
-  it("implies $90 (PRO) and $190 (MAX) of credit face value per month", () => {
+  it("implies $56 (PRO) and $80 (MAX) of credit face value per month (2026-10-21)", () => {
     // ⬅️ 2026-08-08: the allotments were re-derived (100→90, 500→190) against
     // the partner's and the editor's real costs. The figures below therefore
     // moved with them — and the interesting fact is what happened to the
     // RELATIONSHIP: face value used to EXCEED the plan price on PRO ($100 of
     // credits on a $129 plan is fine, but $500 on a $349 plan was not), and now
     // it sits comfortably under it on both tiers.
-    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.PRO)).toBe(9_000);
-    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.MAX)).toBe(19_000);
+    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.PRO)).toBe(5_600);
+    expect(creditsToCents(MONTHLY_CREDIT_ALLOTMENT.MAX)).toBe(8_000);
   });
 
   it("⛳ a month of credits is worth LESS than the plan it comes with, on BOTH tiers", () => {

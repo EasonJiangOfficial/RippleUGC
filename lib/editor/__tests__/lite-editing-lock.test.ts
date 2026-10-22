@@ -1,43 +1,52 @@
+// Spec change 2026-10-21. Owner: "keep everythign about editors the same only
+// availbe on max and pro plan unless assigned an editor". The second parameter
+// is now hasAssignedEditor (it was the ignored hasActiveBoostedCampaign), and
+// an assignment unlocks editing on ANY plan. The old "flag changes nothing"
+// assertions are replaced, not weakened: they pinned the boosted rule.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  EDITING_UNLOCKED_PLANS,
   LITE_EDITING_NAV_HREF,
   LITE_EDITING_UPGRADE_TOOLTIP,
   applyLiteEditingLock,
   isLiteEditingLocked,
 } from "@/lib/editor/lite-editing-lock";
+import { EDIT_REQUEST_ELIGIBLE_PLANS } from "@/lib/editor/requests";
 
 describe("isLiteEditingLocked", () => {
-  it("unlocks a Boosted-entitled plan (same signal as the Boosted radio)", () => {
+  it("unlocks Pro, Max and Admin with no assigned editor", () => {
     expect(isLiteEditingLocked("PRO")).toBe(false);
     expect(isLiteEditingLocked("MAX")).toBe(false);
     expect(isLiteEditingLocked("ADMIN")).toBe(false);
   });
 
-  it("locks a normal-only plan (Lite / Free, no live boosted deal)", () => {
+  it("locks Lite and Free with no assigned editor", () => {
     expect(isLiteEditingLocked("LITE")).toBe(true);
     expect(isLiteEditingLocked("FREE")).toBe(true);
+    expect(isLiteEditingLocked("LITE", false)).toBe(true);
   });
 
-  it("a boosted deal does NOT buy editing: the gate is plan tier alone", () => {
-    // ⛔ INVERTED 2026-08-27, and it used to assert the opposite:
-    //   expect(isLiteEditingLocked("LITE", true)).toBe(false);
-    //
-    // Owner: *"the auto editing isnt restricted to boosted campaigns … its
-    // restricted to plan tier"*. The old arm let a Lite creator buy a
-    // 30-credit boost and collect a Pro-tier feature with it, and it only
-    // looked safe while Lite could not choose Boosted at all — which stopped
-    // being true when joined UGC Deals became boostable the same day.
-    expect(isLiteEditingLocked("LITE", true)).toBe(true);
-    expect(isLiteEditingLocked("FREE", true)).toBe(true);
-    // …and the flag changes nothing in either direction, on any plan.
-    expect(isLiteEditingLocked("LITE", true)).toBe(isLiteEditingLocked("LITE", false));
-    expect(isLiteEditingLocked("PRO", false)).toBe(false);
+  it("unlocks ANY plan once an editor is assigned (owner, 2026-10-21)", () => {
+    expect(isLiteEditingLocked("LITE", true)).toBe(false);
+    expect(isLiteEditingLocked("FREE", true)).toBe(false);
+    expect(isLiteEditingLocked("PRO", true)).toBe(false);
   });
 
   it("does not lock before a plan is known", () => {
     expect(isLiteEditingLocked(null)).toBe(false);
     expect(isLiteEditingLocked(undefined)).toBe(false);
     expect(isLiteEditingLocked("")).toBe(false);
+  });
+
+  it("uses the same plan list as the Ripple editor pool", () => {
+    expect([...EDITING_UNLOCKED_PLANS].sort()).toEqual([...EDIT_REQUEST_ELIGIBLE_PLANS].sort());
+  });
+
+  it("no longer reads the boosted publish-routing table (source scan)", () => {
+    const source = readFileSync("lib/editor/lite-editing-lock.ts", "utf8");
+    expect(source).not.toMatch(/from\s+["']@\/lib\/plan\/publish-routing["']/);
+    expect(source).not.toContain("isExternalHandoffPlan(");
   });
 });
 
@@ -49,13 +58,13 @@ describe("applyLiteEditingLock", () => {
     expect(applyLiteEditingLock(editing, "LITE", false)).toEqual(editing);
   });
 
-  it("greys Editing for Lite and Free with the upgrade tooltip", () => {
+  it("greys Editing for Lite and Free with no editor, with the upgrade tooltip", () => {
     expect(applyLiteEditingLock(editing, "LITE", true)).toEqual({
       ...editing,
       locked: true,
       lockReason: LITE_EDITING_UPGRADE_TOOLTIP,
     });
-    expect(applyLiteEditingLock(editing, "FREE", true)).toEqual({
+    expect(applyLiteEditingLock(editing, "FREE", true, false)).toEqual({
       ...editing,
       locked: true,
       lockReason: LITE_EDITING_UPGRADE_TOOLTIP,
@@ -67,20 +76,9 @@ describe("applyLiteEditingLock", () => {
     expect(applyLiteEditingLock(editing, "MAX", true)).toEqual(editing);
   });
 
-  it("still greys the nav row for Lite, boosted deal or not", () => {
-    // ⛔ INVERTED 2026-08-27 with its sibling above. Was:
-    //   expect(applyLiteEditingLock(editing, "LITE", true, true)).toEqual(editing);
-    const locked = applyLiteEditingLock<{
-      name: string;
-      href: string;
-      locked?: boolean;
-      lockReason?: string;
-    }>(editing, "LITE", true, true);
-    expect(locked.locked).toBe(true);
-    expect(locked.lockReason).toBe(LITE_EDITING_UPGRADE_TOOLTIP);
-    // Greyed, never hidden: the row keeps its href so the creator can see what
-    // they would be upgrading for (owner, 2026-08-17, still standing).
-    expect(locked.href).toBe(editing.href);
+  it("leaves Editing unlocked for a Lite creator with an assigned editor", () => {
+    expect(applyLiteEditingLock(editing, "LITE", true, true)).toBe(editing);
+    expect(applyLiteEditingLock(editing, "FREE", true, true)).toBe(editing);
   });
 
   it("never locks a different nav item", () => {

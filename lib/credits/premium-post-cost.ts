@@ -1,6 +1,11 @@
 /**
  * lib/credits/premium-post-cost.ts — WHAT ONE POST COSTS, ON EITHER RAIL.
  *
+ * ⛔ ZERO ON EVERY RAIL SINCE 2026-10-21. Owner: *"disable the credits system
+ * except for editing"* / *"boosted posting no longer exists"*. Posting costs
+ * no credits, so both functions below answer 0 and no warm-up. The exports
+ * stay so their importers keep compiling until they drop them.
+ *
  * ═══ WHY THIS MODULE MOVED OUT OF A COMPONENT (2026-08-29) ═════════════════
  * `premiumPostTotalCredits` lived in `components/credits/ActionCostNote.tsx`, a
  * `"use client"` module. That was fine while a boosted deal had exactly one
@@ -45,9 +50,11 @@ export function premiumPostTotalCredits(
    *  (no such platform today, see free-platforms.ts), the total is 0. */
   selectedCount?: number,
 ): number | null {
+  void unitCredits;
+  void selectedCount;
   if (platformCount === null) return null;
-  if (selectedCount !== undefined && selectedCount > 0 && Math.trunc(platformCount) <= 0) return 0;
-  return unitCredits * Math.max(1, Math.trunc(platformCount));
+  // Posting costs no credits (2026-10-21).
+  return 0;
 }
 
 /** What a surface needs to render one rail's choice honestly. */
@@ -93,11 +100,7 @@ export function postRailCost(args: {
   readonly unitCredits: number;
   readonly platformCount: number | null;
 }): PostRailCost {
-  if (args.rail === "NORMAL") {
-    return { credits: 0, warmupIncluded: false };
-  }
-  return {
-    credits: premiumPostTotalCredits(args.unitCredits, args.platformCount),
-    warmupIncluded: true,
-  };
+  // Boosted posting has ended (2026-10-21): every rail is free and none
+  // includes the partner's warm-up.
+  return { credits: args.platformCount === null ? null : 0, warmupIncluded: false };
 }

@@ -96,11 +96,7 @@ import { grantCycleCreditsInTx } from "./cycle";
 import { allotmentPlan, CREDIT_EFFECTIVE_PLAN_SELECT } from "./effective-plan";
 import { postCreditEntryInTx } from "./ledger";
 import { monthlyCreditAllotment } from "./plans";
-import {
-  TRIAL_CREDIT_GRANT,
-  TRIAL_GRANT_EDITS,
-  TRIAL_GRANT_PLATFORM_POSTS,
-} from "./trial-grant";
+import { TRIAL_CREDIT_GRANT, TRIAL_GRANT_EDITS } from "./trial-grant";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
 
 export interface PlanActivationGrantResult {
@@ -299,14 +295,14 @@ export async function grantCreditsOnPlanActivation(
 }
 
 /**
- * ═══ THE TRIAL GRANT — ONE 30-CREDIT GRANT, ONCE PER ACCOUNT, EVER ═══════
+ * ═══ THE TRIAL GRANT — ONE 20-CREDIT GRANT (5 EDITS), ONCE PER ACCOUNT, EVER ═
  *
  * Owner ruling, 2026-08-31, verbatim: *"trial is run out of time"* / *"but
  * still issue credits"*. So the trial ENDS on the seven-day clock and only the
  * clock (`isTrialOver`, lib/trial-gate.ts), and the credits inside that window
  * are REAL currency: granted here, spent by `debitCreditsInTx`, shown by
  * /api/credits/balance. Running out of credits ends nothing — it only means no
- * more PAID actions (editing, boosted posting) until the clock runs out or the
+ * more edits from Ripple editors until the clock runs out or the
  * creator subscribes. Normal API posting is free on every plan and is never
  * touched by a balance.
  *
@@ -331,7 +327,7 @@ export async function grantCreditsOnPlanActivation(
  * deliberate and it is the strict reading of "idempotent": a second trial is
  * reachable through the operator paths (`app/api/admin/route.ts`'s trialDays
  * control, `restoreTrialAndClearFingerprints`), and a per-window key would let
- * an operator mint 30 credits per toggle. An operator who genuinely means to
+ * an operator mint 20 credits per toggle. An operator who genuinely means to
  * re-fund an account has `adjustCredits` (./adjust.ts), which is audited.
  *
  * ═══ CALLERS ══════════════════════════════════════════════════════════════
@@ -362,9 +358,7 @@ export async function grantTrialCredits(userId: string): Promise<TrialCreditGran
       refType: "TRIAL",
       refId: userId,
       idempotencyKey: `credit-trial-grant:${account.id}`,
-      memo:
-        `7-day MAX trial: ${TRIAL_GRANT_EDITS} edits + ` +
-        `${TRIAL_GRANT_PLATFORM_POSTS} boosted platform-posts = ${TRIAL_CREDIT_GRANT} credits`,
+      memo: `7-day MAX trial: ${TRIAL_GRANT_EDITS} edits = ${TRIAL_CREDIT_GRANT} credits`,
     });
     return {
       creditedNow: posted.duplicate ? 0 : TRIAL_CREDIT_GRANT,

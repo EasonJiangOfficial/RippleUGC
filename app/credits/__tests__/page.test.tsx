@@ -44,16 +44,15 @@ vi.mock("next/navigation", () => ({
 
 import CreditsPage from "@/app/credits/page";
 import { priceCredits } from "@/lib/credits/rates";
-import { CREDIT_PACKS, DEFAULT_PLATFORM_COUNT } from "@/lib/credits/packs";
-import { premiumPostTotalCredits } from "@/components/credits/ActionCostNote";
+import { CREDIT_PACKS } from "@/lib/credits/packs";
 import type { CreditBalanceView } from "@/components/credits/use-credit-balance";
 
 const METERED: CreditBalanceView = {
   metered: true,
   plan: "PRO",
   balanceCredits: 38,
-  monthlyAllotmentCredits: 90,
-  postCostCredits: priceCredits("PREMIUM_POST"),
+  monthlyAllotmentCredits: 56,
+  postCostCredits: 0,
   editCostCredits: priceCredits("EDIT"),
   accountStatus: "ACTIVE",
   currentCycleKey: "2026-08",
@@ -181,28 +180,26 @@ describe("it offers only what this runtime can charge for", () => {
   });
 });
 
+// ⛔ SPEC CHANGE 2026-10-21 (owner: "disable the credits system except for
+// editing"). Credits pay for edits only and posting is free, so the page
+// quotes the edit price and nothing else. The posting-price and platform
+// fan-out cases below were replaced, not loosened.
 describe("every price on the page is READ from the rate table", () => {
-  it("quotes the premium post and the edit at their table prices", async () => {
+  it("quotes the edit at its table price and says posting is free", async () => {
     stubFetch({ balance: METERED });
     const { container } = render(<CreditsPage />);
     await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
 
     const text = container.textContent ?? "";
-    // Derived, never literals — the point of the whole exercise.
-    expect(text).toContain(`costs ${priceCredits("PREMIUM_POST")} credits`);
     expect(text).toContain(`costs ${priceCredits("EDIT")} credits`);
+    expect(text).toMatch(/Posting is free/);
   });
 
-  it("⛔ never claims a premium post costs ONE credit — the old prose literal", async () => {
-    // The exact regression: the header said "1 credit is one post plus its
-    // warmup" while the ledger charged 2. Guarded by SHAPE, so it also catches
-    // the copy being retyped rather than only being reverted.
+  it("⛔ says nothing about boosted, premium, warm-up or a posting cost", async () => {
     stubFetch({ balance: METERED });
     const { container } = render(<CreditsPage />);
     await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
-
-    expect(container.textContent ?? "").not.toMatch(/1 credit is one post/i);
-    expect(priceCredits("PREMIUM_POST")).not.toBe(1);
+    expect(container.textContent ?? "").not.toMatch(/boost|premium|warm|per platform|platforms per post/i);
   });
 });
 
@@ -218,52 +215,24 @@ describe("balance visibility", () => {
     );
   });
 
-  /**
-   * ⬅️ REWRITTEN 2026-08-28. This case used to divide the balance by
-   * `postCostCredits`, i.e. by the PER-PLATFORM UNIT — so it asserted the
-   * defect: 38 credits read as "About 76 more premium posts" while the
-   * estimator on the SAME page priced a post at `DEFAULT_PLATFORM_COUNT`
-   * platforms. The count now goes through `premiumPostTotalCredits`, the
-   * shared formula the point of spend uses, and the expectation is derived
-   * from it rather than from the raw unit. No case was dropped; the arithmetic
-   * it pins changed because the arithmetic was wrong.
-   */
-  it("turns the balance into an ACTION count, at a REAL post price", async () => {
+  it("turns the balance into an EDIT count, at the wire's edit price", async () => {
     stubFetch({ balance: METERED });
     render(<CreditsPage />);
 
     await waitFor(() => expect(screen.getByTestId("credits-page-balance")).toBeTruthy());
-    const postTotal = premiumPostTotalCredits(
-      METERED.postCostCredits,
-      DEFAULT_PLATFORM_COUNT,
-    )!;
-    // 38 / (0.5 × 3) = 25 more 3-platform premium posts;
-    // 38 / (1.5 + 4) = 6 posted-and-edited videos.
     const text = screen.getByTestId("credits-page-balance").textContent ?? "";
-    expect(text).toContain(String(Math.floor(METERED.balanceCredits / postTotal)));
-    expect(text).toContain(
-      String(Math.floor(METERED.balanceCredits / (postTotal + METERED.editCostCredits))),
-    );
-    // ⛔ AND NOT THE ONE-PLATFORM FLOOR. Without this the case passes on the
-    // old, four-times-too-generous number the moment the fixture changes.
-    expect(text).not.toContain(
-      String(Math.floor(METERED.balanceCredits / METERED.postCostCredits)),
-    );
-    // The assumption is LABELLED, never baked in silently.
-    expect(text).toContain(`${DEFAULT_PLATFORM_COUNT} platforms`);
+    // 38 / 4 = 9 edits.
+    expect(text).toContain(`${Math.floor(METERED.balanceCredits / METERED.editCostCredits)} edits`);
+    expect(text).not.toMatch(/posts|platform/i);
   });
 
-  it("says plainly when the balance cannot buy another post", async () => {
-    // ⬅️ UPDATED 2026-08-12: balanceCredits was 1 when PREMIUM_POST was a flat
-    // 2-credit charge, genuinely unaffordable. Rate table v3 prices it at 0.5
-    // credits per platform, so 1 credit now buys two single-platform posts —
-    // the "cannot afford" floor moved to below `METERED.postCostCredits`.
-    stubFetch({ balance: { ...METERED, balanceCredits: 0, lowBalance: true } });
+  it("says plainly when the balance cannot buy another edit", async () => {
+    stubFetch({ balance: { ...METERED, balanceCredits: 3, lowBalance: true } });
     render(<CreditsPage />);
 
     await waitFor(() =>
       expect(screen.getByTestId("credits-page-balance").textContent).toMatch(
-        /not enough for another premium post/i,
+        /not enough for another edit/i,
       ),
     );
   });
@@ -432,22 +401,9 @@ describe("sizing", () => {
     stubFetch({ balance: METERED });
     render(<CreditsPage />);
     await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
-    // Page defaults: 8 videos, 4 edited, DEFAULT_PLATFORM_COUNT (3) platforms —
-    // v3 prices PREMIUM_POST per platform, so the quote must multiply by the
-    // assumed fan-out, not the old implicit single-platform unitCount.
-    const expected =
-      8 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) + 4 * priceCredits("EDIT");
+    // Page default: 4 edits.
     expect(screen.getByTestId("credits-estimate").textContent).toBe(
-      `${expected} credits / month`,
-    );
-  });
-
-  it("labels the platform assumption so the quote isn't silently single-platform", async () => {
-    stubFetch({ balance: METERED });
-    render(<CreditsPage />);
-    await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
-    expect(screen.getByTestId("credits-estimate-assumption").textContent).toContain(
-      `${DEFAULT_PLATFORM_COUNT} platforms`,
+      `${4 * priceCredits("EDIT")} credits / month`,
     );
   });
 });
@@ -460,95 +416,32 @@ describe("sizing", () => {
  * sliders go up to 300."* Both halves are asserted here: the track reaches it,
  * and the pack that gets the badge there can actually pay for the month.
  */
-describe("the heavy creator: 300 videos a month", () => {
-  const videosSlider = () =>
-    screen.getByLabelText("Videos a month") as HTMLInputElement;
-  const editedSlider = () =>
-    screen.getByLabelText("…of those, edited for you") as HTMLInputElement;
+describe("the heavy creator: 300 edits a month", () => {
+  const editsSlider = () => screen.getAllByLabelText("Edits a month")[0] as HTMLInputElement;
+  const setEdits = (n: number) =>
+    fireEvent.change(editsSlider(), { target: { value: String(n) } });
 
-  const setVideos = (n: number) =>
-    fireEvent.change(videosSlider(), { target: { value: String(n) } });
-  const setEdited = (n: number) =>
-    fireEvent.change(editedSlider(), { target: { value: String(n) } });
-
-  it("BOTH tracks reach 300 — a heavy creator never runs out of slider", async () => {
+  it("the track reaches 300", async () => {
     stubFetch({ balance: METERED });
     render(<CreditsPage />);
     await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
-
-    expect(videosSlider().max).toBe("300");
-    setVideos(300);
-    // The edited track is clamped to the videos track, so it only reaches 300
-    // once 300 videos are posted — which is exactly the ceiling case.
-    expect(editedSlider().max).toBe("300");
+    expect(editsSlider().max).toBe("300");
   });
 
-  it("300 posted AND 300 edited quotes the month and badges Agency", async () => {
+  it("300 edits quotes the month and badges Agency", async () => {
     stubFetch({ balance: METERED });
     render(<CreditsPage />);
     await waitFor(() => expect(screen.getByTestId("credit-pack-agency")).toBeTruthy());
 
-    setVideos(300);
-    setEdited(300);
-
-    const expected =
-      300 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) +
-      300 * priceCredits("EDIT");
-    await waitFor(() =>
-      expect(screen.getByTestId("credits-estimate").textContent).toBe(
-        `${expected} credits / month`,
-      ),
-    );
-    // The badge lives on exactly one card, and it is the only pack big enough.
-    expect(screen.getByTestId("credit-pack-agency").textContent).toMatch(
-      /covers your month/i,
-    );
-    expect(screen.getByTestId("credit-pack-studio").textContent).not.toMatch(
-      /covers your month/i,
-    );
-  });
-
-  it("300 posted with NOTHING edited still fits Studio — nobody is up-sold", async () => {
-    stubFetch({ balance: METERED });
-    render(<CreditsPage />);
-    await waitFor(() => expect(screen.getByTestId("credit-pack-studio")).toBeTruthy());
-
-    setVideos(300);
-    setEdited(0);
+    setEdits(300);
 
     await waitFor(() =>
       expect(screen.getByTestId("credits-estimate").textContent).toBe(
-        `${300 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT)} credits / month`,
+        `${300 * priceCredits("EDIT")} credits / month`,
       ),
     );
-    expect(screen.getByTestId("credit-pack-studio").textContent).toMatch(
-      /covers your month/i,
-    );
-    expect(screen.getByTestId("credit-pack-agency").textContent).not.toMatch(
-      /covers your month/i,
-    );
-  });
-
-  it("⛔ you cannot be quoted for editing more videos than you post", async () => {
-    stubFetch({ balance: METERED });
-    render(<CreditsPage />);
-    await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
-
-    setVideos(300);
-    setEdited(300);
-    // Dropping the videos count must drag the edited count down with it, or the
-    // page would quote "edit 300 of 20 videos" until the next interaction.
-    setVideos(20);
-
-    await waitFor(() =>
-      expect(screen.getByTestId("credits-estimate").textContent).toBe(
-        `${
-          20 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) +
-          20 * priceCredits("EDIT")
-        } credits / month`,
-      ),
-    );
-    expect(Number(editedSlider().value)).toBe(20);
+    expect(screen.getByTestId("credit-pack-agency").textContent).toMatch(/covers your month/i);
+    expect(screen.getByTestId("credit-pack-studio").textContent).not.toMatch(/covers your month/i);
   });
 });
 

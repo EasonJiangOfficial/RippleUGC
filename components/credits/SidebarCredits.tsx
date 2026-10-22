@@ -239,66 +239,21 @@ export function SidebarCredits({
   const readout = credits(balance.balanceCredits);
 
   /**
-   * What the next two actions cost. Read from the wire, never restated: these
-   * are `priceCredits("PREMIUM_POST")` and `priceCredits("EDIT")` resolved
-   * server-side from the versioned table the ledger charges against, so
-   * appending a rate version moves this line with it.
+   * What a credit buys. EDITING ONLY since 2026-10-21 (owner: *"disable the
+   * credits system except for editing"*). The edit price is read from the
+   * wire (`priceCredits("EDIT")`, resolved server-side), never restated.
+   * Posting is free, and the line says so: a price list that omits the free
+   * action makes the same claim by silence.
    *
-   * ⛳ THE UNIT IS PART OF THE PRICE. This read `Post 2 · Edit 4` — bare
-   * numbers with nothing naming what they are — while it was an inline row on
-   * a 240px rail, where a sentence would have wrapped to three lines under the
-   * meter. Owner, 2026-08-26: "this should say the cost". That width argument
-   * died when the costs moved into a FLOATING popover, which is sized by its
-   * own content and not by the rail, so the unit fits and now ships.
-   *
-   * `credits()` rather than a hard-coded plural: a rate table can price an
-   * action at exactly 1, and "1 credits" reads as a bug to the person seeing it.
-   *
-   * ⛳ ONE COST PER LINE, UNDER A "Costs:" LABEL (2026-08-31). The two prices
-   * used to be one run joined by a middot, which the rail wrapped mid-phrase —
-   * `Post 0.5 credits per` / `platform · Edit 4 credits`. Owner: *"this is
-   * formatted weirdly have a costs: then under that each of the costs on
-   * separate lines on hover over credits"*. The popover is sized by its own
-   * content (`w-max`), so each line stays whole.
-   *
-   * ⛳ "PER PLATFORM" IS PART OF THE PRICE TOO (fixed 2026-08-28). This read
-   * `Post 0.5 credits`, which is the PER-PLATFORM UNIT — not what a post
-   * costs. `PREMIUM_POST` has been priced per platform target since rate table
-   * v3, so a creator posting to four platforms is charged 2, four times the
-   * figure this rail quoted them. The rail cannot know the fan-out (it is not
-   * attached to any composer), so it does what `PremiumPostCostNote` does for
-   * a `null` platform count: state the RATE, which is true at every fan-out,
-   * rather than a total it cannot compute. Never re-add a bare unit here.
-   *
-   * ⛳ IT IS THE **BOOSTED** RAIL'S PRICE, AND IT SAYS SO (fixed 2026-09-05,
-   * QA journey-03). The line read `Post 0.5 credits per platform` — the label
-   * of an action, against the price of a DIFFERENT one. `postCostCredits` is
-   * `priceCredits("PREMIUM_POST")`, the boosted rail's coupled warmup+post;
-   * ordinary API posting is free on every plan and bounded by
-   * `PLAN_LIMITS[plan].postsPerDay`, which is what /credits says two clicks
-   * away on the same account. This rail is on EVERY creator screen, so the
-   * mislabel quoted a price for the thing a creator does most, everywhere,
-   * and contradicted the credits page. The free line ships beside it because
-   * a price list that omits the free action is the same claim by silence.
-   *
-   * ⚠️ "PREMIUM" IS RETIRED VOCABULARY. Owner, 2026-09-05: only *"boosted UGC
-   * deal"* and *"boosted posting"* — no premium anything. The wire field name
-   * `postCostCredits` and the rate key `PREMIUM_POST` are unchanged on
-   * purpose (renaming a wire contract in a copy fix makes the two
-   * indistinguishable in a bug report — the balance route's docblock makes
-   * that argument in full); what a creator READS is what changed.
+   * ⛳ ONE COST PER LINE, UNDER A "Costs:" LABEL (owner, 2026-08-31). The
+   * popover is sized by its own content (`w-max`), so each line stays whole.
    */
   const costLines = [
-    `Boosted post ${credits(balance.postCostCredits)} per platform`,
     `Edit ${credits(balance.editCostCredits)}`,
-    `Ordinary posting free`,
+    `Posting free`,
   ];
   const costs = `Costs:\n${costLines.join("\n")}`;
-  const costsSpoken = `A boosted post costs ${credits(
-    balance.postCostCredits,
-  )} per platform, an edit costs ${credits(
-    balance.editCostCredits,
-  )}, and ordinary posting is free`;
+  const costsSpoken = `An edit costs ${credits(balance.editCostCredits)}, and posting is free`;
 
   if (collapsed) {
     // Sane degrade, not a clipped bar: the figure survives, the meter and the
@@ -377,7 +332,7 @@ export function SidebarCredits({
         data-testid="sidebar-credits-costs"
         className={cn(
           // `w-max` rather than `inset-x-2`: the box is sized by its longest
-          // line, which is what keeps "Post 0.5 credits per platform" whole in
+          // line, which is what keeps each cost line whole in
           // a 240px rail. `max-w-[calc(100vw-2rem)]` is the only ceiling, so it
           // cannot run off a 390px viewport.
           "pointer-events-none absolute bottom-full left-2 z-20 mb-1.5",

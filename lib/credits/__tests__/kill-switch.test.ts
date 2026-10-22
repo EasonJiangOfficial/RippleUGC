@@ -45,9 +45,10 @@ beforeEach(() => {
  * credit-metered) so it no longer type-checks as a debit input. Nothing here
  * depends on WHICH action it is — only that the debit is real and funded.
  */
+// EDIT since 2026-10-21: it is the only action a new debit may charge.
 const POST = {
-  action: "PREMIUM_POST" as const,
-  refType: "SCHEDULED_POST_GROUP",
+  action: "EDIT" as const,
+  refType: "EDIT_REQUEST",
   refId: "g1",
 };
 

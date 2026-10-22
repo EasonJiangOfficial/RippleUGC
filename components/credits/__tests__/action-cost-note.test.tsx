@@ -128,201 +128,36 @@ describe("EditCostNote", () => {
   });
 });
 
-describe("PremiumPostCostNote", () => {
-  it("prices a LIVE boost per platform, from the wire, times the selection", async () => {
+// ⛔ SPEC CHANGE 2026-10-21 (owner: "disable the credits system except for
+// editing" / "boosted posting no longer exists"). Posting costs no credits on
+// any rail, so both posting notes render NOTHING, whatever they are handed.
+// The per-platform pricing cases they used to pin described a charge that no
+// longer exists.
+describe("posting cost notes (retired 2026-10-21)", () => {
+  it.each([
+    ["a live boost", { partnerRail: true, boostLive: true, platformCount: 3 }],
+    ["a pending boost", { partnerRail: true, boostLive: false, platformCount: 3 }],
+    ["a normal deal", { partnerRail: false, boostLive: false, platformCount: 2 }],
+  ] as const)("PremiumPostCostNote renders nothing for %s", async (_label, props) => {
     stubBalance(METERED);
-    render(
-      <PremiumPostCostNote partnerRail boostLive platformCount={3} />,
-    );
-    const note = await screen.findByTestId("premium-post-cost-note");
-    // The RATE and the TOTAL, both derived: 3 per platform, 3 platforms, 9.
-    expect(note.textContent).toContain("3 credits per platform");
-    expect(note.textContent).toContain("9 credits");
-    expect(note.textContent).toContain("3 platforms");
+    const { container } = render(<PremiumPostCostNote {...props} />);
+    await settle();
+    expect(container.textContent).toBe("");
   });
 
-  it("⛳ a FLAT per-post figure would be wrong, so the total tracks the count", async () => {
-    stubBalance(METERED);
-    const { rerender } = render(
-      <PremiumPostCostNote partnerRail boostLive platformCount={1} />,
-    );
-    expect(
-      (await screen.findByTestId("premium-post-cost-note")).textContent,
-    ).toContain("3 credits for the 1 platform");
-    rerender(
-      <PremiumPostCostNote partnerRail boostLive platformCount={4} />,
-    );
-    expect(
-      screen.getByTestId("premium-post-cost-note").textContent,
-    ).toContain("12 credits");
-  });
-
-  it("floors at one platform, so an empty selection never quotes zero", async () => {
-    stubBalance(METERED);
-    render(<PremiumPostCostNote partnerRail boostLive platformCount={0} />);
-    const note = await screen.findByTestId("premium-post-cost-note");
-    expect(note.textContent).toContain("3 credits for the 1 platform");
-    expect(note.textContent).not.toContain("0 credits");
-  });
-
-  it("a Snapchat-only selection is priced as one platform, never free (owner 2026-10-19)", async () => {
-    stubBalance(METERED);
-    render(<PremiumPostCostNote partnerRail boostLive platformCount={1} selectedCount={1} />);
-    const note = await screen.findByTestId("premium-post-cost-note");
-    expect(note.textContent).toContain("3 credits for the 1 platform");
-    expect(note.textContent).not.toMatch(/no credits|free/i);
-  });
-
-  it("quotes the per-platform RATE alone when the count is unknowable", async () => {
-    stubBalance(METERED);
-    render(
-      <PremiumPostCostNote partnerRail boostLive platformCount={null} />,
-    );
-    const note = await screen.findByTestId("premium-post-cost-note");
-    expect(note.textContent).toContain("3 credits per platform");
-    expect(note.textContent).toMatch(/taken when it is scheduled/);
-  });
-
-  it("⛳ a PENDING boost is charged nothing, and the note says so", async () => {
-    // `isPartnerRailCampaign` is true here (the deal is on the rail and wears
-    // the mark) but the server stamps the premium rail from `fulfilment ===
-    // BOOSTED`, so this post goes out free. Quoting a price would be a lie.
-    stubBalance(METERED);
-    render(
-      <PremiumPostCostNote partnerRail boostLive={false} platformCount={3} />,
-    );
-    const note = await screen.findByTestId("premium-post-cost-note");
-    expect(note.textContent).toMatch(/costs nothing/i);
-    expect(note.textContent).not.toContain("9 credits");
-    // …and it still says what it WILL cost, so the pending state is legible
-    // rather than merely free.
-    expect(note.textContent).toContain("3 credits per platform");
-  });
-
-  it("says nothing on a normal deal — API posting is free on every plan", async () => {
+  it("PremiumPostCostSuffix puts no charge on any button", async () => {
     stubBalance(METERED);
     const { container } = render(
-      <PremiumPostCostNote
-        partnerRail={false}
-        boostLive={false}
-        platformCount={3}
-      />,
+      <PremiumPostCostSuffix partnerRail boostLive platformCount={4} selectedCount={4} />,
     );
     await settle();
     expect(container.textContent).toBe("");
   });
 
-  it("SPEC Q8 — no figure on a plan outside the credit system", async () => {
-    stubBalance({ metered: false, plan: "LITE" });
-    const { container } = render(
-      <PremiumPostCostNote partnerRail boostLive platformCount={3} />,
-    );
-    await settle();
-    expect(container.textContent).toBe("");
-  });
-});
-
-/**
- * ⛳ THE BUTTON'S OWN FIGURE. Owner, a SECOND time: *"On boosted campaigns the
- * schedule button on the planner slide out should mention the credits. I don't
- * understand why this is not fixed yet. I already told you about this"*.
- *
- * The first fix put the sentence ABOVE the button and left the button bare, so
- * the guard here is deliberately the pair that drifts: what the LABEL says and
- * what the BILLING module says the press will take. `priceCredits` is called
- * for real — no literal 0.5 anywhere — and the wire figure is a wrong-on-
- * purpose rate so a hard-coded component number cannot pass this.
- */
-describe("PremiumPostCostSuffix — the label agrees with the billing module", () => {
-  for (const platforms of [1, 4]) {
-    it(`live boost, ${platforms} platform(s): the label equals priceCredits × targets`, async () => {
-      stubBalance(METERED);
-      render(
-        <PremiumPostCostSuffix
-          partnerRail
-          boostLive
-          platformCount={platforms}
-        />,
-      );
-      const label = await screen.findByTestId("premium-post-cost-label");
-      // What the SERVER will charge, computed the way the charge path does:
-      // the rate table's unit price times this post's target count.
-      const owed =
-        priceCredits("PREMIUM_POST", 1) * platforms;
-      // …and what the label shows, scaled from the (deliberately wrong) wire
-      // unit price so the two are the same FORMULA, not the same constant.
-      const shown = METERED.metered ? METERED.postCostCredits * platforms : 0;
-      expect(label.textContent).toContain(credits(shown));
-      expect(
-        premiumPostTotalCredits(priceCredits("PREMIUM_POST", 1), platforms),
-      ).toBe(owed);
-    });
-  }
-
-  it("floors at one platform — an empty selection never labels the button 0", async () => {
-    stubBalance(METERED);
-    render(<PremiumPostCostSuffix partnerRail boostLive platformCount={0} />);
-    const label = await screen.findByTestId("premium-post-cost-label");
-    expect(label.textContent).toContain("3 credits");
-    expect(label.textContent).not.toContain("0 credits");
-  });
-
-  it("a Snapchat-only selection labels the button with its price, never Free", async () => {
-    stubBalance(METERED);
-    render(<PremiumPostCostSuffix partnerRail boostLive platformCount={1} selectedCount={1} />);
-    const label = await screen.findByTestId("premium-post-cost-label");
-    expect(label.textContent).toContain("3 credits");
-    expect(label.textContent).not.toContain("Free");
-  });
-
-  it("⛳ a PENDING boost puts NO charge on the button", async () => {
-    stubBalance(METERED);
-    const { container } = render(
-      <PremiumPostCostSuffix
-        partnerRail
-        boostLive={false}
-        platformCount={4}
-      />,
-    );
-    await settle();
-    expect(container.textContent).toBe("");
-  });
-
-  it("an unboosted deal puts NO charge on the button", async () => {
-    stubBalance(METERED);
-    const { container } = render(
-      <PremiumPostCostSuffix
-        partnerRail={false}
-        boostLive={false}
-        platformCount={4}
-      />,
-    );
-    await settle();
-    expect(container.textContent).toBe("");
-  });
-
-  it("SPEC Q8 — no figure on the button for a plan outside the credit system", async () => {
-    stubBalance({ metered: false, plan: "LITE" });
-    const { container } = render(
-      <PremiumPostCostSuffix partnerRail boostLive platformCount={4} />,
-    );
-    await settle();
-    expect(container.textContent).toBe("");
-  });
-
-  it("a HELD post is charged at APPROVE, and the sentence says so", async () => {
-    stubBalance(METERED);
-    render(
-      <PremiumPostCostNote
-        partnerRail
-        boostLive
-        platformCount={2}
-        chargedOnApproval
-      />,
-    );
-    const note = await screen.findByTestId("premium-post-cost-note");
-    expect(note.textContent).toContain("6 credits");
-    expect(note.textContent).toMatch(/taken when it is approved/);
-    expect(note.textContent).not.toMatch(/taken when it is scheduled/);
+  it("the shared total is 0 for any known fan-out, null only when unknowable", () => {
+    expect(premiumPostTotalCredits(priceCredits("EDIT"), 4)).toBe(0);
+    expect(premiumPostTotalCredits(0.5, 1, 1)).toBe(0);
+    expect(premiumPostTotalCredits(0.5, null)).toBeNull();
+    expect(credits(0)).toBe("0 credits");
   });
 });

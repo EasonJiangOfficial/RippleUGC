@@ -102,11 +102,16 @@ describe("OWNER SPEC Q8 — a LITE creator sees NOTHING", () => {
 });
 
 describe("a metered creator's balance", () => {
-  it("shows the balance, the post price and the monthly allotment", () => {
-    render(<CreditBalanceCard balance={METERED} />);
+  // ⬅️ MOVED 2026-10-21: credits pay for editing only, so the card shows the
+  // edit price and says posting is free; no posting price appears.
+  it("shows the balance, the edit price and the monthly allotment", () => {
+    const { container } = render(<CreditBalanceCard balance={METERED} />);
     expect(screen.getByTestId("credit-balance-amount").textContent).toBe("42 credits");
     expect(screen.getByText(/100 credits/)).toBeTruthy();
-    expect(screen.getAllByText(/1 credit\b/).length).toBeGreaterThan(0);
+    expect(screen.getByText("One edit")).toBeTruthy();
+    expect(screen.getAllByText(/4 credits/).length).toBeGreaterThan(0);
+    expect(container.textContent).toMatch(/Posting is free/);
+    expect(container.textContent).not.toMatch(/boost|premium|per platform|A post costs/i);
   });
 
   it("tells the creator unused plan credits expire and bought credits stay", () => {
@@ -123,7 +128,9 @@ describe("a metered creator's balance", () => {
   });
 
   it("OWNER SPEC Q6 — a LOW balance surfaces the top-up BEFORE the creator composes", () => {
-    render(<CreditBalanceCard balance={{ ...METERED, balanceCredits: 3, lowBalance: true }} />);
+    // 5 credits: low, yet still one edit's worth (the edit price is 4 since
+    // credits became editing-only on 2026-10-21; 3 would read as "out").
+    render(<CreditBalanceCard balance={{ ...METERED, balanceCredits: 5, lowBalance: true }} />);
     expect(screen.getByTestId("credit-balance-buy")).toBeTruthy();
     expect(screen.getByText(/running low/i)).toBeTruthy();
   });

@@ -12,6 +12,9 @@
  *        (`canUseEditing` → the named-editor HAND_OFF succeeds, the queue lists
  *        the job). Owner 2026-09-04: "Editing is only included in the Pro and
  *        Max plans." One rule, two answers.
+ *        ⬅️ SPEC CHANGE 2026-10-21. Owner: "only availbe on max and pro plan
+ *        unless assigned an editor". The two must still agree, but on the
+ *        other answer: the assignment now ADMITS the LITE creator on both.
  *   -02  `User.autoEditingEnabled = false` is honoured by /editing (redirect
  *        to /posts/create) and by GET /api/creator/editing-queue (visible:false)
  *        and by NO submit path: `createEditRequest` charges 4 credits and fans
@@ -92,13 +95,16 @@ describe("editing-intake-01 — the LITE lock and the send-clips gate must agree
     expect(canUseEditing("LITE", false)).toBe(false);
   });
 
-  it("editing-intake-01 — a LITE creator WITH an assigned editor is locked by the page and admitted by the API", () => {
-    // The page (lib/editor/require-lite-editing.ts) redirects on this:
-    expect(isLiteEditingLocked("LITE")).toBe(true);
-    // …while PATCH /api/posts/[id] HAND_OFF (app/api/posts/[id]/route.ts) and
-    // GET /api/creator/editing-queue gate on THIS, which says yes. INVARIANT:
-    // a plan the page locks out of editing cannot hand clips to an editor.
-    expect(canUseEditing("LITE", true)).toBe(false);
+  it("editing-intake-01 — a LITE creator WITH an assigned editor is admitted by both (owner, 2026-10-21)", () => {
+    // INVARIANT (unchanged): the page lock and the HAND_OFF gate give ONE
+    // answer. The answer moved: an assignment unlocks any plan.
+    expect(isLiteEditingLocked("LITE", true)).toBe(false);
+    expect(canUseEditing("LITE", true)).toBe(true);
+    for (const plan of ["FREE", "LITE", "PRO", "MAX", "ADMIN"] as const) {
+      for (const assigned of [true, false]) {
+        expect(canUseEditing(plan, assigned)).toBe(!isLiteEditingLocked(plan, assigned));
+      }
+    }
   });
 });
 
@@ -134,9 +140,9 @@ describe("editing-intake-03 — the trial cap counts only edits raised ON the tr
       trialDecisionMade: false,
       ...({ creatorTrialGrantedAt: new Date(Date.now() - 86_400_000) } as object),
     });
-    // The trial's own funding, derived — 30 since the owner's 2026-09-06
-    // "5 boosted posts across 4 platforms". A typed 27.5 here described a
-    // grant no trial receives any more.
+    // The trial's own funding, derived — 20 (five edits) since the owner's
+    // 2026-10-21 "trial 20". A typed figure here would describe a grant no
+    // trial receives any more.
     await fake.seedCredits(id, TRIAL_CREDIT_GRANT);
     for (let i = 0; i < oldEdits; i++) {
       fake.editRequests.set(`old_${id}_${i}`, {

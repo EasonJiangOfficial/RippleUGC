@@ -12,10 +12,9 @@
  * contextually from `components/editing/PostEditRequestPanel.tsx` and sits in
  * bookmarks. Same shape as app/analytics/page.tsx → /dashboard.
  *
- * ⚠️ NO GUARD HERE, ON PURPOSE. `app/auto-edit/layout.tsx` used to run
- * `redirectIfLiteEditingLocked`; /editing runs that SAME gate plus
- * `requireEditingAccess`, so bouncing there loses nothing and keeps one place
- * where the editing access rules live.
+ * ⚠️ NO GUARD HERE, ON PURPOSE. /editing runs `requireEditingAccess` (an
+ * assigned editor on any plan, or PRO / MAX / ADMIN), so bouncing there loses
+ * nothing and keeps one place where the editing access rules live.
  */
 import { redirect } from "next/navigation";
 

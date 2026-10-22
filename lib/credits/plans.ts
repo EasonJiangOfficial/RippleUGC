@@ -3,8 +3,9 @@
  *
  * Owner spec Q8 (verbatim: "LITE isn't credit-metered at all"), and the
  * 2026-08-08 pricing ladder, which RE-DERIVED the allotments Q7 had set by hand
- * ("lite is 0, pro 100, max 500" → LITE 0, PRO 90, MAX 190). See
- * {@link MONTHLY_CREDIT_ALLOTMENT} for the arithmetic and why it changed.
+ * ("lite is 0, pro 100, max 500" → LITE 0, PRO 90, MAX 190), then the
+ * 2026-10-21 editing-only reset (PRO 56, MAX 80). See
+ * {@link MONTHLY_CREDIT_ALLOTMENT} for the arithmetic.
  *
  * ═══ THE SINGLE MOST IMPORTANT RULE IN THIS FILE ═══════════════════════════
  * LITE's "0 credits" IS NOT A ZERO BALANCE. LITE is OUTSIDE the credit system
@@ -71,91 +72,27 @@ export type CreditMeteredPlan = (typeof CREDIT_METERED_PLANS)[number];
 /**
  * Monthly allotment per metered plan.
  *
- * ═══ FINAL 2026-08-08 NUMBERS. DERIVED FROM REAL COSTS, NOT CHOSEN ═════════
- * They REPLACE spec Q7's "lite is 0, pro 100, max 500" (2026-07-30). Q7 was
- * written before a credit had a cash value, before the partner's costs were
- * known, and while API posting was still metered. All three changed.
+ * ═══ 2026-10-21 NUMBERS. CREDITS PAY FOR EDITING ONLY ═════════════════════
+ * Owner, 2026-10-21, verbatim: *"disable the credits system except for
+ * editing, still allow it for that"*; credit amounts *"Pro 56 / Max 80"*.
+ * Boosted posting and boosted deals are gone, so EDIT is the only action a
+ * credit buys and nothing is subtracted before the credits.
  *
- *   what the owner pays        premium post, PER PLATFORM  $0.20   (partner —
- *                                unchanged since 2026-08-11's correction from a
- *                                mistaken flat $1.20/post; see
- *                                lib/credits/rates.ts v3, 2026-08-12, which
- *                                priced PREMIUM_POST per platform at 0.5
- *                                credits instead of flat)
- *                              boosted campaign            $25.00 / month
- *                              an edit                     $3.50   (editor —
- *                                EDITOR_PAY_RATE_CENTS_V3, lib/editor/earnings.ts)
- *   what a credit buys         premium post     = 0.5 credits/platform → $0.40 / credit (CONSTANT — was a
- *                                                                          $0.265–$0.40 RANGE under the old flat 2-credit price)
- *                              edit             = 4 credits  →  $0.875 / credit
- *                              boosted campaign = 30 credits →  $0.167 / credit
- *                                (v3, owner 2026-08-26; was 50 credits → $0.500)
+ *   editor pay per edit   $3.50 (EDITOR_PAY_RATE_CENTS_V3, lib/editor/earnings.ts)
+ *   credits per edit      4     (EDIT, lib/credits/rates.ts)
+ *   cost of one credit    $3.50 / 4 = $0.875
  *
- * ⚠️ SIZED AGAINST THE **WORST CASE**, WHICH IS EDITING. Credits are fungible,
- * so the binding constraint is a customer who spends the entire allotment on
- * edits at $0.875/credit — the most expensive credit in the table. Sizing
- * against the cheaper actions would price the plan for the behaviour we hope
- * for instead of the behaviour we sold:
+ *   PRO   70% of $69 = $48.30   / 0.875 = 55.2  → rounded up to 56 credits
+ *         = 14 edits; cost 14 x $3.50 = $49.00; margin ($69 - $49) / $69 = 29%
+ *   MAX   70% of $99 = $69.30   / 0.875 = 79.2  → rounded up to 80 credits
+ *         = 20 edits; cost 20 x $3.50 = $70.00; margin ($99 - $70) / $99 = 29%
  *
- *   PRO  $149 − $25  (1 included boosted campaign) − 90 × $0.875  = **$45**
- *        → a 30% FLOOR; ~49% on realistic usage (a mix, not all edits)
- *   MAX  $349 − $75  (3 included boosted campaigns) − 190 × $0.875 = **$108**
- *        → a 31% FLOOR; ~47% realistic
+ *   Yearly worst case (every credit spent on edits, billed per month):
+ *   PRO   $49/mo - $49.00 = $0     → 0%  floor
+ *   MAX   $79/mo - $70.00 = $9     → 11% floor
  *
- * ⚠️ THE FLOOR DID NOT MOVE WHEN THE POST COST WAS CORRECTED, AND THAT IS THE
- * WHOLE POINT OF SIZING AGAINST EDITING. Discovering on 2026-08-11 that a
- * premium post costs $0.53 rather than $1.20 improved the REALISTIC figures by
- * ~3 points and left both FLOORS untouched at 30/31% — because the floor is
- * defined by an all-edits customer, and editing did not change. Anyone hoping a
- * cheaper post buys room for a bigger allotment should read that twice: it does
- * not. The allotment is capped by `EDIT`, and only an `EDIT` reprice moves it.
- *
- * What the allotments actually buy, for a human reading a pricing page:
- *   PRO   90 credits = 20 fully-premium single-platform videos (0.5 post +
- *                    4 edit = 4.5 each) OR 22 edits OR 180 single-platform
- *                    premium posts (fewer if posting to more than one)
- *   MAX  190 credits = 42 fully-premium single-platform videos OR 47 edits
- *                    OR 380 single-platform premium posts
- *
- * ⚠️ THE INCLUDED BOOSTED CAMPAIGNS ARE SUBTRACTED BEFORE THE CREDITS, and that
- * ordering is the arithmetic, not presentation: a bundled campaign is $25/month
- * of cost the plan carries whether or not the customer spends a single credit.
- * Re-bundling or un-bundling one moves the floor by 17 points on PRO. See
- * lib/plan/boosted-campaigns.ts, where the inclusion counts live.
- *
- * ⚠️ A CREDIT IS NOT A POST. The API rail — Post-for-Me, every plan — costs NO
- * credits at all and is bounded only by `PLAN_LIMITS[plan].postsPerDay` (40/60/
- * 100). These credits buy PREMIUM posts, EDITS and EXTRA BOOSTED CAMPAIGNS. A
- * reader who divides the allotment by a post price to sanity-check a tier's
- * volume is reading the wrong rail.
- *
- * ═══ 📌 THE KNOWN LEVERS — RECORDED SO LEAVING THEM IS A DECISION ══════════
- * ⚠️ 2026-08-12 UPDATE — PREMIUM_POST'S LEVER CHANGED SHAPE, NOT JUST NUMBER.
- * Rate table v3 (owner: "0.5 credits for each platform so when they de-select
- * platforms to post on, it charges them less") replaced the flat 2-credit
- * charge with 0.5 credits PER PLATFORM. Margin on that action is now a
- * CONSTANT 60% at every fan-out (was a 74%-typical/60%-worst RANGE under the
- * flat price — see lib/credits/rates.ts's header) — so "reprice PREMIUM_POST"
- * is no longer a single lever that trades off against a fan-out ceiling; it
- * moves the SAME percentage at every platform count. Neither allotment nor
- * either floor changed: 90/4 and 190/4 (the all-edits worst case) are
- * unaffected by anything about PREMIUM_POST's shape.
- *
- * The one lever that still exists, unchanged from before:
- *
- *   EDIT 4 → 5           takes editing from 12.5% to 30% — the only genuinely
- *                        thin item in the table, and the one that caps every
- *                        allotment. Would raise the ceiling that holds a ~31%
- *                        floor from 90 → 124 credits (PRO) and 190 → 267 (MAX).
- *                        Costs the customer $1 more per edit; the editor's
- *                        $3.50 is unaffected either way.
- *
- * The owner reviewed the corrected costs on 2026-08-11 and chose to change
- * NOTHING about EDIT or the allotments; the 2026-08-12 per-platform change to
- * PREMIUM_POST is a proportional-pricing feature, not a margin lever, and left
- * both floors exactly where they were. Recorded with the arithmetic so that
- * holding still reads as a decision rather than an oversight. Also in
- * docs/plans/ripple-v2-spec-decisions.md.
+ * ⚠️ A CREDIT IS NOT A POST. Posting costs no credits on any plan and is bounded
+ * only by `PLAN_LIMITS[plan].postsPerDay`.
  *
  * There is NO `LITE: 0` entry, on purpose — see the file header. A `Record`
  * covering only the metered plans makes "what is LITE's allotment?" a type
@@ -163,8 +100,8 @@ export type CreditMeteredPlan = (typeof CREDIT_METERED_PLANS)[number];
  */
 export const MONTHLY_CREDIT_ALLOTMENT: Readonly<Record<CreditMeteredPlan, number>> =
   Object.freeze({
-    PRO: 90,
-    MAX: 190,
+    PRO: 56,
+    MAX: 80,
   });
 
 /**
@@ -199,19 +136,18 @@ export function isCreditMeteredPlan(plan: Plan): plan is CreditMeteredPlan {
  * no balance card, no ledger, no cost on the Schedule button, no debit. The
  * owner reversed that half. A trialing creator now:
  *
- *   · is GRANTED 30 credits when the trial starts (`grantTrialCredits`,
- *     ./activation.ts — five edits plus fifteen boosted platform-posts,
- *     derived in ./trial-grant.ts, never typed);
- *   · SPENDS them — `debitCreditsInTx` charges EDIT and PREMIUM_POST for real
- *     (its check 0b is now a tombstone comment, not a branch);
+ *   · is GRANTED 20 credits when the trial starts (`grantTrialCredits`,
+ *     ./activation.ts — five edits, derived in ./trial-grant.ts, never typed);
+ *   · SPENDS them — `debitCreditsInTx` charges EDIT for real (its check 0b is
+ *     now a tombstone comment, not a branch);
  *   · SEES them — /api/credits/balance reports `{ metered: true }` with real
- *     numbers, and `PremiumPostCostSuffix` renders the cost on Schedule.
+ *     numbers.
  *
  * ⛔ RUNNING OUT OF CREDITS DOES NOT END THE TRIAL. The seven-day clock is the
  * only ending, and it lives in exactly one predicate — `isTrialOver`
  * (lib/trial-gate.ts). Nothing here, and nothing downstream of here, may ever
  * become a second ending. A trialing account at zero credits simply cannot buy
- * the PAID actions (editing, boosted posting) until the clock runs out or it
+ * the PAID action (editing) until the clock runs out or it
  * subscribes; normal API posting is free on every plan and is never gated on a
  * balance. The owner has reversed himself on this twice — the clock is the
  * current and final ruling.
