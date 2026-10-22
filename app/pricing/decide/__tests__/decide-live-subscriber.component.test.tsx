@@ -2,7 +2,7 @@
 /**
  * ═══ THE MERGE-DAY BLOCKER, ASSERTED FROM THE SCREEN ══════════════════════
  *
- * `/pricing/decide` posts to `/api/pricing/decision/{lite,pro,max}`. All three
+ * `/pricing/decide` posts to `/api/pricing/decision/{pro,max}` (Lite is off sale since 2026-10-21). All three
  * routes used to answer a live subscriber with `409 "Already subscribed"`, and
  * this page turned that into `router.replace("/dashboard")`. So every one of
  * the 38 still-subscribed merge-day users, and the 24 Creator Catalyst members
@@ -118,8 +118,10 @@ describe("/pricing/decide serves a live subscriber instead of bouncing them", ()
     });
     render(<PricingDecidePage />);
 
-    const lite = await screen.findByRole("button", { name: "Continue with Lite" });
-    await userEvent.click(lite);
+    // ⬅️ 2026-10-21: the step down is to Pro now; Lite is off sale.
+    const pro = await screen.findByRole("button", { name: "Downgrade to Pro" });
+    await userEvent.click(pro);
+    expect(screen.queryByRole("button", { name: /lite/i })).toBeNull();
 
     await waitFor(() =>
       expect(screen.getByText(/Changing to a smaller plan happens in billing/)).toBeTruthy(),
@@ -137,7 +139,7 @@ describe("/pricing/decide serves a live subscriber instead of bouncing them", ()
     render(<PricingDecidePage />);
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Continue with Lite" }),
+      await screen.findByRole("button", { name: "Downgrade to Pro" }),
     );
 
     await waitFor(() =>

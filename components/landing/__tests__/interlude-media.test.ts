@@ -43,7 +43,7 @@ const ASSETS = [
   // gif on the auto warmup and posting" — the flame moved to `posting` and
   // `editing` is the earlier still again, so it is the WebP and nothing else.
   { file: "editing", key: "editing", animated: false },
-  { file: "posting", key: "warmupPosting", animated: true },
+  { file: "posting", key: "posting", animated: true },
 ] as const;
 
 describe("the three feature pictures are on disk, in the formats the element asks for", () => {

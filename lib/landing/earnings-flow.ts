@@ -30,30 +30,27 @@
  * cite a document to justify changing one.
  *
  * ═══ WHICH LEGS RIPPLE ACTUALLY AUTOMATES ══════════════════════════════════
- * Owner: *"auto-editing, auto-posting, auto-warm-up, and ideation"*. FILMING
- * IS NOT ON THAT LIST and never silently joins it — a human still points a
- * camera at something. So the honest saving is EDIT + POST + IDEATE, and FILM
- * survives into the "with Ripple" column.
+ * Auto-editing, auto-posting and ideation. FILMING IS NOT ON THAT LIST and
+ * never silently joins it — a human still points a camera at something. So
+ * the honest saving is EDIT + POST + IDEATE, and FILM survives into the "with
+ * Ripple" column.
  *
- * ═══ WARM-UP IS A FIFTH SAVING, AND IT IS NOT PER VIDEO ════════════════════
- * Owner, 2026-09-01: *"warmup is like 10 mins per account that itd usually
- * take"*. Until then this module asserted auto-warm-up "contributes ZERO saved
- * minutes ... nobody was doing it by hand", which the owner has now
- * contradicted with a figure. {@link WARMUP_MINUTES_PER_ACCOUNT} is that
- * figure and {@link warmupAccountsForPlan} is how many accounts a plan warms.
- *
- * ⚠️ IT IS DELIBERATELY OUTSIDE THE PER-VIDEO ARITHMETIC. Warm-up is spent on
- * ACCOUNTS, not on videos, so folding it into `minutesSavedPerVideo` would
- * multiply an account cost by a video count and inflate every headline on the
- * page. It is reported as its own monthly figure and it buys no extra videos.
- * ⛔ Do not roll it into `minutesSavedPerVideo`.
+ * ⬅️ AUTO-WARM-UP IS GONE (owner, 2026-10-21: *"boosted posting no longer
+ * exists"*). Warm-up was the boosted rail's phone farm, so no plan warms an
+ * account and the model credits no warm-up minutes on any tier.
  */
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 // `import type` only — erased at compile time, so this does NOT create a
 // runtime cycle with lib/pricing-display.ts, which imports this module's
 // arithmetic. Do not turn it into a value import.
 import type { SoldTier } from "@/lib/pricing-display";
+
+/**
+ * Every tier the MODEL computes for: the tiers on sale, plus `lite` (existing
+ * Lite subscribers keep their plan) and `free` (a lapsed trial). Written as a
+ * union with `SoldTier` so it holds whether or not `lite` is still on sale.
+ */
+export type ModelTier = "free" | "lite" | SoldTier;
 
 /**
  * ═══ THE MONTH, AND THE WEEK — DECIDED ONCE, USED EVERYWHERE ═══════════════
@@ -115,22 +112,13 @@ export type VideoLeg = (typeof VIDEO_LEGS)[number];
  */
 export const AUTOMATED_LEGS: readonly VideoLeg[] = ["edit", "post", "ideate"];
 
-/**
- * What the reveal is allowed to name as automated, in the owner's words.
- *
- * `auto-warm-up` is here and NOT in {@link AUTOMATED_LEGS}, and that is now a
- * statement about UNITS rather than about value: it saves real time — about
- * {@link WARMUP_MINUTES_PER_ACCOUNT} minutes an ACCOUNT — and a per-video list
- * is the wrong place to spend it. `leg: null` is what marks the one entry the
- * reveal must label per-account instead of per-video.
- */
+/** What the reveal is allowed to name as automated, in the owner's words. */
 export const AUTOMATED_CAPABILITIES: readonly {
   label: string;
-  leg: VideoLeg | null;
+  leg: VideoLeg;
 }[] = [
   { label: "Auto-editing", leg: "edit" },
   { label: "Auto-posting", leg: "post" },
-  { label: "Auto-warm-up", leg: null },
   { label: "Ideation", leg: "ideate" },
 ];
 
@@ -339,10 +327,9 @@ export function videosPerDealPerDay(
 }
 
 /**
- * How many deals this plan can carry. Pro is the hard 5-deal cap. Max is
- * unlimited, so the number is the same 10-deal illustration
- * {@link computeDealCapacityProjection} already uses — or their own count
- * when they already run more than ten.
+ * How many deals this plan can carry: its own `PLAN_LIMITS[plan].campaigns`.
+ * An uncapped tier (none is sold today) falls back to the modelled
+ * illustration {@link computeDealCapacityProjection} uses, or their own count.
  */
 export function potentialDealsForPlan(
   plan: SoldTier,
@@ -408,90 +395,13 @@ export function dealScaledMonthlyIncome(
  * reason its ceiling is a fraction of PRO's, and it is a truthful reason.
  */
 export const PLAN_AUTOMATED_LEGS: Readonly<
-  Record<"free" | SoldTier, readonly VideoLeg[]>
+  Record<ModelTier, readonly VideoLeg[]>
 > = Object.freeze({
   free: [],
   lite: ["post"],
   pro: AUTOMATED_LEGS,
   max: AUTOMATED_LEGS,
 });
-
-/**
- * Minutes it takes to warm ONE account up by hand.
- *
- * Owner, 2026-09-01, verbatim: *"warmup is like 10 mins per account that itd
- * usually take"*. That is the whole provenance. ⛔ Do not "refine" it from a
- * document; the same warning applies here as to every other constant in this
- * module (see the module header).
- */
-export const WARMUP_MINUTES_PER_PLATFORM_PER_DAY = 10;
-export const WARMUP_PLATFORMS_PER_ACCOUNT_SET = 4;
-
-/**
- * How many accounts a plan's auto-warm-up covers in a month.
- *
- * ⚠️ DERIVED FROM THE ENTITLEMENT SOURCE OF TRUTH, NEVER TYPED HERE. "Warm-up"
- * in this product is the partner's phone farm, and it rides on BOOSTED UGC
- * Deals (lib/plan/boosted-campaigns.ts, and the tombstone on `warmupsPerDay`
- * in lib/plan-features.ts). So the count of account sets a plan warms for free
- * IS {@link INCLUDED_BOOSTED_CAMPAIGNS}: LITE 0, PRO 1, MAX 3. That is also
- * exactly the owner's *"lite doesnt have warmup or editing"* — LITE reaches
- * neither the credit system nor the premium rail, so its warm-up saving is
- * structurally zero rather than zero by assertion.
- *
- * `ponytail: one warmed account set per included Deal.` The repo has no
- * accounts-per-Deal constant (the boosted handles are admin-set per campaign),
- * so this models one. If that number is ever established, it multiplies here
- * and nowhere else.
- */
-export function warmupAccountsForPlan(plan: "free" | SoldTier): number {
-  const included =
-    INCLUDED_BOOSTED_CAMPAIGNS[
-      plan.toUpperCase() as keyof typeof INCLUDED_BOOSTED_CAMPAIGNS
-    ];
-  return Number.isFinite(included) ? included : 0;
-}
-
-/** Minutes of hand warm-up this plan removes in a month. Zero on LITE. */
-export function warmupMinutesSavedPerMonth(
-  plan: "free" | SoldTier,
-  activeAccountSets = warmupAccountsForPlan(plan),
-  boostedAccountSets = activeAccountSets,
-): number {
-  const handledSets = Math.min(
-    Math.max(0, Math.round(activeAccountSets)),
-    Math.max(0, Math.round(boostedAccountSets)),
-    warmupAccountsForPlan(plan),
-  );
-  return (
-    handledSets *
-    WARMUP_PLATFORMS_PER_ACCOUNT_SET *
-    WARMUP_MINUTES_PER_PLATFORM_PER_DAY *
-    DAYS_PER_MONTH
-  );
-}
-
-/**
- * Owner, 2026-09-18: a VA to warm up and post is "$2 per post per platform".
- * Ripple is "$2 total across all 4 platforms". The plan beat compares the
- * visitor's own videos-a-day, times {@link DAYS_PER_MONTH}, at the VA rate.
- *
- * ⚠️ 4 IS {@link WARMUP_PLATFORMS_PER_ACCOUNT_SET}, not a second platform
- * count. The same four accounts the warm-up model already names.
- * ⛔ THE FIRST ARGUMENT IS VIDEOS A DAY, not a monthly count. The 30-day
- * multiply lives here so JSX never does it.
- */
-export const VA_WARM_POST_USD_PER_POST_PER_PLATFORM = 2;
-export const RIPPLE_WARM_POST_USD_PER_POST = 2;
-
-export function vaWarmPostMonthUsd(
-  videosPerDay: number,
-  platforms: number = WARMUP_PLATFORMS_PER_ACCOUNT_SET,
-): number {
-  const perDay = Math.max(0, Math.round(videosPerDay));
-  const p = Math.max(0, Math.round(platforms));
-  return perDay * DAYS_PER_MONTH * p * VA_WARM_POST_USD_PER_POST_PER_PLATFORM;
-}
 
 export interface DealCapacityProjection {
   /** The visitor's current-volume result. This is the primary estimate. */
@@ -508,10 +418,9 @@ export interface DealCapacityProjection {
 }
 
 /**
- * Compare today's volume with a transparent higher-deal-count scenario.
- * Pro stops at its enforced five-Deal limit. Max is unlimited, so a numeric
- * ceiling would be dishonest; ten active Deals is an explicit illustration,
- * reusing the modelled Max workload already used by the generic card.
+ * Compare today's volume with a transparent higher-deal-count scenario: the
+ * plan's own enforced Deal limit (`PLAN_LIMITS[plan].campaigns`). An uncapped
+ * tier would use the modelled Max workload as an explicit illustration.
  */
 export function computeDealCapacityProjection(
   raw: EarningsFlowInput,
@@ -556,7 +465,7 @@ export function computeDealCapacityProjection(
  * `free` is here because it is a real internal state (a lapsed trial) that
  * reporting surfaces still compute against; it is never displayed for sale.
  */
-export const MODELLED_BRANDS: Readonly<Record<"free" | SoldTier, number>> =
+export const MODELLED_BRANDS: Readonly<Record<ModelTier, number>> =
   Object.freeze({ free: 1, lite: 1, pro: 3, max: 10 });
 
 /** Videos a modelled creator makes for one brand in a day. */
@@ -591,7 +500,7 @@ export interface PlanCeiling {
  *
  * At the defaults bound 3 is what stops MAX: 10 videos a day, not 30.
  */
-export function computePlanCeiling(plan: "free" | SoldTier): PlanCeiling {
+export function computePlanCeiling(plan: ModelTier): PlanCeiling {
   const flow = computeEarningsFlow(FLOW_DEFAULTS);
   const brands = MODELLED_BRANDS[plan];
   const postsPerDay = PLAN_LIMITS[plan].postsPerDay;
@@ -694,7 +603,7 @@ export function formatHours(hours: number): string {
  * keeps working.
  */
 export interface PlanProjection {
-  plan: "free" | SoldTier;
+  plan: ModelTier;
   /** The clamped answers this projection was computed from. */
   input: EarningsFlowInput;
   /** Human minutes in one video today, all four legs. Plan-free. */
@@ -707,15 +616,6 @@ export interface PlanProjection {
   videosManualPerDay: number;
   postsPerDay: number;
   hoursSavedPerMonth: number;
-  /** Account sets this plan warms up for free. Zero on LITE. */
-  warmupAccounts: number;
-  /**
-   * Minutes of hand warm-up this plan removes in a month.
-   * ⛔ NOT in `hoursSavedPerMonth` and NOT in `extraVideosPerMonth` — warm-up
-   * is spent per ACCOUNT, and multiplying it by a video count would inflate
-   * every figure on the page. See the module header.
-   */
-  warmupMinutesSaved: number;
   /** Videos the reclaimed hours would buy if posting were unlimited. */
   uncappedExtraVideos: number;
   /** Videos a month the plan has left to publish after their own volume. */
@@ -738,7 +638,7 @@ export interface PlanProjection {
 /** The most minutes any sold plan can take off one video, for these answers. */
 function bestMinutesSaved(input: EarningsFlowInput): number {
   return Math.max(
-    ...(Object.keys(PLAN_AUTOMATED_LEGS) as ("free" | SoldTier)[]).map((p) =>
+    ...(Object.keys(PLAN_AUTOMATED_LEGS) as (ModelTier)[]).map((p) =>
       PLAN_AUTOMATED_LEGS[p].reduce((sum, leg) => sum + input.minutesPerLeg[leg], 0),
     ),
   );
@@ -746,8 +646,7 @@ function bestMinutesSaved(input: EarningsFlowInput): number {
 
 export function computePersonalizedPlanProjection(
   raw: EarningsFlowInput,
-  plan: "free" | SoldTier,
-  boostedAccountSets = 0,
+  plan: ModelTier,
 ): PlanProjection {
   // Clamping, the month length and `minutesPerVideoToday` all come from the
   // one model. Nothing here re-derives an input.
@@ -802,12 +701,6 @@ export function computePersonalizedPlanProjection(
     videosManualPerDay,
     postsPerDay,
     hoursSavedPerMonth: toHours(savedMinutesPerMonth),
-    warmupAccounts: warmupAccountsForPlan(plan),
-    warmupMinutesSaved: warmupMinutesSavedPerMonth(
-      plan,
-      boostedAccountSets,
-      boostedAccountSets,
-    ),
     uncappedExtraVideos,
     postingHeadroom,
     extraVideosPerMonth,
@@ -846,7 +739,7 @@ export function pickBestPlanNetOfPrice<P extends string>(
   for (const plan of plans) {
     const projection = computePersonalizedPlanProjection(
       raw,
-      plan as unknown as "free" | SoldTier,
+      plan as unknown as ModelTier,
     );
     net.set(plan, projection.totalMonthlyEarnings - monthlyPrice[plan]);
   }
@@ -934,10 +827,8 @@ export const FILM_MIN_MINUTES = 1;
  * every video on both tiers, because both tiers "include editing" — so the two
  * differed only once PRO's posting cap bound, and below that they were
  * identical by construction. But editing is CREDIT-METERED: an edit costs
- * credits, PRO includes 90 a month and MAX 190, and the boosted posts the
- * visitor asked for are spending from the same allotment. A plan therefore
- * edits only as many videos a month as its leftover credits pay for, and MAX
- * pays for more than twice as many.
+ * credits from the plan's monthly allotment (lib/credits/plans.ts), and the
+ * caller that knows the rates sizes the budget.
  *
  * So `computePlanVideoDay` takes a BUDGET as well as a plan, and the caller
  * that knows the rates ({@link file://components/pricing/flow/recommend.ts})
@@ -957,8 +848,8 @@ export interface PlanEditingBudget {
    */
   editedShare: number;
   /**
-   * Videos a MONTH this plan's credits can pay to edit, AFTER the boosted
-   * posts they asked for are paid for. 0 for a tier outside the credit system.
+   * Videos a MONTH this plan's credits can pay to edit. 0 for a tier outside
+   * the credit system.
    */
   maxEditedPerMonth: number;
 }
@@ -1028,7 +919,7 @@ export const MAX_UPLIFT_SHARE = 0.1;
  * is no second copy of it to disagree with.
  */
 export const IDEATION_COVERED_SHARE: Readonly<
-  Record<"free" | SoldTier, number>
+  Record<ModelTier, number>
 > = Object.freeze({ free: 0, lite: 0, pro: 0.5, max: 0.75 });
 
 /*
@@ -1041,7 +932,7 @@ export const IDEATION_COVERED_SHARE: Readonly<
  */
 
 export interface PlanVideoDay {
-  plan: "free" | SoldTier;
+  plan: ModelTier;
   /** The clamped answers this was computed from. */
   input: EarningsFlowInput;
   /** Videos a day they stated. The number the beat jumps FROM. */
@@ -1151,7 +1042,7 @@ function share01(value: number): number {
  */
 export function computePlanVideoDay(
   raw: EarningsFlowInput,
-  plan: "free" | SoldTier,
+  plan: ModelTier,
   editing: PlanEditingBudget = NO_EDITING_BUDGET,
 ): PlanVideoDay {
   const flow = computeEarningsFlow(raw);

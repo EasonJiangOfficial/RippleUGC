@@ -37,11 +37,11 @@ describe("LandingFaq", () => {
 
   it("toggles one item open and closed, and allows several open at once", () => {
     render(<LandingFaq />);
-    const warmup = document.getElementById("faq-q-posting-warmup")!;
+    const warmup = document.getElementById("faq-q-posting-how")!;
     const editing = document.getElementById("faq-q-editing-time")!;
-    const panel = document.getElementById("faq-a-posting-warmup")!;
+    const panel = document.getElementById("faq-a-posting-how")!;
     expect(warmup.getAttribute("aria-expanded")).toBe("false");
-    expect(warmup.getAttribute("aria-controls")).toBe("faq-a-posting-warmup");
+    expect(warmup.getAttribute("aria-controls")).toBe("faq-a-posting-how");
     expect(panel.hasAttribute("inert")).toBe(true);
 
     fireEvent.click(warmup);
@@ -94,6 +94,13 @@ describe("the copy", () => {
     for (const v of values) {
       expect(v).not.toMatch(/premium|boosted campaign|\bbots?\b|—/i);
     }
+  });
+
+  // ⬅️ 2026-10-21: boosted posting has ended, so the FAQ explains no warm-up,
+  // no boosted posting and no Lite tier, and quotes no plan price.
+  it("describes no boosted posting, no warm-up and no Lite tier", () => {
+    for (const v of values) expect(v).not.toMatch(/boost|warm|\bLite\b|phone/i);
+    for (const { answer } of english) expect(answer).not.toMatch(/\$\d/);
   });
 
   it("covers every group the brief names", () => {

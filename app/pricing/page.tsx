@@ -8,17 +8,10 @@ import { Toggle } from "@/components/ui/Toggle";
 import { Check, ChevronLeft, X } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import {
-  NON_PHONE_POSTING_FEATURE,
-  PLAN_FEATURES,
-  PLAN_LIMITS,
-  type PlanFeature,
-} from "@/lib/plan-features";
-import { NonPhonePostingTip } from "@/components/pricing/NonPhonePostingTip";
+import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import {
   PLAN_CARD_TAGLINES,
-  tierDeltaFeatures,
-  tierInheritLine,
+  TIER_SHORT_NAME,
   PRICING,
   formatPrice,
   ANNUAL_DISCOUNT_PERCENT_MAX,
@@ -63,7 +56,17 @@ import {
  */
 type Interval = BillingInterval;
 /** Upper-case tier ids, as `/api/stripe/checkout` expects them. */
-type Tier = "LITE" | "PRO" | "MAX";
+type Tier = "PRO" | "MAX";
+
+/**
+ * The tiers this page SELLS: Pro and Max (owner, 2026-10-21: *"Old plans
+ * exactly"*). Lite is off sale; an existing Lite subscriber keeps it and
+ * switches from /billing. Read from `SOLD_TIERS`, and `(t as string)` because
+ * once `SOLD_TIERS` is Pro and Max alone the comparison has no overlap.
+ */
+const CARD_TIERS: readonly SoldTier[] = SOLD_TIERS.filter(
+  (t) => (t as string) !== "lite",
+);
 
 /** Render the value for a tier as a feature-row line, or null to omit. */
 function tierValue(f: PlanFeature, tier: SoldTier): string | null {
@@ -81,9 +84,9 @@ function tierValue(f: PlanFeature, tier: SoldTier): string | null {
  * sit at a different height in every column and a reader could no longer scan
  * across tiers.
  *
- * Both hold at once because THE SOLD TIERS ARE STRICTLY NESTED
- * (lite ⊆ pro ⊆ max). Order the rows ONCE by how many tiers include them —
- * all-three rows, then pro+max rows, then max-only rows — and every card reads
+ * Both hold at once because THE SOLD TIERS ARE STRICTLY NESTED (pro ⊆ max).
+ * Order the rows ONCE by how many tiers include them — both-tier rows, then
+ * max-only rows — and every card reads
  * its rows out of that ONE order while each card's own ✓ rows all land above
  * its own ✗ rows. `sort` is stable, so the canonical PLAN_FEATURES order
  * survives inside each group.
@@ -98,7 +101,7 @@ function tierValue(f: PlanFeature, tier: SoldTier): string | null {
  * pricing-card-feature-order.test.ts` fails the moment that happens.
  */
 const includedTierCount = (f: PlanFeature) =>
-  SOLD_TIERS.filter((t) => f[t] !== false).length;
+  CARD_TIERS.filter((t) => f[t] !== false).length;
 
 const CARD_FEATURES: readonly PlanFeature[] = [...PLAN_FEATURES].sort(
   (a, b) => includedTierCount(b) - includedTierCount(a),
@@ -106,27 +109,26 @@ const CARD_FEATURES: readonly PlanFeature[] = [...PLAN_FEATURES].sort(
 
 /**
  * ═══ …AND EACH CARD NOW SHOWS ONLY WHAT IT CHANGES ════════════════════════
- * Owner, 2026-09-03: *"There are too many items for Pro and Max. Instead of
- * restating everything that the previous plans have, they should just say
- * 'everything in Lite' or 'everything in Pro' and then whatever is different,
- * obviously list that."* Pro and Max were restating nine rows that were
- * word-for-word identical to the tier below, and the actual upgrade — 5 UGC
- * Deals, 60 posts a day, 90 credits — was buried in the middle of them.
- *
- * `tierDeltaFeatures` (lib/pricing-display.ts) computes the difference from
- * the SAME table this card renders, so a limit change in `PLAN_LIMITS` moves
- * these lists without anyone editing three of them. A row whose NUMBER changed
- * counts as a delta; a row identical to the tier below does not appear.
- *
- * ⚠️ THE SORT ABOVE STILL RUNS FIRST, so the ✗ rows are still last on every
- * card (owner, 2026-08-31) and the rows a card does keep are still in the one
- * canonical order.
+ * Owner, 2026-09-03: *"Instead of restating everything that the previous
+ * plans have, they should just say 'everything in Pro' and then whatever is
+ * different"*. The first card lists in full; each later card lists the rows
+ * whose value differs from the card before it, plus every row it lacks, under
+ * "Everything in {previous}, plus:". Computed from the SAME table the card
+ * renders, so a limit change moves the lists on its own.
  */
-const DELTA_FEATURES: Readonly<Record<SoldTier, readonly PlanFeature[]>> = {
-  lite: tierDeltaFeatures(CARD_FEATURES, "lite"),
-  pro: tierDeltaFeatures(CARD_FEATURES, "pro"),
-  max: tierDeltaFeatures(CARD_FEATURES, "max"),
-};
+function deltaFor(index: number): {
+  rows: readonly PlanFeature[];
+  inherit: string | null;
+} {
+  const tier = CARD_TIERS[index];
+  const below = index > 0 ? CARD_TIERS[index - 1] : null;
+  return {
+    rows: CARD_FEATURES.filter(
+      (f) => below === null || f[tier] === false || f[tier] !== f[below],
+    ),
+    inherit: below ? `Everything in ${TIER_SHORT_NAME[below]}, plus:` : null,
+  };
+}
 
 function PricingPageInner() {
   const router = useRouter();
@@ -157,13 +159,13 @@ function PricingPageInner() {
 
   /**
    * The tier the visitor picked on a landing card, carried through signup
-   * (`/register?plan=lite` → verify → here). Validated against the real
-   * sold-tier list, so a junk param just highlights nothing. Purely visual —
+   * (`/register?plan=pro` → verify → here). Validated against the tiers on
+   * sale, so a junk param (or a stale `plan=lite`) just highlights nothing. Purely visual —
    * it preselects a card, it grants nothing.
    */
   const highlightedTier = (() => {
     const raw = (searchParams?.get("plan") ?? "").trim().toLowerCase();
-    return (SOLD_TIERS as readonly string[]).includes(raw)
+    return (CARD_TIERS as readonly string[]).includes(raw)
       ? (raw as SoldTier)
       : null;
   })();
@@ -227,40 +229,13 @@ function PricingPageInner() {
     }
   };
 
-  /* ⚠️ This page still SELLS the entry tier — that is a standing owner
-     decision, not an oversight. The landing page stopped advertising it on
-     2026-08-04, but /pricing is the checkout surface and pulling the tier
-     from here is an unmade revenue decision. Restyle it; do not remove it. */
-  const cards: Array<{
-    tier: Tier;
-    key: SoldTier;
-    label: string;
-    badge: string;
-    /** The ONE filled accent on this view (spec §6). */
-    primary: boolean;
-  }> = [
-    {
-      tier: "LITE",
-      key: "lite",
-      label: "Ripple Lite",
-      badge: "Entry",
-      primary: false,
-    },
-    {
-      tier: "PRO",
-      key: "pro",
-      label: "Creator Pro",
-      badge: "Most popular",
-      primary: true,
-    },
-    {
-      tier: "MAX",
-      key: "max",
-      label: "Ripple Max",
-      badge: "Power creator",
-      primary: false,
-    },
-  ];
+  /* Two cards, Pro and Max. ⬅️ Lite was sold here until 2026-10-21 (owner:
+     *"Old plans exactly"*); it is off sale on every surface now. */
+  const cards = CARD_TIERS.map((key, index) =>
+    key === "pro"
+      ? { index, tier: "PRO" as Tier, key, label: "Creator Pro", badge: "Most popular", primary: true }
+      : { index, tier: "MAX" as Tier, key, label: "Ripple Max", badge: "Power creator", primary: false },
+  );
 
   const yearly = interval === "yearly";
 
@@ -286,9 +261,7 @@ function PricingPageInner() {
             (PLAN_RAILS_SUMMARY). Owner, 2026-08-31: "remove this subtext".
             It is safe to remove from THIS surface ONLY because every card
             below now states both halves of it as its own feature row, on
-            every tier: "API auto-posting: no credits, ever: N / day" and
-            "Credits for premium posting & editing (...)" — the latter as a
-            ✗ row on Lite, which still says what credits are for. The fact is
+            every tier: posting (free) and credits (for editing). The fact is
             not gone, it is stated per card. Still pinned by
             lib/__tests__/pricing-two-rails-honesty.test.ts, which now
             asserts THE FACT survives on each surface rather than that this
@@ -334,35 +307,28 @@ function PricingPageInner() {
         {/* Neutral, not the success token: a discount label is a LABEL, not
             state (spec §2). The single "money goes up" signal on this view is
             PlanEarningsBadge. */}
-        {/* ⚠️ IT SAID "29%" AND THE REAL MAXIMUM IS 26%. The three declared
-            annual discounts are 10 / 20 / 26 (ANNUAL_DISCOUNT_PERCENT in
-            lib/pricing-display.ts); 29 was Pro's discount back when Pro cost
-            $129 and nothing moved this literal when the price did. It reads
-            off the exported max now, so it cannot drift again. */}
+        {/* Reads off the exported max (ANNUAL_DISCOUNT_PERCENT in
+            lib/pricing-display.ts), never a literal, so it cannot drift. */}
         <span className="text-[13px] text-[var(--text-faint)]">
           Save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%
         </span>
       </div>
 
-      {/* ── Tier panels — Lite + Pro + Max ──────────────────────────── */}
+      {/* ── Tier panels — Pro + Max ─────────────────────────────────── */}
       {/* ROOM, at every width (owner, 2026-08-31: "these cards are too compact
           together allow more room"). Spacing is the 4px scale in
           docs/design/ripple-v2-visual-spec.md §"Spacing scale": gap 16 → 24,
           card padding 24 → 32 once there is width to spend.
 
-          ⚠️ THREE COLUMNS START AT `lg`, NOT `md`. At 768 a three-up grid in
-          this container gives each card 224px — 176px of content once padding
-          is removed — which is tighter than the layout this was meant to fix.
-          768–1023 stays two-up (~348–475px cards) and three-up begins at 1024,
-          where a column is 309px. */}
-      <div className="mt-8 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
+          Two cards, two-up from `sm`, capped so each stays a readable width
+          on a wide screen. */}
+      <div className="mt-8 grid max-w-[860px] grid-cols-1 items-stretch gap-4 sm:grid-cols-2 sm:gap-6">
         {cards.map((c) => {
           const price = PRICING[c.key];
           const monthly = yearly ? price.yearlyMonthly : price.monthly;
           // The card the visitor actually chose on the landing page wins the
-          // frame — otherwise "Choose Lite" lands on a page where Pro is the
-          // one wearing the selected border, which is the same lie in a
-          // different place.
+          // frame — otherwise "Choose Max" lands on a page where Pro is the
+          // one wearing the selected border.
           const chosen = highlightedTier === c.key;
           return (
             <div
@@ -428,16 +394,15 @@ function PricingPageInner() {
 
               {/* ── What this tier CHANGES, then what it still lacks ────
                   The inheritance line is a promise about the ✓ group ONLY.
-                  A ✗ row directly under "Everything in Lite, plus:" reads as
+                  A ✗ row directly under "Everything in Pro, plus:" reads as
                   a contradiction, so the absences sit in their own labelled
-                  group beneath it. Lite gets no line (it inherits from
-                  nothing) and still lists in full. */}
+                  group beneath it. The first card gets no line (it inherits
+                  from nothing) and lists in full. */}
               <div className="mt-6 flex flex-1 flex-col border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45]">
                 {(() => {
-                  const rows = DELTA_FEATURES[c.key];
+                  const { rows, inherit } = deltaFor(c.index);
                   const included = rows.filter((f) => f[c.key] !== false);
                   const absent = rows.filter((f) => f[c.key] === false);
-                  const inherit = tierInheritLine(c.key);
                   return (
                     <>
                       {inherit ? (
@@ -455,12 +420,7 @@ function PricingPageInner() {
                             className="flex items-start gap-2.5 text-[var(--text-body)]"
                           >
                             <Check className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
-                            <span className="inline-flex items-start gap-1">
-                              {tierValue(f, c.key)}
-                              {f.name === NON_PHONE_POSTING_FEATURE ? (
-                                <NonPhonePostingTip />
-                              ) : null}
-                            </span>
+                            <span>{tierValue(f, c.key)}</span>
                           </li>
                         ))}
                       </ul>

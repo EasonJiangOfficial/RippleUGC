@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
+import { PRICING } from "@/lib/pricing-display";
 
 /**
  * SoftwareApplication structured data for the marketing site.
@@ -34,23 +34,24 @@ export async function ProductJsonLd() {
           url: "https://rippleugc.com",
           description:
             "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals.",
-          // ⚠️ READ FROM `MONTHLY_LIST_PRICE`, NEVER HAND-TYPED. A stale
-          // figure here is a price we publish to search engines and never
-          // charge. It used to say `price: "0"` and "Pro starts at $20/month"
-          // long after the V2 restructure (Lite $49 / Pro $149 / Max $349).
+          // ⚠️ READ FROM `PRICING`, NEVER HAND-TYPED. A stale figure here is
+          // a price we publish to search engines and never charge. The tiers
+          // on sale are Pro and Max (owner, 2026-10-21: *"Old plans
+          // exactly"*); Lite is off sale and is not offered.
           //
-          // AggregateOffer, not Offer: three sold tiers cannot honestly
+          // AggregateOffer, not Offer: two sold tiers cannot honestly
           // collapse into one `price`, and low/high is the schema.org way to
           // say "a range" without inventing a figure.
           offers: {
             "@type": "AggregateOffer",
             priceCurrency: "USD",
-            lowPrice: String(MONTHLY_LIST_PRICE.lite),
-            highPrice: String(MONTHLY_LIST_PRICE.max),
-            offerCount: 3,
+            lowPrice: String(PRICING.pro.monthly),
+            highPrice: String(PRICING.max.monthly),
+            offerCount: 2,
             description:
-              `Free trial available. Monthly plans: Lite $${MONTHLY_LIST_PRICE.lite}, ` +
-              `Pro $${MONTHLY_LIST_PRICE.pro}, Max $${MONTHLY_LIST_PRICE.max}.`,
+              `Free trial available. Monthly plans: Pro $${PRICING.pro.monthly}, ` +
+              `Max $${PRICING.max.monthly}. Billed yearly: Pro $${PRICING.pro.yearlyMonthly}/mo, ` +
+              `Max $${PRICING.max.yearlyMonthly}/mo.`,
           },
           publisher: {
             "@type": "Organization",

@@ -8,13 +8,13 @@ import {
   DAYS_PER_MONTH,
   FLOW_DEFAULTS,
   formatHours,
+  SOLD_TIERS,
   type SoldTier,
 } from "@/lib/pricing-display";
 import {
   computePersonalizedPlanProjection,
   computeDealCapacityProjection,
   formatMoney,
-  warmupAccountsForPlan,
   type PlanProjection,
 } from "@/lib/landing/earnings-flow";
 import { PLAN_LIMITS } from "@/lib/plan-features";
@@ -45,19 +45,20 @@ interface PlanEarningsBadgeProps {
 }
 
 /**
- * i18n-exempt: plan tier names. "Ripple Lite", "Creator Pro" and "Ripple Max"
- * are PRODUCT names — they are what the buyer sees on the card, on the Stripe
- * receipt and in the app, in every language. Translating them would invent
- * three tiers that do not exist.
+ * i18n-exempt: plan tier names. "Creator Pro" and "Ripple Max" are PRODUCT
+ * names — what the buyer sees on the card, on the Stripe receipt and in the
+ * app, in every language. Keyed by the tier names the model knows (Lite stays
+ * a key because existing Lite subscribers keep their plan), so it holds
+ * whether or not Lite is on sale.
  */
-const PLAN_LABEL: Record<SoldTier, string> = {
+const PLAN_LABEL: Readonly<Record<"lite" | SoldTier, string>> = {
   lite: "Ripple Lite",
   pro: "Creator Pro",
   max: "Ripple Max",
 };
 
 /** The short name, for a sentence that has to read as a sentence. */
-const TIER_NAME: Record<SoldTier, string> = {
+const TIER_NAME: Readonly<Record<"lite" | SoldTier, string>> = {
   lite: "Lite",
   pro: "Pro",
   max: "Max",
@@ -68,7 +69,7 @@ const TIER_NAME: Record<SoldTier, string> = {
 const n = (value: number) => value.toLocaleString("en-US");
 
 /** Ascending. The order the cards are in, and the order an upgrade goes. */
-const TIERS: readonly SoldTier[] = ["lite", "pro", "max"];
+const TIERS: readonly SoldTier[] = SOLD_TIERS;
 
 /**
  * "Make up to $X+/mo" line with a hover/tap popover that breaks down the
@@ -222,7 +223,7 @@ export function PlanEarningsBadge({
       dealCapacity.capacityScenario.totalMonthlyEarnings >
         dealCapacity.sameVolume.totalMonthlyEarnings ? (
         <p className="mt-1.5 max-w-xs text-[12px] leading-relaxed text-[var(--text-muted)]">
-          {t("flow.capacity.scenario", { same: formatMoney(dealCapacity.sameVolume.totalMonthlyEarnings), deals: dealCapacity.scenarioDeals, videos: dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 }), scenario: formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings), limit: t(plan === "pro" ? "flow.capacity.proLimit" : "flow.capacity.maxLimit") })}
+          {t("flow.capacity.scenario", { deals: dealCapacity.scenarioDeals, videos: dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 }), scenario: formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings), limit: t("flow.capacity.limit", { plan: TIER_NAME[plan] }) })}
         </p>
       ) : null}
 
@@ -328,16 +329,12 @@ function ClipLines({
      * this is also the card that now carries the free trial, so a line that
      * only concedes the tie argues against the tier it is selling.
      *
-     * Both figures are DERIVED: the posting headroom from `PLAN_LIMITS` and
-     * the warm-up sets from `warmupAccountsForPlan`, which reads the boosted
-     * rail. Neither is typed here, so neither can drift from the plan table.
+     * The posting headroom is DERIVED from `PLAN_LIMITS`, never typed here.
      */
     return cheaper ? (
       <p className="mt-1.5 text-[12px] text-[var(--text-muted)]">
         {t("plan.sameAsPro", {
           extraPosts: PLAN_LIMITS.max.postsPerDay - PLAN_LIMITS.pro.postsPerDay,
-          maxAccounts: warmupAccountsForPlan("max"),
-          proAccounts: warmupAccountsForPlan("pro"),
         })}
       </p>
     ) : null;
@@ -434,7 +431,7 @@ function ClipLines({
  *
  * ⚠️ THE CAP PARAGRAPH IS MANDATORY AND HAS NO "OMIT" BRANCH. The owner asked
  * that this icon explain *"how we got to that projected income"*, and after the
- * capping ruling the cap is part of how. Removing it, or the warm-up caveat, to
+ * capping ruling the cap is part of how. Removing it, or the caveat, to
  * make the number look bigger would make the number a lie.
  */
 function PersonalPanel({
@@ -536,16 +533,6 @@ function PersonalPanel({
         </>
       )}
       <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
-        {/* ⚠️ THE WARM-UP HALF IS CONDITIONAL AND MUST STAY THAT WAY. LITE
-            gets no warm-up at all (`warmupAccountsForPlan` reads
-            INCLUDED_BOOSTED_CAMPAIGNS, which is 0 for LITE), so a plan that
-            saves zero warm-up minutes must not claim any. This sentence used
-            to assert, unconditionally and on every card, that auto-warm-up
-            "saves you no time" — which the owner's own 10-minutes-an-account
-            figure made false. */}
-        {p.warmupMinutesSaved > 0
-          ? `${t("badge.personal.warmup", { minutes: p.warmupMinutesSaved })} Warm-up assumes 10 minutes a day on each of four platforms for every handled Boosted account set. `
-          : ""}
         {t("badge.personal.caveat")}
       </p>
     </div>

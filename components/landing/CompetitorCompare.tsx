@@ -4,11 +4,13 @@
  * A VA vs Buffer vs Repurpose vs Ripple. Checks on Ripple. Words, not a paragraph.
  *
  * Owner, 2026-09-18: landing compare against Buffer and Repurpose. Keep it
- * short. They do not edit or warm up.
+ * short. They do not edit.
  * Owner, 2026-10-03: "get rid of price and add VA as a comparison". No price
- * row: the table compares what each one DOES, not what it costs. A VA posts
- * and warms up by hand, edits only at extra cost, and works behind a VPN,
- * which is the drop that shadowbans.
+ * row: the table compares what each one DOES, not what it costs. A VA finds
+ * ideas and tracks deals by hand and edits only at extra cost.
+ * ⬅️ 2026-10-21: the warm-up and VPN rows went with boosted (phone) posting.
+ * Ripple posts the way the schedulers do now, so it claims no VPN safety;
+ * the rows are what Ripple does that the others do not.
  * Owner, 2026-10-04: "remove the first line what does one post even mean".
  * The "One video / One post" row is gone.
  */
@@ -64,21 +66,21 @@ export default function CompetitorCompare() {
       win: true,
     },
     {
-      key: "warmup",
-      label: t("compare.row.warmup"),
-      va: t("compare.va.warmup"),
+      key: "ideas",
+      label: t("compare.row.ideas"),
+      va: t("compare.va.ideas"),
       buffer: t("compare.no"),
       repurpose: t("compare.no"),
       ripple: t("compare.yes"),
       win: true,
     },
     {
-      key: "vpn",
-      label: t("compare.row.vpn"),
-      va: t("compare.va.vpn"),
-      buffer: t("compare.buffer.vpn"),
-      repurpose: t("compare.repurpose.vpn"),
-      ripple: t("compare.ripple.vpn"),
+      key: "deals",
+      label: t("compare.row.deals"),
+      va: t("compare.va.deals"),
+      buffer: t("compare.no"),
+      repurpose: t("compare.no"),
+      ripple: t("compare.yes"),
       win: true,
     },
   ] as const;

@@ -73,7 +73,6 @@ export function BillingView({
   expiry,
   spendableCredits,
   creditUnlimited = false,
-  knownPlanCredits = 0,
   strandedCredits,
   upgrades,
   yearlySwitch,
@@ -160,22 +159,8 @@ export function BillingView({
         </dl>
       </section>
 
-      {/* ── The disclosure, ABOVE the button that causes it ─────────────────
-          Placement is the whole point: a warning underneath the control it
-          warns about is read after the click, which is not a warning. */}
-      {spendableCredits !== null && spendableCredits > 0 && (
-        <p
-          data-testid="billing-downgrade-credit-warning"
-          className="mt-4 border border-themed bg-black/[0.03] px-4 py-3 text-body-sm text-themed-muted dark:bg-white/[0.04]"
-        >
-          <span className="font-medium text-themed">Before you move to Lite:</span>{" "}
-          Lite does not use credits. The{" "}
-          <span className="font-mono tabular-nums">{knownPlanCredits}</span>{" "}
-          unused credits identified as part of your plan will reset when the
-          change takes effect. Credits you bought remain on your account but
-          cannot be spent on Lite. Older and trial credits may need support review.
-        </p>
-      )}
+      {/* ⬅️ The "Before you move to Lite" credit warning is gone with Lite
+          (off sale 2026-10-21): no plan this page offers loses credits. */}
 
       {strandedCredits > 0 && (
         <p

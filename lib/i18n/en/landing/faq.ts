@@ -10,20 +10,18 @@
  * `components/landing/__tests__/landing-faq.test.tsx` pins the editing answer
  * byte-for-byte to `EDITOR_DELIVERY_PROMISE` + `EDITOR_CLAIM_WINDOW_NOTE`.
  *
- * ⚠️ VOCABULARY (owner, 2026-09-05): "boosted posting" and "boosted UGC deal"
- * only. Warmup is the Ripple team's real phones on boosted posting (owner,
- * 2026-08-26); there is no bot warmup and none is described.
+ * ⚠️ NO WARM-UP. It was the boosted rail's real phones, and that rail has
+ * ended (owner, 2026-10-21). Credits pay for editing only.
  *
  * ⚠️ NO EM DASHES, matching every other landing fragment.
  */
 export const landingFaq = {
   "faq.eyebrow": "FAQ",
   "faq.heading": "Questions, answered.",
-  "faq.lede":
-    "How posting, warmup and editing work, and what they cost. Anything else, use Contact below.",
+  "faq.lede": "How posting and editing work, and what they cost. Anything else, use Contact below.",
 
   "faq.group.start": "Getting started",
-  "faq.group.posting": "Posting and warmup",
+  "faq.group.posting": "Posting",
   "faq.group.editing": "Editing",
   "faq.group.plans": "Plans and credits",
   "faq.group.accounts": "Accounts and support",
@@ -37,12 +35,8 @@ export const landingFaq = {
     "Instagram, TikTok, YouTube and Facebook. You connect each one in the Accounts panel, through that platform's own login.",
 
   "faq.posting.how.q": "How does posting work?",
-  "faq.posting.how.a":
-    "Upload a video, write the caption, pick your accounts and a time. Ripple posts it for you at that time. Normal posting is on every plan and never costs a credit, up to your plan's daily limit.",
+  "faq.posting.how.a": "Upload a video, write the caption, pick your accounts and a time. Ripple posts it for you at that time. Posting is on every plan and never costs a credit, up to your plan's daily limit.",
 
-  "faq.posting.warmup.q": "How does warmup work?",
-  "faq.posting.warmup.a":
-    "Warmup comes with boosted posting. The Ripple team warms your accounts up on real phones and posts for you, so there is nothing to schedule or publish yourself. A boosted UGC deal is a deal that runs on boosted posting. Pro includes {proBoosted} boosted UGC deal and Max includes {maxBoosted}. Normal posting has no warmup, so it needs an account that is already warmed up.",
 
   "faq.editing.how.q": "How does editing work?",
   "faq.editing.how.a":
@@ -53,16 +47,13 @@ export const landingFaq = {
     "Once an editor takes your job, the finished video comes back within {deliveryHours} hours. If no editor takes it within {claimHours} hours, it is cancelled and your credits come back.",
 
   "faq.plans.price.q": "How much does Ripple cost?",
-  "faq.plans.price.a":
-    "Lite is {lite} a month, Pro is {pro} and Max is {max}. Every plan includes normal posting to all four platforms. Pro and Max add editing and boosted posting. There is no free plan.",
+  "faq.plans.price.a": "There are two plans, Pro and Max, billed monthly or yearly. Both include posting to all four platforms and editing. Max adds more UGC deals, more posts a day and the AI research agent. Answer the questions in Pricing above to see what each one costs you. There is no free plan.",
 
   "faq.plans.credits.q": "What are credits?",
-  "faq.plans.credits.a":
-    "One credit is one US dollar. Credits pay for two things only: Ripple editors, at {editCredits} credits a video, and boosted posting, at {boostedCredits} credits for each platform a video goes to. Pro comes with {proCredits} credits a month and Max with {maxCredits}. Credits never expire. Lite has no credits.",
+  "faq.plans.credits.a": "One credit is one US dollar. Credits pay for one thing: Ripple editors, at {editCredits} credits a video. Pro and Max include credits every month, and you can buy more in credit packs.",
 
   "faq.plans.trial.q": "Is there a free trial?",
-  "faq.plans.trial.a":
-    "Yes. {days} days of full Max access, no card required. It comes with enough credits for {posts} videos edited and posted with boosted posting. When the {days} days are up you pick a plan to keep going. Nothing is charged automatically.",
+  "faq.plans.trial.a": "Yes. {days} days of full Max access, no card required. It comes with credits for {edits} edited videos. When the {days} days are up you pick a plan to keep going. Nothing is charged automatically.",
 
   "faq.plans.cancel.q": "Can I cancel any time?",
   "faq.plans.cancel.a":

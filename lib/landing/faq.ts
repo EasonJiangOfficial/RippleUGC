@@ -23,14 +23,11 @@
  * PURE: no React, no request context. Server and client both import it.
  */
 import { priceCredits } from "@/lib/credits/rates";
-import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
-import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
+import { TRIAL_GRANT_EDITS } from "@/lib/credits/trial-grant";
 import {
   EDIT_REQUEST_CLAIM_WINDOW_HOURS,
   EDIT_REQUEST_DELIVERY_WINDOW_HOURS,
 } from "@/lib/editor/windows";
-import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
 import { translatorFor, type Translator, type Vars } from "@/lib/i18n/catalogue";
 import type { landingFaq } from "@/lib/i18n/en/landing/faq";
@@ -51,22 +48,17 @@ export interface LandingFaqGroup {
 }
 
 /** `$49` — the `$` travels INSIDE the value so an RTL locale cannot flip it. */
-const usd = (n: number) => `$${n}`;
-
+/**
+ * ⛔ NO PRICE AND NO PLAN ALLOWANCE HERE (2026-10-21). Those figures have one
+ * home, the plan cards (owner, 2026-10-20: *"dont have ui repeating same info
+ * multiple times"*), so the price answer points at Pricing instead.
+ */
 export const LANDING_FAQ_VARS: Vars = {
   editCredits: priceCredits("EDIT"),
-  boostedCredits: priceCredits("PREMIUM_POST"),
   claimHours: EDIT_REQUEST_CLAIM_WINDOW_HOURS,
   deliveryHours: EDIT_REQUEST_DELIVERY_WINDOW_HOURS,
-  proCredits: MONTHLY_CREDIT_ALLOTMENT.PRO,
-  maxCredits: MONTHLY_CREDIT_ALLOTMENT.MAX,
-  proBoosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
-  maxBoosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
-  lite: usd(MONTHLY_LIST_PRICE.lite),
-  pro: usd(MONTHLY_LIST_PRICE.pro),
-  max: usd(MONTHLY_LIST_PRICE.max),
   days: TRIAL_TOTAL_DAYS,
-  posts: TRIAL_FREE_POSTS,
+  edits: TRIAL_GRANT_EDITS,
 };
 
 const item = (group: string, name: string): LandingFaqItem => ({
@@ -84,7 +76,7 @@ export const LANDING_FAQ_GROUPS: readonly LandingFaqGroup[] = [
   {
     id: "posting",
     title: "faq.group.posting",
-    items: [item("posting", "how"), item("posting", "warmup")],
+    items: [item("posting", "how")],
   },
   {
     id: "editing",

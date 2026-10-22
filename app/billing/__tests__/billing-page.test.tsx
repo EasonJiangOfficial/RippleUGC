@@ -240,6 +240,33 @@ describe("the page tells a customer where they stand", () => {
     ]);
   });
 
+  // ⛔ LITE IS NEVER OFFERED (owner, 2026-10-21: *"Old plans exactly"*).
+  it("a FREE account is offered Pro and Max, never Lite", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "FREE", stripeSubscriptionId: null, stripePriceId: null }),
+    );
+    await renderPage();
+    expect(actionProps().upgrades).toEqual([
+      { tier: "PRO", label: "Move to Pro" },
+      { tier: "MAX", label: "Move to Max" },
+    ]);
+  });
+
+  it("an existing LITE subscriber sees their plan and can switch to Pro or Max, never to Lite again", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "LITE", stripePriceId: "price_lite_month", stripePriceAmountCents: 4900 }),
+    );
+    await renderPage();
+    expect(screen.getByTestId("billing-plan-name")).toHaveTextContent("Lite");
+    expect(screen.getByText(/\$49\.00 a month/)).toBeInTheDocument();
+    expect(actionProps().upgrades).toEqual([
+      { tier: "PRO", label: "Move to Pro" },
+      { tier: "MAX", label: "Move to Max" },
+    ]);
+    // No Lite interval switch: that would be a new Lite purchase.
+    expect(actionProps().yearlySwitch).toBeNull();
+  });
+
   it("a MAX subscriber is offered no in-app tier change at all", async () => {
     mockUserFindUnique.mockResolvedValue(
       user({ plan: "MAX", stripePriceId: "price_max_month" }),
@@ -263,14 +290,16 @@ describe("the page tells a customer where they stand", () => {
 });
 
 describe("credits at a downgrade — the disclosure", () => {
-  it("warns a credit-holding subscriber BEFORE they step down to Lite", async () => {
+  // ⬅️ REWRITTEN 2026-10-21. This warned a credit holder before a step down
+  // to Lite. Lite is off sale (owner: *"Old plans exactly"*), so no plan this
+  // page offers loses credits and the warning has nothing left to warn about.
+  it("shows no step-down-to-Lite warning, even to a credit holder", async () => {
     mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300, planBalanceCredits: 90 });
     await renderPage();
-
-    const warning = screen.getByTestId("billing-downgrade-credit-warning");
-    expect(warning).toHaveTextContent("90");
-    expect(warning).toHaveTextContent(/will reset/i);
-    expect(warning).toHaveTextContent(/credits you bought remain/i);
+    expect(
+      screen.queryByTestId("billing-downgrade-credit-warning"),
+    ).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\bLite\b/);
   });
 
   it("does not warn a subscriber with nothing to lose", async () => {

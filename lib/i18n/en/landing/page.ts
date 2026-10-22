@@ -89,6 +89,9 @@ export const landingPage = {
      ⚠️ HYPHENATED, LOWER CASE AFTER THE HYPHEN, MATCHING THE OWNER'S OWN
      SPELLING. "Auto-posting", not "Auto Posting" and not "Auto-Posting". */
   "nav.autoPosting": "Auto-posting",
+  "nav.inspiration": "Inspiration",
+  // ⛔ UNRENDERED since 2026-10-21 (warm-up ended with boosted posting). Kept only so
+  // app/__tests__/landing-nav-features.test.ts compiles; delete with that test's update.
   "nav.autoWarmup": "Auto-warmup",
   "nav.editing": "Editing",
   "nav.pricing": "Pricing",
@@ -113,17 +116,18 @@ export const landingPage = {
   // SUBSTRING at render time, so a locale that keeps the numeral keeps the
   // flourish and one that drops it simply renders flat.
   "hero.heading": "10x your UGC workflow",
-  // ⚠️ VERBATIM OWNER COPY, INCLUDING THE SPELLING. "shi", "ur", "urself" and
-  // the "*whip sounds*" stage direction are the brand voice, not typos, and
-  // `app/__tests__/landing-hero-rivers.test.tsx` pins the string character for
-  // character. Do not "fix" it.
-  "hero.paragraph":
-    "Tired of being a slave to UGC? Let papa help u. Ripple is the first and only autoposter using real phones, so it won't fuck up your views. It'll warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*",
+  // ⚠️ OWNER COPY, INCLUDING THE SPELLING. "shi", "ur", "urself" and the
+  // "*whip sounds*" stage direction are the brand voice, not typos. Do not
+  // "fix" it. ⬅️ 2026-10-21: the real-phone and warm-up claims came out with
+  // boosted posting (owner: *"boosted posting no longer exists"*); the voice
+  // and the rest of the sentence are his.
+  "hero.paragraph": "Tired of being a slave to UGC? Let papa help u. Ripple auto-posts your videos across all platforms, finds you viral ideas, and even handles the editing. If ur doing all this shi urself ur cooked *whip sounds*",
   "hero.cta": "Start your free trial",
 
   // ─── The word stack (the second section) ────────────────────────────────
   // Owner, 2026-09-03: *"the words should be editing, warmup, posting,
-  // inspo"*. Four words, in the order the work happens to a creator's video,
+  // inspo"*. ⬅️ 2026-10-21: "warmup" became "views" (warm-up was the boosted
+  // rail, which has ended). Four words, in the order the work happens to a creator's video,
   // rendered at display size in alternating Ripple blue and black.
   //
   // ⚠️ THEY ARE KEYS, NOT LITERALS, AND THAT WAS A DECISION. The obvious
@@ -140,7 +144,7 @@ export const landingPage = {
   // no short form, the creator loanword is the right answer.
   "wordStack.heading": "The four things Ripple does while you film",
   "wordStack.editing": "editing",
-  "wordStack.warmup": "warmup",
+  "wordStack.views": "views",
   "wordStack.posting": "posting",
   "wordStack.inspo": "inspo",
   // ═══ THE STATEMENT — the white section between the hero and the word stack
@@ -202,16 +206,15 @@ export const landingPage = {
   // 2026-09-04: *"this should be on the phone not a separate overlay, these
   // feature paragraphs should be on the phone"*.
   //
-  // ⬅️ The last sentence of `warmupPosting` is the owner's own addendum,
-  // 2026-09-04: *"mention how it's safer and performs better than posting
-  // from api because it's done on physical phones"*. Translated in all four
-  // other catalogues; no new key, so the id floor is unchanged.
+  // ⬅️ 2026-10-21: the third paragraph was "Auto Warmup + Posting" and
+  // claimed phone-farm posting. Boosted (phone) posting has ended, so it is
+  // `posting` now: the owner's opening kept, the phone claims removed.
   "wordStack.interlude.ideation.heading": "Ripple Ideation",
   "wordStack.interlude.ideation.body": "Wanna stop doomscrolling to find ideas? Ripple has a library of viral ugc formats, videos, and creators that refreshes everyday with auto generated scripts, making it easy to find viral videos in your ugc deal, niche, or test different formats.",
   "wordStack.interlude.editing.heading": "Ripple Auto Editing",
   "wordStack.interlude.editing.body": "I know you’re lying on your bed editing videos and then it ends up taking you hours. That was literally me 4 months ago. You know you’re wasting hella time but you keep doing it. Say goodbye to that shi. Ripple has a network of editors that specialize in UGC. Just send them your clips, other resources, and a reference video and they’ll get it to you within 24 hours.",
-  "wordStack.interlude.warmupPosting.heading": "Ripple Auto Warmup + Posting",
-  "wordStack.interlude.warmupPosting.body": "Can I kick you in the balls? Oh.. no? Well why are you letting UGC do that to you then. I know you’re spending hella time warming up and posting everyday. TikTok, instagram, YouTube, and now Facebook toooo? Why tf do I have to post brainrot to these boomers?? Anyways, Ripple is the first and only software that handles auto warmup and posting from phone farms for UGC with no effect on views unlike other platforms that use API. It's safer and performs better than posting from an API because it all happens on physical phones.",
+  "wordStack.interlude.posting.heading": "Ripple Auto Posting",
+  "wordStack.interlude.posting.body": "Can I kick you in the balls? Oh.. no? Well why are you letting UGC do that to you then. I know you’re spending hella time posting everyday. TikTok, instagram, YouTube, and now Facebook toooo? Why tf do I have to post brainrot to these boomers?? Anyways, Ripple schedules your videos and auto-posts them to every platform for you, so you can get back to filming.",
 
   // ─── The brand ribbon (section three) ───────────────────────────────────
   // The one string on the ribbon that is COPY. The thirty brand names on the
@@ -302,7 +305,7 @@ export const landingPage = {
   //
   // ⚠️ NO TOKEN LEFT, AND THAT IS DELIBERATE, NOT A LOST NUMBER. The caption
   // directly under the button is `pricing.trialNoCard` + `pricing.trialFinePrint`
-  // — "No card required. {days} days free. 5 videos with editing, account warm-up and posting included." — so the
+  // — "No card required. {days} days free, with credits for {edits} edited videos." — so the
   // button was printing the duration immediately above a line that prints it.
   // The 7 is stated ONCE now, in the place that also carries "no card".
   //
@@ -315,7 +318,7 @@ export const landingPage = {
   // takes no payment method. It was step 1 of the deleted card ("Sign up, no
   // card.") and it now sits under the Max button.
   "pricing.trialNoCard": "No card required.",
-  "pricing.trialFinePrint": "{days} days free. 5 videos with editing, account warm-up and posting included.",
+  "pricing.trialFinePrint": "{days} days free, with credits for {edits} edited videos.",
   "pricing.badgeMostPopular": "MOST POPULAR",
   "pricing.badgePowerCreator": "POWER CREATOR",
   /* ═══ TOMBSTONE: EIGHT KEYS DELETED 2026-09-04, WHEN THE CARDS GOT SIMPLE ═══
@@ -342,16 +345,13 @@ export const landingPage = {
   // Brand names stay literals at the table. Prices arrive as {price}.
   "compare.heading": "VAs and schedulers vs Ripple",
   "compare.row.edit": "Edit",
-  "compare.row.warmup": "Warmup",
-  "compare.row.vpn": "VPN drop",
+  "compare.row.ideas": "Ideas",
+  "compare.row.deals": "UGC deals",
   "compare.va.edit": "Extra cost",
-  "compare.va.warmup": "By hand",
-  "compare.va.vpn": "VPN risk",
+  "compare.va.ideas": "By hand",
+  "compare.va.deals": "By hand",
   "compare.no": "No",
   "compare.yes": "Yes",
-  "compare.buffer.vpn": "API risk",
-  "compare.repurpose.vpn": "API risk",
-  "compare.ripple.vpn": "Safe",
 
   "pricing.perMonthUnit": "/mo",
   // The `$` lives INSIDE the value, beside the token, so the bidi isolate
