@@ -9,7 +9,7 @@
  * Same stubbing approach as connect-accounts-grid.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "camp-1" }),
@@ -166,18 +166,22 @@ afterEach(() => {
 const PROMPT = "Boosted posting has ended. Connect your own accounts to keep posting.";
 
 describe("CampaignDetailPage — boost-ended prompt", () => {
-  it("shows the exact prompt and a connect button when boostEnded is true", async () => {
+  // SPEC CHANGE (review UI-3, 2026-10-22, under the owner's 2026-10-20 rule
+  // "dont have ui repeating same info multiple times"): the notice used to
+  // carry its own "Connect account" menu right above the four per-platform
+  // Connect cards. It is text only now; those cards are the action.
+  it("shows the exact prompt, text only, above the deal's own Connect cards", async () => {
     mockFetchWithCampaign(campaignFixture({ boostEnded: true, fulfilment: "NORMAL" }));
     await renderPage();
 
     const notice = screen.getByTestId("boost-ended-notice");
     expect(notice).toHaveTextContent(PROMPT);
-    const connect = screen.getByTestId("boost-ended-connect");
-    expect(connect).toHaveTextContent("Connect account");
-    // The button is the connect flow's platform menu, not a dead link.
-    connect.focus();
-    fireEvent.keyDown(connect, { key: "Enter" });
-    expect(await screen.findByRole("menuitem", { name: /instagram/i })).toBeTruthy();
+    expect(within(notice).queryAllByRole("button")).toHaveLength(0);
+    expect(within(notice).queryAllByRole("link")).toHaveLength(0);
+    expect(screen.queryByTestId("boost-ended-connect")).toBeNull();
+    // The way out is still on screen: each platform card's own Connect.
+    const connect = screen.getAllByRole("button", { name: /^Connect$/ });
+    expect(connect).toHaveLength(4);
   });
 
   it("shows no prompt when boostEnded is false", async () => {

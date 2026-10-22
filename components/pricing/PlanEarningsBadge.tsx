@@ -175,8 +175,16 @@ export function PlanEarningsBadge({
    * "Bound by {x}." reads fine in English and is unbuildable in a language
    * that puts the bound before the verb, so the branch picks a key.
    */
+  //
+  // ⛔ UI-1 (2026-10-22): the posting HEADROOM can bind the headline without
+  // binding `videosPerDay` (restored PRO: 9 a day of its 10). The assumption
+  // line's arithmetic is then the UNCAPPED one, so the panel says what was
+  // capped, with the same sentence the personal panel uses, and names the
+  // posting cap as the bound. Never "Bound by the brands modelled" under a
+  // number the brands did not set.
+  const headroomCapped = e.extraVideosPerMonth < e.uncappedExtraVideosPerMonth;
   const boundKey =
-    e.boundBy === "plan-posting-cap"
+    headroomCapped || e.boundBy === "plan-posting-cap"
       ? "badge.bound.postingCap"
       : e.boundBy === "working-day"
         ? "badge.bound.workingDay"
@@ -223,7 +231,21 @@ export function PlanEarningsBadge({
       dealCapacity.capacityScenario.totalMonthlyEarnings >
         dealCapacity.sameVolume.totalMonthlyEarnings ? (
         <p className="mt-1.5 max-w-xs text-[12px] leading-relaxed text-[var(--text-muted)]">
-          {t("flow.capacity.scenario", { deals: dealCapacity.scenarioDeals, videos: dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 }), scenario: formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings), limit: t("flow.capacity.limit", { plan: TIER_NAME[plan] }) })}
+          {t("flow.capacity.scenario", {
+            deals: dealCapacity.scenarioDeals,
+            videos: dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 }),
+            scenario: formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings),
+            // UI-2: past the plan's daily posting cap the extra videos are
+            // still counted (they earn), but they are posted by hand. Say so.
+            limit:
+              t("flow.capacity.limit", { plan: TIER_NAME[plan] }) +
+              (dealCapacity.capacityScenario.videosManualPerDay > 0
+                ? ` ${t("flow.capacity.manual", {
+                    plan: TIER_NAME[plan],
+                    manual: dealCapacity.capacityScenario.videosManualPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 }),
+                  })}`
+                : ""),
+          })}
         </p>
       ) : null}
 
@@ -239,6 +261,20 @@ export function PlanEarningsBadge({
               <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
                 {assumption}
               </p>
+              {headroomCapped ? (
+                <p
+                  data-testid="badge-headroom-cap"
+                  className="nums mt-2 text-[12px] leading-relaxed text-[var(--color-warning)]"
+                >
+                  {t("badge.cap.headroom", {
+                    plan: TIER_NAME[plan],
+                    postsPerDay: PLAN_LIMITS[plan].postsPerDay,
+                    used: e.videosPerDay,
+                    allowed: n(e.extraVideosPerMonth),
+                    wanted: n(e.uncappedExtraVideosPerMonth),
+                  })}
+                </p>
+              ) : null}
               <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
                 {t(boundKey)}
               </p>

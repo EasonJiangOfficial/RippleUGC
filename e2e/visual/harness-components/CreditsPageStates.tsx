@@ -68,7 +68,7 @@ const LEDGER = {
       type: "DEBIT",
       amountCredits: -1.5,
       balanceAfterCredits: 44,
-      label: "Boosted post",
+      label: "Posting to 3 platforms (ended)",
       action: "PREMIUM_POST",
       unitCount: 3,
       memo: null,

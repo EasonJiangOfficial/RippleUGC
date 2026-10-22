@@ -502,6 +502,11 @@ export const landingPricing = {
   "flow.jump.checkMinutes": "Check your minutes.",
   "flow.capacity.scenario": "At {deals} active Deals ({videos} videos/day), keeping your videos per Deal, pay, and time per video the same: {scenario}/mo scenario. {limit}",
   "flow.capacity.limit": "That is {plan}'s UGC Deal limit.",
+  // UI-2 (2026-10-22): the scenario can run past the plan's daily posting cap
+  // (Pro 3 Deals at 5 a Deal is 15 a day on a 10-a-day plan). Said, not hidden.
+  // No cap figure here: the card's own list already prints posts a day, and a
+  // figure gets one home (owner 2026-10-20).
+  "flow.capacity.manual": "Past {plan}'s daily posting limit, {manual} a day would stay manual.",
 
   // ── BEAT ONE, GRAPHIC (a): where a video's time goes ───────────────────
   // ⬅️ `flow.jump.fromHeading`, `.posting`, `.editing` AND `.ideas` DELETED

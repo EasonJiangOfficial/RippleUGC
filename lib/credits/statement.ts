@@ -100,12 +100,17 @@ export function describeCreditEntry(row: {
       switch (row.action) {
         case "EDIT":
           return "Video edit";
+        // ⛔ RETIRED PURPOSES (review UI-5, 2026-10-22). Boosted posting ended
+        // 2026-10-21 (owner: "boosted posting no longer exists"), and "boosted
+        // campaign" was never product vocabulary. These rows are true history,
+        // so they stay, labelled the way the admin ledger already labels them
+        // (AdminPersonProfile: "Posting", "Deal setup (ended)").
         case "PREMIUM_POST":
           return row.unitCount && row.unitCount > 1
-            ? `Boosted post to ${row.unitCount} platforms`
-            : "Boosted post";
+            ? `Posting to ${row.unitCount} platforms (ended)`
+            : "Posting (ended)";
         case "BOOSTED_CAMPAIGN":
-          return "Boosted campaign";
+          return "Deal setup (ended)";
         case "POST":
           return "Post";
         default:

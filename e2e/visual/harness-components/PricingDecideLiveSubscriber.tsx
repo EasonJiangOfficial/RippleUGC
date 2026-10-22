@@ -18,14 +18,16 @@ import { useSearchParams } from "next/navigation";
 
 import PricingDecidePage from "@/app/pricing/decide/page";
 
-/** The saved earnings answers, so the page shows CARDS and not the typeform. */
-function seedAnswers() {
+/** The saved earnings answers, so the page shows CARDS and not the typeform.
+ *  `?deals=1` runs the Deal-capacity scenario past Pro's and Max's daily
+ *  posting caps (review UI-2). */
+function seedAnswers(deals: number) {
   try {
     window.localStorage.setItem(
       "ripple.earnings.answers",
       JSON.stringify({
         v: 2,
-        needs: { posted: 150, edited: 0, boosted: 0, deals: 2 },
+        needs: { posted: 150, edited: 0, boosted: 0, deals },
         answers: {
           videosPerDay: 5,
           basePayPerVideo: 25,
@@ -64,7 +66,7 @@ function installPlanStub(subscribed: boolean, offer: boolean, continuing: boolea
 export function PricingDecideLiveSubscriber() {
   const params = useSearchParams();
   if (typeof window !== "undefined") {
-    seedAnswers();
+    seedAnswers(Number(params.get("deals") ?? 2));
     installPlanStub(params.get("subscribed") !== "0", params.get("offer") === "1", params.get("continuing") === "1");
   }
   return <PricingDecidePage />;

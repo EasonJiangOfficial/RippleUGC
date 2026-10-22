@@ -66,6 +66,7 @@ vi.mock("../BillingActions", () => ({
 }));
 
 import BillingPage from "../page";
+import { MAX_UPGRADE_REASONS, PRO_UPGRADE_REASONS } from "@/lib/plan/upgrade-offer";
 
 const REPO_ROOT = join(__dirname, "..", "..", "..");
 
@@ -265,6 +266,28 @@ describe("the page tells a customer where they stand", () => {
     ]);
     // No Lite interval switch: that would be a new Lite purchase.
     expect(actionProps().yearlySwitch).toBeNull();
+  });
+
+  // Review UI-4 (2026-10-22): the LITE page offered "Move to Max" beside a
+  // block that only described Pro. Each button is described now, and the Max
+  // block is what Max adds OVER Pro, so no Pro line is said twice.
+  it("a LITE subscriber's Max button is described too: what Max adds over Pro, said once", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "LITE", stripePriceId: "price_lite_month", stripePriceAmountCents: 4900 }),
+    );
+    await renderPage();
+    const offer = screen.getByTestId("billing-upgrade-offer");
+    expect(offer).toHaveTextContent("What you get on Pro");
+    const next = screen.getByTestId("billing-upgrade-next");
+    expect(next).toHaveTextContent("What Max adds over Pro");
+    for (const reason of MAX_UPGRADE_REASONS) expect(next).toHaveTextContent(reason);
+    for (const reason of PRO_UPGRADE_REASONS) expect(next).not.toHaveTextContent(reason);
+  });
+
+  it("a PRO subscriber sees one block: the Max sell, with no 'adds over' repeat", async () => {
+    await renderPage();
+    expect(screen.getByTestId("billing-upgrade-offer")).toHaveTextContent("What you get on Max");
+    expect(screen.queryByTestId("billing-upgrade-next")).toBeNull();
   });
 
   it("a MAX subscriber is offered no in-app tier change at all", async () => {

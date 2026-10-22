@@ -81,6 +81,14 @@ export function BillingView({
 }: BillingViewProps) {
   // `null` on MAX and ADMIN — there is nothing above them, so nothing renders.
   const offer = planUpgradeOffer(plan);
+  // ⛔ EVERY UPGRADE BUTTON IS DESCRIBED (review UI-4, 2026-10-22). A Lite
+  // subscriber gets "Move to Pro" AND "Move to Max", but the offer sells Pro
+  // only. The Max button gets what Max adds OVER Pro, so nothing in the Pro
+  // list is said twice (owner 2026-10-20: "dont have ui repeating same info
+  // multiple times"). The delta is the same derived Pro-to-Max sell a Pro
+  // subscriber sees.
+  const above = offer ? planUpgradeOffer(offer.tier) : null;
+  const nextOffer = above && upgrades.some((u) => u.tier === above.tier) ? above : null;
   return (
     <div className="mx-auto max-w-2xl px-4 py-10">
       <PageHeader
@@ -222,6 +230,26 @@ export function BillingView({
                       &middot;
                     </span>
                     <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {offer && nextOffer && (
+            <div
+              data-testid="billing-upgrade-next"
+              className="mt-4 border-t border-themed pt-4"
+            >
+              <h3 className="text-body-sm font-medium text-themed">
+                What {nextOffer.tierLabel} adds over {offer.tierLabel}
+              </h3>
+              <ul className="mt-2 space-y-1.5 text-body-sm text-themed-muted">
+                {nextOffer.reasons.map((reason) => (
+                  <li key={reason} className="flex gap-2">
+                    <span aria-hidden className="text-themed-dim">
+                      &middot;
+                    </span>
+                    <span>{reason}</span>
                   </li>
                 ))}
               </ul>

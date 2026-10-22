@@ -423,6 +423,7 @@ export const landing = {
     "اپنے منٹ دیکھ لیجیے۔",
   "flow.capacity.scenario": "{deals} فعال ڈیلز ({videos} ویڈیوز/دن) پر، ہر ڈیل کی ویڈیوز، معاوضہ اور فی ویڈیو وقت یکساں رکھنے سے: {scenario}/ماہ کی مثال۔ {limit}",
   "flow.capacity.limit": "یہ {plan} کی UGC ڈیل کی حد ہے۔",
+  "flow.capacity.manual": "{plan} کی روزانہ پوسٹنگ حد سے اوپر، روزانہ {manual} ہاتھ سے ہی کرنی ہوں گی۔",
   "flow.jump.timeHeading":
     "ایک ویڈیو کا وقت کہاں جاتا ہے",
   "flow.jump.leg.ideate":

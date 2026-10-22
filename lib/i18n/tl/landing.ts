@@ -454,6 +454,7 @@ export const landing = {
     "Tingnan mo ulit ang minuto mo.",
   "flow.capacity.scenario": "Sa {deals} aktibong Deal ({videos} video/araw), kung pareho ang dami ng video bawat Deal, bayad, at oras bawat video: halimbawang {scenario}/buwan. {limit}",
   "flow.capacity.limit": "Iyan ang limit ng UGC Deal sa {plan}.",
+  "flow.capacity.manual": "Lampas sa limit ng {plan} sa pag-post kada araw, {manual} kada araw ang mananatiling manu-mano.",
   "flow.jump.timeHeading":
     "Saan napupunta ang oras ng isang video",
   "flow.jump.leg.ideate":

@@ -6,7 +6,7 @@
  * deal. PARTNER rows (the retired boosted rail) are never listed.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("framer-motion", () => {
@@ -90,7 +90,12 @@ afterEach(() => {
 });
 
 describe("accounts surface — boost-ended prompt", () => {
-  it("names the converted deal with the exact prompt, and its connect binds to that deal", async () => {
+  // SPEC CHANGE (review UI-3, 2026-10-22, under the owner's 2026-10-20 rule
+  // "dont have ui repeating same info multiple times"): the notice used to
+  // carry a second "Connect account" menu right under the header's identical
+  // one. It now links to the converted deal, and a connect to that deal still
+  // binds to it, through the page's one Connect control.
+  it("names the converted deal with the exact prompt, links to it, and repeats no Connect control", async () => {
     installFetch([
       { id: "camp-1", name: "Study Content", color: null },
       { id: "camp-2", name: "Old Boost", color: null, boostEnded: true },
@@ -102,12 +107,15 @@ describe("accounts surface — boost-ended prompt", () => {
     expect(notice).toHaveTextContent(PROMPT);
     expect(notice).toHaveTextContent("Old Boost");
     expect(screen.getAllByTestId("boost-ended-notice")).toHaveLength(1);
+    expect(within(notice).getByRole("link")).toHaveAttribute("href", "/campaigns/camp-2");
+    expect(within(notice).queryByText(/Connect account/)).toBeNull();
+    expect(screen.getAllByText("Connect account")).toHaveLength(1);
 
-    await user.click(screen.getByTestId("boost-ended-connect"));
+    await user.selectOptions(screen.getByTestId("connect-campaign-target"), "camp-2");
+    await user.click(screen.getByTestId("connect-account-trigger"));
     await user.click(await screen.findByRole("menuitem", { name: /Instagram/i }));
     await user.click(screen.getByRole("button", { name: CONFIRM }));
     await waitFor(() => expect(launchCalls).toHaveLength(1));
-    // Not the "Posts go to" default (camp-1): the converted deal itself.
     expect(launchCalls[0]).toBe("/api/oauth/instagram?campaignId=camp-2");
   });
 

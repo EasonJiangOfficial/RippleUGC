@@ -112,7 +112,6 @@ function Inner() {
           payPerVideo: 25,
           cpmRateVal: 2,
           cpmViewUnitVal: 1000,
-          grandTotal: earning ? 374.5 : 0,
           retainerPerCycle: 200,
         }}
         hashtags={{

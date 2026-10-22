@@ -439,6 +439,7 @@ export const landing = {
     "Cek lagi menitmu.",
   "flow.capacity.scenario": "Dengan {deals} Deal aktif ({videos} video/hari), jumlah video per Deal, bayaran, dan waktu per video tetap sama: skenario {scenario}/bulan. {limit}",
   "flow.capacity.limit": "Itu batas UGC Deal di {plan}.",
+  "flow.capacity.manual": "Melewati batas posting harian {plan}, {manual} per hari tetap manual.",
   "flow.jump.timeHeading":
     "Ke mana waktu satu video pergi",
   "flow.jump.leg.ideate":

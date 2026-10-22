@@ -1353,18 +1353,11 @@ export function AccountsContent({
       )}
 
       {/* ⛳ A deal that was boosted before boosted posting ended (owner
-          2026-10-21: "Convert + in-app prompt"). The connect it offers binds
-          to THAT deal, through the same gated `startConnect` every button here
-          uses. */}
+          2026-10-21: "Convert + in-app prompt"). No second Connect menu here
+          (review UI-3): the header above already has one, and the notice
+          links to the converted deal, whose own Connect cards bind to it. */}
       {boostEndedDeals.map((deal) => (
-        <BoostEndedNotice
-          key={deal.id}
-          dealName={deal.name}
-          onConnect={(platform) => {
-            connectCampaignIdRef.current = deal.id;
-            startConnect(platform);
-          }}
-        />
+        <BoostEndedNotice key={deal.id} dealName={deal.name} dealHref={`/campaigns/${deal.id}`} />
       ))}
 
       <div

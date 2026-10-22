@@ -142,18 +142,6 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(1200);
     },
   },
-  {
-    // D10: a saved trial reel on a post Swello already holds, Edit card open.
-    slug: "planner-trial-reel-sent",
-    path: "/review/harness/planner-trial-reel-sent",
-    settleMs: 1200,
-    action: async (page: Page) => {
-      await page.getByTestId("instagram-settings-edit").click();
-      const trial = page.getByRole("switch", { name: "Boosted trial reel" });
-      await trial.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await page.waitForTimeout(300);
-    },
-  },
   // ═══ Snapchat card always shown + admin Snapchat/trial reels (2026-10-19) ══
   ...(["cards-empty", "cards-attached"] as const).map((state) => ({
     slug: `boosted-snapchat-admin-${state}`,
@@ -262,30 +250,6 @@ const SURFACES: Surface[] = [
   },
   { slug: "boosted-snapchat-live-email", path: "/review/harness/boosted-snapchat-live-email", settleMs: 600 },
   { slug: "boosted-deal-cost-snapchat", path: "/review/harness/boosted-deal-cost-snapchat", settleMs: 800 },
-  {
-    slug: "planner-trial-reel-create",
-    path: "/review/harness/planner-trial-reel",
-    settleMs: 1200,
-    action: async (page: Page) => {
-      const trial = page.getByRole("switch", { name: "Boosted trial reel" });
-      await trial.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await trial.first().click();
-      await page.waitForTimeout(300);
-    },
-  },
-  {
-    slug: "drive-trial-reel",
-    path: "/review/harness/drive-trial-reel",
-    settleMs: 700,
-    action: async (page: Page) => {
-      await page.getByTestId("drive-campaign-select").click();
-      await page.getByRole("option", { name: /Kent Invests/ }).click();
-      await page.getByRole("button", { name: /Save Settings/ }).waitFor();
-      await page.waitForTimeout(500);
-      await page.getByRole("switch", { name: "Boosted trial reel" }).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await page.waitForTimeout(300);
-    },
-  },
   {
     slug: "drive-snapchat",
     path: "/review/harness/drive-snapchat",

@@ -234,6 +234,20 @@ describe("the plan ceilings", () => {
     expect(computePlanCeiling("pro").boundBy).toBe("demand");
   });
 
+  // UI-1 (2026-10-22): the "why" panel prints hours back and minutes a video,
+  // so the headline must be that arithmetic, or the stated cap that cut it.
+  it("the headline is the panel's own arithmetic, and a posting-headroom cut is carried, not hidden", () => {
+    const minutesPerVideo = computeEarningsFlow(FLOW_DEFAULTS).minutesPerVideoToday;
+    for (const tier of ["lite", "pro", "max"] as const) {
+      const c = computePlanCeiling(tier);
+      expect(c.uncappedExtraVideosPerMonth, tier).toBe(Math.floor((c.hoursSavedPerMonth * 60) / minutesPerVideo));
+      expect(c.extraVideosPerMonth, tier).toBe(Math.min(c.uncappedExtraVideosPerMonth, (PLAN_LIMITS[tier].postsPerDay - c.videosPerDay) * DAYS_PER_MONTH));
+      expect(c.monthlyEarnings, tier).toBe(c.extraVideosPerMonth * FLOW_DEFAULTS.basePayPerVideo);
+    }
+    // PRO: 157.5 hours buy 210 videos; 9 of its 10 a day leave room for 30.
+    expect(computePlanCeiling("pro")).toMatchObject({ uncappedExtraVideosPerMonth: 210, extraVideosPerMonth: 30, monthlyEarnings: 750 });
+  });
+
   it("never advertises more videos than the plan lets you post", () => {
     for (const tier of ["lite", "pro", "max"] as const) {
       const c = computePlanCeiling(tier);

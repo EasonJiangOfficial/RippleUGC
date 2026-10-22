@@ -480,6 +480,13 @@ export interface PlanCeiling {
   minutesSavedPerVideo: number;
   hoursSavedPerMonth: number;
   extraVideosPerMonth: number;
+  /**
+   * What the reclaimed hours would buy with no posting cap. Larger than
+   * `extraVideosPerMonth` exactly when the plan's posting headroom bound the
+   * headline (restored PRO: 9 of its 10 a day already used), so the "why"
+   * panel can say so instead of implying the uncapped arithmetic.
+   */
+  uncappedExtraVideosPerMonth: number;
   /** The "make up to $X/mo" headline, in whole dollars. */
   monthlyEarnings: number;
 }
@@ -529,9 +536,9 @@ export function computePlanCeiling(plan: ModelTier): PlanCeiling {
   const uncappedExtra = Math.floor(
     savedMinutesPerMonth / flow.minutesPerVideoToday,
   );
-  // ...and the total still cannot exceed what the plan lets you POST. This
-  // does not bind at the defaults; it is here so that raising the modelled
-  // brands can never advertise more videos than the plan permits.
+  // ...and the total still cannot exceed what the plan lets you POST. Since the
+  // 2026-10-21 restore it binds PRO at the defaults (9 a day of its 10, so 30
+  // more a month, not 210); `uncappedExtraVideosPerMonth` carries the gap.
   const postingHeadroom = Math.max(
     0,
     postsPerDay * DAYS_PER_MONTH - videosPerDay * DAYS_PER_MONTH,
@@ -545,6 +552,7 @@ export function computePlanCeiling(plan: ModelTier): PlanCeiling {
     minutesSavedPerVideo,
     hoursSavedPerMonth: toHours(savedMinutesPerMonth),
     extraVideosPerMonth,
+    uncappedExtraVideosPerMonth: uncappedExtra,
     monthlyEarnings: extraVideosPerMonth * flow.input.basePayPerVideo,
   };
 }

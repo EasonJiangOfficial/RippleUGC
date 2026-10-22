@@ -2464,9 +2464,9 @@ export default function CampaignDetailPage() {
           genuinely different things and stay as they are.) The row height is
           set by the tallest card's real content, which is why the Facebook
           caveat below was cut to the one line that changes what you do. */}
-      {campaign.boostEnded === true && (
-        <BoostEndedNotice onConnect={startConnect} />
-      )}
+      {/* Text only (review UI-3): the four Connect cards right below are
+          the action, so the notice repeats no control. */}
+      {campaign.boostEnded === true && <BoostEndedNotice />}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <Card className="p-5">
@@ -2814,7 +2814,6 @@ export default function CampaignDetailPage() {
           payPerVideo,
           cpmRateVal,
           cpmViewUnitVal,
-          grandTotal,
           retainerPerCycle,
         }}
         hashtags={{
@@ -2854,7 +2853,9 @@ export default function CampaignDetailPage() {
             <h2 className="text-base font-semibold text-themed">Post Activity</h2>
             {!hasPosts && !hasGraphData && <p className="text-xs text-themed-dim mt-0.5">Schedule posts to see real data</p>}
           </div>
-          <div className="flex gap-2">
+          {/* flex-wrap (review UI-7): at 390 the two pill groups were 2px
+              wider than the card and scrolled the whole page sideways. */}
+          <div className="flex flex-wrap gap-2" data-testid="post-activity-controls">
             <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
                 <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
