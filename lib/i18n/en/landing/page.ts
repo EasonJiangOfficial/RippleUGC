@@ -90,9 +90,6 @@ export const landingPage = {
      SPELLING. "Auto-posting", not "Auto Posting" and not "Auto-Posting". */
   "nav.autoPosting": "Auto-posting",
   "nav.inspiration": "Inspiration",
-  // ⛔ UNRENDERED since 2026-10-21 (warm-up ended with boosted posting). Kept only so
-  // app/__tests__/landing-nav-features.test.ts compiles; delete with that test's update.
-  "nav.autoWarmup": "Auto-warmup",
   "nav.editing": "Editing",
   "nav.pricing": "Pricing",
   // The door for the OTHER audience. Owner, 2026-09-01: *"add an editors

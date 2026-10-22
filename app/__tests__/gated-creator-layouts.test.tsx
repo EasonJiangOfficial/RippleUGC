@@ -142,16 +142,19 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
    * "your plan does not include this" is a different and more useful answer
    * than being bounced to the planner for having no editor.
    */
-  it("/editing page runs the Lite lock FIRST, then the access gate", async () => {
+  // ⬅️ SPEC CHANGE 2026-10-21 (owner: editing is "only availbe on max and pro
+  // plan unless assigned an editor"). The plan-only Lite lock that ran first
+  // refused a LITE / FREE creator who HAS an assigned editor, so the page now
+  // runs ONE gate, `requireEditingAccess`, which admits an assigned editor on
+  // any plan, PRO / MAX / ADMIN, or a job in flight. Still before the stamp.
+  it("/editing page runs its ONE access gate, then the visit stamp", async () => {
     gateOrder.length = 0;
     const { default: Page } = await import("@/app/editing/page");
     await Page();
 
-    expect(redirectIfLiteEditingLocked).toHaveBeenCalledTimes(1);
+    expect(redirectIfLiteEditingLocked).not.toHaveBeenCalled();
     expect(requireEditingAccess).toHaveBeenCalledTimes(1);
-    // ⛳ "visit-stamp" APPENDED 2026-09-04. Both gates, THEN the onboarding
-    // stamp — see the next-auth mock above for why the order is the point.
-    expect(gateOrder).toEqual(["lite-lock", "editing-access", "visit-stamp"]);
+    expect(gateOrder).toEqual(["editing-access", "visit-stamp"]);
   });
 
   it("/video-feedback page is DISABLED (UI cleanup batch 2): it redirects to /posts/create and no longer runs the nav-lock gate", async () => {

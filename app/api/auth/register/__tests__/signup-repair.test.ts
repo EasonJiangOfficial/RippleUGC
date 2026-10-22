@@ -100,10 +100,20 @@ describe("S1 — validation errors are human-readable strings", () => {
 describe("S3 — the chosen tier is carried and validated, never granted", () => {
   it("echoes back a valid tier so the client can route to it", async () => {
     const res = await POST(
+      req({ email: "a@b.com", password: "password123", plan: "max" }),
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json()).plan).toBe("max");
+  });
+
+  // 2026-10-21: LITE is off sale (owner: "Old plans exactly"), so a stale
+  // ?plan=lite is validated away like any other unsold tier.
+  it("does not echo lite — it is no longer a sold tier", async () => {
+    const res = await POST(
       req({ email: "a@b.com", password: "password123", plan: "lite" }),
     );
     expect(res.status).toBe(200);
-    expect((await res.json()).plan).toBe("lite");
+    expect((await res.json()).plan).toBeNull();
   });
 
   it("accepts the tier case-insensitively (landing keys vs checkout ids)", async () => {

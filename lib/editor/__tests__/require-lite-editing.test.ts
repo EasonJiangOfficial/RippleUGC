@@ -2,10 +2,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockUserFindUnique = vi.fn();
 const mockCampaignCount = vi.fn();
+// 2026-10-21: the lock now asks whether an editor is assigned before refusing
+// LITE / FREE (owner: "only availbe on max and pro plan unless assigned an
+// editor"). These creators have none; lite-editing-page-guard.test.tsx owns
+// the assigned-editor case.
+const mockEditorAssignmentFindFirst = vi.fn(async () => null);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
     campaign: { count: (...a: unknown[]) => mockCampaignCount(...a) },
+    editorAssignment: { findFirst: () => mockEditorAssignmentFindFirst() },
   },
 }));
 

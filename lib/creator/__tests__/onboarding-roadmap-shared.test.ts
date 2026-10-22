@@ -1192,19 +1192,18 @@ describe("the credits and finances onboarding steps", () => {
     expect(ids.slice(ids.indexOf("editing"))).toEqual(["editing", "finances", "publish"]);
   });
 
-  it("credits is RENAMED, and says what both of its videos are about", () => {
-    // Owner, verbatim, and this is the string a creator reads: *"rename it to
-    // How boosted versus normal UGC deals and credits work"*.
+  it("credits is about EDITING only — the boosted half went with boosted posting", () => {
+    // Was the owner's 2026-09 rename *"How boosted versus normal UGC deals and
+    // credits work"*. SUPERSEDED 2026-10-21 (owner: "disable the credits system
+    // except for editing" and "boosted posting no longer exists"), so the step
+    // says what credits buy now and never mentions boosted.
     const step = buildCreatorOnboardingRoadmap(configured, "PRO").steps.find(
       (s) => s.id === "credits",
     );
-    expect(step?.title).toBe("How boosted versus normal UGC deals and credits work");
-    // The old copy described the credits half only, so it moved with the title.
-    expect(step?.description).not.toBe(
-      "What you have, what a post and an edit cost, and how to buy more.",
-    );
-    expect(step?.description).toMatch(/boosted/i);
+    expect(step?.title).toBe("See how credits work");
     expect(step?.description).toMatch(/credits/i);
+    expect(step?.description).toMatch(/edit/i);
+    expect(`${step?.title} ${step?.description}`).not.toMatch(/boost|premium/i);
   });
 
   it("credits applies on EVERY plan — only its COMPLETION is credit-metered", () => {

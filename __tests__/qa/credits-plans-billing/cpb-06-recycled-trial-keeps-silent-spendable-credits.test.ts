@@ -31,6 +31,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { grantTrialCredits, grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 
 const UID = "qa-cpb06-user";
@@ -129,10 +130,11 @@ describe("credits-plans-billing-06: recycling a trial must not leave money quiet
     const balance = (
       await prisma.creditAccount.findUniqueOrThrow({ where: { userId: UID } })
     ).balanceCredits.toNumber();
-    // 120 = the paid 90 + the 30 held through the downgrade. Identical to what an
-    // ordinary cancel-then-resubscribe produces, and exactly what the held-credits notice
+    // 76 = PRO's paid 56 + the 20-credit trial grant held through the downgrade
+    // (2026-10-21 allotments; was 90 + 30 = 120). Identical to what an ordinary
+    // cancel-then-resubscribe produces, and exactly what the held-credits notice
     // promises. Confiscating instead is an owner ruling this lane did not make.
-    expect(balance).toBe(90 + TRIAL_CREDIT_GRANT);
-    expect(balance).toBe(120);
+    expect(balance).toBe(MONTHLY_CREDIT_ALLOTMENT.PRO + TRIAL_CREDIT_GRANT);
+    expect(balance).toBe(76);
   });
 });

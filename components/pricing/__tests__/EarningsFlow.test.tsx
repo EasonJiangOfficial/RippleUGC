@@ -132,6 +132,17 @@ function activeBeat(container: HTMLElement): string | null {
 }
 
 /** The visible question on the screen currently shown. */
+/**
+ * The screen on show. Every screen stays mounted, and since 2026-10-21 the
+ * deals screen offers a "10" chip (MAX's restored 10-deal cap) beside the
+ * videos screen's "10", so a click must be scoped to the active screen.
+ */
+function activeScreen(container: HTMLElement): HTMLElement {
+  return container.querySelector<HTMLElement>(
+    '[data-flow-screen][data-active="true"]',
+  )!;
+}
+
 function activeQuestion(container: HTMLElement): string {
   const fs = container.querySelector<HTMLElement>(
     '[data-flow-screen][data-active="true"]',
@@ -388,7 +399,7 @@ describe("EIGHT screens for TWO chapters, and it opens on the defaults", () => {
     // hit Next. Arrow keys still only select — see the change-without-click
     // test below.
     const { container } = render(<EarningsFlow />);
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     expect(activeQuestion(container)).toContain(
       "What's your base pay per video?",
     );
@@ -406,7 +417,7 @@ describe("EIGHT screens for TWO chapters, and it opens on the defaults", () => {
   it("Back is disabled at the start, and keeps answers when you step backwards", () => {
     const { container } = render(<EarningsFlow />);
     expect(screen.getByRole("button", { name: /Back/i })).toBeDisabled();
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
     const active = container.querySelector('[data-flow-screen][data-active="true"]')!;
     const checked = active.querySelector<HTMLInputElement>(
@@ -1047,10 +1058,17 @@ describe("the reveal", () => {
      * the same 20-minute video with its ideation at zero; the credit ask is
      * untouched, which is what makes PRO the smallest fitting tier here.
      */
-    const proNeeds = { posted: 150, edited: 75, deals: 2 };
+    // ⬅️ edited WAS 75 a month. At the 2026-10-21 allotments (Pro 56 credits =
+    // 14 edits, Max 80 = 20) no tier covers 75, so the set stopped being a PRO
+    // pick. 10 a month fits Pro, which keeps this the case it is named for.
+    const proNeeds = { posted: 150, edited: 10, deals: 2 };
+    // ⬅️ film WAS 5. With PRO's restored 10-a-day cap that video reached
+    // exactly 10 a day on Pro and a little more on Max, so the two days stopped
+    // tying and the slot this case reads went empty. Ten minutes of filming
+    // keeps both tiers under Pro's cap, which is the shape the case is about.
     const proAnswers = {
       ...FLOW_DEFAULTS,
-      minutesPerLeg: { ideate: 0, film: 5, edit: 5, post: 10 },
+      minutesPerLeg: { ideate: 0, film: 10, edit: 5, post: 10 },
     };
     const proRec = recommendPlan(proNeeds, proAnswers);
     expect(proRec.recommended).toBe("pro");
@@ -1116,7 +1134,7 @@ describe("the reveal", () => {
   });
   it("tracks a changed answer through to the reveal", () => {
     const { container } = render(<EarningsFlow />);
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     advanceToReveal();
     const doubled = computeEarningsFlow({ ...FLOW_DEFAULTS, videosPerDay: 10 });
     expect(container.textContent).toContain(formatMoney(doubled.monthlyBasePay));
@@ -1126,7 +1144,7 @@ describe("the reveal", () => {
   it("starts over back at screen 1 on the defaults, and calls onReset", () => {
     const onReset = vi.fn();
     const { container } = render(<EarningsFlow onReset={onReset} />);
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     advanceToReveal();
     fireEvent.click(screen.getByRole("button", { name: /Start over/i }));
     expect(onReset).toHaveBeenCalledOnce();
@@ -1145,7 +1163,7 @@ describe("the state contract with the page, and the one store", () => {
   it("hands the completed answers up, so the cards never reach into the flow", () => {
     const onComplete = vi.fn();
     const { container } = render(<EarningsFlow onComplete={onComplete} />);
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     advanceToReveal();
     expect(onComplete).toHaveBeenCalledOnce();
     expect(onComplete.mock.calls[0][0].videosPerDay).toBe(10);

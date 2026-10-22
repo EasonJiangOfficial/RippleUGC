@@ -117,20 +117,23 @@ describe("an existing NORMAL deal is completely unchanged", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("a BOOSTED deal now carries both rails", () => {
-  it("defaults to boosted when the creator has not chosen — the queued-post guarantee", () => {
-    // Every ScheduledPost row written before 2026-08-29, and every caller not
-    // yet taught the toggle, passes nothing here. They must keep boost-posting.
-    for (const notChosen of [undefined, null] as const) {
-      expect(stampPremiumRail(true, notChosen)).toBe(true);
+// SPEC CHANGE 2026-10-21. Owner: "turn off boosted posting across the board
+// for everyone" and "for posting boosted posting no longer exists". The cases
+// below used to pin that a BOOSTED deal defaults to the boosted rail and is
+// charged PREMIUM_POST per platform. They now pin the retirement: a once-
+// boosted deal posts on the normal rail, and posting costs nothing anywhere.
+describe("a once-BOOSTED deal never reaches the boosted rail again", () => {
+  it("routes and stamps NORMAL whatever the creator sends — no default to boosted", () => {
+    for (const chosen of [undefined, null, false, true] as const) {
+      expect(stampPremiumRail(true, chosen)).toBe(false);
       expect(
         resolvePublishRouting({
           plan: "PRO",
-          premiumRail: notChosen,
+          premiumRail: chosen,
           premiumRailAvailable: true,
           campaignBoosted: true,
         }),
-      ).toBe("EXTERNAL_HANDOFF");
+      ).toBe("AUTO_PUBLISH");
     }
   });
 
@@ -152,17 +155,15 @@ describe("a BOOSTED deal now carries both rails", () => {
       .toEqual({ credits: 0, warmupIncluded: false });
   });
 
-  it("still boost-posts, and is charged, when the creator keeps the default", () => {
-    expect(isPremiumRailIntent(intent({ premiumRail: true }), "PRO", true)).toBe(true);
+  it("is never charged, even when a stale client still sends premiumRail: true", () => {
+    expect(isPremiumRailIntent(intent({ premiumRail: true }), "PRO", true)).toBe(false);
   });
 
   /**
    * ⛳ THE FINALIZE PATCH IS THE PATH MOST POSTS TAKE, and until 2026-08-30 it
-   * FORCED `premiumRail = true` on any boosted deal, ignoring the request. That
-   * made the new toggle a control that changed nothing and charged anyway:
-   * `PLANNER_OPTIMISTIC_DRAFTS` defaults ON, so both compose surfaces finalize
-   * a pre-created draft with a PATCH. Source-scanned for the same reason the
-   * Drive path is: it pins the DERIVATION, not one sampled outcome.
+   * FORCED `premiumRail = true` on any boosted deal, ignoring the request.
+   * Source-scanned so it keeps going through the shared (now always-false)
+   * derivation rather than a forced literal.
    */
   it("the finalize PATCH stamps through the shared derivation, not a forced true", () => {
     const src = readFileSync(
@@ -176,21 +177,17 @@ describe("a BOOSTED deal now carries both rails", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("a boosted post costs N × the per-platform rate", () => {
-  it("scales with the platform count, through the shared helper", () => {
+describe("posting costs nothing on any rail", () => {
+  it("quotes 0 credits for every platform count, through the shared helper", () => {
     for (const n of [1, 2, 3, 4]) {
-      expect(premiumPostTotalCredits(PER_PLATFORM, n)).toBe(PER_PLATFORM * n);
+      expect(premiumPostTotalCredits(PER_PLATFORM, n)).toBe(0);
       expect(
         postRailCost({ rail: "BOOSTED", unitCredits: PER_PLATFORM, platformCount: n }),
-      ).toEqual({ credits: PER_PLATFORM * n, warmupIncluded: true });
+      ).toEqual({ credits: 0, warmupIncluded: false });
     }
-    // The 4-platform ceiling is exactly the old v2 flat price — nobody who
-    // already posts everywhere pays more (lib/credits/rates.ts v3).
-    expect(premiumPostTotalCredits(PER_PLATFORM, 4)).toBe(2);
   });
 
-  it("floors at one platform and passes null through", () => {
-    expect(premiumPostTotalCredits(PER_PLATFORM, 0)).toBe(PER_PLATFORM);
+  it("passes an unknown platform count through as null", () => {
     expect(premiumPostTotalCredits(PER_PLATFORM, null)).toBeNull();
     expect(
       postRailCost({ rail: "BOOSTED", unitCredits: PER_PLATFORM, platformCount: null })
@@ -198,10 +195,8 @@ describe("a boosted post costs N × the per-platform rate", () => {
     ).toBeNull();
   });
 
-  it("warm-up is boosted-only, because the action is coupled and cannot be split", () => {
-    // Owner 2026-08-08: "posting + autowarmup should be coupled together".
-    // There is no priced warmup action, so a normal post structurally has none.
-    expect(postRailCost({ rail: "BOOSTED", unitCredits: PER_PLATFORM, platformCount: 1 }).warmupIncluded).toBe(true);
+  it("no rail includes warm-up, and there is no priced warm-up action", () => {
+    expect(postRailCost({ rail: "BOOSTED", unitCredits: PER_PLATFORM, platformCount: 1 }).warmupIncluded).toBe(false);
     expect(postRailCost({ rail: "NORMAL", unitCredits: PER_PLATFORM, platformCount: 1 }).warmupIncluded).toBe(false);
     expect(() => priceCredits("WARMUP" as never, 1)).toThrow();
   });
@@ -298,6 +293,9 @@ describe("SOURCE GUARD — exactly ONE debit path for a post", () => {
       "Disabled Swello authorization reuses the scheduling rate/key and credit lock; " +
       "its atomic source/funding/intent contract is proved by swello-authorization.integration.test.ts.",
     "lib/credits/rates.ts": "IS the rate table — the only place a price is written.",
+    "lib/credits/debit.ts":
+      "IS the debit primitive. Names PREMIUM_POST only to REFUSE it " +
+      "(CreditActionRetiredError, 2026-10-21: credits are for editing only).",
     "lib/scheduling/hooks.ts":
       "IS the single charge seam. Owns the debit, the refund and the key.",
     "lib/credits/premium-post-cost.ts":

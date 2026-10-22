@@ -11,11 +11,12 @@ import { cn } from "@/lib/utils";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import {
   PLAN_CARD_TAGLINES,
-  TIER_SHORT_NAME,
   PRICING,
   formatPrice,
   ANNUAL_DISCOUNT_PERCENT_MAX,
   SOLD_TIERS,
+  tierDeltaFeatures,
+  tierInheritLine,
   type SoldTier,
 } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
@@ -120,13 +121,13 @@ function deltaFor(index: number): {
   rows: readonly PlanFeature[];
   inherit: string | null;
 } {
+  // ONE delta rule for every pricing surface: the shared helpers read
+  // TIER_BELOW (Pro is the entry tier since 2026-10-21; Max inherits Pro), so
+  // this page and the landing cards cannot disagree about what a card repeats.
   const tier = CARD_TIERS[index];
-  const below = index > 0 ? CARD_TIERS[index - 1] : null;
   return {
-    rows: CARD_FEATURES.filter(
-      (f) => below === null || f[tier] === false || f[tier] !== f[below],
-    ),
-    inherit: below ? `Everything in ${TIER_SHORT_NAME[below]}, plus:` : null,
+    rows: tierDeltaFeatures(CARD_FEATURES, tier),
+    inherit: tierInheritLine(tier),
   };
 }
 

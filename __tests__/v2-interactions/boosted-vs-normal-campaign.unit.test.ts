@@ -100,7 +100,9 @@ describe("fulfilment is a closed two-value set", () => {
 });
 
 describe("boosted vs normal — posting rail agreement", () => {
-  it("a boosted MAX campaign that opts in hands off; a normal one silently stays on the API rail", () => {
+  it("a boosted MAX campaign that opts in stays on the API rail too (retired 2026-10-21), like a normal one", () => {
+    // SPEC CHANGE 2026-10-21: boosted posting ended, so a BOOSTED deal routes
+    // to the normal API rail whatever the post or folder says.
     expect(
       resolvePublishRouting({
         plan: "MAX",
@@ -108,7 +110,7 @@ describe("boosted vs normal — posting rail agreement", () => {
         premiumRailAvailable: true,
         campaignBoosted: true,
       }),
-    ).toBe("EXTERNAL_HANDOFF");
+    ).toBe("AUTO_PUBLISH");
     expect(
       resolvePublishRouting({
         plan: "MAX",

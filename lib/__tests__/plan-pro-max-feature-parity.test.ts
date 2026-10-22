@@ -630,7 +630,7 @@ describe("the pricing table does not advertise a difference that no longer exist
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("VOLUME still differs — equalising it is a money change, not a parity fix", () => {
-  it("⬅️ INVERTED 2026-08-08 — the monthly credit allotment is PRO 90 / MAX 190", () => {
+  it("⬅️ INVERTED 2026-08-08, MOVED 2026-10-21 — the monthly credit allotment is PRO 56 / MAX 80", () => {
     // ═══ WHAT THIS RATCHET PINNED, AND WHY IT MOVED ════════════════════════
     // It pinned spec Q7's "lite is 0, pro 100, max 500" (2026-07-30) with the
     // note "handing every PRO account 5x its credits is real money and was NOT
@@ -648,8 +648,13 @@ describe("VOLUME still differs — equalising it is a money change, not a parity
     //
     // INVERTED, NOT DELETED: the ratchet's job — make an allotment change
     // impossible to land silently — is exactly as necessary at 90/190.
-    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(90);
-    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(190);
+    //
+    // ⬅️ MOVED AGAIN 2026-10-21, by the owner: credits are for editing only
+    // and the prices are back to $69 / $99 ("Pro 56 / Max 80 / trial 20").
+    // Re-derived on MONTHLY_CREDIT_ALLOTMENT: 70% of the list price at $0.875
+    // per credit, rounded up to whole edits — PRO 14 edits, MAX 20.
+    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(56);
+    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(80);
     expect(MONTHLY_CREDIT_ALLOTMENT.PRO).not.toBe(MONTHLY_CREDIT_ALLOTMENT.MAX);
   });
 

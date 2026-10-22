@@ -91,46 +91,14 @@ describe("un-boost does not give the period back", () => {
     expect(BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST).toBe(false);
   });
 
-  it("unboostCampaign writes no REFUND and leaves the paid extra spent", async () => {
-    await fundCreator("u1");
-    fp.seedCampaign({ id: "c1", userId: "u1" });
-    fp.seedCampaign({ id: "c2", userId: "u1" });
-    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
-    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c2", now: MID_CYCLE });
-    const afterCharge = await balanceOf("u1");
-    expect(entriesOf(BOOSTED_CAMPAIGN_REF_TYPE).some((e) => e.type === "DEBIT")).toBe(true);
-
-    const res = await unboostCampaign({ userId: "u1", campaignId: "c2", now: MID_CYCLE });
-
-    expect(res.ok).toBe(true);
-    expect(await balanceOf("u1")).toBe(afterCharge);
-    expect(entriesOf(BOOSTED_CAMPAIGN_REF_TYPE).some((e) => e.type === "REFUND")).toBe(false);
-    // ⛳ NOT a price pin — `lib/plan/__tests__/boosted-campaigns.test.ts` owns
-    // the figure. This asserts the charge is NON-ZERO, which is what makes the
-    // "no REFUND entry" assertion above mean anything: refunding nothing is
-    // trivially true, so a 0 here would make this whole case pass vacuously.
-    // Written as `toBe(50)` until 2026-08-26, when the owner moved the price to
-    // 30 and three files broke on a number none of them was testing.
-    expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBeGreaterThan(0);
-  });
 });
 
 describe("cancel / rail-exit of a boosted post refunds that post, not the campaign", () => {
-  it("reconcilePremiumPostCharge(onPremiumRail:false) refunds the post charge", async () => {
+  // SPEC CHANGE 2026-10-21 (owner: "Editing only, no refund"): a rail exit no
+  // longer refunds a past PREMIUM_POST debit, and nothing charges one any more.
+  it("reconcilePremiumPostCharge(onPremiumRail:false) charges and refunds nothing", async () => {
     await fundCreator("u1");
-    const cycleKey = billingCycleKey(fp.users.get("u1")!, MID_CYCLE);
-    const debit = await debitCreditsInTx(fp.tx, {
-      userId: "u1",
-      plan: "PRO",
-      action: "PREMIUM_POST",
-      unitCount: 2,
-      refType: SCHEDULED_POST_REF_TYPE,
-      refId: "post-1",
-      idempotencyKey: scheduledPostChargeKey("post-1"),
-      cycleKey,
-    });
-    expect(debit.ok).toBe(true);
-    const afterDebit = await balanceOf("u1");
+    const before = await balanceOf("u1");
 
     const money = await reconcilePremiumPostCharge({
       tx: fp.tx,
@@ -142,10 +110,9 @@ describe("cancel / rail-exit of a boosted post refunds that post, not the campai
       origin: "CREATOR_API",
     });
 
-    expect(money.refunded).toBe(PREMIUM_POST_CREDITS * 2);
-    expect(await balanceOf("u1")).toBe((afterDebit ?? 0) + PREMIUM_POST_CREDITS * 2);
-    expect(entriesOf(SCHEDULED_POST_REF_TYPE).some((e) => e.type === "REFUND")).toBe(true);
-    expect(entriesOf(BOOSTED_CAMPAIGN_REF_TYPE).some((e) => e.type === "REFUND")).toBe(false);
+    expect(money).toEqual({ charged: 0, refunded: 0, netCredits: 0 });
+    expect(await balanceOf("u1")).toBe(before);
+    expect(entriesOf(SCHEDULED_POST_REF_TYPE)).toEqual([]);
   });
 });
 

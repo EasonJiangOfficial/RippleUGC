@@ -101,13 +101,13 @@ describe("the plan cards say the PRICE, on every surface that has them", () => {
     }
   });
 
-  it("no surface hard-codes 'Save up to 29%' — 26 is the real maximum", () => {
-    // 29% was Pro's annual discount when Pro cost $129. Pro has cost $149 since
-    // 2026-08-08 and the declared discounts are 10 / 20 / 26, so the badge was
-    // overstating the best available saving by three points on two surfaces.
-    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBe(26);
+  it("no surface hard-codes a 'Save up to N%' figure — it is read from the prices", () => {
+    // 29% was Pro's annual discount when Pro cost $129, then 26 at $149. Since
+    // 2026-10-21 the pre-V2 prices are back ($69 or $49/mo yearly), so the real
+    // maximum is 29% again — which is exactly why no surface may type it.
+    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBe(29);
     for (const surface of SURFACES) {
-      expect(jsxOf(surface), surface).not.toContain("Save up to 29%");
+      expect(jsxOf(surface), surface).not.toMatch(/Save up to \d+%/);
     }
   });
 });

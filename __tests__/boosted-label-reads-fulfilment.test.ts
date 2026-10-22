@@ -36,12 +36,20 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
 /** Surfaces that DRAW the mark and must therefore call the shared predicate. */
 const PREDICATE_READERS: ReadonlyArray<readonly [string, string]> = [
-  ["components/campaigns/CampaignsPageContent.tsx", "the live UGC deals grid"],
-  ["components/campaigns/CampaignCard.tsx", "the standalone deal card"],
   ["components/posts/composer/NewVideoComposer.tsx", "the composer deal picker"],
-  ["components/posts/composer/DealOptionRow.tsx", "the shared deal row, both flows"],
   ["components/posts/PostPlannerTable.tsx", "the planner rows"],
   ["components/posts/PlannerSlideout.tsx", "the planner slideout"],
+];
+
+/**
+ * SPEC CHANGE 2026-10-21 (owner: "boosted campaigns no longer exist"). These
+ * surfaces no longer draw a boosted mark at all, so they must not read the
+ * predicate — or re-spell it inline — to bring one back.
+ */
+const MARK_RETIRED: ReadonlyArray<readonly [string, string]> = [
+  ["components/campaigns/CampaignsPageContent.tsx", "the live UGC deals grid"],
+  ["components/campaigns/CampaignCard.tsx", "the standalone deal card"],
+  ["components/posts/composer/DealOptionRow.tsx", "the shared deal row, both flows"],
   ["app/campaigns/[id]/page.tsx", "the deal detail page"],
 ];
 
@@ -52,6 +60,7 @@ const PREDICATE_READERS: ReadonlyArray<readonly [string, string]> = [
  */
 const MUST_NOT_READ_PENDING: ReadonlyArray<string> = [
   ...PREDICATE_READERS.map(([file]) => file),
+  ...MARK_RETIRED.map(([file]) => file),
   "app/posts/create/page.tsx",
   "components/campaigns/BoostCampaignPanel.tsx",
 ];
@@ -61,6 +70,15 @@ describe("one predicate draws the mark, everywhere", () => {
     "%s reads isPartnerRailCampaign (%s)",
     (file) => {
       expect(read(file)).toContain("isPartnerRailCampaign");
+    },
+  );
+
+  it.each(MARK_RETIRED)(
+    "%s draws no boosted mark any more (%s)",
+    (file) => {
+      const src = read(file);
+      expect(src).not.toContain("isPartnerRailCampaign");
+      expect(src).not.toMatch(/fulfilment\s*===\s*["']BOOSTED["']/);
     },
   );
 

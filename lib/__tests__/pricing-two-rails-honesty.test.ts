@@ -127,8 +127,10 @@ describe("every pricing surface states the posting and credits rule", () => {
       // whole table. The rows still come from PLAN_FEATURES and nowhere else,
       // which is what this pins; that the two-rail ROWS survive the delta on
       // every tier is asserted separately, below.
+      // ⬅️ 2026-10-21: the cards read their delta through `deltaFor(c.index)`,
+      // which wraps the same shared `tierDeltaFeatures(CARD_FEATURES, …)`.
       expect(code).toMatch(
-        /(?:\{(?:CARD_FEATURES|PLAN_FEATURES)\.map\(|DELTA_FEATURES\[c\.key\])/,
+        /(?:\{(?:CARD_FEATURES|PLAN_FEATURES)\.map\(|DELTA_FEATURES\[c\.key\]|deltaFor\(c\.index\))/,
       );
       expect(code).toContain("tierDeltaFeatures(CARD_FEATURES");
       return;
@@ -193,16 +195,18 @@ describe("every pricing surface states the posting and credits rule", () => {
     // after a later edit. The phrase below is distinctive enough that an
     // inlined copy is unmistakable.
     // ⚠️ KEEP THIS FRAGMENT IN STEP WITH `PLAN_RAILS_SUMMARY`.
-    expect(PLAN_RAILS_SUMMARY).toContain("is included on every plan and never costs credits");
+    // ⬅️ 2026-10-21: the sentence became "Posting is free on every plan.
+    // Credits are only for editing." (owner: boosted posting ended).
+    expect(PLAN_RAILS_SUMMARY).toContain("Posting is free on every plan");
     for (const [file, code] of SURFACE_CODE) {
-      expect(code, file).not.toContain("is included on every plan and never costs credits");
+      expect(code, file).not.toContain("Posting is free on every plan");
     }
   });
 
   it("the sentence itself says the load-bearing things", () => {
     const s = PLAN_RAILS_SUMMARY.toLowerCase();
     expect(s).toContain("every plan");
-    expect(s).toContain("never costs credits");
+    expect(s).toContain("posting is free");
     expect(s).toContain("credits are only for editing");
     expect(s).not.toMatch(/\bapi\b/);
     // Same object, not a copy — pricing-display re-exports it.

@@ -91,14 +91,17 @@ describe("/pricing/decide shows the pre-V2 loyalty discount", () => {
     expect(body.textContent).toContain("first month");
   });
 
-  /** Both numbers, so month two is never a surprise. Max is $349/mo. */
+  /**
+   * Both numbers, so month two is never a surprise. Max is $99/mo since the
+   * 2026-10-21 restore of the pre-V2 prices (was $349), so 30% off is $69.30.
+   */
   it("shows the discounted first month AND the normal price after it", async () => {
     stubPlan(30);
     render(<PricingDecidePage />);
     (await screen.findByLabelText("Toggle yearly billing")).click();
 
     expect(
-      await screen.findByText("First month $244.30, then $349/mo"),
+      await screen.findByText("First month $69.30, then $99/mo"),
     ).toBeTruthy();
   });
 

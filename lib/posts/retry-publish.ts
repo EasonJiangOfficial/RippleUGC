@@ -1,7 +1,11 @@
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 
-/** Shown wherever a retry of a posting-partner (Boosted) post is refused. */
-export const TRANSPORT_OWNED_RETRY_COPY = "This Boosted post is handled by the posting partner, so it can't be retried from here. Pick a new time to send it again.";
+/**
+ * Shown wherever a retry of a posting-partner (Boosted) post is refused.
+ * 2026-10-21: boosted posting ended, so "pick a new time" stopped being advice
+ * anyone can follow; the sentence says why the retry is refused instead.
+ */
+export const TRANSPORT_OWNED_RETRY_COPY = "Boosted posting has ended, so this post can't be retried from here.";
 /**
  * Shared core for retrying a single FAILED PostTarget.
  *

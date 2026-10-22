@@ -12,10 +12,13 @@ import { describe, expect, it } from "vitest";
 const src = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
 
 describe("boosted slot guard wiring", () => {
-  it("POST /api/posts guards inside the create transaction and maps the refusal", () => {
+  // SPEC CHANGE 2026-10-21: boosted posting ended, so POST /api/posts and the
+  // Drive ingest can no longer create a boosted post and dropped the guard.
+  // These two cases are inverted so the Swello slot rules cannot creep back
+  // onto the normal create paths.
+  it("POST /api/posts no longer runs the boosted slot guard — it cannot create a boosted post", () => {
     const s = src("app/api/posts/route.ts");
-    expect(s).toMatch(/assertBoostedSlotInTx\(db as Prisma\.TransactionClient, \{ connectedAccountIds: accountIds, scheduledAt, limits: boostedLimits \}\)/);
-    expect(s).toMatch(/err instanceof BoostedSlotRefusal[\s\S]{0,80}releaseOpKey\(\)/);
+    expect(s).not.toMatch(/assertBoostedSlotInTx\(/);
   });
 
   it("PATCH /api/posts/[id] checks before writing and re-checks under the lock on reschedule and retarget", () => {
@@ -60,10 +63,8 @@ describe("boosted slot guard wiring", () => {
     expect(check).toBeLessThan(s.indexOf("await client.schedule("));
   });
 
-  it("both Drive ingest paths move a boosted slot instead of stranding the file", () => {
+  it("neither Drive ingest path moves a boosted slot any more — Drive posts are normal-rail only", () => {
     const s = src("worker/index.ts");
-    expect(s.match(/await moveBoostedSlotInTx\(tx, /g)).toHaveLength(2);
-    expect(s.match(/level: "INFO", message: (slotMove|fillMove)\.log/g)).toHaveLength(2);
-    expect(s).toContain("slot.at = scheduleTime;");
+    expect(s).not.toMatch(/await moveBoostedSlotInTx\(tx, /);
   });
 });

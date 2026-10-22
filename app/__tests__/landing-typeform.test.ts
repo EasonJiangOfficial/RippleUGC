@@ -336,11 +336,12 @@ describe("the stage is FULL BLEED and the price block is not behind it", () => {
     expect(sectionCode).toContain('t("pricing.yearlyBilling"');
   });
 
-  it("the three cards span the section's content width — no max-w on the grid", () => {
+  it("the cards span the section's content width — no max-w on the grid", () => {
     // Owner: *"make them simpler and wider as well"*. The grid is inside
-    // .landing-container and is that wide: three equal columns, gap-6.
-    const grid = sectionCode.match(/className="[^"]*md:grid-cols-3[^"]*"/)![0];
-    expect(grid).toContain("grid-cols-1 md:grid-cols-3 gap-6");
+    // .landing-container and is that wide: equal columns, gap-6.
+    // ⬅️ TWO columns since 2026-10-21: Pro and Max are the sold tiers.
+    const grid = sectionCode.match(/className="[^"]*md:grid-cols-2[^"]*"/)![0];
+    expect(grid).toContain("grid-cols-1 md:grid-cols-2 gap-6");
     expect(grid).not.toMatch(/max-w-|mx-auto/);
   });
 });

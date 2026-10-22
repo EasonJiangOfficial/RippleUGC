@@ -11,8 +11,10 @@ import EditingPage from '../page';
 beforeEach(()=>{vi.resetAllMocks();f.session.mockResolvedValue({user:{id:'trial-creator'}});f.nav.mockRejectedValue(new Error('old campaign lock'));});
 it('opens the actual page without invoking the obsolete campaign prerequisite',async()=>{
  expect(await EditingPage()).toBeTruthy();expect(f.nav).not.toHaveBeenCalled();
- expect(f.plan).toHaveBeenCalledOnce();expect(f.access).toHaveBeenCalledOnce();expect(f.stamp).toHaveBeenCalledWith('trial-creator');
+ // 2026-10-21: the plan-only Lite lock left this page (an assigned editor
+ // unlocks editing on any plan); requireEditingAccess is the one gate.
+ expect(f.plan).not.toHaveBeenCalled();expect(f.access).toHaveBeenCalledOnce();expect(f.stamp).toHaveBeenCalledWith('trial-creator');
 });
-it('Lite refusal still stops the page before recording any visit',async()=>{
- f.plan.mockRejectedValue(new Error('NEXT_REDIRECT:billing'));await expect(EditingPage()).rejects.toThrow('NEXT_REDIRECT:billing');expect(f.access).not.toHaveBeenCalled();expect(f.stamp).not.toHaveBeenCalled();
+it('an access refusal still stops the page before recording any visit',async()=>{
+ f.access.mockRejectedValue(new Error('NEXT_REDIRECT:/posts/create'));await expect(EditingPage()).rejects.toThrow('NEXT_REDIRECT:/posts/create');expect(f.stamp).not.toHaveBeenCalled();
 });

@@ -484,9 +484,9 @@ describe("every spend/boost/release/withdraw door calls guardAdminImpersonation(
     // would silently find nothing and pass. Pin the doors the C4 fix walled,
     // by route+verb.
     const seen = doors.map((d) => `${d.route} ${d.verb}`).sort();
+    // 2026-10-21: the boost POST and boosted-picker POST doors were retired
+    // (both answer 410 BOOSTED_RETIRED and spend nothing), so they left this list.
     for (const expected of [
-      "app/api/campaigns/[id]/boost/route.ts POST",
-      "app/api/campaigns/boosted-picker/route.ts POST",
       "app/api/editor/requests/[id]/release/route.ts POST",
       "app/api/editor/withdrawals/route.ts POST",
       "app/api/posts/route.ts POST",

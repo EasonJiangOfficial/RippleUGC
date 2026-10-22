@@ -33,7 +33,7 @@ import { POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
 // Spelled here, not imported: lib/posts/retry-publish.ts drags the publishers,
 // storage and redis into the request. The worker path refuses with the same
 // sentence (TRANSPORT_OWNED_RETRY_COPY there); a test pins the two together.
-const TRANSPORT_OWNED_RETRY_COPY = "This Boosted post is handled by the posting partner, so it can't be retried from here. Pick a new time to send it again.";
+const TRANSPORT_OWNED_RETRY_COPY = "Boosted posting has ended, so this post can't be retried from here.";
 
 const schema = z.object({
   targetId: z.string().min(1),
