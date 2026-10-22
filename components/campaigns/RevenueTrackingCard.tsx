@@ -19,7 +19,7 @@
  * of stretching a short card to match a tall one, the card stops PAIRING
  * blocks that are not the same size. See the comment above the grid.
  */
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { DollarSign, Pencil } from "lucide-react";
 import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
@@ -33,6 +33,64 @@ function fmtViews(n: number) {
   // Unit ladder, carry rule and B tier live in formatCompactCount
   // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
   return formatCompactCount(n);
+}
+
+/**
+ * The ONE header every section of DealSettingsCard uses — Revenue Tracking,
+ * Default Hashtags & @mentions and Posting Target — so the combined card
+ * reads as one designed card, not three components side by side: the same
+ * icon plate geometry (tone varies: money keeps its semantic green), the same
+ * 15px title, the same bordered Edit control.
+ */
+export function DealSectionHeader({
+  icon,
+  money = false,
+  title,
+  action,
+}: {
+  icon: ReactNode;
+  /** Money keeps the semantic --color-success plate; the rest are neutral. */
+  money?: boolean;
+  title: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-3">
+        {/* Semantic success green, taken from --color-success (the token the
+            finances page already uses for money gained) — the accent cast
+            deliberately has no green, and money is the one identity where
+            the SEMANTIC green is the correct colour rather than a decorative
+            one. A 12%-tint plate with the token as ink, the same geometry as
+            the platform tiles above; blue stays the only ACTION accent, so a
+            tinted surface cannot read as pressable. Non-money sections take
+            the platform tiles' neutral plate. */}
+        <div
+          className={`shrink-0 p-2 rounded-md border ${
+            money
+              ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] border-[color-mix(in_srgb,var(--color-success)_24%,transparent)] text-[var(--color-success)]"
+              : "bg-[var(--surface-secondary)] border-themed text-themed-muted"
+          }`}
+        >
+          {icon}
+        </div>
+        <h2 className="min-w-0 text-[15px] font-medium tracking-[-0.011em] text-themed">{title}</h2>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function DealSectionEditButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="shrink-0 flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-3 py-1.5"
+    >
+      <Pencil className="w-3.5 h-3.5" />
+      Edit
+    </button>
+  );
 }
 
 export interface RevenueTierSummary {
@@ -84,30 +142,21 @@ export function RevenueTrackingSection({
 }: RevenueTrackingSectionProps) {
   return (
     <section data-testid="revenue-tracking-card">
-      <div className="flex items-center justify-between mb-5">
-        <div className="flex items-center gap-3">
-          {/* Semantic success green, taken from --color-success (the token the
-              finances page already uses for money gained) — the accent cast
-              deliberately has no green, and money is the one identity where
-              the SEMANTIC green is the correct colour rather than a decorative
-              one. A 12%-tint plate with the token as ink, the same geometry as
-              the platform tiles above; blue stays the only ACTION accent, so a
-              tinted surface cannot read as pressable. */}
-          <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_24%,transparent)]">
-            <DollarSign className="w-4 h-4 text-[var(--color-success)]" />
-          </div>
-          <h2 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Revenue Tracking</h2>
-        </div>
-        {brandControlled ? (
-          <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-md border border-themed text-themed-dim">
-            Set by {brandLabel}
-          </span>
-        ) : !editingRevenue ? (
-          <button onClick={onStartEditing} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-3 py-1.5">
-            <Pencil className="w-3.5 h-3.5" />
-            Edit
-          </button>
-        ) : null}
+      <div className="mb-5">
+        <DealSectionHeader
+          money
+          icon={<DollarSign className="w-4 h-4" />}
+          title="Revenue Tracking"
+          action={
+            brandControlled ? (
+              <span className="shrink-0 text-[10px] uppercase tracking-wider px-2 py-1 rounded-md border border-themed text-themed-dim">
+                Set by {brandLabel}
+              </span>
+            ) : !editingRevenue ? (
+              <DealSectionEditButton onClick={onStartEditing} />
+            ) : null
+          }
+        />
       </div>
 
       {/* One grid, two shapes. READ-ONLY the pay lane is a short summary, so

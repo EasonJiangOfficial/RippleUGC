@@ -251,8 +251,10 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
     expect(within(card).queryByText("Budget cap")).not.toBeInTheDocument();
     expect(within(card).queryByText("No cap set")).not.toBeInTheDocument();
     expect(within(card).queryByText(/hard-stops posting/i)).not.toBeInTheDocument();
-    // Posting target itself stays visible, informational, read-only.
-    expect(within(card).getByText("Posting target")).toBeInTheDocument();
+    // Posting target itself stays visible, informational, read-only. The
+    // section heading names it; the value row no longer repeats the title.
+    expect(within(card).getByText("Posting Target")).toBeInTheDocument();
+    expect(within(card).queryByText("Posting target")).not.toBeInTheDocument();
     expect(within(card).getByText("1 video per day")).toBeInTheDocument();
     expect(within(wrapper as HTMLElement).queryAllByRole("button", { name: "Edit" })).toHaveLength(0);
     expect(wrapper!.className).toContain("md:grid-cols-2");
@@ -486,6 +488,90 @@ describe("CampaignDetailPage — combined deal settings card", () => {
     expect(hashtagEditor()).toBeNull();
     expect(targetEditor()).toBeNull();
     expect(within(row()).getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+  });
+
+  /**
+   * Save isolation. The PATCH echoes the stored row with the body merged in,
+   * like app/api/campaigns/[id] does, so a save that leaked another section's
+   * field (or reset its state) would show up both in the body and on screen.
+   */
+  function mockFetchWithPatchEcho(campaign: Record<string, unknown>) {
+    const patches: Array<Record<string, unknown>> = [];
+    let row = { ...campaign };
+    const res = (ok: boolean, body: unknown, status = ok ? 200 : 404) =>
+      Promise.resolve({
+        ok,
+        status,
+        json: () => Promise.resolve(body),
+        text: () => Promise.resolve(""),
+      } as Response);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/campaigns/camp-1" && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          patches.push(body);
+          row = { ...row, ...body };
+          return res(true, row);
+        }
+        if (url === "/api/campaigns/camp-1") return res(true, row);
+        if (url.includes("/refresh-views"))
+          return res(true, { refreshesRemaining: 1, maxRefreshes: 1, isAdmin: false });
+        if (url.includes("/videos")) return res(true, { videos: [] });
+        if (url.includes("/api/posts/graph-data")) return res(true, []);
+        return res(false, {});
+      }),
+    );
+    return patches;
+  }
+
+  const savingFixture = () =>
+    campaignFixture({ defaultHashtags: "#old @acme", dailyVideos: 2, paymentPerVideo: 25 });
+
+  it("[happy] saving the hashtags PATCHes only defaultHashtags; posting target and pay are unchanged", async () => {
+    const patches = mockFetchWithPatchEcho(savingFixture());
+    await renderPage();
+
+    fireEvent.click(within(row()).getAllByRole("button", { name: "Edit" })[0]);
+    fireEvent.change(hashtagEditor()!, { target: { value: "#new @acme" } });
+    fireEvent.click(within(row()).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(hashtagEditor()).toBeNull());
+    expect(patches).toEqual([{ defaultHashtags: "#new @acme" }]);
+    expect(within(row()).getByText("#new @acme")).toBeInTheDocument();
+    expect(within(row()).getByText("2 videos per day")).toBeInTheDocument();
+    expect(within(revenueSection()).getAllByText("$25.00").length).toBeGreaterThan(0);
+    expect(revenueEdit()).toBeInTheDocument();
+  });
+
+  it("[happy] saving the posting target PATCHes only dailyVideos; hashtags and pay are unchanged", async () => {
+    const patches = mockFetchWithPatchEcho(savingFixture());
+    await renderPage();
+
+    fireEvent.click(within(row()).getAllByRole("button", { name: "Edit" })[1]);
+    fireEvent.change(targetEditor()!, { target: { value: "4" } });
+    fireEvent.click(within(row()).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(targetEditor()).toBeNull());
+    expect(patches).toEqual([{ dailyVideos: 4 }]);
+    expect(within(row()).getByText("4 videos per day")).toBeInTheDocument();
+    expect(within(row()).getByText("#old @acme")).toBeInTheDocument();
+    expect(within(revenueSection()).getAllByText("$25.00").length).toBeGreaterThan(0);
+  });
+
+  it("[happy] saving Revenue Tracking never sends hashtags or posting target; both still show their values", async () => {
+    const patches = mockFetchWithPatchEcho(savingFixture());
+    await renderPage();
+
+    fireEvent.click(revenueEdit()!);
+    fireEvent.click(within(revenueSection()).getByRole("button", { name: /^Save$/ }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).not.toHaveProperty("defaultHashtags");
+    expect(patches[0]).not.toHaveProperty("dailyVideos");
+    expect(within(row()).getByText("#old @acme")).toBeInTheDocument();
+    expect(within(row()).getByText("2 videos per day")).toBeInTheDocument();
   });
 
   it("[negative] brand-controlled deal: the whole card is read-only — no Edit on any section, pay 'Set by' the brand", async () => {

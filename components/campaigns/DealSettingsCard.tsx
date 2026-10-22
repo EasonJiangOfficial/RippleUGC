@@ -17,12 +17,13 @@
  * them out, so the no-database harness (/review/harness/deal-revenue-gap)
  * renders the SAME card the page ships.
  */
-import type { ReactNode } from "react";
-import { Check, Hash, Pencil, Video as VideoIcon } from "lucide-react";
+import { Check, Hash, Video as VideoIcon } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import {
+  DealSectionEditButton,
+  DealSectionHeader,
   RevenueTrackingSection,
   type RevenueTrackingSectionProps,
 } from "@/components/campaigns/RevenueTrackingCard";
@@ -55,57 +56,34 @@ export interface DealSettingsCardProps {
   postingTarget: DealPostingTargetSectionProps;
 }
 
-const SAVE_BUTTON =
-  "flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50";
-
-function SectionHeader({
-  icon,
-  title,
-  showEdit,
-  onEdit,
-}: {
-  icon: ReactNode;
-  title: string;
-  showEdit: boolean;
-  onEdit: () => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-2">
-        {icon}
-        <h3 className="min-w-0 text-sm font-medium text-themed-muted">{title}</h3>
-      </div>
-      {showEdit && (
-        <button
-          onClick={onEdit}
-          className="shrink-0 text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-        >
-          <Pencil className="w-3 h-3" />
-          Edit
-        </button>
-      )}
-    </div>
-  );
-}
-
+/* Cancel / Save are the pay editor's own (components/campaigns/
+   PayStructureForm.tsx), so all three editors in the card share one button
+   language. */
 function SaveButton({ saving, onSave }: { saving: boolean; onSave: () => void }) {
   return (
-    <button onClick={onSave} disabled={saving} className={SAVE_BUTTON}>
+    <button
+      type="button"
+      onClick={onSave}
+      disabled={saving}
+      className="inline-flex items-center gap-1.5 text-xs text-[var(--color-success)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+    >
       {saving ? (
         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
       ) : (
-        <Check className="w-3 h-3" />
+        <Check className="w-3.5 h-3.5" />
       )}
-      Save
+      {saving ? "Saving…" : "Save"}
     </button>
   );
 }
 
-function CancelButton({ onCancel }: { onCancel: () => void }) {
+function CancelButton({ saving, onCancel }: { saving: boolean; onCancel: () => void }) {
   return (
     <button
+      type="button"
       onClick={onCancel}
-      className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors"
+      disabled={saving}
+      className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
     >
       Cancel
     </button>
@@ -116,11 +94,10 @@ function DealHashtagsSection(p: DealHashtagsSectionProps) {
   const count = countHashtags(p.draft);
   return (
     <section className="h-full min-w-0" data-testid="hashtags-section">
-      <SectionHeader
-        icon={<Hash className="w-4 h-4 shrink-0 text-themed-dim" />}
+      <DealSectionHeader
+        icon={<Hash className="w-4 h-4" />}
         title="Default Hashtags & @mentions"
-        showEdit={!p.editing && !p.readOnly}
-        onEdit={p.onStartEditing}
+        action={!p.editing && !p.readOnly && <DealSectionEditButton onClick={p.onStartEditing} />}
       />
       {p.editing ? (
         <div className="mt-3 space-y-2">
@@ -139,13 +116,13 @@ function DealHashtagsSection(p: DealHashtagsSectionProps) {
               {`${count} / ${MAX_HASHTAGS} hashtags · @mentions don't count`}
             </span>
             <div className="flex gap-2">
-              <CancelButton onCancel={p.onCancel} />
+              <CancelButton saving={p.saving} onCancel={p.onCancel} />
               <SaveButton saving={p.saving} onSave={p.onSave} />
             </div>
           </div>
         </div>
       ) : (
-        <p className="mt-1 text-sm text-themed-dim break-words">
+        <p className={`mt-3 text-sm break-words ${p.value ? "text-themed" : "text-themed-dim"}`}>
           {p.value || "No default hashtags or @mentions set"}
         </p>
       )}
@@ -164,44 +141,39 @@ function DealPostingTargetSection(p: DealPostingTargetSectionProps) {
   const perDay = p.dailyVideos ?? 1;
   return (
     <section className="h-full min-w-0" data-testid="budget-target-card">
-      <SectionHeader
-        icon={<VideoIcon className="w-4 h-4 shrink-0 text-themed-dim" />}
+      <DealSectionHeader
+        icon={<VideoIcon className="w-4 h-4" />}
         title="Posting Target"
-        showEdit={!p.editing && !p.readOnly}
-        onEdit={p.onStartEditing}
+        action={!p.editing && !p.readOnly && <DealSectionEditButton onClick={p.onStartEditing} />}
       />
       {p.editing ? (
         <div className="mt-3 space-y-3">
-          <div>
-            <label htmlFor="daily-target-input" className="text-xs text-themed-dim">
-              Posting target
-            </label>
-            <div className="mt-1 flex items-center gap-3">
-              <input
-                id="daily-target-input"
-                type="number"
-                min={1}
-                max={30}
-                value={p.draft}
-                onChange={(e) => p.onDraftChange(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
-                onBlur={() => p.onDraftChange(Math.min(30, Math.max(1, Number(p.draft) || 1)))}
-                className="w-20 bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-              />
-              <span className="text-xs text-themed-dim">videos per day</span>
-            </div>
+          {/* No visible "Posting target" label: the section heading already
+              says it (one home per figure). The input keeps its accessible
+              name. */}
+          <div className="flex items-center gap-3">
+            <input
+              id="daily-target-input"
+              aria-label="Posting target"
+              type="number"
+              min={1}
+              max={30}
+              value={p.draft}
+              onChange={(e) => p.onDraftChange(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
+              onBlur={() => p.onDraftChange(Math.min(30, Math.max(1, Number(p.draft) || 1)))}
+              className="w-20 bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <span className="text-xs text-themed-dim">videos per day</span>
           </div>
           <div className="flex gap-2 justify-end">
-            <CancelButton onCancel={p.onCancel} />
+            <CancelButton saving={p.saving} onCancel={p.onCancel} />
             <SaveButton saving={p.saving} onSave={p.onSave} />
           </div>
         </div>
       ) : (
-        <div className="mt-1 flex items-baseline justify-between gap-2">
-          <span className="text-xs text-themed-dim">Posting target</span>
-          <span className="text-sm text-themed font-medium">
-            {perDay} video{perDay !== 1 ? "s" : ""} per day
-          </span>
-        </div>
+        <p className="mt-3 text-sm text-themed font-medium">
+          {perDay} video{perDay !== 1 ? "s" : ""} per day
+        </p>
       )}
     </section>
   );
