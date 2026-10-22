@@ -16,9 +16,12 @@ import {
   BUCKET_DAYS,
   countPeriodDays,
   clampPeriodToCampaign,
+  MONTH_PROJECTION_DAYS,
+  maxPostsForMonth,
   maxPostsForPeriod,
   projectedEarnings,
   projectedPerBucket,
+  spreadMonthTotal,
   tileBucketWindows,
   type PeriodWindow,
 } from "@/lib/finances/projection";
@@ -392,5 +395,65 @@ describe("projectedPerBucket", () => {
         },
       ]),
     ).toEqual([]);
+  });
+});
+
+// Owner, 2026-10-21: "it should be doing base pay * vid target * 30 days".
+describe("maxPostsForMonth — a flat 30 days", () => {
+  const OCT = win("2026-10-01", "2026-10-31");
+  const FEB = win("2027-02-01", "2027-02-28");
+
+  it("is dailyVideos × 30 whatever the month's length", () => {
+    expect(MONTH_PROJECTION_DAYS).toBe(30);
+    const args = { dailyVideos: 5, campaignCreatedAt: D("2026-01-01T00:00:00Z") };
+    expect(maxPostsForMonth({ ...args, period: OCT })).toBe(150);
+    expect(maxPostsForMonth({ ...args, period: FEB })).toBe(150);
+  });
+
+  it("ignores a mid-month start or archive (no proration)", () => {
+    expect(
+      maxPostsForMonth({ dailyVideos: 5, period: OCT, campaignCreatedAt: D("2026-10-07T15:00:00Z") }),
+    ).toBe(150);
+    expect(
+      maxPostsForMonth({
+        dailyVideos: 5,
+        period: OCT,
+        campaignCreatedAt: D("2026-01-01T00:00:00Z"),
+        campaignArchivedAt: D("2026-10-10T00:00:00Z"),
+      }),
+    ).toBe(150);
+  });
+
+  it("is 0 for a deal outside the month or with no cadence", () => {
+    // Created after the month ended.
+    expect(maxPostsForMonth({ dailyVideos: 5, period: OCT, campaignCreatedAt: D("2026-11-02T00:00:00Z") })).toBe(0);
+    // Archived before the month began.
+    expect(
+      maxPostsForMonth({
+        dailyVideos: 5,
+        period: OCT,
+        campaignCreatedAt: D("2026-01-01T00:00:00Z"),
+        campaignArchivedAt: D("2026-09-20T00:00:00Z"),
+      }),
+    ).toBe(0);
+    expect(maxPostsForMonth({ dailyVideos: 0, period: OCT, campaignCreatedAt: D("2026-01-01T00:00:00Z") })).toBe(0);
+    expect(maxPostsForMonth({ dailyVideos: NaN, period: OCT, campaignCreatedAt: D("2026-01-01T00:00:00Z") })).toBe(0);
+  });
+});
+
+describe("spreadMonthTotal", () => {
+  it("June (30 days, 7/7/7/7/2) spreads $900 as 210/210/210/210/60", () => {
+    const june = win("2026-06-01", "2026-06-30");
+    const out = spreadMonthTotal(dec(900), tileBucketWindows(june), june);
+    expect(out.map((d) => d.toNumber())).toEqual([210, 210, 210, 210, 60]);
+  });
+
+  it("sums to the total to the cent when shares are not whole cents", () => {
+    // $100 over October's 31 days: 7/31 of $100 = $22.580645…
+    const oct = win("2026-10-01", "2026-10-31");
+    const out = spreadMonthTotal(dec(100), tileBucketWindows(oct), oct);
+    // Cumulative: 22.58, 45.16, 67.74, 90.32, 100.00.
+    expect(out.map((d) => d.toNumber())).toEqual([22.58, 22.58, 22.58, 22.58, 9.68]);
+    expect(out.reduce((s, d) => s.plus(d), dec(0)).toNumber()).toBe(100);
   });
 });

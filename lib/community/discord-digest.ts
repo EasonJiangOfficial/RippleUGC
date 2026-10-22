@@ -786,7 +786,7 @@ export function formatDigestEmbed(
   if (d.income) {
     fields.push({
       name: "💰 Projected income this month",
-      value: `${money(d.income.monthly)}\nIf you post every video on every deal. Base pay only, so bonuses and CPM are not counted.`,
+      value: `${money(d.income.monthly)}\nBase pay × daily target × 30 days, on every deal. Bonuses and CPM are not counted.`,
     });
     fields.push({ name: "💵 Projected income today", value: money(d.income.daily) });
   }

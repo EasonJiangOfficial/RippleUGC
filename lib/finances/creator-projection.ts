@@ -10,7 +10,8 @@
  * with itself is worse than no projection.
  *
  * The formulas themselves stay in lib/finances/projection.ts (maxPosts × base
- * pay, per campaign, prorated to the campaign's existence). This module only
+ * pay, per campaign: a flat 30 days for a MONTH, otherwise the days the
+ * campaign existed inside the window). This module only
  * loads data and applies the single roundCents at the boundary.
  */
 import { Prisma } from "@prisma/client";
@@ -19,8 +20,10 @@ import { toNum, roundCents } from "@/lib/money";
 import { resolveEffectivePayFields } from "@/lib/pay-overrides";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
+  maxPostsForMonth,
   maxPostsForPeriod,
   projectedEarnings,
+  spreadMonthTotal,
   projectedPerBucket,
   tileBucketWindows,
   type BucketProjectionLine,
@@ -54,7 +57,7 @@ export interface ProjectionCampaignLine {
   basePayPerPost: number | null;
   /** Campaign.dailyVideos — the documented maxPosts/day source. */
   maxPostsPerDay: number;
-  /** dailyVideos × days the campaign existed within the period. */
+  /** dailyVideos × 30 for a month; else × days the campaign existed in the period. */
   maxPosts: number;
   /** Canonical CURRENT earnings for the window (same number as campaignEarnings). */
   current: number;
@@ -138,8 +141,9 @@ export async function buildProjection(opts: {
   // Discord digest queries live deals only, so it is unchanged, and in a
   // month with an archived deal it reads LOWER than /finances. Every bounded
   // caller changes with this: the campaign page's outlook (month), and the
-  // /finances Projected lens on any bounded period. Days round to the
-  // nearest whole day (countPeriodDays), as a deal's start does.
+  // /finances Projected lens on any bounded period. A MONTH counts such a
+  // deal for the flat 30 days (owner, 2026-10-21); other windows count its
+  // days up to the archive, rounded to whole days (countPeriodDays).
   const boundedWindow =
     granularity !== "all" && projStart !== null && projEnd !== null;
   const campaigns = opts.campaigns.filter(
@@ -243,7 +247,8 @@ export async function buildProjection(opts: {
       granularity === "all"
         ? { start: utcStartOfDay(c.createdAt), end: utcEndOfDay(now) }
         : { start: projStart!, end: projEnd! };
-    const maxPosts = maxPostsForPeriod({
+    // A MONTH is base pay × daily target × a flat 30 days (projection.ts).
+    const maxPosts = (granularity === "month" ? maxPostsForMonth : maxPostsForPeriod)({
       dailyVideos: c.dailyVideos,
       period,
       campaignCreatedAt: c.createdAt,
@@ -274,16 +279,21 @@ export async function buildProjection(opts: {
   byCampaign.sort((a, b) => b.projected - a.projected);
 
   // The chart's projected series: weekly windows tiling the bounded period,
-  // each carrying the SAME formula prorated to its window. "all" has no
-  // period bound — no buckets, and the client omits the projected line.
+  // each carrying the SAME formula prorated to its window. A MONTH spreads
+  // its flat-30 total over the weeks so the bars sum to the headline. "all"
+  // has no period bound — no buckets, and the client omits the projected line.
   const bucketWindows =
     granularity === "all"
       ? []
       : tileBucketWindows({ start: projStart!, end: projEnd! });
-  const buckets: ProjectionBucket[] = projectedPerBucket(
-    bucketWindows,
-    bucketLines,
-  ).map((dec, i) => ({
+  const bucketValues =
+    granularity === "month"
+      ? spreadMonthTotal(totalProjected, bucketWindows, {
+          start: projStart!,
+          end: projEnd!,
+        })
+      : projectedPerBucket(bucketWindows, bucketLines);
+  const buckets: ProjectionBucket[] = bucketValues.map((dec, i) => ({
     start: bucketWindows[i].start.toISOString(),
     end: bucketWindows[i].end.toISOString(),
     projected: roundCents(toNum(dec)),
@@ -337,8 +347,9 @@ export interface CreatorIncomeProjection {
  * `buildProjection` the creator's finances page calls.
  *
  * NOT a forecast. It is the theoretical ceiling the finances page already
- * shows: `dailyVideos × base pay per video`, prorated to the days each
- * campaign existed inside the window. Bonuses and CPM are excluded (they
+ * shows: `dailyVideos × base pay per video × 30` for the month (a flat 30
+ * days, owner 2026-10-21), and over today's own window for the day. Bonuses
+ * and CPM are excluded (they
  * would need a view forecast we do not have). Callers must label it honestly.
  *
  * Returns null when the number is UNDERIVABLE — no creator campaigns at all,

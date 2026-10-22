@@ -376,8 +376,11 @@ function earningsFor(url: string) {
   const total = sum(earnings);
   const projStart = q.get("projStart");
   const projEnd = q.get("projEnd");
+  // A month is a flat 30 days (lib/finances/projection.ts); other windows count days.
   const projDays =
-    projStart && projEnd
+    q.get("projGranularity") === "month"
+      ? 30
+      : projStart && projEnd
       ? Math.max(1, Math.round((Date.parse(projEnd) - Date.parse(projStart)) / 86_400_000))
       : 0;
   return {

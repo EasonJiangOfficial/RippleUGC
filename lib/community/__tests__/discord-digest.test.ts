@@ -474,8 +474,9 @@ describe("formatDigestEmbed", () => {
   it("renders both income lines and labels the number honestly", () => {
     const e = formatDigestEmbed(full, "Acme", NOW);
     expect(fieldValue(e, "Projected income this month")).toContain("$1,200");
-    expect(fieldValue(e, "Projected income this month")).toContain("Base pay only");
-    expect(fieldValue(e, "Projected income this month")).toContain("If you post every video");
+    // Owner, 2026-10-21: the line states the month formula.
+    expect(fieldValue(e, "Projected income this month")).toContain("Base pay × daily target × 30 days");
+    expect(fieldValue(e, "Projected income this month")).toContain("Bonuses and CPM are not counted");
     expect(fieldValue(e, "Projected income today")).toBe("$40");
   });
 

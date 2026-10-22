@@ -55,19 +55,19 @@ beforeEach(() => {
 });
 
 describe("projectCreatorIncome", () => {
-  it("month = dailyVideos x rate x days in the month; day = its OWN window, not month/30", async () => {
+  // Owner, 2026-10-21: "it should be doing base pay * vid target * 30 days".
+  it("month = dailyVideos x rate x a flat 30 days; day = its OWN window", async () => {
     prismaMock.campaign.findMany.mockResolvedValue([campaign()]);
     const p = await projectCreatorIncome(CID, NOW);
-    // July has 31 days: 3 videos x $10 x 31 = $930. Today: 3 x $10 = $30.
-    expect(p).toEqual({ monthly: 930, daily: 30 });
-    // 930 / 31 happens to be 30 here, so prove the day window is real by
-    // making the campaign younger than the month.
+    // July has 31 days, but a month is 30: 3 videos x $10 x 30 = $900.
+    // Today: 3 x $10 = $30.
+    expect(p).toEqual({ monthly: 900, daily: 30 });
+    // A deal created mid-month still projects the full 30 days.
     prismaMock.campaign.findMany.mockResolvedValue([
       campaign({ createdAt: new Date("2026-07-10T00:00:00.000Z") }),
     ]);
     const young = await projectCreatorIncome(CID, NOW);
-    // Only Jul 10..31 = 22 days exist: 3 x $10 x 22 = $660, but today is still $30.
-    expect(young).toEqual({ monthly: 660, daily: 30 });
+    expect(young).toEqual({ monthly: 900, daily: 30 });
   });
 
   it("returns null when the creator has NO campaigns (underivable, never $0)", async () => {
@@ -102,7 +102,7 @@ describe("projectCreatorIncome", () => {
       campaign(),
       campaign({ id: "camp2", name: "Unpaid", paymentPerVideo: null, dailyVideos: 5 }),
     ]);
-    expect(await projectCreatorIncome(CID, NOW)).toEqual({ monthly: 930, daily: 30 });
+    expect(await projectCreatorIncome(CID, NOW)).toEqual({ monthly: 900, daily: 30 });
   });
 
   it("never asks the database for archived campaigns", async () => {
@@ -129,11 +129,13 @@ describe("buildProjection over a bounded month", () => {
       now: NOW,
     });
 
-  it("counts a deal archived since then, up to its archive instant", async () => {
-    // Archived Jun 10 00:00 UTC: Jun 1..Jun 9 = 9 days x 3 x $10 = $270.
+  // Owner, 2026-10-21: a month is a flat 30 days, so a deal archived inside
+  // it still counts 30 (no proration by archive date).
+  it("counts a deal archived since then for the flat 30 days", async () => {
+    // Archived Jun 10 00:00 UTC: still 30 days x 3 x $10 = $900.
     const p = await run(new Date("2026-06-10T00:00:00.000Z"));
-    expect(p.totals.projected).toBe(270);
-    expect(p.buckets.reduce((s, b) => s + b.projected, 0)).toBe(270);
+    expect(p.totals.projected).toBe(900);
+    expect(p.buckets.reduce((s, b) => s + b.projected, 0)).toBe(900);
   });
 
   it("still skips a deal archived before the window opened", async () => {
@@ -144,27 +146,109 @@ describe("buildProjection over a bounded month", () => {
   // Review F6 (2026-10-20): the open current month dropped a deal archived
   // mid-month while its earnings still counted, so earned > projected on the
   // calendar's default view.
-  it("an open window (this month) counts a deal archived inside it, up to its archive instant", async () => {
+  it("an open window (this month) counts a deal archived inside it", async () => {
     const p = await run(new Date("2026-07-10T00:00:00.000Z"), {
       projStart: new Date("2026-07-01T00:00:00.000Z"),
       projEnd: new Date("2026-07-31T23:59:59.999Z"),
     });
-    // Jul 1..Jul 9 = 9 days x 3 x $10.
-    expect(p.totals.projected).toBe(270);
+    // Flat 30 days x 3 x $10.
+    expect(p.totals.projected).toBe(900);
   });
 
   // Review F6 (2026-10-20, round 3): the campaign page's outlook
   // (CampaignIncomeOutlook, projGranularity=month) reads the deal's OWN
   // byCampaign line. A deal archived this month now gets a prorated line
   // there, matching /finances, where before it had none.
-  it("the campaign-page outlook's line for a deal archived this month is prorated to its archive", async () => {
+  it("the campaign-page outlook's line for a deal archived this month is dailyVideos x 30", async () => {
     const p = await run(new Date("2026-07-10T00:00:00.000Z"), {
       projStart: new Date("2026-07-01T00:00:00.000Z"),
       projEnd: new Date("2026-07-31T23:59:59.999Z"),
     });
     const line = p.byCampaign.find((l) => l.campaignId === "camp1");
-    expect(line?.projected).toBe(270);
-    expect(line?.maxPosts).toBe(27);
+    expect(line?.projected).toBe(900);
+    expect(line?.maxPosts).toBe(90);
+  });
+
+  const runLive = (
+    granularity: "month" | "week" | "year" | "custom",
+    projStart: Date,
+    projEnd: Date,
+    over: Record<string, unknown> = {},
+  ) =>
+    buildProjection({
+      userId: CID,
+      campaigns: [campaign(over)] as never,
+      granularity,
+      projStart,
+      projEnd,
+      currentByCampaign: new Map(),
+      now: NOW,
+    });
+
+  it("a deal created mid-month projects 30 x daily x base (no start proration)", async () => {
+    // The owner's capture: a deal created Oct 7, 5/day at $65.
+    const p = await runLive(
+      "month",
+      new Date("2026-10-01T00:00:00.000Z"),
+      new Date("2026-10-31T23:59:59.999Z"),
+      { createdAt: new Date("2026-10-07T15:00:00.000Z"), dailyVideos: 5, paymentPerVideo: new Prisma.Decimal(65) },
+    );
+    expect(p.byCampaign[0].maxPosts).toBe(150);
+    expect(p.totals.projected).toBe(9750); // 150 x $65
+  });
+
+  it("a 31-day and a 28-day month both use 30, and the weekly bars sum to it", async () => {
+    const oct = await runLive("month", new Date("2026-10-01T00:00:00.000Z"), new Date("2026-10-31T23:59:59.999Z"), { paymentPerVideo: new Prisma.Decimal(7) });
+    const feb = await runLive("month", new Date("2027-02-01T00:00:00.000Z"), new Date("2027-02-28T23:59:59.999Z"), { paymentPerVideo: new Prisma.Decimal(7) });
+    // 3/day x 30 x $7 = $630 either way.
+    expect(oct.totals.projected).toBe(630);
+    expect(feb.totals.projected).toBe(630);
+    expect(oct.totals.maxPosts).toBe(90);
+    expect(feb.totals.maxPosts).toBe(90);
+    // 630 x 7/31 is not a whole cent: the cumulative rounding still sums exactly.
+    const sumCents = (b: { projected: number }[]) =>
+      b.reduce((s, x) => s + Math.round(x.projected * 100), 0);
+    expect(sumCents(oct.buckets)).toBe(63000);
+    expect(sumCents(feb.buckets)).toBe(63000);
+  });
+
+  it("the Discord digest's month figure equals the calendar's for the same creator and month", async () => {
+    const young = campaign({ createdAt: new Date("2026-07-10T00:00:00.000Z") });
+    prismaMock.campaign.findMany.mockResolvedValue([young]);
+    const digest = await projectCreatorIncome(CID, NOW);
+    // The calendar sends the viewer's LOCAL month bounds (here UTC-7), which
+    // differ from the digest's UTC month: a flat 30 days makes both agree.
+    const calendar = await buildProjection({
+      userId: CID,
+      campaigns: [young] as never,
+      granularity: "month",
+      projStart: new Date("2026-07-01T07:00:00.000Z"),
+      projEnd: new Date("2026-08-01T06:59:59.999Z"),
+      currentByCampaign: new Map(),
+      now: NOW,
+    });
+    expect(digest?.monthly).toBe(900);
+    expect(calendar.totals.projected).toBe(digest?.monthly);
+  });
+
+  it("a deal created after the month ended is out of scope for it", async () => {
+    const p = await run(null, {
+      projStart: new Date("2025-12-01T00:00:00.000Z"),
+      projEnd: new Date("2025-12-31T23:59:59.999Z"),
+    });
+    expect(p.totals.projected).toBe(0);
+  });
+
+  it("week, year and custom windows keep the day count", async () => {
+    // A week from Jul 6: 7 days x 3 x $10 = $210.
+    const week = await runLive("week", new Date("2026-07-06T00:00:00.000Z"), new Date("2026-07-12T23:59:59.999Z"));
+    expect(week.totals.projected).toBe(210);
+    // A custom range that is one calendar month still counts its 31 days.
+    const custom = await runLive("custom", new Date("2026-07-01T00:00:00.000Z"), new Date("2026-07-31T23:59:59.999Z"));
+    expect(custom.totals.projected).toBe(930);
+    // A deal created Jul 10 counts Jul 10..Dec 31 = 175 days of the year.
+    const year = await runLive("year", new Date("2026-01-01T00:00:00.000Z"), new Date("2026-12-31T23:59:59.999Z"), { createdAt: new Date("2026-07-10T00:00:00.000Z") });
+    expect(year.totals.projected).toBe(5250);
   });
 
   it("lifetime ('all') still skips archived deals", async () => {

@@ -112,12 +112,12 @@ function installStub() {
       })),
       summary: { totalEarned: total, avgPerVideo: rows.length ? total / rows.length : 0 },
       // The projection read (projGranularity=month): 2 deals x 1 video/day x
-      // $20 base pay x the month's days, as lib/finances/projection.ts would.
+      // $20 base pay x a flat 30 days, as lib/finances/projection.ts would.
       ...(url.searchParams.get("projGranularity") === "month"
         ? {
             projection: {
               totals: {
-                projected: 2 * 20 * new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate(),
+                projected: 2 * 20 * 30,
                 maxPosts: 0,
               },
             },
