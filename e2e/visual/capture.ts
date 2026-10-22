@@ -21,6 +21,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { readPaintedGround } from "../../lib/design/painted-ground";
+import { maxPostsForMonth, projectedEarnings } from "../../lib/finances/projection";
 
 /**
  * Arbitrary, unlikely to collide with a dev server on 3000.
@@ -3543,8 +3544,51 @@ const SURFACES: Surface[] = [
     path: "/review/harness/finances-earnings-calendar?state=live",
     settleMs: 300,
     action: async (page) => {
-      await page.getByText("Base pay only, at your daily targets").waitFor();
+      await page.getByText("Base pay × daily target × 30 days").waitFor();
       await page.getByText("Projected income").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    // Owner, 2026-10-21: "base pay * vid target * 30 days". The deal page's
+    // income outlook, fed by the REAL month function for a deal like the
+    // owner's (created the 7th of this month, 5/day) at the harness card's
+    // $25 base pay: "150 posts max × $25.00".
+    slug: "deal-income-outlook-month",
+    path: "/review/harness/deal-revenue-gap?earnings=some",
+    settleMs: 300,
+    action: async (page) => {
+      const now = new Date();
+      const period = {
+        start: new Date(now.getFullYear(), now.getMonth(), 1),
+        end: new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, -1),
+      };
+      const maxPosts = maxPostsForMonth({
+        dailyVideos: 5,
+        period,
+        campaignCreatedAt: new Date(now.getFullYear(), now.getMonth(), 7, 15),
+      });
+      await page.route("**/api/finances**", (route) =>
+        route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            // The same $374.50 the harness breakdown shows (?earnings=some).
+            summary: { totalEarned: 374.5 },
+            projection: {
+              byCampaign: [
+                {
+                  campaignId: "harness-deal",
+                  maxPosts,
+                  basePayPerPost: 25,
+                  projected: projectedEarnings(25, maxPosts).toNumber(),
+                },
+              ],
+            },
+          }),
+        }),
+      );
+      await page.reload({ waitUntil: "networkidle" });
+      await page.getByText(`${maxPosts} posts max × $25.00`).waitFor();
+      await page.getByTestId("campaign-income-outlook").scrollIntoViewIfNeeded();
     },
   },
   {
