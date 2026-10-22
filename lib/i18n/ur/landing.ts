@@ -456,7 +456,7 @@ export const landing = {
   "flow.jump.dealsMoreTiles": "+{count} مزید",
   "flow.jump.editedOf": "{requested} میں سے {covered} آپ کے لیے ایڈٹ۔",
   "flow.jump.editedNone":
-    "آپ نے ایڈٹنگ نہیں مانگی، اس لیے یہ آپ کے پاس رہتی ہے۔ جب چاہیں، {plan} آپ کے لیے ایڈٹ کرتا ہے۔",
+    "جب چاہیں، {plan} آپ کے لیے ایڈٹ کرتا ہے۔",
   "flow.jump.asked": "{count} کی درخواست",
   "flow.cards.lead": "{plan} آپ کے مہینے کے لیے ہمارا انتخاب ہے۔ یہ رہے دونوں پلان۔",
   "flow.cards.billedYearly":

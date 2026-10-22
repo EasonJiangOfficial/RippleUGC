@@ -578,8 +578,12 @@ export const landingPricing = {
   // a refusal on a tier that plainly does edit. The owner asked exactly that,
   // so the bar answers it in place rather than leaving him to find the tie
   // sentence one beat later.
-  "flow.jump.editedNone":
-    "You asked for no editing, so it stays yours. {plan} edits for you whenever you want it.",
+  // ⛳ ONE HOME FOR "NONE ASKED" (2026-10-22). The ask mark already reads
+  // "0 asked" on the same bar, so this line no longer opens with "You asked
+  // for no editing, so it stays yours." (owner 2026-10-20: "dont have ui
+  // repeating same info multiple times"). It keeps the one thing the mark
+  // cannot say: the plan would edit.
+  "flow.jump.editedNone": "{plan} edits for you whenever you want it.",
   // ⛳ THE DASHED ASK BOUNDARY, NAMED (2026-09-05). The round before this one
   // split the inked remainder of the edit leg at the ask, so the hollow half
   // reads as covered-of-requested — and left the reader a hairline in the

@@ -1378,10 +1378,16 @@ describe("⛳ ROUND THREE: THE DEALS STORY AND THE EDIT LEG'S OWN LABEL", () => 
      * looking at when he asked *"why is editing not covered and chekced off
      * when max campaign allwos auto editing"*. The bar answers it in place.
      */
+    // SPEC CHANGE (owner 2026-10-20, "dont have ui repeating same info
+    // multiple times"): "none asked" lives on the ask mark ("0 asked"), so the
+    // sentence keeps only what the mark cannot say. Still never silence.
     const { container } = toJump({ posted: 150, edited: 0, deals: 2 });
     const label = container.querySelector("[data-flow-edited-label]");
-    expect(label?.textContent).toContain("You asked for no editing");
+    expect(label?.textContent).toMatch(/edits for you whenever you want it\./);
     expect(label?.textContent).not.toMatch(/0 of 0/);
+    expect(
+      container.querySelector('[data-flow-planmark="ask"]')?.textContent,
+    ).toBe("0 asked");
   });
 });
 
@@ -2106,7 +2112,7 @@ describe("⛳ A TICK MEANS TIME TAKEN IFF — AND THE LEG SAYS WHY IT HAS NONE",
         planMinutes={28}
         editRequestedShare={0}
         askedLabel="0 asked"
-        editedLabel="You asked for no editing, so it stays yours."
+        editedLabel="Max edits for you whenever you want it."
       />,
     ).container;
 
@@ -2169,9 +2175,14 @@ describe("⛳ A TICK MEANS TIME TAKEN IFF — AND THE LEG SAYS WHY IT HAS NONE",
     expect(
       none.container.querySelector('[data-flow-planmark="ask"]')?.textContent,
     ).toBe("0 asked");
-    expect(
-      none.container.querySelector("[data-flow-edited-label]")?.textContent,
-    ).toContain("You asked for no editing");
+    // SPEC CHANGE (owner 2026-10-20, "dont have ui repeating same info
+    // multiple times"): the mark is the one home for "none asked", so the
+    // sentence under the bar says only what the mark cannot, and the bar
+    // never says "asked" twice.
+    const sentence = none.container.querySelector("[data-flow-edited-label]")?.textContent ?? "";
+    expect(sentence).toMatch(/edits for you whenever you want it\./);
+    expect(sentence).not.toMatch(/asked/i);
+    expect(none.container.textContent?.match(/asked for no editing/gi) ?? []).toHaveLength(0);
     // ⛔ AND STILL NO TICK: nothing came off, so nothing is claimed.
     expect(editParts(none.container as HTMLElement)).toHaveLength(1);
     none.unmount();

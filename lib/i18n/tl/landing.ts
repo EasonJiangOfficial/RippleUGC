@@ -487,7 +487,7 @@ export const landing = {
   "flow.jump.dealsMoreTiles": "+{count} pa",
   "flow.jump.editedOf": "{covered} sa {requested} ang ie-edit para sa iyo.",
   "flow.jump.editedNone":
-    "Hindi ka humingi ng pag-edit, kaya sa iyo pa rin ito. Ie-edit ito ng {plan} para sa iyo kahit kailan mo gusto.",
+    "Ie-edit ito ng {plan} para sa iyo kahit kailan mo gusto.",
   "flow.jump.asked": "{count} ang hiniling",
   "flow.cards.lead": "{plan} ang pinili namin para sa buwan mo. Narito ang dalawang plan.",
   "flow.cards.billedYearly":

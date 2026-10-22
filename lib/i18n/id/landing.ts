@@ -472,7 +472,7 @@ export const landing = {
   "flow.jump.dealsMoreTiles": "+{count} lagi",
   "flow.jump.editedOf": "{covered} dari {requested} diedit untuk kamu.",
   "flow.jump.editedNone":
-    "Kamu tidak minta editing, jadi itu tetap punyamu. {plan} mengedit untukmu kapan pun kamu mau.",
+    "{plan} mengedit untukmu kapan pun kamu mau.",
   "flow.jump.asked": "{count} diminta",
   "flow.cards.lead": "{plan} adalah pilihan kami untuk bulanmu. Ini kedua paketnya.",
   "flow.cards.billedYearly":
