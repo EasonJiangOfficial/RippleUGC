@@ -108,42 +108,10 @@ export async function offerBoostedSlotPickerIfNewlyEntitled(
   plan: PrismaPlan,
   creditMetered: boolean,
 ): Promise<void> {
-  try {
-    const entitledCount = boostedCampaignEntitlement(plan, 0, creditMetered);
-    // Zero-entitlement accounts (LITE, FREE, ADMIN, or a plan that cannot
-    // reach the premium rail at all) are never offered anything — there is
-    // nothing free to choose.
-    if (entitledCount <= 0) return;
-    const unlimited = isUnlimitedIncluded(entitledCount);
-
-    await createNotification({
-      userId,
-      type: BOOSTED_SLOT_PICKER_NOTIFICATION_TYPE,
-      // ⛔ NEVER `${Infinity}` in copy. MAX's INCLUSION became a plain 3 on
-      // 2026-08-31, so the `unlimited` branch is ADMIN-shaped only now — but
-      // the record still allows an unlimited inclusion and a template literal
-      // would print the word "Infinity" in a notification title.
-      title: unlimited
-        ? "Unlimited free boosted campaigns included"
-        : `${entitledCount} free boosted ${pluralCampaigns(entitledCount)} included`,
-      body:
-        (unlimited
-          ? "Your plan includes unlimited boosted campaigns at no extra cost. "
-          : `Your plan includes ${entitledCount} boosted ${pluralCampaigns(entitledCount)} at no ` +
-            `extra cost. `) +
-        `Choose which of your campaigns get them — you can skip this and ` +
-        `decide later from any campaign's page.`,
-      linkUrl: BOOSTED_SLOT_PICKER_PATH,
-      // `Infinity` stringifies to a stable "Infinity" here, which is a fine
-      // dedupe token (one offer per entitlement LEVEL) — but spell it, so a
-      // future reader does not think a number is guaranteed.
-      dedupeKey: boostedSlotPickerDedupeKey(userId, entitledCount),
-      // A real, actionable email for this would be a second design decision
-      // (frequency, unsubscribe) the owner did not ask for — the in-app
-      // notification (and the picker page itself) are the whole feature.
-      skipEmail: true,
-    });
-  } catch (err) {
-    console.error("[boosted-slot-picker] offer failed (non-fatal):", err);
-  }
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). No plan includes boosted
+  // deals any more, so nobody is offered one. A no-op, so `getPlanStatus`
+  // (lib/plan.ts) keeps its call until U3 removes it.
+  void userId;
+  void plan;
+  void creditMetered;
 }

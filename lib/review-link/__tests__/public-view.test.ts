@@ -985,9 +985,11 @@ describe("toPublicReviewView — approveSpendsCredits is a boolean, never a rate
     expect(toPublicReviewView(row()).approveSpendsCredits).toBe(false);
   });
 
-  it("is true when the row is on the partner rail", () => {
+  // SPEC CHANGE (owner 2026-10-21: "disable the credits system except for
+  // editing"): no approval spends credits any more, partner rail or not.
+  it("is false even when the row is on the partner rail", () => {
     expect(toPublicReviewView(row({ premiumRail: true })).approveSpendsCredits).toBe(
-      true,
+      false,
     );
   });
 

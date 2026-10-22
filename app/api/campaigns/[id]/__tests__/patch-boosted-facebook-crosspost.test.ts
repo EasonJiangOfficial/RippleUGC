@@ -48,40 +48,20 @@ beforeEach(() => {
 });
 
 describe("PATCH /api/campaigns/[id] — boostedFacebookCrosspost", () => {
-  it.each([false, true])("writes %s through to campaign.update data", async value => {
-    const res = await PATCH(patchReq({ boostedFacebookCrosspost: value }), params());
+  // SPEC CHANGE (owner 2026-10-21, verbatim): "boosted campaigns no longer
+  // exist". The deal-level boosted cross-post is no longer accepted: zod strips
+  // it, so an old client's save still succeeds and the column is never written.
+  it.each([true, false])("strips boostedFacebookCrosspost: %s and never writes it", async (value) => {
+    const res = await PATCH(patchReq({ boostedFacebookCrosspost: value, notes: "kept" }), params());
     expect(res.status).toBe(200);
-    expect(mocks.prisma.campaign.update.mock.calls[0][0].data).toEqual({ boostedFacebookCrosspost: value });
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data).not.toHaveProperty("boostedFacebookCrosspost");
+    expect(data).toMatchObject({ notes: "kept" });
   });
 
-  it.each([null, "false", 0, "on"])("refuses a non-boolean %j with 400 and writes nothing", async value => {
-    const res = await PATCH(patchReq({ boostedFacebookCrosspost: value }), params());
-    expect(res.status).toBe(400);
-    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
-  });
 
-  it("is NOT stripped on a brand-sponsored replica (the creator's own cost)", async () => {
-    mocks.prisma.campaign.findFirst.mockResolvedValue(BRAND_REPLICA);
-    const res = await PATCH(patchReq({ boostedFacebookCrosspost: false, name: "Forged" }), params());
-    expect(res.status).toBe(200);
-    // The brand strip still drops `name`, proving the strip ran, but the toggle survives it.
-    expect(mocks.prisma.campaign.update.mock.calls[0][0].data).toEqual({ boostedFacebookCrosspost: false });
-  });
 
-  it("is accepted on a NORMAL row (the create wizard saves before boosting)", async () => {
-    mocks.prisma.campaign.findFirst.mockResolvedValue({ ...OWN_DEAL, fulfilment: "NORMAL" });
-    expect((await PATCH(patchReq({ boostedFacebookCrosspost: false }), params())).status).toBe(200);
-    expect(mocks.prisma.campaign.update.mock.calls[0][0].data).toEqual({ boostedFacebookCrosspost: false });
-  });
 
-  it("returns the top-level field and the per-account field on the partner Instagram row only", async () => {
-    const body = await (await PATCH(patchReq({ boostedFacebookCrosspost: false }), params())).json();
-    expect(body.boostedFacebookCrosspost).toBe(false);
-    expect(body.connectedAccounts.map((a: { id: string; boostedFacebookCrosspost: unknown }) => [a.id, a.boostedFacebookCrosspost])).toEqual([
-      ["ig", false], ["tt", null], ["ig-direct", null],
-    ]);
-    expect(mocks.prisma.campaign.update.mock.calls[0][0].include.connectedAccounts.select).not.toHaveProperty("boostedFacebookCrosspost");
-  });
 
   it("refuses an admin in view-as with 403 before any read or write", async () => {
     mocks.guardAdminImpersonation.mockResolvedValue(NextResponse.json({ error: "Read-only while viewing as a user." }, { status: 403 }));

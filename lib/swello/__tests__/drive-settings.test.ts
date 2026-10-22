@@ -1,5 +1,15 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
+
+// ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). The shared stamp now returns
+// false for everyone, which makes these Swello internals dead code (no live
+// caller can reach them with a boosted rail; their deletion is a follow-up).
+// This suite keeps pinning the internals themselves, so it restores the
+// historical stamp (`boosted && (requested ?? true)`) for this file only.
+vi.mock("@/lib/plan/publish-routing", async (orig) => ({
+  ...(await orig<typeof import("@/lib/plan/publish-routing")>()),
+  stampPremiumRail: (campaignBoosted: boolean, requested?: boolean | null) => campaignBoosted && (requested ?? true),
+}));
 import { BOOSTED_TIKTOK_DEFAULTS_REQUIRED, DriveSwelloSettingsRefusal, driveTikTokFields, driveInstagramFields, lockDriveImportSettingsInTx, refuseBoostedNativeTikTok, validateDriveSwelloSettingsInTx } from "../drive-settings";
 import { tikTokSettingsSchema } from "../tiktok-settings";
 import { readFileSync } from "node:fs";

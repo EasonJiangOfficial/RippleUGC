@@ -134,8 +134,7 @@ vi.mock("@/lib/sheets/handoff-writer", () => ({
 }));
 
 const chargeCalls = vi.hoisted(() => ({ netPaid: true }));
-const swelloSubmit = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/swello/ready-post", () => ({ submitReadySwelloPost: swelloSubmit }));
+// lib/swello/ready-post is unreachable from live code (__tests__/boosted-retired-guard.test.ts), so it needs no mock.
 const swelloCancel = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/swello/cancel-pending", () => ({ cancelPendingSwelloPost: swelloCancel }));
 
@@ -275,7 +274,6 @@ async function expectReHandedOff(res: Response): Promise<void> {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  swelloSubmit.mockResolvedValue({ status: "PENDING_CONFIRMATION" });
   swelloCancel.mockResolvedValue({ status: "CANCELLED", duplicate: false, refundedCredits: 0 });
   chargeCalls.netPaid = true;
   for (const name of HANDOFF_SHEET_ENV_VARS) process.env[name] = `test-${name}`;
@@ -377,36 +375,9 @@ describe("Swello selection at PATCH placement seams", () => {
     currentRow = handedOffRow({ publishHandoff: null, publishHandoffAt: null });
     prismaMock.postTarget.findMany.mockImplementation(async (args: { where?: { status?: unknown } }) => args.where?.status ? [] : [{ connectedAccountId: "mapped-account" }]);
   });
-  it("reschedules an unplaced mapped row to Swello without legacy dispatch", async () => {
-    const res = await reschedule();
-    expect(res.status).toBe(200);
-    expect(swelloSubmit).toHaveBeenCalledWith({ userId: USER_ID, scheduledPostId: POST_ID });
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(postQueueAddMock).not.toHaveBeenCalled(); expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect((await res.json()).scheduleWarning).toContain("not confirmed");
-  });
-  it("atomically releases then selects a mapped held post before legacy placement", async () => {
-    currentRow.status = "PENDING_APPROVAL"; currentRow.creatorRequireApproval = true;
-    swelloSubmit.mockImplementation(async () => {
-      expect(currentRow.status).toBe("SCHEDULED");
-      expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-      expect(currentRow.publishJobId).toBeNull(); expect(currentRow.publishHandoff).toBeNull();
-      return { status: "PENDING_CONFIRMATION" };
-    });
-    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
-    expect(res.status).toBe(200); expect(swelloSubmit).toHaveBeenCalledTimes(1);
-    expect(postQueueAddMock).not.toHaveBeenCalled(); expect(sheetWriteMock).not.toHaveBeenCalled();
-  });
-  it("never falls back when Swello authorization persistence throws", async () => {
-    swelloSubmit.mockRejectedValue(new Error("uncertain"));
-    const res = await reschedule();
-    expect(res.status).toBe(200); expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(postQueueAddMock).not.toHaveBeenCalled(); expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect((await res.json()).scheduleWarning).toContain("not confirmed");
-  });
   it("preserves a committed Sheet handoff despite mapped targets", async () => {
     currentRow = handedOffRow();
-    await expectReHandedOff(await reschedule()); expect(swelloSubmit).not.toHaveBeenCalled();
+    await expectReHandedOff(await reschedule());
   });
   it.each(["PATCH", "DELETE"])("%s can cancel an unattempted pending post without legacy cleanup", async method => {
     currentRow.publishTransport = "SWELLO_PENDING";
@@ -414,11 +385,6 @@ describe("Swello selection at PATCH placement seams", () => {
     expect(res.status).toBe(200);
     expect(swelloCancel).toHaveBeenCalledWith({ userId: USER_ID, scheduledPostId: POST_ID });
     expect(postQueueAddMock).not.toHaveBeenCalled(); expect(sheetWriteMock).not.toHaveBeenCalled();
-  });
-  it("does not drop other requested edits when cancelling a pending post", async () => {
-    currentRow.publishTransport = "SWELLO_PENDING";
-    expect((await PATCH(makeReq({ status: "CANCELLED", description: "change" }), { params })).status).toBe(409);
-    expect(swelloCancel).not.toHaveBeenCalled();
   });
   it("never cancels an attempted pending post or falls through to deletion", async () => {
     currentRow.publishTransport = "SWELLO_PENDING";
@@ -481,26 +447,6 @@ describe("⛳ a HANDED-OFF post is RE-HANDED OFF, never downgraded and never sil
     ).toBe(true);
   });
 
-  it("a NEVER-handed-off Boosted post selects Swello without a Sheet or native fallback", async () => {
-    // Without this, "no job on a downgrade" would pass on a route that stopped
-    // enqueueing entirely. This is `patch-premium-rail.test.ts`'s refunded-post
-    // case: same downgrade, but `publishHandoff` is NULL, so it is the correct
-    // and only place for the post to go.
-    currentRow = handedOffRow({ publishHandoff: null, publishHandoffAt: null });
-    chargeCalls.netPaid = false;
-    prismaMock.postTarget.findMany.mockImplementation(async ({ where }: { where: { status?: unknown; OR?: unknown } }) =>
-      where.status || where.OR ? [] : targetStatuses.map((status, i) => ({ id: `target-${i}`, status, connectedAccountId: `account-${i}` })));
-
-    const res = await reschedule();
-    expect(res.status).toBe(200);
-
-    expect(currentRow.publishJobId).toBeNull();
-    expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(postQueueAddMock).not.toHaveBeenCalled();
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect(swelloSubmit).toHaveBeenCalledOnce();
-  });
 
   it("GUARDS THE GUARD — a paid, still-premium handed-off post is RE-handed off, not left stale", async () => {
     // The `rescheduleToSheet === true` arm is unchanged: a fresh Sheet row

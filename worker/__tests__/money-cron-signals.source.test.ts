@@ -64,10 +64,10 @@ describe("the money crons raise something an operator sees", () => {
     expect(body).toMatch(/recordAlert\(/);
   });
 
-  it("boosted-campaign-charges treats `deferred` as an alert trigger, not just a log line", () => {
-    const body = cronBody("boosted-campaign-charges");
-    const predicate = body.slice(body.indexOf("if ("), body.indexOf("await recordAlert("));
-    expect(predicate).toMatch(/s\.deferred > 0/);
+  // SPEC CHANGE (owner 2026-10-21: "disable the credits system except for
+  // editing"): boosted-campaign-charges is unregistered, so it has no alert path.
+  it("boosted-campaign-charges is no longer a money cron at all", () => {
+    expect(src).not.toContain('safeWithCronLock("boosted-campaign-charges"');
   });
 });
 
@@ -134,7 +134,9 @@ describe("one reminder sweep failing does not silence the other three", () => {
  * default vitest config, so it cannot be the gate. This is.
  */
 describe("G8 the daily money crons write a heartbeat", () => {
-  const MONEY_CRONS = ["credit-cycle-rollover", "boosted-campaign-charges"] as const;
+  // SPEC CHANGE (owner 2026-10-21): boosted-campaign-charges is unregistered,
+  // so credit-cycle-rollover is the one daily money cron left here.
+  const MONEY_CRONS = ["credit-cycle-rollover"] as const;
 
   /** Index of the first `heartbeat(<name>)` call — the call spans lines. */
   const stampIndex = (body: string, name: string) =>
@@ -180,15 +182,4 @@ describe("G8 the daily money crons write a heartbeat", () => {
     });
   }
 
-  it("the boosted charge stamps even when the migration is not deployed", () => {
-    // `available: false` is a documented, non-paging state — but it is the CRON
-    // reporting it, which is proof it ran. Returning unstamped would make that
-    // database look exactly like a dead housekeeping role.
-    const body = cronBody("boosted-campaign-charges");
-    const skip = body.slice(body.indexOf("if (!s.available)"));
-    const stampAt = stampIndex(skip, "boosted-campaign-charges");
-    const returnAt = skip.indexOf("return;");
-    expect(stampAt).toBeGreaterThan(-1);
-    expect(stampAt).toBeLessThan(returnAt);
-  });
 });

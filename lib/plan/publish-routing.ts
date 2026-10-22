@@ -270,14 +270,12 @@ export function resolvePublishRouting(args: {
    */
   campaignBoosted?: boolean | null;
 }): PublishRouting {
-  if (!args.campaignBoosted) return "AUTO_PUBLISH";
-  // ⛳ THE PER-POST CHOICE (owner 2026-08-29). `?? true` is the default-
-  // preserving arm: a caller that does not know about the toggle, and every
-  // row written before this shipped, passes null/undefined and keeps today's
-  // behaviour exactly. Only an EXPLICIT `false` exits the rail.
-  if ((args.premiumRail ?? true) === false) return "AUTO_PUBLISH";
-  if (args.premiumRailAvailable === false) return "AUTO_PUBLISH";
-  return isExternalHandoffPlan(args.plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH";
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21, verbatim): "turn off boosted
+  // posting across the board for everyone, swello is disconinuiign services".
+  // Every post is on the API rail, whatever the plan, the campaign or the
+  // stored flag says. The parameters stay so no caller has to change shape.
+  void args;
+  return "AUTO_PUBLISH";
 }
 
 /**
@@ -335,7 +333,12 @@ export function stampPremiumRail(
   campaignBoosted: boolean,
   requested?: boolean | null,
 ): boolean {
-  return campaignBoosted && (requested ?? true);
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21): no writer may stamp a new
+  // post onto the boosted rail. The API route and the Drive worker both call
+  // this, so one `false` here closes both. Signature kept for its importers.
+  void campaignBoosted;
+  void requested;
+  return false;
 }
 
 export const PREMIUM_RAIL_OPT_IN_DEFAULT = false;

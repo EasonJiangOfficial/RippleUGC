@@ -144,9 +144,8 @@ const finishSchema = z.object({
     .nullable()
     .optional(),
   notes: z.string().max(10_000).nullable().optional(),
-  // Deal-level Facebook cross-post default (the creator's own cost). Kept on a
-  // brand-sponsored master too, like notes: buildReplicaData puts it in `base`.
-  boostedFacebookCrosspost: z.boolean().optional(),
+  // ⛔ `boostedFacebookCrosspost` is no longer accepted (boosted posting ended
+  // 2026-10-21). zod strips it, so an old client's join still succeeds.
 });
 
 async function postHandler(req: NextRequest, { params }: Params) {

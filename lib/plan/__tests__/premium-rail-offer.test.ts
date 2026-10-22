@@ -20,7 +20,9 @@
  * as no hide at all — plus the two conditions that DISABLE rather than hide,
  * plus spec Q8 (no credit words on a plan outside the credit system).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/credits/account", () => ({ getCreditBalance: vi.fn() }));
 
 import { priceCredits, isHalfCreditMultiple } from "@/lib/credits/rates";
 import { CREDIT_METERED_PLANS } from "@/lib/credits/plans";
@@ -43,6 +45,7 @@ import {
   premiumRailCredits,
   type PremiumRailGate,
 } from "@/lib/plan/premium-rail";
+import { resolvePremiumRailGate } from "@/lib/plan/premium-rail-gate";
 
 /** An eligible, available, funded, unfrozen MAX creator — the offer case. */
 function gate(over: Partial<PremiumRailGate> = {}): PremiumRailGate {
@@ -75,34 +78,24 @@ describe("the price is READ from the rate table, never written", () => {
 });
 
 describe("⛳ NEVER OFFERED WHERE THE SERVER SILENTLY DOWNGRADES", () => {
+  // SPEC CHANGE (owner 2026-10-21: "turn off boosted posting across the board
+  // for everyone"). The central property is unchanged, the server side is not:
+  // `resolvePublishRouting` now never honours the rail, so the gate the SERVER
+  // builds for every tier must never let the control appear.
   it.each(PLAN_TIERS)(
-    "%s: the offer agrees with resolvePublishRouting, tier for tier",
-    (plan) => {
-      // THE CENTRAL PROPERTY, derived from the tree rather than listed: for
-      // every tier in the Plan enum, "would the UI offer it?" must equal
-      // "would an opt-in actually reach the partner?". Adding a tier without
-      // deciding its rail fails here as well as in publish-routing's own suite.
+    "%s: the server never honours the rail and its gate never offers it",
+    async (plan) => {
       const serverWouldHonour =
         resolvePublishRouting({
           plan,
           premiumRail: true,
           premiumRailAvailable: true,
-          // Keep the CAMPAIGN gate clear so this asserts the tier alone —
-          // `evaluatePremiumRailOffer` below defaults `campaignBoosted` to
-          // `true` too (see its own describe block for the `false` case).
           campaignBoosted: true,
         }) === "EXTERNAL_HANDOFF";
+      expect(serverWouldHonour).toBe(false);
 
-      const offer = evaluatePremiumRailOffer(
-        gate({
-          plan,
-          planEligible: isExternalHandoffPlan(plan),
-          // Keep the OTHER blockers clear so this asserts the tier alone.
-          creditMetered: true,
-          balanceCredits: 999,
-        }),
-      );
-      expect(offer.offered).toBe(serverWouldHonour);
+      const serverGate = await resolvePremiumRailGate("u1", plan, false);
+      expect(evaluatePremiumRailOffer(serverGate).offered).toBe(serverWouldHonour);
     },
   );
 

@@ -62,8 +62,8 @@ import {
   refundUnplaceableScheduledPost,
 } from "./hooks";
 import type { ScheduleIntent } from "./types";
-import { submitReadySwelloPost, type SwelloReadyPostResult } from "@/lib/swello/ready-post";
-import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
+// Type only: erased at build, so it cannot reach Swello. Nothing sets `swello` now.
+import type { SwelloReadyPostResult } from "@/lib/swello/ready-post";
 
 /** What was actually enqueued. Returned so callers/tests can assert on it. */
 export interface EnqueuedPublishJob {
@@ -190,23 +190,12 @@ export async function enqueueScheduledPublish(
 ): Promise<EnqueuedPublishJob> {
   const { postId, scheduledAt, intent, afterEnqueue } = args;
   const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, premiumRail: true, publishHandoff: true, publishJobId: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } } });
-  const alreadySwello = owner?.publishTransport === "SWELLO" || owner?.publishTransport === SWELLO_PENDING_TRANSPORT;
-  const selectedSwello = alreadySwello || (owner && isLegacyPublishTransport(owner) &&
-    (owner.premiumRail || process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED === "true" || owner.targets?.some(hasExplicitSwelloIntent)) &&
-    await prisma.$transaction(tx => selectSwelloTransportInTx(tx, { scheduledPostId: postId, userId: intent.userId })));
-  if (selectedSwello) {
-    // Outside all legacy charge/compensation blocks. A disabled, blocked, or
-    // uncertain Swello result NEVER falls through to a second publishing rail.
-    let swello: SwelloReadyPostResult;
-    try {
-      swello = await submitReadySwelloPost({ scheduledPostId: postId, userId: intent.userId });
-    } catch {
-      // The selected marker already excludes legacy recovery. Preserve that
-      // ownership and surface uncertainty instead of a generic success body.
-      swello = { status: "BLOCKED", reason: "PERSISTENCE_UNCONFIRMED" };
-    }
-    return { postId, scheduledAt, jobId: null, delayMs: null, destination: "SWELLO", swello };
-  }
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "turn off boosted posting
+  // across the board for everyone, swello is disconinuiign services"). The
+  // Swello selection branch is gone: no post is ever selected for, or sent to,
+  // Swello again. A row ALREADY marked SWELLO / SWELLO_PENDING still hits the
+  // LegacyTransportRefusal below and is never published to the creator's own
+  // normal-rail accounts instead.
   if (owner === null) {
     // Creation may already have paid before this post was deleted. Preserve
     // legacy missing-post compensation without creating a new debit.

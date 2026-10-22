@@ -584,9 +584,9 @@ describe("⛳⛳ UNLIMITED ACROSS JSON — `Infinity` does not survive the wire"
     const { fileURLToPath } = await import("node:url");
     // Derived from the tree rather than a list, because the way this breaks is
     // a NEW route shipping `entitledCount` raw. If you add one, map it.
+    // SPEC CHANGE (owner 2026-10-21): the boost and boosted-picker routes now
+    // answer 410 BOOSTED_RETIRED and ship no count at all, so they left the list.
     const shippers = [
-      "app/api/campaigns/[id]/boost/route.ts",
-      "app/api/campaigns/boosted-picker/route.ts",
       "app/api/admin/usage/route.ts",
       "lib/plan/boosted-campaign-billing.ts",
     ];
@@ -930,11 +930,10 @@ describe("fulfilment writer guard classification", () => {
 });
 
 describe("⛳ THE DRIVER IS WIRED — an engine with no caller is not a feature", () => {
-  it("⛔ the recurring charge has a CRON caller", async () => {
-    // This repo has already shipped this exact failure once: `grantCycleCredits`
-    // was a complete, tested engine with ZERO non-test callers, so every metered
-    // creator sat at a 0 balance. Pointing the other way, a charge driver with
-    // no caller means every boosted campaign runs unbilled forever.
+  it("⛔ the recurring charge has NO cron caller any more", async () => {
+    // SPEC CHANGE (owner 2026-10-21, verbatim): "disable the credits system
+    // except for editing". This test used to demand the cron; it now pins the
+    // opposite, so a boosted renewal can never be charged again.
     const { readFileSync } = await import("node:fs");
     const { fileURLToPath } = await import("node:url");
     const worker = stripComments(
@@ -943,10 +942,7 @@ describe("⛳ THE DRIVER IS WIRED — an engine with no caller is not a feature"
         "utf8",
       ),
     );
-    expect(worker).toMatch(/runBoostedCampaignCharges\s*\(/);
-    expect(worker).toMatch(
-      /cron\.schedule\(\s*["'][^"']+["']\s*,[\s\S]{0,4000}?runBoostedCampaignCharges/,
-    );
+    expect(worker).not.toMatch(/runBoostedCampaignCharges\s*\(/);
   });
 
   it("⛔ the ONE creator-facing write path is the boost route", async () => {

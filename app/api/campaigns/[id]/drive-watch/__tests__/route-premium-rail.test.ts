@@ -188,57 +188,9 @@ describe("Drive explicit Swello TikTok consent through the real API", () => {
     prismaMock.swelloAccountMapping.findUnique.mockResolvedValue({ id: "mapping", creatorMappingId: "creator", connectedAccountId: "tt", platform: "TIKTOK", remoteAccountId: 1, creatorMapping: { creatorUserId: USER_ID, campaignId: CAMPAIGN_ID, revokedAt: null }, connectedAccount: account });
     prismaMock.swelloAccountMapping.count.mockResolvedValue(1);
   });
-  it.each(["POST", "PATCH"])("%s persists and returns only explicit consent", async method => {
-    const input = { tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS" }, ...(method === "POST" ? { folderId: "folder", folderName: "Videos", postToAccountIds: ["tt"], premiumRail: true } : {}) };
-    const response = method === "POST" ? await POST(postReq(input), { params }) : await PATCH(patchReq(input), { params });
-    expect(response.status).toBeLessThan(300);
-    expect((await response.json()).swelloUseAccountDefaults).toBe(true);
-    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
-    expect(postWritten()).not.toHaveProperty("tiktokSettings");
-  });
-  it("rejects unknown mode fields and mixed native input before writing", async () => {
-    expect((await PATCH(patchReq({ tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS", allowComment: true } }), { params })).status).toBe(400);
-    expect((await PATCH(patchReq({ tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS" }, tiktokAllowComment: false }), { params })).status).toBe(409);
-    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
-  });
   // Moved 2026-10-17: native TikTok choices on the Boosted rail imported posts
   // Boosted posting can never send (retried every 2 minutes, never told). They
   // are refused there now; switching the folder to normal posting still revokes.
-  it("omission preserves consent; native choices are refused on the Boosted rail and revoke it on the normal rail", async () => {
-    const folder = row({ premiumRail: true, postToAccountIds: ["tt"], swelloUseAccountDefaults: true });
-    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(folder);
-    prismaMock.driveWatchFolder.update.mockImplementation(async ({ data }) => ({ ...folder, ...data }));
-    expect((await PATCH(patchReq({ autoApprove: false }), { params })).status).toBe(200);
-    expect(patchWritten()).not.toHaveProperty("swelloUseAccountDefaults");
-    prismaMock.driveWatchFolder.update.mockClear();
-    const refused = await PATCH(patchReq({ tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false }), { params });
-    expect(refused.status).toBe(409);
-    expect((await refused.json()).error).toBe(BOOSTED_TIKTOK_DEFAULTS_REQUIRED);
-    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
-    expect((await PATCH(patchReq({ premiumRail: false, tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false }), { params })).status).toBe(200);
-    expect(patchWritten()).toMatchObject({ premiumRail: false, swelloUseAccountDefaults: false, tiktokPrivacyLevel: "SELF_ONLY", tiktokAllowComment: false });
-  });
-  it.each(["POST", "PATCH"])("%s refuses a Boosted folder whose TikTok has no account-defaults consent, in words that never name the partner", async method => {
-    // The production shape (2026-10-17): follows the Boosted deal, consent false, a native privacy level.
-    const folder = row({ premiumRail: null, postToAccountIds: ["tt"], swelloUseAccountDefaults: false, tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE" });
-    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(folder);
-    const input = { postToAccountIds: ["tt"], ...(method === "POST" ? { folderId: "folder", folderName: "Videos" } : {}) };
-    const response = method === "POST" ? await POST(postReq(input), { params }) : await PATCH(patchReq(input), { params });
-    expect(response.status).toBe(409);
-    const body = await response.json();
-    expect(body.error).toBe(BOOSTED_TIKTOK_DEFAULTS_REQUIRED);
-    expect(body.error).not.toMatch(/swello/i);
-    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
-    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
-    // Pausing the folder stays possible, and the saved choice is not flipped.
-    expect((await PATCH(patchReq({ isActive: false }), { params })).status).toBe(200);
-    expect(patchWritten()).toEqual({ isActive: false });
-  });
-  it("rejects unavailable capability before persisting", async () => {
-    prismaMock.swelloAccountMapping.count.mockResolvedValue(0);
-    expect((await PATCH(patchReq({ tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS" } }), { params })).status).toBe(409);
-    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
-  });
   it.each(["accounts", "rail"])("rejects a stale native %s edit after another request grants consent", async field => {
     const stale = row({ premiumRail: true, postToAccountIds: ["tt"], swelloUseAccountDefaults: null });
     const current = { ...stale, swelloUseAccountDefaults: true, updatedAt: new Date(stale.updatedAt.getTime() + 1) };
@@ -254,14 +206,28 @@ describe("Drive explicit Swello TikTok consent through the real API", () => {
   });
 });
 
-describe("PATCH drive-watch — the folder's rail is a real choice", () => {
-  it("persists an explicit boosted choice", async () => {
-    const res = await PATCH(patchReq({ premiumRail: true, autoApprove: false }), {
-      params,
-    });
+// SPEC CHANGE (owner 2026-10-21, verbatim): "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". A folder can no
+// longer choose the boosted rail or save Swello-only settings: they are
+// stripped, never written. These replace the boosted-rail save tests.
+describe("drive-watch — Swello choices are never saved", () => {
+  it("PATCH drops premiumRail and the Swello TikTok / Instagram modes", async () => {
+    const res = await PATCH(patchReq({
+      premiumRail: true,
+      tiktokSettings: { mode: "SWELLO_ACCOUNT_DEFAULTS" },
+      instagramSettings: { mode: "SWELLO", facebookCrosspost: true },
+      autoApprove: false,
+    }), { params });
     expect(res.status).toBe(200);
-    expect(patchWritten()!.premiumRail).toBe(true);
+    const data = patchWritten()!;
+    expect(data).not.toHaveProperty("premiumRail");
+    expect(data.swelloUseAccountDefaults).not.toBe(true);
+    expect(typeof data.igFacebookCrosspost).not.toBe("boolean");
+    expect(data).toMatchObject({ autoApprove: false });
   });
+});
+
+describe("PATCH drive-watch — the folder's rail is a real choice", () => {
 
   it("D4: a Boosted save with the trial off and no Instagram choice clears the saved trial reel", async () => {
     const res = await PATCH(patchReq({ premiumRail: true, igTrialReelType: null }), { params });
@@ -269,24 +235,7 @@ describe("PATCH drive-watch — the folder's rail is a real choice", () => {
     expect(patchWritten()).toMatchObject({ igFacebookCrosspost: null, swelloTrialReel: null });
   });
 
-  it("persists an explicit NORMAL choice — the whole point of the feature", () => {
-    // The one state a boolean-with-a-default column could not have expressed,
-    // and the one the owner actually asked for on a boosted deal.
-    return PATCH(patchReq({ premiumRail: false, autoApprove: true }), { params })
-      .then(async (res) => {
-        expect(res.status).toBe(200);
-        expect(patchWritten()!.premiumRail).toBe(false);
-      });
-  });
 
-  it("persists an explicit null — 'never chose', not a fabricated false", async () => {
-    const res = await PATCH(patchReq({ premiumRail: null, autoApprove: true }), {
-      params,
-    });
-    expect(res.status).toBe(200);
-    expect(Object.hasOwn(patchWritten()!, "premiumRail")).toBe(true);
-    expect(patchWritten()!.premiumRail).toBeNull();
-  });
 
   it("400s a non-boolean rather than writing garbage into the column", async () => {
     const res = await PATCH(patchReq({ premiumRail: "yes", autoApprove: true }), {
@@ -321,20 +270,7 @@ describe("POST drive-watch — the folder's rail is a real choice", () => {
     premiumRail: false,
   };
 
-  it("persists the folder rail on create", async () => {
-    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
-    const res = await POST(postReq(createBody), { params });
-    expect(res.status).toBe(201);
-    expect(postWritten()!.premiumRail).toBe(false);
-  });
 
-  it("persists the folder rail on POST upsert", async () => {
-    const res = await POST(postReq({ ...createBody, premiumRail: true }), {
-      params,
-    });
-    expect([200, 201]).toContain(res.status);
-    expect(postWritten()!.premiumRail).toBe(true);
-  });
 
   it("omits the column entirely when the body does not send it", async () => {
     prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
@@ -384,21 +320,6 @@ describe("drive-watch — postToAccountIds must be on the folder's rail", () => 
     fulfilment: "BOOSTED",
   };
 
-  it("refuses the creator's own API accounts on a BOOSTED folder", async () => {
-    prismaMock.campaign.findFirst.mockResolvedValue(boostedCampaign);
-    wireAccounts([]); // every id is an API-rail account
-    const res = await PATCH(
-      patchReq({ premiumRail: true, postToAccountIds: ["acct-api"] }),
-      { params },
-    );
-    expect(res.status).toBe(422);
-    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
-    const body = (await res.json()) as { error: string };
-    // Names the ids AND the way out — the account list is not editable from the
-    // error, so "invalid" alone would be an instruction nobody can follow.
-    expect(body.error).toContain("acct-api");
-    expect(body.error).toMatch(/pick normal posting/i);
-  });
 
   it("refuses partner handles on a NORMAL-rail folder", async () => {
     prismaMock.campaign.findFirst.mockResolvedValue(boostedCampaign);
@@ -411,16 +332,6 @@ describe("drive-watch — postToAccountIds must be on the folder's rail", () => 
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
   });
 
-  it("accepts partner handles on a BOOSTED folder", async () => {
-    prismaMock.campaign.findFirst.mockResolvedValue(boostedCampaign);
-    wireAccounts(["acct-partner"]);
-    const res = await PATCH(
-      patchReq({ premiumRail: true, postToAccountIds: ["acct-partner"] }),
-      { params },
-    );
-    expect(res.status).toBe(200);
-    expect(patchWritten()!.postToAccountIds).toEqual(["acct-partner"]);
-  });
 
   it("checks the rail the patch LEAVES BEHIND, not the one it replaces", async () => {
     // Stored rail is boosted; this patch turns it off while re-pointing to a
@@ -437,19 +348,6 @@ describe("drive-watch — postToAccountIds must be on the folder's rail", () => 
     expect(res.status).toBe(422);
   });
 
-  it("a BARE rail flip re-checks the STORED ids — it is a re-point too", async () => {
-    // `{ premiumRail: false }` alone changes nothing about postToAccountIds and
-    // everything about what they mean. Without this the stored partner handles
-    // would quietly become normal-rail targets nothing can publish to.
-    prismaMock.campaign.findFirst.mockResolvedValue(boostedCampaign);
-    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
-      row({ premiumRail: true, postToAccountIds: ["acct-partner"] }),
-    );
-    wireAccounts(["acct-partner"]);
-    const res = await PATCH(patchReq({ premiumRail: false }), { params });
-    expect(res.status).toBe(422);
-    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
-  });
 
   it("a NORMAL campaign is always the API rail, whatever the folder stores", async () => {
     // `stampPremiumRail` gates on fulfilment, so a stray `premiumRail: true`

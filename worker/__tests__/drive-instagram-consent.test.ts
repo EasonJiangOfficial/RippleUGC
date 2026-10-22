@@ -37,43 +37,6 @@ it.each([false, true])("refuses a planned native Instagram target under folder c
   await expect(run("const currentTargets", scope, tx)).rejects.toThrow();
   expect(tx.scheduledPost.updateMany).not.toHaveBeenCalled();
 });
-it.each([false, true])("reserves lost-account new import consent %s without publishing/charge intent", async consent => {
-  const { tx, scope, createScheduledPostRow } = fixture(consent);
-  const result = await run("const driveCampaignBoosted", scope, tx);
-  expect(tx.video.updateMany).toHaveBeenCalledWith({ where: { id: "video", userId: "u", storagePath: "videos/video.mp4", driveFileId: null }, data: { driveFileId: "drive-file" } });
-  expect(createScheduledPostRow.mock.calls[0][0]).toMatchObject({ willPublish: false, hasTargets: false });
-  expect(result.publishTransport).toBe("SWELLO_PENDING");
-});
-it.each([false, true])("reserves held targetless planned import consent %s", async consent => {
-  const { tx, scope } = fixture(consent, true);
-  await run("const currentTargets", scope, tx);
-  expect(tx.scheduledPost.update).toHaveBeenCalledWith(expect.objectContaining({ data: { publishTransport: "SWELLO_PENDING" } }));
-});
-it.each([false, true])("keeps matching planned Instagram consent %s and reserves scheduled transport", async consent => {
-  const target = { id: "target", igFacebookCrosspost: consent, swelloUseAccountDefaults: null, connectedAccount: { userId: "u", campaignId: "c", platform: "INSTAGRAM" } };
-  const { tx, scope } = fixture(consent, false, [target]);
-  await run("const currentTargets", scope, tx);
-  expect(tx.postTarget.updateMany).toHaveBeenCalledWith({ where: { scheduledPostId: "post" }, data: { status: "SCHEDULED" } });
-  expect(target.igFacebookCrosspost).toBe(consent);
-  expect(tx.scheduledPost.update).toHaveBeenCalledWith(expect.objectContaining({ data: { publishTransport: "SWELLO_PENDING" } }));
-});
-it("a boosted planned fill leaves the new Instagram target NULL: it follows the deal until Swello authorization", async () => {
-  const { tx, scope } = fixture(false);
-  Object.assign(scope.folder, { igFacebookCrosspost: null, youtubePrivacy: "public", youtubeMadeForKids: false });
-  tx.scheduledPost.findUnique = vi.fn(async () => ({ id: "post", userId: "u", premiumRail: true }));
-  // Present in scope so a re-added import-time stamp would be seen, not crash.
-  const inherit = vi.fn(async () => 1);
-  const accounts = [{ id: "ig", platform: "INSTAGRAM", username: "ig" }, { id: "yt", platform: "YOUTUBE", username: "yt" }];
-  await run("const currentTargets", { ...scope, buildDriveTargetSeeds, lockDriveImportSettingsInTx: async () => accounts, inheritBoostedFacebookCrosspostForNewTargets: inherit }, tx);
-  expect(inherit).not.toHaveBeenCalled();
-  expect(tx.postTarget.createMany).toHaveBeenCalledWith({ data: [
-    { connectedAccountId: "ig", status: "SCHEDULED", scheduledPostId: "post" },
-    { connectedAccountId: "yt", status: "SCHEDULED", swelloUseAccountDefaults: true, youtubeMadeForKids: false, scheduledPostId: "post" },
-  ] });
-  expect(tx.postTarget.updateMany).not.toHaveBeenCalled();
-  // The boosted YouTube seed is persisted consent, so the row reserves Swello now.
-  expect(tx.scheduledPost.update).toHaveBeenCalledWith(expect.objectContaining({ data: { publishTransport: "SWELLO_PENDING" } }));
-});
 it("refuses changed target consent between claim and transaction", async () => {
   const target = { id: "target", igFacebookCrosspost: false, swelloUseAccountDefaults: null, connectedAccount: { userId: "u", campaignId: "c", platform: "INSTAGRAM" } };
   const { tx, scope } = fixture(false, false, [target]);
@@ -114,27 +77,21 @@ it("rejects sound changes between planned claim and locked fill", async () => {
 // Concern 7 (incident 2026-10-04): a boosted Drive slot Swello would refuse moves, and the post says so.
 const moveTo = new Date("2026-10-12T12:00:00Z");
 const moveLog = "Moved from Mon, Oct 12, 7:16 AM ET to Mon, Oct 12, 8:00 AM ET: boosted posting runs 8 AM to 2 AM Eastern.";
-it("a new boosted import whose slot moved is created at the new time with an INFO PostLog", async () => {
-  const { tx, scope } = fixture(false);
-  const moveBoostedSlotInTx = vi.fn(async () => ({ at: moveTo, log: moveLog }));
-  const result = await run("const driveCampaignBoosted", { ...scope, driveBoostedLimits: {}, moveBoostedSlotInTx }, tx);
-  expect(result.scheduledAt).toBe(moveTo);
-  expect(tx.postLog.create).toHaveBeenCalledWith({ data: { scheduledPostId: undefined, level: "INFO", message: moveLog } });
-});
-it("a new boosted import whose slot is clear writes no PostLog", async () => {
-  const { tx, scope } = fixture(false);
-  const planned = new Date("2026-10-12T16:00:00Z");
-  const result = await run("const driveCampaignBoosted", { ...scope, plannedScheduleTime: planned, driveBoostedLimits: {}, moveBoostedSlotInTx: vi.fn(async () => ({ at: planned, log: null })) }, tx);
-  expect(result.scheduledAt).toBe(planned);
+
+// SPEC CHANGE (owner 2026-10-21, verbatim): "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". A Drive import is
+// never reserved for Swello (SWELLO_PENDING) again, whatever the folder saved,
+// and its slot is never moved by Swello's posting window. These replace the
+// "reserves ... transport" and boosted slot-move tests.
+it.each([false, true])("a new import under folder consent %s is never reserved for Swello", async consent => {
+  const { tx, scope, createScheduledPostRow } = fixture(consent);
+  const result = await run("const driveCampaignBoosted", scope, tx);
+  expect(result).not.toHaveProperty("publishTransport");
+  expect(createScheduledPostRow.mock.calls[0][0]).toMatchObject({ willPublish: true });
   expect(tx.postLog.create).not.toHaveBeenCalled();
 });
-it("a planned-row fill that changes the creator's time writes the new time and says so", async () => {
-  const { tx, scope } = fixture(false, false, []);
-  const planned = new Date("2026-10-12T11:16:00Z");
-  const log = "Your planned time was moved from Mon, Oct 12, 7:16 AM ET to Mon, Oct 12, 8:00 AM ET: boosted posting runs 8 AM to 2 AM Eastern.";
-  const moveBoostedSlotInTx = vi.fn(async () => ({ at: moveTo, log }));
-  await run("const currentTargets", { ...scope, scheduledAt: planned, fillBoostedLimits: {}, fillAccountIds: ["acct"], moveBoostedSlotInTx }, tx);
-  expect(moveBoostedSlotInTx).toHaveBeenCalledWith(tx, expect.objectContaining({ scheduledAt: planned, excludePostId: "post", planned: true }));
-  expect(tx.scheduledPost.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ scheduledAt: moveTo }) }));
-  expect(tx.postLog.create).toHaveBeenCalledWith({ data: { scheduledPostId: "post", level: "INFO", message: log } });
+it.each([false, true])("a held targetless planned fill under folder consent %s is never reserved for Swello", async consent => {
+  const { tx, scope } = fixture(consent, true);
+  await run("const currentTargets", scope, tx);
+  expect(tx.scheduledPost.update).not.toHaveBeenCalled();
 });

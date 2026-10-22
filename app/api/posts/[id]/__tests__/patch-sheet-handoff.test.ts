@@ -397,70 +397,13 @@ describe("SITE 1 — new Boosted release selects Swello, not the staff Sheet", (
     targetStatuses = ["PENDING_APPROVAL"];
   });
 
-  it("releases to SCHEDULED, mints NO job, and marks the row in the SAME locked write", async () => {
-    const res = await PATCH(makeReq({ campaignId: CAMP_OWN.id }), { params });
-    expect(res.status).toBe(200);
-
-    expect(currentRow.status).toBe("SCHEDULED");
-    // THE decisive assertion.
-    expect(postQueueAddMock).not.toHaveBeenCalled();
-    expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(currentRow.publishHandoffAt).toBeNull();
-    expect(currentRow.publishJobId).toBeNull();
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-
-    // The marker rode INSIDE the release transaction's single update, alongside
-    // the status flip — the row is never observable as (SCHEDULED, no rail),
-    // which is exactly the shape the overdue sweep re-enqueues.
-    const lockedWrite = prismaMock.scheduledPost.update.mock.calls
-      .map((c: any[]) => c[0])
-      .find((a: any) => a.data?.status === "SCHEDULED");
-    expect(lockedWrite.data).toMatchObject({ status: "SCHEDULED" });
-    expect(prismaMock.scheduledPost.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: POST_ID, publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" },
-    }));
-  });
 
   it("does NOT enqueue the warm-up REMINDER — it precedes a queued job that does not exist", async () => {
     await PATCH(makeReq({ campaignId: CAMP_OWN.id }), { params });
     expect(enqueuePostReminderMock).not.toHaveBeenCalled();
   });
 
-  it("an unavailable Sheet is never attempted and cannot re-hold or redirect the Swello post", async () => {
-    // ⛔ The opposite of the queue arm's rollback. Re-holding would let the next
-    // release append a SECOND Sheet row (a failed append is not proof nothing
-    // was appended) and a human would post the video twice. The row stays
-    // SHEET_PENDING for `recoverPendingSheetHandoffs`.
-    sheetWriteMock.mockResolvedValue({
-      ok: false,
-      kind: "TRANSIENT",
-      error: "Sheets append request failed",
-    });
 
-    const res = await PATCH(makeReq({ campaignId: CAMP_OWN.id }), { params });
-
-    expect(res.status).toBe(200);
-    expect(currentRow.status).toBe("SCHEDULED");
-    expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect(currentRow.publishJobId).toBeNull();
-    expect(postQueueAddMock).not.toHaveBeenCalled();
-  });
-
-  it("a LITE plan cannot silently route an already Boosted-stamped release to native", async () => {
-    prismaMock.user.findUnique.mockResolvedValue(LITE_USER);
-
-    const res = await PATCH(makeReq({ campaignId: CAMP_OWN.id }), { params });
-
-    expect(res.status).toBe(200);
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect(postQueueAddMock).not.toHaveBeenCalled();
-    expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishJobId).toBeNull();
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-  });
 });
 
 describe("SITE 2 — reschedule never drags a handed-off post back onto the queue", () => {
@@ -486,16 +429,6 @@ describe("SITE 2 — reschedule never drags a handed-off post back onto the queu
     expect(sheetWriteMock).toHaveBeenCalledWith(POST_ID);
   });
 
-  it("routes a NOT-yet-handed-off PRO/MAX post on its first reschedule too", async () => {
-    const newTime = new Date(Date.now() + 48 * 60 * 60 * 1000);
-
-    await PATCH(makeReq({ scheduledAt: newTime.toISOString() }), { params });
-
-    expect(postQueueAddMock).not.toHaveBeenCalled();
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
-    expect(currentRow.publishJobId).toBeNull();
-    expect(enqueuePostReminderMock).not.toHaveBeenCalled();
-  });
 
   it("keeps the CAS predicate — a concurrent publish still wins the row", async () => {
     // The Sheet arm must use the IDENTICAL `where` as the queue arm: only the
@@ -529,17 +462,4 @@ describe("SITE 2 — reschedule never drags a handed-off post back onto the queu
     expect(enqueuePostReminderMock).toHaveBeenCalledTimes(1);
   });
 
-  it("an unconfigured Sheet never sends a new Boosted reschedule to the native queue", async () => {
-    currentRow = baseRow({ publishJobId: null });
-    for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
-    const newTime = new Date(Date.now() + 48 * 60 * 60 * 1000);
-
-    const res = await PATCH(makeReq({ scheduledAt: newTime.toISOString() }), { params });
-
-    expect(res.status).toBe(200);
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect(postQueueAddMock).not.toHaveBeenCalled();
-    expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-  });
 });

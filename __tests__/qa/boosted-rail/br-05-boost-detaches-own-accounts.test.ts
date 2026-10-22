@@ -21,13 +21,18 @@ import { boostCampaign } from "@/lib/plan/boosted-campaign-billing";
 
 beforeEach(() => real.reset());
 
-describe("boosted-rail-05: boosting a deal keeps the creator's own API accounts on it", () => {
-  it("does not null campaignId on has-token accounts when NORMAL → BOOSTED", async () => {
+// SPEC CHANGE (owner 2026-10-21, verbatim): "prevent peopel from using boosted
+// or making boosted campaigns". Boosting is refused, so the finding's question
+// (does a boost detach the creator's own accounts?) now has one answer: the
+// refusal changes nothing at all, accounts included.
+describe("boosted-rail-05: a refused boost keeps the creator's own API accounts on the deal", () => {
+  it("refuses with RETIRED, stays NORMAL, and never touches campaignId on has-token accounts", async () => {
     real.seedUser({ id: "u1", plan: "MAX", createdAt: new Date("2026-01-15T00:00:00Z") });
     real.seedCampaign({ id: "c1", userId: "u1" });
     real.connectedAccounts.push({ id: "own-ig", campaignId: "c1", accessToken: "enc:token" });
     const r = await boostCampaign({ userId: "u1", plan: "MAX", campaignId: "c1", now: new Date("2026-09-05T12:00:00Z") });
-    expect(r.ok).toBe(true);
+    expect(r).toMatchObject({ ok: false, reason: "RETIRED" });
+    expect(real.campaigns.get("c1")?.fulfilment).toBe("NORMAL");
     expect(real.connectedAccounts.find((a) => a.id === "own-ig")?.campaignId).toBe("c1");
   });
 });

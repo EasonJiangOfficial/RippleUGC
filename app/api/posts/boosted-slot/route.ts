@@ -1,32 +1,19 @@
 /**
- * GET /api/posts/boosted-slot?at=<ISO>&accountIds=a,b&postId=<id>
+ * ⛔ RETIRED 2026-10-21. The Swello posting-window slot finder.
  *
- * Read-only hint for the composer and planner: Swello's live posting rules
- * (`lib/swello/capabilities.ts`) and whether this slot would be refused, with
- * the next slot it accepts. The same check every boosted write runs under
- * BOOSTED_SLOT_LOCK (`lib/swello/boosted-slot-guard.ts`); this read takes no
- * lock and authorizes nothing.
+ * Owner, verbatim: "turn off boosted posting across the board for everyone,
+ * swello is disconinuiign services" and "prevent peopel from using boosted or
+ * making boosted campaigns". Every verb answers 410 so an old client or a
+ * direct API call gets a clear, final refusal instead of a 404 or a write.
  */
-import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
-import { prisma } from "@/lib/prisma";
-import { getBoostedLimits } from "@/lib/swello/capabilities";
-import { checkBoostedSlot } from "@/lib/swello/boosted-slot-guard";
-import { boostedConstraintSummary } from "@/lib/scheduling/boosted-window";
+import { NextResponse } from "next/server";
 
-export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-  const params = new URL(req.url).searchParams;
-  const limits = await getBoostedLimits();
-  const at = Date.parse(params.get("at") ?? "");
-  const requested = (params.get("accountIds") ?? "").split(",").filter(Boolean).slice(0, 20);
-  // The session user's own accounts only; another user's id is silently dropped.
-  const owned = requested.length
-    ? (await prisma.connectedAccount.findMany({ where: { id: { in: requested }, userId: userId! }, select: { id: true } })).map((a) => a.id)
-    : [];
-  const problem = Number.isFinite(at)
-    ? await checkBoostedSlot({ connectedAccountIds: owned, scheduledAt: new Date(at), excludePostId: params.get("postId") || undefined, limits })
-    : null;
-  return NextResponse.json({ summary: boostedConstraintSummary(limits), problem, source: limits.source });
+// Variadic so every existing caller (Next, old tests) still type-checks.
+async function boostedRetired(..._args: unknown[]): Promise<NextResponse> {
+  return NextResponse.json(
+    { code: "BOOSTED_RETIRED", error: "Boosted posting has ended" },
+    { status: 410 },
+  );
 }
+
+export const GET = boostedRetired;

@@ -209,6 +209,10 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // 58 -> 59: bounded default-off Swello status observer under housekeeping.
     // 59 -> 60: bounded pending Drive retry under publish.
     // 60 -> 61: swello-receipt-reconciliation (B4, 2026-10-16).
-    expect(sites.length).toBe(61);
+    // 61 -> 50 (SPEC CHANGE, owner 2026-10-21: "turn off boosted posting across
+    // the board for everyone, swello is disconinuiign services"): the five
+    // Swello crons, boosted-campaign-charges, partner-analytics-refresh and the
+    // four boosted-{youtube,instagram,tiktok,facebook}-refresh crons are gone.
+    expect(sites.length).toBe(50);
   });
 });

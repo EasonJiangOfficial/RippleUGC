@@ -124,8 +124,7 @@ vi.mock("@/lib/alerts/record", () => ({
 }));
 
 const sheetWriteMock = vi.hoisted(() => vi.fn());
-const swelloSubmitMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/swello/ready-post", () => ({ submitReadySwelloPost: swelloSubmitMock }));
+// lib/swello/ready-post is unreachable from live code (__tests__/boosted-retired-guard.test.ts), so it needs no mock.
 vi.mock("@/lib/sheets/handoff-writer", () => ({
   writeScheduledPostToHandoffSheet: (id: string) => sheetWriteMock(id),
 }));
@@ -275,7 +274,6 @@ beforeEach(() => {
   db.postTarget.findMany.mockImplementation(async ({ where }) => store.posts.has(where.scheduledPostId)
     ? [{ id: "target-1", connectedAccountId: ACCOUNT_ID, connectedAccount: { swelloAccountMapping: null } }]
     : []);
-  swelloSubmitMock.mockResolvedValue({ status: "DISABLED" });
   db.scheduledPost.updateMany.mockImplementation(async ({ where, data }) => {
     const row = store.posts.get(where.id);
     if (!row || row.publishTransport !== where.publishTransport) return { count: 0 };
@@ -291,23 +289,6 @@ afterEach(() => {
   process.env = { ...ORIGINAL_ENV };
 });
 
-describe("POST /api/posts — Swello scheduling remains honest", () => {
-  it.each(["DISABLED", "RECEIPT_PENDING"])("surfaces %s without sending through legacy rails", async (status) => {
-    db.scheduledPost.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
-      const row = { id: `post-${++store.seq}`, ...data, publishTransport: "SWELLO_PENDING", campaign: null, user: { name: "C", email: "c@example.com" }, targets: [] };
-      store.posts.set(row.id, row);
-      return row;
-    });
-    swelloSubmitMock.mockResolvedValue({ status });
-    const response = await POST(req());
-    const body = await response.json();
-    expect(response.status).toBe(201);
-    expect(body.scheduleWarning).toContain(status === "RECEIPT_PENDING" ? "awaiting publishing confirmation" : "not confirmed");
-    expect(swelloSubmitMock).toHaveBeenCalledOnce();
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
-  });
-});
 
 describe("POST /api/posts — unavailable Swello never falls back to the staff Sheet", () => {
   it("still returns 201 with the created post — never a 500, never a 402", async () => {
@@ -328,55 +309,8 @@ describe("POST /api/posts — unavailable Swello never falls back to the staff S
     expect(body.error).toBeUndefined();
   });
 
-  it("warns the creator that the SCHEDULE is unconfirmed — and never mentions a human", async () => {
-    // Q10 is explicit: the customer is never told a human is involved. The
-    // warning must therefore be about confirmation, not about fulfilment.
-    sheetWriteMock.mockResolvedValue({
-      ok: false,
-      kind: "AUTH",
-      error: "Google token refresh failed: invalid_grant",
-    });
 
-    const res = await POST(req());
-    const body = (await res.json()) as { scheduleWarning?: string };
 
-    expect(body.scheduleWarning).toBeTruthy();
-    expect(body.scheduleWarning).toMatch(/not confirmed/i);
-    expect(body.scheduleWarning).not.toMatch(/sheet|staff|human|team member|spreadsheet/i);
-  });
-
-  it("does not attempt the configured Sheet or emit a fictitious Sheet failure alert", async () => {
-    // The internal half of the Q10 trade. The kind is what tells an operator
-    // whether to fix credentials (AUTH/NOT_CONFIGURED) or wait (TRANSIENT).
-    sheetWriteMock.mockResolvedValue({
-      ok: false,
-      kind: "NOT_CONFIGURED",
-      error: "GOOGLE_CLIENT_ID is missing or blank",
-      missing: ["GOOGLE_CLIENT_ID"],
-    });
-
-    await POST(req());
-
-    expect(recordAlertMock).not.toHaveBeenCalled();
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-    expect(swelloSubmitMock).toHaveBeenCalledOnce();
-    expect(store.posts.get("post-1")?.publishTransport).toBe("SWELLO_PENDING");
-  });
-
-  it("never mints a publish job to 'rescue' the post", async () => {
-    // The one reaction that would be actively harmful: it hands a PRO/MAX post
-    // back to the autoposter while its row may already be in front of staff.
-    sheetWriteMock.mockResolvedValue({
-      ok: false,
-      kind: "TRANSIENT",
-      error: "Sheets append request failed",
-    });
-
-    await POST(req());
-
-    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
-    expect(queueMocks.enqueuePostReminder).not.toHaveBeenCalled();
-  });
 });
 
 describe("POST /api/posts — the ordinary responses are untouched", () => {
@@ -416,68 +350,3 @@ describe("POST /api/posts — the ordinary responses are untouched", () => {
 // Spec §2.1 (owner, 2026-10-16): "Even without approval, it should still
 // schedule it with Swello, and then, obviously, if it's not approved, don't
 // post it." A held Boosted save used to wait for approval to send anything.
-describe("POST /api/posts — a HELD Boosted post is scheduled with Swello at save (B8 outcome)", () => {
-  const heldReq = (scheduledAt = SCHEDULED_ISO, creatorRequireApproval = true) => new NextRequest("http://localhost/api/posts", {
-    method: "POST",
-    body: JSON.stringify({ videoId: "vid-1", description: "hello", scheduledAt, accountIds: [ACCOUNT_ID], premiumRail: true, campaignId: "camp-1", creatorRequireApproval }),
-    headers: { "content-type": "application/json" },
-  });
-  beforeEach(async () => {
-    const gate = await import("@/lib/approval/gate");
-    vi.mocked(gate.postNeedsApproval).mockReturnValue(true);
-    db.postTarget.findMany.mockImplementation(async ({ where }) => store.posts.has(where.scheduledPostId)
-      ? [{ id: "target-1", connectedAccountId: ACCOUNT_ID, connectedAccount: { swelloAccountMapping: null } }]
-      : []);
-  });
-  afterEach(async () => {
-    const gate = await import("@/lib/approval/gate");
-    vi.mocked(gate.postNeedsApproval).mockReturnValue(false);
-  });
-  it("selects Swello, submits at once, and answers held:true with the Swello status", async () => {
-    swelloSubmitMock.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
-    const res = await POST(heldReq());
-    const body = await res.json();
-    expect(res.status).toBe(201);
-    expect(body).toMatchObject({ status: "PENDING_APPROVAL", held: true, swello: "RECEIPT_PENDING" });
-    expect("scheduleWarning" in body).toBe(false);
-    expect(store.posts.get(body.id)!.publishTransport).toBe("SWELLO_PENDING");
-    expect(swelloSubmitMock).toHaveBeenCalledWith({ userId: USER_ID, scheduledPostId: body.id });
-    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-  });
-  // Ruling 2026-10-17: approval closes 3h before a Boosted post goes out, so a
-  // held save under 4 hours is refused before anything is written, sent or charged.
-  it("a held save at now+3h05 is refused: 400 with the rule, no row, nothing sent", async () => {
-    const res = await POST(heldReq(new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString()));
-    const body = await res.json();
-    expect(res.status).toBe(400);
-    expect(body.code).toBe("BOOSTED_HELD_MIN_LEAD_TIME");
-    expect(body.error).toMatch(/^Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away\. Pick .+ or later\.$/);
-    expect(db.scheduledPost.create).not.toHaveBeenCalled();
-    expect(swelloSubmitMock).not.toHaveBeenCalled();
-    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
-  });
-  it("a held save at now+4h10 is accepted", async () => {
-    swelloSubmitMock.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
-    // +30 s: the route reads its own clock after this one, so exactly 4h10
-    // from HERE is already a few ms under the floor THERE (it was red alone).
-    const res = await POST(heldReq(new Date(Date.now() + 4 * 3_600_000 + 10 * 60_000 + 30_000).toISOString()));
-    expect(res.status).toBe(201);
-    expect(await res.json()).toMatchObject({ held: true, status: "PENDING_APPROVAL" });
-  });
-  it("an unheld save at now+3h05 keeps the 3-hour minimum and is accepted", async () => {
-    const gate = await import("@/lib/approval/gate");
-    vi.mocked(gate.postNeedsApproval).mockReturnValue(false);
-    swelloSubmitMock.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
-    const res = await POST(heldReq(new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString(), false));
-    expect(res.status).toBe(201);
-    expect(await res.json()).toMatchObject({ held: false, status: "SCHEDULED" });
-  });
-  it("a BLOCKED submit is never a silent success: the warning names the reason", async () => {
-    swelloSubmitMock.mockResolvedValue({ status: "BLOCKED", reason: "CREDIT_REFUSED" });
-    const body = await (await POST(heldReq())).json();
-    expect(body).toMatchObject({ held: true, swello: "BLOCKED" });
-    expect(body.scheduleWarning).toMatch(/credits/);
-    expect(body.scheduleWarning).not.toMatch(/CREDIT_REFUSED/);
-  });
-});

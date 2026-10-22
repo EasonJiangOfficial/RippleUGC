@@ -440,16 +440,6 @@ describe("boosted-rail-11 — a retarget after staff answered is refused BEFORE 
     expect(currentRow.scheduledAt).toBe(wasScheduledAt);
   });
 
-  it("an un-boost after staff answered is refused too — the rail is not the way out either", async () => {
-    fetchRowsMock.mockResolvedValue({ ok: true, value: [sheetRow(LIVE_LINK)] });
-
-    const res = await patch({ premiumRail: false });
-    const body = (await res.json()) as { reason?: string };
-
-    expect(res.status).toBe(409);
-    expect(body.reason).toBe("boosted-already-posted");
-    expect(currentRow.premiumRail).toBe(true);
-  });
 
   /**
    * ⛳ RACE 1 — TWO AT ONCE. A double-click, or two tabs, fires two cancels at a
@@ -520,13 +510,6 @@ describe.each([7, 23])("manual reschedule %i hours after a missed slot", hours =
     expect(await response.json()).toMatchObject({ reason: "boosted-already-posted" });
     expect(reconcileMock).not.toHaveBeenCalled();
     expect(retractRowsMock).not.toHaveBeenCalled();
-  });
-  it("still refuses a replacement slot less than three hours away", async () => {
-    const original = currentRow.scheduledAt;
-    const response = await patch({ scheduledAt: new Date(Date.now() + 2 * 3_600_000).toISOString() });
-    expect(response.status).toBe(400);
-    expect(currentRow.scheduledAt).toBe(original);
-    expect(reconcileMock).not.toHaveBeenCalled();
   });
   it("allows the creator to reschedule a confirmed unanswered row with fresh lead time", async () => {
     const next = new Date(Date.now() + 6 * 3_600_000);

@@ -166,120 +166,12 @@ describe("which rows cost credits (2026-08-08: only PREMIUM-rail posts do)", () 
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the charge itself", () => {
-  it("debits exactly one PREMIUM_POST (0.5 credits, one platform) for one scheduled post", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
 
-    const create = insert("post_A");
-    const row = await createScheduledPostRow(intent(), create);
 
-    expect(row.id).toBe("post_A");
-    expect(create).toHaveBeenCalledTimes(1);
 
-    const account = [...fp.accounts.values()][0];
-    expect(account.balanceCredits).toBe(PRO_CREDITS - PREMIUM);
 
-    const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
-    expect(debits).toHaveLength(1);
-    expect(debits[0].amountCredits).toBe(-PREMIUM);
-    // ⬅️ 0.5 credits/platform since rate table v3 (2026-08-12) — was 2 flat.
-    // One post, one target (no explicit targetCount in this intent), so this
-    // is the 1-platform floor.
-    expect(debits[0].amountCredits).toBe(-0.5);
-    // ⬅️ Was "POST". The action is the coupled warmup+post the partner performs;
-    // `POST` is a retired v1 action the current rate table does not price at all.
-    expect(debits[0].action).toBe("PREMIUM_POST");
-  });
 
-  it("keys the debit on the POST id, so the worker's permanent-failure refund can find it", async () => {
-    // refundCredits computes its per-reference bound over the exact
-    // (refType, refId) pair. Any other pair silently refunds nothing, which
-    // looks like success in a log — owner spec Q3's "refund on failure" hangs
-    // entirely off these two fields matching.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    await createScheduledPostRow(intent(), insert("post_ref"));
 
-    const debit = [...fp.ledgerEntries.values()].find((e) => e.type === "DEBIT")!;
-    expect(debit.refType).toBe(SCHEDULED_POST_REF_TYPE);
-    expect(debit.refId).toBe("post_ref");
-    expect(debit.idempotencyKey).toBe(scheduledPostChargeKey("post_ref"));
-  });
-
-  it("A RETRY CHARGES ONCE: re-entering the seam for the same post id is a replay ack, not a second credit", async () => {
-    // ⬅️ RENAMED, not deleted. This used to be named "FAN-OUT DOES NOT
-    // MULTIPLY", which is now the WRONG claim for PREMIUM_POST — see rates.ts's
-    // "FAN-OUT" section: platform fan-out DOES multiply the price since v3. What
-    // this test actually proves — and still must — is idempotency: the debit
-    // key is a pure function of the POST id, so re-entering the seam for the
-    // SAME post (a retried request, a caller that mistakenly loops) is a
-    // replay ack, never a second charge.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-
-    await createScheduledPostRow(intent(), insert("post_same"));
-    await createScheduledPostRow(intent(), insert("post_same"));
-    await createScheduledPostRow(intent(), insert("post_same"));
-
-    const account = [...fp.accounts.values()][0];
-    expect(account.balanceCredits).toBe(PRO_CREDITS - PREMIUM);
-    expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
-  });
-
-  it("⛳ PLATFORM FAN-OUT MULTIPLIES THE PRICE: 1/2/3/4 targets charge 0.5/1/1.5/2 credits", async () => {
-    // THE FEATURE the owner asked for (2026-08-12): deselecting platforms
-    // charges less. `targetCount` on the intent is what carries the selected
-    // platform count into the charge — see ScheduleIntent.targetCount.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-
-    for (const [i, targetCount] of [1, 2, 3, 4].entries()) {
-      await createScheduledPostRow(
-        intent({ targetCount }),
-        insert(`post_platforms_${i}`),
-      );
-    }
-
-    const debits = [...fp.ledgerEntries.values()]
-      .filter((e) => e.type === "DEBIT")
-      .sort((a, b) => (a.refId! < b.refId! ? -1 : 1));
-    expect(debits.map((d) => d.amountCredits)).toEqual([-0.5, -1, -1.5, -2]);
-    expect(debits.map((d) => d.unitCount)).toEqual([1, 2, 3, 4]);
-  });
-
-  it("⛳ A RETRY OF A MULTI-PLATFORM POST STILL CHARGES ONCE, AT THE FULL MULTI-PLATFORM TOTAL", async () => {
-    // The two properties the redenomination brief called out together: the
-    // PRICE now depends on the platform count, but the idempotency KEY is
-    // still one per post group — so a retry replays the full multi-platform
-    // charge as an ack, never charging a second time.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-
-    const fourPlatformIntent = intent({ targetCount: 4 });
-    await createScheduledPostRow(fourPlatformIntent, insert("post_multi"));
-    await createScheduledPostRow(fourPlatformIntent, insert("post_multi"));
-    await createScheduledPostRow(fourPlatformIntent, insert("post_multi"));
-
-    const account = [...fp.accounts.values()][0];
-    expect(account.balanceCredits).toBe(PRO_CREDITS - 4 * PREMIUM);
-    const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
-    expect(debits).toHaveLength(1);
-    expect(debits[0].amountCredits).toBe(-2);
-  });
-
-  it("charges each row of a multi-row batch separately, so each stays independently refundable", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-
-    await recordScheduledPostsCreated(intent(), ["p1", "p2", "p3"]);
-
-    const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
-    expect(debits.map((d) => d.refId).sort()).toEqual(["p1", "p2", "p3"]);
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - 3 * PREMIUM);
-  });
-
-  it("charges the DRIVE import screen the same premium price as the API path", async () => {
-    await grantCycleCredits({ userId: USER, plan: "MAX", cycleKey: "2026-07" });
-    await createScheduledPostRow(
-      intent({ origin: "DRIVE_BATCH_IMPORT", plan: "MAX" }),
-      insert("post_drive"),
-    );
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(MAX_CREDITS - PREMIUM);
-  });
 
   it("⛳ does NOT charge a HELD (PENDING_APPROVAL) post — it has no rail yet", async () => {
     // ⬅️ REVERSED 2026-08 (Codex HIGH). Q3 debits at SCHEDULE rather than at
@@ -346,11 +238,6 @@ describe("OWNER SPEC Q8 — a LITE creator is outside the credit system", () => 
     ).resolves.toMatchObject({ id: "post_1" });
   });
 
-  it("still meters a PRO creator (proves the exemption is a discriminator, not a bypass)", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    await createScheduledPostRow(intent({ plan: "PRO" }), insert());
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -368,97 +255,16 @@ describe("a FULL admin on MAX schedules a premium post at ZERO balance", () => {
     expect(fp.accounts.size).toBe(0);
   });
 
-  it("a SCOPED admin on the same plan IS refused (the waiver is not a bypass)", async () => {
-    fp.seedUser({ id: "scoped", plan: "MAX", adminRole: "USER", adminCapabilities: ["BOOSTED_CAMPAIGNS"] });
-
-    const err = await createScheduledPostRow(
-      intent({ userId: "scoped", plan: "MAX" }),
-      insert(),
-    ).catch((e) => e);
-
-    expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
-    expect(err.reason).toBe("INSUFFICIENT_CREDITS");
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("OWNER SPEC Q6 — insufficient balance BLOCKS, with the upsell numbers", () => {
-  it("refuses with a typed error carrying required / balance / shortfall", async () => {
-    // No grant: the creator has no account at all, the commonest real shape.
-    const err = await createScheduledPostRow(intent(), insert()).catch((e) => e);
 
-    expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
-    expect(isScheduleCreditsRefusedError(err)).toBe(true);
-    expect(err.reason).toBe("INSUFFICIENT_CREDITS");
-    expect(err.requiredCredits).toBe(PREMIUM);
-    expect(err.balanceCredits).toBe(0);
-    expect(err.shortfallCredits).toBe(PREMIUM);
-    // The message is for a human, but the NUMBERS above are what the upsell
-    // renders — a route must never have to parse this string.
-    expect(err.message).toMatch(/credit/i);
-  });
 
-  it("refuses at a balance of zero after the allotment is spent", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07", credits: PREMIUM });
 
-    await createScheduledPostRow(intent(), insert("post_ok"));
-    const err = await createScheduledPostRow(intent(), insert("post_blocked")).catch((e) => e);
 
-    expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
-    expect(err.balanceCredits).toBe(0);
-    expect(err.shortfallCredits).toBe(PREMIUM);
-  });
 
-  it("allows a debit at EXACTLY the balance — there is no overdraft, and no off-by-one either", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07", credits: PREMIUM });
-    await expect(createScheduledPostRow(intent(), insert())).resolves.toBeTruthy();
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(0);
-  });
 
-  it("refuses when the KILL SWITCH is engaged — and says so, rather than blaming the balance", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    fp.setKillSwitch({ engaged: true, reason: "billing incident" });
-
-    const err = await createScheduledPostRow(intent(), insert()).catch((e) => e);
-    expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
-    expect(err.reason).toBe("CREDITS_HALTED");
-    // Not a shortfall: telling this creator to buy credits would take money for
-    // work that still could not be scheduled.
-    expect(err.shortfallCredits).toBe(0);
-  });
-
-  it("refuses an UNREADABLE kill switch — the gate fails CLOSED", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    fp.failNextKillSwitchRead();
-
-    const err = await createScheduledPostRow(intent(), insert()).catch((e) => e);
-    expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
-    expect(err.reason).toBe("CREDITS_HALTED");
-  });
-
-  it("refuses a FROZEN account", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    const account = [...fp.accounts.values()][0];
-    account.status = "FROZEN";
-
-    const err = await createScheduledPostRow(intent(), insert()).catch((e) => e);
-    expect(err).toBeInstanceOf(ScheduleCreditsRefusedError);
-    expect(err.reason).toBe("ACCOUNT_FROZEN");
-  });
-
-  it("THE ATOMICITY CLAIM: a refusal posts NO ledger entry and moves NO balance", async () => {
-    // The row insert itself is the caller's, inside the caller's transaction —
-    // the throw is what unwinds it. What this suite CAN prove directly is the
-    // credit half: a refusal is not a partial write.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07", credits: PREMIUM });
-    await createScheduledPostRow(intent(), insert("post_spends_it"));
-    const before = [...fp.ledgerEntries.values()].length;
-
-    await createScheduledPostRow(intent(), insert()).catch(() => {});
-
-    expect([...fp.ledgerEntries.values()].length).toBe(before);
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(0);
-  });
 
   it("the insert runs BEFORE the charge, so the throw is what rolls the row back", async () => {
     // Ordering is the whole atomicity argument (hooks.ts extension point 1):
@@ -473,30 +279,8 @@ describe("OWNER SPEC Q6 — insufficient balance BLOCKS, with the upsell numbers
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("fail-closed plumbing", () => {
-  it("REFUSES to create an uncharged post when the intent carries no transaction", async () => {
-    // The tempting alternative — skip the charge and let the post through — is
-    // how a metering system quietly stops metering. Every other budget guard in
-    // this repo fails OPEN; this one must not.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    await expect(
-      createScheduledPostRow(intent({ tx: null }), insert()),
-    ).rejects.toBeInstanceOf(ScheduleChargeUnroutableError);
-  });
 
-  it("REFUSES when the row owner has no User record, rather than treating it as unmetered", async () => {
-    await expect(
-      createScheduledPostRow(intent({ plan: null }), insert()),
-    ).rejects.toBeInstanceOf(ScheduleChargeUnroutableError);
-  });
 
-  it("resolves the EFFECTIVE plan from the database when the caller supplies none", async () => {
-    // The fallback for a call site with no session and no `lib/plan.ts` access.
-    fp.seedUser({ id: USER, plan: "PRO" });
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-
-    await createScheduledPostRow(intent({ plan: null }), insert("post_resolved"));
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
-  });
 
   it("a LAPSED TRIAL resolves to FREE and is NOT charged, even though the column still says MAX", async () => {
     // 135 of 139 production MAX users are trial-created. Reading the raw column
@@ -514,36 +298,6 @@ describe("fail-closed plumbing", () => {
     expect(fp.ledgerEntries.size).toBe(0);
   });
 
-  it("⛔ RE-INVERTED 2026-08-31 — an ACTIVE trial resolves to MAX and IS charged", async () => {
-    // ═══ THIS ASSERTION HAS NOW MOVED TWICE, AND THIS IS THE RECORD ════════
-    // Originally: `MAX_CREDITS - PREMIUM`. An active trial resolved to MAX, MAX
-    //   is credit-metered, so the trial's boosted posts were charged.
-    // 2026-08-13: the owner removed credits from the trial outright (*"honestly
-    //   just dont even do credits for the trial"*), so this asserted the balance
-    //   was UNTOUCHED and only the GRANT entry existed.
-    // 2026-08-31: he reversed that (*"trial is run out of time"* / *"but still
-    //   issue credits"*). The trial is funded with 27.5 credits at signup and
-    //   spends them for real, so the original assertion is correct again.
-    //
-    // ⚠️ THE PLAN COLUMN IS DELIBERATELY "FREE" AND THE TRIAL DATE IS WHAT
-    // DECIDES. `resolveEffectivePlan` returns MAX for a live `trialEndsAt`
-    // whatever the stored column says — 135 of 139 production MAX users are
-    // trial-created — so this fixture proves the charge follows the EFFECTIVE
-    // plan and not the raw column, in the direction where getting it wrong
-    // means charging nobody.
-    fp.seedUser({
-      id: USER,
-      plan: "FREE",
-      trialEndsAt: new Date(Date.now() + 86_400_000),
-      stripeSubscriptionId: null,
-      trialDecisionMade: false,
-    });
-    await grantCycleCredits({ userId: USER, plan: "MAX", cycleKey: "2026-07" });
-
-    await createScheduledPostRow(intent({ plan: null }), insert());
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(MAX_CREDITS - PREMIUM);
-    expect(fp.ledgerEntries.size).toBe(2); // the GRANT and the DEBIT
-  });
 
   it("⛔ and the charge does NOT end the trial — only the clock does", async () => {
     // Owner, 2026-08-31: *"Credit running out during the trial is not a worry
@@ -609,29 +363,7 @@ describe("the free origins stay free", () => {
     expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
   });
 
-  it("DRIVE_WATCH_WORKER IS NOW CHARGED — the waiver that made it free is gone", async () => {
-    // The inverse of the assertion this replaces. This origin used to be the
-    // single member of `CHARGE_UNWIRED_ORIGINS` and returned before any debit,
-    // so every Drive watch-folder import was a free post. Deleting the waiver
-    // is what this proves; `charge-call-sites.test.ts` separately proves the
-    // real worker call site now hands over the `tx` that makes it possible.
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    await createScheduledPostRow(intent({ origin: "DRIVE_WATCH_WORKER" }), insert());
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
-  });
 
-  it("a Drive watch import with no credits is REFUSED, so the post never commits", async () => {
-    // The worker's catch treats this as a clean rollback (nothing committed)
-    // and clears the dedupe marker so the file re-imports after a top-up.
-    fp.seedUser({ id: USER, plan: "PRO" });
-    const create = insert();
-    await expect(
-      createScheduledPostRow(intent({ origin: "DRIVE_WATCH_WORKER", plan: null }), create),
-    ).rejects.toBeInstanceOf(ScheduleCreditsRefusedError);
-    // The insert DID run — the throw is what unwinds the caller's transaction.
-    expect(create).toHaveBeenCalledTimes(1);
-    expect(fp.ledgerEntries.size).toBe(0);
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -681,16 +413,6 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
     expect(fp.ledgerEntries.size).toBe(0);
   });
 
-  it("Sheet configuration no longer changes the Boosted price", async () => {
-    // Availability is an input to the rail, not a schedule refusal.
-    vi.unstubAllEnvs();
-    for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, "");
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-
-    await createScheduledPostRow(intent(), insert("post_undeliverable"));
-
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -710,14 +432,6 @@ describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): premium posting requires a 
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toEqual([]);
   });
 
-  it("still charges when the campaign IS boosted — the gate is not a blanket refusal", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    await createScheduledPostRow(
-      intent({ campaignBoosted: true }),
-      insert("post_boosted"),
-    );
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM);
-  });
 
   it("no campaign at all is NOT boosted, and is not charged", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
@@ -737,67 +451,9 @@ describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): premium posting requires a 
 });
 
 
-describe("refunded create-time posting attempts", () => {
-  it("charges once before refund and once after refund, with duplicate deliveries free", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    const postId = "post_refund_retry";
-    const createIntent = intent({ targetCount: 4 });
-    await recordScheduledPostsCreated(createIntent, [postId]);
-    await recordScheduledPostsCreated(createIntent, [postId]);
-    expect([...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT")).toHaveLength(1);
-    const refund = await refundCredits({ userId: USER, refType: SCHEDULED_POST_REF_TYPE, refId: postId, idempotencyKey: "refund-create-retry" });
-    expect(refund.ok).toBe(true);
-    await recordScheduledPostsCreated(createIntent, [postId]);
-    await recordScheduledPostsCreated(createIntent, [postId]);
-    const debits = [...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT");
-    expect(debits).toHaveLength(2);
-    expect(debits.map(e => e.idempotencyKey)).toEqual([scheduledPostChargeKey(postId), scheduledPostChargeKey(postId) + "@r" + PREMIUM * 4]);
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM * 4);
-  });
-});
 
 
-describe("partial refund is not a new create-time attempt", () => {
-  it("does not bill again for a replay while part of the original charge remains paid", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    const postId = "post_partial_refund";
-    await recordScheduledPostsCreated(intent({ targetCount: 4 }), [postId]);
-    await refundCredits({ userId: USER, refType: SCHEDULED_POST_REF_TYPE, refId: postId, idempotencyKey: "partial-refund", credits: PREMIUM });
-    await recordScheduledPostsCreated(intent({ targetCount: 4 }), [postId]);
-    expect([...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT")).toHaveLength(1);
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM * 3);
-  });
-});
 
 
-describe("create retry payload stays bound to its existing charge", () => {
-  it("does not silently accept different platform counts under one paid attempt", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    await recordScheduledPostsCreated(intent({ targetCount: 4 }), ["payload-retry"]);
-    await expect(recordScheduledPostsCreated(intent({ targetCount: 3 }), ["payload-retry"])).rejects.toThrow();
-    expect([...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT")).toHaveLength(1);
-  });
-  it("after full refund a new count binds the new attempt, including its replay", async () => {
-    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    const id = "new-attempt-count";
-    await recordScheduledPostsCreated(intent({ targetCount: 4 }), [id]);
-    await refundCredits({ userId: USER, refType: SCHEDULED_POST_REF_TYPE, refId: id, idempotencyKey: "changed-count-refund" });
-    await recordScheduledPostsCreated(intent({ targetCount: 3 }), [id]);
-    await recordScheduledPostsCreated(intent({ targetCount: 3 }), [id]);
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM * 3);
-  });
-});
 
 
-it("a later retarget adjustment cannot become the create replay's charge key", async () => {
-  await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-  const id = "retarget-create-replay";
-  await recordScheduledPostsCreated(intent({ targetCount: 4 }), [id]);
-  await reconcilePremiumPostCharge({ userId: USER, postId: id, plan: "PRO", targetCount: 5, onPremiumRail: true, origin: "CREATOR_API", tx: fp.tx });
-  // Force the adjustment newer than the original debit, including when the
-  // test's two writes occur within one millisecond.
-  for (const e of fp.ledgerEntries.values()) if (e.idempotencyKey.includes(":sync@")) e.createdAt = new Date(Date.now() + 1000);
-  await recordScheduledPostsCreated(intent({ targetCount: 4 }), [id]);
-  expect([...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT")).toHaveLength(2);
-  expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM * 5);
-});

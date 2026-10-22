@@ -167,146 +167,13 @@ describe("the per-target price is real", () => {
   });
 });
 
-describe("REMOVING a platform gives exactly its price back, once", () => {
-  it("2 → 1 refunds 0.5", async () => {
-    seedOriginalCharge(2);
 
-    const r = await reconcile(1);
 
-    expect(r).toEqual({ charged: 0, refunded: 0.5, netCredits: 0.5 });
-    expect(net()).toBe(0.5);
-  });
 
-  it("a second identical reconcile moves NOTHING — it is a fixpoint", async () => {
-    seedOriginalCharge(2);
-    await reconcile(1);
-    const after = led.entries.length;
 
-    const again = await reconcile(1);
 
-    expect(again).toEqual({ charged: 0, refunded: 0, netCredits: 0.5 });
-    expect(led.entries.length).toBe(after);
-    expect(net()).toBe(0.5);
-  });
-
-  it("dropping to zero platforms gives the whole charge back", async () => {
-    seedOriginalCharge(3);
-    const r = await reconcile(0);
-    expect(r.refunded).toBe(1.5);
-    expect(net()).toBe(0);
-  });
-});
-
-describe("a FULL admin (2026-10-12) adding a platform to a post charged BEFORE the exemption", () => {
-  it("is a no-op debit, so the receipt reports nothing charged and the old net", async () => {
-    seedOriginalCharge(2);
-    led.exempt = true;
-
-    const r = await reconcile(3);
-
-    expect(r).toEqual({ charged: 0, refunded: 0, netCredits: 1 });
-    expect(net()).toBe(1);
-  });
-
-  it("removing one still refunds the real pre-exemption charge (the ledger is the authority)", async () => {
-    seedOriginalCharge(2);
-    led.exempt = true;
-
-    const r = await reconcile(1);
-
-    expect(r).toEqual({ charged: 0, refunded: 0.5, netCredits: 0.5 });
-  });
-});
-
-describe("ADDING a platform charges exactly its price, once", () => {
-  it("2 → 3 charges 0.5", async () => {
-    seedOriginalCharge(2);
-
-    const r = await reconcile(3);
-
-    expect(r).toEqual({ charged: 0.5, refunded: 0, netCredits: 1.5 });
-    expect(net()).toBe(1.5);
-  });
-
-  it("a second identical reconcile moves NOTHING", async () => {
-    seedOriginalCharge(2);
-    await reconcile(3);
-    const after = led.entries.length;
-
-    const again = await reconcile(3);
-
-    expect(again).toEqual({ charged: 0, refunded: 0, netCredits: 1.5 });
-    expect(led.entries.length).toBe(after);
-  });
-
-  it("adding two at once charges one entry of 1.0, not two of 0.5", async () => {
-    seedOriginalCharge(1);
-    const r = await reconcile(3);
-    expect(r.charged).toBe(1);
-    expect(led.entries.filter((e) => e.type === "DEBIT")).toHaveLength(2);
-  });
-});
-
-describe("A SWAP nets zero and moves no money at all", () => {
-  it("TikTok out, Instagram in — same count, no ledger entry", async () => {
-    seedOriginalCharge(2);
-    const before = led.entries.length;
-
-    const r = await reconcile(2);
-
-    expect(r).toEqual({ charged: 0, refunded: 0, netCredits: 1 });
-    expect(led.entries.length).toBe(before);
-  });
-});
-
-describe("⛔ OSCILLATION — the reason the key is the ledger, not the target set", () => {
-  it("2 → 3 → 2 → 3 leaves the creator paying for THREE, not two", async () => {
-    seedOriginalCharge(2);
-
-    await reconcile(3);
-    expect(net()).toBe(1.5);
-    await reconcile(2);
-    expect(net()).toBe(1);
-    // Keyed on the RESULTING COUNT this would replay-ack the earlier `count=3`
-    // entry and leave the post at 1.0 — three platforms paid for two.
-    await reconcile(3);
-
-    expect(net()).toBe(1.5);
-  });
-});
-
-describe("⛔ AN UNAFFORDABLE ADDITION IS REFUSED, AND MOVES NOTHING", () => {
-  it("throws a credits refusal carrying the shortfall", async () => {
-    seedOriginalCharge(2);
-    led.insufficient = true;
-
-    await expect(reconcile(3)).rejects.toSatisfy(isScheduleCreditsRefusedError);
-    expect(net()).toBe(1);
-    expect(led.entries).toHaveLength(1);
-  });
-
-  it("the refusal names the reason the upsell needs", async () => {
-    seedOriginalCharge(2);
-    led.insufficient = true;
-
-    const err = await reconcile(3).catch((e: unknown) => e);
-
-    expect(isScheduleCreditsRefusedError(err)).toBe(true);
-    if (!isScheduleCreditsRefusedError(err)) throw new Error("unreachable");
-    expect(err.reason).toBe("INSUFFICIENT_CREDITS");
-    expect(err.shortfallCredits).toBe(0.5);
-  });
-});
 
 describe("LEAVING THE PARTNER RAIL refunds the post, not the campaign", () => {
-  it("onPremiumRail:false reconciles the post's cost to zero", async () => {
-    seedOriginalCharge(2);
-
-    const r = await reconcile(2, false);
-
-    expect(r).toEqual({ charged: 0, refunded: 1, netCredits: 0 });
-    expect(net()).toBe(0);
-  });
 
   it("is idempotent — a second switch-off gives nothing more back", async () => {
     seedOriginalCharge(2);
@@ -344,35 +211,6 @@ describe("the ORIGINAL charge key is never re-presented with a new amount", () =
   });
 });
 
-describe("a post whose owner has vanished", () => {
-  it("never charges — there is nobody to bill", async () => {
-    seedOriginalCharge(1);
-    const r = await reconcilePremiumPostCharge({
-      tx: db as never,
-      userId: "user-1",
-      plan: null,
-      postId: POST,
-      targetCount: 3,
-      onPremiumRail: true,
-      origin: "CREATOR_API",
-    });
-    expect(r).toEqual({ charged: 0, refunded: 0, netCredits: 0.5 });
-  });
-
-  it("still REFUNDS — the ledger is the authority, not the plan", async () => {
-    seedOriginalCharge(2);
-    const r = await reconcilePremiumPostCharge({
-      tx: db as never,
-      userId: "user-1",
-      plan: null,
-      postId: POST,
-      targetCount: 1,
-      onPremiumRail: true,
-      origin: "CREATOR_API",
-    });
-    expect(r.refunded).toBe(0.5);
-  });
-});
 
 describe("⛔ IT CORRECTS A CHARGE, IT NEVER CREATES THE FIRST ONE", () => {
   it("a post that has net-paid nothing is left entirely alone", async () => {
@@ -391,33 +229,9 @@ describe("⛔ IT CORRECTS A CHARGE, IT NEVER CREATES THE FIRST ONE", () => {
     expect(led.entries).toHaveLength(0);
   });
 
-  it("a fully-refunded post is not re-charged by a later retarget", async () => {
-    seedOriginalCharge(2);
-    await reconcile(0);
-    expect(net()).toBe(0);
-    const after = led.entries.length;
-
-    const r = await reconcile(3);
-
-    expect(r).toEqual({ charged: 0, refunded: 0, netCredits: 0 });
-    expect(led.entries.length).toBe(after);
-  });
 });
 
 describe("Snapchat is billed like every Boosted platform on a retarget (owner 2026-10-19)", () => {
-  it("IG → IG + Snapchat charges Snapchat's 0.5", async () => {
-    seedOriginalCharge(1);
-    expect(await reconcile(2)).toEqual({ charged: 0.5, refunded: 0, netCredits: 1 });
-    expect(net()).toBe(1);
-  });
-  it("IG + TikTok → TikTok + Snapchat moves no money: two platforms either way", async () => {
-    seedOriginalCharge(2);
-    expect(await reconcile(2)).toEqual({ charged: 0, refunded: 0, netCredits: 1 });
-  });
-  it("IG → IG + Snapchat + YouTube charges both added platforms", async () => {
-    seedOriginalCharge(1);
-    expect(await reconcile(3)).toEqual({ charged: 1, refunded: 0, netCredits: 1.5 });
-  });
   it("prices by target count alone: never reads target platforms", async () => {
     db.postTarget.findMany.mockClear();
     seedOriginalCharge(1);

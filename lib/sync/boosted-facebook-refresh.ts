@@ -17,7 +17,6 @@ import { mirrorThumbnails, platformPostThumbnailFields } from "@/lib/inspiration
 import { createFacebookScraper, createFacebookResourceScraper, FacebookScraperError, type FacebookPostPage } from "@/lib/scrape/facebook-scraper3";
 
 import { facebookResourceKind, type FacebookResourceKind } from "@/lib/partner-analytics/facebook-resource-kind";
-import { syncSwelloPostStatuses } from "@/lib/swello/status-sync";
 import {
   buildCompletePfmBoostedPage,
   createPfmBoostedBridgeContext,
@@ -294,7 +293,6 @@ export async function runBoostedFacebookRefresh(options: {
                   result.pages++;
                   result.discovered += saved.discovered;
                   result.updated += saved.updated;
-                  await syncSwelloPostStatuses({}, { maxOperations: 3, maxRequests: 3, maxDurationMs: 15_000 }, { userId: account.userId, accountId: account.id });
                 }
               } catch {
                 result.errors++;
@@ -324,7 +322,6 @@ export async function runBoostedFacebookRefresh(options: {
           expected = jsonState(state) as Prisma.JsonValue;
           if (!page.cursor) break;
         }
-        if (savedPage) await syncSwelloPostStatuses({}, { maxOperations: 3, maxRequests: 3, maxDurationMs: 15_000 }, { userId: account.userId, accountId: account.id });
       } catch (error) {
         result.errors++;
         // No cursor advances on failure. A rate limit stops the whole pass;
