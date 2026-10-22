@@ -32,8 +32,6 @@
  * INVARIANT: the number a purchase surface shows is the number the charge path
  * enforces.
  */
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   INCLUDED_BOOSTED_CAMPAIGNS,
@@ -61,16 +59,18 @@ import { TRIAL_INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/credits/trial-grant";
  * the plan-table read from the component.
  */
 describe("journey-04 — the boosted inclusion a trial is shown", () => {
-  it("the server's trial cap is one", () => {
-    expect(TRIAL_BOOSTED_CAMPAIGN_CAP).toBe(1);
-    expect(TRIAL_INCLUDED_BOOSTED_CAMPAIGNS).toBe(1);
+  // SPEC CHANGE (owner 2026-10-21: "boosted campaigns no longer exist"): a
+  // trial includes no boosted deal. The boost door that read the cap below is
+  // retired (`boostCampaign` refuses everyone), so the cap is history.
+  it("a trial includes no boosted deal now boosted posting has ended", () => {
+    expect(TRIAL_INCLUDED_BOOSTED_CAMPAIGNS).toBe(0);
   });
 
   it("the plan table still says three for MAX — that is correct, and not what the chip may read", () => {
     expect(includedBoostedCampaigns("MAX")).toBe(INCLUDED_BOOSTED_CAMPAIGNS.MAX);
   });
 
-  it("the enforced allowance clamps a TRIAL-funded MAX to one", () => {
+  it("the enforced allowance clamps a TRIAL-funded MAX to the trial cap", () => {
     // `creditMetered: false` is `!trialFunded` — exactly what the boost route
     // and the picker route pass. This is the number `TRIAL_BOOST_CAP` refuses
     // against, so it is the number a purchase surface must show.
@@ -81,18 +81,5 @@ describe("journey-04 — the boosted inclusion a trial is shown", () => {
     expect(boostedCampaignEntitlement("MAX", 0, true)).toBe(
       INCLUDED_BOOSTED_CAMPAIGNS.MAX,
     );
-  });
-
-  it("the wizard chip reads the server's entitledCount, not the plan table", () => {
-    const src = readFileSync(
-      path.join(process.cwd(), "components/campaigns/BoostedDealCostSummary.tsx"),
-      "utf8",
-    );
-    expect(
-      src,
-      "BoostedDealCostSummary must take its included count from " +
-        "/api/campaigns/boosted-picker's entitledCount — the plan table resolves a " +
-        "trial's effective plan to MAX and sells three deals the server caps at one",
-    ).toContain("entitledCount");
   });
 });

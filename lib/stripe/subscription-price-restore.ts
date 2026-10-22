@@ -24,8 +24,8 @@
  *
  * ⛔ SKIPPED, WITH A LOGGED REASON: LITE (off sale, keeps its price), any
  * amount that is not a retired V2 Pro/Max amount (the legacy $69/$99/$948/$468
- * /$49 prices and anything unknown), an item already on its target, and a
- * subscription with more than one item.
+ * /$49 prices and anything unknown), an item already on its target, a
+ * subscription with more than one item, and one with a subscription schedule.
  *
  * ⛔ THE TARGETS ARE VERIFIED BEFORE ANY WRITE. Each restored price is
  * retrieved and must be active, at the restored amount and interval. One
@@ -54,6 +54,14 @@ export const RETIRED_V2_PRICES: Readonly<
   "month:34900": { tier: "MAX", interval: "month" },
   "year:310800": { tier: "MAX", interval: "year" },
 });
+
+/** Is this live price one of the four retired V2 Pro/Max list prices? */
+export function isRetiredV2Price(
+  price: { unit_amount?: number | null; recurring?: { interval?: string; interval_count?: number } | null } | null | undefined,
+): boolean {
+  if (!price || (price.recurring?.interval_count ?? 1) !== 1) return false;
+  return `${price.recurring?.interval}:${price.unit_amount}` in RETIRED_V2_PRICES;
+}
 
 /** What each restored target price must cost, in cents. */
 export const RESTORED_PRICE_CENTS: Readonly<
@@ -174,6 +182,10 @@ async function listLiveSubscriptions(
 function classify(
   sub: Stripe.Subscription,
 ): { change: PriceRestoreChange } | { skip: string } {
+  // A subscription schedule (e.g. a portal step-down at period end) owns the
+  // next phase's price: a direct item update can be refused, or the schedule
+  // puts its own price back afterwards. Left alone and logged, every run.
+  if (sub.schedule) return { skip: "has a subscription schedule" };
   const items = sub.items?.data ?? [];
   if (items.length !== 1) return { skip: `has ${items.length} items` };
   const item = items[0];
@@ -276,7 +288,10 @@ export async function runSubscriptionPriceRestore(
             [PRICE_RESTORE_AT_METADATA_KEY]: at,
           },
         },
-        { idempotencyKey: `price-restore:${c.subscriptionId}:${c.toPriceId}` },
+        // The run DATE is in the key: Stripe replays a cached response for
+        // ~24h, so without it a failed attempt would be replayed, not retried,
+        // on the next daily tick. Same-day reruns still collapse into one call.
+        { idempotencyKey: `price-restore:${c.subscriptionId}:${c.toPriceId}:${at.slice(0, 10)}` },
       );
       result.swapped += 1;
       console.log(`${LOG} swapped ${summarize(c)}`);

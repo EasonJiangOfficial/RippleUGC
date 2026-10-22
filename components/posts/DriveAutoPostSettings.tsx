@@ -676,7 +676,10 @@ export function DriveAutoPostSettings({
    * with (`stampPremiumRail`): the campaign GATES, the folder CHOOSES, and null
    * follows the campaign. A NORMAL deal is never boosted whatever is stored.
    */
-  const driveCampaignBoosted = driveCampaign?.fulfilment === "BOOSTED";
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Every folder is on the
+  // normal rail, whatever its deal or its saved `premiumRail` says, the same
+  // as the worker's `driveFolderRail`. So no Boosted setting below can render.
+  const driveCampaignBoosted = false as boolean;
   const driveRail: PostRail =
     driveCampaignBoosted && (drivePremiumRail ?? true) ? "BOOSTED" : "NORMAL";
   const driveAccountsOnCampaign = (
@@ -737,12 +740,12 @@ export function DriveAutoPostSettings({
   const driveBoostedTikTokRequired = driveRail === "BOOSTED" && driveCampaignAccounts.some(account => account.platform === "TIKTOK" && driveSelectedAccounts.has(account.id));
   const driveSwelloMode = driveSwelloIntent || driveBoostedTikTokRequired;
   const driveSwelloAvailable = driveRail === "BOOSTED" && selectedTikTokAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => driveAccountsOnCampaign.some(account => account.id === id)) && selectedTikTokAccounts.every(account => account.swelloTikTokDefaultsAvailable === true && selectableDriveAccountIds.has(account.id));
-  const driveSwelloUnavailableCopy = "Boosted posting defaults require eligible accounts for every selected TikTok account. Native and Boosted TikTok accounts cannot share these folder settings.";
+  const driveSwelloUnavailableCopy = "Boosted posting has ended, so these TikTok folder settings can't be used. Turn them off to save.";
   // The save refuses these two states, so the button shows it before the click
   // (it used to look enabled and only refuse on press). One guard, two readers:
   // handleSaveDriveSettings toasts `toast`, the Save button shows `reason`.
   const driveSwelloSaveBlock = !driveSwelloMode ? null
-    : !driveSwelloAvailable ? { toast: driveSwelloUnavailableCopy, reason: "These TikTok accounts aren’t ready for Boosted posting yet." }
+    : !driveSwelloAvailable ? { toast: driveSwelloUnavailableCopy, reason: "Boosted posting has ended." }
     : !driveSwelloConsent ? { toast: "Confirm the TikTok accounts’ posting defaults before saving.", reason: "Turn on “Use this account’s posting defaults” to save." }
     : null;
   const resetTikTokConsent = () => {
@@ -1179,15 +1182,15 @@ export function DriveAutoPostSettings({
         premiumRail: next === "BOOSTED",
       });
     }
-    toast.info(railSwitchNotice(next));
+    toast.info(railSwitchNotice());
   };
 
   const handleSaveDriveSettings = async () => {
     if (!driveCampaignId) return;
     if (driveWatchLoading) return;
     if (legacyFacebookSelections.length) { toast.error("Remove the legacy Facebook selection and choose Instagram crossposting before saving."); return; }
-    if (driveInstagramIntent && !driveInstagramAvailable) { toast.error("Boosted Instagram posting requires eligible selected accounts. Review your accounts before saving."); return; }
-    if (driveInstagramReconfirmationRequired) { toast.error("Confirm the Boosted Instagram settings again for the selected accounts and folder before saving."); return; }
+    if (driveInstagramIntent && !driveInstagramAvailable) { toast.error("Boosted posting has ended, so these Instagram folder settings can't be used. Turn them off to save."); return; }
+    if (driveInstagramReconfirmationRequired) { toast.error("Boosted posting has ended, so these Instagram folder settings can't be used. Turn them off to save."); return; }
     if (driveSwelloInstagram === true && !driveFacebookAvailable) { toast.error("Facebook crossposting is unavailable for a selected account. Your saved choice has not changed."); return; }
     if (driveSwelloTrialReel && !driveTrialReelAvailable) { toast.error("Trial reels aren't available for every selected Instagram account. Turn it off to continue."); return; }
     if (!selectedFolderId) {
@@ -2375,7 +2378,6 @@ export function DriveAutoPostSettings({
                             showTitle={false}
                             showCategory={rep.provider === "YOUTUBE_DIRECT"}
                           />
-                          {driveRail === "BOOSTED" && (driveYoutube.privacy !== "public" || driveYoutube.madeForKids !== false) && <p data-testid="drive-boosted-youtube-note" className="text-xs text-themed-muted">Boosted posting needs YouTube set to Public and not made for kids. Until then, YouTube is skipped for this folder.</p>}
                         </div>
                       );
                     })()}

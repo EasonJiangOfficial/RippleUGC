@@ -1372,7 +1372,7 @@ export function PlannerSlideout({
     setSwelloDefaultsByAccount({});
     resetSwelloInstagram();
     setSelectedAccounts(new Set(validAccounts.filter(preselectable).map((a) => a.id)));
-    if (!autoRailRef.current) toast.info(railSwitchNotice(rail));
+    if (!autoRailRef.current) toast.info(railSwitchNotice());
     autoRailRef.current = false;
     // `validAccounts` is a fresh array each render; the ref guard above is what
     // makes this fire once per actual flip rather than once per render.
@@ -1871,7 +1871,7 @@ export function PlannerSlideout({
     if (!existingPost) return;
     const targets = existingPost.targets.filter(target => existingYouTubeUsesSwello(target) && !["PUBLISHED", "PUBLISHING"].includes(target.status));
     for (const target of targets) {
-      if (!existingYouTubeAvailable(target.connectedAccount.id)) return toast.error("Boosted YouTube settings are unavailable for this account. Refresh or choose an eligible account.");
+      if (!existingYouTubeAvailable(target.connectedAccount.id)) return toast.error("Boosted posting has ended, so this account's old posting settings can't be used. Refresh or choose another account.");
       const settings = editYouTube[target.connectedAccount.id];
       if (!settings?.checked) return toast.error("Confirm the video is public and not made for kids.");
       if (settings.title.trim().length > 100) return toast.error("Keep the YouTube title to 100 characters or fewer.");
@@ -1894,7 +1894,7 @@ export function PlannerSlideout({
     if (!existingPost) return;
     const editableTargets = existingPost.targets.filter(t => t.connectedAccount.platform === "TIKTOK" && !["PUBLISHED", "PUBLISHING"].includes(t.status));
     for (const target of editableTargets.filter(existingUsesSwello)) {
-      if (!existingSwelloAvailable(target.connectedAccount.id)) { toast.error("Boosted posting defaults are unavailable for this account. Refresh or choose an eligible account."); return; }
+      if (!existingSwelloAvailable(target.connectedAccount.id)) { toast.error("Boosted posting has ended, so this account's old posting settings can't be used. Refresh or choose another account."); return; }
       if (editSwelloDefaults[target.connectedAccount.id] !== true) { toast.error("Confirm each TikTok account’s posting defaults."); return; }
       const sound = editSwelloSound[target.connectedAccount.id] ?? "";
       if (sound !== "" && !tikTokSoundUrlSchema.safeParse(sound).success) { toast.error("Use a canonical HTTPS TikTok music link, or leave this empty."); return; }
@@ -1944,7 +1944,7 @@ export function PlannerSlideout({
     if (!existingPost) return;
     for (const [id, choice] of Object.entries(editSwelloInstagram)) {
       if (typeof choice !== "boolean") continue;
-      if (!existingInstagramAvailable(id)) return toast.error("Boosted Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
+      if (!existingInstagramAvailable(id)) return toast.error("Boosted posting has ended, so this account's old posting settings can't be used. Refresh or choose another account.");
       if (choice && !existingFacebookAvailable(id)) return toast.error("Facebook crossposting is unavailable for this account. Your saved choice has not changed.");
     }
     for (const [id, on] of Object.entries(editTrialReel)) {
@@ -2795,7 +2795,7 @@ export function PlannerSlideout({
       const choice = swelloInstagramByAccount[id];
       const account = validAccounts.find(a => a.id === id)!;
       if (typeof choice !== "boolean") continue;
-      if (!instagramSwelloAvailable(account)) return toast.error("Boosted Instagram settings are unavailable for this account. Refresh or choose an eligible account.");
+      if (!instagramSwelloAvailable(account)) return toast.error("Boosted posting has ended, so this account's old posting settings can't be used. Refresh or choose another account.");
       if (choice && account.swelloFacebookCrosspostAvailable !== true) return toast.error("Facebook crossposting is unavailable for this account. Your saved choice has not changed.");
     }
     for (const id of instagramAccountIds) {
@@ -2809,7 +2809,7 @@ export function PlannerSlideout({
         title: description.slice(0, 95),
       };
       if (acc && (youtubeSwelloAvailable(acc) || swelloYouTubeByAccount[id] === true)) {
-        if (!youtubeSwelloAvailable(acc)) return toast.error("Boosted YouTube settings are unavailable for this account. Refresh or choose an eligible account.");
+        if (!youtubeSwelloAvailable(acc)) return toast.error("Boosted posting has ended, so this account's old posting settings can't be used. Refresh or choose another account.");
         if (swelloYouTubeByAccount[id] !== true) return toast.error("Confirm the video is public and not made for kids.");
         if (swelloYouTubeTitle(id).trim().length > 100) return toast.error("Keep the YouTube title to 100 characters or fewer.");
         continue;
@@ -4287,7 +4287,7 @@ export function PlannerSlideout({
                     >
                       <TikTokIcon className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
-                        {formatHandle(t.connectedAccount.username)}: {existingUsesSwello(t) ? (!existingSwelloAvailable(t.connectedAccount.id) ? "Boosted posting defaults unavailable" : t.swelloUseAccountDefaults === true ? "Public · account posting defaults" : "Account posting defaults not confirmed") : tiktokSummaryLine(t)}
+                        {formatHandle(t.connectedAccount.username)}: {existingUsesSwello(t) ? (!existingSwelloAvailable(t.connectedAccount.id) ? "Boosted posting has ended" : t.swelloUseAccountDefaults === true ? "Public · account posting defaults" : "Account posting defaults not confirmed") : tiktokSummaryLine(t)}
                       </span>
                     </div>
                   ))}

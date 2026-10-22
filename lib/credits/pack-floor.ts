@@ -30,11 +30,12 @@
  * defect was two numbers that could drift apart silently. A hardcoded floor
  * here would be a third number to drift.
  *
- * ⚠️ IT ASSUMES THE WORST REDEMPTION, DELIBERATELY. Credits spent on boosted
- * posting cost about 40c each (0.5 credits per platform against 20c of partner
- * cost), so a boosted-heavy buyer is very profitable. But nothing in the product
- * makes a buyer spend their credits one way rather than the other, so the floor
- * has to hold for the buyer who spends every credit on the most expensive thing.
+ * ⚠️ IT ASSUMES THE WORST REDEMPTION, DELIBERATELY, AND SINCE 2026-10-21 IT IS
+ * THE ONLY ONE. Credits pay for editing and nothing else (owner: "Editing
+ * only"), so every credit sold is redeemed at 87.5c. The floor already held for
+ * an all-editing buyer before that ruling, which is why the corrected ladder
+ * (`__tests__/pack-floor.test.ts`) needed no change, and the top-up webhook
+ * refuses to credit any pack priced below it (lib/stripe/credit-topup.ts).
  */
 import { priceCredits } from "@/lib/credits/rates";
 import { EDITOR_PAY_RATE_CENTS_V3 } from "@/lib/editor/pay-rate-constants";

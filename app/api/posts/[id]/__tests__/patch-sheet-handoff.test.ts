@@ -409,24 +409,24 @@ describe("SITE 1 — new Boosted release selects Swello, not the staff Sheet", (
 describe("SITE 2 — reschedule never drags a handed-off post back onto the queue", () => {
   beforeEach(configureSheet);
 
-  it("THE REGRESSION: rescheduling an ALREADY handed-off post mints no job", async () => {
-    // Before the fix the CAS matched on `publishJobId: null` — the exact state a
-    // handed-off row is in — minted a job id, and queued a publish for a post
-    // staff were about to publish by hand.
+  // SPEC CHANGE (owner 2026-10-21: "turn off boosted posting across the board
+  // for everyone"). A handed-off post used to be re-marked SHEET_PENDING and
+  // re-appended at the new time. The partner rail is gone: the reschedule is
+  // refused before any write, and it still never mints a job.
+  it("THE REGRESSION: rescheduling an ALREADY handed-off post mints no job, and is refused", async () => {
     currentRow = baseRow({ publishHandoff: "SHEET_WRITTEN", publishJobId: null });
+    const before = currentRow.scheduledAt;
     const newTime = new Date(Date.now() + 48 * 60 * 60 * 1000);
 
     const res = await PATCH(makeReq({ scheduledAt: newTime.toISOString() }), { params });
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(410);
+    expect(await res.json()).toMatchObject({ code: "BOOSTED_RETIRED" });
     expect(postQueueAddMock).not.toHaveBeenCalled();
     expect(currentRow.publishJobId).toBeNull();
-    // Re-marked PENDING so staff are shown the CORRECTED go-live time; the
-    // recovery sweep's identity key is (post id, scheduled-for), so the new row
-    // is distinguishable from the stale one.
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
-    expect(currentRow.publishHandoffAt).toBeNull();
-    expect(sheetWriteMock).toHaveBeenCalledWith(POST_ID);
+    expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
+    expect(currentRow.scheduledAt).toBe(before);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
   });
 
 
@@ -449,8 +449,12 @@ describe("SITE 2 — reschedule never drags a handed-off post back onto the queu
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 
-  it("LITE reschedules onto the queue exactly as before", async () => {
+  // SPEC CHANGE (2026-10-21): this file's rows are Boosted (`premiumRail:
+  // true`), and a Boosted row is never queued again. The ordinary case, a
+  // post that never asked for the partner, still reschedules onto the queue.
+  it("LITE reschedules an ordinary post onto the queue exactly as before", async () => {
     prismaMock.user.findUnique.mockResolvedValue(LITE_USER);
+    currentRow = baseRow({ premiumRail: false });
     const newTime = new Date(Date.now() + 48 * 60 * 60 * 1000);
 
     await PATCH(makeReq({ scheduledAt: newTime.toISOString() }), { params });
@@ -462,4 +466,13 @@ describe("SITE 2 — reschedule never drags a handed-off post back onto the queu
     expect(enqueuePostReminderMock).toHaveBeenCalledTimes(1);
   });
 
+  it("a Boosted (premiumRail) row is refused, on any plan, before any write", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(LITE_USER);
+    const before = currentRow.scheduledAt;
+    const res = await PATCH(makeReq({ scheduledAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString() }), { params });
+    expect(res.status).toBe(410);
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(currentRow.scheduledAt).toBe(before);
+  });
 });

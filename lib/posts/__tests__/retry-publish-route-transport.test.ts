@@ -75,6 +75,15 @@ describe("POST /retry-target on a post the posting partner owns", () => {
     expect(store.targetReads).toBe(0);
   });
 
+  it("a Boosted (premiumRail) row with no transport: 409 before anything is enqueued", async () => {
+    store.post = { id: "sp_1", publishTransport: null, premiumRail: true };
+    const res = await POST(req(), { params });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(TRANSPORT_OWNED_RETRY_COPY);
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
+    expect(store.targetReads).toBe(0);
+  });
+
   it("a legacy (null transport) post is still enqueued", async () => {
     const res = await POST(req(), { params });
     expect(res.status).toBe(202);

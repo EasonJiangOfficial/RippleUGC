@@ -46,7 +46,7 @@ const T = {
   ConnectedAccount: [id("acc-partner"), id("acc-blank"), id("acc-own"), id("acc-archived-partner"), id("acc-normal-partner"), id("acc-normal-own")],
   ScheduledPost: [id("p-sched-past"), id("p-sched-future"), id("p-held"), id("p-published"), id("p-failed"), id("p-cancelled"), id("p-normal")],
   PostTarget: [id("t-sched-past"), id("t-held"), id("t-published"), id("t-failed"), id("t-cancelled"), id("t-normal")],
-  DriveWatchFolder: [id("f-boosted"), id("f-normal")],
+  DriveWatchFolder: [id("f-boosted"), id("f-archived-chose-normal"), id("f-normal")],
   SwelloCreatorMapping: [id("m-boosted"), id("m-normal"), id("m-archived")],
   CreditAccount: [id("credits")],
   CreditLedgerEntry: [id("ledger")],
@@ -116,8 +116,9 @@ async function seed() {
     target("t-normal", "p-normal", "acc-normal-own", "SCHEDULED", { ...intent, igTrialReelType: "SHARE" }),
   ] });
   await db.driveWatchFolder.createMany({ data: [
-    { id: id("f-boosted"), userId: u, campaignId: id("boosted"), folderId: `${R}-fb`, folderName: "Boosted", premiumRail: true, igFacebookCrosspost: true, swelloUseAccountDefaults: true, swelloTrialReel: false, tiktokSoundUrl: "https://sound.example.invalid/2", igTrialReelType: "SHARE" },
-    { id: id("f-normal"), userId: u, campaignId: id("normal"), folderId: `${R}-fn`, folderName: "Normal" },
+    { id: id("f-boosted"), userId: u, campaignId: id("boosted"), folderId: `${R}-fb`, folderName: "Boosted", premiumRail: true, igFacebookCrosspost: true, swelloUseAccountDefaults: true, swelloTrialReel: false, tiktokSoundUrl: "https://sound.example.invalid/2", igTrialReelType: "SHARE", postToAccountIds: [id("acc-own"), id("acc-partner")] },
+    { id: id("f-archived-chose-normal"), userId: u, campaignId: id("boosted-archived"), folderId: `${R}-fa`, folderName: "Chose normal", premiumRail: false, postToAccountIds: [id("acc-own")] },
+    { id: id("f-normal"), userId: u, campaignId: id("normal"), folderId: `${R}-fn`, folderName: "Normal", postToAccountIds: [id("acc-normal-own")] },
   ] });
   const mapping = (name: string, campaign: string, remote: number, revokedAt: Date | null) =>
     ({ id: id(name), remoteCreatorId: remote, creatorUserId: u, campaignId: id(campaign), verifiedByUserId: id("verifier"), revokedAt });
@@ -177,6 +178,14 @@ describe("boosted_retirement_data on Postgres", () => {
   it("clears every Swello intent column on the Drive folder, keeps igTrialReelType", async () => {
     const f = await db.driveWatchFolder.findUniqueOrThrow({ where: { id: id("f-boosted") } });
     expect(f).toMatchObject({ premiumRail: null, igFacebookCrosspost: null, swelloUseAccountDefaults: null, swelloTrialReel: null, tiktokSoundUrl: null, igTrialReelType: "SHARE" });
+  });
+
+  it("empties the stored posting accounts of a boosted-rail folder, keeps a folder that chose the normal rail", async () => {
+    const f = await db.driveWatchFolder.findMany({ where: { id: { in: T.DriveWatchFolder } }, select: { id: true, postToAccountIds: true } });
+    const accountsOf = Object.fromEntries(f.map((x) => [x.id, x.postToAccountIds]));
+    expect(accountsOf[id("f-boosted")]).toEqual([]);
+    expect(accountsOf[id("f-archived-chose-normal")]).toEqual([id("acc-own")]);
+    expect(accountsOf[id("f-normal")]).toEqual([id("acc-normal-own")]);
   });
 
   it("detaches only the PARTNER and tokenless rows on BOOSTED deals, and never disconnects", async () => {

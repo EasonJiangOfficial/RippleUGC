@@ -31,6 +31,7 @@ import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import { recordAlert } from "@/lib/alerts/record";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { isRetiredV2Price } from "@/lib/stripe/subscription-price-restore";
 // ⛔ THE PRE-V2 LOYALTY DISCOUNT REACHES *THIS* PATH TOO, and this is the path
 // that matters most for it: the ~40 still-subscribed merge-day users are
 // `status: "active"` (merely SCHEDULED to cancel), so they are changed in place
@@ -247,6 +248,18 @@ export async function applyLivePlanChange(opts: {
   // the kind of cancellation the live subscription actually carries: the flag
   // for an at-period-end cancellation, or the timestamp for an explicit one.
   // If nothing is scheduled, omit both fields.
+  // ⛔ A SUBSCRIBER STILL ON A RETIRED V2 PRO/MAX PRICE ($149/$1,428/$349/
+  // $3,108). Owner, 2026-10-21: existing subscribers are "Lower at next
+  // renewal" — no refunds, no credit notes. Every restored price of the same
+  // interval is lower, so `create_prorations` would put the unused part of the
+  // retired price on the customer's credit balance at once (up to ~$2,160 on
+  // a $3,108 year). `none` swaps the plan now and bills the new price from the
+  // next renewal, exactly as the restore job does. An interval step UP
+  // (monthly to yearly) still prorates: the year's charge consumes the credit.
+  const fromRetiredV2 = isRetiredV2Price(existingItem.price);
+  const sameInterval = liveItemIsYearly(existingItem.price) === (interval === "yearly");
+  const prorationBehavior = fromRetiredV2 && sameInterval ? "none" : "create_prorations";
+
   const cancellationReset = subscription.cancel_at_period_end
     ? { cancel_at_period_end: false as const }
     : subscription.cancel_at
@@ -265,7 +278,7 @@ export async function applyLivePlanChange(opts: {
       // eats the next invoices. Owner, 2026-08-31: *"On the downgrade credit
       // thing, yeah that's fine"*. Do not build a refund path. The buyer is
       // told, on /pricing/decide, before they click.
-      proration_behavior: "create_prorations",
+      proration_behavior: prorationBehavior,
       ...cancellationReset,
       ...(loyaltyDiscounts ? { discounts: loyaltyDiscounts } : {}),
       metadata: {

@@ -82,7 +82,7 @@ describe("V1MigrationNoticePanel · migrated, not dismissed", () => {
         "We rebuilt Ripple. Your account moved automatically. Your subscription and your price are unchanged. Nothing about your plan moved.",
       ),
     ).toBeTruthy();
-    expect(screen.queryByText("A trial of 5 videos")).toBeNull();
+    expect(screen.queryByText("A 7 day trial")).toBeNull();
   });
 
   it("renders the payer deck for a migrated user who was never granted a trial", () => {
@@ -245,13 +245,13 @@ describe("V1 migration notice copy honesty · trial cohort", () => {
   it("still names the gains", () => {
     const text = renderNotice();
     expect(text).toContain("What you keep");
-    expect(text).toContain("Every Lite feature, at no extra charge for now.");
+    expect(text).toContain("Your account, your UGC deals and your posts.");
   });
 
-  it("frames the trial in videos", () => {
+  it("frames the trial as the 7 day trial", () => {
     const text = renderNotice();
     expect(text).toContain("What you have now");
-    expect(text).toContain("A trial of 5 videos");
+    expect(text).toContain("A 7 day trial");
   });
 
   it("puts the losses before the gains", () => {
@@ -264,9 +264,9 @@ describe("V1 migration notice copy honesty · trial cohort", () => {
 
   it("quotes every plan price with both terms", () => {
     const text = renderNotice();
-    expect(text).toContain("Lite: $49 per month, or $528 per year.");
-    expect(text).toContain("Pro: $149 per month, or $1,428 per year.");
-    expect(text).toContain("Max: $349 per month, or $3,108 per year.");
+    expect(text).not.toContain("Lite:");
+    expect(text).toContain("Pro: $69 per month, or $588 per year.");
+    expect(text).toContain("Max: $99 per month, or $948 per year.");
     expect(text).toContain("Credits come with Pro and Max only.");
   });
 
@@ -289,13 +289,13 @@ describe("V1 migration notice copy honesty · payer cohort", () => {
     expect(text).toContain("What changed around you");
     expect(text).not.toContain("What you lost");
     expect(text).not.toContain("What you have now");
-    expect(text).not.toContain("A trial of 5 videos");
-    expect(text).not.toContain("Every Lite feature, at no extra charge for now.");
+    expect(text).not.toContain("A 7 day trial");
+    expect(text).not.toContain("Your account, your UGC deals and your posts.");
   });
 
   it("still quotes the plan lineup", () => {
     const text = renderNotice();
-    expect(text).toContain("Lite: $49 per month, or $528 per year.");
+    expect(text).not.toContain("Lite:");
     expect(text).toContain(
       "These are the plans if you ever want to move. Your current plan and price stay as they are.",
     );

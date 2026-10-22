@@ -28,6 +28,7 @@
  * Copy rule (owner mandate, repo-wide): NO em dashes or en dashes anywhere in
  * user-visible strings. Use a period, a comma, or a colon.
  */
+import { PRICING, SOLD_TIERS, TIER_SHORT_NAME } from "@/lib/pricing-display";
 
 /**
  * The minimal User shape the cohort predicate needs. Accepts `string` as well as
@@ -141,12 +142,19 @@ export interface V1MigrationPlanPrice {
   readonly yearly: string;
 }
 
-/** Shared lineup. Both decks quote these exact strings. */
-export const V1_MIGRATION_PLANS = [
-  { name: "Lite", monthly: "$49 per month", yearly: "$528 per year" },
-  { name: "Pro", monthly: "$149 per month", yearly: "$1,428 per year" },
-  { name: "Max", monthly: "$349 per month", yearly: "$3,108 per year" },
-] as const satisfies readonly V1MigrationPlanPrice[];
+const usd = (amount: number) => `$${amount.toLocaleString("en-US")}`;
+
+/**
+ * Shared lineup. Both decks quote these exact strings. Derived from the ONE
+ * display price source (lib/pricing-display.ts), so the notice can never quote
+ * a price /pricing does not show: the tiers on sale (Pro and Max since owner
+ * 2026-10-21, "Old plans exactly"; Lite is off sale) at their restored prices.
+ */
+export const V1_MIGRATION_PLANS: readonly V1MigrationPlanPrice[] = SOLD_TIERS.map((tier) => ({
+  name: TIER_SHORT_NAME[tier],
+  monthly: `${usd(PRICING[tier].monthly)} per month`,
+  yearly: `${usd(PRICING[tier].yearlyTotal)} per year`,
+}));
 
 /**
  * One deck shape, two fillings. Optional sections are omitted (not emptied) so
@@ -210,7 +218,7 @@ export const V1_MIGRATION_COPY: V1MigrationCopyDeck = {
   ],
 
   keepsHeading: "What you keep",
-  keeps: ["Every Lite feature, at no extra charge for now."],
+  keeps: ["Your account, your UGC deals and your posts."],
 
   /**
    * ═══ RESOLVED 2026-08-15 — OPTION (a). THE COPY BELOW IS UNCHANGED. ════════
@@ -236,8 +244,10 @@ export const V1_MIGRATION_COPY: V1MigrationCopyDeck = {
    * compares it to `now`. See `__tests__/v1-migration-comms.test.ts`.
    */
   trialHeading: "What you have now",
+  // ⚠️ SUPERSEDED 2026-10-21: the trial is 7 days again (owner: "Trial: 7
+  // days, unchanged"), so the old "counted in videos, not days" line was false.
   trial: [
-    "A trial of 5 videos. It is counted in videos, not days, so no clock runs out on you. When the 5 are used, choose a plan to keep going.",
+    "A 7 day trial. When it ends, choose Pro or Max to keep going.",
   ],
 
   plansHeading: "Plans",
@@ -268,7 +278,7 @@ export const V1_MIGRATION_PAYER_COPY: V1MigrationCopyDeck = {
 
   changedHeading: "What changed around you",
   changed: [
-    "The product around you is now V2. New tools, a new plan lineup, and a new credit system for people who want them.",
+    "The product around you is now V2. New tools, and credits for Ripple editors for people who want them.",
   ],
 
   keepsHeading: "What you keep",

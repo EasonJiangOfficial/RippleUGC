@@ -110,10 +110,7 @@ import {
 import { lockDriveImportSettingsInTx, DriveSwelloSettingsRefusal } from "@/lib/swello/drive-settings";
 import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
-import {
-  recoverPendingSheetHandoffs,
-  retractArchivedCampaignHandoffs,
-} from "@/lib/sheets/handoff-recovery";
+import { retractArchivedCampaignHandoffs } from "@/lib/sheets/handoff-recovery";
 import { syncStaffPublishedHandoffs } from "@/lib/sheets/handoff-writeback";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
@@ -756,6 +753,13 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         `[worker] Post ${scheduledPostId} was handed off to the staff Sheet ` +
           `(${post.publishHandoff}) — refusing to publish; a human owns this post`,
       );
+      return;
+    }
+    // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Every queue path ends
+    // here, so this one refusal keeps a Boosted row off the normal rail and off
+    // the creator's own accounts, whichever path queued it.
+    if (post.premiumRail) {
+      console.log(`[worker] Post ${scheduledPostId} is a Boosted post — boosted posting has ended, refusing to publish`);
       return;
     }
 
@@ -2067,31 +2071,10 @@ if (publishActive) {
           e instanceof Error ? e.message : e,
         ),
       );
-      // ⛔ Ripple V2 (spec Q4/Q10, owner decision D6): the ONE owner of a
-      // `SHEET_PENDING` row. That state is excluded from the sweep above by
-      // `NOT_HANDED_OFF_WHERE` and blocked at this worker's publish claim, so
-      // nothing else in the system will ever look at it — a post whose Sheet
-      // write failed was in NO queue at all. This retries the append
-      // IDEMPOTENTLY (it reads the sheet's identity columns first, so a lost
-      // response can never become a second row a human posts twice) and alerts
-      // on whatever it cannot place, which is the internal-alerting half of the
-      // trade spec Q10 made when it decided the customer is never told.
-      //
-      // Inside the SAME `scheduled-overdue-recovery` cron lock as the sweep
-      // above, so it is fleet-wide single-flight: two replicas appending the
-      // same pending row concurrently is exactly the duplicate the identity read
-      // exists to prevent, and the read cannot see a peer's in-flight append.
-      //
-      // Makes ZERO Google calls when nothing is pending — which is every tick in
-      // every environment until the four handoff variables are set AND a handoff
-      // has actually failed. Isolated so a Sheets outage can never stop the
-      // Drive sweep below from running.
-      await recoverPendingSheetHandoffs().catch((e) =>
-        console.error(
-          "[sheet-handoff-recovery] sweep failed:",
-          e instanceof Error ? e.message : e,
-        ),
-      );
+      // ⛔ The staff-Sheet PLACEMENT sweep (`recoverPendingSheetHandoffs`) is
+      // no longer run: boosted posting has ended (owner 2026-10-21), so no row
+      // is ever handed to a partner Sheet again. The retraction and write-back
+      // sweeps below stay; they only take rows out and read results back.
       // ⛳ THE EXIT THE ARCHIVE PATH COULD NOT TAKE ITSELF (owner 2026-09-06:
       // "it should notify the partner if the boosted campaign was archived").
       // Archiving a UGC deal writes `archivedAt` and stops new posts, but every

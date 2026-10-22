@@ -63,7 +63,7 @@ async function postHandler(
   // existence of someone else's post.
   const post = await prisma.scheduledPost.findFirst({
     where: { id: postId, userId: userId! },
-    select: { id: true, publishTransport: true },
+    select: { id: true, publishTransport: true, premiumRail: true },
   });
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
 
@@ -72,7 +72,7 @@ async function postHandler(
   // transport", so enqueueing only toasted "Posting…" and did nothing. Say so
   // here, before anything is queued. A plain `!= null` (not the fail-closed
   // helper) so a mock row without the column still reads as a legacy post.
-  if (post.publishTransport != null) {
+  if (post.publishTransport != null || post.premiumRail === true) {
     return NextResponse.json({ error: TRANSPORT_OWNED_RETRY_COPY, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
   }
 

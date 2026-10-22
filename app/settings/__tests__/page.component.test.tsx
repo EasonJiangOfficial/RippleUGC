@@ -54,19 +54,6 @@ vi.mock("@/components/settings/DiscordConnectionCard", () => ({
   DiscordConnectionCard: () => <div data-testid="discord-connection-card" />,
 }));
 
-// Mocked for the same reason as the Discord card above: it owns a fetch and a
-// toast of its own, and this suite is about WHICH facet groups appear, not
-// about the partner call. Its real behaviour — including that it SELF-HIDES
-// when the gate does not apply — is covered by
-// components/creator/__tests__/PartnerCallCard.test.tsx.
-//
-// This mock was lost in the V2 catch-up merge, which kept production's setup
-// block underneath V2's partner-call assertions. Without it the unmocked
-// component pulls in useToast, which throws outside a ToastProvider and takes
-// every test in this file down, not just the partner-call ones.
-vi.mock("@/components/creator/PartnerCallCard", () => ({
-  PartnerCallCard: () => <div data-testid="partner-call-card" />,
-}));
 
 import SettingsPage from "@/app/settings/page";
 

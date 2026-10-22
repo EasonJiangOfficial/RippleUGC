@@ -62,7 +62,6 @@ const MUST_NOT_READ_PENDING: ReadonlyArray<string> = [
   ...PREDICATE_READERS.map(([file]) => file),
   ...MARK_RETIRED.map(([file]) => file),
   "app/posts/create/page.tsx",
-  "components/campaigns/BoostCampaignPanel.tsx",
 ];
 
 describe("one predicate draws the mark, everywhere", () => {

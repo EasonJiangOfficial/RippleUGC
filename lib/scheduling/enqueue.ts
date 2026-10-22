@@ -205,9 +205,11 @@ export async function enqueueScheduledPublish(
   }
   if (!owner || !isLegacyPublishTransport(owner)) throw new LegacyTransportRefusal();
   if (owner.targets?.some(hasExplicitSwelloIntent)) throw new LegacyTransportRefusal();
-  // Selection can lose a race or refuse an incomplete row. A new Boosted post
-  // must still never acquire a Sheet/queue owner; existing handoffs keep theirs.
-  if (owner.premiumRail && !owner.publishHandoff && !owner.publishJobId) throw new LegacyTransportRefusal();
+  // ⛔ A Boosted row (premiumRail) or a staff-Sheet handoff is never placed on
+  // the normal queue, whatever job id or handoff it already carries. Boosted
+  // posting has ended, so the routing below would send it to the normal rail
+  // and to whatever accounts its targets name.
+  if (owner.premiumRail || owner.publishHandoff != null) throw new LegacyTransportRefusal();
 
   // ⛳ ONE RESOLUTION — IT DECIDES THE RAIL *AND* THE PRICE.
   //

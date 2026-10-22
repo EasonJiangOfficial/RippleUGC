@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 
 import { DealCapSurfaces } from "@/e2e/visual/harness-components/DealCapSurfaces";
+import { PLAN_LIMITS } from "@/lib/plan-features";
 
 /**
  * Visual-verification harness — the UGC-Deal cap (owner, 2026-09-02).
@@ -21,8 +22,8 @@ export default function DealCapHarness() {
         <div>
           <h1 className="text-heading-2 text-themed">Harness: UGC Deal cap</h1>
           <p className="mt-1 text-body-sm text-themed-muted">
-            Lite holds 3 UGC Deals, Pro holds 5, boosted or normal. Nothing is
-            ever deleted to enforce that.
+            Pro holds {PLAN_LIMITS.pro.campaigns} UGC Deals, Max holds{" "}
+            {PLAN_LIMITS.max.campaigns}. Nothing is ever deleted to enforce that.
           </p>
         </div>
         <DealCapSurfaces />

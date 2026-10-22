@@ -469,14 +469,30 @@ statement is guarded, so a second run changes 0 rows. In file order it:
    writes one `INFO` post log, `Boosted posting has ended`;
 2. clears the Swello intent columns (`igFacebookCrosspost`, `swelloUseAccountDefaults`, `swelloTrialReel`,
    `tiktokSoundUrl`) on unsent targets of open posts (`igTrialReelType` stays);
-3. clears the same columns and `premiumRail` on every Drive watch folder;
-4. detaches `PARTNER` and tokenless accounts from BOOSTED deals (`campaignId = NULL`, no `disconnectedAt`);
-5. converts every BOOSTED deal to NORMAL, archived ones included, clears `boostUnpaidAt`, and keeps `boostedAt`
+3. empties `postToAccountIds` on every Drive folder that posted on the boosted rail (a BOOSTED deal whose folder
+   `premiumRail` is not `false`), so a converted deal's import never posts to the creator's own accounts without
+   a fresh choice; the import skips until the creator re-saves the Drive settings;
+4. clears the same intent columns and `premiumRail` on every Drive watch folder;
+5. detaches `PARTNER` and tokenless accounts from BOOSTED deals (`campaignId = NULL`, no `disconnectedAt`);
+6. converts every BOOSTED deal to NORMAL, archived ones included, clears `boostUnpaidAt`, and keeps `boostedAt`
    (filled from `updatedAt` where null) as the converted-deal marker for the in-app prompt;
-6. revokes every unrevoked `SwelloCreatorMapping` (rows kept).
+7. revokes every unrevoked `SwelloCreatorMapping` (rows kept).
 
 It does not touch PUBLISHED, PARTIALLY_PUBLISHED, FAILED or CANCELLED posts, views, `SwelloOperation`, credit
 balances or ledgers, `User.plan`, or subscriptions. Ship it in the same PR as the code that refuses BOOSTED.
+
+⚠️ **ORDER, AND THE WINDOW IT LEAVES.** `prisma migrate deploy` runs INSIDE the Vercel production build
+(`package.json` `build`) and as every Railway worker's `releaseCommand`, so this file lands while the OLD app and
+the OLD workers are still serving. Rows the old code writes in that window (a Boosted post saved, a Swello send
+selected) are not closed out, and `migrate deploy` never reruns an applied migration. So:
+
+1. Before merging, run the pre-flight below, including query 7 (live Swello schedules).
+2. Merge. Wait until the new commit is live on Vercel production AND on all three Railway services (read each
+   service's deployment commit, not just its status).
+3. Then rerun queries 1, 1b, 3 and 3a. Each must return 0. Any row is one the old code wrote in the window: ship a
+   follow-up migration that repeats the matching step of this file (every step is idempotent). Never fix it with
+   a hand write. The new code refuses every such row meanwhile (enqueue, reschedule, retry, the overdue sweep and
+   the worker's publish claim all refuse `premiumRail`), so nothing is sent while you do.
 
 **Boosted retirement pre-flight (read-only, before the deploy).** Expected production figures are from the
 2026-10-22 02:33 UTC read-only read; a figure marked "record" was not read, so write it down before the deploy.
@@ -507,6 +523,12 @@ WHERE t.status NOT IN ('PUBLISHED', 'FAILED', 'CANCELLED')
            AND (p."premiumRail" = true OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING')))
   AND (t."igFacebookCrosspost" IS NOT NULL OR t."swelloUseAccountDefaults" IS NOT NULL
        OR t."swelloTrialReel" IS NOT NULL OR t."tiktokSoundUrl" IS NOT NULL);
+-- 3a. Boosted-rail Drive folders whose posting accounts step 3 empties (record). Run
+--     it BEFORE query 3's step: it keys on premiumRail and fulfilment, which steps 4
+--     and 6 clear.
+SELECT count(*) FROM "DriveWatchFolder" f JOIN "Campaign" c ON c.id = f."campaignId"
+WHERE c.fulfilment = 'BOOSTED' AND f."premiumRail" IS DISTINCT FROM false
+  AND cardinality(f."postToAccountIds") > 0;
 -- 3. Drive folders with Swello intent (record).
 SELECT count(*) FROM "DriveWatchFolder"
 WHERE "premiumRail" IS NOT NULL OR "igFacebookCrosspost" IS NOT NULL OR "swelloUseAccountDefaults" IS NOT NULL
@@ -522,11 +544,28 @@ SELECT count(*) AS boosted, count(*) FILTER (WHERE "archivedAt" IS NULL) AS acti
 FROM "Campaign" WHERE fulfilment = 'BOOSTED';
 -- 6. Unrevoked Swello creator mappings. Expect 12.
 SELECT count(*) FROM "SwelloCreatorMapping" WHERE "revokedAt" IS NULL;
+-- 7. Swello schedules still live at Swello. Step 1 cancels a SWELLO post LOCALLY:
+--    there is no Swello call, so a schedule Swello accepted would still publish while
+--    Ripple shows CANCELLED. Expect 0 (the 2026-10-22 read found the 2 future
+--    schedules already cancelled at Swello). Any row: cancel it at Swello first, then
+--    rerun this query.
+--    A schedule operation counts as cancelled only when a CANCEL operation for the
+--    same post reached CANCEL_CONFIRMED; confirm the rest at Swello by remotePostId.
+SELECT o."scheduledPostId", p.status, o.state, o."remotePostId", o."remoteScheduledFor"
+FROM "SwelloOperation" o JOIN "ScheduledPost" p ON p.id = o."scheduledPostId"
+WHERE o.action IN ('SCHEDULE', 'PATCH')
+  AND o."remoteScheduledFor" > now()
+  AND o."remotePostedAt" IS NULL
+  AND o.state NOT IN ('REFUSED', 'CANCEL_CONFIRMED')
+  AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" c
+                  WHERE c."scheduledPostId" = o."scheduledPostId" AND c.action = 'CANCEL'
+                    AND c.state = 'CANCEL_CONFIRMED');
 -- After the deploy only: the post log rows step 1 wrote (expect the step-1 total).
 SELECT count(*) FROM "PostLog" WHERE message = 'Boosted posting has ended';
 ```
 
-Stop if step 1 shows a post with a job or in the future and nobody has looked at it, or if step 5 is not 11.
+Stop if step 1 shows a post with a job or in the future and nobody has looked at it, if step 5 is not 11, or if
+query 7 returns a row nobody has cancelled at Swello.
 
 `20261019120000_campaign_boost_unpaid_at` adds one nullable column, `Campaign.boostUnpaidAt TIMESTAMP(3)`, with
 `ADD COLUMN IF NOT EXISTS`, no default and no backfill. The daily boosted charge sweep stamps it instead of switching an
@@ -1365,18 +1404,37 @@ three Railway services (`railway variables --service <name> --kv`, names only �
 were never printed to any log this document is derived from**). Per repo convention,
 values are never included below; get them from Stripe/Vercel/Railway dashboards directly.
 
-### Stripe — subscription tiers
+### Stripe — subscription tiers (the 2026-10-21 restore)
 
-| Var | Today | Must become |
+⛔ **SUPERSEDED.** This table used to point the sold vars at the V2 prices ($149 / $1,428 / $349 / $3,108).
+Owner, 2026-10-21: plans are *"Old plans exactly"* and existing subscribers are *"Lower at next renewal"*.
+The sold vars go BACK to the pre-V2 prices, and the retired V2 ids become legacy ids. Do all of the vars below
+in ONE change, on Vercel production AND on every Railway service that runs `housekeeping` (they call
+`planForPriceId` too), then redeploy. Price ids come from Stripe, never from this file.
+
+| Var | Must hold | Why it must change in the same step |
 |---|---|---|
-| `STRIPE_PRICE_MONTHLY` (Pro, unprefixed — historical, do not rename, see `lib/stripe.ts`) | **Verified live**: $69.00/mo, ACTIVE | New Pro price. **Verified exists in Stripe**, created 2026-08-15, product "Ripple Pro": $149.00/mo |
-| `STRIPE_PRICE_YEARLY` (Pro) | **Verified live**: $588.00/yr | New Pro yearly. **Verified exists**: $1,428.00/yr |
-| `STRIPE_PRICE_MAX_MONTHLY` | **Verified live**: $99.00/mo | New Max price. **Verified exists**, product "Ripple Max": $349.00/mo |
-| `STRIPE_PRICE_MAX_YEARLY` | **Verified live**: $948.00/yr | New Max yearly. **Verified exists**: $3,108.00/yr |
-| `STRIPE_PRICE_LEGACY_PRO` | Set on Vercel + Scheduler-Poster (comma-separated) | **Add the current $69/$588 ids** to this list before flipping `STRIPE_PRICE_MONTHLY`/`_YEARLY` — existing Pro subscribers renewing on the old price must keep resolving to PRO (`lib/stripe.ts` — owner decision: no forced migration of existing subscribers). |
-| `STRIPE_PRICE_LEGACY_MAX` | Set on Vercel + Scheduler-Poster | Same pattern: add the current $99/$948 ids before flipping. |
-| `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | **Already set on Vercel** (added ~6h before this verification). **Verified exists in Stripe**: $49.00/mo, product "Ripple Lite". **NOT SET on any of the 3 Railway services checked** (Scheduler-Poster, Inspiration-Scraper, Portfolio-builder). | Set on Vercel already; **add to Railway too** — see gap below. |
-| `STRIPE_PRICE_LEGACY_LITE` | Absent everywhere | Correctly absent — Lite is new in V2, there is no prior Lite subscriber to grandfather. Not a gap. |
+| `STRIPE_PRICE_MONTHLY` (Pro, unprefixed, historical name, see `lib/stripe.ts`) | the restored **$69.00/mo** Pro id | Checkout charges whatever this id is. `lib/pricing-display.ts` shows $69, and checkout has no amount check, so a stale $149 id here charges $149 under a $69 label. |
+| `STRIPE_PRICE_YEARLY` (Pro) | the restored **$588.00/yr** Pro id | Same. |
+| `STRIPE_PRICE_MAX_MONTHLY` | the restored **$99.00/mo** Max id | Same. |
+| `STRIPE_PRICE_MAX_YEARLY` | the restored **$948.00/yr** Max id | Same. |
+| `STRIPE_PRICE_LEGACY_PRO` | keep every id it holds, and **add the retired $149/mo and $1,428/yr Pro ids** | The 5 live $149 subscribers must keep resolving to PRO until the restore job moves them. Without this, `planForPriceId` returns null for them and every webhook raises `STRIPE_UNMAPPED_PRICE_ID` (§7). |
+| `STRIPE_PRICE_LEGACY_MAX` | keep every id it holds, and **add the retired $349/mo and $3,108/yr Max ids** | Same, for the $3,108/yr Max subscriber. |
+| `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | unchanged ($49/mo, $528/yr) | Lite is off sale, but its existing subscribers keep it, so the ids must still resolve to LITE. Nothing sells them. |
+| `SUBSCRIPTION_PRICE_RESTORE_ENABLED` | **unset** at first; `true` only after the dry run below | The restore job (`/api/cron/subscription-price-restore`, `vercel.json`, daily 15:00 UTC) is a DRY RUN unless this is exactly `true`. |
+
+**Then, in this order:**
+
+1. Deploy with the vars above and `SUBSCRIPTION_PRICE_RESTORE_ENABLED` unset.
+2. Let the cron tick once (or call the route with the cron secret). Read the Vercel log lines that start with
+   `[subscription-price-restore]`: one `DRY-RUN would swap …` line per retired subscriber, and one `skip …` line
+   for each subscription left alone (Lite, legacy, unknown, multi-item, a subscription schedule). An `ABORTED`
+   line means a restored id is wrong: fix the var, do not enable.
+3. Check the list against the expected set (5 x Pro $149/mo, 1 x Max $3,108/yr as of 2026-10-22).
+4. Set `SUBSCRIPTION_PRICE_RESTORE_ENABLED=true`. The next tick swaps each one with
+   `proration_behavior: "none"`: no refund, no credit, the new price from the next renewal. A rerun is a no-op.
+5. Until a subscriber is swapped, an in-place plan change from a retired price also uses no proration
+   (`lib/stripe/live-plan-change.ts`), so no credit lands on their balance from a button click.
 
 **Gap found, not in the old runbook:** `worker/referral-withdrawal-reconcile.ts` and
 `worker/escrow-reconcile.ts` import `lib/stripe.ts` (`planForPriceId`), and Scheduler-Poster

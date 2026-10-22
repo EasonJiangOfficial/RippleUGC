@@ -93,6 +93,25 @@ describe("boosted posting is retired at the boundaries", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("no live copy tells a creator to turn off a Boosted control that no longer exists", () => {
+    const tree = [...files, ...walk(join(ROOT, "components")).map((abs) => relative(ROOT, abs).split(sep).join("/"))];
+    const offenders = tree.filter((rel) => /["'`][^"'`\n]*(?:Turn off Boosted posting|pick Boosted)/.test(readFileSync(join(ROOT, rel), "utf8")));
+    expect(offenders).toEqual([]);
+  });
+
+  it("no rendered copy says a UGC deal is \"boosted or normal\" any more", () => {
+    const tree = [...walk(join(ROOT, "app")), ...walk(join(ROOT, "components"))].map((abs) => relative(ROOT, abs).split(sep).join("/"));
+    const offenders = tree.filter((rel) => {
+      const code = readFileSync(join(ROOT, rel), "utf8")
+        .split("\n")
+        .filter((line) => !/^\s*(\*|\/\/|\/\*|\{\/\*)/.test(line))
+        .join(" ")
+        .replace(/\s+/g, " ");
+      return /boosted or normal/i.test(code);
+    });
+    expect(offenders).toEqual([]);
+  });
+
   it("CRON_REGISTRY has no Swello, boosted or partner-analytics job", () => {
     const retired = Object.keys(CRON_REGISTRY).filter((name) => /swello|boosted|partner-analytics/.test(name));
     expect(retired).toEqual([]);

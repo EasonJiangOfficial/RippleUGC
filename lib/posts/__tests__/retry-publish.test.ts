@@ -425,6 +425,17 @@ describe("retryPublishTarget — result mapping", () => {
     expect(mockPublishForAccount).not.toHaveBeenCalled();
   });
 
+  // F2 (boosted posting ended 2026-10-21): a Boosted row with no transport and
+  // no handoff used to slip past both checks and go out through PFM.
+  it("409 — a Boosted (premiumRail) row is never republished on the normal rail", async () => {
+    store.post = { ...store.post, premiumRail: true, publishTransport: null, publishHandoff: null };
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    if (!r.ok) expect(r.error).toMatch(/Boosted posting has ended/);
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    expect(store.target.status).toBe("FAILED");
+  });
+
   it("a NULL publishHandoff (every row today) retries exactly as before", async () => {
     // The guard must be a no-op for LITE/FREE/ADMIN and for every row that
     // exists in production, or it has broken retry for everyone.

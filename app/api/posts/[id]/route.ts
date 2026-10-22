@@ -1908,6 +1908,20 @@ async function patchHandler(
     return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS });
   }
 
+  // ⛔ A BOOSTED ROW (premiumRail) OR A STAFF-SHEET HANDOFF IS NEVER PLACED ON A
+  // RAIL AGAIN (boosted posting ended 2026-10-21): not queued, not re-handed to
+  // the partner Sheet, never sent to the creator's own accounts. So a change
+  // that would schedule it (a new time, post now, back to SCHEDULED) is
+  // refused HERE, before any write, so a refused reschedule never leaves a new
+  // time in the database alone. The enqueue guard further down is the backstop
+  // for every other re-arm (a retarget, a promotion).
+  if (
+    (post.premiumRail === true || post.publishHandoff != null) &&
+    (scheduledAt !== undefined || postNow === true || nextStatus === "SCHEDULED")
+  ) {
+    return boostedRetiredResponse();
+  }
+
   // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ────────────────
   // Refuse only the fields that COMMIT A POST TO PUBLICATION, never the
   // planning fields. `postToAccountIds` (choose destinations) and `postNow`
@@ -2947,7 +2961,7 @@ async function patchHandler(
         // 2026-10-21: only a stale client can still send premiumRail: true,
         // and "boost this UGC deal" is no longer something anyone can do.
         error:
-          "Boosted posting has ended. Turn off Boosted posting to post the normal way.",
+          "Boosted posting has ended",
         code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
       },
       { status: 400 },
@@ -5675,7 +5689,9 @@ async function patchHandler(
   // ⛔ NO SWELLO SEND AT SAVE (boosted posting ended 2026-10-21). A held or
   // rescheduled post is never selected for, or submitted to, Swello again.
   if (canEnqueue && effectiveScheduledAt) {
-    if (updated.premiumRail && !updated.publishHandoff && !updated.publishJobId) throw new PostTransportOwnedError();
+    // ⛔ A Boosted row or a staff-Sheet handoff is never re-queued or re-handed
+    // to the Sheet (boosted posting ended 2026-10-21), whatever it carries.
+    if (updated.premiumRail || updated.publishHandoff != null) throw new PostTransportOwnedError();
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.
     const newJobId = `post-${id}-${Date.now()}`;
     // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 2 of 4, CLOSED, AND IT WAS

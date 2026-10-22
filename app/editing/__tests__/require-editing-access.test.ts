@@ -62,13 +62,17 @@ beforeEach(() => {
 });
 
 describe("requireEditingAccess", () => {
-  it("REDIRECTS a creator with no assigned editor, even in a staffed org", async () => {
+  it("REDIRECTS a creator with no assigned editor, even in a staffed org, to billing", async () => {
     // The behaviour change: `orgHasEditors` used to open the page on its own.
+    // Not visible = a plan that does not reach Ripple's editors and no editor
+    // assigned, so it is the Lite / Free upsell the old plan lock gave
+    // (owner 2026-10-21: "only availbe on max and pro plan unless assigned an
+    // editor").
     pageAccessMock.mockResolvedValue(
       access({ orgHasEditors: true, orgs: [{ id: "b1", name: "Acme" }] }),
     );
     await requireEditingAccess();
-    expect(redirectMock).toHaveBeenCalledWith(EDITING_FALLBACK_HREF);
+    expect(redirectMock).toHaveBeenCalledWith("/billing");
   });
 
   it("lets an assigned creator through, untouched", async () => {

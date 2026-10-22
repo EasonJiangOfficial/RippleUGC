@@ -24,7 +24,11 @@
 -- balances unchanged); User.plan; subscriptions.
 --
 -- ⚠️ ORDER IS LOAD-BEARING. (a) runs first, so no boosted row is ever sendable.
--- (d) keys on fulfilment = 'BOOSTED', so it must run before (e) flips it.
+-- (c1) keys on fulfilment = 'BOOSTED' and the folder's premiumRail, so it must
+-- run before (c2) clears premiumRail and (e) flips fulfilment. (d) keys on
+-- fulfilment = 'BOOSTED', so it must run before (e) flips it.
+-- The app code refuses every Boosted row too, so this file must run only after
+-- the new code is live on Vercel and on every Railway worker (runbook §1).
 
 -- (a) Close out every unsent boosted-shaped post. Swello cannot send them any
 -- more, and the normal rail must never send an old Boosted row to a creator's
@@ -68,7 +72,20 @@ WHERE p."id" = t."scheduledPostId"
     OR t."swelloTrialReel" IS NOT NULL
     OR t."tiktokSoundUrl" IS NOT NULL);
 
--- (c) Clear Swello intent on Drive watch folders. The Drive import stamps
+-- (c1) Empty the posting accounts of every Drive folder that posted on the
+-- boosted rail (a BOOSTED deal whose folder premiumRail is not false). Once the
+-- deal is NORMAL the import would post to the creator's own accounts stored
+-- there, which they never chose for this folder. With no accounts the import
+-- skips; the creator re-saves the Drive settings to choose their own.
+UPDATE "DriveWatchFolder" f
+SET "postToAccountIds" = ARRAY[]::text[]
+FROM "Campaign" c
+WHERE c."id" = f."campaignId"
+  AND c."fulfilment" = 'BOOSTED'
+  AND f."premiumRail" IS DISTINCT FROM false
+  AND cardinality(f."postToAccountIds") > 0;
+
+-- (c2) Clear Swello intent on Drive watch folders. The Drive import stamps
 -- SWELLO_PENDING from these (worker/index.ts), and premiumRail = NULL means
 -- "follow the deal", which (e) makes NORMAL.
 UPDATE "DriveWatchFolder"

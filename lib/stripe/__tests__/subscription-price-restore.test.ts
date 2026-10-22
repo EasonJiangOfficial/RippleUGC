@@ -55,6 +55,7 @@ interface FakeSub {
   status: string;
   items: { data: { id: string; price: Stripe.Price }[] };
   metadata: Record<string, string>;
+  schedule?: string | null;
 }
 
 function sub(
@@ -189,7 +190,7 @@ describe("enabled", () => {
           ripple_price_restore_at: NOW.toISOString(),
         },
       },
-      { idempotencyKey: "price-restore:pro149:price_pro_69" },
+      { idempotencyKey: "price-restore:pro149:price_pro_69:2026-10-22" },
     );
     const params = f.update.mock.calls[0][1];
     // The billing anchor does not move, and nothing is refunded or credited.
@@ -299,6 +300,33 @@ describe("enabled", () => {
     expect(f.update.mock.calls.map((c) => c[0])).toEqual(["boom"]);
     expect(rerun.swapped).toBe(1);
     expect(rerun.failed).toBe(0);
+  });
+});
+
+describe("partial-failure resume edges", () => {
+  it("the idempotency key carries the run date, so the next day's run retries instead of replaying", async () => {
+    enable();
+    const f = fakeStripe([sub("boom", ["price_v2_pro_149"])], { failOnce: new Set(["boom"]) });
+
+    await runSubscriptionPriceRestore(f.client, NOW);
+    const nextDay = await runSubscriptionPriceRestore(f.client, new Date(+NOW + 24 * 3_600_000));
+
+    const keys = f.update.mock.calls.map((c) => c[2]?.idempotencyKey);
+    expect(keys).toEqual([
+      "price-restore:boom:price_pro_69:2026-10-22",
+      "price-restore:boom:price_pro_69:2026-10-23",
+    ]);
+    expect(nextDay.swapped).toBe(1);
+  });
+
+  it("leaves a subscription with a subscription schedule alone, with a logged reason", async () => {
+    enable();
+    const f = fakeStripe([{ ...sub("scheduled", ["price_v2_pro_149"]), schedule: "sub_sched_1" }]);
+
+    const r = await runSubscriptionPriceRestore(f.client, NOW);
+
+    expect(f.update).not.toHaveBeenCalled();
+    expect(r.skipped).toEqual([{ subscriptionId: "scheduled", reason: "has a subscription schedule" }]);
   });
 });
 

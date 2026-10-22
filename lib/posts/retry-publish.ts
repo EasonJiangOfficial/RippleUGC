@@ -159,6 +159,9 @@ export async function retryPublishTarget(params: {
   });
   if (!post) return { ok: false, status: 404, error: "Post not found" };
   if (!isLegacyPublishTransport(post)) return { ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY };
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). A Boosted row is never
+  // republished on the normal rail, to whatever accounts its targets name.
+  if (post.premiumRail) return { ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY };
 
   // ⛔ Ripple V2 (spec Q4) — HANDED OFF TO STAFF, NEVER AUTO-PUBLISH.
   //

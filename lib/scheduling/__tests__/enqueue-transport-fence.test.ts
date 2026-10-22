@@ -21,6 +21,23 @@ describe("enqueue stored ownership before financial and delivery effects", () =>
     expect(m.select).not.toHaveBeenCalled();
     for (const fn of [m.charge, m.refund, m.claim, m.resolve, m.queue, m.sheet]) expect(fn).not.toHaveBeenCalled();
   });
+  // F1 (boosted posting ended 2026-10-21): the routing now always answers the
+  // normal queue, so a Boosted row that already carries a job id or a Sheet
+  // handoff would go to whatever accounts its targets name. Refused too.
+  it.each([
+    ["a job id", { publishJobId: "post-post-1-1000", publishHandoff: null }],
+    ["a Sheet handoff", { publishJobId: null, publishHandoff: "SHEET_WRITTEN" }],
+    ["both", { publishJobId: "post-post-1-1000", publishHandoff: "SHEET_PUBLISHED" }],
+  ])("refuses a Boosted row that already carries %s, before any charge or queue write", async (_label, owner) => {
+    m.read.mockResolvedValue({ publishTransport: null, premiumRail: true, ...owner });
+    await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);
+    for (const fn of [m.charge, m.refund, m.claim, m.resolve, m.queue, m.reminder, m.sheet]) expect(fn).not.toHaveBeenCalled();
+  });
+  it("refuses a handed-off row even with premiumRail false", async () => {
+    m.read.mockResolvedValue({ publishTransport: null, premiumRail: false, publishHandoff: "SHEET_PENDING", publishJobId: null });
+    await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);
+    expect(m.queue).not.toHaveBeenCalled();
+  });
   it("with SWELLO_SCHEDULE_DISPATCH_ENABLED=true a normal post never calls selectSwelloTransportInTx", async () => {
     vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "true");
     try {

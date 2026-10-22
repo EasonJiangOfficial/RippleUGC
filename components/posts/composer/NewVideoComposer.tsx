@@ -1090,7 +1090,7 @@ export function NewVideoComposer({
         (a) => a.id,
       ),
     );
-    if (!autoRailRef.current) toast.info(railSwitchNotice(rail));
+    if (!autoRailRef.current) toast.info(railSwitchNotice());
     autoRailRef.current = false;
   }, [listRail, rail, campaign, toast]);
 
@@ -5107,7 +5107,7 @@ export function NewVideoComposer({
                 batch && batchCampaignIds.length === 0
                   ? "Each video posts to the accounts its own UGC deal allows. Pick a deal on the videos step, or choose the accounts later on each video."
                   : listRail && staleAccounts.length === 0
-                    ? emptyRailNotice(listRail)
+                    ? emptyRailNotice()
                     : undefined
               }
               /* Connecting an account IS the fix on the normal rail. It is NOT

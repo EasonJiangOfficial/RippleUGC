@@ -34,7 +34,8 @@ const find = (needle: string) => {
 };
 const CANCEL = find('UPDATE "ScheduledPost"');
 const TARGET_INTENT = find('UPDATE "PostTarget" t SET "igFacebookCrosspost" = NULL');
-const FOLDER = find('UPDATE "DriveWatchFolder"');
+const FOLDER_ACCOUNTS = find('UPDATE "DriveWatchFolder" f SET "postToAccountIds"');
+const FOLDER = find('UPDATE "DriveWatchFolder" SET "premiumRail" = NULL');
 const DETACH = find('UPDATE "ConnectedAccount"');
 const CONVERT = find('UPDATE "Campaign"');
 const REVOKE = find('UPDATE "SwelloCreatorMapping"');
@@ -49,10 +50,10 @@ function inList(sql: string, anchor: string): string[] {
 const POST_STATUSES = ["PENDING_APPROVAL", "SCHEDULED", "PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED", "FAILED", "CANCELLED", "REJECTED"];
 
 describe("boosted_retirement_data — shape", () => {
-  it("is exactly the six statements, in order, with no DDL and no destructive verb", () => {
-    expect(STATEMENTS).toHaveLength(6);
-    for (const step of [CANCEL, TARGET_INTENT, FOLDER, DETACH, CONVERT, REVOKE]) expect(step.i).toBeGreaterThan(-1);
-    expect([CANCEL.i, TARGET_INTENT.i, FOLDER.i, DETACH.i, CONVERT.i, REVOKE.i]).toEqual([0, 1, 2, 3, 4, 5]);
+  it("is exactly the seven statements, in order, with no DDL and no destructive verb", () => {
+    expect(STATEMENTS).toHaveLength(7);
+    for (const step of [CANCEL, TARGET_INTENT, FOLDER_ACCOUNTS, FOLDER, DETACH, CONVERT, REVOKE]) expect(step.i).toBeGreaterThan(-1);
+    expect([CANCEL.i, TARGET_INTENT.i, FOLDER_ACCOUNTS.i, FOLDER.i, DETACH.i, CONVERT.i, REVOKE.i]).toEqual([0, 1, 2, 3, 4, 5, 6]);
     const upper = STATEMENTS.join(" ").toUpperCase();
     for (const verb of ["DELETE ", "DROP ", "TRUNCATE", "ALTER ", "CREATE ", "BEGIN", "COMMIT"]) expect(upper).not.toContain(verb);
   });
@@ -117,6 +118,20 @@ describe("(b) and (c) clear Swello intent", () => {
       expect(FOLDER.sql).toContain(`"${col}" = NULL`);
       expect(FOLDER.sql).toContain(`"${col}" IS NOT NULL`);
     }
+  });
+});
+
+describe("(c1) boosted-rail Drive folders lose their stored posting accounts", () => {
+  it("empties postToAccountIds only on BOOSTED deals whose folder did not choose the normal rail", () => {
+    expect(FOLDER_ACCOUNTS.sql).toContain(`SET "postToAccountIds" = ARRAY[]::text[]`);
+    expect(FOLDER_ACCOUNTS.sql).toContain(`c."fulfilment" = 'BOOSTED'`);
+    expect(FOLDER_ACCOUNTS.sql).toContain(`f."premiumRail" IS DISTINCT FROM false`);
+    expect(FOLDER_ACCOUNTS.sql).toContain(`cardinality(f."postToAccountIds") > 0`);
+  });
+
+  it("runs BEFORE premiumRail is cleared and before the fulfilment flip it keys on", () => {
+    expect(FOLDER_ACCOUNTS.i).toBeLessThan(FOLDER.i);
+    expect(FOLDER_ACCOUNTS.i).toBeLessThan(CONVERT.i);
   });
 });
 

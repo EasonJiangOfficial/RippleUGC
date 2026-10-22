@@ -949,7 +949,6 @@ function boostedSourceFiles(): Array<[string, string]> {
     join(root, "lib", "plan", "boosted-campaigns.ts"),
     join(root, "lib", "plan", "boosted-campaign-billing.ts"),
     join(root, "app", "api", "campaigns", "[id]", "boost", "route.ts"),
-    join(root, "components", "campaigns", "BoostCampaignPanel.tsx"),
   ];
   return files.map((f) => [
     f.split("/").pop()!,
