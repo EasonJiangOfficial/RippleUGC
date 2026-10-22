@@ -195,7 +195,7 @@ export const earnings = {
   "calendar.bestWeek.range": "{start} hanggang {end}",
   "calendar.projected.label": "Inaasahang kita",
   "calendar.projected.labelIn": "Inaasahan noong {month}",
-  "calendar.projected.hint": "Base pay lang, sa araw-araw na target",
+  "calendar.projected.hint": "Base pay × araw-araw na target × 30 araw",
   "calendar.earned.label": "Kitang nakuha na",
   "calendar.earned.labelIn": "Kinita noong {month}",
 

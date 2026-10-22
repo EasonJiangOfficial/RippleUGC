@@ -180,7 +180,7 @@ export const earnings = {
   "calendar.stat.avgPerVideo": "औसत / वीडियो",
   "calendar.projected.label": "अनुमानित आय",
   "calendar.projected.labelIn": "{month} का अनुमान",
-  "calendar.projected.hint": "सिर्फ़ बेस पे, रोज़ के लक्ष्य पर",
+  "calendar.projected.hint": "बेस पे × रोज़ का लक्ष्य × 30 दिन",
   "calendar.earned.label": "अब तक की कमाई",
   "calendar.earned.labelIn": "{month} में कमाया",
   "calendar.bestDay.label": "सबसे अच्छा दिन",

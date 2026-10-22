@@ -303,6 +303,14 @@ function buildPlatformUrl(platform: string, username: string, platformPostId: st
   return null;
 }
 
+/** The projection formula as the creator reads it. A MONTH is a flat 30 days
+ *  (lib/finances/projection.ts); every other window counts its days. */
+function projectionFormula(period: string | undefined): string {
+  return period === "month"
+    ? "Base pay × daily target × 30 days"
+    : "Max posts × base pay for the selected period";
+}
+
 /**
  * Per-campaign PROJECTED lines — the display-only counterpart of
  * BrandEarningsSummary, driven by the route's `projection` block
@@ -330,7 +338,7 @@ function ProjectionBySummary({
         Projected by UGC Deal
       </h2>
       <p className="text-xs text-themed-dim mb-4">
-        Projection: max posts × base pay for the selected period. Display only.
+        Projection: {projectionFormula(projection.granularity)}. Display only.
       </p>
       <div className="space-y-3">
         {lines.map((l) => (
@@ -1101,9 +1109,8 @@ export default function FinancesPage() {
                   </button>
                 </HoverTipTrigger>
                 <HoverTipContent side="bottom" className="max-w-xs">
-                  Max posts times base pay for the selected period, with bonuses
-                  and CPM excluded. Display only. Payouts always come from real
-                  posts.
+                  {projectionFormula(timePeriod)}, with bonuses and CPM excluded.
+                  Display only. Payouts always come from real posts.
                 </HoverTipContent>
               </HoverTip>
             </HoverTipProvider>
@@ -1315,7 +1322,7 @@ export default function FinancesPage() {
               title={
                 opt.value === "current"
                   ? "Actual earnings: exactly today's numbers"
-                  : "Max posts × base pay for the selected period (display only)"
+                  : `${projectionFormula(timePeriod)} (display only)`
               }
               className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
                 incomeView === opt.value

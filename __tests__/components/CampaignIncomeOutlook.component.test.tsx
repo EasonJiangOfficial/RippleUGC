@@ -14,7 +14,13 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import { Prisma } from "@prisma/client";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: { creatorPaymentOverride: { findMany: vi.fn(async () => []) } },
+}));
+import { buildProjection } from "@/lib/finances/creator-projection";
 
 const fetchMock = vi.fn();
 
@@ -107,6 +113,55 @@ describe("CampaignIncomeOutlook", () => {
     render(<CampaignIncomeOutlook campaignId="camp-1" />);
 
     expect(await screen.findByText("12 posts max")).toBeTruthy();
+  });
+
+  // Owner, 2026-10-21: "base pay * vid target * 30 days". The REAL month
+  // projection for the owner's deal (created Oct 7, 5/day, $65) feeds the row.
+  it("shows dailyVideos × 30 for a deal created mid-month (real buildProjection)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T12:00:00"));
+    try {
+      fetchMock.mockImplementation(async (url: string) => {
+        const q = new URL(`http://localhost${url}`).searchParams;
+        const projection = await buildProjection({
+          userId: "creator-1",
+          campaigns: [
+            {
+              id: "camp-1",
+              name: "Deal",
+              brandId: null,
+              masterCampaignId: null,
+              createdAt: new Date("2026-10-07T15:00:00Z"),
+              dailyVideos: 5,
+              archivedAt: null,
+              paymentPerVideo: new Prisma.Decimal(65),
+              basePayMinViews: 0,
+              viewBonuses: null,
+              viewBonusMode: "HIGHEST",
+              cpmRate: null,
+              cpmViewUnit: 1000,
+              cpmCapViews: null,
+              cpmTiers: null,
+              cpmMode: "ADD",
+              cpmMinViews: null,
+              tierEvaluationMode: "PER_VIDEO",
+            },
+          ],
+          granularity: q.get("projGranularity") as "month",
+          projStart: new Date(q.get("projStart")!),
+          projEnd: new Date(q.get("projEnd")!),
+          currentByCampaign: new Map(),
+          now: new Date(),
+        });
+        return { ok: true, json: async () => ({ summary: { totalEarned: 0 }, projection }) };
+      });
+      render(<CampaignIncomeOutlook campaignId="camp-1" />);
+
+      expect(await screen.findByText("150 posts max × $65.00")).toBeTruthy();
+      expect(screen.getByText("$9,750.00")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows an inline error when the fetch fails", async () => {

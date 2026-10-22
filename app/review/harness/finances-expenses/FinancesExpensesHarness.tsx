@@ -104,7 +104,8 @@ function financesFor(url: string) {
   if (gran) {
     const ps = q.get("projStart");
     const pe = q.get("projEnd");
-    const days = ps && pe ? Math.max(1, Math.round((Date.parse(pe) - Date.parse(ps)) / 86_400_000)) : 60;
+    // A month is a flat 30 days (lib/finances/projection.ts); other windows count days.
+    const days = gran === "month" ? 30 : ps && pe ? Math.max(1, Math.round((Date.parse(pe) - Date.parse(ps)) / 86_400_000)) : 60;
     const byCampaign = FINANCES.campaigns.map((c) => ({
       campaignId: c.id,
       campaignName: c.name,
