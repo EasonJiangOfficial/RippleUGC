@@ -121,6 +121,8 @@ function liveItemIsYearly(
 
 type LivePlanChangeUser = {
   id: string;
+  /** The stored plan. ADMIN is kept through the swap (see `keepAdmin`). */
+  plan?: string;
   stripeSubscriptionId: string | null;
   // ── Read-only inputs to the pre-V2 loyalty decision, straight off the User
   // row the caller already loaded. ⛔ NEVER from the request body.
@@ -161,6 +163,11 @@ export async function applyLivePlanChange(opts: {
   logLabel: string;
 }): Promise<NextResponse | null> {
   const { user, priceId, interval, fallbackTier, successUrl, logLabel } = opts;
+  // ⛔ ADMIN IS OPERATOR-GRANTED. A billing change never demotes it; the
+  // subscription fields still update, only `plan` stays. Same rule as the
+  // webhook's activatePro.
+  const keepAdmin = <P extends SoldTierName>(priced: P): P | "ADMIN" =>
+    user.plan === "ADMIN" ? "ADMIN" : priced;
   if (fallbackTier === "LITE" || planForPriceId(priceId) === "LITE") {
     return liteOffSaleRefusal();
   }
@@ -209,7 +216,7 @@ export async function applyLivePlanChange(opts: {
     // so the decide wall lets them through.
     if (isCreatorTrialPlanChoice(user)) {
       await persistCreatorTrialPlanChoice(user.id, {
-        plan: planForPriceId(priceId) ?? fallbackTier,
+        plan: keepAdmin(planForPriceId(priceId) ?? fallbackTier),
         stripeSubscriptionId: subscription.id,
         stripePriceId: priceId,
         trialDecisionMade: true,
@@ -299,7 +306,7 @@ export async function applyLivePlanChange(opts: {
   );
 
   const updatedPriceId = updatedSubscription.items.data[0]?.price.id ?? priceId;
-  const updatedPlan = planForPriceId(updatedPriceId) ?? fallbackTier;
+  const updatedPlan = keepAdmin(planForPriceId(updatedPriceId) ?? fallbackTier);
   const planExpiresAt = updatedSubscription.cancel_at
     ? new Date(updatedSubscription.cancel_at * 1000)
     : null;

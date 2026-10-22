@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 /**
  * CampaignIncomeOutlook — the campaign page's display-only
- * Current / Projected row (this-month scope).
+ * Projected row (this-month scope).
  *
  * Locks the surface contract:
  *   1. Requests /api/finances with the campaignId AND the full-month
  *      projection params (projGranularity=month + projStart/projEnd).
- *   2. Renders the two server-computed numbers verbatim (no client math),
- *      including the "N posts max × $X" projection sub-label.
+ *   2. Renders the server-computed projection verbatim (no client math),
+ *      including the "N posts max × $X" sub-label — and NO "Earned so far"
+ *      (owner 2026-10-20: the Earnings tile already shows this month's
+ *      earned, so the outlook must not repeat it).
  *   3. No Realistic column anywhere (the lens was removed product-wide).
  *   4. A failed fetch shows an inline error, not a crash or fake zeros.
  */
@@ -71,14 +73,14 @@ describe("CampaignIncomeOutlook", () => {
     expect(url.pathname).toBe("/api/finances");
     expect(url.searchParams.get("campaignId")).toBe("camp-1");
     expect(url.searchParams.get("projGranularity")).toBe("month");
-    // Current and projection share the SAME full-month window.
+    // The earnings read is narrowed to the projection's full-month window.
     expect(url.searchParams.get("start")).toBe(url.searchParams.get("projStart"));
     expect(url.searchParams.get("end")).toBe(url.searchParams.get("projEnd"));
     expect(url.searchParams.get("projStart")).toBeTruthy();
     expect(url.searchParams.get("projEnd")).toBeTruthy();
   });
 
-  it("renders the two server numbers with the projection sub-label", async () => {
+  it("renders the projection with its sub-label and never the month's earned", async () => {
     mockOutlookResponse({
       current: 120,
       projected: 300,
@@ -87,17 +89,19 @@ describe("CampaignIncomeOutlook", () => {
     });
     render(<CampaignIncomeOutlook campaignId="camp-1" />);
 
-    expect(await screen.findByText("$120.00")).toBeTruthy(); // Current
-    expect(screen.getByText("$300.00")).toBeTruthy(); // Projected
+    expect(await screen.findByText("$300.00")).toBeTruthy(); // Projected
     expect(screen.getByText("30 posts max × $10.00")).toBeTruthy();
     expect(screen.getByText("Display only")).toBeTruthy();
+    // One home: the Earnings tile owns this month's earned.
+    expect(screen.queryByText("Earned so far")).toBeNull();
+    expect(screen.queryByText("$120.00")).toBeNull();
   });
 
   it("shows no Realistic column (the lens was removed)", async () => {
     mockOutlookResponse({ current: 50, projected: 500 });
     render(<CampaignIncomeOutlook campaignId="camp-1" />);
 
-    await screen.findByText("$50.00");
+    await screen.findByText("$500.00");
     expect(screen.queryByText("Realistic")).toBeNull();
     expect(screen.queryByText(/of projection historically/)).toBeNull();
     expect(screen.queryByText("Not enough history yet")).toBeNull();

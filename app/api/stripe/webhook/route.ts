@@ -246,8 +246,14 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // (spec P4 leaves them on retired prices forever). See lib/pricing-revenue.ts.
   const billed = subscriptionBilledAmount(subscription);
 
+  // ⛔ ADMIN IS OPERATOR-GRANTED. A billing event never demotes it, even when
+  // the row also pays on a sold price (production has an ADMIN on the old
+  // $228/yr Pro price, which maps to PRO). The subscription fields below still
+  // update; only `plan` stays. deactivatePro already skips ADMIN.
+  const storedPlan = user.plan === "ADMIN" ? ("ADMIN" as const) : plan;
+
   const planData = {
-      plan,
+      plan: storedPlan,
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,
       stripePriceAmountCents: billed.amountCents,
@@ -275,7 +281,7 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
     };
   // Only explicit rollout checkout metadata can complete the trial. The paid
   // entitlement and completion marker commit together; old renewals do neither.
-  if (plan === "LITE") {
+  if (storedPlan === "LITE") {
     // ⛔ LITE IS OFF SALE (owner 2026-10-21) and nothing in Ripple sells it, so
     // a move ONTO Lite from another plan came through the Stripe Customer
     // Portal's catalog (runbook §4 step 6). Stripe already made the change, so
@@ -315,7 +321,8 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // been applied, and the nightly cron re-grants the same (user, cycle)
   // idempotently anyway — so a grant failure costs a day, while failing the
   // activation costs the subscription. Alerted, never silent.
-  if (!isCreditMeteredPlan(plan)) {
+  // ADMIN is unmetered but its credits are not "held" — never tell it so.
+  if (storedPlan !== "ADMIN" && !isCreditMeteredPlan(plan)) {
     notifyHeldCreditsOnUnmeteredPlan(user.id, plan, subscription.id).catch(
       () => undefined,
     );

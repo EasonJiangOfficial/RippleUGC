@@ -2814,6 +2814,7 @@ export default function CampaignDetailPage() {
           payPerVideo,
           cpmRateVal,
           cpmViewUnitVal,
+          grandTotal,
           retainerPerCycle,
         }}
         hashtags={{

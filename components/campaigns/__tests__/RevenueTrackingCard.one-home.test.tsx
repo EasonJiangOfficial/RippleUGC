@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 /**
- * Review UI-8 (2026-10-22), under the owner's 2026-10-20 rule "dont have ui
- * repeating same info multiple times". The breakdown's "Total Earned" row was
- * the same `grandTotal` the deal page's Earnings tile shows on "All time", so
- * one figure had two homes. The breakdown keeps its rows; the lifetime total
- * lives on the tile.
+ * The breakdown's "Total Earned" row stays (restored 2026-10-22 after review
+ * UI-8 removed it). The owner's 2026-10-20 one-home rule ("dont have ui
+ * repeating same info multiple times") does not cover it: the deal page's
+ * Earnings tile defaults to "This month", so the lifetime total matches the
+ * tile only after a user picks "All time".
  */
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ import { RevenueTrackingSection } from "../RevenueTrackingCard";
 import { DEAL_PAY_TALL, TIER_SUMMARY_EARNING } from "@/e2e/visual/fixtures/deal-revenue";
 
 describe("RevenueTrackingSection", () => {
-  it("lists the breakdown rows and does not repeat the lifetime total", () => {
+  it("lists the breakdown rows and closes them with the lifetime Total Earned", () => {
     render(
       <RevenueTrackingSection
         campaignId="camp-1"
@@ -30,12 +30,14 @@ describe("RevenueTrackingSection", () => {
         payPerVideo={25}
         cpmRateVal={2}
         cpmViewUnitVal={1000}
+        grandTotal={374.5}
         retainerPerCycle={0}
       />,
     );
     const breakdown = screen.getByTestId("earnings-breakdown");
     expect(breakdown).toHaveTextContent("$150.00");
     expect(breakdown).toHaveTextContent("$84.50");
-    expect(screen.queryByText("Total Earned")).toBeNull();
+    const label = screen.getByText("Total Earned");
+    expect(label.parentElement).toHaveTextContent("$374.50");
   });
 });

@@ -3535,8 +3535,6 @@ const SURFACES: Surface[] = [
         route.fulfill({
           contentType: "application/json",
           body: JSON.stringify({
-            // The same $374.50 the harness breakdown shows (?earnings=some).
-            summary: { totalEarned: 374.5 },
             projection: {
               byCampaign: [
                 {

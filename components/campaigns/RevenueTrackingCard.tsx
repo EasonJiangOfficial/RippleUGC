@@ -117,6 +117,7 @@ export interface RevenueTrackingSectionProps {
   payPerVideo: number;
   cpmRateVal: number | null;
   cpmViewUnitVal: number;
+  grandTotal: number;
   retainerPerCycle: number;
 }
 
@@ -136,6 +137,7 @@ export function RevenueTrackingSection({
   payPerVideo,
   cpmRateVal,
   cpmViewUnitVal,
+  grandTotal,
   retainerPerCycle,
 }: RevenueTrackingSectionProps) {
   return (
@@ -239,13 +241,12 @@ export function RevenueTrackingSection({
               </div>
             )}
 
-            {/* ⛔ NO "Total Earned" ROW (review UI-8, 2026-10-22; owner
-                2026-10-20: "dont have ui repeating same info multiple
-                times"). It was the same `grandTotal` the Earnings tile shows
-                on "All time", so the page printed one figure twice. The rows
-                above still sum to that tile's lifetime figure. */}
+            <div className="border-t border-themed pt-3 flex justify-between">
+              <span className="text-[13px] font-medium text-themed-muted">Total Earned</span>
+              <span className="text-xl font-medium tabular-nums text-themed">${fmt(grandTotal)}</span>
+            </div>
 
-            {/* Retainer — its OWN line, deliberately OUTSIDE the video pay above.
+            {/* Retainer — its OWN line, deliberately OUTSIDE the total above.
                 The engine pays this every pay cycle, and this page cannot know
                 how many cycles have run, so it is stated as a RATE ("per pay
                 cycle") rather than an accrued amount. See retainerPerCycle. */}
