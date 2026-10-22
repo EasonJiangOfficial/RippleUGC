@@ -1265,6 +1265,49 @@ const SURFACES: Surface[] = [
     slug: "campaign-account-status",
     path: "/review/harness/campaign-account-status",
   },
+  // ═══ Deal page: ONE deal settings card under the accounts (2026-10-21) ═══
+  // Revenue Tracking + Default Hashtags & @mentions + Posting Target, framed
+  // by stand-ins for the platform grid above and the Post Activity card below
+  // (nothing follows the activity chart any more). The editors are opened by
+  // clicking the real Edit controls, not by a fixture flag.
+  {
+    slug: "deal-settings-card",
+    path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
+    settleMs: 600,
+  },
+  {
+    slug: "deal-settings-card-edit-hashtags",
+    path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("hashtags-section").getByRole("button", { name: "Edit" }).click();
+      await page.getByPlaceholder("#brand #marketing #ugc @yourbrand").waitFor();
+      await page.getByTestId("deal-settings-card").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    slug: "deal-settings-card-edit-target",
+    path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("budget-target-card").getByRole("button", { name: "Edit" }).click();
+      await page.getByLabel("Posting target").waitFor();
+    },
+  },
+  {
+    slug: "deal-settings-card-edit-revenue",
+    path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("revenue-tracking-card").getByRole("button", { name: "Edit" }).first().click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "deal-settings-card-brand",
+    path: "/review/harness/deal-revenue-gap?page=1&brand=1&earnings=some&hashtags=empty",
+    settleMs: 600,
+  },
   { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
   { slug: "popular-creator-card", path: "/review/harness/popular-creator-card" },
   { slug: "pay-flat-rate", path: "/review/harness/pay-flat-rate" },

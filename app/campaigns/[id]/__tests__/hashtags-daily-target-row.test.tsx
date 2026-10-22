@@ -25,6 +25,13 @@
  * (`data-tutorial="campaign-accounts"`), for every campaign — see the DOM
  * order test below.
  *
+ * Combined (owner 2026-10-21: "combine these and move the new combined
+ * component to right below the account connection blocks on the ugc deal
+ * page"): the two cards are now two sections of ONE card,
+ * `data-testid="deal-settings-card"`, under Revenue Tracking. The row keeps
+ * its test id and its 2-col grid; each section keeps its own Edit and editor.
+ * Revenue Tracking no longer renders after the Activity chart.
+ *
  * Same stubbing approach as connect-accounts-grid.test.tsx — the REAL page
  * component runs with heavy children stubbed and fetch routed per-URL.
  */
@@ -200,11 +207,13 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
     expect(within(wrapper as HTMLElement).getByText("Posting Target")).toBeInTheDocument();
     expect(within(wrapper as HTMLElement).queryByText("Budget & Target")).not.toBeInTheDocument();
 
-    // Equal-height guard: both card boxes carry h-full so a taller
+    // Equal-height guard: both sections carry h-full so a taller
     // neighbor never leaves the other floating short.
-    const cardEls = wrapper!.querySelectorAll(":scope > div");
+    const cardEls = wrapper!.querySelectorAll(":scope > section");
     expect(cardEls.length).toBe(2);
     cardEls.forEach((el) => expect((el as HTMLElement).className).toContain("h-full"));
+    // ...and the row lives inside the combined deal settings card.
+    expect(wrapper!.closest('[data-testid="deal-settings-card"]')).toBeTruthy();
   });
 
   it("[happy] a long hashtag list wraps without overflow inside the half-width card", async () => {
@@ -242,8 +251,10 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
     expect(within(card).queryByText("Budget cap")).not.toBeInTheDocument();
     expect(within(card).queryByText("No cap set")).not.toBeInTheDocument();
     expect(within(card).queryByText(/hard-stops posting/i)).not.toBeInTheDocument();
-    // Posting target itself stays visible, informational, read-only.
-    expect(within(card).getByText("Posting target")).toBeInTheDocument();
+    // Posting target itself stays visible, informational, read-only. The
+    // section heading names it; the value row no longer repeats the title.
+    expect(within(card).getByText("Posting Target")).toBeInTheDocument();
+    expect(within(card).queryByText("Posting target")).not.toBeInTheDocument();
     expect(within(card).getByText("1 video per day")).toBeInTheDocument();
     expect(within(wrapper as HTMLElement).queryAllByRole("button", { name: "Edit" })).toHaveLength(0);
     expect(wrapper!.className).toContain("md:grid-cols-2");
@@ -377,5 +388,204 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
     // above the Stats grid like before.
     const position = accountsSection!.compareDocumentPosition(wrapper!);
     expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("CampaignDetailPage — combined deal settings card", () => {
+  const card = () => screen.getByTestId("deal-settings-card");
+  const revenueSection = () => within(card()).getByTestId("revenue-tracking-card");
+  const revenueEdit = () =>
+    within(
+      within(card())
+        .getByRole("heading", { name: "Revenue Tracking" })
+        .closest("div.justify-between") as HTMLElement,
+    ).queryByRole("button", { name: /^Edit$/ });
+  const row = () => within(card()).getByTestId("hashtags-daily-target-row");
+  const hashtagEditor = () => screen.queryByPlaceholderText("#brand #marketing #ugc @yourbrand");
+  const targetEditor = () => screen.queryByLabelText("Posting target");
+
+  it("[happy] Revenue Tracking, Default Hashtags and Posting Target render inside ONE card", async () => {
+    mockFetchWithCampaign(campaignFixture({ defaultHashtags: "#spring @acme" }));
+    await renderPage();
+
+    expect(screen.getAllByTestId("deal-settings-card")).toHaveLength(1);
+    expect(within(card()).getByRole("heading", { name: "Revenue Tracking" })).toBeInTheDocument();
+    expect(within(card()).getByText("Default Hashtags & @mentions")).toBeInTheDocument();
+    expect(within(card()).getByText("Posting Target")).toBeInTheDocument();
+    // One home per figure: each heading and value exists once on the page.
+    expect(screen.getAllByRole("heading", { name: "Revenue Tracking" })).toHaveLength(1);
+    expect(screen.getAllByText("Default Hashtags & @mentions")).toHaveLength(1);
+    expect(screen.getAllByText("Posting Target")).toHaveLength(1);
+    expect(screen.getAllByText("#spring @acme")).toHaveLength(1);
+    expect(screen.getAllByText("1 video per day")).toHaveLength(1);
+    // Revenue sits on top, the hashtags/posting-target row under it.
+    expect(
+      revenueSection().compareDocumentPosition(row()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("[happy] the card is the very next section after the accounts section", async () => {
+    mockFetchWithCampaign(campaignFixture());
+    await renderPage();
+
+    const accountsSection = document.querySelector('[data-tutorial="campaign-accounts"]');
+    expect(accountsSection).toBeTruthy();
+    expect(accountsSection!.nextElementSibling).toBe(card());
+  });
+
+  it("[negative] Revenue Tracking no longer renders after the Activity chart", async () => {
+    mockFetchWithCampaign(campaignFixture());
+    await renderPage();
+
+    const activity = screen.getByRole("heading", { name: "Post Activity" });
+    const revenue = screen.getAllByRole("heading", { name: "Revenue Tracking" });
+    expect(revenue).toHaveLength(1);
+    // Revenue Tracking PRECEDES the activity chart — nothing of it follows.
+    expect(
+      revenue[0].compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryAllByTestId("revenue-tracking-card")).toHaveLength(1);
+    expect(card().contains(activity)).toBe(false);
+  });
+
+  it("[happy] the hashtags Edit opens only the hashtags editor", async () => {
+    mockFetchWithCampaign(campaignFixture());
+    await renderPage();
+
+    const [hashtagsEdit] = within(row()).getAllByRole("button", { name: "Edit" });
+    fireEvent.click(hashtagsEdit);
+
+    expect(hashtagEditor()).toBeInTheDocument();
+    expect(targetEditor()).toBeNull();
+    expect(revenueEdit()).toBeInTheDocument(); // revenue still read-only
+    expect(within(revenueSection()).queryByRole("button", { name: /^Save$/ })).toBeNull();
+    // The posting-target Edit is still offered; the hashtags one is gone.
+    expect(within(row()).getAllByRole("button", { name: "Edit" })).toHaveLength(1);
+  });
+
+  it("[happy] the posting-target Edit opens only the posting-target editor", async () => {
+    mockFetchWithCampaign(campaignFixture());
+    await renderPage();
+
+    const [, targetEdit] = within(row()).getAllByRole("button", { name: "Edit" });
+    fireEvent.click(targetEdit);
+
+    expect(targetEditor()).toBeInTheDocument();
+    expect(hashtagEditor()).toBeNull();
+    expect(revenueEdit()).toBeInTheDocument();
+    expect(within(revenueSection()).queryByRole("button", { name: /^Save$/ })).toBeNull();
+    expect(within(row()).getAllByRole("button", { name: "Edit" })).toHaveLength(1);
+  });
+
+  it("[happy] the Revenue Tracking Edit opens only the pay editor", async () => {
+    mockFetchWithCampaign(campaignFixture());
+    await renderPage();
+
+    fireEvent.click(revenueEdit()!);
+
+    expect(revenueEdit()).toBeNull();
+    expect(within(revenueSection()).getByRole("button", { name: /^Save$/ })).toBeInTheDocument();
+    expect(hashtagEditor()).toBeNull();
+    expect(targetEditor()).toBeNull();
+    expect(within(row()).getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+  });
+
+  /**
+   * Save isolation. The PATCH echoes the stored row with the body merged in,
+   * like app/api/campaigns/[id] does, so a save that leaked another section's
+   * field (or reset its state) would show up both in the body and on screen.
+   */
+  function mockFetchWithPatchEcho(campaign: Record<string, unknown>) {
+    const patches: Array<Record<string, unknown>> = [];
+    let row = { ...campaign };
+    const res = (ok: boolean, body: unknown, status = ok ? 200 : 404) =>
+      Promise.resolve({
+        ok,
+        status,
+        json: () => Promise.resolve(body),
+        text: () => Promise.resolve(""),
+      } as Response);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/campaigns/camp-1" && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          patches.push(body);
+          row = { ...row, ...body };
+          return res(true, row);
+        }
+        if (url === "/api/campaigns/camp-1") return res(true, row);
+        if (url.includes("/refresh-views"))
+          return res(true, { refreshesRemaining: 1, maxRefreshes: 1, isAdmin: false });
+        if (url.includes("/videos")) return res(true, { videos: [] });
+        if (url.includes("/api/posts/graph-data")) return res(true, []);
+        return res(false, {});
+      }),
+    );
+    return patches;
+  }
+
+  const savingFixture = () =>
+    campaignFixture({ defaultHashtags: "#old @acme", dailyVideos: 2, paymentPerVideo: 25 });
+
+  it("[happy] saving the hashtags PATCHes only defaultHashtags; posting target and pay are unchanged", async () => {
+    const patches = mockFetchWithPatchEcho(savingFixture());
+    await renderPage();
+
+    fireEvent.click(within(row()).getAllByRole("button", { name: "Edit" })[0]);
+    fireEvent.change(hashtagEditor()!, { target: { value: "#new @acme" } });
+    fireEvent.click(within(row()).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(hashtagEditor()).toBeNull());
+    expect(patches).toEqual([{ defaultHashtags: "#new @acme" }]);
+    expect(within(row()).getByText("#new @acme")).toBeInTheDocument();
+    expect(within(row()).getByText("2 videos per day")).toBeInTheDocument();
+    expect(within(revenueSection()).getAllByText("$25.00").length).toBeGreaterThan(0);
+    expect(revenueEdit()).toBeInTheDocument();
+  });
+
+  it("[happy] saving the posting target PATCHes only dailyVideos; hashtags and pay are unchanged", async () => {
+    const patches = mockFetchWithPatchEcho(savingFixture());
+    await renderPage();
+
+    fireEvent.click(within(row()).getAllByRole("button", { name: "Edit" })[1]);
+    fireEvent.change(targetEditor()!, { target: { value: "4" } });
+    fireEvent.click(within(row()).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(targetEditor()).toBeNull());
+    expect(patches).toEqual([{ dailyVideos: 4 }]);
+    expect(within(row()).getByText("4 videos per day")).toBeInTheDocument();
+    expect(within(row()).getByText("#old @acme")).toBeInTheDocument();
+    expect(within(revenueSection()).getAllByText("$25.00").length).toBeGreaterThan(0);
+  });
+
+  it("[happy] saving Revenue Tracking never sends hashtags or posting target; both still show their values", async () => {
+    const patches = mockFetchWithPatchEcho(savingFixture());
+    await renderPage();
+
+    fireEvent.click(revenueEdit()!);
+    fireEvent.click(within(revenueSection()).getByRole("button", { name: /^Save$/ }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).not.toHaveProperty("defaultHashtags");
+    expect(patches[0]).not.toHaveProperty("dailyVideos");
+    expect(within(row()).getByText("#old @acme")).toBeInTheDocument();
+    expect(within(row()).getByText("2 videos per day")).toBeInTheDocument();
+  });
+
+  it("[negative] brand-controlled deal: the whole card is read-only — no Edit on any section, pay 'Set by' the brand", async () => {
+    mockFetchWithCampaign(
+      campaignFixture({
+        brandId: "brand-1",
+        brand: { id: "brand-1", name: "Acme" },
+        brandSponsored: true,
+      }),
+    );
+    await renderPage();
+
+    expect(within(card()).queryAllByRole("button", { name: /^Edit$/ })).toHaveLength(0);
+    expect(within(card()).getByText("Set by Acme")).toBeInTheDocument();
+    expect(within(card()).getByText("1 video per day")).toBeInTheDocument();
   });
 });

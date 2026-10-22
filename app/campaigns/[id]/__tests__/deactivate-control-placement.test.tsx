@@ -214,15 +214,21 @@ describe("CampaignDetailPage — deactivate control placement", () => {
     mockFetch();
     await renderPage();
 
-    const revenue = screen
-      .getByRole("heading", { name: "Revenue Tracking" })
-      .closest("div.p-5") as HTMLElement;
-    expect(revenue).not.toBeNull();
-    expect(
-      within(revenue).queryByRole("button", { name: "Deactivate" }),
-    ).toBeNull();
-    expect(within(revenue).queryByTestId("deal-status-control")).toBeNull();
-    expect(within(revenue).queryByText("Active")).toBeNull();
+    // Revenue Tracking is now one section of the combined deal settings card
+    // (owner 2026-10-21). Neither the section nor the card around it may hold
+    // the deal's status control.
+    const heading = screen.getByRole("heading", { name: "Revenue Tracking" });
+    const section = heading.closest('[data-testid="revenue-tracking-card"]') as HTMLElement;
+    const card = heading.closest('[data-testid="deal-settings-card"]') as HTMLElement;
+    expect(section).not.toBeNull();
+    expect(card).not.toBeNull();
+    for (const revenue of [section, card]) {
+      expect(
+        within(revenue).queryByRole("button", { name: "Deactivate" }),
+      ).toBeNull();
+      expect(within(revenue).queryByTestId("deal-status-control")).toBeNull();
+      expect(within(revenue).queryByText("Active")).toBeNull();
+    }
   });
 
   it("still POSTs /archive after confirm (same action)", async () => {

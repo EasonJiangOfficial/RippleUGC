@@ -1,22 +1,26 @@
 "use client";
 
 /**
- * RevenueTrackingCard — the UGC deal page's Revenue Tracking panel.
+ * RevenueTrackingSection — the UGC deal page's Revenue Tracking panel.
  *
  * Lifted out of app/campaigns/[id]/page.tsx unchanged in behaviour so the
  * no-database harness (/review/harness/deal-revenue-gap) can render the REAL
- * card and e2e/visual/tools/dealgap.mjs can MEASURE its dead space rather
+ * section and e2e/visual/tools/dealgap.mjs can MEASURE its dead space rather
  * than anyone eyeballing it. The page and the harness render this same file,
  * so a measured number is a number about the shipped layout.
+ *
+ * It carries no card chrome of its own: since 2026-10-21 it is the top
+ * section of DealSettingsCard (with the hashtags and posting target). The
+ * `revenue-tracking-card` test id stays on it because the e2e specs and the
+ * dealgap tool address the Revenue Tracking block by that name.
  *
  * Layout note (the thing being measured): heights are never equalised here —
  * the standing rule from components/settings/SettingsLayout.tsx — so instead
  * of stretching a short card to match a tall one, the card stops PAIRING
  * blocks that are not the same size. See the comment above the grid.
  */
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { DollarSign, Pencil } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
 import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
 import { formatCompactCount } from "@/lib/format-views";
@@ -31,13 +35,71 @@ function fmtViews(n: number) {
   return formatCompactCount(n);
 }
 
+/**
+ * The ONE header every section of DealSettingsCard uses — Revenue Tracking,
+ * Default Hashtags & @mentions and Posting Target — so the combined card
+ * reads as one designed card, not three components side by side: the same
+ * icon plate geometry (tone varies: money keeps its semantic green), the same
+ * 15px title, the same bordered Edit control.
+ */
+export function DealSectionHeader({
+  icon,
+  money = false,
+  title,
+  action,
+}: {
+  icon: ReactNode;
+  /** Money keeps the semantic --color-success plate; the rest are neutral. */
+  money?: boolean;
+  title: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-3">
+        {/* Semantic success green, taken from --color-success (the token the
+            finances page already uses for money gained) — the accent cast
+            deliberately has no green, and money is the one identity where
+            the SEMANTIC green is the correct colour rather than a decorative
+            one. A 12%-tint plate with the token as ink, the same geometry as
+            the platform tiles above; blue stays the only ACTION accent, so a
+            tinted surface cannot read as pressable. Non-money sections take
+            the platform tiles' neutral plate. */}
+        <div
+          className={`shrink-0 p-2 rounded-md border ${
+            money
+              ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] border-[color-mix(in_srgb,var(--color-success)_24%,transparent)] text-[var(--color-success)]"
+              : "bg-[var(--surface-secondary)] border-themed text-themed-muted"
+          }`}
+        >
+          {icon}
+        </div>
+        <h2 className="min-w-0 text-[15px] font-medium tracking-[-0.011em] text-themed">{title}</h2>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function DealSectionEditButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="shrink-0 flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-3 py-1.5"
+    >
+      <Pencil className="w-3.5 h-3.5" />
+      Edit
+    </button>
+  );
+}
+
 export interface RevenueTierSummary {
   base: { count: number; subtotal: number };
   tiers: Array<{ tier: { views: number; bonus: number }; count: number; subtotal: number }>;
   cpmTotal: number;
 }
 
-export interface RevenueTrackingCardProps {
+export interface RevenueTrackingSectionProps {
   campaignId: string;
   /** Brand-sponsored deals cannot edit the pay structure here. */
   brandControlled: boolean;
@@ -59,7 +121,7 @@ export interface RevenueTrackingCardProps {
   retainerPerCycle: number;
 }
 
-export function RevenueTrackingCard({
+export function RevenueTrackingSection({
   campaignId,
   brandControlled,
   brandLabel,
@@ -77,33 +139,24 @@ export function RevenueTrackingCard({
   cpmViewUnitVal,
   grandTotal,
   retainerPerCycle,
-}: RevenueTrackingCardProps) {
+}: RevenueTrackingSectionProps) {
   return (
-    <Card className="p-5" data-testid="revenue-tracking-card">
-      <div className="flex items-center justify-between mb-5">
-        <div className="flex items-center gap-3">
-          {/* Semantic success green, taken from --color-success (the token the
-              finances page already uses for money gained) — the accent cast
-              deliberately has no green, and money is the one identity where
-              the SEMANTIC green is the correct colour rather than a decorative
-              one. A 12%-tint plate with the token as ink, the same geometry as
-              the platform tiles above; blue stays the only ACTION accent, so a
-              tinted surface cannot read as pressable. */}
-          <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_24%,transparent)]">
-            <DollarSign className="w-4 h-4 text-[var(--color-success)]" />
-          </div>
-          <h2 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Revenue Tracking</h2>
-        </div>
-        {brandControlled ? (
-          <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-md border border-themed text-themed-dim">
-            Set by {brandLabel}
-          </span>
-        ) : !editingRevenue ? (
-          <button onClick={onStartEditing} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-3 py-1.5">
-            <Pencil className="w-3.5 h-3.5" />
-            Edit
-          </button>
-        ) : null}
+    <section data-testid="revenue-tracking-card">
+      <div className="mb-5">
+        <DealSectionHeader
+          money
+          icon={<DollarSign className="w-4 h-4" />}
+          title="Revenue Tracking"
+          action={
+            brandControlled ? (
+              <span className="shrink-0 text-[10px] uppercase tracking-wider px-2 py-1 rounded-md border border-themed text-themed-dim">
+                Set by {brandLabel}
+              </span>
+            ) : !editingRevenue ? (
+              <DealSectionEditButton onClick={onStartEditing} />
+            ) : null
+          }
+        />
       </div>
 
       {/* One grid, two shapes. READ-ONLY the pay lane is a short summary, so
@@ -231,6 +284,6 @@ export function RevenueTrackingCard({
       {(!editingRevenue || brandControlled) && (
         <CampaignIncomeOutlook campaignId={campaignId} />
       )}
-    </Card>
+    </section>
   );
 }
