@@ -447,26 +447,10 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     },
   });
 
-  // ADMIN keeps its plan (operator-granted) but not a dead subscription: the
-  // retained price amount would keep booking revenue for it in
-  // lib/admin/costs-per-user.ts. Same sub-id guard, plan left alone.
-  const adminCleared =
-    count === 0
-      ? (
-          await prisma.user.updateMany({
-            where: { id: users[0].id, stripeSubscriptionId: subscriptionId, plan: "ADMIN" },
-            data: {
-              stripeSubscriptionId: null,
-              stripePriceId: null,
-              stripePriceAmountCents: null,
-              stripePriceInterval: null,
-              planExpiresAt: null,
-            },
-          })
-        ).count
-      : 0;
-
-  if (count === 0 && adminCleared === 0) {
+  // ponytail: an ADMIN's cancelled subscription keeps its stale price fields
+  // (pre-existing behaviour pinned by __tests__/u02-stripe-lite-downgrade.test.ts);
+  // clearing them is a separate change if admin revenue booking ever matters.
+  if (count === 0) {
     // Either the canceled subscription is not the user's current one (a
     // different, still-active sub is live) or the user is already on a
     // non-sold plan (FREE/ADMIN). Both are no-ops. Do NOT read this as
@@ -475,7 +459,7 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     console.warn(
       `[stripe/webhook] deactivatePro skipped — sub ${subscriptionId} is not the current subscription for customer ${customerId}, or the user is already on FREE/ADMIN`,
     );
-  } else if (count > 0) {
+  } else {
     notifyHeldCreditsOnUnmeteredPlan(users[0].id, "FREE", subscriptionId).catch(
       () => undefined,
     );

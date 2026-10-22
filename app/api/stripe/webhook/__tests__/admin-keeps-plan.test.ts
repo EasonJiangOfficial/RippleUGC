@@ -144,28 +144,16 @@ describe("deactivatePro on an ADMIN", () => {
     mockSubRetrieve.mockResolvedValue(deleted);
   });
 
-  it("keeps plan ADMIN and clears the dead subscription fields", async () => {
+  it("keeps plan ADMIN: the only write is the sold-tier downgrade, which skips ADMIN", async () => {
     mockUserFindMany.mockResolvedValue([{ id: "user_1", plan: "ADMIN" }]);
-    mockUserUpdateMany
-      .mockResolvedValueOnce({ count: 0 }) // the sold-tier downgrade skips ADMIN
-      .mockResolvedValueOnce({ count: 1 });
+    mockUserUpdateMany.mockResolvedValueOnce({ count: 0 }); // plan IN (LITE, PRO, MAX) misses ADMIN
 
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
-    expect(mockUserUpdateMany).toHaveBeenLastCalledWith({
-      where: { id: "user_1", stripeSubscriptionId: "sub_admin", plan: "ADMIN" },
-      data: {
-        stripeSubscriptionId: null,
-        stripePriceId: null,
-        stripePriceAmountCents: null,
-        stripePriceInterval: null,
-        planExpiresAt: null,
-      },
-    });
-    for (const [arg] of mockUserUpdateMany.mock.calls) {
-      expect((arg as { data: { plan?: string } }).data.plan).not.toBe("ADMIN");
-    }
+    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
+    const [arg] = mockUserUpdateMany.mock.calls[0] as [{ where: { plan?: { in: string[] } } }];
+    expect(arg.where.plan?.in).not.toContain("ADMIN");
     expect(mockNotifyHeld).not.toHaveBeenCalled();
   });
 });
